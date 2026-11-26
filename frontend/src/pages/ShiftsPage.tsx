@@ -29,6 +29,7 @@ export const ShiftsPage: React.FC = () => {
   const [needReason, setNeedReason] = useState(false);
   const [staff, setStaff] = useState<any[]>([]);
   const [members, setMembers] = useState<number[]>([]);
+  const [summary, setSummary] = useState('');
   const [handTo, setHandTo] = useState('');
   const [handCounted, setHandCounted] = useState('');
   const [handReason, setHandReason] = useState('');
@@ -56,11 +57,13 @@ export const ShiftsPage: React.FC = () => {
     apiRequest<any[]>('/api/users').then((u) => setStaff(u.filter((x) => x.is_active !== false))).catch(() => setStaff([]));
   }, [user?.permissions?.view_staff, user?.permissions?.close_shift]);
 
-  const act = async (fn: () => Promise<any>, ok: string) => {
+  const act = async (fn: () => Promise<any>, ok: string, extra?: (r: any) => string) => {
     setBusy(true);
     try {
-      await fn();
-      notify(ok);
+      const res = await fn();
+      const more = extra ? extra(res) : '';
+      notify(more ? `${ok}. ${more}` : ok);
+      setSummary(more ? `${ok}. ${more}` : '');
       setCounted('');
       setNotes('');
       setReason('');
@@ -97,6 +100,8 @@ export const ShiftsPage: React.FC = () => {
         <h3 className="font-bold text-slate-900 flex items-center gap-2"><Wallet className="w-5 h-5 text-teal-700" />{ar ? 'الشفت والدرج' : 'Shift & Cash Drawer'}</h3>
         <p className="text-xs text-slate-500">{ar ? 'افتح الشفت، وفي آخره عدّ الدرج واقفل' : 'Open the shift, count the drawer at the end and close it'}</p>
       </div>
+
+      {summary && <div data-testid="close-summary" className="rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-semibold p-4">{summary}</div>}
 
       {!shift && (
         <div className={`${card} p-5 space-y-3`}>
@@ -267,7 +272,7 @@ export const ShiftsPage: React.FC = () => {
                 </label>
                 <button
                   disabled={busy || counted === ''}
-                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: Number(counted), notes, difference_reason: reason }) }); setSlip(r.slip || null); }, ar ? 'تم قفل الشفت' : 'Shift closed')}
+                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: Number(counted), notes, difference_reason: reason }) }); setSlip(r.slip || null); return r; }, ar ? 'تم قفل الشفت' : 'Shift closed', (r) => r?.sessions_ended?.length ? (ar ? `انتهت جلسات: ${r.sessions_ended.map((n: any) => n.ar || n.en).join('، ')}` : `Sessions ended: ${r.sessions_ended.map((n: any) => n.en || n.ar).join(', ')}`) : '')}
                   className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {ar ? 'قفل الشفت' : 'Close shift'}

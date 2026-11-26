@@ -48,6 +48,7 @@ class ShiftCloseSessions(unittest.TestCase):
         sid = r.json()["id"]
         r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 100}, headers=hs["sm"])
         self.assertEqual(r.status_code, 200, r.text)
+        self.last_response = r.json()
         db = SessionLocal()
         try:
             return {n: db.query(WorkSession).filter(WorkSession.user_id == i).order_by(WorkSession.id.desc()).first() for n, i in ids.items()}, \
@@ -62,10 +63,13 @@ class ShiftCloseSessions(unittest.TestCase):
         self.assertEqual(status["ph"], "closed")
         self.assertEqual(reason["ph"], "shift_close")
         self.assertEqual(reason["ca"], "shift_close")
+        self.assertEqual(len(self.last_response["sessions_ended"]), 2)
+        self.assertNotIn("expected_cash", self.last_response)
 
     def test_mode_off_touches_nothing(self):
         _, status, _ = self.run_case("false")
         self.assertTrue(all(v is None for v in status.values()), status)
+        self.assertEqual(self.last_response["sessions_ended"], [])
 
 
 if __name__ == "__main__":
