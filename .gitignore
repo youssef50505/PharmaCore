@@ -22,3 +22,7 @@ Thumbs.db
 .idea/
 upload_to_github.bat
 backend/data/.secret_key
+
+# Playwright
+frontend/test-results/
+frontend/playwright-report/

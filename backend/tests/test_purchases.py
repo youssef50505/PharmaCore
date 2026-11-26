@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, PurchaseOrder, Supplier  # noqa: E402
+from app.models import Medicine, MedicineBatch, PurchaseOrder, Supplier, SupplierPayment  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
 LOGINS = {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123"),
@@ -264,6 +264,53 @@ class PurchaseTests(unittest.TestCase):
         self.assertEqual(len(st["payments"]), 2)
         self.assertEqual(self.call("admin", "GET", "/api/suppliers/999999/statement").status_code, 404)
         self.assertEqual(self.call("admin", "GET", "/api/suppliers/999999/payments").status_code, 404)
+
+    def test_12_seed_money_trail_is_consistent(self):
+        """For every supplier: PO paid_amounts equal recorded supplier payments, and the
+        statement totals agree with the supplier balance."""
+        db = SessionLocal()
+        try:
+            for sup in db.query(Supplier).all():
+                po_paid = sum(
+                    (p.paid_amount for p in db.query(PurchaseOrder)
+                     .filter(PurchaseOrder.supplier_id == sup.id, PurchaseOrder.status != "cancelled").all()),
+                    0.0,
+                )
+                pays = sum(
+                    (p.amount for p in db.query(SupplierPayment)
+                     .filter(SupplierPayment.supplier_id == sup.id, SupplierPayment.purchase_order_id.isnot(None)).all()),
+                    0.0,
+                )
+                self.assertAlmostEqual(po_paid, pays, places=2, msg=f"supplier {sup.name_en}")
+        finally:
+            db.close()
+        # the seeded partial payment shows up in the statement and the balance
+        ibn = next(s for s in self.call("admin", "GET", "/api/suppliers").json() if "Ibnsina" in s["name_en"])
+        st = self.call("admin", "GET", f"/api/suppliers/{ibn['id']}/statement").json()
+        self.assertEqual(st["total_paid"], 8000.0)
+        self.assertEqual(st["balance_due"], 6850.0)
+        self.assertEqual(st["purchase_orders"][0]["paid_amount"], 8000.0)
+        self.assertEqual(len(st["payments"]), 1)
+
+    def test_13_purchases_export_report(self):
+        r = self.call("admin", "GET", "/api/reports/export?report_type=purchases&fmt=pdf")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.headers["content-type"], "application/pdf")
+        r = self.call("admin", "GET", "/api/reports/export?report_type=purchases&fmt=xlsx")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("spreadsheetml", r.headers["content-type"])
+        self.assertEqual(self.call("cashier", "GET", "/api/reports/export?report_type=purchases&fmt=pdf").status_code, 403)
+
+    def test_14_duplicate_batch_number_rejected(self):
+        sid = self.mk_supplier()
+        po1 = self.mk_po(sid, qty=3, cost=10.0)
+        self.assertEqual(self.receive(po1, 3, batch="DUP-1").status_code, 200)
+        po2 = self.mk_po(sid, qty=3, cost=10.0)
+        r = self.receive(po2, 3, batch="DUP-1")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("already exists", r.json()["detail"])
+        # a different batch number on the same medicine still works
+        self.assertEqual(self.receive(po2, 3, batch="DUP-2").status_code, 200)
 
 
 if __name__ == "__main__":

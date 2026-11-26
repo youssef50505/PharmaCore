@@ -18,6 +18,7 @@ from .models import (
     SequenceCounter,
     StockMovement,
     Supplier,
+    SupplierPayment,
     SystemSetting,
     User,
 )
@@ -168,7 +169,7 @@ def seed_database(db: Session):
             address="Smart Village, Giza, Egypt",
             tax_id="EG-204-889-110",
             payment_terms="Net 30",
-            balance_due=14850.0,
+            balance_due=6850.0,
         ),
         Supplier(
             name_en="United Company of Pharmacists (UCP)",
@@ -553,6 +554,18 @@ def seed_database(db: Session):
         ],
     )
     db.add_all([po1, po2])
+    db.flush()
+    db.add(
+        SupplierPayment(
+            supplier_id=s_ibn.id,
+            purchase_order_id=po1.id,
+            amount=8000.0,
+            payment_method="bank_transfer",
+            reference_no="TRF-IBN-0101",
+            notes=f"Partial payment for PO-{today.year}-0101",
+            paid_by=u_admin.id,
+        )
+    )
 
     # 9. Operating Expenses
     expenses = [
