@@ -7,10 +7,12 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from .. import session_hooks
-from ..database import get_db
-from ..models import User
+from ..database import WRITE_LOCK, get_db
+from ..models import Notification, User
 from ..permissions import permissions_for
 from ..security import (
+    LOGIN_FREE_TRIES,
+    _FAILED,
     check_login_rate_limit,
     clear_failed_logins,
     create_access_token,
@@ -146,6 +148,18 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
             f"{current_user.username} failed to switch to user #{payload.user_id}: {reason}.",
             user=current_user, severity="warning", request=request,
         )
+        if _FAILED.get(key, (0, 0.0))[0] == LOGIN_FREE_TRIES:
+            # The throttle just kicked in for this person: tell the owner once per lockout.
+            who = target.full_name_en if target else f"#{payload.user_id}"
+            who_ar = target.full_name_ar if target else f"#{payload.user_id}"
+            db.add(Notification(
+                title_en="Repeated wrong PIN on the shared computer",
+                title_ar="محاولات PIN غلط متكررة على الجهاز المشترك",
+                message_en=f"{LOGIN_FREE_TRIES} wrong PIN/password attempts to switch to {who} (from {current_user.username}). Further attempts are delayed.",
+                message_ar=f"{LOGIN_FREE_TRIES} محاولات PIN أو كلمة مرور غلط للتبديل إلى {who_ar} (من حساب {current_user.username}). المحاولات القادمة هتتأخر.",
+                category="security",
+                severity="warning",
+            ))
         db.commit()
         # 403, not 401: a 401 would make the browser drop the CURRENT user's session.
         raise HTTPException(status_code=403, detail="Wrong PIN or password.")
@@ -170,18 +184,21 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
 
     clear_failed_logins(key)
     clear_failed_logins(ip_key)
-    target.last_login = datetime.now()
-    log_audit(
-        db, "USER_SWITCH", "user", str(target.id),
-        f"Switched from {current_user.username} to {target.username} on the same device ({'tap' if tap else 'pin' if payload.pin is not None else 'password'}).",
-        user=target, request=request,
-    )
-    session_hooks.on_switch(db, current_user, target, request)
-    # Shared-device mode: sessions._hook_switch (registered in session_hooks) closes the leaving person's
-    # session and opens the next one, on the X-Device-Id device, in this transaction. Do not call it twice.
-    db.commit()
-    from ..sessions import device_id_of, get_active_session
-    sess = get_active_session(db, target.id, device_id_of(request))  # opened by the session hook when shared mode is on
+    # One switch at a time: parallel taps must not each open a session for the same person.
+    with WRITE_LOCK:
+        db.rollback()  # end the read snapshot so the session lookup sees what a parallel switch just committed
+        target.last_login = datetime.now()
+        log_audit(
+            db, "USER_SWITCH", "user", str(target.id),
+            f"Switched from {current_user.username} to {target.username} on the same device ({'tap' if tap else 'pin' if payload.pin is not None else 'password'}).",
+            user=target, request=request,
+        )
+        session_hooks.on_switch(db, current_user, target, request)
+        # Shared-device mode: sessions._hook_switch (registered in session_hooks) closes the leaving person's
+        # session and opens the next one, on the X-Device-Id device, in this transaction. Do not call it twice.
+        db.commit()
+        from ..sessions import device_id_of, get_active_session
+        sess = get_active_session(db, target.id, device_id_of(request))  # opened by the session hook when shared mode is on
     return {
         "access_token": create_access_token(target, sess.id if sess else None),
         "token_type": "bearer",
