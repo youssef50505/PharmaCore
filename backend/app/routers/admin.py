@@ -926,6 +926,7 @@ _AR_HEADERS = {
     "Employee": "الموظف", "Schedule": "الجدول", "Day Off": "الإجازة الأسبوعية", "Days": "الأيام", "Hours": "الساعات",
     "Late (min)": "التأخير (د)", "Early Leave (min)": "انصراف مبكر (د)", "Overtime (min)": "إضافي (د)",
     "Leave (days)": "إجازات (أيام)", "Absent (days)": "غياب (أيام)", "Missing Checkout": "بدون انصراف",
+    "Session Hours": "ساعات الجلسات", "Manual Hours": "ساعات الحضور اليدوي", "Forgotten Logouts": "خروج منسي",
     "Invoices": "الفواتير", "Sales (EGP)": "المبيعات (ج.م)", "Margin %": "هامش الربح %",
     "Payment Terms": "شروط الدفع", "Not due (EGP)": "غير مستحق (ج.م)", "1-30 days (EGP)": "1-30 يوم (ج.م)",
     "31-60 days (EGP)": "31-60 يوم (ج.م)", "61-90 days (EGP)": "61-90 يوم (ج.م)", "90+ days (EGP)": "أكثر من 90 يوم (ج.م)",
@@ -1049,7 +1050,7 @@ def export_report(
         from .attendance_report import build_report
         rep = build_report(db, current_user, month, branch_id, grace=10)
         att_title = rep["month"]
-        headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout"]
+        headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout", "Session Hours", "Manual Hours", "Forgotten Logouts"]
         text_cols = [1, 2, 10]
         emps = rep["employees"]
         rows = [
@@ -1065,6 +1066,9 @@ def export_report(
                 str(e["leave_count"]),
                 str(e["absent_count"]) if e["schedule_known"] else "-",
                 ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
+                f"{e['session_hours']:.2f}",
+                f"{e['manual_hours']:.2f}",
+                str(e["needs_review_count"]),
             ]
             for e in emps
         ]
@@ -1079,6 +1083,9 @@ def export_report(
                 str(sum(e["leave_count"] for e in emps)),
                 str(sum(e["absent_count"] for e in emps)),
                 "",
+                f"{sum(e['session_hours'] for e in emps):.2f}",
+                f"{sum(e['manual_hours'] for e in emps):.2f}",
+                str(sum(e["needs_review_count"] for e in emps)),
             ])
     elif report_type == "notifications":
         d_start, d_end = _period(30, date_from, date_to)
