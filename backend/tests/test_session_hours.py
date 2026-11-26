@@ -160,6 +160,8 @@ class OnNowTests(unittest.TestCase):
             cls.pharm = ph.id
             db.add(Attendance(user_id=ph.id, branch_id=ph.branch_id, work_date=date.today(),
                               check_in=now - timedelta(minutes=30), source="manual"))
+            db.add(Attendance(user_id=ph.id, branch_id=ph.branch_id, work_date=date.today(),
+                              check_in=now - timedelta(minutes=10), source="manual"))
             db.commit()
         finally:
             db.close()
@@ -183,6 +185,7 @@ class OnNowTests(unittest.TestCase):
         self.assertAlmostEqual(by[self.cashier]["minutes_so_far"], 90, delta=2)
         self.assertEqual(by[self.pharm]["source"], "manual")
         self.assertEqual(d["count"], len(d["on_now"]))
+        self.assertEqual(len(by), len(d["on_now"]))  # one line per person
 
     def test_on_now_denied_for_cashier(self):
         self.assertEqual(self.c.get("/api/attendance/on-now", headers=self.h["cashier"]).status_code, 403)

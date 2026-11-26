@@ -166,6 +166,7 @@ def who_is_on_now(
     for a in aq.order_by(Attendance.check_in).all():
         if a.user_id in seen or not a.user:
             continue
+        seen.add(a.user_id)  # one line per person even with several open manual rows
         out.append({
             "user_id": a.user_id, "name_ar": a.user.full_name_ar, "name_en": a.user.full_name_en, "role": a.user.role,
             "source": "manual", "session_id": None, "device_id": None,
