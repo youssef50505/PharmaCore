@@ -564,7 +564,12 @@ def toggle_my_attendance(
     )
     now = datetime.now()
     if not rec:
-        branch_id = current_user.branch_id or db.query(Branch.id).first()[0]
+        branch_id = current_user.branch_id
+        if not branch_id:
+            row = db.query(Branch.id).first()
+            if not row:
+                raise HTTPException(status_code=400, detail="No branch exists yet. Ask the owner to create a branch first.")
+            branch_id = row[0]
         rec = Attendance(
             user_id=current_user.id,
             branch_id=branch_id,
