@@ -13,9 +13,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
-from ..models import AuditLog, Branch, Expense, Sale, Shift, SupplierPayment, User
+from ..models import AuditLog, Branch, Expense, Sale, Shift, ShiftMember, SupplierPayment, User
 from ..permissions import can_close_shift, can_see_expected_cash
-from ..schemas import ShiftClose, ShiftOpen
+from ..schemas import ShiftClose, ShiftOpen, ShiftReopen
 from ..security import get_current_user, log_audit
 from ..services import D, money_float, money_round
 
@@ -110,6 +110,13 @@ def _out(db: Session, shift: Shift, user: User, with_figures: bool = True) -> di
         "closed_by": _name(shift.closer),
         "can_close": can_close_shift(user) and shift.status == "open",
         "notes": shift.notes,
+        "responsible": _name(shift.opener),
+        "members": [
+            {"id": m.user_id, "name": _name(m.user), "role": m.user.role if m.user else "", "is_responsible": bool(m.is_responsible)}
+            for m in shift.members
+        ],
+        "locked": shift.status == "closed",
+        "can_reopen": owner and shift.status == "closed",
     }
     if can_close_shift(user) and with_figures:
         fig = _figures(db, shift)
@@ -122,6 +129,9 @@ def _out(db: Session, shift: Shift, user: User, with_figures: bool = True) -> di
         data["expected_cash"] = shift.expected_cash
         data["counted_cash"] = shift.counted_cash
         data["difference"] = shift.difference
+        data["difference_reason"] = shift.difference_reason
+        data["reopen_reason"] = shift.reopen_reason
+        data["reopened_at"] = shift.reopened_at.isoformat() if shift.reopened_at else None
     return data
 
 
@@ -133,7 +143,7 @@ def current_shift(
 ):
     bid = _branch_for(current_user, branch_id, db)
     shift = (
-        db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer))
+        db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer), joinedload(Shift.members).joinedload(ShiftMember.user))
         .filter(Shift.branch_id == bid, Shift.status == "open").first()
     )
     return {"branch_id": bid, "shift": _out(db, shift, current_user) if shift else None,
@@ -152,11 +162,28 @@ def open_shift(
     with WRITE_LOCK:
         if db.query(Shift.id).filter(Shift.branch_id == bid, Shift.status == "open").first():
             raise HTTPException(status_code=400, detail="This branch already has an open shift.")
+        member_ids = list(dict.fromkeys([current_user.id] + list(payload.member_ids)))
+        staff = db.query(User).filter(User.id.in_(member_ids)).all()
+        if len(staff) != len(member_ids):
+            raise HTTPException(status_code=400, detail="Unknown staff member.")
+        for u in staff:
+            if not u.is_active:
+                raise HTTPException(status_code=400, detail=f"{u.username} is deactivated.")
+            if u.branch_id and u.branch_id != bid:
+                raise HTTPException(status_code=400, detail=f"{u.username} belongs to another branch.")
+        busy = (
+            db.query(ShiftMember, Shift).join(Shift, Shift.id == ShiftMember.shift_id)
+            .filter(Shift.status == "open", ShiftMember.user_id.in_(member_ids)).first()
+        )
+        if busy:
+            who = db.query(User).filter(User.id == busy[0].user_id).first()
+            raise HTTPException(status_code=400, detail=f"{who.username} is already in an open shift.")
         shift = Shift(branch_id=bid, opened_by=current_user.id, opened_at=datetime.now(),
                       opening_cash=money_float(D(payload.opening_cash)), status="open")
+        shift.members = [ShiftMember(user_id=u.id, is_responsible=(u.id == current_user.id)) for u in staff]
         db.add(shift)
         db.flush()
-        log_audit(db, "SHIFT_OPENED", "shift", str(shift.id), f"Opening cash {shift.opening_cash:.2f}", user=current_user)
+        log_audit(db, "SHIFT_OPENED", "shift", str(shift.id), f"Opening cash {shift.opening_cash:.2f}, staff {len(shift.members)}", user=current_user)
         db.commit()
     db.refresh(shift)
     return _out(db, shift, current_user)
@@ -185,12 +212,18 @@ def close_shift(
         expected = D(fig["expected_cash"])
         shift.expected_cash = money_float(expected)
         shift.counted_cash = money_float(counted)
-        shift.difference = money_float(money_round(counted - expected))
+        diff = money_float(money_round(counted - expected))
+        reason = payload.difference_reason.strip()
+        if abs(diff) >= 0.01 and len(reason) < 3:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="reason_required: the drawer does not match, write the reason.")
+        shift.difference = diff
+        shift.difference_reason = reason
         shift.closed_by = current_user.id
         shift.status = "closed"
         shift.notes = payload.notes.strip()
         log_audit(db, "SHIFT_CLOSED", "shift", str(shift.id),
-                  f"Expected {shift.expected_cash:.2f}, counted {shift.counted_cash:.2f}, difference {shift.difference:.2f}",
+                  f"Expected {shift.expected_cash:.2f}, counted {shift.counted_cash:.2f}, difference {shift.difference:.2f}. Reason: {reason}",
                   user=current_user, severity="warning" if abs(shift.difference) >= 0.01 else "info")
         db.commit()
     db.refresh(shift)
@@ -207,10 +240,49 @@ def list_shifts(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    q = db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer))
+    q = db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer), joinedload(Shift.members).joinedload(ShiftMember.user))
     if current_user.role != "admin" and current_user.branch_id:
         q = q.filter(Shift.branch_id == current_user.branch_id)
     elif branch_id:
         q = q.filter(Shift.branch_id == branch_id)
     rows = q.order_by(Shift.opened_at.desc()).limit(limit).all()
     return [_out(db, s, current_user, with_figures=False) for s in rows]
+
+
+@router.post("/api/shifts/{shift_id}/reopen")
+def reopen_shift(
+    shift_id: int,
+    payload: ShiftReopen,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """A closed shift is locked. Only the owner can reopen it, with a written reason that is logged."""
+    if not can_see_expected_cash(current_user):
+        raise HTTPException(status_code=403, detail="Only the owner can reopen a closed shift.")
+    with WRITE_LOCK:
+        shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
+        if not shift:
+            raise HTTPException(status_code=404, detail="Shift not found.")
+        if shift.status != "closed":
+            raise HTTPException(status_code=400, detail="This shift is not closed.")
+        if db.query(Shift.id).filter(Shift.branch_id == shift.branch_id, Shift.status == "open").first():
+            raise HTTPException(status_code=400, detail="Another shift is open in this branch. Close it first.")
+        busy = (
+            db.query(ShiftMember).join(Shift, Shift.id == ShiftMember.shift_id)
+            .filter(Shift.status == "open", ShiftMember.user_id.in_([m.user_id for m in shift.members] or [0])).first()
+        )
+        if busy:
+            raise HTTPException(status_code=400, detail="A member of this shift is already in another open shift.")
+        before = f"expected {shift.expected_cash}, counted {shift.counted_cash}, difference {shift.difference}"
+        shift.status = "open"
+        shift.closed_at = None
+        shift.closed_by = None
+        shift.expected_cash = shift.counted_cash = shift.difference = None
+        shift.reopened_by = current_user.id
+        shift.reopened_at = datetime.now()
+        shift.reopen_reason = payload.reason.strip()
+        log_audit(db, "SHIFT_REOPENED", "shift", str(shift.id), f"Reason: {shift.reopen_reason}. Was: {before}",
+                  user=current_user, severity="warning")
+        db.commit()
+    db.refresh(shift)
+    return _out(db, shift, current_user)

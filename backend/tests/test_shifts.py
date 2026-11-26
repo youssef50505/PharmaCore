@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, Shift  # noqa: E402
+from app.models import Medicine, MedicineBatch, Shift, ShiftMember  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
 LOGINS = {"admin": ("admin", "admin123"), "shift_manager": ("shift", "shift123"), "pharmacist": ("pharmacist", "pharma123"),
@@ -29,6 +29,7 @@ class ShiftTests(unittest.TestCase):
         db = SessionLocal()
         try:
             seed_database(db)
+            db.query(ShiftMember).delete()
             db.query(Shift).delete()  # start with no shift
             db.commit()
         finally:
@@ -104,7 +105,7 @@ class ShiftTests(unittest.TestCase):
         for role in ("assistant", "cashier", "delivery"):
             self.assertEqual(self.call(role, "POST", f"/api/shifts/{sid}/close", {"counted_cash": 400}).status_code, 403, role)
         # shift manager counts blind: 395 in the drawer
-        r = self.call("shift_manager", "POST", f"/api/shifts/{sid}/close", {"counted_cash": 395, "notes": "5 short"})
+        r = self.call("shift_manager", "POST", f"/api/shifts/{sid}/close", {"counted_cash": 395, "notes": "5 short", "difference_reason": "Change given wrong"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertNotIn("expected_cash", r.json())
         self.assertNotIn("difference", r.json())
