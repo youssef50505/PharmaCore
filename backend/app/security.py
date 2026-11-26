@@ -13,7 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 from .database import DATA_DIR, get_db
 from .models import AuditLog, User
-from .permissions import effective_roles, permissions_for
+from .permissions import effective_roles, is_owner, permissions_for
 
 def _load_secret_key() -> str:
     """JWT secret: from the environment, else a random key created once and kept next to the database.
@@ -252,7 +252,18 @@ async def branch_scope(request: Request, db: Session = Depends(get_db)):
         found = await run_in_threadpool(_lookup)  # keep the blocking query off the event loop
     except Exception:
         return
-    if not found or found[0] == "admin" or not found[1]:
+    if not found:
+        return
+    if is_owner(found[0]):
+        return
+    if not found[1]:
+        # Owner decision: a non-admin account without a branch is blocked, not
+        # silently given access to every branch. He can still read his own session.
+        if request.url.path not in ("/api/auth/me", "/api/auth/change-password"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="حسابك غير مرتبط بأي فرع. تواصل مع المالك لربط حسابك بفرع أولاً.",
+            )
         return
     own = found[1]
 

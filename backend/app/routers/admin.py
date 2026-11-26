@@ -42,7 +42,7 @@ from ..schemas import (
     UserCreate,
     UserUpdate,
 )
-from ..permissions import OVERRIDE_KEYS, can_see_profit, effective_roles, parse_override_list, permissions_for, valid_role
+from ..permissions import OVERRIDE_KEYS, can_see_profit, effective_roles, is_owner, parse_override_list, permissions_for, valid_role
 from ..settings_rules import audit_summary, validate_settings
 from ..alerts import MUTABLE_CATEGORIES, get_muted, scan_alerts, scan_if_due, set_muted, visible_notifications as _visible_notifications
 from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
@@ -307,6 +307,8 @@ def list_users(
                 "overtime_limit_hours": u.overtime_limit_hours if current_user.role == "admin" else None,
                 "overtime_multiplier": u.overtime_multiplier if current_user.role == "admin" else None,
                 "is_active": u.is_active,
+                # Flags a non-admin account without a branch so the owner can fix it from the staff page.
+                "needs_branch": u.branch_id is None and not is_owner(u),
                 "perm_allow": sorted(parse_override_list(u.perm_allow)),
                 "perm_deny": sorted(parse_override_list(u.perm_deny)),
                 "last_login": u.last_login.isoformat() if u.last_login else None,
@@ -330,6 +332,18 @@ def create_user(
         raise HTTPException(status_code=400, detail="Unknown role.")
     if payload.branch_id is not None and not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
         raise HTTPException(status_code=400, detail="Branch not found.")
+    # manage_staff is scoped: only the owner creates owner accounts or works across branches.
+    # A non-owner manager creates staff inside his own branch only.
+    branch_id = payload.branch_id
+    if not is_owner(current_user):
+        if payload.role in ("admin", "owner"):
+            raise HTTPException(status_code=403, detail="فقط المالك يقدر ينشئ حساب مالك.")
+        if branch_id is not None and branch_id != current_user.branch_id:
+            raise HTTPException(status_code=403, detail="تقدر تنشئ موظفين في فرعك فقط.")
+        branch_id = current_user.branch_id
+    elif payload.role not in ("admin", "owner") and branch_id is None:
+        # Owner decision: a non-admin account must always belong to a branch.
+        raise HTTPException(status_code=400, detail="يجب اختيار الفرع لهذا الدور قبل إنشاء الحساب.")
     u = User(
         username=payload.username.strip(),
         password_hash=hash_password(payload.password),
@@ -338,7 +352,7 @@ def create_user(
         email=payload.email.strip(),
         phone=payload.phone.strip(),
         role=payload.role,
-        branch_id=payload.branch_id,
+        branch_id=branch_id,
         salary=money_float(D(payload.salary)),
         shift_schedule=payload.shift_schedule,
     )
@@ -364,6 +378,15 @@ def update_user(
         raise HTTPException(status_code=400, detail="Unknown role.")
     if data.get("branch_id") is not None and not db.query(Branch.id).filter(Branch.id == data["branch_id"]).first():
         raise HTTPException(status_code=400, detail="Branch not found.")
+    if not is_owner(current_user):
+        # A non-owner manager edits only his own branch's staff: never an owner account,
+        # never a promotion to owner, never a move to another branch.
+        if u.branch_id != current_user.branch_id:
+            raise HTTPException(status_code=403, detail="تقدر تعدل موظفي فرعك فقط.")
+        if u.role in ("admin", "owner") or data.get("role") in ("admin", "owner"):
+            raise HTTPException(status_code=403, detail="فقط المالك يقدر يعدل أو يعين حساب مالك.")
+        if data.get("branch_id") is not None and data["branch_id"] != current_user.branch_id:
+            raise HTTPException(status_code=403, detail="تقدر تنقل الموظف داخل فرعك فقط.")
     # Never leave the pharmacy without an active owner, and never let admins lock themselves out.
     removes_admin = u.role == "admin" and (data.get("role", "admin") != "admin" or data.get("is_active") is False)
     if removes_admin:
@@ -398,6 +421,8 @@ def update_user_permissions(
         raise HTTPException(status_code=404, detail="User not found.")
     if u.id == current_user.id:
         raise HTTPException(status_code=400, detail="You cannot change your own permissions.")
+    if not is_owner(current_user) and (u.branch_id != current_user.branch_id or u.role in ("admin", "owner")):
+        raise HTTPException(status_code=403, detail="تقدر تعدل صلاحيات موظفي فرعك فقط.")
     allow = sorted(set(payload.allow))
     deny = sorted(set(payload.deny))
     unknown = [k for k in allow + deny if k not in OVERRIDE_KEYS]

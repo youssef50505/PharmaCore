@@ -324,6 +324,11 @@ export const EmployeesPage: React.FC = () => {
                       <td className="px-4 py-3">
                         {roleSelect(u)}
                         <div className="text-[11px] text-slate-500 mt-0.5">{pick(u.branch_name_en, u.branch_name_ar)}</div>
+                        {u.needs_branch && (
+                          <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
+                            ⚠ {ar ? 'بدون فرع - اربطه بفرع' : 'No branch - assign one'}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600">
                         <div>{u.shift_schedule}</div>

@@ -235,7 +235,7 @@ class AttendanceCorrection(BaseModel):
 
 class UserCreate(BaseModel):
     username: str = Field(min_length=3)
-    password: str = Field(min_length=6)
+    password: str = Field(min_length=8, max_length=128)
     full_name_en: str = Field(min_length=1)
     full_name_ar: str = Field(min_length=1)
     email: str = ""
@@ -270,7 +270,7 @@ class UserUpdate(BaseModel):
     @classmethod
     def _v_off(cls, v):
         return _clean_weekly_off(v)
-    password: Optional[str] = Field(default=None, min_length=6)
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
 
 
 class PermissionOverridesUpdate(BaseModel):
