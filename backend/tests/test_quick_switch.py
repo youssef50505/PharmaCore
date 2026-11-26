@@ -182,6 +182,41 @@ class QuickSwitchTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.set_setting("false")
 
+    def test_switch_moves_the_work_session_in_shared_mode(self):
+        from app.models import WorkSession
+        self.set_setting("false")
+        db = SessionLocal()
+        try:
+            from app.models import SystemSetting
+            row = db.query(SystemSetting).filter(SystemSetting.key == "shared_device_mode").first()
+            if row:
+                row.value = "true"
+            else:
+                db.add(SystemSetting(key="shared_device_mode", value="true"))
+            db.commit()
+        finally:
+            db.close()
+        try:
+            h, admin = self.login("admin")
+            self.set_pin("pharmacist", "5937")
+            pid = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["role"] == "pharmacist")
+            r = self.client.post("/api/auth/switch", json={"user_id": pid, "pin": "5937"}, headers=h)
+            self.assertEqual(r.status_code, 200, r.text)
+            db = SessionLocal()
+            try:
+                mine = db.query(WorkSession).filter(WorkSession.user_id == pid, WorkSession.status == "open").all()
+                self.assertEqual(len(mine), 1)
+                self.assertEqual(mine[0].start_reason, "switch")
+            finally:
+                db.close()
+        finally:
+            db = SessionLocal()
+            try:
+                db.query(SystemSetting).filter(SystemSetting.key == "shared_device_mode").update({"value": "false"})
+                db.commit()
+            finally:
+                db.close()
+
     def test_owner_can_reset_pin_others_cannot(self):
         self.set_pin("cashier", "4821")
         h, _ = self.login("admin")

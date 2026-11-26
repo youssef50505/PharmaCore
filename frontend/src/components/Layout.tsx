@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -79,6 +79,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const [pwOpen, setPwOpen] = useState(false);
   const [pinOpen, setPinOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
+  // The idle lock screen asks for the switch screen with this event.
+  useEffect(() => {
+    const open = () => setSwitchOpen(true);
+    window.addEventListener('pharmacore:switch-user', open);
+    return () => window.removeEventListener('pharmacore:switch-user', open);
+  }, []);
 
   const allowedPages = user?.permissions?.pages;
   const allowedNav = NAV_ITEMS.filter((item) => !allowedPages || allowedPages.includes(item.id));
