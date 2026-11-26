@@ -21,10 +21,14 @@ import {
   X,
   Clock,
   KeyRound,
+  ArrowLeftRight,
+  Hash,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../api';
 import { ChangePasswordModal } from './ChangePasswordModal';
+import { SwitchUserModal } from './SwitchUserModal';
+import { SetPinModal } from './SetPinModal';
 import { PageId } from '../types';
 
 interface NavItem {
@@ -71,6 +75,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
+  const [pinOpen, setPinOpen] = useState(false);
+  const [switchOpen, setSwitchOpen] = useState(false);
 
   const allowedPages = user?.permissions?.pages;
   const allowedNav = NAV_ITEMS.filter((item) => !allowedPages || allowedPages.includes(item.id));
@@ -165,6 +171,22 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 <div className="text-[11px] text-teal-400 truncate">{t(`role_${user.role}`)}</div>
               </div>
               <button
+                onClick={() => setSwitchOpen(true)}
+                title={lang === 'ar' ? 'تبديل المستخدم' : 'Switch user'}
+                aria-label={lang === 'ar' ? 'تبديل المستخدم' : 'Switch user'}
+                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+              >
+                <ArrowLeftRight className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setPinOpen(true)}
+                title={lang === 'ar' ? 'الرقم السري للتبديل' : 'Quick-switch PIN'}
+                aria-label={lang === 'ar' ? 'الرقم السري للتبديل' : 'Quick-switch PIN'}
+                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+              >
+                <Hash className="w-4 h-4" />
+              </button>
+              <button
                 onClick={() => setPwOpen(true)}
                 title={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
                 className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
@@ -183,6 +205,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         )}
       </aside>
       {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} />}
+      {pinOpen && <SetPinModal onClose={() => setPinOpen(false)} />}
+      {switchOpen && <SwitchUserModal onClose={() => setSwitchOpen(false)} />}
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
