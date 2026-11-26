@@ -120,6 +120,7 @@ export const HoursPage: React.FC = () => {
                 <th className="px-4 py-2 text-end">{ar ? 'إضافي' : 'Overtime'}</th>
                 <th className="px-4 py-2 text-end">{ar ? 'إجازات' : 'Leave'}</th>
                 <th className="px-4 py-2 text-end">{ar ? 'غياب' : 'Absent'}</th>
+                {report.employees.some((e: any) => e.total_pay !== undefined) && <th className="px-4 py-2 text-end">{ar ? 'المرتب' : 'Pay'}</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -144,6 +145,12 @@ export const HoursPage: React.FC = () => {
                     {e.leave_count ? e.leave_count : ''}{e.leave_count && e.permission_count ? ' + ' : ''}{e.permission_count ? `${ar ? 'إذن' : 'perm'} ${e.permission_hours}${ar ? 'س' : 'h'}` : ''}{!e.leave_count && !e.permission_count ? '-' : ''}
                   </td>
                   <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>{e.schedule_known ? e.absent_count : '-'}</td>
+                  {e.total_pay !== undefined && (
+                    <td className="px-4 py-2 text-end font-semibold" title={`${ar ? 'أساسي' : 'regular'}: ${e.regular_pay} + ${ar ? 'إضافي' : 'overtime'}: ${e.overtime_pay} (${e.overtime_paid_hours}${ar ? 'س' : 'h'} × ${e.overtime_multiplier})`}>
+                      {Math.round(e.total_pay).toLocaleString()}
+                      {e.overtime_paid_hours > 0 && <div className="text-[10px] font-normal text-emerald-700">+{e.overtime_pay.toLocaleString()} {ar ? 'إضافي' : 'OT'}</div>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

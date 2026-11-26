@@ -304,6 +304,8 @@ def list_users(
                 "salary": u.salary if current_user.role == "admin" else 0.0,
                 "shift_schedule": u.shift_schedule,
                 "weekly_off": u.weekly_off or "Friday",
+                "overtime_limit_hours": u.overtime_limit_hours if current_user.role == "admin" else None,
+                "overtime_multiplier": u.overtime_multiplier if current_user.role == "admin" else None,
                 "is_active": u.is_active,
                 "perm_allow": sorted(parse_override_list(u.perm_allow)),
                 "perm_deny": sorted(parse_override_list(u.perm_deny)),
