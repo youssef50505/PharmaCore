@@ -181,24 +181,24 @@ export const ReportsPage: React.FC = () => {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{lang === 'ar' ? 'إجمالي المبيعات' : 'Total Revenue'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{money(sum.total_sales)}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{money(sum.total_sales)}</div>
           {delta('total_sales')}
         </div>
         {sum.total_profit !== undefined && (
           <div className="bg-white p-4 rounded-2xl border border-slate-200">
             <div className="text-xs text-slate-500">{lang === 'ar' ? 'إجمالي الربح' : 'Gross Profit'}</div>
-            <div className="text-2xl font-extrabold text-teal-700 mt-1">{money(sum.total_profit)}</div>
+            <div className="text-xl sm:text-2xl font-extrabold text-teal-700 mt-1">{money(sum.total_profit)}</div>
             {delta('total_profit')}
           </div>
         )}
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{lang === 'ar' ? 'الفواتير المكتملة' : 'Completed Invoices'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{sum.total_transactions || 0}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{sum.total_transactions || 0}</div>
           {delta('total_transactions')}
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{lang === 'ar' ? 'متوسط الفاتورة' : 'Average Basket'}</div>
-          <div className="text-2xl font-extrabold text-indigo-700 mt-1">{money(sum.avg_ticket)}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-indigo-700 mt-1">{money(sum.avg_ticket)}</div>
           {delta('avg_ticket')}
         </div>
       </div>
@@ -250,12 +250,12 @@ export const ReportsPage: React.FC = () => {
                 {branchCmp.branches.map((b: any) => (
                   <tr key={b.branch_id}>
                     <td className="px-4 py-3 font-bold text-slate-900">{pick(b.name_en, b.name_ar)}</td>
-                    <td className="px-4 py-3 text-end font-bold text-teal-700">{money(b.total_sales)}</td>
+                    <td className="px-4 py-3 text-end font-bold text-teal-700 whitespace-nowrap">{money(b.total_sales)}</td>
                     <td className="px-4 py-3 text-end text-xs">{pctBadge(b.sales_change_pct)}</td>
-                    {b.total_profit !== undefined && <td className="px-4 py-3 text-end text-xs font-semibold text-indigo-700">{money(b.total_profit)}</td>}
+                    {b.total_profit !== undefined && <td className="px-4 py-3 text-end text-xs font-semibold text-indigo-700 whitespace-nowrap">{money(b.total_profit)}</td>}
                     {b.margin_pct !== undefined && <td className="px-4 py-3 text-end text-xs" dir="ltr">{b.margin_pct.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%</td>}
                     <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{b.invoices}</td>
-                    <td className="px-4 py-3 text-end text-xs text-slate-600">{money(b.avg_ticket)}</td>
+                    <td className="px-4 py-3 text-end text-xs text-slate-600 whitespace-nowrap">{money(b.avg_ticket)}</td>
                     <td className="px-4 py-3">
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                         <div className="h-full bg-teal-600" style={{ width: `${Math.min(100, b.share_pct)}%` }} />
@@ -336,12 +336,12 @@ export const ReportsPage: React.FC = () => {
                       <div className="text-[11px] text-slate-400 uppercase">{e.role}</div>
                     </td>
                     <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{e.transactions}</td>
-                    <td className="px-4 py-3 text-end text-xs font-semibold text-slate-600">{money(e.avg_ticket)}</td>
-                    <td className="px-4 py-3 text-end text-xs font-semibold text-amber-700">{money(e.discounts)}</td>
+                    <td className="px-4 py-3 text-end text-xs font-semibold text-slate-600 whitespace-nowrap">{money(e.avg_ticket)}</td>
+                    <td className="px-4 py-3 text-end text-xs font-semibold text-amber-700 whitespace-nowrap">{money(e.discounts)}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-rose-700">
                       {e.refunds_count} ({money(e.refunds_total)})
                     </td>
-                    <td className="px-4 py-3 text-end font-bold text-teal-700">{money(e.total)}</td>
+                    <td className="px-4 py-3 text-end font-bold text-teal-700 whitespace-nowrap">{money(e.total)}</td>
                   </tr>
                 ))}
                 {(!empData?.employees || empData.employees.length === 0) && (
