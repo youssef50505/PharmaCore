@@ -13,7 +13,7 @@ def payment_terms_days(terms: str) -> int:
 
 
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.pdfbase import pdfmetrics
@@ -319,13 +319,14 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
     base_font = "PCSans" if use_font else "Helvetica"
     bold_font = "PCSans-Bold" if use_font else "Helvetica-Bold"
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=28, rightMargin=28, topMargin=32, bottomMargin=28)
+    wide = len(headers) >= 9  # payroll/attendance sheets: landscape and smaller type so headers do not wrap
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4) if wide else A4, leftMargin=28, rightMargin=28, topMargin=32, bottomMargin=28)
     styles = getSampleStyleSheet()
     align = TA_RIGHT if rtl else TA_LEFT
     title_style = ParagraphStyle("t", parent=styles["Title"], fontName=bold_font, alignment=TA_RIGHT if rtl else TA_CENTER)
     sub_style = ParagraphStyle("s", parent=styles["Normal"], fontName=base_font, alignment=align)
-    cell_style = ParagraphStyle("c", parent=styles["Normal"], fontName=base_font, fontSize=8.5, leading=11, alignment=align)
-    head_style = ParagraphStyle("h", parent=cell_style, fontName=bold_font, fontSize=9, textColor=colors.white)
+    cell_style = ParagraphStyle("c", parent=styles["Normal"], fontName=base_font, fontSize=7.5 if wide else 8.5, leading=10 if wide else 11, alignment=align)
+    head_style = ParagraphStyle("h", parent=cell_style, fontName=bold_font, fontSize=7.5 if wide else 9, textColor=colors.white)
 
     def fmt(x) -> str:
         return _escape(shape_ar(x) if rtl else x)
@@ -349,8 +350,8 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
                 ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ("LEFTPADDING", (0, 0), (-1, -1), 3 if wide else 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 3 if wide else 6),
                 ("TOPPADDING", (0, 0), (-1, -1), 5),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
             ]
