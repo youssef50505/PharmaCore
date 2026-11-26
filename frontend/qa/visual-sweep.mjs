@@ -17,7 +17,12 @@
  * console/page/API problems. Default QA_OUT is ./qa-shots (gitignored).
  */
 import { chromium } from '@playwright/test';
+import { createRequire } from 'module';
 import fs from 'fs';
+
+const require = createRequire(import.meta.url);
+// QA_A11Y=1 runs an axe-core WCAG 2 A/AA scan on every page and records violations.
+const AXE_PATH = process.env.QA_A11Y ? require.resolve('axe-core/axe.min.js') : null;
 
 const BASE = process.env.QA_BASE_URL || 'http://localhost:5173';
 const OUT = process.env.QA_OUT || './qa-shots';
@@ -90,6 +95,14 @@ for (const [role, cfg] of Object.entries(ROLES)) {
       await openMobileDrawer(page);
       await page.getByRole('navigation').getByText(label, { exact: true }).click();
       await page.waitForTimeout(2500);
+      if (AXE_PATH) {
+        await page.addScriptTag({ path: AXE_PATH });
+        const violations = await page.evaluate(async () => {
+          const r = await window.axe.run({ runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } });
+          return r.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length, target: String(v.nodes[0]?.target?.[0] || '').slice(0, 120) }));
+        });
+        for (const v of violations) problems.push({ kind: 'a11y', text: `${v.impact} ${v.id} x${v.nodes} (${v.target})` });
+      }
       await page.screenshot({ path: `${OUT}/${role}/${pid}-en.png`, fullPage: true });
       await page.getByRole('button', { name: 'عربي', exact: true }).click();
       await page.waitForTimeout(900);

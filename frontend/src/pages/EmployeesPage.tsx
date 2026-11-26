@@ -245,6 +245,7 @@ export const EmployeesPage: React.FC = () => {
   const roleSelect = (u: any) =>
     isAdmin && u.id !== user?.id ? (
       <select
+        aria-label={`${ar ? 'وظيفة' : 'Role for'} ${u.full_name_en}`}
         value={u.role}
         onChange={(e) => update(u, { role: e.target.value }, ar ? 'تم تغيير الوظيفة' : 'Role changed')}
         className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs font-bold text-teal-800"

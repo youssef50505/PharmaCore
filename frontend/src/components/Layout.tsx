@@ -204,6 +204,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             {/* Branch Filter */}
             {page !== 'pos' && (!allowedPages || allowedPages.includes('dashboard')) && (
             <select
+              aria-label={t('allBranches')}
               value={selectedBranchId ?? ''}
               onChange={(e) => setSelectedBranchId(e.target.value ? Number(e.target.value) : null)}
               className="hidden sm:block text-xs font-semibold bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-slate-700 outline-none focus:border-teal-600 whitespace-nowrap max-w-[190px] shrink-0"

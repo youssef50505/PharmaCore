@@ -122,19 +122,19 @@ export const BranchesPage: React.FC = () => {
           <form onSubmit={handleTransfer} className="space-y-3 text-sm">
             <div>
               <label className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'من فرع' : 'From Branch'}</label>
-              <select value={trForm.from_branch_id} onChange={(e) => setTrForm({ ...trForm, from_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+              <select aria-label={lang === 'ar' ? 'من فرع' : 'From Branch'} value={trForm.from_branch_id} onChange={(e) => setTrForm({ ...trForm, from_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
             </div>
             <div>
               <label className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'إلى فرع' : 'To Branch'}</label>
-              <select value={trForm.to_branch_id} onChange={(e) => setTrForm({ ...trForm, to_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+              <select aria-label={lang === 'ar' ? 'إلى فرع' : 'To Branch'} value={trForm.to_branch_id} onChange={(e) => setTrForm({ ...trForm, to_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
             </div>
             <div>
               <label className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'الدواء' : 'Medicine'}</label>
-              <select required value={trForm.medicine_id} onChange={(e) => setTrForm({ ...trForm, medicine_id: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+              <select required aria-label={lang === 'ar' ? 'الدواء' : 'Medicine'} value={trForm.medicine_id} onChange={(e) => setTrForm({ ...trForm, medicine_id: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 <option value="">{lang === 'ar' ? '-- اختر الدواء --' : '-- Select Medicine --'}</option>
                 {medicines.map((m) => <option key={m.id} value={m.id}>{pick(m.name_en, m.name_ar)}</option>)}
               </select>

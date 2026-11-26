@@ -21,6 +21,7 @@ Terminal 3:
     node qa/visual-sweep.mjs admin           # one role
     node qa/visual-sweep.mjs admin finance,reports   # specific pages
     QA_VIEWPORT=375x812 node qa/visual-sweep.mjs     # mobile viewport
+    QA_A11Y=1 node qa/visual-sweep.mjs               # + axe-core WCAG 2 A/AA scan per page
 
 Output goes to `QA_OUT` (default `./qa-shots`): one PNG per page per language
 under `<role>/`, plus a `report-*.json` listing console/page/API problems per

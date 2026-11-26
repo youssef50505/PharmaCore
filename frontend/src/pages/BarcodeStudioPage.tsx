@@ -79,6 +79,7 @@ export const BarcodeStudioPage: React.FC = () => {
           {lang === 'ar' ? 'بحث بالباركود' : 'Lookup Barcode'}
         </button>
         <select
+          aria-label={lang === 'ar' ? 'اختر الدواء' : 'Select medicine'}
           value={selected?.id ?? ''}
           onChange={(e) => setSelected(medicines.find((m) => m.id === Number(e.target.value)) || null)}
           className="px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
@@ -145,6 +146,7 @@ export const BarcodeStudioPage: React.FC = () => {
               <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'طباعة ملصقات الباركود' : 'Printable Barcode Label Sheet'}</h3>
               <div className="flex items-center gap-2">
                 <input
+                  aria-label={lang === 'ar' ? 'عدد الملصقات' : 'Label copies'}
                   type="number"
                   min={1}
                   max={24}
