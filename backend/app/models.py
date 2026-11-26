@@ -403,3 +403,25 @@ class SystemSetting(Base):
     key = Column(String(80), primary_key=True)
     value = Column(Text, default="")
 
+
+
+class Shift(Base):
+    """A work shift with its cash drawer. One open shift per branch at a time."""
+    __tablename__ = "shifts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    opened_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    opened_at = Column(DateTime, default=local_now, index=True)
+    opening_cash = Column(Float, nullable=False, default=0.0)
+    closed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    closed_at = Column(DateTime, nullable=True)
+    expected_cash = Column(Float, nullable=True)   # worked out by the system at close time
+    counted_cash = Column(Float, nullable=True)    # what the person counted in the drawer
+    difference = Column(Float, nullable=True)      # counted - expected
+    status = Column(String(20), default="open", index=True)  # open, closed
+    notes = Column(String(255), default="")
+
+    branch = relationship("Branch")
+    opener = relationship("User", foreign_keys=[opened_by])
+    closer = relationship("User", foreign_keys=[closed_by])

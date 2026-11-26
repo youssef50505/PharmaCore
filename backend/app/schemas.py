@@ -243,3 +243,13 @@ class StockTransferCreate(BaseModel):
 class SettingsUpdate(BaseModel):
     settings: dict[str, str]
 
+
+
+class ShiftOpen(BaseModel):
+    branch_id: Optional[int] = None
+    opening_cash: float = Field(default=0.0, ge=0)
+
+
+class ShiftClose(BaseModel):
+    counted_cash: float = Field(ge=0)
+    notes: str = Field(default="", max_length=255)
