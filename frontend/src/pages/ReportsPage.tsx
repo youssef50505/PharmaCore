@@ -122,7 +122,7 @@ export const ReportsPage: React.FC = () => {
             <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-800">
                 {lang === 'ar' ? 'تقرير الحضور (شيت المرتبات)' : 'Attendance (payroll sheet)'}
-                <input type="month" value={attMonth} onChange={(e) => setAttMonth(e.target.value)} className="mt-1 block px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-normal" />
+                <input type="month" aria-label={lang === 'ar' ? 'الشهر' : 'Month'} value={attMonth} onChange={(e) => setAttMonth(e.target.value)} className="mt-1 block px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-normal" />
               </div>
               <div className="flex gap-1.5 shrink-0">
                 <button
@@ -178,9 +178,9 @@ export const ReportsPage: React.FC = () => {
               {lang === 'ar' ? `آخر ${n} يوم` : `Last ${n} days`}
             </button>
           ))}
-          <input type="date" value={anFrom} onChange={(e) => setAnFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+          <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={anFrom} onChange={(e) => setAnFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
           <span className="text-slate-400">→</span>
-          <input type="date" value={anTo} onChange={(e) => setAnTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+          <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={anTo} onChange={(e) => setAnTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
         </div>
       </div>
 
@@ -359,9 +359,9 @@ export const ReportsPage: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center gap-2 text-xs">
-              <input type="date" value={empFrom} onChange={(e) => setEmpFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+              <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={empFrom} onChange={(e) => setEmpFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
               <span className="text-slate-400">→</span>
-              <input type="date" value={empTo} onChange={(e) => setEmpTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+              <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={empTo} onChange={(e) => setEmpTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
             </div>
           </div>
           <div className="overflow-x-auto">
