@@ -409,6 +409,22 @@ def set_medicine_image(
     return {"image_url": med.image_url}
 
 
+@router.delete("/api/medicines/{medicine_id}/image")
+def delete_medicine_image(
+    medicine_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if not med:
+        raise HTTPException(status_code=404, detail="Medicine not found.")
+    db.query(MedicineImage).filter(MedicineImage.medicine_id == medicine_id).delete()
+    med.image_url = ""
+    log_audit(db, "MEDICINE_IMAGE_REMOVED", "medicine", str(medicine_id), "Box photo removed", user=current_user)
+    db.commit()
+    return {"image_url": ""}
+
+
 @router.get("/api/medicines/barcode/{barcode}")
 def lookup_medicine_by_barcode(
     barcode: str,
