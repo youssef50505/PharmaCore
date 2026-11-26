@@ -1,0 +1,137 @@
+import React, { useEffect, useState } from 'react';
+import { FileDown, FileSpreadsheet } from 'lucide-react';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
+import { apiDownload, apiRequest } from '../api';
+import { useApp } from '../context/AppContext';
+
+const REPORT_EXPORTS = [
+  { id: 'sales', en: 'Sales & Profit Report', ar: 'تقرير المبيعات والأرباح' },
+  { id: 'inventory', en: 'Inventory Valuation', ar: 'تقييم المخزون' },
+  { id: 'low_stock', en: 'Low-Stock Medicines', ar: 'تقرير النواقص' },
+  { id: 'expired', en: 'Expired & Near-Expiry', ar: 'المنتهي وقريب الصلاحية' },
+  { id: 'financial', en: 'Financial & Expenses', ar: 'التقرير المالي والمصروفات' },
+  { id: 'suppliers', en: 'Suppliers & Payables', ar: 'تقرير الموردين' },
+];
+
+export const ReportsPage: React.FC = () => {
+  const { lang, pick, money, selectedBranchId, notify } = useApp();
+  const [data, setData] = useState<any>(null);
+
+  useEffect(() => {
+    const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
+    apiRequest(`/api/reports/analytics${qs}`).then(setData).catch((e) => notify(e.message, 'error'));
+  }, [selectedBranchId]);
+
+  const dl = async (type: string, fmt: 'pdf' | 'xlsx') => {
+    try {
+      const qs = new URLSearchParams({ report_type: type, fmt });
+      if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+      await apiDownload(`/api/reports/export?${qs.toString()}`, `pharmacore_${type}.${fmt}`);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const sum = data?.summary || {};
+
+  return (
+    <div className="space-y-6">
+      {/* Export Center */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5">
+        <h3 className="font-bold text-slate-900 mb-3">
+          {lang === 'ar' ? 'مركز تصدير التقارير (PDF و Excel)' : 'One-Click Export Center (PDF & Excel)'}
+        </h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {REPORT_EXPORTS.map((r) => (
+            <div key={r.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-800">{lang === 'ar' ? r.ar : r.en}</div>
+              <div className="flex gap-1.5 shrink-0">
+                <button
+                  onClick={() => dl(r.id, 'pdf')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" /> PDF
+                </button>
+                <button
+                  onClick={() => dl(r.id, 'xlsx')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Summary KPIs */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200">
+          <div className="text-xs text-slate-500">Total Revenue</div>
+          <div className="text-2xl font-extrabold text-slate-900 mt-1">{money(sum.total_sales)}</div>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200">
+          <div className="text-xs text-slate-500">Gross Profit</div>
+          <div className="text-2xl font-extrabold text-teal-700 mt-1">{money(sum.total_profit)}</div>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200">
+          <div className="text-xs text-slate-500">Completed Invoices</div>
+          <div className="text-2xl font-extrabold text-slate-900 mt-1">{sum.total_transactions || 0}</div>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200">
+          <div className="text-xs text-slate-500">Average Basket</div>
+          <div className="text-2xl font-extrabold text-indigo-700 mt-1">{money(sum.avg_ticket)}</div>
+        </div>
+      </div>
+
+      {/* Category Revenue Chart */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5">
+        <h3 className="font-bold text-slate-900 mb-4">{lang === 'ar' ? 'الإيرادات حسب التصنيف الدوائي' : 'Revenue by Medicine Category (EGP)'}</h3>
+        <div className="h-64" dir="ltr">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={data?.category_breakdown || []}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <XAxis dataKey="category" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} />
+              <Tooltip />
+              <Bar dataKey="revenue" fill="#0d9488" radius={[8, 8, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      {/* Top Profit & Employee Performance */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5">
+          <h3 className="font-bold text-slate-900 mb-3">{lang === 'ar' ? 'الأصناف الأعلى ربحية' : 'Highest-Profit Medicines'}</h3>
+          <div className="space-y-2">
+            {(data?.highest_profit || []).map((m: any) => (
+              <div key={m.medicine_id} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
+                <div>
+                  <div className="font-bold text-slate-900">{pick(m.name_en, m.name_ar)}</div>
+                  <div className="text-slate-400">{m.units_sold} units • Rev: {money(m.revenue)}</div>
+                </div>
+                <div className="font-extrabold text-emerald-700">{money(m.profit)}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-5">
+          <h3 className="font-bold text-slate-900 mb-3">{lang === 'ar' ? 'أداء الموظفين في المبيعات' : 'Employee Sales Performance'}</h3>
+          <div className="space-y-2">
+            {(data?.employee_performance || []).map((e: any, idx: number) => (
+              <div key={idx} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
+                <div>
+                  <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
+                  <div className="text-slate-400 uppercase">{e.role} • {e.transactions} invoices</div>
+                </div>
+                <div className="font-extrabold text-teal-700">{money(e.revenue)}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,380 @@
+import React, { useEffect, useState } from 'react';
+import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCircle } from 'lucide-react';
+import { apiRequest } from '../api';
+import { useApp } from '../context/AppContext';
+
+export const InventoryPage: React.FC = () => {
+  const { user, lang, pick, money, selectedBranchId, notify, setPage } = useApp();
+  const [data, setData] = useState<any>(null);
+  const [tab, setTab] = useState<'batches' | 'adjust' | 'stocktake' | 'reorder' | 'movements'>('batches');
+  const [counts, setCounts] = useState<Record<number, string>>({});
+  const [adjForm, setAdjForm] = useState({
+    batch_id: '',
+    movement_type: 'adjustment_in',
+    quantity: 5,
+    reason: '',
+  });
+
+  const canEdit = user && ['admin', 'pharmacist', 'inventory_manager'].includes(user.role);
+
+  const load = async () => {
+    const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
+    const res = await apiRequest(`/api/inventory/overview${qs}`);
+    setData(res);
+  };
+
+  useEffect(() => {
+    load();
+  }, [selectedBranchId]);
+
+  const handleAdjust = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const batch = (data?.batches || []).find((b: any) => b.id === Number(adjForm.batch_id));
+    if (!batch) {
+      notify('Please select a batch', 'error');
+      return;
+    }
+    try {
+      await apiRequest('/api/inventory/adjust', {
+        method: 'POST',
+        body: JSON.stringify({
+          medicine_id: batch.medicine_id,
+          batch_id: batch.id,
+          branch_id: batch.branch_id,
+          movement_type: adjForm.movement_type,
+          quantity: Number(adjForm.quantity),
+          reason: adjForm.reason || adjForm.movement_type,
+        }),
+      });
+      notify(lang === 'ar' ? 'تم تحديث رصيد المخزون بنجاح' : 'Inventory adjusted successfully');
+      setAdjForm({ ...adjForm, quantity: 5, reason: '' });
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const handleStocktake = async () => {
+    const items = Object.entries(counts)
+      .filter(([, val]) => val !== '')
+      .map(([batchId, val]) => ({
+        batch_id: Number(batchId),
+        physical_quantity: Math.max(0, Number(val)),
+        reason: 'Physical stocktake verification',
+      }));
+    if (items.length === 0) {
+      notify('Enter physical counts for at least one batch first.', 'info');
+      return;
+    }
+    try {
+      const res = await apiRequest<{ adjusted_count: number }>('/api/inventory/stocktake', {
+        method: 'POST',
+        body: JSON.stringify(items),
+      });
+      notify(`Stocktake applied (${res.adjusted_count} batches adjusted)`);
+      setCounts({});
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const val = data?.valuation || {};
+
+  return (
+    <div className="space-y-5">
+      {/* Valuation Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200">
+          <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'إجمالي العبوات النشطة' : 'Total Active Units'}</div>
+          <div className="text-2xl font-extrabold text-slate-900 mt-1">{(val.total_active_units || 0).toLocaleString()}</div>
+          <div className="text-[11px] text-slate-400">{val.total_batches || 0} {lang === 'ar' ? 'تشغيلة' : 'active batches'}</div>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200">
+          <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'تقييم التكلفة' : 'Cost Valuation'}</div>
+          <div className="text-2xl font-extrabold text-slate-900 mt-1">{money(val.cost_value)}</div>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200">
+          <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'قيمة البيع المتوقعة' : 'Retail Valuation'}</div>
+          <div className="text-2xl font-extrabold text-teal-700 mt-1">{money(val.retail_value)}</div>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200">
+          <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'هامش الربح المتوقع' : 'Potential Gross Profit'}</div>
+          <div className="text-2xl font-extrabold text-emerald-700 mt-1">{money(val.potential_profit)}</div>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: 'batches', labelEn: 'Batch Stock', labelAr: 'أرصدة التشغيلات', icon: Boxes },
+          { id: 'reorder', labelEn: `Reorder Suggestions (${data?.reorder_suggestions?.length || 0})`, labelAr: `اقتراحات إعادة الطلب (${data?.reorder_suggestions?.length || 0})`, icon: AlertTriangle },
+          { id: 'adjust', labelEn: 'Adjust / Damage / Return', labelAr: 'تسوية / تالف / مرتجع', icon: ArrowRightLeft },
+          { id: 'stocktake', labelEn: 'Physical Stocktake', labelAr: 'الجرد الفعلي', icon: ClipboardCheck },
+          { id: 'movements', labelEn: 'Movement Ledger', labelAr: 'سجل الحركات', icon: History },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              onClick={() => setTab(item.id as any)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
+                tab === item.id
+                  ? 'bg-teal-700 text-white border-teal-700'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              {lang === 'ar' ? item.labelAr : item.labelEn}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Tab Content */}
+      {tab === 'batches' && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
+              <tr>
+                <th className="px-4 py-3 text-start">Medicine</th>
+                <th className="px-4 py-3 text-start">Branch</th>
+                <th className="px-4 py-3 text-start">Batch #</th>
+                <th className="px-4 py-3 text-start">Expiry</th>
+                <th className="px-4 py-3 text-center">Qty</th>
+                <th className="px-4 py-3 text-end">Cost Value</th>
+                <th className="px-4 py-3 text-center">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(data?.batches || []).map((b: any) => (
+                <tr key={b.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3 font-semibold text-slate-900">{pick(b.medicine_name_en, b.medicine_name_ar)}</td>
+                  <td className="px-4 py-3 text-xs text-slate-600">{pick(b.branch_name_en, b.branch_name_ar)}</td>
+                  <td className="px-4 py-3 font-mono text-xs">{b.batch_number}</td>
+                  <td className="px-4 py-3 text-xs">
+                    {b.expiry_date} <span className="text-slate-400">({b.days_left}d)</span>
+                  </td>
+                  <td className="px-4 py-3 text-center font-bold">{b.quantity}</td>
+                  <td className="px-4 py-3 text-end text-xs font-semibold">{money(b.quantity * b.purchase_price)}</td>
+                  <td className="px-4 py-3 text-center">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
+                        b.status === 'expired'
+                          ? 'bg-rose-100 text-rose-700'
+                          : b.status === 'active'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {b.status}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {tab === 'reorder' && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+            <h3 className="font-bold text-sm">{lang === 'ar' ? 'أصناف تحت الحد الأدنى تحتاج إعادة طلب' : 'Automatic Reorder Suggestions'}</h3>
+            <button
+              onClick={() => setPage('suppliers')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+            >
+              <PlusCircle className="w-4 h-4" />
+              {lang === 'ar' ? 'إنشاء أمر شراء' : 'Create Purchase Order'}
+            </button>
+          </div>
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
+              <tr>
+                <th className="px-4 py-3 text-start">Medicine</th>
+                <th className="px-4 py-3 text-center">Available</th>
+                <th className="px-4 py-3 text-center">Min Stock</th>
+                <th className="px-4 py-3 text-center">Suggested Qty</th>
+                <th className="px-4 py-3 text-end">Est. Cost</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(data?.reorder_suggestions || []).map((r: any) => (
+                <tr key={r.medicine_id}>
+                  <td className="px-4 py-3 font-bold text-slate-900">{pick(r.name_en, r.name_ar)}</td>
+                  <td className="px-4 py-3 text-center font-bold text-rose-600">{r.available_quantity}</td>
+                  <td className="px-4 py-3 text-center">{r.min_stock}</td>
+                  <td className="px-4 py-3 text-center font-bold text-teal-700">+{r.suggested_order_qty}</td>
+                  <td className="px-4 py-3 text-end font-semibold">{money(r.estimated_cost)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {tab === 'adjust' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 max-w-xl">
+          <h3 className="font-bold text-slate-900 mb-4">{lang === 'ar' ? 'تسوية مخزون أو تسجيل تالف' : 'Stock Adjustment / Damage / Return'}</h3>
+          {!canEdit ? (
+            <p className="text-sm text-rose-600">Insufficient role permissions to adjust stock.</p>
+          ) : (
+            <form onSubmit={handleAdjust} className="space-y-4 text-sm">
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Select Medicine Batch *</label>
+                <select
+                  required
+                  value={adjForm.batch_id}
+                  onChange={(e) => setAdjForm({ ...adjForm, batch_id: e.target.value })}
+                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 bg-white"
+                >
+                  <option value="">-- Choose Batch --</option>
+                  {(data?.batches || []).map((b: any) => (
+                    <option key={b.id} value={b.id}>
+                      {pick(b.medicine_name_en, b.medicine_name_ar)} | {b.batch_number} ({pick(b.branch_name_en, b.branch_name_ar)}) — Qty: {b.quantity}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">Movement Type</label>
+                  <select
+                    value={adjForm.movement_type}
+                    onChange={(e) => setAdjForm({ ...adjForm, movement_type: e.target.value })}
+                    className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 bg-white"
+                  >
+                    <option value="adjustment_in">Stock Increase (+)</option>
+                    <option value="adjustment_out">Stock Decrease (-)</option>
+                    <option value="damage">Damaged / Broken Write-off (-)</option>
+                    <option value="return_supplier">Return to Supplier (-)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">Quantity</label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={adjForm.quantity}
+                    onChange={(e) => setAdjForm({ ...adjForm, quantity: Number(e.target.value) })}
+                    className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Reason / Notes *</label>
+                <input
+                  required
+                  value={adjForm.reason}
+                  onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })}
+                  placeholder="e.g. Crushed box during delivery, shelf audit correction..."
+                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200"
+                />
+              </div>
+              <button type="submit" className="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+                {lang === 'ar' ? 'تأكيد التسوية' : 'Apply Stock Adjustment'}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {tab === 'stocktake' && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+            <div>
+              <h3 className="font-bold text-sm">{lang === 'ar' ? 'الجرد الفعلي للتشغيلات' : 'Physical Stocktake & Variance'}</h3>
+              <p className="text-xs text-slate-500">Enter actual counted quantities to automatically compute and record stock variances.</p>
+            </div>
+            {canEdit && (
+              <button
+                onClick={handleStocktake}
+                className="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+              >
+                {lang === 'ar' ? 'اعتماد فروقات الجرد' : 'Apply Stocktake Counts'}
+              </button>
+            )}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
+                <tr>
+                  <th className="px-4 py-3 text-start">Medicine & Batch</th>
+                  <th className="px-4 py-3 text-center">System Qty</th>
+                  <th className="px-4 py-3 text-center">Physical Count</th>
+                  <th className="px-4 py-3 text-center">Variance</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(data?.batches || []).slice(0, 25).map((b: any) => {
+                  const valStr = counts[b.id] ?? '';
+                  const diff = valStr === '' ? 0 : Number(valStr) - b.quantity;
+                  return (
+                    <tr key={b.id}>
+                      <td className="px-4 py-2.5">
+                        <div className="font-semibold text-xs">{pick(b.medicine_name_en, b.medicine_name_ar)}</div>
+                        <div className="text-[11px] font-mono text-slate-400">{b.batch_number} • {pick(b.branch_name_en, b.branch_name_ar)}</div>
+                      </td>
+                      <td className="px-4 py-2.5 text-center font-bold">{b.quantity}</td>
+                      <td className="px-4 py-2.5 text-center">
+                        <input
+                          type="number"
+                          min={0}
+                          value={valStr}
+                          placeholder={String(b.quantity)}
+                          onChange={(e) => setCounts({ ...counts, [b.id]: e.target.value })}
+                          className="w-24 px-2.5 py-1 rounded-lg border border-slate-200 text-center text-xs"
+                        />
+                      </td>
+                      <td className={`px-4 py-2.5 text-center font-bold text-xs ${diff > 0 ? 'text-emerald-700' : diff < 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                        {valStr === '' ? '-' : diff > 0 ? `+${diff}` : diff}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'movements' && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
+              <tr>
+                <th className="px-4 py-3 text-start">Date</th>
+                <th className="px-4 py-3 text-start">Medicine / Batch</th>
+                <th className="px-4 py-3 text-start">Type</th>
+                <th className="px-4 py-3 text-center">Change</th>
+                <th className="px-4 py-3 text-start">Reason</th>
+                <th className="px-4 py-3 text-start">User</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(data?.movements || []).map((mv: any) => (
+                <tr key={mv.id}>
+                  <td className="px-4 py-2.5 text-xs text-slate-500">{new Date(mv.created_at).toLocaleString()}</td>
+                  <td className="px-4 py-2.5">
+                    <div className="font-semibold text-xs">{pick(mv.medicine_name_en, mv.medicine_name_ar)}</div>
+                    <div className="text-[11px] font-mono text-slate-400">{mv.batch_number}</div>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-bold uppercase">{mv.movement_type}</span>
+                  </td>
+                  <td className={`px-4 py-2.5 text-center font-bold text-xs ${mv.quantity_change >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                    {mv.quantity_change > 0 ? `+${mv.quantity_change}` : mv.quantity_change}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-slate-600">{mv.reason}</td>
+                  <td className="px-4 py-2.5 text-xs text-slate-500">{mv.user_name}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+};

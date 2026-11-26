@@ -1,0 +1,1067 @@
+import csv
+import io
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
+from sqlalchemy import func, or_, update
+from sqlalchemy.orm import Session, joinedload
+
+from ..database import WRITE_LOCK, get_db
+from ..models import (
+    Branch,
+    Customer,
+    Medicine,
+    MedicineBatch,
+    Notification,
+    PurchaseOrder,
+    Sale,
+    SaleItem,
+    StockMovement,
+    User,
+)
+from ..schemas import BatchCreate, LoginRequest, MedicineCreate, MedicineUpdate, SaleCreate
+from ..security import (
+    check_login_rate_limit,
+    clear_failed_logins,
+    create_access_token,
+    get_current_user,
+    log_audit,
+    record_failed_login,
+    require_roles,
+    verify_password,
+)
+from ..services import (
+    D,
+    allocate_fefo_batches,
+    atomic_deduct_batch,
+    build_sale_receipt_pdf,
+    get_settings_dict,
+    money_float,
+    money_round,
+    next_sequence_number,
+    sanitize_csv_cell,
+    serialize_medicine,
+)
+
+router = APIRouter()
+
+
+# =========================
+# 1. AUTHENTICATION
+# =========================
+@router.post("/api/auth/login")
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    uname = payload.username.strip()
+    rate_key = f"login:{uname.lower()}"
+    check_login_rate_limit(rate_key)
+
+    user = db.query(User).filter(User.username == uname).first()
+    if not user or not verify_password(payload.password, user.password_hash):
+        record_failed_login(rate_key)
+        log_audit(
+            db,
+            action="LOGIN_FAILED",
+            entity_type="user",
+            details=f"Failed login attempt for username '{uname}'",
+            username=uname,
+            severity="warning",
+            request=request,
+        )
+        db.add(
+            Notification(
+                title_en="Failed Login Attempt",
+                title_ar="محاولة تسجيل دخول فاشلة",
+                message_en=f"Failed authentication attempt for username '{uname}'.",
+                message_ar=f"فشلت محاولة تسجيل الدخول لاسم المستخدم '{uname}'.",
+                category="security",
+                severity="warning",
+            )
+        )
+        db.commit()
+        raise HTTPException(status_code=401, detail="Invalid username or password.")
+
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="Account is deactivated. Contact administrator.")
+
+    clear_failed_logins(rate_key)
+    user.last_login = datetime.now()
+    log_audit(
+        db,
+        action="LOGIN_SUCCESS",
+        entity_type="user",
+        entity_id=str(user.id),
+        details=f"User {user.username} ({user.role}) logged in.",
+        user=user,
+        request=request,
+    )
+    db.commit()
+
+    token = create_access_token(user)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": {
+            "id": user.id,
+            "username": user.username,
+            "full_name_en": user.full_name_en,
+            "full_name_ar": user.full_name_ar,
+            "role": user.role,
+            "branch_id": user.branch_id,
+            "branch_name_en": user.branch.name_en if user.branch else "",
+            "branch_name_ar": user.branch.name_ar if user.branch else "",
+            "email": user.email,
+        },
+    }
+
+
+@router.get("/api/auth/me")
+def get_me(current_user: User = Depends(get_current_user)):
+    return {
+        "id": current_user.id,
+        "username": current_user.username,
+        "full_name_en": current_user.full_name_en,
+        "full_name_ar": current_user.full_name_ar,
+        "role": current_user.role,
+        "branch_id": current_user.branch_id,
+        "branch_name_en": current_user.branch.name_en if current_user.branch else "",
+        "branch_name_ar": current_user.branch.name_ar if current_user.branch else "",
+        "email": current_user.email,
+    }
+
+
+# =========================
+# 2. DASHBOARD
+# =========================
+@router.get("/api/dashboard/summary")
+def dashboard_summary(
+    branch_id: Optional[int] = Query(default=None),
+    period: str = Query(default="daily", pattern="^(daily|weekly|monthly)$"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    today = date.today()
+    today_start = datetime.combine(today, datetime.min.time())
+
+    sales_q = db.query(Sale).filter(Sale.status == "completed")
+    if branch_id:
+        sales_q = sales_q.filter(Sale.branch_id == branch_id)
+
+    today_sales = sales_q.filter(Sale.created_at >= today_start).all()
+    total_sales_today = money_float(sum((D(s.total_amount) for s in today_sales), Decimal("0")))
+    total_profit_today = money_float(sum((D(s.total_amount) - D(s.total_cost) for s in today_sales), Decimal("0")))
+    transactions_today = len(today_sales)
+
+    meds = (
+        db.query(Medicine)
+        .options(joinedload(Medicine.batches).joinedload(MedicineBatch.branch))
+        .filter(Medicine.is_active == True)
+        .all()
+    )
+    serialized_meds = [serialize_medicine(m, branch_id) for m in meds]
+    total_medicines = len(serialized_meds)
+    total_stock_units = sum(m["available_quantity"] for m in serialized_meds)
+    low_stock_items = [m for m in serialized_meds if m["is_low_stock"]]
+    near_expiry_items = [m for m in serialized_meds if m["is_near_expiry"]]
+
+    batches_q = db.query(MedicineBatch).filter(MedicineBatch.quantity > 0)
+    if branch_id:
+        batches_q = batches_q.filter(MedicineBatch.branch_id == branch_id)
+    all_batches = batches_q.all()
+    expired_batches_count = sum(1 for b in all_batches if b.expiry_date <= today or b.status == "expired")
+    near_expiry_batches_count = sum(
+        1 for b in all_batches if b.status == "active" and today < b.expiry_date <= today + timedelta(days=60)
+    )
+    inventory_value_cost = money_float(
+        sum((D(b.quantity) * D(b.purchase_price) for b in all_batches if b.status == "active" and b.expiry_date > today), Decimal("0"))
+    )
+
+    po_q = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(["pending", "partial", "ordered"]))
+    if branch_id:
+        po_q = po_q.filter(PurchaseOrder.branch_id == branch_id)
+    pending_orders = po_q.count()
+
+    chart_data = []
+    if period == "daily":
+        for i in range(13, -1, -1):
+            d = today - timedelta(days=i)
+            d_start = datetime.combine(d, datetime.min.time())
+            d_end = datetime.combine(d + timedelta(days=1), datetime.min.time())
+            day_sales = sales_q.filter(Sale.created_at >= d_start, Sale.created_at < d_end).all()
+            chart_data.append(
+                {
+                    "label": d.strftime("%b %d"),
+                    "sales": money_float(sum((D(s.total_amount) for s in day_sales), Decimal("0"))),
+                    "profit": money_float(sum((D(s.total_amount) - D(s.total_cost) for s in day_sales), Decimal("0"))),
+                    "transactions": len(day_sales),
+                }
+            )
+    elif period == "weekly":
+        for w in range(5, -1, -1):
+            end_d = today - timedelta(days=w * 7)
+            start_d = end_d - timedelta(days=6)
+            w_sales = sales_q.filter(
+                Sale.created_at >= datetime.combine(start_d, datetime.min.time()),
+                Sale.created_at < datetime.combine(end_d + timedelta(days=1), datetime.min.time()),
+            ).all()
+            chart_data.append(
+                {
+                    "label": f"{start_d.strftime('%b %d')}",
+                    "sales": money_float(sum((D(s.total_amount) for s in w_sales), Decimal("0"))),
+                    "profit": money_float(sum((D(s.total_amount) - D(s.total_cost) for s in w_sales), Decimal("0"))),
+                    "transactions": len(w_sales),
+                }
+            )
+    else:
+        for m_offset in range(5, -1, -1):
+            ref = today.replace(day=1) - timedelta(days=m_offset * 30)
+            m_start = ref.replace(day=1)
+            next_m = (m_start + timedelta(days=32)).replace(day=1)
+            m_sales = sales_q.filter(
+                Sale.created_at >= datetime.combine(m_start, datetime.min.time()),
+                Sale.created_at < datetime.combine(next_m, datetime.min.time()),
+            ).all()
+            chart_data.append(
+                {
+                    "label": m_start.strftime("%b %Y"),
+                    "sales": money_float(sum((D(s.total_amount) for s in m_sales), Decimal("0"))),
+                    "profit": money_float(sum((D(s.total_amount) - D(s.total_cost) for s in m_sales), Decimal("0"))),
+                    "transactions": len(m_sales),
+                }
+            )
+
+    best_q = (
+        db.query(
+            SaleItem.medicine_id,
+            SaleItem.medicine_name_en,
+            SaleItem.medicine_name_ar,
+            func.sum(SaleItem.quantity).label("units_sold"),
+            func.sum(SaleItem.line_total).label("revenue"),
+        )
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.status == "completed")
+    )
+    if branch_id:
+        best_q = best_q.filter(Sale.branch_id == branch_id)
+    best_sellers = [
+        {
+            "medicine_id": r.medicine_id,
+            "name_en": r.medicine_name_en,
+            "name_ar": r.medicine_name_ar,
+            "units_sold": int(r.units_sold or 0),
+            "revenue": money_float(D(r.revenue or 0)),
+        }
+        for r in best_q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar)
+        .order_by(func.sum(SaleItem.quantity).desc())
+        .limit(7)
+        .all()
+    ]
+
+    recent_sales = (
+        sales_q.options(joinedload(Sale.cashier), joinedload(Sale.customer), joinedload(Sale.branch))
+        .order_by(Sale.created_at.desc())
+        .limit(8)
+        .all()
+    )
+
+    unread_notifications = db.query(Notification).filter(Notification.is_read == False).count()
+    recent_alerts = db.query(Notification).order_by(Notification.created_at.desc()).limit(5).all()
+
+    return {
+        "kpis": {
+            "total_sales_today": total_sales_today,
+            "total_profit_today": total_profit_today,
+            "transactions_today": transactions_today,
+            "total_medicines": total_medicines,
+            "total_stock_units": total_stock_units,
+            "inventory_value_cost": inventory_value_cost,
+            "low_stock_count": len(low_stock_items),
+            "expired_batches_count": expired_batches_count,
+            "near_expiry_batches_count": near_expiry_batches_count,
+            "pending_orders": pending_orders,
+            "unread_notifications": unread_notifications,
+        },
+        "sales_chart": chart_data,
+        "best_sellers": best_sellers,
+        "low_stock_alerts": low_stock_items[:6],
+        "near_expiry_alerts": near_expiry_items[:6],
+        "recent_transactions": [
+            {
+                "id": s.id,
+                "invoice_number": s.invoice_number,
+                "branch_name_en": s.branch.name_en if s.branch else "",
+                "branch_name_ar": s.branch.name_ar if s.branch else "",
+                "customer_name": s.customer.name_en if s.customer else "Walk-in",
+                "customer_name_ar": s.customer.name_ar if s.customer else "عميل نقدي",
+                "cashier_name": s.cashier.full_name_en if s.cashier else "",
+                "total_amount": s.total_amount,
+                "payment_method": s.payment_method,
+                "status": s.status,
+                "created_at": s.created_at.isoformat(),
+            }
+            for s in recent_sales
+        ],
+        "notifications": [
+            {
+                "id": n.id,
+                "title_en": n.title_en,
+                "title_ar": n.title_ar,
+                "message_en": n.message_en,
+                "message_ar": n.message_ar,
+                "category": n.category,
+                "severity": n.severity,
+                "is_read": n.is_read,
+                "created_at": n.created_at.isoformat(),
+            }
+            for n in recent_alerts
+        ],
+    }
+
+
+# =========================
+# 3. MEDICINE MANAGEMENT
+# =========================
+@router.get("/api/medicines")
+def list_medicines(
+    search: str = Query(default=""),
+    category: str = Query(default=""),
+    dosage_form: str = Query(default=""),
+    branch_id: Optional[int] = Query(default=None),
+    include_inactive: bool = Query(default=False),
+    low_stock_only: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    q = db.query(Medicine).options(joinedload(Medicine.batches).joinedload(MedicineBatch.branch))
+    if not include_inactive:
+        q = q.filter(Medicine.is_active == True)
+    if search.strip():
+        like = f"%{search.strip()}%"
+        q = q.filter(
+            or_(
+                Medicine.name_en.ilike(like),
+                Medicine.name_ar.ilike(like),
+                Medicine.brand_name.ilike(like),
+                Medicine.active_ingredient.ilike(like),
+                Medicine.barcode.ilike(like),
+            )
+        )
+    if category:
+        q = q.filter(Medicine.category == category)
+    if dosage_form:
+        q = q.filter(Medicine.dosage_form == dosage_form)
+
+    items = [serialize_medicine(m, branch_id) for m in q.order_by(Medicine.name_en.asc()).all()]
+    if low_stock_only:
+        items = [i for i in items if i["is_low_stock"]]
+    return items
+
+
+@router.get("/api/medicines/barcode/{barcode}")
+def lookup_medicine_by_barcode(
+    barcode: str,
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    med = (
+        db.query(Medicine)
+        .options(joinedload(Medicine.batches).joinedload(MedicineBatch.branch))
+        .filter(Medicine.barcode == barcode.strip())
+        .first()
+    )
+    if not med:
+        raise HTTPException(status_code=404, detail="No medicine found matching this barcode.")
+    return serialize_medicine(med, branch_id)
+
+
+@router.get("/api/medicines/export/csv")
+def export_medicines_csv(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    meds = db.query(Medicine).options(joinedload(Medicine.batches)).order_by(Medicine.id.asc()).all()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "barcode",
+            "name_en",
+            "name_ar",
+            "brand_name",
+            "active_ingredient",
+            "category",
+            "manufacturer",
+            "dosage_form",
+            "strength",
+            "package_size",
+            "purchase_price",
+            "selling_price",
+            "min_stock",
+            "requires_prescription",
+            "storage_requirements",
+        ]
+    )
+    for m in meds:
+        writer.writerow(
+            [
+                sanitize_csv_cell(m.barcode),
+                sanitize_csv_cell(m.name_en),
+                sanitize_csv_cell(m.name_ar),
+                sanitize_csv_cell(m.brand_name),
+                sanitize_csv_cell(m.active_ingredient),
+                sanitize_csv_cell(m.category),
+                sanitize_csv_cell(m.manufacturer),
+                sanitize_csv_cell(m.dosage_form),
+                sanitize_csv_cell(m.strength),
+                sanitize_csv_cell(m.package_size),
+                m.purchase_price,
+                m.selling_price,
+                m.min_stock,
+                m.requires_prescription,
+                sanitize_csv_cell(m.storage_requirements),
+            ]
+        )
+    return Response(
+        content=buf.getvalue().encode("utf-8-sig"),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=medicines_catalog.csv"},
+    )
+
+
+@router.post("/api/medicines/import/csv")
+async def import_medicines_csv(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    raw_bytes = await file.read()
+    if len(raw_bytes) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="CSV file exceeds 5 MB limit.")
+    try:
+        raw = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=400, detail="CSV must be UTF-8 encoded.")
+
+    reader = csv.DictReader(io.StringIO(raw))
+    created = 0
+    updated = 0
+    for idx, row in enumerate(reader, start=2):
+        barcode = (row.get("barcode") or "").strip()
+        name_en = (row.get("name_en") or "").strip()
+        if not barcode or not name_en:
+            continue
+        try:
+            p_price = float(row.get("purchase_price") or 0)
+            s_price = float(row.get("selling_price") or 0)
+            m_stock = int(row.get("min_stock") or 15)
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid numeric value in CSV row {idx}.")
+        if p_price < 0 or s_price < 0 or m_stock < 0:
+            raise HTTPException(status_code=400, detail=f"Negative price or stock not allowed in CSV row {idx}.")
+
+        existing = db.query(Medicine).filter(Medicine.barcode == barcode).first()
+        if existing:
+            existing.name_en = name_en
+            existing.name_ar = (row.get("name_ar") or existing.name_ar).strip()
+            existing.active_ingredient = (row.get("active_ingredient") or existing.active_ingredient).strip()
+            existing.purchase_price = p_price
+            existing.selling_price = s_price
+            updated += 1
+        else:
+            db.add(
+                Medicine(
+                    barcode=barcode,
+                    name_en=name_en,
+                    name_ar=(row.get("name_ar") or name_en).strip(),
+                    brand_name=(row.get("brand_name") or "").strip(),
+                    active_ingredient=(row.get("active_ingredient") or "").strip(),
+                    category=(row.get("category") or "General").strip(),
+                    manufacturer=(row.get("manufacturer") or "").strip(),
+                    dosage_form=(row.get("dosage_form") or "Tablet").strip(),
+                    strength=(row.get("strength") or "").strip(),
+                    package_size=(row.get("package_size") or "").strip(),
+                    purchase_price=p_price,
+                    selling_price=s_price,
+                    min_stock=m_stock,
+                    requires_prescription=str(row.get("requires_prescription", "")).lower() in ("true", "1", "yes"),
+                    storage_requirements=(row.get("storage_requirements") or "Room temp (<25°C)").strip(),
+                )
+            )
+            created += 1
+    log_audit(db, "MEDICINES_IMPORTED", "medicine", details=f"CSV import: {created} created, {updated} updated.", user=current_user)
+    db.commit()
+    return {"created": created, "updated": updated}
+
+
+@router.post("/api/medicines")
+def create_medicine(
+    payload: MedicineCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    if db.query(Medicine).filter(Medicine.barcode == payload.barcode.strip()).first():
+        raise HTTPException(status_code=400, detail="A medicine with this barcode already exists.")
+    if payload.manufacture_date and payload.expiry_date and payload.expiry_date <= payload.manufacture_date:
+        raise HTTPException(status_code=400, detail="Expiry date must be after manufacture date.")
+
+    med = Medicine(
+        name_en=payload.name_en.strip(),
+        name_ar=payload.name_ar.strip(),
+        brand_name=payload.brand_name.strip(),
+        active_ingredient=payload.active_ingredient.strip(),
+        barcode=payload.barcode.strip(),
+        category=payload.category.strip(),
+        manufacturer=payload.manufacturer.strip(),
+        dosage_form=payload.dosage_form.strip(),
+        strength=payload.strength.strip(),
+        package_size=payload.package_size.strip(),
+        purchase_price=money_float(D(payload.purchase_price)),
+        selling_price=money_float(D(payload.selling_price)),
+        min_stock=payload.min_stock,
+        storage_requirements=payload.storage_requirements.strip(),
+        image_url=payload.image_url.strip(),
+        requires_prescription=payload.requires_prescription,
+    )
+    db.add(med)
+    db.flush()
+
+    if payload.initial_quantity > 0:
+        branch_id = payload.branch_id or current_user.branch_id
+        if not branch_id:
+            main_b = db.query(Branch).first()
+            branch_id = main_b.id if main_b else 1
+        exp = payload.expiry_date or (date.today() + timedelta(days=365))
+        batch_status = "expired" if exp <= date.today() else "active"
+        batch = MedicineBatch(
+            medicine_id=med.id,
+            branch_id=branch_id,
+            batch_number=payload.batch_number or f"B{datetime.now().strftime('%y%m%d')}-{med.id}",
+            manufacture_date=payload.manufacture_date or date.today(),
+            expiry_date=exp,
+            quantity=payload.initial_quantity,
+            initial_quantity=payload.initial_quantity,
+            purchase_price=med.purchase_price,
+            selling_price=med.selling_price,
+            status=batch_status,
+        )
+        db.add(batch)
+        db.flush()
+        db.add(
+            StockMovement(
+                medicine_id=med.id,
+                batch_id=batch.id,
+                branch_id=branch_id,
+                movement_type="adjustment_in",
+                quantity_change=payload.initial_quantity,
+                unit_cost=med.purchase_price,
+                reason="Initial stock on medicine creation",
+                user_id=current_user.id,
+            )
+        )
+
+    log_audit(db, "MEDICINE_CREATED", "medicine", str(med.id), f"Added {med.name_en} ({med.barcode})", user=current_user)
+    db.commit()
+    db.refresh(med)
+    return serialize_medicine(med)
+
+
+@router.put("/api/medicines/{medicine_id}")
+def update_medicine(
+    medicine_id: int,
+    payload: MedicineUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if not med:
+        raise HTTPException(status_code=404, detail="Medicine not found.")
+
+    update_data = payload.model_dump(exclude_unset=True)
+    if "barcode" in update_data:
+        existing = db.query(Medicine).filter(Medicine.barcode == update_data["barcode"], Medicine.id != medicine_id).first()
+        if existing:
+            raise HTTPException(status_code=400, detail="Another medicine already uses this barcode.")
+    for k, v in update_data.items():
+        setattr(med, k, v)
+
+    log_audit(db, "MEDICINE_UPDATED", "medicine", str(med.id), f"Updated fields: {', '.join(update_data.keys())}", user=current_user)
+    db.commit()
+    db.refresh(med)
+    return serialize_medicine(med)
+
+
+@router.delete("/api/medicines/{medicine_id}")
+def deactivate_medicine(
+    medicine_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if not med:
+        raise HTTPException(status_code=404, detail="Medicine not found.")
+    med.is_active = False
+    log_audit(db, "MEDICINE_DEACTIVATED", "medicine", str(med.id), f"Deactivated {med.name_en}", user=current_user)
+    db.commit()
+    return {"status": "deactivated", "id": medicine_id}
+
+
+@router.post("/api/medicines/batches")
+def add_medicine_batch(
+    payload: BatchCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    med = db.query(Medicine).filter(Medicine.id == payload.medicine_id).first()
+    if not med:
+        raise HTTPException(status_code=404, detail="Medicine not found.")
+    if payload.manufacture_date and payload.expiry_date <= payload.manufacture_date:
+        raise HTTPException(status_code=400, detail="Expiry date must be after manufacture date.")
+    batch = MedicineBatch(
+        medicine_id=payload.medicine_id,
+        branch_id=payload.branch_id,
+        supplier_id=payload.supplier_id,
+        batch_number=payload.batch_number.strip(),
+        manufacture_date=payload.manufacture_date,
+        expiry_date=payload.expiry_date,
+        quantity=payload.quantity,
+        initial_quantity=payload.quantity,
+        purchase_price=money_float(D(payload.purchase_price)),
+        selling_price=money_float(D(payload.selling_price)) if payload.selling_price is not None else med.selling_price,
+        status="expired" if payload.expiry_date <= date.today() else "active",
+    )
+    db.add(batch)
+    db.flush()
+    db.add(
+        StockMovement(
+            medicine_id=med.id,
+            batch_id=batch.id,
+            branch_id=payload.branch_id,
+            movement_type="purchase",
+            quantity_change=payload.quantity,
+            unit_cost=batch.purchase_price,
+            reason=f"New batch {batch.batch_number} added",
+            user_id=current_user.id,
+        )
+    )
+    log_audit(db, "BATCH_ADDED", "batch", str(batch.id), f"Batch {batch.batch_number} (+{payload.quantity}) for {med.name_en}", user=current_user)
+    db.commit()
+    return {"id": batch.id, "batch_number": batch.batch_number, "quantity": batch.quantity}
+
+
+@router.get("/api/medicines/{medicine_id}/history")
+def medicine_history(
+    medicine_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    movements = (
+        db.query(StockMovement)
+        .options(joinedload(StockMovement.branch), joinedload(StockMovement.user), joinedload(StockMovement.batch))
+        .filter(StockMovement.medicine_id == medicine_id)
+        .order_by(StockMovement.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    return [
+        {
+            "id": mv.id,
+            "movement_type": mv.movement_type,
+            "quantity_change": mv.quantity_change,
+            "unit_cost": mv.unit_cost,
+            "batch_number": mv.batch.batch_number if mv.batch else "",
+            "branch_name_en": mv.branch.name_en if mv.branch else "",
+            "reason": mv.reason,
+            "user_name": mv.user.full_name_en if mv.user else "System",
+            "created_at": mv.created_at.isoformat(),
+        }
+        for mv in movements
+    ]
+
+
+# =========================
+# 4. POINT OF SALE (POS)
+# =========================
+@router.post("/api/sales")
+def create_sale(
+    payload: SaleCreate,
+    idempotency_key_header: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="Cart cannot be empty.")
+
+    idem_key = (idempotency_key_header or payload.idempotency_key or "").strip() or None
+
+    with WRITE_LOCK:
+        # Idempotency check (safe retry after network drop)
+        if idem_key:
+            existing_sale = (
+                db.query(Sale)
+                .options(
+                    joinedload(Sale.items),
+                    joinedload(Sale.branch),
+                    joinedload(Sale.customer),
+                    joinedload(Sale.cashier),
+                )
+                .filter(Sale.idempotency_key == idem_key)
+                .first()
+            )
+            if existing_sale:
+                return _serialize_sale(existing_sale)
+
+        branch = db.query(Branch).filter(Branch.id == payload.branch_id, Branch.is_active == True).first()
+        if not branch:
+            raise HTTPException(status_code=400, detail="Invalid or inactive branch.")
+
+        settings = get_settings_dict(db)
+        pricing_policy = settings.get("pricing_policy", "default_price")
+
+        gross_subtotal = Decimal("0")
+        total_item_discounts = Decimal("0")
+        net_subtotal = Decimal("0")
+        total_cost = Decimal("0")
+        prepared_allocations = []
+
+        for item in payload.items:
+            med = db.query(Medicine).filter(Medicine.id == item.medicine_id, Medicine.is_active == True).first()
+            if not med:
+                raise HTTPException(status_code=404, detail=f"Medicine #{item.medicine_id} not found.")
+            try:
+                allocs = allocate_fefo_batches(db, med.id, payload.branch_id, item.quantity)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=f"{med.name_en}: {exc}")
+
+            # Compute exact line gross respecting pricing policy (batch_price vs default_price)
+            line_gross = Decimal("0")
+            for batch, take_qty in allocs:
+                unit_sell = D(batch.selling_price) if (pricing_policy == "batch_price" and batch.selling_price is not None) else D(med.selling_price)
+                line_gross += money_round(unit_sell * D(take_qty))
+
+            item_disc = money_round(D(item.discount_amount))
+            if item_disc > line_gross:
+                raise HTTPException(status_code=400, detail=f"Item discount on {med.name_en} cannot exceed line subtotal.")
+
+            gross_subtotal += line_gross
+            total_item_discounts += item_disc
+            net_subtotal += (line_gross - item_disc)
+            prepared_allocations.append((med, item, allocs, item_disc))
+
+        loyalty_discount = Decimal("0")
+        customer = None
+        if payload.customer_id:
+            customer = db.query(Customer).filter(Customer.id == payload.customer_id).first()
+            if not customer:
+                raise HTTPException(status_code=404, detail="Selected customer not found.")
+            if payload.redeem_loyalty_points > 0:
+                if payload.redeem_loyalty_points > customer.loyalty_points:
+                    raise HTTPException(status_code=400, detail="Insufficient customer loyalty points.")
+                loyalty_discount = money_round(D(payload.redeem_loyalty_points) * Decimal("0.5"))
+
+        invoice_disc = money_round(D(payload.discount_amount))
+        combined_manual_discount = total_item_discounts + invoice_disc
+
+        # Enforce cashier 10% cap across BOTH item-level AND invoice-level discounts combined!
+        if current_user.role == "cashier" and gross_subtotal > Decimal("0"):
+            if (combined_manual_discount / gross_subtotal) > Decimal("0.10"):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Cashiers cannot apply combined discounts exceeding 10% without pharmacist/admin approval.",
+                )
+
+        total_invoice_discount = invoice_disc + loyalty_discount
+        if total_invoice_discount > net_subtotal:
+            total_invoice_discount = net_subtotal
+
+        taxable = max(Decimal("0"), net_subtotal - total_invoice_discount)
+        tax_amount = money_round(taxable * (D(payload.tax_rate) / Decimal("100")))
+        total_amount = money_round(taxable + tax_amount)
+        paid_dec = money_round(D(payload.amount_paid))
+
+        if payload.payment_method != "credit" and paid_dec < total_amount:
+            raise HTTPException(status_code=400, detail="Amount paid is less than total amount.")
+
+        change_amount = max(Decimal("0"), money_round(paid_dec - total_amount))
+
+        seq_val = next_sequence_number(db, "invoice", start_at=1060)
+        invoice_number = f"INV-{date.today().year}-{seq_val}"
+
+        sale = Sale(
+            invoice_number=invoice_number,
+            idempotency_key=idem_key,
+            branch_id=payload.branch_id,
+            customer_id=customer.id if customer else None,
+            cashier_id=current_user.id,
+            subtotal=money_float(net_subtotal),
+            discount_amount=money_float(total_invoice_discount),
+            tax_amount=money_float(tax_amount),
+            total_amount=money_float(total_amount),
+            total_cost=0.0,
+            amount_paid=money_float(paid_dec),
+            change_amount=money_float(change_amount),
+            payment_method=payload.payment_method,
+            status="completed",
+            loyalty_points_earned=int(total_amount // Decimal("20")) if customer else 0,
+            loyalty_points_redeemed=payload.redeem_loyalty_points if customer else 0,
+            notes=payload.notes,
+        )
+        db.add(sale)
+        db.flush()
+
+        for med, item_in, allocs, item_disc in prepared_allocations:
+            for batch, take_qty in allocs:
+                try:
+                    atomic_deduct_batch(db, batch.id, take_qty)
+                except ValueError as exc:
+                    db.rollback()
+                    raise HTTPException(status_code=409, detail=str(exc))
+
+                unit_cost = D(batch.purchase_price if batch.purchase_price is not None else med.purchase_price)
+                unit_sell = D(batch.selling_price) if (pricing_policy == "batch_price" and batch.selling_price is not None) else D(med.selling_price)
+                total_cost += money_round(unit_cost * D(take_qty))
+                portion_discount = money_round(item_disc * (D(take_qty) / D(item_in.quantity)))
+                line_total = max(Decimal("0"), money_round(unit_sell * D(take_qty) - portion_discount))
+
+                db.add(
+                    SaleItem(
+                        sale_id=sale.id,
+                        medicine_id=med.id,
+                        batch_id=batch.id,
+                        medicine_name_en=med.name_en,
+                        medicine_name_ar=med.name_ar,
+                        batch_number=batch.batch_number,
+                        quantity=take_qty,
+                        unit_price=money_float(unit_sell),
+                        unit_cost=money_float(unit_cost),
+                        discount_amount=money_float(portion_discount),
+                        line_total=money_float(line_total),
+                    )
+                )
+                db.add(
+                    StockMovement(
+                        medicine_id=med.id,
+                        batch_id=batch.id,
+                        branch_id=payload.branch_id,
+                        movement_type="sale",
+                        quantity_change=-take_qty,
+                        unit_cost=money_float(unit_cost),
+                        reference_type="SALE",
+                        reference_id=sale.id,
+                        reason=f"POS Sale {invoice_number} (FEFO)",
+                        user_id=current_user.id,
+                    )
+                )
+
+            # Deduplicated low-stock check
+            rem = (
+                db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+                .filter(
+                    MedicineBatch.medicine_id == med.id,
+                    MedicineBatch.branch_id == payload.branch_id,
+                    MedicineBatch.status == "active",
+                    MedicineBatch.expiry_date > date.today(),
+                )
+                .scalar()
+            )
+            if rem <= med.min_stock:
+                alert_title_en = f"Low Stock: {med.name_en}"
+                existing_unread = (
+                    db.query(Notification)
+                    .filter(
+                        Notification.category == "low_stock",
+                        Notification.title_en == alert_title_en,
+                        Notification.branch_id == payload.branch_id,
+                        Notification.is_read == False,
+                    )
+                    .first()
+                )
+                if not existing_unread:
+                    db.add(
+                        Notification(
+                            title_en=alert_title_en,
+                            title_ar=f"نقص مخزون: {med.name_ar}",
+                            message_en=f"Remaining stock is {rem} units (minimum: {med.min_stock}).",
+                            message_ar=f"الرصيد المتبقي {rem} عبوة (الحد الأدنى: {med.min_stock}).",
+                            category="low_stock",
+                            severity="warning",
+                            branch_id=payload.branch_id,
+                        )
+                    )
+
+        sale.total_cost = money_float(total_cost)
+
+        if customer:
+            customer.loyalty_points = customer.loyalty_points - payload.redeem_loyalty_points + sale.loyalty_points_earned
+            if payload.payment_method == "credit":
+                unpaid = max(Decimal("0"), total_amount - paid_dec)
+                customer.debt_balance = money_float(D(customer.debt_balance) + unpaid)
+
+        log_audit(
+            db,
+            "SALE_COMPLETED",
+            "sale",
+            str(sale.id),
+            f"Invoice {invoice_number} — {sale.total_amount:.2f} EGP via {payload.payment_method}",
+            user=current_user,
+        )
+        db.commit()
+        db.refresh(sale)
+        return _serialize_sale(sale)
+
+
+def _serialize_sale(sale: Sale) -> dict:
+    return {
+        "id": sale.id,
+        "invoice_number": sale.invoice_number,
+        "branch_id": sale.branch_id,
+        "branch_name_en": sale.branch.name_en if sale.branch else "",
+        "branch_name_ar": sale.branch.name_ar if sale.branch else "",
+        "customer_id": sale.customer_id,
+        "customer_name_en": sale.customer.name_en if sale.customer else "Walk-in Customer",
+        "customer_name_ar": sale.customer.name_ar if sale.customer else "عميل نقدي",
+        "cashier_id": sale.cashier_id,
+        "cashier_name_en": sale.cashier.full_name_en if sale.cashier else "",
+        "cashier_name_ar": sale.cashier.full_name_ar if sale.cashier else "",
+        "subtotal": sale.subtotal,
+        "discount_amount": sale.discount_amount,
+        "tax_amount": sale.tax_amount,
+        "total_amount": sale.total_amount,
+        "total_cost": sale.total_cost,
+        "profit": money_float(D(sale.total_amount) - D(sale.total_cost)),
+        "amount_paid": sale.amount_paid,
+        "change_amount": sale.change_amount,
+        "payment_method": sale.payment_method,
+        "status": sale.status,
+        "loyalty_points_earned": sale.loyalty_points_earned,
+        "loyalty_points_redeemed": sale.loyalty_points_redeemed,
+        "notes": sale.notes,
+        "created_at": sale.created_at.isoformat(),
+        "items": [
+            {
+                "id": it.id,
+                "medicine_id": it.medicine_id,
+                "medicine_name_en": it.medicine_name_en,
+                "medicine_name_ar": it.medicine_name_ar,
+                "batch_number": it.batch_number,
+                "quantity": it.quantity,
+                "unit_price": it.unit_price,
+                "unit_cost": it.unit_cost,
+                "discount_amount": it.discount_amount,
+                "line_total": it.line_total,
+            }
+            for it in sale.items
+        ],
+    }
+
+
+@router.get("/api/sales")
+def list_sales(
+    branch_id: Optional[int] = Query(default=None),
+    status: str = Query(default=""),
+    limit: int = Query(default=60, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    q = (
+        db.query(Sale)
+        .options(
+            joinedload(Sale.items),
+            joinedload(Sale.branch),
+            joinedload(Sale.customer),
+            joinedload(Sale.cashier),
+        )
+        .order_by(Sale.created_at.desc())
+    )
+    if branch_id:
+        q = q.filter(Sale.branch_id == branch_id)
+    if status:
+        q = q.filter(Sale.status == status)
+    return [_serialize_sale(s) for s in q.limit(limit).all()]
+
+
+@router.post("/api/sales/{sale_id}/refund")
+def refund_sale(
+    sale_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist"])),
+):
+    with WRITE_LOCK:
+        # Atomic compare-and-swap prevents concurrent double-refund stock inflation!
+        res = db.execute(
+            update(Sale)
+            .where(Sale.id == sale_id, Sale.status == "completed")
+            .values(status="refunded")
+        )
+        if res.rowcount != 1:
+            exists = db.query(Sale.id).filter(Sale.id == sale_id).first()
+            if not exists:
+                raise HTTPException(status_code=404, detail="Sale not found.")
+            raise HTTPException(status_code=400, detail="Only completed sales can be refunded.")
+
+        sale = (
+            db.query(Sale)
+            .options(joinedload(Sale.items), joinedload(Sale.branch), joinedload(Sale.customer), joinedload(Sale.cashier))
+            .filter(Sale.id == sale_id)
+            .first()
+        )
+        for it in sale.items:
+            if it.batch_id:
+                db.execute(
+                    update(MedicineBatch)
+                    .where(MedicineBatch.id == it.batch_id)
+                    .values(quantity=MedicineBatch.quantity + it.quantity)
+                )
+            db.add(
+                StockMovement(
+                    medicine_id=it.medicine_id,
+                    batch_id=it.batch_id,
+                    branch_id=sale.branch_id,
+                    movement_type="refund",
+                    quantity_change=it.quantity,
+                    unit_cost=it.unit_cost,
+                    reference_type="REFUND",
+                    reference_id=sale.id,
+                    reason=f"Authorized refund of {sale.invoice_number}",
+                    user_id=current_user.id,
+                )
+            )
+
+        if sale.customer_id:
+            cust = db.query(Customer).filter(Customer.id == sale.customer_id).first()
+            if cust:
+                cust.loyalty_points = max(0, cust.loyalty_points - sale.loyalty_points_earned + sale.loyalty_points_redeemed)
+                if sale.payment_method == "credit":
+                    unpaid = max(Decimal("0"), D(sale.total_amount) - D(sale.amount_paid))
+                    cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - unpaid))
+
+        log_audit(
+            db,
+            "SALE_REFUNDED",
+            "sale",
+            str(sale.id),
+            f"Refunded invoice {sale.invoice_number} ({sale.total_amount:.2f} EGP)",
+            user=current_user,
+            severity="warning",
+        )
+        db.commit()
+        db.refresh(sale)
+        return _serialize_sale(sale)
+
+
+@router.get("/api/sales/{sale_id}/receipt/pdf")
+def download_sale_receipt_pdf(
+    sale_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    sale = db.query(Sale).options(joinedload(Sale.items)).filter(Sale.id == sale_id).first()
+    if not sale:
+        raise HTTPException(status_code=404, detail="Sale not found.")
+    settings = get_settings_dict(db)
+    pdf_bytes = build_sale_receipt_pdf(sale, settings)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={sale.invoice_number}.pdf"},
+    )

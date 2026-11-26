@@ -1,0 +1,182 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { apiRequest, getStoredToken, setStoredToken } from '../api';
+import { formatEGP, Lang, pickLang, translate } from '../i18n';
+import { AuthUser, BranchItem, PageId } from '../types';
+
+interface Toast {
+  id: number;
+  message: string;
+  type: 'success' | 'error' | 'info';
+}
+
+interface AppContextValue {
+  user: AuthUser | null;
+  authLoading: boolean;
+  lang: Lang;
+  setLang: (l: Lang) => void;
+  toggleLang: () => void;
+  t: (key: string) => string;
+  pick: (en?: string | null, ar?: string | null) => string;
+  money: (val?: number | null) => string;
+  page: PageId;
+  setPage: (p: PageId) => void;
+  branches: BranchItem[];
+  selectedBranchId: number | null;
+  setSelectedBranchId: (id: number | null) => void;
+  unreadNotifications: number;
+  refreshGlobal: () => Promise<void>;
+  loginSuccess: (token: string, user: AuthUser) => void;
+  logout: () => void;
+  notify: (message: string, type?: 'success' | 'error' | 'info') => void;
+  posQuickBarcode: string | null;
+  setPosQuickBarcode: (code: string | null) => void;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') as Lang) || 'en');
+  const [page, setPage] = useState<PageId>('dashboard');
+  const [branches, setBranches] = useState<BranchItem[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [posQuickBarcode, setPosQuickBarcode] = useState<string | null>(null);
+
+  const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, message, type }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((x) => x.id !== id));
+    }, 3800);
+  }, []);
+
+  const setLang = useCallback((next: Lang) => {
+    setLangState(next);
+    localStorage.setItem('pharmacore_lang', next);
+  }, []);
+
+  const toggleLang = useCallback(() => {
+    setLang(lang === 'en' ? 'ar' : 'en');
+  }, [lang, setLang]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  }, [lang]);
+
+  const refreshGlobal = useCallback(async () => {
+    if (!getStoredToken()) return;
+    try {
+      const [brList, notifs] = await Promise.all([
+        apiRequest<BranchItem[]>('/api/branches'),
+        apiRequest<any[]>('/api/notifications?unread_only=true'),
+      ]);
+      setBranches(brList);
+      setUnreadNotifications(notifs.length);
+    } catch {
+      // ignore background refresh errors
+    }
+  }, []);
+
+  useEffect(() => {
+    const init = async () => {
+      const token = getStoredToken();
+      if (!token) {
+        setAuthLoading(false);
+        return;
+      }
+      try {
+        const me = await apiRequest<AuthUser>('/api/auth/me');
+        setUser(me);
+        await refreshGlobal();
+      } catch {
+        setStoredToken(null);
+        setUser(null);
+      } finally {
+        setAuthLoading(false);
+      }
+    };
+    init();
+
+    const onUnauthorized = () => {
+      setUser(null);
+    };
+    window.addEventListener('pharmacore:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('pharmacore:unauthorized', onUnauthorized);
+  }, [refreshGlobal]);
+
+  const loginSuccess = useCallback(
+    (token: string, u: AuthUser) => {
+      setStoredToken(token);
+      setUser(u);
+      setPage('dashboard');
+      refreshGlobal();
+    },
+    [refreshGlobal]
+  );
+
+  const logout = useCallback(() => {
+    setStoredToken(null);
+    setUser(null);
+    setPage('dashboard');
+  }, []);
+
+  const t = useCallback((k: string) => translate(lang, k), [lang]);
+  const pick = useCallback((en?: string | null, ar?: string | null) => pickLang(lang, en, ar), [lang]);
+  const money = useCallback((val?: number | null) => formatEGP(val, lang), [lang]);
+
+  return (
+    <AppContext.Provider
+      value={{
+        user,
+        authLoading,
+        lang,
+        setLang,
+        toggleLang,
+        t,
+        pick,
+        money,
+        page,
+        setPage,
+        branches,
+        selectedBranchId,
+        setSelectedBranchId,
+        unreadNotifications,
+        refreshGlobal,
+        loginSuccess,
+        logout,
+        notify,
+        posQuickBarcode,
+        setPosQuickBarcode,
+      }}
+    >
+      {children}
+      {/* Global Toast Stack */}
+      <div className="fixed bottom-4 end-4 z-50 flex flex-col gap-2 max-w-sm">
+        {toasts.map((toast) => (
+          <div
+            key={toast.id}
+            className={`px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white transition-all ${
+              toast.type === 'error'
+                ? 'bg-rose-600'
+                : toast.type === 'info'
+                ? 'bg-slate-800'
+                : 'bg-teal-700'
+            }`}
+          >
+            {toast.message}
+          </div>
+        ))}
+      </div>
+    </AppContext.Provider>
+  );
+};
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}

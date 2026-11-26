@@ -1,0 +1,229 @@
+from datetime import date
+from typing import List, Optional
+from pydantic import BaseModel, Field
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class MedicineCreate(BaseModel):
+    name_en: str = Field(min_length=1)
+    name_ar: str = Field(min_length=1)
+    brand_name: str = ""
+    active_ingredient: str = ""
+    barcode: str = Field(min_length=1)
+    category: str = "General"
+    manufacturer: str = ""
+    dosage_form: str = "Tablet"
+    strength: str = ""
+    package_size: str = ""
+    purchase_price: float = Field(ge=0)
+    selling_price: float = Field(ge=0)
+    min_stock: int = Field(default=15, ge=0)
+    storage_requirements: str = "Room temp (<25°C)"
+    image_url: str = ""
+    requires_prescription: bool = False
+    initial_quantity: int = Field(default=0, ge=0)
+    batch_number: Optional[str] = None
+    manufacture_date: Optional[date] = None
+    expiry_date: Optional[date] = None
+    branch_id: Optional[int] = None
+
+
+class MedicineUpdate(BaseModel):
+    name_en: Optional[str] = None
+    name_ar: Optional[str] = None
+    brand_name: Optional[str] = None
+    active_ingredient: Optional[str] = None
+    barcode: Optional[str] = None
+    category: Optional[str] = None
+    manufacturer: Optional[str] = None
+    dosage_form: Optional[str] = None
+    strength: Optional[str] = None
+    package_size: Optional[str] = None
+    purchase_price: Optional[float] = Field(default=None, ge=0)
+    selling_price: Optional[float] = Field(default=None, ge=0)
+    min_stock: Optional[int] = Field(default=None, ge=0)
+    storage_requirements: Optional[str] = None
+    image_url: Optional[str] = None
+    requires_prescription: Optional[bool] = None
+    is_active: Optional[bool] = None
+
+
+class BatchCreate(BaseModel):
+    medicine_id: int
+    branch_id: int
+    supplier_id: Optional[int] = None
+    batch_number: str = Field(min_length=1)
+    manufacture_date: Optional[date] = None
+    expiry_date: date
+    quantity: int = Field(gt=0)
+    purchase_price: float = Field(ge=0)
+    selling_price: Optional[float] = Field(default=None, ge=0)
+
+
+class SaleItemIn(BaseModel):
+    medicine_id: int
+    quantity: int = Field(gt=0)
+    discount_amount: float = Field(default=0.0, ge=0)
+
+
+class SaleCreate(BaseModel):
+    branch_id: int
+    customer_id: Optional[int] = None
+    items: List[SaleItemIn]
+    discount_amount: float = Field(default=0.0, ge=0)
+    tax_rate: float = Field(default=0.0, ge=0, le=100)
+    payment_method: str = "cash"
+    amount_paid: float = Field(ge=0)
+    redeem_loyalty_points: int = Field(default=0, ge=0)
+    idempotency_key: Optional[str] = None
+    notes: str = ""
+
+
+class StockAdjustmentIn(BaseModel):
+    medicine_id: int
+    batch_id: Optional[int] = None
+    branch_id: int
+    movement_type: str
+    quantity: int = Field(gt=0)
+    reason: str = ""
+
+
+class StocktakeItemIn(BaseModel):
+    batch_id: int
+    physical_quantity: int = Field(ge=0)
+    reason: str = "Physical stocktake count"
+
+
+class SupplierCreate(BaseModel):
+    name_en: str = Field(min_length=1)
+    name_ar: str = Field(min_length=1)
+    contact_person: str = ""
+    phone: str = ""
+    email: str = ""
+    address: str = ""
+    tax_id: str = ""
+    payment_terms: str = "Net 30"
+
+
+class PurchaseOrderItemIn(BaseModel):
+    medicine_id: int
+    quantity_ordered: int = Field(gt=0)
+    unit_cost: float = Field(ge=0)
+
+
+class PurchaseOrderCreate(BaseModel):
+    supplier_id: int
+    branch_id: int
+    expected_date: Optional[date] = None
+    notes: str = ""
+    items: List[PurchaseOrderItemIn]
+
+
+class ReceivePOItemIn(BaseModel):
+    item_id: int
+    quantity_received: int = Field(gt=0)
+    batch_number: str = Field(min_length=1)
+    manufacture_date: Optional[date] = None
+    expiry_date: date
+    batch_selling_price: Optional[float] = Field(default=None, ge=0)
+    update_default_selling_price: bool = False
+    new_default_selling_price: Optional[float] = Field(default=None, ge=0)
+
+
+class ReceivePORequest(BaseModel):
+    items: List[ReceivePOItemIn]
+
+
+class SupplierPaymentIn(BaseModel):
+    supplier_id: int
+    purchase_order_id: Optional[int] = None
+    amount: float = Field(gt=0)
+    payment_method: str = "bank_transfer"
+    reference_no: str = ""
+    notes: str = ""
+
+
+class CustomerCreate(BaseModel):
+    name_en: str = Field(min_length=1)
+    name_ar: str = ""
+    phone: str = Field(min_length=4)
+    email: str = ""
+    address: str = ""
+    allergies: str = ""
+    chronic_conditions: str = ""
+    notes: str = ""
+    next_refill_date: Optional[date] = None
+
+
+class CustomerUpdate(BaseModel):
+    name_en: Optional[str] = None
+    name_ar: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
+    allergies: Optional[str] = None
+    chronic_conditions: Optional[str] = None
+    notes: Optional[str] = None
+    debt_balance: Optional[float] = Field(default=None, ge=0)
+    next_refill_date: Optional[date] = None
+
+
+class ExpenseCreate(BaseModel):
+    branch_id: int
+    category: str
+    description: str = Field(min_length=1)
+    amount: float = Field(gt=0)
+    payment_method: str = "cash"
+    expense_date: Optional[date] = None
+    reference_no: str = ""
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=3)
+    password: str = Field(min_length=6)
+    full_name_en: str = Field(min_length=1)
+    full_name_ar: str = Field(min_length=1)
+    email: str = ""
+    phone: str = ""
+    role: str = "pharmacist"
+    branch_id: Optional[int] = None
+    salary: float = Field(default=0.0, ge=0)
+    shift_schedule: str = "Morning (09:00 - 17:00)"
+
+
+class UserUpdate(BaseModel):
+    full_name_en: Optional[str] = None
+    full_name_ar: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    role: Optional[str] = None
+    branch_id: Optional[int] = None
+    salary: Optional[float] = Field(default=None, ge=0)
+    shift_schedule: Optional[str] = None
+    is_active: Optional[bool] = None
+    password: Optional[str] = Field(default=None, min_length=6)
+
+
+class BranchCreate(BaseModel):
+    name_en: str = Field(min_length=1)
+    name_ar: str = Field(min_length=1)
+    code: str = Field(min_length=2)
+    address: str = ""
+    phone: str = ""
+    manager_name: str = ""
+
+
+class StockTransferCreate(BaseModel):
+    from_branch_id: int
+    to_branch_id: int
+    medicine_id: int
+    quantity: int = Field(gt=0)
+    notes: str = ""
+
+
+class SettingsUpdate(BaseModel):
+    settings: dict[str, str]

@@ -1,0 +1,256 @@
+import React, { useState } from 'react';
+import {
+  LayoutDashboard,
+  ShoppingCart,
+  Pill,
+  Boxes,
+  CalendarClock,
+  Truck,
+  Users,
+  Wallet,
+  UserCog,
+  BarChart3,
+  Bell,
+  QrCode,
+  Building2,
+  ShieldCheck,
+  Settings,
+  Languages,
+  LogOut,
+  Menu,
+  X,
+  Clock,
+} from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { apiRequest } from '../api';
+import { PageId, Role } from '../types';
+
+interface NavItem {
+  id: PageId;
+  icon: React.ComponentType<{ className?: string }>;
+  labelKey: string;
+  roles?: Role[];
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { id: 'dashboard', icon: LayoutDashboard, labelKey: 'nav_dashboard' },
+  { id: 'pos', icon: ShoppingCart, labelKey: 'nav_pos' },
+  { id: 'medicines', icon: Pill, labelKey: 'nav_medicines' },
+  { id: 'inventory', icon: Boxes, labelKey: 'nav_inventory' },
+  { id: 'expirations', icon: CalendarClock, labelKey: 'nav_expirations' },
+  { id: 'suppliers', icon: Truck, labelKey: 'nav_suppliers', roles: ['admin', 'pharmacist', 'inventory_manager'] },
+  { id: 'customers', icon: Users, labelKey: 'nav_customers' },
+  { id: 'finance', icon: Wallet, labelKey: 'nav_finance', roles: ['admin', 'pharmacist'] },
+  { id: 'employees', icon: UserCog, labelKey: 'nav_employees', roles: ['admin', 'pharmacist'] },
+  { id: 'reports', icon: BarChart3, labelKey: 'nav_reports', roles: ['admin', 'pharmacist', 'inventory_manager'] },
+  { id: 'notifications', icon: Bell, labelKey: 'nav_notifications' },
+  { id: 'barcodes', icon: QrCode, labelKey: 'nav_barcodes' },
+  { id: 'branches', icon: Building2, labelKey: 'nav_branches' },
+  { id: 'security', icon: ShieldCheck, labelKey: 'nav_security', roles: ['admin'] },
+  { id: 'settings', icon: Settings, labelKey: 'nav_settings' },
+];
+
+export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    user,
+    lang,
+    toggleLang,
+    t,
+    pick,
+    page,
+    setPage,
+    branches,
+    selectedBranchId,
+    setSelectedBranchId,
+    unreadNotifications,
+    logout,
+    notify,
+  } = useApp();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const allowedNav = NAV_ITEMS.filter((item) => !item.roles || (user && item.roles.includes(user.role)));
+
+  const handleAttendanceToggle = async () => {
+    try {
+      const res = await apiRequest<{ action: string }>('/api/attendance/toggle', { method: 'POST' });
+      notify(
+        lang === 'ar'
+          ? `تم تحديث سجل الوردية: ${res.action === 'checked_in' ? 'تسجيل حضور' : 'تسجيل انصراف'}`
+          : `Shift attendance updated: ${res.action.replace('_', ' ')}`,
+        'info'
+      );
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      {/* Mobile Backdrop */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 bg-slate-900/50 z-40 lg:hidden"
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed lg:static inset-y-0 start-0 z-50 w-64 bg-slate-900 text-slate-200 flex flex-col transition-transform duration-200 ${
+          mobileOpen ? 'translate-x-0' : '-translate-x-full rtl:translate-x-full lg:translate-x-0 lg:rtl:translate-x-0'
+        }`}
+      >
+        <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-teal-600 flex items-center justify-center shadow-sm">
+              <Pill className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <div className="font-bold text-white leading-tight text-base">{t('appName')}</div>
+              <div className="text-[11px] text-teal-400 font-medium">v1.0 • Pharmacy ERP</div>
+            </div>
+          </div>
+          <button
+            className="lg:hidden p-1.5 rounded-lg hover:bg-slate-800 text-slate-400"
+            onClick={() => setMobileOpen(false)}
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+          {allowedNav.map((item) => {
+            const Icon = item.icon;
+            const active = page === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setPage(item.id);
+                  setMobileOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
+                  active
+                    ? 'bg-teal-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-3 truncate">
+                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-400'}`} />
+                  <span className="truncate">{t(item.labelKey)}</span>
+                </span>
+                {item.id === 'notifications' && unreadNotifications > 0 && (
+                  <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-rose-500 text-white">
+                    {unreadNotifications}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* User Footer */}
+        {user && (
+          <div className="p-3 border-t border-slate-800 bg-slate-950/50">
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white truncate">
+                  {pick(user.full_name_en, user.full_name_ar)}
+                </div>
+                <div className="text-[11px] text-teal-400 truncate">{t(`role_${user.role}`)}</div>
+              </div>
+              <button
+                onClick={logout}
+                title={t('logout')}
+                className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+      </aside>
+
+      {/* Main Column */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Topbar */}
+        <header className="h-16 bg-white border-b border-slate-200 px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => setMobileOpen(true)}
+              className="lg:hidden p-2 rounded-xl border border-slate-200 hover:bg-slate-100"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <h2 className="text-lg font-bold text-slate-900 truncate">
+              {t(`nav_${page}`)}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3">
+            {/* Branch Filter */}
+            <select
+              value={selectedBranchId ?? ''}
+              onChange={(e) => setSelectedBranchId(e.target.value ? Number(e.target.value) : null)}
+              className="hidden sm:block text-xs font-semibold bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-slate-700 outline-none focus:border-teal-600 whitespace-nowrap max-w-[190px] shrink-0"
+            >
+              <option value="">{t('allBranches')}</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {pick(b.name_en, b.name_ar)}
+                </option>
+              ))}
+            </select>
+
+            {/* Quick POS Button */}
+            {page !== 'pos' && (
+              <button
+                onClick={() => setPage('pos')}
+                className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition cursor-pointer"
+              >
+                <ShoppingCart className="w-3.5 h-3.5" />
+                {lang === 'ar' ? 'نقطة البيع' : 'Quick POS'}
+              </button>
+            )}
+
+            {/* Shift Toggle */}
+            <button
+              onClick={handleAttendanceToggle}
+              title={t('checkInOut')}
+              className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+            >
+              <Clock className="w-4 h-4" />
+            </button>
+
+            {/* Notifications Bell */}
+            <button
+              onClick={() => setPage('notifications')}
+              className="relative p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadNotifications > 0 && (
+                <span className="absolute -top-1 -end-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                  {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                </span>
+              )}
+            </button>
+
+            {/* Language / RTL Switch */}
+            <button
+              onClick={toggleLang}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 transition cursor-pointer"
+            >
+              <Languages className="w-4 h-4 text-teal-700" />
+              {lang === 'en' ? 'عربي' : 'EN'}
+            </button>
+          </div>
+        </header>
+
+        {/* Page Content */}
+        <main className="flex-1 p-4 lg:p-6 overflow-x-hidden max-w-[1600px] w-full mx-auto">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+};

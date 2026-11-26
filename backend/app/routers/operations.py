@@ -1,0 +1,879 @@
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, or_, update
+from sqlalchemy.orm import Session, joinedload
+
+from ..database import WRITE_LOCK, get_db
+from ..models import (
+    Branch,
+    Customer,
+    Expense,
+    Medicine,
+    MedicineBatch,
+    Notification,
+    PurchaseOrder,
+    PurchaseOrderItem,
+    Sale,
+    StockMovement,
+    Supplier,
+    SupplierPayment,
+    User,
+)
+from ..schemas import (
+    CustomerCreate,
+    CustomerUpdate,
+    PurchaseOrderCreate,
+    ReceivePORequest,
+    StockAdjustmentIn,
+    StocktakeItemIn,
+    SupplierCreate,
+    SupplierPaymentIn,
+)
+from ..security import get_current_user, log_audit, require_roles
+from ..services import D, money_float, money_round, next_sequence_number
+
+router = APIRouter()
+
+
+# =========================
+# 5. INVENTORY MANAGEMENT
+# =========================
+@router.get("/api/inventory/overview")
+def inventory_overview(
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    today = date.today()
+    q = (
+        db.query(MedicineBatch)
+        .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
+        .order_by(MedicineBatch.expiry_date.asc())
+    )
+    if branch_id:
+        q = q.filter(MedicineBatch.branch_id == branch_id)
+    batches = q.all()
+
+    active_batches = [b for b in batches if b.status == "active" and b.quantity > 0 and b.expiry_date > today]
+    total_units = sum(b.quantity for b in active_batches)
+    cost_valuation = money_float(sum((D(b.quantity) * D(b.purchase_price) for b in active_batches), Decimal("0")))
+    retail_valuation = money_float(
+        sum(
+            (D(b.quantity) * D(b.selling_price if b.selling_price is not None else (b.medicine.selling_price if b.medicine else 0)) for b in active_batches),
+            Decimal("0"),
+        )
+    )
+
+    meds = db.query(Medicine).options(joinedload(Medicine.batches)).filter(Medicine.is_active == True).all()
+    reorder_suggestions = []
+    for m in meds:
+        m_batches = [b for b in m.batches if (not branch_id or b.branch_id == branch_id) and b.status == "active" and b.expiry_date > today]
+        avail = sum(b.quantity for b in m_batches)
+        if avail <= m.min_stock:
+            suggested_qty = max(m.min_stock * 2 - avail, 10)
+            reorder_suggestions.append(
+                {
+                    "medicine_id": m.id,
+                    "name_en": m.name_en,
+                    "name_ar": m.name_ar,
+                    "barcode": m.barcode,
+                    "available_quantity": avail,
+                    "min_stock": m.min_stock,
+                    "suggested_order_qty": suggested_qty,
+                    "estimated_cost": money_float(D(suggested_qty) * D(m.purchase_price)),
+                }
+            )
+
+    movements_q = (
+        db.query(StockMovement)
+        .options(joinedload(StockMovement.medicine), joinedload(StockMovement.branch), joinedload(StockMovement.user), joinedload(StockMovement.batch))
+        .order_by(StockMovement.created_at.desc())
+    )
+    if branch_id:
+        movements_q = movements_q.filter(StockMovement.branch_id == branch_id)
+    movements = movements_q.limit(50).all()
+
+    return {
+        "valuation": {
+            "total_active_units": total_units,
+            "total_batches": len(active_batches),
+            "cost_value": cost_valuation,
+            "retail_value": retail_valuation,
+            "potential_profit": money_float(D(retail_valuation) - D(cost_valuation)),
+        },
+        "reorder_suggestions": reorder_suggestions,
+        "batches": [
+            {
+                "id": b.id,
+                "medicine_id": b.medicine_id,
+                "medicine_name_en": b.medicine.name_en if b.medicine else "",
+                "medicine_name_ar": b.medicine.name_ar if b.medicine else "",
+                "barcode": b.medicine.barcode if b.medicine else "",
+                "branch_id": b.branch_id,
+                "branch_name_en": b.branch.name_en if b.branch else "",
+                "branch_name_ar": b.branch.name_ar if b.branch else "",
+                "supplier_name": b.supplier.name_en if b.supplier else "",
+                "batch_number": b.batch_number,
+                "manufacture_date": b.manufacture_date.isoformat() if b.manufacture_date else None,
+                "expiry_date": b.expiry_date.isoformat(),
+                "days_left": (b.expiry_date - today).days,
+                "quantity": b.quantity,
+                "initial_quantity": b.initial_quantity,
+                "purchase_price": b.purchase_price,
+                "selling_price": b.selling_price if b.selling_price is not None else (b.medicine.selling_price if b.medicine else 0),
+                "status": "expired" if (b.expiry_date <= today and b.status == "active") else b.status,
+            }
+            for b in batches
+        ],
+        "movements": [
+            {
+                "id": mv.id,
+                "medicine_name_en": mv.medicine.name_en if mv.medicine else "",
+                "medicine_name_ar": mv.medicine.name_ar if mv.medicine else "",
+                "batch_number": mv.batch.batch_number if mv.batch else "",
+                "branch_name_en": mv.branch.name_en if mv.branch else "",
+                "movement_type": mv.movement_type,
+                "quantity_change": mv.quantity_change,
+                "unit_cost": mv.unit_cost,
+                "reason": mv.reason,
+                "user_name": mv.user.full_name_en if mv.user else "System",
+                "created_at": mv.created_at.isoformat(),
+            }
+            for mv in movements
+        ],
+    }
+
+
+@router.post("/api/inventory/adjust")
+def adjust_inventory(
+    payload: StockAdjustmentIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    today = date.today()
+    with WRITE_LOCK:
+        if payload.batch_id:
+            batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).first()
+        else:
+            batch = (
+                db.query(MedicineBatch)
+                .filter(MedicineBatch.medicine_id == payload.medicine_id, MedicineBatch.branch_id == payload.branch_id)
+                .order_by(MedicineBatch.expiry_date.asc())
+                .first()
+            )
+        if not batch:
+            raise HTTPException(status_code=404, detail="Matching batch not found in this branch.")
+
+        if payload.movement_type == "adjustment_in":
+            if batch.status in ("expired", "disposed", "returned") or batch.expiry_date <= today:
+                raise HTTPException(status_code=400, detail="Cannot add stock onto an expired, disposed, or returned batch.")
+            delta = payload.quantity
+            db.execute(
+                update(MedicineBatch)
+                .where(MedicineBatch.id == batch.id)
+                .values(quantity=MedicineBatch.quantity + delta)
+            )
+        elif payload.movement_type in ("adjustment_out", "damage", "return_supplier"):
+            res = db.execute(
+                update(MedicineBatch)
+                .where(MedicineBatch.id == batch.id, MedicineBatch.quantity >= payload.quantity)
+                .values(quantity=MedicineBatch.quantity - payload.quantity)
+            )
+            if res.rowcount != 1:
+                raise HTTPException(status_code=400, detail=f"Cannot deduct {payload.quantity}; batch only has {batch.quantity}.")
+            delta = -payload.quantity
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported movement_type.")
+
+        db.add(
+            StockMovement(
+                medicine_id=batch.medicine_id,
+                batch_id=batch.id,
+                branch_id=batch.branch_id,
+                movement_type=payload.movement_type,
+                quantity_change=delta,
+                unit_cost=batch.purchase_price,
+                reason=payload.reason or payload.movement_type,
+                user_id=current_user.id,
+            )
+        )
+        if payload.movement_type == "damage":
+            db.add(
+                Expense(
+                    branch_id=batch.branch_id,
+                    category="damage_loss",
+                    description=f"Damaged stock write-off ({payload.quantity} units, batch {batch.batch_number})",
+                    amount=money_float(D(payload.quantity) * D(batch.purchase_price)),
+                    payment_method="internal",
+                    expense_date=today,
+                    recorded_by=current_user.id,
+                )
+            )
+
+        log_audit(
+            db,
+            "STOCK_ADJUSTED",
+            "batch",
+            str(batch.id),
+            f"{payload.movement_type}: {delta:+d} units on batch {batch.batch_number}",
+            user=current_user,
+        )
+        db.commit()
+        db.refresh(batch)
+        return {"status": "ok", "batch_id": batch.id, "new_quantity": batch.quantity}
+
+
+@router.post("/api/inventory/stocktake")
+def apply_stocktake(
+    items: List[StocktakeItemIn],
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+):
+    results = []
+    with WRITE_LOCK:
+        for item in items:
+            batch = db.query(MedicineBatch).filter(MedicineBatch.id == item.batch_id).first()
+            if not batch:
+                continue
+            diff = item.physical_quantity - batch.quantity
+            if diff == 0:
+                continue
+            batch.quantity = item.physical_quantity
+            db.add(
+                StockMovement(
+                    medicine_id=batch.medicine_id,
+                    batch_id=batch.id,
+                    branch_id=batch.branch_id,
+                    movement_type="stocktake",
+                    quantity_change=diff,
+                    unit_cost=batch.purchase_price,
+                    reason=item.reason,
+                    user_id=current_user.id,
+                )
+            )
+            results.append({"batch_id": batch.id, "variance": diff, "new_quantity": batch.quantity})
+        log_audit(db, "STOCKTAKE_APPLIED", "inventory", details=f"Adjusted {len(results)} batches during stocktake.", user=current_user)
+        db.commit()
+    return {"adjusted_count": len(results), "results": results}
+
+
+# =========================
+# 6. EXPIRATION MANAGEMENT (FEFO)
+# =========================
+@router.get("/api/expirations")
+def list_expirations(
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    today = date.today()
+    q = (
+        db.query(MedicineBatch)
+        .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
+        .filter(MedicineBatch.quantity > 0)
+        .order_by(MedicineBatch.expiry_date.asc())
+    )
+    if branch_id:
+        q = q.filter(MedicineBatch.branch_id == branch_id)
+    batches = q.all()
+
+    buckets = {"expired": [], "critical_30": [], "warning_90": [], "safe": [], "disposed_or_returned": []}
+    for b in batches:
+        days_left = (b.expiry_date - today).days
+        rec = {
+            "id": b.id,
+            "medicine_id": b.medicine_id,
+            "medicine_name_en": b.medicine.name_en if b.medicine else "",
+            "medicine_name_ar": b.medicine.name_ar if b.medicine else "",
+            "barcode": b.medicine.barcode if b.medicine else "",
+            "branch_name_en": b.branch.name_en if b.branch else "",
+            "branch_name_ar": b.branch.name_ar if b.branch else "",
+            "supplier_name": b.supplier.name_en if b.supplier else "",
+            "batch_number": b.batch_number,
+            "expiry_date": b.expiry_date.isoformat(),
+            "days_left": days_left,
+            "quantity": b.quantity,
+            "cost_value": money_float(D(b.quantity) * D(b.purchase_price)),
+            "status": "expired" if (days_left <= 0 and b.status == "active") else b.status,
+        }
+        if b.status in ("disposed", "returned"):
+            buckets["disposed_or_returned"].append(rec)
+        elif days_left <= 0 or b.status == "expired":
+            buckets["expired"].append(rec)
+        elif days_left <= 30:
+            buckets["critical_30"].append(rec)
+        elif days_left <= 90:
+            buckets["warning_90"].append(rec)
+        else:
+            buckets["safe"].append(rec)
+
+    return {
+        "counts": {
+            "expired": len(buckets["expired"]),
+            "critical_30": len(buckets["critical_30"]),
+            "warning_90": len(buckets["warning_90"]),
+            "safe": len(buckets["safe"]),
+            "expired_value": money_float(sum((D(x["cost_value"]) for x in buckets["expired"]), Decimal("0"))),
+            "near_expiry_value": money_float(
+                sum((D(x["cost_value"]) for x in buckets["critical_30"] + buckets["warning_90"]), Decimal("0"))
+            ),
+        },
+        "buckets": buckets,
+    }
+
+
+@router.post("/api/expirations/{batch_id}/action")
+def handle_expired_batch(
+    batch_id: int,
+    action: str = Query(pattern="^(dispose|return_supplier)$"),
+    reason: str = Query(default=""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    with WRITE_LOCK:
+        batch = db.query(MedicineBatch).filter(MedicineBatch.id == batch_id).first()
+        if not batch:
+            raise HTTPException(status_code=404, detail="Batch not found.")
+        qty = batch.quantity
+        if qty <= 0:
+            raise HTTPException(status_code=400, detail="Batch already has zero stock.")
+
+        batch.quantity = 0
+        batch.status = "disposed" if action == "dispose" else "returned"
+        loss_val = money_round(D(qty) * D(batch.purchase_price))
+
+        db.add(
+            StockMovement(
+                medicine_id=batch.medicine_id,
+                batch_id=batch.id,
+                branch_id=batch.branch_id,
+                movement_type="disposal" if action == "dispose" else "return_supplier",
+                quantity_change=-qty,
+                unit_cost=batch.purchase_price,
+                reason=reason or f"Expired batch {action}",
+                user_id=current_user.id,
+            )
+        )
+        if action == "dispose":
+            db.add(
+                Expense(
+                    branch_id=batch.branch_id,
+                    category="damage_loss",
+                    description=f"Expired batch disposal ({batch.batch_number}, {qty} units)",
+                    amount=money_float(loss_val),
+                    payment_method="internal",
+                    expense_date=date.today(),
+                    recorded_by=current_user.id,
+                )
+            )
+        elif action == "return_supplier" and batch.supplier_id:
+            sup = db.query(Supplier).filter(Supplier.id == batch.supplier_id).first()
+            if sup:
+                sup.balance_due = money_float(max(Decimal("0"), D(sup.balance_due) - loss_val))
+
+        log_audit(db, f"BATCH_{action.upper()}", "batch", str(batch.id), f"{action} {qty} units of {batch.batch_number}", user=current_user)
+        db.commit()
+        return {"status": batch.status, "cleared_quantity": qty}
+
+
+# =========================
+# 7. SUPPLIERS & PURCHASING
+# =========================
+@router.get("/api/suppliers")
+def list_suppliers(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    suppliers = db.query(Supplier).filter(Supplier.is_active == True).order_by(Supplier.name_en.asc()).all()
+    out = []
+    for s in suppliers:
+        po_count = db.query(func.count(PurchaseOrder.id)).filter(PurchaseOrder.supplier_id == s.id).scalar() or 0
+        total_purchased = (
+            db.query(func.coalesce(func.sum(PurchaseOrder.total_amount), 0.0))
+            .filter(PurchaseOrder.supplier_id == s.id, PurchaseOrder.status != "cancelled")
+            .scalar()
+        )
+        out.append(
+            {
+                "id": s.id,
+                "name_en": s.name_en,
+                "name_ar": s.name_ar,
+                "contact_person": s.contact_person,
+                "phone": s.phone,
+                "email": s.email,
+                "address": s.address,
+                "tax_id": s.tax_id,
+                "payment_terms": s.payment_terms,
+                "balance_due": money_float(D(s.balance_due)),
+                "po_count": po_count,
+                "total_purchased": money_float(D(total_purchased)),
+            }
+        )
+    return out
+
+
+@router.post("/api/suppliers")
+def create_supplier(
+    payload: SupplierCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    sup = Supplier(**payload.model_dump())
+    db.add(sup)
+    db.flush()
+    log_audit(db, "SUPPLIER_CREATED", "supplier", str(sup.id), f"Added supplier {sup.name_en}", user=current_user)
+    db.commit()
+    db.refresh(sup)
+    return sup
+
+
+@router.get("/api/purchases")
+def list_purchase_orders(
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    q = (
+        db.query(PurchaseOrder)
+        .options(
+            joinedload(PurchaseOrder.supplier),
+            joinedload(PurchaseOrder.branch),
+            joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.medicine),
+        )
+        .order_by(PurchaseOrder.created_at.desc())
+    )
+    if branch_id:
+        q = q.filter(PurchaseOrder.branch_id == branch_id)
+    orders = q.all()
+    return [
+        {
+            "id": po.id,
+            "po_number": po.po_number,
+            "supplier_id": po.supplier_id,
+            "supplier_name_en": po.supplier.name_en if po.supplier else "",
+            "supplier_name_ar": po.supplier.name_ar if po.supplier else "",
+            "branch_id": po.branch_id,
+            "branch_name_en": po.branch.name_en if po.branch else "",
+            "status": po.status,
+            "total_amount": po.total_amount,
+            "paid_amount": po.paid_amount,
+            "order_date": po.order_date.isoformat() if po.order_date else None,
+            "expected_date": po.expected_date.isoformat() if po.expected_date else None,
+            "received_date": po.received_date.isoformat() if po.received_date else None,
+            "notes": po.notes,
+            "items": [
+                {
+                    "id": it.id,
+                    "medicine_id": it.medicine_id,
+                    "medicine_name_en": it.medicine.name_en if it.medicine else "",
+                    "medicine_name_ar": it.medicine.name_ar if it.medicine else "",
+                    "quantity_ordered": it.quantity_ordered,
+                    "quantity_received": it.quantity_received,
+                    "quantity_remaining": max(0, it.quantity_ordered - it.quantity_received),
+                    "unit_cost": it.unit_cost,
+                    "line_total": money_float(D(it.quantity_ordered) * D(it.unit_cost)),
+                    "batch_number": it.batch_number,
+                    "expiry_date": it.expiry_date.isoformat() if it.expiry_date else None,
+                }
+                for it in po.items
+            ],
+        }
+        for po in orders
+    ]
+
+
+@router.post("/api/purchases")
+def create_purchase_order(
+    payload: PurchaseOrderCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+):
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="Purchase order must contain at least one item.")
+    with WRITE_LOCK:
+        seq_val = next_sequence_number(db, "po", start_at=102)
+        po_number = f"PO-{date.today().year}-{seq_val:04d}"
+        total = money_float(sum((D(i.quantity_ordered) * D(i.unit_cost) for i in payload.items), Decimal("0")))
+
+        po = PurchaseOrder(
+            po_number=po_number,
+            supplier_id=payload.supplier_id,
+            branch_id=payload.branch_id,
+            status="pending",
+            total_amount=total,
+            paid_amount=0.0,
+            order_date=date.today(),
+            expected_date=payload.expected_date or (date.today() + timedelta(days=3)),
+            notes=payload.notes,
+            created_by=current_user.id,
+            items=[
+                PurchaseOrderItem(
+                    medicine_id=i.medicine_id,
+                    quantity_ordered=i.quantity_ordered,
+                    unit_cost=money_float(D(i.unit_cost)),
+                )
+                for i in payload.items
+            ],
+        )
+        db.add(po)
+        db.flush()
+        db.add(
+            Notification(
+                title_en=f"New Purchase Order {po_number}",
+                title_ar=f"أمر شراء جديد {po_number}",
+                message_en=f"Created purchase order worth {total:,.2f} EGP.",
+                message_ar=f"تم إنشاء أمر شراء بقيمة {total:,.2f} ج.م.",
+                category="purchase",
+                severity="info",
+                branch_id=payload.branch_id,
+            )
+        )
+        log_audit(db, "PO_CREATED", "purchase_order", str(po.id), f"{po_number} total {total:.2f} EGP", user=current_user)
+        db.commit()
+        return {"id": po.id, "po_number": po.po_number, "total_amount": po.total_amount}
+
+
+@router.post("/api/purchases/{po_id}/receive")
+def receive_purchase_order(
+    po_id: int,
+    payload: ReceivePORequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+):
+    today = date.today()
+    with WRITE_LOCK:
+        po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == po_id).first()
+        if not po:
+            raise HTTPException(status_code=404, detail="Purchase order not found.")
+        if po.status in ("received", "cancelled"):
+            raise HTTPException(status_code=400, detail=f"Cannot receive purchase order with status '{po.status}'.")
+
+        items_map = {it.id: it for it in po.items}
+        received_total_value = Decimal("0")
+        price_changes = []
+
+        for rec in payload.items:
+            it = items_map.get(rec.item_id)
+            if not it:
+                raise HTTPException(status_code=404, detail=f"PO item #{rec.item_id} not found.")
+            remaining = it.quantity_ordered - it.quantity_received
+            if rec.quantity_received > remaining:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot receive {rec.quantity_received} units; only {remaining} remaining on order.",
+                )
+            if rec.expiry_date <= today:
+                raise HTTPException(status_code=400, detail="Cannot receive an already-expired medicine batch.")
+            if rec.manufacture_date and rec.expiry_date <= rec.manufacture_date:
+                raise HTTPException(status_code=400, detail="Expiry date must be after manufacture date.")
+
+            med = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
+            old_purchase_price = D(med.purchase_price) if med else Decimal("0")
+            new_purchase_price = D(it.unit_cost)
+            old_selling_price = D(med.selling_price) if med else Decimal("0")
+
+            # Preserve per-batch selling price without ever overwriting historical batches!
+            batch_sell = (
+                money_round(D(rec.batch_selling_price))
+                if rec.batch_selling_price is not None
+                else (
+                    money_round(D(rec.new_default_selling_price))
+                    if (rec.update_default_selling_price and rec.new_default_selling_price is not None)
+                    else old_selling_price
+                )
+            )
+
+            it.quantity_received += rec.quantity_received
+            it.batch_number = rec.batch_number.strip()
+            it.manufacture_date = rec.manufacture_date
+            it.expiry_date = rec.expiry_date
+
+            batch = MedicineBatch(
+                medicine_id=it.medicine_id,
+                branch_id=po.branch_id,
+                supplier_id=po.supplier_id,
+                purchase_order_id=po.id,
+                batch_number=rec.batch_number.strip(),
+                manufacture_date=rec.manufacture_date,
+                expiry_date=rec.expiry_date,
+                quantity=rec.quantity_received,
+                initial_quantity=rec.quantity_received,
+                purchase_price=money_float(new_purchase_price),
+                selling_price=money_float(batch_sell),
+                status="active",
+            )
+            db.add(batch)
+            db.flush()
+            db.add(
+                StockMovement(
+                    medicine_id=it.medicine_id,
+                    batch_id=batch.id,
+                    branch_id=po.branch_id,
+                    movement_type="purchase",
+                    quantity_change=rec.quantity_received,
+                    unit_cost=money_float(new_purchase_price),
+                    reference_type="PO",
+                    reference_id=po.id,
+                    reason=f"Received {po.po_number} (Batch {batch.batch_number})",
+                    user_id=current_user.id,
+                )
+            )
+            received_total_value += money_round(D(rec.quantity_received) * new_purchase_price)
+
+            # Detect purchase price change and preserve audit/decision metadata
+            if med and new_purchase_price != old_purchase_price:
+                margin_ratio = (old_selling_price / old_purchase_price) if old_purchase_price > Decimal("0") else Decimal("1.25")
+                suggested_sell = money_round(new_purchase_price * margin_ratio)
+                updated_default = False
+                if rec.update_default_selling_price and current_user.role in ("admin", "pharmacist"):
+                    med.selling_price = money_float(D(rec.new_default_selling_price) if rec.new_default_selling_price is not None else suggested_sell)
+                    updated_default = True
+                price_changes.append(
+                    {
+                        "medicine_id": med.id,
+                        "medicine_name_en": med.name_en,
+                        "old_purchase_price": money_float(old_purchase_price),
+                        "new_purchase_price": money_float(new_purchase_price),
+                        "current_selling_price": money_float(old_selling_price),
+                        "suggested_selling_price": money_float(suggested_sell),
+                        "updated_default_selling_price": updated_default,
+                        "batch_number": batch.batch_number,
+                    }
+                )
+
+        all_fully_received = all(it.quantity_received >= it.quantity_ordered for it in po.items)
+        po.status = "received" if all_fully_received else "partial"
+        if all_fully_received:
+            po.received_date = today
+
+        sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).first()
+        if sup:
+            sup.balance_due = money_float(D(sup.balance_due) + received_total_value)
+
+        log_audit(
+            db,
+            "PO_RECEIVED",
+            "purchase_order",
+            str(po.id),
+            f"Received {po.po_number} ({po.status}, {float(received_total_value):.2f} EGP)",
+            user=current_user,
+        )
+        db.commit()
+        return {
+            "status": po.status,
+            "po_number": po.po_number,
+            "received_value": money_float(received_total_value),
+            "price_changes": price_changes,
+        }
+
+
+@router.post("/api/purchases/{po_id}/cancel")
+def cancel_purchase_order(
+    po_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    with WRITE_LOCK:
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+        if not po:
+            raise HTTPException(status_code=404, detail="Purchase order not found.")
+        if po.status == "cancelled":
+            raise HTTPException(status_code=400, detail="Purchase order is already cancelled.")
+
+        linked_batches = db.query(MedicineBatch).filter(MedicineBatch.purchase_order_id == po.id).all()
+        for b in linked_batches:
+            if b.quantity < b.initial_quantity:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot cancel PO {po.po_number}: batch {b.batch_number} already has sold/moved stock.",
+                )
+        reversed_val = Decimal("0")
+        for b in linked_batches:
+            reversed_val += money_round(D(b.quantity) * D(b.purchase_price))
+            qty = b.quantity
+            b.quantity = 0
+            b.status = "returned"
+            if qty > 0:
+                db.add(
+                    StockMovement(
+                        medicine_id=b.medicine_id,
+                        batch_id=b.id,
+                        branch_id=b.branch_id,
+                        movement_type="return_supplier",
+                        quantity_change=-qty,
+                        unit_cost=b.purchase_price,
+                        reference_type="PO_CANCEL",
+                        reference_id=po.id,
+                        reason=f"Reversed due to cancellation of {po.po_number}",
+                        user_id=current_user.id,
+                    )
+                )
+        if reversed_val > Decimal("0"):
+            sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).first()
+            if sup:
+                sup.balance_due = money_float(max(Decimal("0"), D(sup.balance_due) - reversed_val))
+
+        po.status = "cancelled"
+        log_audit(db, "PO_CANCELLED", "purchase_order", str(po.id), f"Cancelled {po.po_number}", user=current_user, severity="warning")
+        db.commit()
+        return {"status": "cancelled", "reversed_value": money_float(reversed_val)}
+
+
+@router.post("/api/suppliers/payments")
+def record_supplier_payment(
+    payload: SupplierPaymentIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    with WRITE_LOCK:
+        sup = db.query(Supplier).filter(Supplier.id == payload.supplier_id).first()
+        if not sup:
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+        amt = money_round(D(payload.amount))
+        if amt > D(sup.balance_due) and D(sup.balance_due) > Decimal("0"):
+            raise HTTPException(status_code=400, detail=f"Payment exceeds supplier balance due ({sup.balance_due:.2f} EGP).")
+
+        pay = SupplierPayment(
+            supplier_id=payload.supplier_id,
+            purchase_order_id=payload.purchase_order_id,
+            amount=money_float(amt),
+            payment_method=payload.payment_method,
+            reference_no=payload.reference_no,
+            notes=payload.notes,
+            paid_by=current_user.id,
+        )
+        db.add(pay)
+        sup.balance_due = money_float(max(Decimal("0"), D(sup.balance_due) - amt))
+        if payload.purchase_order_id:
+            po = db.query(PurchaseOrder).filter(PurchaseOrder.id == payload.purchase_order_id).first()
+            if po:
+                po.paid_amount = money_float(D(po.paid_amount) + amt)
+
+        log_audit(db, "SUPPLIER_PAYMENT", "supplier", str(sup.id), f"Paid {float(amt):.2f} EGP to {sup.name_en}", user=current_user)
+        db.commit()
+        return {"status": "paid", "new_balance_due": sup.balance_due}
+
+
+# =========================
+# 8. CUSTOMER MANAGEMENT
+# =========================
+@router.get("/api/customers")
+def list_customers(
+    search: str = Query(default=""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    q = db.query(Customer).filter(Customer.is_active == True)
+    if search.strip():
+        like = f"%{search.strip()}%"
+        q = q.filter(
+            or_(
+                Customer.name_en.ilike(like),
+                Customer.name_ar.ilike(like),
+                Customer.phone.ilike(like),
+            )
+        )
+    customers = q.order_by(Customer.name_en.asc()).all()
+    can_view_clinical = current_user.role in ("admin", "pharmacist")
+
+    out = []
+    for c in customers:
+        stats = (
+            db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
+            .filter(Sale.customer_id == c.id, Sale.status == "completed")
+            .first()
+        )
+        out.append(
+            {
+                "id": c.id,
+                "name_en": c.name_en,
+                "name_ar": c.name_ar,
+                "phone": c.phone,
+                "email": c.email,
+                "address": c.address,
+                "allergies": c.allergies if can_view_clinical else "Restricted (Pharmacist/Admin)",
+                "chronic_conditions": c.chronic_conditions if can_view_clinical else "Restricted (Pharmacist/Admin)",
+                "notes": c.notes if can_view_clinical else "",
+                "loyalty_points": c.loyalty_points,
+                "debt_balance": money_float(D(c.debt_balance)),
+                "next_refill_date": c.next_refill_date.isoformat() if c.next_refill_date else None,
+                "total_orders": int(stats[0] or 0),
+                "total_spent": money_float(D(stats[1] or 0)),
+            }
+        )
+    return out
+
+
+@router.post("/api/customers")
+def create_customer(
+    payload: CustomerCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if db.query(Customer).filter(Customer.phone == payload.phone.strip()).first():
+        raise HTTPException(status_code=400, detail="A customer with this phone number already exists.")
+    cust = Customer(**payload.model_dump())
+    db.add(cust)
+    db.flush()
+    log_audit(db, "CUSTOMER_CREATED", "customer", str(cust.id), f"Created customer {cust.name_en}", user=current_user)
+    db.commit()
+    db.refresh(cust)
+    return cust
+
+
+@router.put("/api/customers/{customer_id}")
+def update_customer(
+    customer_id: int,
+    payload: CustomerUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    cust = db.query(Customer).filter(Customer.id == customer_id).first()
+    if not cust:
+        raise HTTPException(status_code=404, detail="Customer not found.")
+    data = payload.model_dump(exclude_unset=True)
+    if current_user.role not in ("admin", "pharmacist"):
+        if "debt_balance" in data:
+            raise HTTPException(status_code=403, detail="Only administrators or pharmacists can modify customer debt balances.")
+        data.pop("allergies", None)
+        data.pop("chronic_conditions", None)
+        data.pop("notes", None)
+    for k, v in data.items():
+        setattr(cust, k, v)
+    log_audit(db, "CUSTOMER_UPDATED", "customer", str(cust.id), f"Updated fields: {', '.join(data.keys())}", user=current_user)
+    db.commit()
+    db.refresh(cust)
+    return cust
+
+
+@router.get("/api/customers/{customer_id}/purchases")
+def customer_purchases(
+    customer_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    sales = (
+        db.query(Sale)
+        .options(joinedload(Sale.items))
+        .filter(Sale.customer_id == customer_id)
+        .order_by(Sale.created_at.desc())
+        .limit(30)
+        .all()
+    )
+    return [
+        {
+            "id": s.id,
+            "invoice_number": s.invoice_number,
+            "total_amount": s.total_amount,
+            "payment_method": s.payment_method,
+            "status": s.status,
+            "created_at": s.created_at.isoformat(),
+            "items": [
+                {"name_en": i.medicine_name_en, "name_ar": i.medicine_name_ar, "quantity": i.quantity, "line_total": i.line_total}
+                for i in s.items
+            ],
+        }
+        for s in sales
+    ]

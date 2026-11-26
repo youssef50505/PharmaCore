@@ -1,0 +1,23 @@
+# Python / Backend
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+backend/data/*.db
+backend/data/*.db-wal
+backend/data/*.db-shm
+backend/backups/*.db
+.env
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+upload_to_github.bat

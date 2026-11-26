@@ -1,0 +1,205 @@
+import React, { useEffect, useState } from 'react';
+import { Building2, ArrowLeftRight, Plus, X } from 'lucide-react';
+import { apiRequest } from '../api';
+import { useApp } from '../context/AppContext';
+import { MedicineItem } from '../types';
+
+export const BranchesPage: React.FC = () => {
+  const { user, lang, pick, money, branches, refreshGlobal, notify } = useApp();
+  const [transfers, setTransfers] = useState<any[]>([]);
+  const [medicines, setMedicines] = useState<MedicineItem[]>([]);
+  const [branchModal, setBranchModal] = useState(false);
+  const [branchForm, setBranchForm] = useState({ name_en: '', name_ar: '', code: '', address: '', phone: '', manager_name: '' });
+  const [trForm, setTrForm] = useState({
+    from_branch_id: branches[0]?.id || 1,
+    to_branch_id: branches[1]?.id || 2,
+    medicine_id: '',
+    quantity: 5,
+    notes: '',
+  });
+
+  const load = async () => {
+    const [tr, meds] = await Promise.all([
+      apiRequest<any[]>('/api/branches/transfers'),
+      apiRequest<MedicineItem[]>('/api/medicines'),
+    ]);
+    setTransfers(tr);
+    setMedicines(meds);
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const handleAddBranch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/branches', { method: 'POST', body: JSON.stringify(branchForm) });
+      notify('Branch created');
+      setBranchModal(false);
+      await refreshGlobal();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const handleTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await apiRequest<{ transfer_number: string }>('/api/branches/transfers', {
+        method: 'POST',
+        body: JSON.stringify({
+          from_branch_id: Number(trForm.from_branch_id),
+          to_branch_id: Number(trForm.to_branch_id),
+          medicine_id: Number(trForm.medicine_id),
+          quantity: Number(trForm.quantity),
+          notes: trForm.notes,
+        }),
+      });
+      notify(`Stock transfer completed: ${res.transfer_number}`);
+      await Promise.all([load(), refreshGlobal()]);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'فروع الصيدلية والمقارنة' : 'Pharmacy Branches & Performance'}</h3>
+          <p className="text-xs text-slate-500">Centralized database with isolated per-branch FEFO inventories</p>
+        </div>
+        {user?.role === 'admin' && (
+          <button
+            onClick={() => setBranchModal(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            {lang === 'ar' ? 'إضافة فرع' : 'Add Branch'}
+          </button>
+        )}
+      </div>
+
+      {/* Branch Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {branches.map((b) => (
+          <div key={b.id} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+            <div className="flex items-start justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center">
+                  <Building2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="font-bold text-slate-900">{pick(b.name_en, b.name_ar)}</div>
+                  <div className="text-[11px] font-mono text-slate-400">{b.code}</div>
+                </div>
+              </div>
+              {b.is_main && <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 text-[10px] font-bold">HQ</span>}
+            </div>
+            <div className="text-xs text-slate-500">{b.address} • {b.phone}</div>
+            <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-100 text-xs">
+              <div className="p-2.5 rounded-xl bg-slate-50">
+                <div className="text-slate-400">Sales</div>
+                <div className="font-extrabold text-teal-700">{money(b.total_sales)}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50">
+                <div className="text-slate-400">Active Stock</div>
+                <div className="font-extrabold text-slate-900">{b.active_stock_units.toLocaleString()} units</div>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Stock Transfer + Ledger */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5">
+          <h3 className="font-bold text-slate-900 mb-3 flex items-center gap-2">
+            <ArrowLeftRight className="w-4 h-4 text-teal-700" />
+            {lang === 'ar' ? 'تحويل مخزون بين الفروع' : 'Inter-Branch Stock Transfer'}
+          </h3>
+          <form onSubmit={handleTransfer} className="space-y-3 text-sm">
+            <div>
+              <label className="text-xs font-semibold text-slate-500">From Branch</label>
+              <select value={trForm.from_branch_id} onChange={(e) => setTrForm({ ...trForm, from_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-500">To Branch</label>
+              <select value={trForm.to_branch_id} onChange={(e) => setTrForm({ ...trForm, to_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-500">Medicine</label>
+              <select required value={trForm.medicine_id} onChange={(e) => setTrForm({ ...trForm, medicine_id: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                <option value="">-- Select Medicine --</option>
+                {medicines.map((m) => <option key={m.id} value={m.id}>{pick(m.name_en, m.name_ar)}</option>)}
+              </select>
+            </div>
+            <input type="number" min={1} required value={trForm.quantity} onChange={(e) => setTrForm({ ...trForm, quantity: Number(e.target.value) })} placeholder="Quantity" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+            <input value={trForm.notes} onChange={(e) => setTrForm({ ...trForm, notes: e.target.value })} placeholder="Transfer notes" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+              {lang === 'ar' ? 'تنفيذ التحويل (FEFO)' : 'Execute FEFO Transfer'}
+            </button>
+          </form>
+        </div>
+
+        <div className="xl:col-span-2 bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <div className="p-4 border-b border-slate-100 font-bold text-sm">{lang === 'ar' ? 'سجل التحويلات بين الفروع' : 'Recent Stock Transfers'}</div>
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 text-slate-500 uppercase">
+              <tr>
+                <th className="px-4 py-2.5 text-start">Ref #</th>
+                <th className="px-4 py-2.5 text-start">Medicine</th>
+                <th className="px-4 py-2.5 text-start">Route</th>
+                <th className="px-4 py-2.5 text-center">Qty</th>
+                <th className="px-4 py-2.5 text-end">Date</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {transfers.map((tr) => (
+                <tr key={tr.id}>
+                  <td className="px-4 py-2.5 font-mono font-bold text-teal-700">{tr.transfer_number}</td>
+                  <td className="px-4 py-2.5 font-semibold">{pick(tr.medicine_name_en, tr.medicine_name_ar)}</td>
+                  <td className="px-4 py-2.5">{pick(tr.from_branch_en, tr.from_branch_ar)} → {pick(tr.to_branch_en, tr.to_branch_ar)}</td>
+                  <td className="px-4 py-2.5 text-center font-bold">{tr.quantity}</td>
+                  <td className="px-4 py-2.5 text-end text-slate-400">{new Date(tr.created_at).toLocaleDateString()}</td>
+                </tr>
+              ))}
+              {transfers.length === 0 && (
+                <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">No inter-branch transfers recorded yet.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Add Branch Modal */}
+      {branchModal && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="font-bold">Add New Pharmacy Branch</h3>
+              <button onClick={() => setBranchModal(false)}><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={handleAddBranch} className="space-y-3 text-sm">
+              <input required placeholder="Branch Name (EN)" value={branchForm.name_en} onChange={(e) => setBranchForm({ ...branchForm, name_en: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input required placeholder="اسم الفرع (AR)" value={branchForm.name_ar} onChange={(e) => setBranchForm({ ...branchForm, name_ar: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input required placeholder="Code (e.g. BR-ALEX-04)" value={branchForm.code} onChange={(e) => setBranchForm({ ...branchForm, code: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+              <input placeholder="Address" value={branchForm.address} onChange={(e) => setBranchForm({ ...branchForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder="Phone" value={branchForm.phone} onChange={(e) => setBranchForm({ ...branchForm, phone: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder="Branch Manager" value={branchForm.manager_name} onChange={(e) => setBranchForm({ ...branchForm, manager_name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setBranchModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Save Branch</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,649 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Search,
+  Plus,
+  Download,
+  Upload,
+  Edit3,
+  History,
+  PackagePlus,
+  ShieldAlert,
+  X,
+  Trash2,
+} from 'lucide-react';
+import { apiDownload, apiRequest } from '../api';
+import { useApp } from '../context/AppContext';
+import { MedicineItem } from '../types';
+
+const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
+const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel', 'Cream', 'Drops', 'Solution', 'Suppository'];
+
+export const MedicinesPage: React.FC = () => {
+  const { user, lang, t, pick, money, selectedBranchId, branches, notify } = useApp();
+  const [medicines, setMedicines] = useState<MedicineItem[]>([]);
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('All');
+  const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<MedicineItem | null>(null);
+  const [batchMed, setBatchMed] = useState<MedicineItem | null>(null);
+  const [historyMed, setHistoryMed] = useState<MedicineItem | null>(null);
+  const [historyRows, setHistoryRows] = useState<any[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const canManage = user && ['admin', 'pharmacist', 'inventory_manager'].includes(user.role);
+
+  const [form, setForm] = useState({
+    name_en: '',
+    name_ar: '',
+    brand_name: '',
+    active_ingredient: '',
+    barcode: '',
+    category: 'General',
+    manufacturer: '',
+    dosage_form: 'Tablet',
+    strength: '',
+    package_size: '',
+    purchase_price: 0,
+    selling_price: 0,
+    min_stock: 15,
+    storage_requirements: 'Room temp (<25°C)',
+    requires_prescription: false,
+    initial_quantity: 20,
+    batch_number: '',
+    expiry_date: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+  });
+
+  const [batchForm, setBatchForm] = useState({
+    branch_id: selectedBranchId || branches[0]?.id || 1,
+    batch_number: '',
+    expiry_date: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+    quantity: 30,
+    purchase_price: 0,
+  });
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const qs = new URLSearchParams();
+      if (search.trim()) qs.set('search', search.trim());
+      if (category !== 'All') qs.set('category', category);
+      if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+      if (lowStockOnly) qs.set('low_stock_only', 'true');
+      const data = await apiRequest<MedicineItem[]>(`/api/medicines?${qs.toString()}`);
+      setMedicines(data);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, [search, category, lowStockOnly, selectedBranchId]);
+
+  const openNew = () => {
+    setEditing(null);
+    setForm({
+      name_en: '',
+      name_ar: '',
+      brand_name: '',
+      active_ingredient: '',
+      barcode: `6221001${Math.floor(100000 + Math.random() * 899999)}`,
+      category: 'General',
+      manufacturer: '',
+      dosage_form: 'Tablet',
+      strength: '',
+      package_size: '',
+      purchase_price: 50,
+      selling_price: 70,
+      min_stock: 15,
+      storage_requirements: 'Room temp (<25°C)',
+      requires_prescription: false,
+      initial_quantity: 25,
+      batch_number: `B${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`,
+      expiry_date: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+    });
+    setModalOpen(true);
+  };
+
+  const openEdit = (m: MedicineItem) => {
+    setEditing(m);
+    setForm({
+      name_en: m.name_en,
+      name_ar: m.name_ar,
+      brand_name: m.brand_name,
+      active_ingredient: m.active_ingredient,
+      barcode: m.barcode,
+      category: m.category,
+      manufacturer: m.manufacturer,
+      dosage_form: m.dosage_form,
+      strength: m.strength,
+      package_size: m.package_size,
+      purchase_price: m.purchase_price,
+      selling_price: m.selling_price,
+      min_stock: m.min_stock,
+      storage_requirements: m.storage_requirements,
+      requires_prescription: m.requires_prescription,
+      initial_quantity: 0,
+      batch_number: '',
+      expiry_date: '',
+    });
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      if (editing) {
+        await apiRequest(`/api/medicines/${editing.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            name_en: form.name_en,
+            name_ar: form.name_ar,
+            brand_name: form.brand_name,
+            active_ingredient: form.active_ingredient,
+            barcode: form.barcode,
+            category: form.category,
+            manufacturer: form.manufacturer,
+            dosage_form: form.dosage_form,
+            strength: form.strength,
+            package_size: form.package_size,
+            purchase_price: Number(form.purchase_price),
+            selling_price: Number(form.selling_price),
+            min_stock: Number(form.min_stock),
+            storage_requirements: form.storage_requirements,
+            requires_prescription: form.requires_prescription,
+          }),
+        });
+        notify(lang === 'ar' ? 'تم تحديث بيانات الدواء' : 'Medicine updated successfully');
+      } else {
+        await apiRequest('/api/medicines', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...form,
+            purchase_price: Number(form.purchase_price),
+            selling_price: Number(form.selling_price),
+            min_stock: Number(form.min_stock),
+            initial_quantity: Number(form.initial_quantity),
+            branch_id: selectedBranchId || branches[0]?.id || 1,
+            expiry_date: form.expiry_date || null,
+          }),
+        });
+        notify(lang === 'ar' ? 'تمت إضافة الدواء والتشغيلة بنجاح' : 'Medicine & initial batch created');
+      }
+      setModalOpen(false);
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const handleAddBatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!batchMed) return;
+    try {
+      await apiRequest('/api/medicines/batches', {
+        method: 'POST',
+        body: JSON.stringify({
+          medicine_id: batchMed.id,
+          branch_id: Number(batchForm.branch_id),
+          batch_number: batchForm.batch_number,
+          expiry_date: batchForm.expiry_date,
+          quantity: Number(batchForm.quantity),
+          purchase_price: Number(batchForm.purchase_price),
+        }),
+      });
+      notify(lang === 'ar' ? 'تمت إضافة التشغيلة الجديدة' : 'New batch added to inventory');
+      setBatchMed(null);
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const openHistory = async (m: MedicineItem) => {
+    setHistoryMed(m);
+    const rows = await apiRequest<any[]>(`/api/medicines/${m.id}/history`);
+    setHistoryRows(rows);
+  };
+
+  const handleDeactivate = async (m: MedicineItem) => {
+    if (!confirm(lang === 'ar' ? `هل تريد إيقاف ${m.name_ar}؟` : `Deactivate ${m.name_en}?`)) return;
+    try {
+      await apiRequest(`/api/medicines/${m.id}`, { method: 'DELETE' });
+      notify(lang === 'ar' ? 'تم إيقاف الصنف' : 'Medicine deactivated', 'info');
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const handleCsvImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const fd = new FormData();
+    fd.append('file', f);
+    try {
+      const res = await apiRequest<{ created: number; updated: number }>('/api/medicines/import/csv', {
+        method: 'POST',
+        body: fd,
+      });
+      notify(`CSV Imported: ${res.created} created, ${res.updated} updated`);
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Toolbar */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={lang === 'ar' ? 'بحث بالاسم العربي/الإنجليزي، الباركود أو المادة الفعالة...' : 'Search by AR/EN name, barcode, or active ingredient...'}
+              className="w-full ps-10 pe-4 py-2 rounded-xl border border-slate-200 text-sm focus:border-teal-600 outline-none"
+            />
+          </div>
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+          >
+            {CATEGORIES.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={lowStockOnly}
+              onChange={(e) => setLowStockOnly(e.target.checked)}
+              className="rounded text-amber-600"
+            />
+            {lang === 'ar' ? 'نواقص فقط' : 'Low Stock Only'}
+          </label>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => apiDownload('/api/medicines/export/csv', 'medicines_catalog.csv')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            {t('exportCsv')}
+          </button>
+          {canManage && (
+            <>
+              <input ref={fileRef} type="file" accept=".csv" className="hidden" onChange={handleCsvImport} />
+              <button
+                onClick={() => fileRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                {t('importCsv')}
+              </button>
+              <button
+                onClick={openNew}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                {lang === 'ar' ? 'إضافة دواء' : 'Add Medicine'}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Medicines Table */}
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
+              <tr>
+                <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الدواء / المادة الفعالة' : 'Medicine / Active Ingredient'}</th>
+                <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الباركود والفئة' : 'Barcode & Category'}</th>
+                <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الشكل والتركيز' : 'Form & Strength'}</th>
+                <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الشراء / البيع' : 'Buy / Sell (EGP)'}</th>
+                <th className="px-4 py-3 text-center">{lang === 'ar' ? 'الرصيد المتاح' : 'Available Stock'}</th>
+                <th className="px-4 py-3 text-start">{lang === 'ar' ? 'أقرب صلاحية (FEFO)' : 'Next Expiry (FEFO)'}</th>
+                <th className="px-4 py-3 text-end">{t('actions')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {medicines.map((m) => (
+                <tr key={m.id} className="hover:bg-slate-50/70">
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-900">{pick(m.name_en, m.name_ar)}</span>
+                      {m.requires_prescription && (
+                        <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">Rx</span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-500">{m.active_ingredient} • {m.manufacturer}</div>
+                    <div className="text-[11px] text-slate-400">{lang === 'ar' ? m.name_en : m.name_ar}</div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="font-mono text-xs text-slate-700">{m.barcode}</div>
+                    <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
+                      {m.category}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-700">
+                    <div className="font-semibold">{m.dosage_form} • {m.strength}</div>
+                    <div className="text-slate-400">{m.package_size}</div>
+                  </td>
+                  <td className="px-4 py-3 text-end">
+                    <div className="font-bold text-teal-700">{money(m.selling_price)}</div>
+                    <div className="text-[11px] text-slate-400">
+                      {money(m.purchase_price)} ({m.margin_percent}%)
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-center">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${
+                        m.available_quantity === 0
+                          ? 'bg-rose-100 text-rose-700'
+                          : m.is_low_stock
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {m.available_quantity}
+                    </span>
+                    {m.expired_quantity > 0 && (
+                      <div className="text-[10px] text-rose-600 font-semibold mt-0.5">
+                        +{m.expired_quantity} {lang === 'ar' ? 'منتهي' : 'expired'}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-xs">
+                    {m.nearest_expiry ? (
+                      <div>
+                        <div className={`font-semibold ${m.is_near_expiry ? 'text-amber-700' : 'text-slate-700'}`}>
+                          {m.nearest_expiry}
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono">{m.nearest_batch_number}</div>
+                      </div>
+                    ) : (
+                      <span className="text-rose-600 font-semibold">{lang === 'ar' ? 'نفد المخزون' : 'No active batch'}</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-end">
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        onClick={() => openHistory(m)}
+                        title="History & Batches"
+                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                      >
+                        <History className="w-4 h-4" />
+                      </button>
+                      {canManage && (
+                        <>
+                          <button
+                            onClick={() => {
+                              setBatchMed(m);
+                              setBatchForm({
+                                branch_id: selectedBranchId || branches[0]?.id || 1,
+                                batch_number: `B${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`,
+                                expiry_date: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+                                quantity: 30,
+                                purchase_price: m.purchase_price,
+                              });
+                            }}
+                            title="Add Batch"
+                            className="p-1.5 rounded-lg hover:bg-teal-50 text-teal-700 cursor-pointer"
+                          >
+                            <PackagePlus className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => openEdit(m)}
+                            title={t('edit')}
+                            className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600 cursor-pointer"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          {['admin', 'inventory_manager'].includes(user!.role) && (
+                            <button
+                              onClick={() => handleDeactivate(m)}
+                              title={t('delete')}
+                              className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {!loading && medicines.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-4 py-10 text-center text-slate-400 text-sm">
+                    {lang === 'ar' ? 'لا توجد أدوية مطابقة للبحث' : 'No medicines match your filter criteria.'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Add / Edit Medicine Modal */}
+      {modalOpen && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-bold">
+                {editing ? (lang === 'ar' ? 'تعديل بيانات الدواء' : 'Edit Medicine') : (lang === 'ar' ? 'إضافة دواء جديد' : 'Add New Medicine')}
+              </h3>
+              <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg hover:bg-slate-100"><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
+              <div>
+                <label className="text-xs font-semibold text-slate-600">English Name *</label>
+                <input required value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">الاسم بالعربية *</label>
+                <input required value={form.name_ar} onChange={(e) => setForm({ ...form, name_ar: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Active Ingredient</label>
+                <input value={form.active_ingredient} onChange={(e) => setForm({ ...form, active_ingredient: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Barcode *</label>
+                <input required value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Brand Name</label>
+                <input value={form.brand_name} onChange={(e) => setForm({ ...form, brand_name: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Manufacturer</label>
+                <input value={form.manufacturer} onChange={(e) => setForm({ ...form, manufacturer: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Category</label>
+                <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  {CATEGORIES.filter((c) => c !== 'All').map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Dosage Form</label>
+                <select value={form.dosage_form} onChange={(e) => setForm({ ...form, dosage_form: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  {DOSAGE_FORMS.map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Strength</label>
+                <input value={form.strength} onChange={(e) => setForm({ ...form, strength: e.target.value })} placeholder="e.g. 500mg" className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Package Size</label>
+                <input value={form.package_size} onChange={(e) => setForm({ ...form, package_size: e.target.value })} placeholder="e.g. 20 Tablets" className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Purchase Price (EGP) *</label>
+                <input type="number" step="0.01" required value={form.purchase_price} onChange={(e) => setForm({ ...form, purchase_price: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Selling Price (EGP) *</label>
+                <input type="number" step="0.01" required value={form.selling_price} onChange={(e) => setForm({ ...form, selling_price: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Min Stock Threshold</label>
+                <input type="number" value={form.min_stock} onChange={(e) => setForm({ ...form, min_stock: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Storage Requirements</label>
+                <input value={form.storage_requirements} onChange={(e) => setForm({ ...form, storage_requirements: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input type="checkbox" checked={form.requires_prescription} onChange={(e) => setForm({ ...form, requires_prescription: e.target.checked })} />
+                  <ShieldAlert className="w-4 h-4 text-rose-600" />
+                  {t('rxRequired')}
+                </label>
+              </div>
+
+              {!editing && (
+                <>
+                  <div className="sm:col-span-2 pt-2 border-t border-slate-100 text-xs font-bold text-teal-700">
+                    {lang === 'ar' ? 'بيانات التشغيلة الافتتاحية' : 'Initial Opening Stock Batch'}
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-600">Opening Qty</label>
+                    <input type="number" min={0} value={form.initial_quantity} onChange={(e) => setForm({ ...form, initial_quantity: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-600">Batch Number</label>
+                    <input value={form.batch_number} onChange={(e) => setForm({ ...form, batch_number: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="text-xs font-semibold text-slate-600">Expiry Date</label>
+                    <input type="date" value={form.expiry_date} onChange={(e) => setForm({ ...form, expiry_date: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                  </div>
+                </>
+              )}
+
+              <div className="sm:col-span-2 flex justify-end gap-2 pt-4">
+                <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold cursor-pointer">{t('cancel')}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 cursor-pointer">{t('save')}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add Batch Modal */}
+      {batchMed && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-bold text-slate-900">
+                {lang === 'ar' ? `إضافة تشغيلة — ${batchMed.name_ar}` : `Add Batch — ${batchMed.name_en}`}
+              </h3>
+              <button onClick={() => setBatchMed(null)} className="p-1.5 rounded-lg hover:bg-slate-100"><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={handleAddBatch} className="space-y-3 text-sm">
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Branch</label>
+                <select value={batchForm.branch_id} onChange={(e) => setBatchForm({ ...batchForm, branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Batch Number *</label>
+                <input required value={batchForm.batch_number} onChange={(e) => setBatchForm({ ...batchForm, batch_number: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Expiry Date *</label>
+                <input required type="date" value={batchForm.expiry_date} onChange={(e) => setBatchForm({ ...batchForm, expiry_date: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">Quantity *</label>
+                  <input required type="number" min={1} value={batchForm.quantity} onChange={(e) => setBatchForm({ ...batchForm, quantity: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">Unit Cost (EGP)</label>
+                  <input required type="number" step="0.01" value={batchForm.purchase_price} onChange={(e) => setBatchForm({ ...batchForm, purchase_price: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-3">
+                <button type="button" onClick={() => setBatchMed(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold cursor-pointer">{t('cancel')}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold cursor-pointer">{t('save')}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Medicine Detail & History Modal */}
+      {historyMed && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-6 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-lg text-slate-900">{pick(historyMed.name_en, historyMed.name_ar)}</h3>
+                <p className="text-xs text-slate-500">{historyMed.active_ingredient} • {historyMed.storage_requirements}</p>
+              </div>
+              <button onClick={() => setHistoryMed(null)} className="p-1.5 rounded-lg hover:bg-slate-100"><X className="w-5 h-5" /></button>
+            </div>
+
+            <div>
+              <h4 className="text-xs font-bold text-slate-500 uppercase mb-2">{lang === 'ar' ? 'التشغيلات الحالية (FEFO)' : 'Batches (FEFO Order)'}</h4>
+              <div className="space-y-1.5">
+                {historyMed.batches.map((b) => (
+                  <div key={b.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 text-xs">
+                    <div>
+                      <span className="font-mono font-bold">{b.batch_number}</span> • {pick(b.branch_name_en, b.branch_name_ar)}
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className={b.days_left <= 0 ? 'text-rose-600 font-bold' : b.days_left <= 60 ? 'text-amber-700 font-bold' : 'text-slate-600'}>
+                        Exp: {b.expiry_date} ({b.days_left}d)
+                      </span>
+                      <span className="font-bold px-2 py-0.5 rounded bg-white border border-slate-200">Qty: {b.quantity}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <h4 className="text-xs font-bold text-slate-500 uppercase mb-2">{lang === 'ar' ? 'سجل الحركات' : 'Stock Movement History'}</h4>
+              <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                {historyRows.map((mv) => (
+                  <div key={mv.id} className="flex items-center justify-between p-2.5 rounded-xl border border-slate-100 text-xs">
+                    <div>
+                      <span className="font-semibold uppercase text-slate-700">{mv.movement_type}</span> — {mv.reason}
+                      <div className="text-[11px] text-slate-400">{mv.user_name} • {new Date(mv.created_at).toLocaleString()}</div>
+                    </div>
+                    <span className={`font-bold ${mv.quantity_change >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                      {mv.quantity_change > 0 ? `+${mv.quantity_change}` : mv.quantity_change}
+                    </span>
+                  </div>
+                ))}
+                {historyRows.length === 0 && <div className="text-xs text-slate-400">No recorded movements yet.</div>}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

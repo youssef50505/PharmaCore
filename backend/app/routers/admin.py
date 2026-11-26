@@ -1,0 +1,921 @@
+import shutil
+import sqlite3
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
+
+from ..database import BACKUP_DIR, DB_PATH, WRITE_LOCK, engine, get_db
+from ..models import (
+    Attendance,
+    AuditLog,
+    Branch,
+    Customer,
+    Expense,
+    Medicine,
+    MedicineBatch,
+    Notification,
+    Sale,
+    SaleItem,
+    StockMovement,
+    StockTransfer,
+    Supplier,
+    SupplierPayment,
+    SystemSetting,
+    User,
+)
+from ..schemas import (
+    BranchCreate,
+    ExpenseCreate,
+    SettingsUpdate,
+    StockTransferCreate,
+    UserCreate,
+    UserUpdate,
+)
+from ..security import get_current_user, hash_password, log_audit, require_roles
+from ..services import (
+    D,
+    allocate_fefo_batches,
+    atomic_deduct_batch,
+    build_excel_report,
+    build_pdf_report,
+    money_float,
+    next_sequence_number,
+)
+
+router = APIRouter()
+
+
+# =========================
+# 9. FINANCIAL MANAGEMENT
+# =========================
+@router.get("/api/finance/summary")
+def finance_summary(
+    branch_id: Optional[int] = Query(default=None),
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist"])),
+):
+    since = datetime.combine(date.today() - timedelta(days=days - 1), datetime.min.time())
+    sales_q = db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= since)
+    exp_q = db.query(Expense).filter(Expense.expense_date >= since.date(), Expense.category != "supplier_payment")
+    if branch_id:
+        sales_q = sales_q.filter(Sale.branch_id == branch_id)
+        exp_q = exp_q.filter(Expense.branch_id == branch_id)
+
+    sales = sales_q.all()
+    expenses = exp_q.order_by(Expense.expense_date.desc()).all()
+
+    revenue = sum((D(s.total_amount) for s in sales), Decimal("0"))
+    cogs = sum((D(s.total_cost) for s in sales), Decimal("0"))
+    gross_profit = revenue - cogs
+    operating_expenses = sum((D(e.amount) for e in expenses), Decimal("0"))
+    supplier_payments_out = sum(
+        (D(p.amount) for p in db.query(SupplierPayment).filter(SupplierPayment.paid_at >= since).all()),
+        Decimal("0"),
+    )
+    net_profit = gross_profit - operating_expenses
+
+    payment_breakdown: dict[str, Decimal] = {}
+    for s in sales:
+        payment_breakdown[s.payment_method] = payment_breakdown.get(s.payment_method, Decimal("0")) + D(s.total_amount)
+
+    expense_breakdown: dict[str, Decimal] = {}
+    for e in expenses:
+        expense_breakdown[e.category] = expense_breakdown.get(e.category, Decimal("0")) + D(e.amount)
+
+    supplier_debts = D(db.query(func.coalesce(func.sum(Supplier.balance_due), 0.0)).scalar() or 0)
+    customer_debts = D(db.query(func.coalesce(func.sum(Customer.debt_balance), 0.0)).scalar() or 0)
+    payroll_monthly = D(
+        db.query(func.coalesce(func.sum(User.salary), 0.0)).filter(User.is_active == True).scalar() or 0
+    )
+
+    return {
+        "period_days": days,
+        "pnl": {
+            "revenue": money_float(revenue),
+            "cogs": money_float(cogs),
+            "gross_profit": money_float(gross_profit),
+            "gross_margin_pct": round(float(gross_profit / revenue * Decimal("100")), 1) if revenue > Decimal("0") else 0.0,
+            "operating_expenses": money_float(operating_expenses),
+            "supplier_payments_out": money_float(supplier_payments_out),
+            "net_profit": money_float(net_profit),
+            "supplier_debts": money_float(supplier_debts),
+            "customer_debts": money_float(customer_debts),
+            "monthly_payroll_commitment": money_float(payroll_monthly),
+        },
+        "payment_methods": [{"method": k, "amount": money_float(v)} for k, v in payment_breakdown.items()],
+        "expense_categories": [{"category": k, "amount": money_float(v)} for k, v in expense_breakdown.items()],
+        "expenses": [
+            {
+                "id": e.id,
+                "branch_id": e.branch_id,
+                "branch_name_en": e.branch.name_en if e.branch else "",
+                "category": e.category,
+                "description": e.description,
+                "amount": e.amount,
+                "payment_method": e.payment_method,
+                "expense_date": e.expense_date.isoformat(),
+                "reference_no": e.reference_no,
+            }
+            for e in expenses[:50]
+        ],
+    }
+
+
+@router.post("/api/finance/expenses")
+def create_expense(
+    payload: ExpenseCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist"])),
+):
+    exp = Expense(
+        branch_id=payload.branch_id,
+        category=payload.category,
+        description=payload.description.strip(),
+        amount=money_float(D(payload.amount)),
+        payment_method=payload.payment_method,
+        expense_date=payload.expense_date or date.today(),
+        reference_no=payload.reference_no,
+        recorded_by=current_user.id,
+    )
+    db.add(exp)
+    db.flush()
+    log_audit(db, "EXPENSE_RECORDED", "expense", str(exp.id), f"{exp.category}: {exp.amount:.2f} EGP", user=current_user)
+    db.commit()
+    return {"id": exp.id, "amount": exp.amount}
+
+
+# =========================
+# 10. EMPLOYEES, USERS & ATTENDANCE
+# =========================
+@router.get("/api/users")
+def list_users(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist"])),
+):
+    users = db.query(User).options(joinedload(User.branch)).order_by(User.id.asc()).all()
+    out = []
+    for u in users:
+        sales_stats = (
+            db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
+            .filter(Sale.cashier_id == u.id, Sale.status == "completed")
+            .first()
+        )
+        out.append(
+            {
+                "id": u.id,
+                "username": u.username,
+                "full_name_en": u.full_name_en,
+                "full_name_ar": u.full_name_ar,
+                "email": u.email,
+                "phone": u.phone,
+                "role": u.role,
+                "branch_id": u.branch_id,
+                "branch_name_en": u.branch.name_en if u.branch else "",
+                "branch_name_ar": u.branch.name_ar if u.branch else "",
+                "salary": u.salary if current_user.role == "admin" else 0.0,
+                "shift_schedule": u.shift_schedule,
+                "is_active": u.is_active,
+                "last_login": u.last_login.isoformat() if u.last_login else None,
+                "sales_count": int(sales_stats[0] or 0),
+                "sales_total": money_float(D(sales_stats[1] or 0)),
+            }
+        )
+    return out
+
+
+@router.post("/api/users")
+def create_user(
+    payload: UserCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    if db.query(User).filter(User.username == payload.username.strip()).first():
+        raise HTTPException(status_code=400, detail="Username already exists.")
+    u = User(
+        username=payload.username.strip(),
+        password_hash=hash_password(payload.password),
+        full_name_en=payload.full_name_en.strip(),
+        full_name_ar=payload.full_name_ar.strip(),
+        email=payload.email.strip(),
+        phone=payload.phone.strip(),
+        role=payload.role,
+        branch_id=payload.branch_id,
+        salary=money_float(D(payload.salary)),
+        shift_schedule=payload.shift_schedule,
+    )
+    db.add(u)
+    db.flush()
+    log_audit(db, "USER_CREATED", "user", str(u.id), f"Created user {u.username} ({u.role})", user=current_user)
+    db.commit()
+    return {"id": u.id, "username": u.username}
+
+
+@router.put("/api/users/{user_id}")
+def update_user(
+    user_id: int,
+    payload: UserUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    u = db.query(User).filter(User.id == user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found.")
+    data = payload.model_dump(exclude_unset=True)
+    pwd = data.pop("password", None)
+    if pwd:
+        u.password_hash = hash_password(pwd)
+    for k, v in data.items():
+        setattr(u, k, v)
+    log_audit(db, "USER_UPDATED", "user", str(u.id), f"Updated user {u.username}", user=current_user)
+    db.commit()
+    return {"id": u.id, "username": u.username, "is_active": u.is_active}
+
+
+@router.get("/api/attendance")
+def list_attendance(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    rows = (
+        db.query(Attendance)
+        .options(joinedload(Attendance.user), joinedload(Attendance.branch))
+        .order_by(Attendance.work_date.desc(), Attendance.id.desc())
+        .limit(40)
+        .all()
+    )
+    return [
+        {
+            "id": a.id,
+            "user_id": a.user_id,
+            "user_name_en": a.user.full_name_en if a.user else "",
+            "user_name_ar": a.user.full_name_ar if a.user else "",
+            "branch_name_en": a.branch.name_en if a.branch else "",
+            "work_date": a.work_date.isoformat(),
+            "check_in": a.check_in.isoformat() if a.check_in else None,
+            "check_out": a.check_out.isoformat() if a.check_out else None,
+            "shift_name": a.shift_name,
+            "status": a.status,
+        }
+        for a in rows
+    ]
+
+
+@router.post("/api/attendance/toggle")
+def toggle_my_attendance(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    today = date.today()
+    rec = (
+        db.query(Attendance)
+        .filter(Attendance.user_id == current_user.id, Attendance.work_date == today)
+        .first()
+    )
+    now = datetime.now()
+    if not rec:
+        branch_id = current_user.branch_id or db.query(Branch.id).first()[0]
+        rec = Attendance(
+            user_id=current_user.id,
+            branch_id=branch_id,
+            work_date=today,
+            check_in=now,
+            shift_name="Active Shift",
+            status="present",
+        )
+        db.add(rec)
+        action = "checked_in"
+    elif not rec.check_out:
+        rec.check_out = now
+        action = "checked_out"
+    else:
+        rec.check_out = None
+        action = "reopened"
+    db.commit()
+    return {"action": action, "timestamp": now.isoformat()}
+
+
+# =========================
+# 11. REPORTS & ANALYTICS (PDF + EXCEL)
+# =========================
+@router.get("/api/reports/analytics")
+def reports_analytics(
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    sales_q = db.query(Sale).filter(Sale.status == "completed")
+    if branch_id:
+        sales_q = sales_q.filter(Sale.branch_id == branch_id)
+    sales = sales_q.all()
+
+    med_perf_q = (
+        db.query(
+            SaleItem.medicine_id,
+            SaleItem.medicine_name_en,
+            SaleItem.medicine_name_ar,
+            func.sum(SaleItem.quantity).label("qty"),
+            func.sum(SaleItem.line_total).label("revenue"),
+            func.sum(SaleItem.line_total - SaleItem.unit_cost * SaleItem.quantity).label("profit"),
+        )
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.status == "completed")
+    )
+    if branch_id:
+        med_perf_q = med_perf_q.filter(Sale.branch_id == branch_id)
+
+    med_rows = [
+        {
+            "medicine_id": r.medicine_id,
+            "name_en": r.medicine_name_en,
+            "name_ar": r.medicine_name_ar,
+            "units_sold": int(r.qty or 0),
+            "revenue": money_float(D(r.revenue or 0)),
+            "profit": money_float(D(r.profit or 0)),
+        }
+        for r in med_perf_q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar).all()
+    ]
+
+    most_sold = sorted(med_rows, key=lambda x: x["units_sold"], reverse=True)[:8]
+    least_sold = sorted(med_rows, key=lambda x: x["units_sold"])[:8]
+    highest_profit = sorted(med_rows, key=lambda x: x["profit"], reverse=True)[:8]
+
+    emp_q = (
+        db.query(
+            User.full_name_en,
+            User.full_name_ar,
+            User.role,
+            func.count(Sale.id).label("tx_count"),
+            func.coalesce(func.sum(Sale.total_amount), 0.0).label("revenue"),
+        )
+        .join(Sale, Sale.cashier_id == User.id)
+        .filter(Sale.status == "completed")
+    )
+    if branch_id:
+        emp_q = emp_q.filter(Sale.branch_id == branch_id)
+    employee_perf = [
+        {
+            "name_en": r.full_name_en,
+            "name_ar": r.full_name_ar,
+            "role": r.role,
+            "transactions": int(r.tx_count or 0),
+            "revenue": money_float(D(r.revenue or 0)),
+        }
+        for r in emp_q.group_by(User.id).order_by(func.sum(Sale.total_amount).desc()).all()
+    ]
+
+    cat_q = (
+        db.query(
+            Medicine.category,
+            func.sum(SaleItem.line_total).label("revenue"),
+            func.sum(SaleItem.quantity).label("units"),
+        )
+        .join(SaleItem, SaleItem.medicine_id == Medicine.id)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.status == "completed")
+    )
+    if branch_id:
+        cat_q = cat_q.filter(Sale.branch_id == branch_id)
+    categories = [
+        {"category": r.category, "revenue": money_float(D(r.revenue or 0)), "units": int(r.units or 0)}
+        for r in cat_q.group_by(Medicine.category).order_by(func.sum(SaleItem.line_total).desc()).all()
+    ]
+
+    total_sales_dec = sum((D(s.total_amount) for s in sales), Decimal("0"))
+    total_profit_dec = sum((D(s.total_amount) - D(s.total_cost) for s in sales), Decimal("0"))
+
+    return {
+        "summary": {
+            "total_sales": money_float(total_sales_dec),
+            "total_profit": money_float(total_profit_dec),
+            "total_transactions": len(sales),
+            "avg_ticket": money_float(total_sales_dec / D(len(sales))) if sales else 0.0,
+        },
+        "most_sold": most_sold,
+        "least_sold": least_sold,
+        "highest_profit": highest_profit,
+        "employee_performance": employee_perf,
+        "category_breakdown": categories,
+    }
+
+
+@router.get("/api/reports/export")
+def export_report(
+    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers)$"),
+    fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    today = date.today()
+    title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
+    subtitle = f"Generated on {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+
+    if report_type == "sales":
+        q = db.query(Sale).options(joinedload(Sale.cashier)).filter(Sale.status == "completed").order_by(Sale.created_at.desc())
+        if branch_id:
+            q = q.filter(Sale.branch_id == branch_id)
+        headers = ["Invoice", "Date", "Cashier", "Payment", "Total (EGP)", "Profit (EGP)", "Status"]
+        rows = [
+            [
+                s.invoice_number,
+                s.created_at.strftime("%Y-%m-%d %H:%M"),
+                s.cashier.full_name_en if s.cashier else "",
+                s.payment_method,
+                f"{s.total_amount:.2f}",
+                f"{money_float(D(s.total_amount) - D(s.total_cost)):.2f}",
+                s.status,
+            ]
+            for s in q.limit(200).all()
+        ]
+    elif report_type == "inventory":
+        q = db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch))
+        if branch_id:
+            q = q.filter(MedicineBatch.branch_id == branch_id)
+        headers = ["Medicine", "Branch", "Batch", "Expiry", "Qty", "Cost (EGP)", "Total Cost (EGP)"]
+        rows = [
+            [
+                b.medicine.name_en if b.medicine else "",
+                b.branch.name_en if b.branch else "",
+                b.batch_number,
+                b.expiry_date.isoformat(),
+                str(b.quantity),
+                f"{b.purchase_price:.2f}",
+                f"{money_float(D(b.quantity) * D(b.purchase_price)):.2f}",
+            ]
+            for b in q.all()
+            if b.quantity > 0
+        ]
+    elif report_type == "low_stock":
+        meds = db.query(Medicine).options(joinedload(Medicine.batches)).filter(Medicine.is_active == True).all()
+        headers = ["Barcode", "Medicine", "Category", "Available Qty", "Min Stock", "Purchase Price"]
+        rows = []
+        for m in meds:
+            avail = sum(
+                b.quantity
+                for b in m.batches
+                if (not branch_id or b.branch_id == branch_id) and b.status == "active" and b.expiry_date > today
+            )
+            if avail <= m.min_stock:
+                rows.append([m.barcode, m.name_en, m.category, str(avail), str(m.min_stock), f"{m.purchase_price:.2f}"])
+    elif report_type == "expired":
+        q = db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch)).filter(
+            MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= today + timedelta(days=60)
+        )
+        if branch_id:
+            q = q.filter(MedicineBatch.branch_id == branch_id)
+        headers = ["Medicine", "Branch", "Batch", "Expiry Date", "Days Left", "Qty", "Cost Value (EGP)"]
+        rows = [
+            [
+                b.medicine.name_en if b.medicine else "",
+                b.branch.name_en if b.branch else "",
+                b.batch_number,
+                b.expiry_date.isoformat(),
+                str((b.expiry_date - today).days),
+                str(b.quantity),
+                f"{money_float(D(b.quantity) * D(b.purchase_price)):.2f}",
+            ]
+            for b in q.order_by(MedicineBatch.expiry_date.asc()).all()
+        ]
+    elif report_type == "financial":
+        expenses = (
+            db.query(Expense)
+            .options(joinedload(Expense.branch))
+            .filter(Expense.category != "supplier_payment")
+            .order_by(Expense.expense_date.desc())
+            .all()
+        )
+        headers = ["Date", "Branch", "Category", "Description", "Method", "Amount (EGP)"]
+        rows = [
+            [
+                e.expense_date.isoformat(),
+                e.branch.name_en if e.branch else "",
+                e.category,
+                e.description,
+                e.payment_method,
+                f"{e.amount:.2f}",
+            ]
+            for e in expenses
+        ]
+    else:
+        sups = db.query(Supplier).all()
+        headers = ["Supplier", "Contact", "Phone", "Payment Terms", "Balance Due (EGP)"]
+        rows = [[s.name_en, s.contact_person, s.phone, s.payment_terms, f"{s.balance_due:.2f}"] for s in sups]
+
+    if not rows:
+        rows = [["No records found"] + [""] * (len(headers) - 1)]
+
+    if fmt == "pdf":
+        data = build_pdf_report(title, subtitle, headers, rows)
+        return Response(
+            content=data,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename=pharmacore_{report_type}.pdf"},
+        )
+    else:
+        data = build_excel_report(report_type, headers, rows)
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f"attachment; filename=pharmacore_{report_type}.xlsx"},
+        )
+
+
+# =========================
+# 12. NOTIFICATIONS & ALERTS
+# =========================
+@router.get("/api/notifications")
+def list_notifications(
+    unread_only: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    q = db.query(Notification).order_by(Notification.created_at.desc())
+    if unread_only:
+        q = q.filter(Notification.is_read == False)
+    return [
+        {
+            "id": n.id,
+            "title_en": n.title_en,
+            "title_ar": n.title_ar,
+            "message_en": n.message_en,
+            "message_ar": n.message_ar,
+            "category": n.category,
+            "severity": n.severity,
+            "is_read": n.is_read,
+            "created_at": n.created_at.isoformat(),
+        }
+        for n in q.limit(80).all()
+    ]
+
+
+@router.post("/api/notifications/{notif_id}/read")
+def mark_notification_read(
+    notif_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    n = db.query(Notification).filter(Notification.id == notif_id).first()
+    if n:
+        n.is_read = True
+        db.commit()
+    return {"status": "ok"}
+
+
+@router.post("/api/notifications/read-all")
+def mark_all_notifications_read(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    db.query(Notification).filter(Notification.is_read == False).update({"is_read": True})
+    db.commit()
+    return {"status": "ok"}
+
+
+# =========================
+# 13. MULTI-BRANCH & TRANSFERS
+# =========================
+@router.get("/api/branches")
+def list_branches(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    today = date.today()
+    branches = db.query(Branch).order_by(Branch.is_main.desc(), Branch.id.asc()).all()
+    out = []
+    for b in branches:
+        sales_sum = (
+            db.query(func.coalesce(func.sum(Sale.total_amount), 0.0), func.count(Sale.id))
+            .filter(Sale.branch_id == b.id, Sale.status == "completed")
+            .first()
+        )
+        stock_units = (
+            db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+            .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active", MedicineBatch.expiry_date > today)
+            .scalar()
+        )
+        out.append(
+            {
+                "id": b.id,
+                "name_en": b.name_en,
+                "name_ar": b.name_ar,
+                "code": b.code,
+                "address": b.address,
+                "phone": b.phone,
+                "manager_name": b.manager_name,
+                "is_main": b.is_main,
+                "is_active": b.is_active,
+                "total_sales": money_float(D(sales_sum[0] or 0)),
+                "total_transactions": int(sales_sum[1] or 0),
+                "active_stock_units": int(stock_units or 0),
+            }
+        )
+    return out
+
+
+@router.post("/api/branches")
+def create_branch(
+    payload: BranchCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    if db.query(Branch).filter(Branch.code == payload.code.strip()).first():
+        raise HTTPException(status_code=400, detail="Branch code already exists.")
+    b = Branch(**payload.model_dump())
+    db.add(b)
+    db.flush()
+    log_audit(db, "BRANCH_CREATED", "branch", str(b.id), f"Added branch {b.name_en}", user=current_user)
+    db.commit()
+    return {"id": b.id, "code": b.code}
+
+
+@router.get("/api/branches/transfers")
+def list_transfers(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    rows = (
+        db.query(StockTransfer)
+        .options(
+            joinedload(StockTransfer.from_branch),
+            joinedload(StockTransfer.to_branch),
+            joinedload(StockTransfer.medicine),
+            joinedload(StockTransfer.creator),
+        )
+        .order_by(StockTransfer.created_at.desc())
+        .limit(40)
+        .all()
+    )
+    return [
+        {
+            "id": t.id,
+            "transfer_number": t.transfer_number,
+            "from_branch_en": t.from_branch.name_en if t.from_branch else "",
+            "from_branch_ar": t.from_branch.name_ar if t.from_branch else "",
+            "to_branch_en": t.to_branch.name_en if t.to_branch else "",
+            "to_branch_ar": t.to_branch.name_ar if t.to_branch else "",
+            "medicine_name_en": t.medicine.name_en if t.medicine else "",
+            "medicine_name_ar": t.medicine.name_ar if t.medicine else "",
+            "batch_number": t.batch_number,
+            "quantity": t.quantity,
+            "status": t.status,
+            "notes": t.notes,
+            "created_by": t.creator.full_name_en if t.creator else "",
+            "created_at": t.created_at.isoformat(),
+        }
+        for t in rows
+    ]
+
+
+@router.post("/api/branches/transfers")
+def create_stock_transfer(
+    payload: StockTransferCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+):
+    if payload.from_branch_id == payload.to_branch_id:
+        raise HTTPException(status_code=400, detail="Source and destination branches must be different.")
+    with WRITE_LOCK:
+        try:
+            allocs = allocate_fefo_batches(db, payload.medicine_id, payload.from_branch_id, payload.quantity)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+        seq_val = next_sequence_number(db, "transfer", start_at=100)
+        tr_number = f"TR-{date.today().year}-{seq_val:04d}"
+
+        for batch, take_qty in allocs:
+            atomic_deduct_batch(db, batch.id, take_qty)
+            dest_batch = (
+                db.query(MedicineBatch)
+                .filter(
+                    MedicineBatch.medicine_id == payload.medicine_id,
+                    MedicineBatch.branch_id == payload.to_branch_id,
+                    MedicineBatch.batch_number == batch.batch_number,
+                )
+                .first()
+            )
+            if dest_batch:
+                dest_batch.quantity += take_qty
+            else:
+                dest_batch = MedicineBatch(
+                    medicine_id=payload.medicine_id,
+                    branch_id=payload.to_branch_id,
+                    supplier_id=batch.supplier_id,
+                    batch_number=batch.batch_number,
+                    manufacture_date=batch.manufacture_date,
+                    expiry_date=batch.expiry_date,
+                    quantity=take_qty,
+                    initial_quantity=take_qty,
+                    purchase_price=batch.purchase_price,
+                    selling_price=batch.selling_price,
+                    status="active",
+                )
+                db.add(dest_batch)
+                db.flush()
+
+            db.add(
+                StockMovement(
+                    medicine_id=payload.medicine_id,
+                    batch_id=batch.id,
+                    branch_id=payload.from_branch_id,
+                    movement_type="transfer_out",
+                    quantity_change=-take_qty,
+                    unit_cost=batch.purchase_price,
+                    reason=f"Transfer {tr_number} out",
+                    user_id=current_user.id,
+                )
+            )
+            db.add(
+                StockMovement(
+                    medicine_id=payload.medicine_id,
+                    batch_id=dest_batch.id,
+                    branch_id=payload.to_branch_id,
+                    movement_type="transfer_in",
+                    quantity_change=take_qty,
+                    unit_cost=batch.purchase_price,
+                    reason=f"Transfer {tr_number} in",
+                    user_id=current_user.id,
+                )
+            )
+
+        first_batch = allocs[0][0]
+        transfer = StockTransfer(
+            transfer_number=tr_number,
+            from_branch_id=payload.from_branch_id,
+            to_branch_id=payload.to_branch_id,
+            medicine_id=payload.medicine_id,
+            from_batch_id=first_batch.id,
+            batch_number=first_batch.batch_number,
+            expiry_date=first_batch.expiry_date,
+            quantity=payload.quantity,
+            status="completed",
+            notes=payload.notes,
+            created_by=current_user.id,
+        )
+        db.add(transfer)
+        log_audit(db, "STOCK_TRANSFER", "transfer", tr_number, f"Transferred {payload.quantity} units of med #{payload.medicine_id}", user=current_user)
+        db.commit()
+        return {"status": "completed", "transfer_number": tr_number}
+
+
+# =========================
+# 14. SECURITY, AUDIT LOGS & BACKUP
+# =========================
+@router.get("/api/security/audit-logs")
+def list_audit_logs(
+    limit: int = Query(default=80, le=250),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    logs = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit).all()
+    return [
+        {
+            "id": l.id,
+            "username": l.username,
+            "action": l.action,
+            "entity_type": l.entity_type,
+            "entity_id": l.entity_id,
+            "details": l.details,
+            "ip_address": l.ip_address,
+            "severity": l.severity,
+            "created_at": l.created_at.isoformat(),
+        }
+        for l in logs
+    ]
+
+
+@router.get("/api/security/backups")
+def list_backups(current_user: User = Depends(require_roles(["admin"]))):
+    files = sorted(BACKUP_DIR.glob("*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return [
+        {
+            "filename": f.name,
+            "size_kb": round(f.stat().st_size / 1024, 1),
+            "created_at": datetime.fromtimestamp(f.stat().st_mtime).isoformat(),
+        }
+        for f in files
+    ]
+
+
+def _sqlite_consistent_backup(src_path: Path, dst_path: Path) -> None:
+    """Create a 100% consistent, WAL-safe SQLite snapshot using the native SQLite Online Backup API."""
+    src_conn = sqlite3.connect(str(src_path), timeout=30)
+    dst_conn = sqlite3.connect(str(dst_path), timeout=30)
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+
+
+@router.post("/api/security/backup")
+def create_backup(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    if not DB_PATH.exists():
+        raise HTTPException(status_code=404, detail="SQLite database file not found.")
+    with WRITE_LOCK:
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
+        dest = BACKUP_DIR / f"pharmacore_backup_{ts}.db"
+        _sqlite_consistent_backup(DB_PATH, dest)
+        log_audit(db, "DATABASE_BACKUP", "system", dest.name, f"Created consistent backup {dest.name}", user=current_user)
+        db.commit()
+        return {"filename": dest.name, "size_kb": round(dest.stat().st_size / 1024, 1)}
+
+
+@router.get("/api/security/backup/download/{filename}")
+def download_backup(
+    filename: str,
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    safe_name = Path(filename).name
+    target = BACKUP_DIR / safe_name
+    if not target.exists() or target.suffix != ".db":
+        raise HTTPException(status_code=404, detail="Backup file not found.")
+    return Response(
+        content=target.read_bytes(),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f"attachment; filename={safe_name}"},
+    )
+
+
+@router.post("/api/security/restore/{filename}")
+def restore_backup(
+    filename: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    safe_name = Path(filename).name
+    source = BACKUP_DIR / safe_name
+    if not source.exists() or source.suffix != ".db":
+        raise HTTPException(status_code=404, detail="Backup file not found.")
+
+    # Verify SQLite file header & schema integrity before overwriting live database
+    with open(source, "rb") as fh:
+        header = fh.read(16)
+    if header != b"SQLite format 3\x00":
+        raise HTTPException(status_code=400, detail="Backup file is corrupted or not a valid SQLite database.")
+    check_conn = sqlite3.connect(str(source))
+    try:
+        tables = {r[0] for r in check_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "users" not in tables or "medicines" not in tables:
+            raise HTTPException(status_code=400, detail="Backup file is incomplete (missing core pharmacy tables).")
+    finally:
+        check_conn.close()
+
+    with WRITE_LOCK:
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
+        safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}.db"
+        if DB_PATH.exists():
+            _sqlite_consistent_backup(DB_PATH, safety_path)
+
+        db.close()
+        engine.dispose()
+        # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
+        for sidecar in (Path(f"{DB_PATH}-wal"), Path(f"{DB_PATH}-shm")):
+            if sidecar.exists():
+                try:
+                    sidecar.unlink()
+                except OSError:
+                    pass
+        _sqlite_consistent_backup(source, DB_PATH)
+        return {
+            "status": "restored",
+            "filename": safe_name,
+            "safety_backup": safety_path.name,
+        }
+
+
+# =========================
+# 15. SETTINGS
+# =========================
+@router.get("/api/settings")
+def get_settings(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    rows = db.query(SystemSetting).all()
+    return {r.key: r.value for r in rows}
+
+
+@router.put("/api/settings")
+def update_settings(
+    payload: SettingsUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    for k, v in payload.settings.items():
+        row = db.query(SystemSetting).filter(SystemSetting.key == k).first()
+        if row:
+            row.value = str(v)
+        else:
+            db.add(SystemSetting(key=k, value=str(v)))
+    log_audit(db, "SETTINGS_UPDATED", "settings", details=f"Updated {len(payload.settings)} settings.", user=current_user)
+    db.commit()
+    return {"status": "updated"}

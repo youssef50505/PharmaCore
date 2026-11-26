@@ -1,0 +1,186 @@
+import React, { useEffect, useState } from 'react';
+import { Search, Plus, Award, Shield, Calendar, History, X } from 'lucide-react';
+import { apiRequest } from '../api';
+import { useApp } from '../context/AppContext';
+
+export const CustomersPage: React.FC = () => {
+  const { lang, pick, money, notify } = useApp();
+  const [customers, setCustomers] = useState<any[]>([]);
+  const [search, setSearch] = useState('');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [historyCust, setHistoryCust] = useState<any>(null);
+  const [purchases, setPurchases] = useState<any[]>([]);
+  const [form, setForm] = useState({
+    name_en: '',
+    name_ar: '',
+    phone: '',
+    email: '',
+    address: '',
+    allergies: '',
+    chronic_conditions: '',
+    notes: '',
+    next_refill_date: '',
+  });
+
+  const load = async () => {
+    const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    const data = await apiRequest<any[]>(`/api/customers${qs}`);
+    setCustomers(data);
+  };
+
+  useEffect(() => {
+    load();
+  }, [search]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/customers', {
+        method: 'POST',
+        body: JSON.stringify({ ...form, next_refill_date: form.next_refill_date || null }),
+      });
+      notify('Customer added');
+      setModalOpen(false);
+      setForm({ name_en: '', name_ar: '', phone: '', email: '', address: '', allergies: '', chronic_conditions: '', notes: '', next_refill_date: '' });
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const openHistory = async (c: any) => {
+    setHistoryCust(c);
+    const rows = await apiRequest<any[]>(`/api/customers/${c.id}/purchases`);
+    setPurchases(rows);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[240px]">
+          <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={lang === 'ar' ? 'بحث باسم العميل أو رقم الهاتف...' : 'Search customers by name or phone...'}
+            className="w-full ps-10 pe-4 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:border-teal-600"
+          />
+        </div>
+        <button
+          onClick={() => setModalOpen(true)}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          {lang === 'ar' ? 'عميل جديد' : 'Add Customer'}
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {customers.map((c) => (
+          <div key={c.id} className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-3">
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-slate-900">{pick(c.name_en, c.name_ar)}</h3>
+                  <div className="text-xs font-mono text-slate-500 mt-0.5">{c.phone}</div>
+                </div>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
+                  <Award className="w-3.5 h-3.5" />
+                  {c.loyalty_points} pts
+                </span>
+              </div>
+
+              <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1.5 text-xs">
+                <div className="flex items-center gap-1.5 text-slate-500 font-semibold">
+                  <Shield className="w-3.5 h-3.5 text-teal-600" />
+                  {lang === 'ar' ? 'البيانات الصحية (محمية بالصلاحيات)' : 'Clinical Profile (Role-Protected)'}
+                </div>
+                <div><span className="text-slate-400">Allergies:</span> <span className="font-medium text-rose-700">{c.allergies || 'None'}</span></div>
+                <div><span className="text-slate-400">Chronic:</span> <span className="font-medium text-slate-700">{c.chronic_conditions || 'None'}</span></div>
+              </div>
+
+              {c.next_refill_date && (
+                <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 text-xs font-semibold">
+                  <Calendar className="w-3.5 h-3.5" />
+                  {lang === 'ar' ? `موعد إعادة الصرف: ${c.next_refill_date}` : `Next Refill: ${c.next_refill_date}`}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+              <div>
+                <div className="text-slate-400">{c.total_orders} orders • {money(c.total_spent)}</div>
+                {c.debt_balance > 0 && <div className="text-rose-600 font-bold">Debt: {money(c.debt_balance)}</div>}
+              </div>
+              <button
+                onClick={() => openHistory(c)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
+              >
+                <History className="w-3.5 h-3.5" />
+                {lang === 'ar' ? 'المشتريات' : 'History'}
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Add Customer Modal */}
+      {modalOpen && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="font-bold">Add Customer / Patient</h3>
+              <button onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={handleSave} className="grid grid-cols-2 gap-3 text-sm">
+              <input required placeholder="English Name *" value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder="الاسم بالعربية" value={form.name_ar} onChange={(e) => setForm({ ...form, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required placeholder="Phone Number *" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder="Allergies (e.g. Penicillin)" value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder="Chronic Conditions" value={form.chronic_conditions} onChange={(e) => setForm({ ...form, chronic_conditions: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input type="date" value={form.next_refill_date} onChange={(e) => setForm({ ...form, next_refill_date: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder="Address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <div className="col-span-2 flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Save Customer</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Purchase History Modal */}
+      {historyCust && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-xl max-h-[80vh] overflow-y-auto p-6 shadow-2xl">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="font-bold">{pick(historyCust.name_en, historyCust.name_ar)} — Purchases</h3>
+              <button onClick={() => setHistoryCust(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <div className="space-y-3">
+              {purchases.map((p) => (
+                <div key={p.id} className="p-3.5 rounded-2xl border border-slate-200 text-xs">
+                  <div className="flex justify-between font-bold">
+                    <span className="font-mono text-teal-700">{p.invoice_number}</span>
+                    <span>{money(p.total_amount)}</span>
+                  </div>
+                  <div className="text-slate-400 mt-0.5">{new Date(p.created_at).toLocaleString()} • {p.payment_method.toUpperCase()}</div>
+                  <div className="mt-2 space-y-1">
+                    {p.items.map((it: any, i: number) => (
+                      <div key={i} className="flex justify-between text-slate-600">
+                        <span>{pick(it.name_en, it.name_ar)} × {it.quantity}</span>
+                        <span>{money(it.line_total)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {purchases.length === 0 && <div className="text-center text-slate-400 text-xs py-6">No purchase invoices yet.</div>}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
