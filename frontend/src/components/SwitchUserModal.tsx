@@ -9,6 +9,8 @@ interface RosterRow {
   full_name_ar: string;
   role: string;
   has_pin: boolean;
+  needs_credential?: boolean;
+  pin_only?: boolean;
 }
 
 const PAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
@@ -35,22 +37,27 @@ export const SwitchUserModal: React.FC<{ onClose: () => void }> = ({ onClose }) 
     setPassword('');
     setError('');
     setUsePassword(!r.has_pin);
+    if (r.needs_credential === false) void doSwitch(r, {}); // setting off, plain employee: one tap
   };
 
-  const submit = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!target || busy) return;
+  const doSwitch = async (who: RosterRow, cred: { pin?: string; password?: string }) => {
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
-      await switchUser(target.id, usePassword ? { password } : { pin });
-      notify(ar ? `مرحباً ${target.full_name_ar}` : `Welcome, ${target.full_name_en}`);
+      await switchUser(who.id, cred);
+      notify(ar ? `مرحباً ${who.full_name_ar}` : `Welcome, ${who.full_name_en}`);
       onClose();
     } catch (err: any) {
       setError(err.message);
       setPin('');
       setBusy(false);
     }
+  };
+
+  const submit = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (target) void doSwitch(target, usePassword ? { password } : { pin });
   };
 
   const press = (d: string) => setPin((p) => (p.length < 8 ? p + d : p));
@@ -132,7 +139,7 @@ export const SwitchUserModal: React.FC<{ onClose: () => void }> = ({ onClose }) 
             >
               {ar ? 'دخول' : 'Enter'}
             </button>
-            {target.has_pin && (
+            {target.has_pin && !target.pin_only && (
               <button type="button" onClick={() => { setUsePassword((v) => !v); setError(''); }} className="w-full text-xs text-slate-500 underline cursor-pointer">
                 {usePassword ? (ar ? 'استخدم الرقم السري' : 'Use PIN instead') : (ar ? 'استخدم كلمة المرور' : 'Use password instead')}
               </button>
