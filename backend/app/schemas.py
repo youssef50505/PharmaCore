@@ -124,6 +124,17 @@ class SupplierCreate(BaseModel):
     payment_terms: str = "Net 30"
 
 
+class SupplierUpdate(BaseModel):
+    name_en: Optional[str] = Field(default=None, min_length=1)
+    name_ar: Optional[str] = Field(default=None, min_length=1)
+    contact_person: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
+    tax_id: Optional[str] = None
+    payment_terms: Optional[str] = None
+
+
 class PurchaseOrderItemIn(BaseModel):
     medicine_id: int
     quantity_ordered: int = Field(gt=0)
