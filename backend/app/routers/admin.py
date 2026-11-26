@@ -840,15 +840,19 @@ _AR_HEADERS = {
     "Employee": "الموظف", "Schedule": "الجدول", "Day Off": "الإجازة الأسبوعية", "Days": "الأيام", "Hours": "الساعات",
     "Late (min)": "التأخير (د)", "Early Leave (min)": "انصراف مبكر (د)", "Overtime (min)": "إضافي (د)",
     "Leave (days)": "إجازات (أيام)", "Absent (days)": "غياب (أيام)", "Missing Checkout": "بدون انصراف",
+    "Invoices": "الفواتير", "Sales (EGP)": "المبيعات (ج.م)", "Margin %": "هامش الربح %",
+    "Payment Terms": "شروط الدفع", "Not due (EGP)": "غير مستحق (ج.م)", "1-30 days (EGP)": "1-30 يوم (ج.م)",
+    "31-60 days (EGP)": "31-60 يوم (ج.م)", "61-90 days (EGP)": "61-90 يوم (ج.م)", "90+ days (EGP)": "أكثر من 90 يوم (ج.م)",
+    "Total Due (EGP)": "إجمالي المستحق (ج.م)",
     "Contact": "المسؤول", "Phone": "الهاتف", "Payment Terms": "شروط الدفع", "Balance Due (EGP)": "المستحق (ج.م)",
 }
 _AR_TITLES = {
     "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
     "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
-    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب",
+    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "payables_aging": "أعمار مستحقات الموردين",
 }
 _AR_VALUES = {
-    "cash": "نقدي", "card": "بطاقة", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
+    "cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
     "completed": "مكتملة", "refunded": "مرتجعة", "pending": "قيد الانتظار", "partial": "جزئي",
     "received": "تم الاستلام", "cancelled": "ملغاة", "No records found": "لا توجد بيانات",
 }
@@ -916,10 +920,12 @@ def branch_comparison(
 
 @router.get("/api/reports/export")
 def export_report(
-    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance)$"),
+    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     branch_id: Optional[int] = Query(default=None),
     month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
     lang: str = Query(default="en", pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -930,8 +936,10 @@ def export_report(
             raise HTTPException(status_code=403, detail="Permission denied. Required permission: view_staff")
     elif not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
         raise HTTPException(status_code=403, detail="Permission denied.")
-    if report_type == "financial" and not can_see_profit(current_user):
-        raise HTTPException(status_code=403, detail="The financial report is for the owner only.")
+    if report_type in ("financial", "daily_profit") and not can_see_profit(current_user):
+        raise HTTPException(status_code=403, detail="This report is for the owner only.")
+    if report_type == "payables_aging" and not effective_roles(current_user) & {"admin", "inventory_manager"}:
+        raise HTTPException(status_code=403, detail="Permission denied.")
     ar = lang == "ar"
     today = date.today()
 
@@ -982,6 +990,68 @@ def export_report(
                 str(sum(e["absent_count"] for e in emps)),
                 "",
             ])
+    elif report_type == "daily_profit":
+        d_start, d_end = _period(30, date_from, date_to)
+        att_title = f"{d_start.isoformat()} / {d_end.isoformat()}"
+        q = db.query(Sale).filter(
+            Sale.status == "completed",
+            Sale.created_at >= datetime.combine(d_start, datetime.min.time()),
+            Sale.created_at < datetime.combine(d_end + timedelta(days=1), datetime.min.time()),
+        )
+        if branch_id:
+            q = q.filter(Sale.branch_id == branch_id)
+        per_day: dict[date, dict] = {}
+        for i in range((d_end - d_start).days + 1):
+            per_day[d_start + timedelta(days=i)] = {"sales": Decimal("0"), "profit": Decimal("0"), "n": 0}
+        for s_ in q.all():
+            r_ = per_day[s_.created_at.date()]
+            r_["sales"] += D(s_.total_amount)
+            r_["profit"] += D(s_.total_amount) - D(s_.total_cost)
+            r_["n"] += 1
+        headers = ["Date", "Invoices", "Sales (EGP)", "Profit (EGP)", "Margin %"]
+        money_cols, text_cols = [2, 3], [0]
+        rows = [
+            [
+                d.isoformat(),
+                str(v["n"]),
+                f"{money_float(v['sales']):.2f}",
+                f"{money_float(v['profit']):.2f}",
+                f"{(v['profit'] / v['sales'] * D(100)).quantize(Decimal('0.1')) if v['sales'] else Decimal('0.0')}",
+            ]
+            for d, v in per_day.items()
+        ]
+        tot_s = sum((v["sales"] for v in per_day.values()), Decimal("0"))
+        tot_p = sum((v["profit"] for v in per_day.values()), Decimal("0"))
+        rows.append([
+            "الإجمالي" if ar else "TOTAL",
+            str(sum(v["n"] for v in per_day.values())),
+            f"{money_float(tot_s):.2f}",
+            f"{money_float(tot_p):.2f}",
+            f"{(tot_p / tot_s * D(100)).quantize(Decimal('0.1')) if tot_s else Decimal('0.0')}",
+        ])
+    elif report_type == "payables_aging":
+        from .operations import _payables_aging
+
+        headers = ["Supplier", "Payment Terms", "Not due (EGP)", "1-30 days (EGP)", "31-60 days (EGP)", "61-90 days (EGP)", "90+ days (EGP)", "Total Due (EGP)"]
+        money_cols, text_cols = [2, 3, 4, 5, 6, 7], [1]
+        aging = _payables_aging(db)
+        rows = [
+            [
+                (a["name_ar"] or a["name_en"]) if ar else a["name_en"],
+                a["payment_terms"],
+                f"{a['buckets']['current']:.2f}",
+                f"{a['buckets']['1-30']:.2f}",
+                f"{a['buckets']['31-60']:.2f}",
+                f"{a['buckets']['61-90']:.2f}",
+                f"{a['buckets']['90+']:.2f}",
+                f"{a['balance_due']:.2f}",
+            ]
+            for a in aging
+        ]
+        if aging:
+            totals = [sum((D(a["buckets"][k]) for a in aging), Decimal("0")) for k in ("current", "1-30", "31-60", "61-90", "90+")]
+            rows.append(["الإجمالي" if ar else "TOTAL", ""] + [f"{money_float(t):.2f}" for t in totals]
+                        + [f"{money_float(sum((D(a['balance_due']) for a in aging), Decimal('0'))):.2f}"])
     elif report_type == "sales":
         q = db.query(Sale).options(joinedload(Sale.cashier)).filter(Sale.status == "completed").order_by(Sale.created_at.desc())
         if branch_id:
@@ -1115,8 +1185,10 @@ def export_report(
         subtitle = f"تاريخ الإصدار: {stamp}"
     else:
         title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
-        if att_title:
+        if att_title and report_type == "attendance":
             title = f"PharmaCore Attendance — {att_title}"
+        elif att_title:
+            title = f"{title} ({att_title})"
         subtitle = f"Generated on {stamp}"
 
     if fmt == "pdf":

@@ -12,6 +12,8 @@ const REPORT_EXPORTS = [
   { id: 'financial', en: 'Financial & Expenses', ar: 'التقرير المالي والمصروفات' },
   { id: 'suppliers', en: 'Suppliers & Payables', ar: 'تقرير الموردين' },
   { id: 'purchases', en: 'Purchase Orders', ar: 'تقرير أوامر الشراء' },
+  { id: 'daily_profit', en: 'Daily Sales & Profit (period)', ar: 'المبيعات والربح يوم بيوم (للفترة)' },
+  { id: 'payables_aging', en: 'Supplier Payables Aging', ar: 'أعمار مستحقات الموردين' },
 ];
 
 export const ReportsPage: React.FC = () => {
@@ -88,6 +90,10 @@ export const ReportsPage: React.FC = () => {
     try {
       const qs = new URLSearchParams({ report_type: type, fmt, lang });
       if (type === 'attendance') qs.set('month', attMonth);
+      if (type === 'daily_profit') {
+        qs.set('date_from', anFrom);
+        qs.set('date_to', anTo);
+      }
       if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
       await apiDownload(`/api/reports/export?${qs.toString()}`, `pharmacore_${type}.${fmt}`);
     } catch (err: any) {
@@ -127,7 +133,7 @@ export const ReportsPage: React.FC = () => {
               </div>
             </div>
           )}
-          {REPORT_EXPORTS.map((r) => (
+          {REPORT_EXPORTS.filter((r) => (r.id !== 'daily_profit' || sum.total_profit !== undefined) && (r.id !== 'payables_aging' || ['admin', 'inventory_manager'].includes(user?.role || ''))).map((r) => (
             <div key={r.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-800">{lang === 'ar' ? r.ar : r.en}</div>
               <div className="flex gap-1.5 shrink-0">
