@@ -174,6 +174,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = useCallback(() => {
     stashDrafts(userRef.current?.id);
+    // Tell the server so the work session (and the counted hours) ends now, not at the idle sweep.
+    const token = getStoredToken();
+    if (token) {
+      fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(() => {});
+    }
     setStoredToken(null);
     setUser(null);
     setPage('dashboard');
