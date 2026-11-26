@@ -97,9 +97,9 @@ export const FinancePage: React.FC = () => {
           ))}
         </div>
         <div className="flex items-center gap-2 text-xs">
-          <input type="date" value={dFrom} onChange={(e) => setDFrom(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
+          <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={dFrom} onChange={(e) => setDFrom(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
           <span className="text-slate-400">{lang === 'ar' ? 'إلى' : 'to'}</span>
-          <input type="date" value={dTo} onChange={(e) => setDTo(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
+          <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={dTo} onChange={(e) => setDTo(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
         </div>
         <button
           onClick={() => apiDownload('/api/reports/export?report_type=financial&fmt=pdf', 'financial_report.pdf')}
@@ -208,10 +208,10 @@ export const FinancePage: React.FC = () => {
             {lang === 'ar' ? 'تسجيل مصروف جديد' : 'Record Operating Expense'}
           </h3>
           <form onSubmit={handleAddExpense} className="space-y-3 text-sm">
-            <select value={expForm.branch_id} onChange={(e) => setExpForm({ ...expForm, branch_id: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+            <select aria-label={tr('Branch', 'الفرع')} value={expForm.branch_id} onChange={(e) => setExpForm({ ...expForm, branch_id: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
               {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
             </select>
-            <select value={expForm.category} onChange={(e) => setExpForm({ ...expForm, category: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+            <select aria-label={tr('Category', 'التصنيف')} value={expForm.category} onChange={(e) => setExpForm({ ...expForm, category: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
               <option value="rent">{tr('Rent', 'إيجار')}</option>
               <option value="utilities">{tr('Utilities & Electricity', 'مرافق وكهرباء')}</option>
               <option value="salaries">{tr('Employee Salaries', 'مرتبات الموظفين')}</option>
@@ -219,10 +219,10 @@ export const FinancePage: React.FC = () => {
               <option value="marketing">{tr('Marketing', 'تسويق')}</option>
               <option value="other">{tr('Other', 'أخرى')}</option>
             </select>
-            <input required placeholder={tr('Description *', 'الوصف *')} value={expForm.description} onChange={(e) => setExpForm({ ...expForm, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+            <input required aria-label={tr('Description', 'الوصف')} placeholder={tr('Description *', 'الوصف *')} value={expForm.description} onChange={(e) => setExpForm({ ...expForm, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
             <div className="grid grid-cols-2 gap-2">
-              <input required type="number" step="0.01" min={1} value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <select value={expForm.payment_method} onChange={(e) => setExpForm({ ...expForm, payment_method: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+              <input required aria-label={tr('Amount', 'المبلغ')} type="number" step="0.01" min={1} value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <select aria-label={tr('Payment method', 'طريقة الدفع')} value={expForm.payment_method} onChange={(e) => setExpForm({ ...expForm, payment_method: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 <option value="cash">{tr('Cash', 'كاش')}</option>
                 <option value="bank_transfer">{tr('Bank Transfer', 'تحويل بنكي')}</option>
                 <option value="instapay">InstaPay</option>
@@ -243,7 +243,7 @@ export const FinancePage: React.FC = () => {
             <option value="">{tr('All categories', 'كل البنود')}</option>
             {['rent', 'utilities', 'salaries', 'maintenance', 'marketing', 'other'].map((c) => <option key={c} value={c}>{lab(catLabel, c)}</option>)}
           </select>
-          <input value={fText} onChange={(e) => setFText(e.target.value)} placeholder={tr('Search description', 'بحث في الوصف')} className="px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
+          <input aria-label={tr('Search description', 'بحث في الوصف')} value={fText} onChange={(e) => setFText(e.target.value)} placeholder={tr('Search description', 'بحث في الوصف')} className="px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
           <span className="text-xs text-slate-500">{tr('Shown total', 'إجمالي المعروض')}: <b className="text-rose-600">{M(shownTotal)}</b></span>
           <button onClick={exportCsv} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">CSV</button>
         </div>
