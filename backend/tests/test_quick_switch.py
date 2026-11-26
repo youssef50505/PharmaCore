@@ -217,6 +217,14 @@ class QuickSwitchTests(unittest.TestCase):
             finally:
                 db.close()
 
+    def test_users_list_shows_has_pin_never_the_hash(self):
+        self.set_pin("cashier", "4821")
+        h, _ = self.login("admin")
+        rows = self.client.get("/api/users", headers=h).json()
+        self.assertTrue(next(u for u in rows if u["username"] == "cashier")["has_pin"])
+        self.assertNotIn("pin_hash", rows[0])
+        self.assertNotIn("pbkdf2", str(rows))
+
     def test_owner_can_reset_pin_others_cannot(self):
         self.set_pin("cashier", "4821")
         h, _ = self.login("admin")

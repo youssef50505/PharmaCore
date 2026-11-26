@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound, CalendarOff, Trash2, Pencil } from 'lucide-react';
+import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
@@ -42,6 +42,16 @@ export const EmployeesPage: React.FC = () => {
   const { user, lang, t, pick, money, branches, notify } = useApp();
   const ar = lang === 'ar';
   const isAdmin = !!user?.permissions?.manage_staff;
+  const resetPin = async (u: any) => {
+    if (!window.confirm(lang === 'ar' ? `مسح الرقم السري لـ ${u.full_name_ar}؟ هيحتاج يعمل واحد جديد.` : `Clear the PIN of ${u.full_name_en}? They will need to set a new one.`)) return;
+    try {
+      await apiRequest(`/api/auth/pin/${u.id}`, { method: 'DELETE' });
+      notify(lang === 'ar' ? 'تم مسح الرقم السري' : 'PIN cleared');
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
   const [users, setUsers] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -338,6 +348,16 @@ export const EmployeesPage: React.FC = () => {
                               className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
                             >
                               <CalendarOff className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {user?.role === 'admin' && u.id !== user?.id && u.has_pin && (
+                            <button
+                              onClick={() => resetPin(u)}
+                              title={ar ? 'مسح الرقم السري (PIN)' : 'Clear PIN'}
+                              aria-label={`${ar ? 'مسح الرقم السري' : 'Clear PIN'} ${u.username}`}
+                              className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-300 cursor-pointer"
+                            >
+                              <Hash className="w-3.5 h-3.5" />
                             </button>
                           )}
                           {isAdmin && u.id !== user?.id && (
