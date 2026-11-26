@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { DialogBox } from '../components/DialogBox';
 import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
@@ -468,10 +469,10 @@ export const EmployeesPage: React.FC = () => {
 
       {editAtt && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-sm p-6 shadow-2xl">
+          <DialogBox onClose={() => setEditAtt(null)} labelledBy="emp-dlg-1" className="bg-white rounded-3xl w-full max-w-sm p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-1">
-              <h3 className="font-bold">{ar ? 'تصحيح حضور' : 'Correct attendance'} — {pick(editAtt.user_name_en, editAtt.user_name_ar)}</h3>
-              <button onClick={() => setEditAtt(null)}><X className="w-5 h-5" /></button>
+              <h3 id="emp-dlg-1" className="font-bold">{ar ? 'تصحيح حضور' : 'Correct attendance'} — {pick(editAtt.user_name_en, editAtt.user_name_ar)}</h3>
+              <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setEditAtt(null)}><X className="w-5 h-5" /></button>
             </div>
             <p className="text-[11px] text-slate-500 mb-3">{editAtt.work_date} • {ar ? 'كل تصحيح بيتسجل في سجل المراجعة' : 'Every correction is written to the audit log'}</p>
             <form onSubmit={saveAttEdit} className="space-y-3 text-sm">
@@ -486,19 +487,19 @@ export const EmployeesPage: React.FC = () => {
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{ar ? 'حفظ' : 'Save'}</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
         </div>
       )}
 
       {leaveUser && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
+          <DialogBox onClose={() => setLeaveUser(null)} labelledBy="emp-dlg-2" className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-1">
-              <h3 className="font-bold flex items-center gap-2">
+              <h3 id="emp-dlg-2" className="font-bold flex items-center gap-2">
                 <CalendarOff className="w-4 h-4 text-teal-700" />
                 {ar ? 'الإجازات' : 'Leave'} — {pick(leaveUser.full_name_en, leaveUser.full_name_ar)}
               </h3>
-              <button onClick={() => setLeaveUser(null)}><X className="w-5 h-5" /></button>
+              <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setLeaveUser(null)}><X className="w-5 h-5" /></button>
             </div>
             <p className="text-[11px] text-slate-500 mb-3">{ar ? 'يوم الإجازة المعتمد مش بيتحسب غياب في التقرير' : 'An approved leave day is not counted as absence in the report'}</p>
             <form onSubmit={addLeave} className="grid grid-cols-2 gap-2 text-sm mb-4">
@@ -532,19 +533,19 @@ export const EmployeesPage: React.FC = () => {
               ))}
               {leaves.length === 0 && <div className="py-4 text-center text-xs text-slate-400">{ar ? 'مفيش إجازات مسجلة' : 'No leave recorded'}</div>}
             </div>
-          </div>
+          </DialogBox>
         </div>
       )}
 
       {permUser && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
+          <DialogBox onClose={() => setPermUser(null)} labelledBy="emp-dlg-3" className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-1">
-              <h3 className="font-bold flex items-center gap-2">
+              <h3 id="emp-dlg-3" className="font-bold flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-teal-700" />
                 {t('customPermissions')} — {pick(permUser.full_name_en, permUser.full_name_ar)}
               </h3>
-              <button onClick={() => setPermUser(null)}><X className="w-5 h-5" /></button>
+              <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setPermUser(null)}><X className="w-5 h-5" /></button>
             </div>
             <p className="text-[11px] text-slate-500 mb-3">{t('permHint')}</p>
             <div className="font-bold text-xs text-slate-500 uppercase mt-2">{t('capabilitiesSection')}</div>
@@ -563,16 +564,16 @@ export const EmployeesPage: React.FC = () => {
                 {ar ? 'حفظ' : 'Save'}
               </button>
             </div>
-          </div>
+          </DialogBox>
         </div>
       )}
 
       {modalOpen && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
+          <DialogBox onClose={() => setModalOpen(false)} labelledBy="emp-dlg-4" className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">{ar ? 'إضافة موظف' : 'Add Employee'}</h3>
-              <button onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
+              <h3 id="emp-dlg-4" className="font-bold">{ar ? 'إضافة موظف' : 'Add Employee'}</h3>
+              <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <input required placeholder="Username *" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
@@ -599,7 +600,7 @@ export const EmployeesPage: React.FC = () => {
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{ar ? 'إنشاء الحساب' : 'Create Account'}</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
         </div>
       )}
     </div>
