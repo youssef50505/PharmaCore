@@ -1,7 +1,7 @@
 import json
 import shutil
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -40,6 +40,7 @@ from ..schemas import (
     UserUpdate,
 )
 from ..permissions import OVERRIDE_KEYS, can_see_profit, effective_roles, parse_override_list, permissions_for, valid_role
+from ..settings_rules import audit_summary, validate_settings
 from ..alerts import scan_alerts, scan_if_due, visible_notifications as _visible_notifications
 from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
 from ..services import (
@@ -368,6 +369,7 @@ def update_user(
     pwd = data.pop("password", None)
     if pwd:
         u.password_hash = hash_password(pwd)
+        u.token_version = int(u.token_version or 0) + 1  # an admin reset ends the user's earlier sessions too
     for k, v in data.items():
         setattr(u, k, v)
     log_audit(db, "USER_UPDATED", "user", str(u.id), f"Updated user {u.username}", user=current_user)
@@ -530,8 +532,14 @@ def correct_attendance(
         raise HTTPException(status_code=404, detail="Attendance record not found.")
     if current_user.role != "admin" and a.branch_id != current_user.branch_id:
         raise HTTPException(status_code=403, detail="You can only correct attendance in your own branch.")
-    new_in = payload.check_in if payload.check_in is not None else a.check_in
-    new_out = payload.check_out if payload.check_out is not None else a.check_out
+    def _naive_utc(v: Optional[datetime]) -> Optional[datetime]:
+        # The browser sends ISO strings with a timezone; stored values are naive local time.
+        if v is not None and v.tzinfo is not None:
+            return v.astimezone(timezone.utc).replace(tzinfo=None)
+        return v
+
+    new_in = _naive_utc(payload.check_in) if payload.check_in is not None else a.check_in
+    new_out = _naive_utc(payload.check_out) if payload.check_out is not None else a.check_out
     if new_in is None:
         raise HTTPException(status_code=400, detail="A check-in time is required.")
     now = datetime.now()
@@ -1511,12 +1519,17 @@ def update_settings(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    for k, v in payload.settings.items():
+    clean, errors = validate_settings(payload.settings)
+    if errors:
+        detail = "; ".join(f"{k}: {msg}" for k, msg in errors.items())
+        raise HTTPException(status_code=422, detail=f"Invalid settings. {detail}")
+    old = {r.key: r.value for r in db.query(SystemSetting).filter(SystemSetting.key.in_(list(clean.keys()))).all()}
+    for k, v in clean.items():
         row = db.query(SystemSetting).filter(SystemSetting.key == k).first()
         if row:
-            row.value = str(v)
+            row.value = v
         else:
-            db.add(SystemSetting(key=k, value=str(v)))
-    log_audit(db, "SETTINGS_UPDATED", "settings", details=f"Updated {len(payload.settings)} settings.", user=current_user)
+            db.add(SystemSetting(key=k, value=v))
+    log_audit(db, "SETTINGS_UPDATED", "settings", details=audit_summary(old, clean)[:480], user=current_user)
     db.commit()
     return {"status": "updated"}

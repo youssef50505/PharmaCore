@@ -73,6 +73,36 @@ class LeaveTests(unittest.TestCase):
         self.assertEqual(self.c.get("/api/leaves", headers=self.h["cashier"]).status_code, 403)
         self.assertEqual(self.c.post("/api/leaves", json={"user_id": uid, "date_from": str(today), "date_to": str(today), "kind": "sick"}, headers=self.h["cashier"]).status_code, 403)
 
+    def test_permission_is_partial_day(self):
+        uid = self._uid("assistant")
+        today = date.today()
+        # permission needs hours and a single day
+        r = self.c.post("/api/leaves", json={"user_id": uid, "date_from": str(today), "date_to": str(today), "kind": "permission"}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 400)
+        r = self.c.post("/api/leaves", json={"user_id": uid, "date_from": str(today), "date_to": str(today + timedelta(days=1)), "kind": "permission", "hours": 2}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 400)
+        # hours rejected on full-day kinds
+        r = self.c.post("/api/leaves", json={"user_id": uid, "date_from": str(today + timedelta(days=20)), "date_to": str(today + timedelta(days=20)), "kind": "vacation", "hours": 2}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 400)
+        # a valid permission: recorded with hours
+        r = self.c.post("/api/leaves", json={"user_id": uid, "date_from": str(today), "date_to": str(today), "kind": "permission", "hours": 2.5, "note": "دكتور"}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["hours"], 2.5)
+        # a permission day still counts in the report as permission hours, not as a leave day and not as absence
+        month = today.strftime("%Y-%m")
+        rep = self.c.get(f"/api/attendance/report?month={month}", headers=self.h["admin"])
+        row = next(e for e in rep.json()["employees"] if e["user_id"] == uid)
+        self.assertEqual(row["permission_count"], 1)
+        self.assertEqual(row["permission_hours"], 2.5)
+        self.assertEqual(row["leave_count"], 0)
+        self.assertNotIn({"date": str(today), "kind": "permission"}, row["leave_days"])
+        db = SessionLocal()
+        try:
+            db.query(Leave).filter(Leave.user_id == uid).delete()
+            db.commit()
+        finally:
+            db.close()
+
     def test_leave_day_is_not_absent(self):
         today = date.today()
         y, m = (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)

@@ -118,6 +118,7 @@ def create_access_token(user: User) -> str:
         "username": user.username,
         "role": user.role,
         "branch_id": user.branch_id,
+        "tv": int(getattr(user, "token_version", 0) or 0),
         "iat": now,
         "exp": now + timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS),
     }
@@ -140,10 +141,16 @@ def get_current_user(
     if not credentials or not credentials.credentials:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
     payload = decode_token(credentials.credentials)
-    user_id = int(payload.get("sub", 0))
+    try:
+        user_id = int(payload.get("sub") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
     user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account not found or deactivated.")
+    # A password change bumps token_version, which ends every session started before it.
+    if int(payload.get("tv") or 0) != int(user.token_version or 0):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired. Please sign in again.")
     return user
 
 
