@@ -36,6 +36,7 @@ npm.cmd run dev
 ## Documentation
 Detailed guides live in [`docs/`](docs/):
 - [Architecture](docs/architecture.md)
+- [Architecture gaps review (Arabic)](docs/architecture-gaps.md)
 - [Roles & Permissions matrix](docs/roles-and-permissions.md)
 - [Shifts & cash drawer rules](docs/shifts-and-drawer.md)
 - [Shared device mode (Arabic user guide)](docs/shared-device-mode.md)
