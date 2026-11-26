@@ -21,3 +21,4 @@ Thumbs.db
 .vscode/
 .idea/
 upload_to_github.bat
+backend/data/.secret_key

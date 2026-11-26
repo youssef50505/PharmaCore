@@ -24,11 +24,13 @@ from ..models import (
 )
 from ..permissions import can_see_profit, effective_roles, permissions_for
 from ..schemas import BatchCreate, LoginRequest, MedicineCreate, MedicineUpdate, SaleCreate
+from ..schemas import ChangePasswordRequest
 from ..security import (
     check_login_rate_limit,
     clear_failed_logins,
     create_access_token,
     get_current_user,
+    hash_password,
     log_audit,
     record_failed_login,
     require_roles,
@@ -122,6 +124,30 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
             "permissions": permissions_for(user, get_settings_dict(db)),
         },
     }
+
+
+@router.post("/api/auth/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Any signed-in user changes his own password. Needs the current one."""
+    key = f"pwchange:{current_user.id}"
+    check_login_rate_limit(key)
+    if not verify_password(payload.current_password, current_user.password_hash):
+        record_failed_login(key)
+        log_audit(db, "PASSWORD_CHANGE_FAILED", "user", str(current_user.id), "Wrong current password.", user=current_user, severity="warning", request=request)
+        db.commit()
+        raise HTTPException(status_code=400, detail="Current password is wrong.")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(status_code=400, detail="The new password must be different.")
+    clear_failed_logins(key)
+    current_user.password_hash = hash_password(payload.new_password)
+    log_audit(db, "PASSWORD_CHANGED", "user", str(current_user.id), f"{current_user.username} changed his password.", user=current_user, request=request)
+    db.commit()
+    return {"status": "changed"}
 
 
 @router.get("/api/auth/me")

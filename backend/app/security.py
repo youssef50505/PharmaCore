@@ -4,55 +4,94 @@ import os
 import secrets
 import threading
 import time
-from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 import jwt
 from fastapi import Depends, HTTPException, Request, status
+from starlette.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
-from .database import get_db
+from .database import DATA_DIR, get_db
 from .models import AuditLog, User
 from .permissions import effective_roles
 
-SECRET_KEY = os.getenv("PHARMACORE_SECRET_KEY", "pharmacore-dev-jwt-secret-key-2026-change-in-prod")
+def _load_secret_key() -> str:
+    """JWT secret: from the environment, else a random key created once and kept next to the database.
+    There is no secret written in the source code. On a read-only host (serverless) without the
+    environment variable, a random key lives only for this process, so logins end on restart.
+    """
+    env = os.getenv("PHARMACORE_SECRET_KEY", "").strip()
+    if env:
+        return env
+    key_file = DATA_DIR / ".secret_key"
+    try:
+        if key_file.exists():
+            saved = key_file.read_text().strip()
+            if len(saved) >= 32:
+                return saved
+        new_key = secrets.token_urlsafe(48)
+        key_file.write_text(new_key)
+        try:
+            key_file.chmod(0o600)
+        except OSError:
+            pass
+        return new_key
+    except OSError:
+        return secrets.token_urlsafe(48)
+
+
+SECRET_KEY = _load_secret_key()
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_HOURS = 12
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
-# Sliding-window login rate limiter (max 5 failed attempts per 300 seconds per key)
+# Login throttle. Not a lockout: 5 wrong tries are free, then the wait grows 15s, 30s, 60s, 2m, 4m
+# and stops at 5 minutes. It ends by itself and a correct login clears it, so the owner is never
+# locked out for long. Counted per username, kept in memory.
 _RATE_LOCK = threading.Lock()
-_FAILED_LOGINS: dict[str, deque[float]] = defaultdict(deque)
-LOGIN_MAX_ATTEMPTS = 5
-LOGIN_WINDOW_SECONDS = 300
+_FAILED: dict[str, tuple[int, float]] = {}  # key -> (failures, time of last failure)
+LOGIN_FREE_TRIES = 5
+LOGIN_BASE_DELAY = 15
+LOGIN_MAX_DELAY = 300
+LOGIN_FORGET_AFTER = 900
+
+
+def _delay_for(failures: int) -> int:
+    if failures < LOGIN_FREE_TRIES:
+        return 0
+    return min(LOGIN_BASE_DELAY * (2 ** (failures - LOGIN_FREE_TRIES)), LOGIN_MAX_DELAY)
 
 
 def check_login_rate_limit(key: str):
     now = time.monotonic()
     with _RATE_LOCK:
-        dq = _FAILED_LOGINS[key]
-        while dq and (now - dq[0]) > LOGIN_WINDOW_SECONDS:
-            dq.popleft()
-        if len(dq) >= LOGIN_MAX_ATTEMPTS:
+        failures, last = _FAILED.get(key, (0, 0.0))
+        if failures and now - last > LOGIN_FORGET_AFTER:
+            _FAILED.pop(key, None)
+            return
+        wait = _delay_for(failures) - (now - last)
+        if wait > 0:
+            secs = int(wait) + 1
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many failed login attempts. Please wait 5 minutes before trying again.",
+                detail=f"Too many failed attempts. Try again in {secs} seconds.",
+                headers={"Retry-After": str(secs)},
             )
 
 
 def record_failed_login(key: str):
     now = time.monotonic()
     with _RATE_LOCK:
-        dq = _FAILED_LOGINS[key]
-        while dq and (now - dq[0]) > LOGIN_WINDOW_SECONDS:
-            dq.popleft()
-        dq.append(now)
+        failures, last = _FAILED.get(key, (0, 0.0))
+        if failures and now - last > LOGIN_FORGET_AFTER:
+            failures = 0
+        _FAILED[key] = (failures + 1, now)
 
 
 def clear_failed_logins(key: str):
     with _RATE_LOCK:
-        _FAILED_LOGINS.pop(key, None)
+        _FAILED.pop(key, None)
 
 
 def hash_password(password: str) -> str:
@@ -147,3 +186,54 @@ def log_audit(
         severity=severity,
     )
     db.add(entry)
+
+
+async def branch_scope(request: Request, db: Session = Depends(get_db)):
+    """Router-level guard: a user who is not an admin works in his own branch only.
+
+    - a branch_id in the query string or in the JSON body that is not his own branch gives 403
+    - a list request without branch_id is narrowed to his own branch (so "all branches" is admin only)
+    Requests without a valid token pass through untouched; the endpoint's own auth answers them.
+    """
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("bearer "):
+        return
+    def _lookup():
+        payload = jwt.decode(auth[7:].strip(), SECRET_KEY, algorithms=[ALGORITHM])
+        user = db.query(User).filter(User.id == int(payload.get("sub", 0)), User.is_active == True).first()
+        return (user.role, user.branch_id) if user else None
+
+    try:
+        found = await run_in_threadpool(_lookup)  # keep the blocking query off the event loop
+    except Exception:
+        return
+    if not found or found[0] == "admin" or not found[1]:
+        return
+    own = found[1]
+
+    def _bad(value) -> bool:
+        try:
+            return value is not None and int(value) != own
+        except (TypeError, ValueError):
+            return True
+
+    from urllib.parse import parse_qsl, urlencode
+    pairs = parse_qsl(request.scope.get("query_string", b"").decode(), keep_blank_values=True)
+    for k, v in pairs:
+        if k.endswith("branch_id") and v != "" and _bad(v):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only work in your own branch.")
+    if request.method == "GET" and not any(k == "branch_id" and v != "" for k, v in pairs):
+        pairs = [(k, v) for k, v in pairs if k != "branch_id"] + [("branch_id", str(own))]
+        request.scope["query_string"] = urlencode(pairs).encode()
+        if hasattr(request, "_query_params"):
+            del request._query_params
+    if request.method in ("POST", "PUT", "PATCH") and "json" in request.headers.get("content-type", ""):
+        try:
+            import json as _json
+            body = _json.loads((await request.body()) or b"null")
+        except Exception:
+            return
+        if isinstance(body, dict):
+            for k, v in body.items():
+                if k.endswith("branch_id") and _bad(v):
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only work in your own branch.")
