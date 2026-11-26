@@ -26,6 +26,7 @@ from ..models import (
 from ..permissions import can_see_profit, effective_roles, permissions_for
 from ..schemas import BatchCreate, LoginRequest, MedicineCreate, MedicineUpdate, SaleCreate
 from ..schemas import ChangePasswordRequest
+from ..alerts import visible_notifications
 from ..security import (
     check_login_rate_limit,
     clear_failed_logins,
@@ -400,8 +401,8 @@ def _dashboard_data(branch_id, period, db, current_user):
         .all()
     )
 
-    unread_notifications = db.query(Notification).filter(Notification.is_read == False).count()
-    recent_alerts = db.query(Notification).order_by(Notification.created_at.desc()).limit(5).all()
+    unread_notifications = visible_notifications(db, current_user).filter(Notification.is_read == False).count()
+    recent_alerts = visible_notifications(db, current_user).order_by(Notification.created_at.desc()).limit(5).all()
 
     return {
         "kpis": {
