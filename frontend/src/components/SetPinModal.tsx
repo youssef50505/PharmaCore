@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
-export const SetPinModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+export const SetPinModal: React.FC<{ onClose: () => void; intro?: string }> = ({ onClose, intro }) => {
   const { lang, notify } = useApp();
   const ar = lang === 'ar';
   const [password, setPassword] = useState('');
@@ -32,10 +32,11 @@ export const SetPinModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           <h3 className="font-bold">{ar ? 'رقمي السري للتبديل السريع' : 'My quick-switch PIN'}</h3>
           <button type="button" onClick={onClose} aria-label={ar ? 'إغلاق' : 'Close'}><X className="w-5 h-5" /></button>
         </div>
+        {intro && <p className="text-xs text-slate-600">{intro}</p>}
         <input required type="password" autoComplete="current-password" aria-label={ar ? 'كلمة المرور الحالية' : 'Current password'} placeholder={ar ? 'كلمة المرور الحالية' : 'Current password'} value={password} onChange={(e) => setPassword(e.target.value)} className={input} />
         <input required inputMode="numeric" pattern="\d{4,8}" autoComplete="off" aria-label={ar ? 'الرقم السري' : 'PIN'} placeholder={ar ? 'رقم سري من 4 إلى 8 أرقام' : 'PIN, 4 to 8 digits'} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))} className={input} />
         <div className="flex justify-end gap-2 pt-1">
-          <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{ar ? 'إلغاء' : 'Cancel'}</button>
+          <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{intro ? (ar ? 'بعدين' : 'Later') : ar ? 'إلغاء' : 'Cancel'}</button>
           <button disabled={busy} type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold disabled:opacity-60">{ar ? 'حفظ' : 'Save'}</button>
         </div>
       </form>

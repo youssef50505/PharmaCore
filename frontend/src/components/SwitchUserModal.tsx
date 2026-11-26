@@ -64,7 +64,7 @@ export const SwitchUserModal: React.FC<{ onClose: () => void }> = ({ onClose }) 
   const others = roster.filter((r) => r.id !== user?.id);
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-label={ar ? 'تبديل المستخدم' : 'Switch user'}>
+    <div className="fixed inset-0 bg-slate-900/60 z-[110] flex items-center justify-center p-4" role="dialog" aria-label={ar ? 'تبديل المستخدم' : 'Switch user'}>
       <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
         <div className="flex justify-between items-center">
           <h3 className="font-bold text-lg">{ar ? 'مين اللي هيشتغل؟' : 'Who is working now?'}</h3>

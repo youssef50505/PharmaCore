@@ -152,7 +152,7 @@ export const ShiftsPage: React.FC = () => {
           {fig && (
             <>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <div className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{ar ? 'مبيعات الشفت' : 'Shift sales'}</div><div className="font-extrabold">{money(fig.sales_total)}</div></div>
+                <div className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{ar ? 'مبيعات الشفت' : 'Shift sales'}</div><div className="font-extrabold whitespace-nowrap">{money(fig.sales_total)}</div></div>
                 <div className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{ar ? 'عدد الفواتير' : 'Invoices'}</div><div className="font-extrabold">{fig.invoices}</div></div>
                 {fig.by_method.map((m: any) => (
                   <div key={m.method} className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{methodLabel[m.method] ? (ar ? methodLabel[m.method].ar : methodLabel[m.method].en) : m.method}</div><div className="font-bold">{money(m.amount)}</div></div>
@@ -161,7 +161,7 @@ export const ShiftsPage: React.FC = () => {
               {isOwner && expected !== undefined && (
                 <div className="p-4 rounded-2xl bg-teal-50 border border-teal-200">
                   <div className="text-xs text-teal-800 font-bold">{ar ? 'الكاش المتوقع في الدرج الآن' : 'Expected cash in the drawer now'}</div>
-                  <div className="text-3xl font-extrabold text-teal-800 mt-1">{money(expected)}</div>
+                  <div className="text-2xl sm:text-3xl font-extrabold text-teal-800 mt-1">{money(expected)}</div>
                   <div className="text-[11px] text-teal-700 mt-1">
                     {ar ? 'افتتاح' : 'Opening'} {money(shift.opening_cash)} + {ar ? 'مبيعات كاش' : 'cash sales'} {money(fig.cash_sales)} − {ar ? 'مرتجعات' : 'refunds'} {money(fig.cash_refunds)} − {ar ? 'مصروفات' : 'expenses'} {money(fig.cash_expenses + fig.cash_supplier_payments)}
                   </div>
@@ -349,15 +349,15 @@ export const ShiftsPage: React.FC = () => {
           <tbody className="divide-y divide-slate-100">
             {history.filter((h) => h.status === 'closed').map((h) => (
               <tr key={h.id}>
-                <td className="px-4 py-2">{fmtDT(h.opened_at)}</td>
-                <td className="px-4 py-2">{fmtDT(h.closed_at)}</td>
-                <td className="px-4 py-2">{pick(h.closed_by.en, h.closed_by.ar)}</td>
+                <td className="px-4 py-2 whitespace-nowrap">{fmtDT(h.opened_at)}</td>
+                <td className="px-4 py-2 whitespace-nowrap">{fmtDT(h.closed_at)}</td>
+                <td className="px-4 py-2 whitespace-nowrap">{pick(h.closed_by.en, h.closed_by.ar)}</td>
                 {isOwner && (
                   <>
-                    <td className="px-4 py-2 text-end">{money(h.expected_cash)}</td>
-                    <td className="px-4 py-2 text-end">{money(h.counted_cash)}</td>
-                    <td className={`px-4 py-2 text-end font-bold ${Math.abs(h.difference || 0) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>{Math.abs(h.difference || 0) < 0.005 ? (ar ? 'مضبوط' : 'Matches') : `${(h.difference || 0) < 0 ? (ar ? 'عجز' : 'Short') : (ar ? 'زيادة' : 'Over')} ${money(Math.abs(h.difference))}`}</td>
-                    <td className="px-4 py-2 text-end text-slate-600">{money((h.cash_outs || []).reduce((a: number, c: any) => a + c.amount, 0))}</td>
+                    <td className="px-4 py-2 whitespace-nowrap text-end">{money(h.expected_cash)}</td>
+                    <td className="px-4 py-2 whitespace-nowrap text-end">{money(h.counted_cash)}</td>
+                    <td className={`px-4 py-2 whitespace-nowrap text-end font-bold ${Math.abs(h.difference || 0) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>{Math.abs(h.difference || 0) < 0.005 ? (ar ? 'مضبوط' : 'Matches') : `${(h.difference || 0) < 0 ? (ar ? 'عجز' : 'Short') : (ar ? 'زيادة' : 'Over')} ${money(Math.abs(h.difference))}`}</td>
+                    <td className="px-4 py-2 whitespace-nowrap text-end text-slate-600">{money((h.cash_outs || []).reduce((a: number, c: any) => a + c.amount, 0))}</td>
                     <td className="px-4 py-2 text-slate-600">{h.difference_reason || '-'}{h.reopen_reason ? ` • ${ar ? 'اتفتح تاني: ' : 'reopened: '}${h.reopen_reason}` : ''}</td>
                     <td className="px-4 py-2 text-end">
                       {h.can_reopen && (

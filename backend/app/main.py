@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from .backups import run_scheduled_backup_if_due
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
-from .routers import admin, attendance_report, core, leaves, operations, quick_switch, session_hours, shifts
+from .routers import admin, attendance_report, core, leaves, operations, quick_switch, session_hours, sessions_api, shifts
 from .security import branch_scope
 from .seed import seed_database
 
@@ -45,7 +45,7 @@ def _apply_safe_sqlite_migrations():
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
         "leaves": [("hours", "FLOAT")],
         "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1")],
-        "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'"), ("token_version", "INTEGER NOT NULL DEFAULT 0"), ("pin_hash", "VARCHAR(255) DEFAULT ''"), ("pin_set_at", "TIMESTAMP")],
+        "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'"), ("token_version", "INTEGER NOT NULL DEFAULT 0"), ("overtime_limit_hours", "FLOAT"), ("overtime_multiplier", "FLOAT"), ("pin_hash", "VARCHAR(255) DEFAULT ''"), ("pin_set_at", "TIMESTAMP")],
     }
     # Indexes for the report/list queries. CREATE INDEX IF NOT EXISTS works on SQLite and
     # Postgres, so this is safe to run at every startup on old and new databases alike.
@@ -128,6 +128,7 @@ app.include_router(operations.router, dependencies=[Depends(branch_scope)])
 app.include_router(admin.router, dependencies=[Depends(branch_scope)])
 app.include_router(shifts.router, dependencies=[Depends(branch_scope)])
 app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)])
+app.include_router(sessions_api.router, dependencies=[Depends(branch_scope)])
 app.include_router(leaves.router, dependencies=[Depends(branch_scope)])
 app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)])
 app.include_router(session_hours.router, dependencies=[Depends(branch_scope)])

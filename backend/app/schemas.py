@@ -262,6 +262,8 @@ class UserUpdate(BaseModel):
     salary: Optional[float] = Field(default=None, ge=0)
     shift_schedule: Optional[str] = None
     weekly_off: Optional[str] = None
+    overtime_limit_hours: Optional[float] = Field(default=None, ge=0)
+    overtime_multiplier: Optional[float] = Field(default=None, ge=0)
     is_active: Optional[bool] = None
 
     @field_validator("weekly_off")

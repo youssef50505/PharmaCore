@@ -14,8 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Attendance, Leave, User
+from ..models import Attendance, Leave, SystemSetting, User
 from ..security import get_current_user
+from ..session_hours import _union_seconds
 
 router = APIRouter()
 DEFAULT_WEEKLY_OFF = {4}  # Python weekday(): Friday
@@ -46,6 +47,43 @@ def _day_bounds(day: date, start: time, end: time) -> tuple[datetime, datetime]:
     if e <= s:  # night shift ends the next morning
         e += timedelta(days=1)
     return s, e
+
+
+PAYROLL_DIVISOR_KEY = "payroll_hours_divisor"      # salary / this = hourly rate (default 208)
+OT_DAY_KEY = "overtime_multiplier_day"             # default daytime overtime multiplier
+OT_NIGHT_KEY = "overtime_multiplier_night"         # default night-time overtime multiplier
+
+
+def _setting_float(db, key, default):
+    row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+    try:
+        return float(row.value) if row is not None and row.value != "" else default
+    except ValueError:
+        return default
+
+
+def _pay_block(db, u: User, hours: float) -> dict:
+    """Pay for the month: hourly = salary / divisor; hours past the employee's own
+    overtime limit are paid at his multiplier (or the day/night default)."""
+    divisor = _setting_float(db, PAYROLL_DIVISOR_KEY, 208.0) or 208.0
+    sched = parse_schedule(u.shift_schedule)
+    night = bool(sched and sched[0].hour >= 12)  # shifts starting at noon or later count as night
+    default_mult = _setting_float(db, OT_NIGHT_KEY if night else OT_DAY_KEY, 1.7 if night else 1.35)
+    mult = u.overtime_multiplier if u.overtime_multiplier else default_mult
+    hourly = (u.salary or 0.0) / divisor
+    limit = u.overtime_limit_hours
+    ot_hours = max(0.0, hours - limit) if limit else 0.0
+    regular_hours = hours - ot_hours
+    return {
+        "salary": round(u.salary or 0.0, 2),
+        "hourly_rate": round(hourly, 2),
+        "overtime_limit_hours": limit,
+        "overtime_multiplier": mult,
+        "overtime_paid_hours": round(ot_hours, 2),
+        "regular_pay": round(hourly * regular_hours, 2),
+        "overtime_pay": round(hourly * mult * ot_hours, 2),
+        "total_pay": round(hourly * regular_hours + hourly * mult * ot_hours, 2),
+    }
 
 
 def build_report(db: Session, current_user: User, month: Optional[str], branch_id: Optional[int], grace: int) -> dict:
@@ -96,6 +134,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         hours = 0.0
         for d, rows in days.items():
             sched_end = _day_bounds(d, *sched)[1] if sched else None
+            spans = []
             for a in rows:
                 if not a.check_in:
                     continue
@@ -109,7 +148,10 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                     end = min(sched_end, cap) if sched_end else cap
                     if d.isoformat() not in unclosed_days:
                         unclosed_days.append(d.isoformat())
-                hours += max((end - a.check_in).total_seconds(), 0) / 3600
+                if end > a.check_in:
+                    spans.append((a.check_in, end))
+            # union per day: a manual check-in overlapping a session is counted once, not twice
+            hours += _union_seconds(spans) / 3600
         if sched:
             created = u.created_at.date() if u.created_at else first
             d = first
@@ -168,6 +210,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "permission_count": len(permission_list),
             "permission_hours": round(sum(p["hours"] for p in permission_list), 2),
             "permission_days": permission_list,
+            **(_pay_block(db, u, hours) if current_user.role == "admin" else {}),
         })
     return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
 

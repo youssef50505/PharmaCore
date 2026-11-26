@@ -46,7 +46,8 @@ def _weak_pin(pin: str) -> bool:
     return steps in ({1}, {-1})  # 1234, 4321
 
 
-OPEN_TAP_ROLES = ("admin", "shift_manager")  # never switchable without a credential
+# Anyone who can close the drawer, see expected cash or manage staff is never switchable by a plain tap.
+SENSITIVE_CAPS = ("close_shift", "see_expected_cash", "manage_staff")
 
 
 def _pin_required(db: Session) -> bool:
@@ -56,7 +57,10 @@ def _pin_required(db: Session) -> bool:
 def _needs_credential(db: Session, target: User) -> bool:
     """session_pin_required=true: always. false: a tap is enough only for staff with no PIN set who
     are not the owner or a shift manager (they handle the drawer). Anyone with a PIN must type it."""
-    return _pin_required(db) or bool(target.pin_hash) or target.role in OPEN_TAP_ROLES
+    if _pin_required(db) or bool(target.pin_hash) or target.role == "admin":
+        return True
+    perms = permissions_for(target, get_settings_dict(db))
+    return any(perms.get(c) for c in SENSITIVE_CAPS)
 
 
 def _user_payload(db: Session, user: User) -> dict:
@@ -176,9 +180,12 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
         # Shared-device mode: the leaving person's hours stop and the arriving person's start, in this transaction.
         sessions.switch_session(db, current_user, target, "default", request=request)
     db.commit()
+    from ..sessions import device_id_of, get_active_session
+    sess = get_active_session(db, target.id, device_id_of(request))  # opened by the session hook when shared mode is on
     return {
-        "access_token": create_access_token(target),
+        "access_token": create_access_token(target, sess.id if sess else None),
         "token_type": "bearer",
+        "session": ({"id": sess.id, "started_at": sess.started_at.isoformat(), "device_id": sess.device_id} if sess else None),
         "user": _user_payload(db, target),
         "switched_from": {"id": current_user.id, "username": current_user.username},
     }

@@ -114,22 +114,22 @@ export const FinancePage: React.FC = () => {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'إجمالي الإيرادات' : 'Gross Revenue'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{M(pnl.revenue)}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{M(pnl.revenue)}</div>
           <div className="text-[11px] text-slate-400">{tr('COGS', 'تكلفة البضاعة')}: {M(pnl.cogs)}</div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'إجمالي الربح' : 'Gross Profit'}</div>
-          <div className="text-2xl font-extrabold text-teal-700 mt-1">{M(pnl.gross_profit)}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-teal-700 mt-1">{M(pnl.gross_profit)}</div>
           <div className="text-[11px] text-teal-600 font-semibold">{tr('Margin', 'الهامش')}: {P(pnl.gross_margin_pct)}</div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'المصروفات التشغيلية' : 'Operating Expenses'}</div>
-          <div className="text-2xl font-extrabold text-amber-700 mt-1">{M(pnl.operating_expenses)}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-amber-700 mt-1">{M(pnl.operating_expenses)}</div>
           <div className="text-[11px] text-slate-400">{tr('Payroll/mo', 'المرتبات شهريا')}: {M(pnl.monthly_payroll_commitment)}</div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'صافي الربح' : 'Net Profit (P&L)'}</div>
-          <div className={`text-2xl font-extrabold mt-1 ${(pnl.net_profit || 0) >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+          <div className={`text-xl sm:text-2xl font-extrabold mt-1 ${(pnl.net_profit || 0) >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
             {M(pnl.net_profit)}
           </div>
           <div className="text-[11px] text-rose-600">{tr('Supplier debts', 'مديونية الموردين')}: {M(pnl.supplier_debts)}</div>
@@ -158,7 +158,7 @@ export const FinancePage: React.FC = () => {
       </div>
 
       {(data?.branches || []).length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <div className="p-4 border-b border-slate-100 font-bold text-sm">{lang === 'ar' ? 'ربح كل فرع' : 'Profit by branch'}</div>
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500">
@@ -173,11 +173,11 @@ export const FinancePage: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {data.branches.map((b: any) => (
                 <tr key={b.branch_id}>
-                  <td className="px-4 py-2.5 text-xs font-medium">{pick(b.name_en, b.name_ar)}</td>
-                  <td className="px-4 py-2.5 text-end">{M(b.revenue)}</td>
-                  <td className="px-4 py-2.5 text-end">{M(b.gross_profit)}</td>
-                  <td className="px-4 py-2.5 text-end">{M(b.expenses)}</td>
-                  <td className="px-4 py-2.5 text-end font-bold">{M(b.net_profit)}</td>
+                  <td className="px-4 py-2.5 text-xs font-medium whitespace-nowrap">{pick(b.name_en, b.name_ar)}</td>
+                  <td className="px-4 py-2.5 text-end whitespace-nowrap">{M(b.revenue)}</td>
+                  <td className="px-4 py-2.5 text-end whitespace-nowrap">{M(b.gross_profit)}</td>
+                  <td className="px-4 py-2.5 text-end whitespace-nowrap">{M(b.expenses)}</td>
+                  <td className="px-4 py-2.5 text-end font-bold whitespace-nowrap">{M(b.net_profit)}</td>
                 </tr>
               ))}
             </tbody>
@@ -262,12 +262,12 @@ export const FinancePage: React.FC = () => {
           <tbody className="divide-y divide-slate-100">
             {shownExpenses.map((e: any) => (
               <tr key={e.id}>
-                <td className="px-4 py-2.5 text-xs text-slate-500">{e.expense_date}</td>
-                <td className="px-4 py-2.5 text-xs">{ar ? (branches.find((b) => b.id === e.branch_id)?.name_ar || e.branch_name_en) : e.branch_name_en}</td>
+                <td className="px-4 py-2.5 text-xs text-slate-500 whitespace-nowrap">{e.expense_date}</td>
+                <td className="px-4 py-2.5 text-xs whitespace-nowrap">{ar ? (branches.find((b) => b.id === e.branch_id)?.name_ar || e.branch_name_en) : e.branch_name_en}</td>
                 <td className="px-4 py-2.5"><span className="px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-bold uppercase">{lab(catLabel, e.category)}</span></td>
                 <td className="px-4 py-2.5 text-xs font-medium">{e.description}</td>
-                <td className="px-4 py-2.5 text-xs uppercase">{lab(methodLabel, e.payment_method)}</td>
-                <td className="px-4 py-2.5 text-end font-bold text-rose-600">{M(e.amount)}</td>
+                <td className="px-4 py-2.5 text-xs uppercase whitespace-nowrap">{lab(methodLabel, e.payment_method)}</td>
+                <td className="px-4 py-2.5 text-end font-bold text-rose-600 whitespace-nowrap">{M(e.amount)}</td>
                 <td className="px-4 py-2.5 text-end"><button onClick={() => handleDelete(e.id)} className="text-[11px] font-bold text-rose-600 cursor-pointer">{lang === 'ar' ? 'حذف' : 'Delete'}</button></td>
               </tr>
             ))}
