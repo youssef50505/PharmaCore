@@ -676,6 +676,12 @@ def seed_database(db: Session):
         "phone": "19011",
         "tax_number": "EG-774-552-901",
         "default_language": "en",
+        # Shared single-device mode (session-based attendance). See docs/shared-device-sessions-contract.md
+        "shared_device_mode": "false",        # one computer: login = check-in, logout/switch/idle = check-out
+        "session_pin_required": "false",      # ask for the user's PIN on switch/unlock (lane B)
+        "session_idle_lock_minutes": "10",    # lock the counted session after this much idle time
+        "session_idle_grace_minutes": "2",    # counted up to last activity + grace on idle close
+        "session_max_hours": "14",            # longer open session is treated as a forgotten logout
     }
     for k, v in default_settings.items():
         db.add(SystemSetting(key=k, value=v))

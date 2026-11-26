@@ -81,6 +81,23 @@
 | `GET /api/settings` | إعدادات الصيدلية | أي مستخدم |
 | `PUT /api/settings` | تعديل الإعدادات | admin |
 
+## الجلسات والجهاز المشترك (sessions + auth)
+
+شغالة بس لما `shared_device_mode` يكون مفعّل. التفاصيل الكاملة في `docs/shared-device-sessions-contract.md` ودليل المستخدم `docs/shared-device-mode.md`.
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `POST /api/auth/login` | الدخول بيفتح جلسة شغل وبيرجع `session` مع الـ token | عام (مع throttle) |
+| `POST /api/auth/logout` | قفل الجلسة الحالية (انصراف) | أي مستخدم |
+| `POST /api/auth/switch` | تبديل سريع لمستخدم تاني على نفس الجهاز (PIN/كلمة سر + rate limit) | عام على الجهاز |
+| `PUT /api/auth/pin` + `DELETE /api/auth/pin/{user_id}` | تعيين/حذف الـ PIN | المستخدم نفسه / المالك |
+| `GET /api/auth/switch-roster` | قائمة المستخدمين اللي يتبدلوا على الجهاز | عام على الجهاز |
+| `POST /api/sessions/heartbeat` | تحديث آخر نشاط (كل ~30 ثانية من الواجهة) | أي مستخدم |
+| `POST /api/sessions/lock` + `/unlock` | قفل/فتح الجلسة (الخمول أو يدوي) | أي مستخدم |
+| `GET /api/sessions/current` | مين شغال دلوقتي (المحتوى حسب الدور) | أي مستخدم |
+| `GET /api/sessions` | سجل الجلسات بالساعات (المالك الكل، مدير الشيفت فرعه، الباقي نفسه بس) | أي مستخدم |
+| `POST /api/sessions/{id}/close` | قفل جلسة منسية بوقت محدد (تصحيح، متسجل) | admin, shift_manager |
+
 ## الشيفتات (shifts.py)
 
 شوف `docs/shifts-and-drawer.md` للتفاصيل الكاملة.

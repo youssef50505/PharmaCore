@@ -46,6 +46,19 @@ def _weak_pin(pin: str) -> bool:
     return steps in ({1}, {-1})  # 1234, 4321
 
 
+OPEN_TAP_ROLES = ("admin", "shift_manager")  # never switchable without a credential
+
+
+def _pin_required(db: Session) -> bool:
+    return str(get_settings_dict(db).get("session_pin_required", "false")).lower() in ("true", "1", "yes", "on")
+
+
+def _needs_credential(db: Session, target: User) -> bool:
+    """session_pin_required=true: always. false: a tap is enough only for staff with no PIN set who
+    are not the owner or a shift manager (they handle the drawer). Anyone with a PIN must type it."""
+    return _pin_required(db) or bool(target.pin_hash) or target.role in OPEN_TAP_ROLES
+
+
 def _user_payload(db: Session, user: User) -> dict:
     return {
         "id": user.id,
@@ -105,7 +118,7 @@ def switch_roster(db: Session = Depends(get_db), current_user: User = Depends(ge
     if current_user.role != "admin" and current_user.branch_id:
         q = q.filter((User.branch_id == current_user.branch_id) | (User.role == "admin"))
     return [
-        {"id": u.id, "full_name_en": u.full_name_en, "full_name_ar": u.full_name_ar, "role": u.role, "has_pin": bool(u.pin_hash)}
+        {"id": u.id, "full_name_en": u.full_name_en, "full_name_ar": u.full_name_ar, "role": u.role, "has_pin": bool(u.pin_hash), "needs_credential": _needs_credential(db, u), "pin_only": _pin_required(db) and bool(u.pin_hash)}
         for u in q.order_by(User.full_name_en).all()
     ]
 
@@ -132,13 +145,18 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
         # 403, not 401: a 401 would make the browser drop the CURRENT user's session.
         raise HTTPException(status_code=403, detail="Wrong PIN or password.")
 
-    if payload.pin is None and payload.password is None:
-        raise HTTPException(status_code=400, detail="PIN or password required.")
     if target and target.id == current_user.id:
         raise HTTPException(status_code=400, detail="You are already signed in as this user.")
     if not target or not target.is_active:
         return fail("unknown or inactive user")
-    if payload.pin is not None:
+    tap = payload.pin is None and payload.password is None
+    if tap and _needs_credential(db, target):
+        raise HTTPException(status_code=400, detail="PIN or password required.")
+    if payload.password is not None and payload.pin is None and _pin_required(db) and target.pin_hash:
+        return fail("password used while a PIN is required")
+    if tap:
+        ok = True
+    elif payload.pin is not None:
         ok = bool(target.pin_hash) and verify_password(payload.pin, target.pin_hash)
     else:
         ok = verify_password(payload.password or "", target.password_hash)
@@ -150,7 +168,7 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
     target.last_login = datetime.now()
     log_audit(
         db, "USER_SWITCH", "user", str(target.id),
-        f"Switched from {current_user.username} to {target.username} on the same device ({'pin' if payload.pin is not None else 'password'}).",
+        f"Switched from {current_user.username} to {target.username} on the same device ({'tap' if tap else 'pin' if payload.pin is not None else 'password'}).",
         user=target, request=request,
     )
     session_hooks.on_switch(db, current_user, target, request)

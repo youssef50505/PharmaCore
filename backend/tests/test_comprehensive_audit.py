@@ -679,7 +679,10 @@ class ComprehensivePharmacyAuditTests(unittest.TestCase):
         fname = json.loads(bk)["filename"]
         before_count = len(json.loads(SERVER.req("/api/security/backups", token=self.admin_tok)[1]))
 
+        # Restore requires the exact filename echoed back as confirmation.
         st_r, r_body = SERVER.req(f"/api/security/restore/{fname}", "POST", {}, token=self.admin_tok)
+        self.assertEqual(st_r, 409, r_body)
+        st_r, r_body = SERVER.req(f"/api/security/restore/{fname}", "POST", {"confirm": fname}, token=self.admin_tok)
         self.assertEqual(st_r, 200, r_body)
         after_count = len(json.loads(SERVER.req("/api/security/backups", token=self.admin_tok)[1]))
         self.assertGreater(after_count, before_count, "BUG: Restore overwrote live DB without creating a pre-restore safety backup!")

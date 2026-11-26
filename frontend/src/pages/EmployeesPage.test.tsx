@@ -1,0 +1,48 @@
+import React from 'react';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import { AppProvider } from '../context/AppContext';
+import { EmployeesPage } from './EmployeesPage';
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+const staff = [
+  { id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', phone: '', salary: 0, is_active: true, shift_schedule: '' },
+  { id: 2, username: 'cashier', full_name_en: 'Cash', full_name_ar: 'كاشير', role: 'cashier', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', phone: '', salary: 5000, is_active: true, shift_schedule: '' },
+];
+
+function setup(manageStaff: boolean) {
+  const user = {
+    id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: manageStaff ? 'admin' : 'shift_manager',
+    branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '',
+    permissions: { pages: ['employees'], manage_staff: manageStaff, view_staff: true },
+  };
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+    if (url.includes('/api/users')) return Promise.resolve(json(200, staff));
+    if (url.includes('/api/branches')) return Promise.resolve(json(200, []));
+    if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+    return Promise.resolve(json(200, []));
+  }));
+  localStorage.setItem('pharmacore_token', 'tok');
+  localStorage.setItem('pharmacore_lang', 'en');
+  render(<AppProvider><EmployeesPage /></AppProvider>);
+}
+
+describe('EmployeesPage staff management', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('lets a manager change roles with named selects, but never his own', async () => {
+    setup(true);
+    await waitFor(() => expect(screen.getByLabelText('Role for Cash')).toBeInTheDocument());
+    expect(screen.queryByLabelText('Role for Boss')).not.toBeInTheDocument();
+  });
+
+  it('hides role selects and the add button from non-managers', async () => {
+    setup(false);
+    await waitFor(() => expect(screen.getByText('Cash')).toBeInTheDocument());
+    expect(screen.queryByLabelText('Role for Cash')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add Employee' })).not.toBeInTheDocument();
+  });
+});

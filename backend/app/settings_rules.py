@@ -1,0 +1,129 @@
+"""Validation for system settings. A bad value here can break sales (wallet fee) or hide alerts, so
+every known key is checked before anything is saved. Unknown keys stay allowed (other pages store
+their own flags) but must have a safe name and a bounded size."""
+from __future__ import annotations
+
+import re
+from decimal import Decimal, InvalidOperation
+from typing import Callable
+
+MAX_KEYS = 60
+MAX_VALUE_LEN = 400_000  # the receipt logo is a data URL
+
+
+def _text(max_len: int, required: bool = False) -> Callable[[str], str]:
+    def check(v: str) -> str:
+        v = v.strip()
+        if required and not v:
+            raise ValueError("cannot be empty")
+        if len(v) > max_len:
+            raise ValueError(f"is too long (max {max_len} characters)")
+        return v
+    return check
+
+
+def _int(lo: int, hi: int) -> Callable[[str], str]:
+    def check(v: str) -> str:
+        v = v.strip()
+        if not re.fullmatch(r"\d+", v):
+            raise ValueError("must be a whole number")
+        n = int(v)
+        if not lo <= n <= hi:
+            raise ValueError(f"must be between {lo} and {hi}")
+        return str(n)
+    return check
+
+
+def _decimal(lo: Decimal, hi: Decimal) -> Callable[[str], str]:
+    def check(v: str) -> str:
+        v = v.strip()
+        try:
+            d = Decimal(v)
+        except InvalidOperation:
+            raise ValueError("must be a number")
+        if not d.is_finite() or not lo <= d <= hi:
+            raise ValueError(f"must be between {lo} and {hi}")
+        return format(d.normalize(), "f")
+    return check
+
+
+def _choice(*options: str) -> Callable[[str], str]:
+    def check(v: str) -> str:
+        v = v.strip()
+        if v not in options:
+            raise ValueError("must be one of: " + ", ".join(options))
+        return v
+    return check
+
+
+_flag = _choice("0", "1")
+
+VALIDATORS: dict[str, Callable[[str], str]] = {
+    "pharmacy_name_en": _text(120, required=True),
+    "pharmacy_name_ar": _text(120, required=True),
+    "phone": _text(30),
+    "tax_number": _text(40),
+    "receipt_footer_en": _text(300),
+    "receipt_footer_ar": _text(300),
+    "near_expiry_days": _int(1, 365),
+    "default_min_stock": _int(0, 100000),
+    "auto_logout_minutes": _int(5, 1440),
+    "pricing_policy": _choice("default_price", "batch_price"),
+    "default_language": _choice("en", "ar"),
+    "currency": _text(5, required=True),
+    "currency_symbol_ar": _text(10, required=True),
+    "wallet_fee_pct": _decimal(Decimal("0"), Decimal("100")),
+    "tax_rate": _decimal(Decimal("0"), Decimal("100")),
+    "shift_difference_threshold": _decimal(Decimal("0"), Decimal("1000000")),
+    "assistant_can_purchase": _choice("true", "false"),
+    "alert_low_stock": _flag,
+    "alert_expiry": _flag,
+    "alert_payables": _flag,
+    "alert_shift_difference": _flag,
+    # Shared single-device mode (docs/shared-device-sessions-contract.md)
+    "shared_device_mode": _choice("true", "false"),
+    "session_pin_required": _choice("true", "false"),
+    "session_idle_lock_minutes": _int(1, 120),
+    "session_idle_grace_minutes": _int(0, 30),
+    "session_max_hours": _int(1, 24),
+}
+
+_KEY = re.compile(r"^[a-z0-9_]{1,60}$")
+_HIDE = {"pharmacy_logo"}  # too big to write into the audit trail
+
+
+def validate_settings(incoming: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
+    """Returns (clean values, errors by key)."""
+    clean: dict[str, str] = {}
+    errors: dict[str, str] = {}
+    if len(incoming) > MAX_KEYS:
+        return {}, {"_": f"too many settings in one request (max {MAX_KEYS})"}
+    for key, raw in incoming.items():
+        value = "" if raw is None else str(raw)
+        if not _KEY.match(key):
+            errors[key] = "invalid setting name"
+            continue
+        if len(value) > MAX_VALUE_LEN:
+            errors[key] = "value is too large"
+            continue
+        check = VALIDATORS.get(key)
+        if check is None:
+            clean[key] = value
+            continue
+        try:
+            clean[key] = check(value)
+        except ValueError as e:
+            errors[key] = str(e)
+    return clean, errors
+
+
+def audit_summary(old: dict[str, str], new: dict[str, str]) -> str:
+    parts = []
+    for k, v in new.items():
+        if old.get(k) == v:
+            continue
+        if k in _HIDE:
+            parts.append(f"{k}: changed")
+        else:
+            parts.append(f"{k}: {old.get(k, '(unset)')[:40]} -> {v[:40]}")
+    return "; ".join(parts) or "no changes"

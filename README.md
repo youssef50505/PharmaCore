@@ -38,6 +38,7 @@ Detailed guides live in [`docs/`](docs/):
 - [Architecture](docs/architecture.md)
 - [Roles & Permissions matrix](docs/roles-and-permissions.md)
 - [Shifts & cash drawer rules](docs/shifts-and-drawer.md)
+- [Shared device mode (Arabic user guide)](docs/shared-device-mode.md)
 - [Security & production settings](docs/security-production.md)
 - [API overview](docs/api-overview.md)
 - [Local setup & git flow](docs/setup-local.md)

@@ -1,0 +1,135 @@
+"""Lane E endpoints: hours per person per day, forgotten-logout review and correction (shared-device mode)."""
+from datetime import date, datetime, timedelta
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session, joinedload
+
+from ..database import get_db
+from ..models import AuditLog, User, WorkSession
+from ..security import get_current_user, log_audit, require_capability
+from ..session_hours import daily_hours
+from .. import sessions as S
+
+router = APIRouter()
+
+
+class SessionCorrection(BaseModel):
+    ended_at: datetime
+    started_at: Optional[datetime] = None
+    reason: str = Field(min_length=3, max_length=200)
+
+
+def _visible_users(db: Session, me: User, user_id: Optional[int]) -> list[User]:
+    q = db.query(User).filter(User.is_active == True)  # noqa: E712
+    if me.role == "admin":
+        pass
+    elif me.role == "shift_manager" and me.branch_id:
+        q = q.filter(User.branch_id == me.branch_id)
+    else:
+        q = q.filter(User.id == me.id)  # cashier, assistant, pharmacist, delivery: own hours only
+    if user_id and user_id in {u.id for u in q.all()}:
+        q = q.filter(User.id == user_id)
+    return q.order_by(User.id).all()
+
+
+def _session_row(s: WorkSession, now: Optional[datetime] = None) -> dict:
+    now = now or datetime.now()
+    end = s.counted_end if s.status != "open" else now
+    secs = max(((end or now) - s.started_at).total_seconds(), 0)
+    return {
+        "id": s.id, "user_id": s.user_id,
+        "name_ar": s.user.full_name_ar if s.user else "", "name_en": s.user.full_name_en if s.user else "",
+        "role": s.user.role if s.user else "", "device_id": s.device_id,
+        "started_at": s.started_at.isoformat(), "ended_at": s.ended_at.isoformat() if s.ended_at else None,
+        "counted_end": s.counted_end.isoformat() if s.counted_end else None,
+        "status": s.status, "end_reason": s.end_reason, "needs_review": bool(s.needs_review),
+        "counted_hours": round(secs / 3600, 2), "hours": round(secs / 3600, 2),
+    }
+
+
+@router.get("/api/attendance/daily")
+def attendance_daily(
+    month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    user_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Hours per person per day for a month. Owner: everyone, shift manager: own branch, everyone else: only themselves."""
+    S.sweep(db)
+    db.commit()
+    today = date.today()
+    y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
+    if not 1 <= m <= 12:
+        raise HTTPException(status_code=400, detail="Invalid month.")
+    first = date(y, m, 1)
+    last = date(y + (m == 12), (m % 12) + 1, 1) - timedelta(days=1)
+    days = daily_hours(db, _visible_users(db, current_user, user_id), first, last)
+    totals: dict[int, dict] = {}
+    for d in days:
+        t = totals.setdefault(d["user_id"], {"user_id": d["user_id"], "name_ar": d["name_ar"], "name_en": d["name_en"],
+                                             "role": d["role"], "hours": 0.0, "days": 0})
+        t["hours"] = round(t["hours"] + d["hours"], 2)
+        t["days"] += 1
+    return {"month": f"{y:04d}-{m:02d}", "days": days, "totals": list(totals.values())}
+
+
+@router.get("/api/attendance/review")
+def sessions_needing_review(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_capability("manage_staff")),
+):
+    """Sessions the system closed as forgotten logouts. Owner/manager fixes each one with the correct end time."""
+    S.sweep(db)
+    db.commit()
+    q = db.query(WorkSession).options(joinedload(WorkSession.user)).filter(WorkSession.needs_review == True)  # noqa: E712
+    if current_user.role != "admin":
+        q = q.filter(WorkSession.branch_id == current_user.branch_id)
+    return [_session_row(s) for s in q.order_by(WorkSession.started_at.desc()).all()]
+
+
+@router.post("/api/sessions/{session_id}/correct")
+def correct_session(
+    session_id: int,
+    payload: SessionCorrection,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_capability("manage_staff")),
+):
+    """Fix a forgotten logout (or a wrong start). A reason is required, the change is audit logged,
+    and the mirrored attendance rows are rebuilt so reports and payroll follow."""
+    s = db.query(WorkSession).options(joinedload(WorkSession.user)).filter(WorkSession.id == session_id).first()
+    if not s:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    if current_user.role != "admin" and s.branch_id != current_user.branch_id:
+        raise HTTPException(status_code=403, detail="You can only correct sessions in your own branch.")
+    new_start = payload.started_at or s.started_at
+    new_end = payload.ended_at
+    now = datetime.now()
+    if new_start > now or new_end > now + timedelta(minutes=5):
+        raise HTTPException(status_code=400, detail="Session times cannot be in the future.")
+    if new_end <= new_start:
+        raise HTTPException(status_code=400, detail="Session end must be after its start.")
+    if new_end - new_start > timedelta(hours=24):
+        raise HTTPException(status_code=400, detail="A session cannot be longer than 24 hours.")
+    others = db.query(WorkSession).filter(WorkSession.user_id == s.user_id, WorkSession.id != s.id).all()
+    for o in others:
+        o_end = o.counted_end if o.status != "open" else now
+        if o_end and o.started_at < new_end and new_start < o_end:
+            raise HTTPException(status_code=409, detail="The corrected time overlaps another session of the same person.")
+    old = f"{s.started_at.isoformat(timespec='minutes')} -> {s.counted_end.isoformat(timespec='minutes') if s.counted_end else 'open'}"
+    s.started_at = new_start
+    s.ended_at = new_end
+    s.counted_end = new_end
+    if s.status == "open":
+        s.end_reason = "forced"
+    s.status = "closed" if s.status != "locked" else "locked"
+    s.needs_review = False
+    db.flush()
+    S.sync_attendance(db, s)
+    new = f"{new_start.isoformat(timespec='minutes')} -> {new_end.isoformat(timespec='minutes')}"
+    log_audit(db, "SESSION_CORRECTED", "work_session", str(s.id),
+              f"session {s.id} of user {s.user_id}: {old} => {new}. Reason: {payload.reason}", user=current_user, severity="warning")
+    db.commit()
+    db.refresh(s)
+    return _session_row(s)

@@ -62,6 +62,9 @@ class User(Base):
     # (capabilities like "see_profit" or pages like "page:finance"). Deny beats allow.
     perm_allow = Column(Text, default="[]")
     perm_deny = Column(Text, default="[]")
+    # Session version: tokens carry it as "tv" and a mismatch rejects the token.
+    # Bumped when the password changes, so a password change ends every earlier session.
+    token_version = Column(Integer, nullable=False, default=0)
     last_login = Column(DateTime, nullable=True)
     # Quick-switch PIN for the shared computer (pbkdf2 hash, never the PIN itself).
     pin_hash = Column(String(255), default="")
@@ -82,6 +85,8 @@ class Leave(Base):
     date_from = Column(Date, nullable=False)
     date_to = Column(Date, nullable=False)
     kind = Column(String(20), default="vacation")  # vacation | sick | permission | unpaid
+    # "permission" is partial-day: the employee still works that day, just N hours less. NULL for full-day kinds.
+    hours = Column(Float, nullable=True)
     note = Column(String(255), default="")
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=local_now)
@@ -101,6 +106,31 @@ class Attendance(Base):
     shift_name = Column(String(60), default="Morning")
     status = Column(String(30), default="present")
     notes = Column(String(255), default="")
+    # "manual" = the old check-in button; "session" = mirrored from a WorkSession (shared-device mode)
+    source = Column(String(12), default="manual")
+    session_id = Column(Integer, ForeignKey("work_sessions.id"), nullable=True, index=True)
+
+    user = relationship("User")
+    branch = relationship("Branch")
+
+
+class WorkSession(Base):
+    """One continuous counted interval of one person working on a device (shared-device mode).
+    Login/unlock/switch-in opens it; logout/lock/switch-out/idle closes it."""
+    __tablename__ = "work_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    device_id = Column(String(80), default="default")
+    started_at = Column(DateTime, default=local_now, nullable=False, index=True)
+    last_activity_at = Column(DateTime, default=local_now, nullable=False)
+    ended_at = Column(DateTime, nullable=True)
+    counted_end = Column(DateTime, nullable=True)
+    status = Column(String(12), default="open", index=True)  # open, locked, closed
+    start_reason = Column(String(20), default="login")       # login, switch, unlock
+    end_reason = Column(String(20), nullable=True)           # logout, switch, lock, idle_timeout, forgotten, forced, shift_close
+    needs_review = Column(Boolean, default=False)
 
     user = relationship("User")
     branch = relationship("Branch")
@@ -490,3 +520,22 @@ class ShiftMember(Base):
 
     shift = relationship("Shift", back_populates="members")
     user = relationship("User")
+
+
+class ShiftHandover(Base):
+    """Drawer handover inside an open shift: the outgoing person counts blind, the next person takes responsibility."""
+    __tablename__ = "shift_handovers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shift_id = Column(Integer, ForeignKey("shifts.id"), nullable=False, index=True)
+    from_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    to_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    counted_cash = Column(Float, nullable=False, default=0.0)
+    expected_cash = Column(Float, nullable=False, default=0.0)  # owner only
+    difference = Column(Float, nullable=False, default=0.0)     # owner only
+    reason = Column(String(255), default="")
+    notes = Column(String(255), default="")
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    from_user = relationship("User", foreign_keys=[from_user_id])
+    to_user = relationship("User", foreign_keys=[to_user_id])

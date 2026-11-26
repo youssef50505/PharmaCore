@@ -1,7 +1,6 @@
 import json
-import shutil
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -9,7 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from ..database import BACKUP_DIR, DB_PATH, WRITE_LOCK, engine, get_db
+from pydantic import BaseModel
+
+from ..backups import consistent_backup, create_backup_file, list_backup_files, live_sqlite_path
+from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
     Attendance,
     AuditLog,
@@ -40,6 +42,7 @@ from ..schemas import (
     UserUpdate,
 )
 from ..permissions import OVERRIDE_KEYS, can_see_profit, effective_roles, parse_override_list, permissions_for, valid_role
+from ..settings_rules import audit_summary, validate_settings
 from ..alerts import scan_alerts, scan_if_due, visible_notifications as _visible_notifications
 from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
 from ..services import (
@@ -368,6 +371,7 @@ def update_user(
     pwd = data.pop("password", None)
     if pwd:
         u.password_hash = hash_password(pwd)
+        u.token_version = int(u.token_version or 0) + 1  # an admin reset ends the user's earlier sessions too
     for k, v in data.items():
         setattr(u, k, v)
     log_audit(db, "USER_UPDATED", "user", str(u.id), f"Updated user {u.username}", user=current_user)
@@ -530,8 +534,14 @@ def correct_attendance(
         raise HTTPException(status_code=404, detail="Attendance record not found.")
     if current_user.role != "admin" and a.branch_id != current_user.branch_id:
         raise HTTPException(status_code=403, detail="You can only correct attendance in your own branch.")
-    new_in = payload.check_in if payload.check_in is not None else a.check_in
-    new_out = payload.check_out if payload.check_out is not None else a.check_out
+    def _naive_utc(v: Optional[datetime]) -> Optional[datetime]:
+        # The browser sends ISO strings with a timezone; stored values are naive local time.
+        if v is not None and v.tzinfo is not None:
+            return v.astimezone(timezone.utc).replace(tzinfo=None)
+        return v
+
+    new_in = _naive_utc(payload.check_in) if payload.check_in is not None else a.check_in
+    new_out = _naive_utc(payload.check_out) if payload.check_out is not None else a.check_out
     if new_in is None:
         raise HTTPException(status_code=400, detail="A check-in time is required.")
     now = datetime.now()
@@ -832,26 +842,92 @@ _AR_HEADERS = {
     "Employee": "الموظف", "Schedule": "الجدول", "Day Off": "الإجازة الأسبوعية", "Days": "الأيام", "Hours": "الساعات",
     "Late (min)": "التأخير (د)", "Early Leave (min)": "انصراف مبكر (د)", "Overtime (min)": "إضافي (د)",
     "Leave (days)": "إجازات (أيام)", "Absent (days)": "غياب (أيام)", "Missing Checkout": "بدون انصراف",
+    "Invoices": "الفواتير", "Sales (EGP)": "المبيعات (ج.م)", "Margin %": "هامش الربح %",
+    "Payment Terms": "شروط الدفع", "Not due (EGP)": "غير مستحق (ج.م)", "1-30 days (EGP)": "1-30 يوم (ج.م)",
+    "31-60 days (EGP)": "31-60 يوم (ج.م)", "61-90 days (EGP)": "61-90 يوم (ج.م)", "90+ days (EGP)": "أكثر من 90 يوم (ج.م)",
+    "Total Due (EGP)": "إجمالي المستحق (ج.م)",
     "Contact": "المسؤول", "Phone": "الهاتف", "Payment Terms": "شروط الدفع", "Balance Due (EGP)": "المستحق (ج.م)",
 }
 _AR_TITLES = {
     "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
     "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
-    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب",
+    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "payables_aging": "أعمار مستحقات الموردين",
 }
 _AR_VALUES = {
-    "cash": "نقدي", "card": "بطاقة", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
+    "cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
     "completed": "مكتملة", "refunded": "مرتجعة", "pending": "قيد الانتظار", "partial": "جزئي",
     "received": "تم الاستلام", "cancelled": "ملغاة", "No records found": "لا توجد بيانات",
 }
 
 
+@router.get("/api/reports/branch-comparison")
+def branch_comparison(
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Sales, profit and invoices per branch for a period, with the change against the previous
+    period of the same length. Owner only (it compares branches)."""
+    d_start, d_end = _period(30, date_from, date_to)
+    days = (d_end - d_start).days + 1
+    start = datetime.combine(d_start, datetime.min.time())
+    end = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
+    prev_start = start - timedelta(days=days)
+
+    def totals(lo: datetime, hi: datetime) -> dict:
+        out: dict[int, dict] = {}
+        for s_ in db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi).all():
+            t = out.setdefault(s_.branch_id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
+            t["sales"] += D(s_.total_amount)
+            t["profit"] += D(s_.total_amount) - D(s_.total_cost)
+            t["count"] += 1
+        return out
+
+    cur, prev = totals(start, end), totals(prev_start, start)
+    show_profit = can_see_profit(current_user)
+    rows = []
+    for b in db.query(Branch).order_by(Branch.id).all():
+        c = cur.get(b.id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
+        p = prev.get(b.id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
+        row = {
+            "branch_id": b.id,
+            "name_en": b.name_en,
+            "name_ar": b.name_ar,
+            "total_sales": money_float(c["sales"]),
+            "invoices": c["count"],
+            "avg_ticket": money_float(c["sales"] / D(c["count"])) if c["count"] else 0.0,
+            "previous_sales": money_float(p["sales"]),
+            "sales_change_pct": _pct_change(c["sales"], p["sales"]),
+        }
+        if show_profit:
+            row["total_profit"] = money_float(c["profit"])
+            row["margin_pct"] = float((c["profit"] / c["sales"] * D(100)).quantize(Decimal("0.1"))) if c["sales"] else 0.0
+            row["profit_change_pct"] = _pct_change(c["profit"], p["profit"])
+        rows.append(row)
+    total_sales = sum((D(r["total_sales"]) for r in rows), Decimal("0"))
+    for r in rows:
+        r["share_pct"] = float((D(r["total_sales"]) / total_sales * D(100)).quantize(Decimal("0.1"))) if total_sales else 0.0
+    rows.sort(key=lambda r: r["total_sales"], reverse=True)
+    return {
+        "period": {"date_from": d_start.isoformat(), "date_to": d_end.isoformat(), "days": days},
+        "branches": rows,
+        "totals": {
+            "total_sales": money_float(total_sales),
+            "invoices": sum(r["invoices"] for r in rows),
+            **({"total_profit": money_float(sum((D(r["total_profit"]) for r in rows), Decimal("0")))} if show_profit else {}),
+        },
+    }
+
+
 @router.get("/api/reports/export")
 def export_report(
-    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance)$"),
+    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     branch_id: Optional[int] = Query(default=None),
     month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
     lang: str = Query(default="en", pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -862,8 +938,10 @@ def export_report(
             raise HTTPException(status_code=403, detail="Permission denied. Required permission: view_staff")
     elif not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
         raise HTTPException(status_code=403, detail="Permission denied.")
-    if report_type == "financial" and not can_see_profit(current_user):
-        raise HTTPException(status_code=403, detail="The financial report is for the owner only.")
+    if report_type in ("financial", "daily_profit") and not can_see_profit(current_user):
+        raise HTTPException(status_code=403, detail="This report is for the owner only.")
+    if report_type == "payables_aging" and not effective_roles(current_user) & {"admin", "inventory_manager"}:
+        raise HTTPException(status_code=403, detail="Permission denied.")
     ar = lang == "ar"
     today = date.today()
 
@@ -914,6 +992,68 @@ def export_report(
                 str(sum(e["absent_count"] for e in emps)),
                 "",
             ])
+    elif report_type == "daily_profit":
+        d_start, d_end = _period(30, date_from, date_to)
+        att_title = f"{d_start.isoformat()} / {d_end.isoformat()}"
+        q = db.query(Sale).filter(
+            Sale.status == "completed",
+            Sale.created_at >= datetime.combine(d_start, datetime.min.time()),
+            Sale.created_at < datetime.combine(d_end + timedelta(days=1), datetime.min.time()),
+        )
+        if branch_id:
+            q = q.filter(Sale.branch_id == branch_id)
+        per_day: dict[date, dict] = {}
+        for i in range((d_end - d_start).days + 1):
+            per_day[d_start + timedelta(days=i)] = {"sales": Decimal("0"), "profit": Decimal("0"), "n": 0}
+        for s_ in q.all():
+            r_ = per_day[s_.created_at.date()]
+            r_["sales"] += D(s_.total_amount)
+            r_["profit"] += D(s_.total_amount) - D(s_.total_cost)
+            r_["n"] += 1
+        headers = ["Date", "Invoices", "Sales (EGP)", "Profit (EGP)", "Margin %"]
+        money_cols, text_cols = [2, 3], [0]
+        rows = [
+            [
+                d.isoformat(),
+                str(v["n"]),
+                f"{money_float(v['sales']):.2f}",
+                f"{money_float(v['profit']):.2f}",
+                f"{(v['profit'] / v['sales'] * D(100)).quantize(Decimal('0.1')) if v['sales'] else Decimal('0.0')}",
+            ]
+            for d, v in per_day.items()
+        ]
+        tot_s = sum((v["sales"] for v in per_day.values()), Decimal("0"))
+        tot_p = sum((v["profit"] for v in per_day.values()), Decimal("0"))
+        rows.append([
+            "الإجمالي" if ar else "TOTAL",
+            str(sum(v["n"] for v in per_day.values())),
+            f"{money_float(tot_s):.2f}",
+            f"{money_float(tot_p):.2f}",
+            f"{(tot_p / tot_s * D(100)).quantize(Decimal('0.1')) if tot_s else Decimal('0.0')}",
+        ])
+    elif report_type == "payables_aging":
+        from .operations import _payables_aging
+
+        headers = ["Supplier", "Payment Terms", "Not due (EGP)", "1-30 days (EGP)", "31-60 days (EGP)", "61-90 days (EGP)", "90+ days (EGP)", "Total Due (EGP)"]
+        money_cols, text_cols = [2, 3, 4, 5, 6, 7], [1]
+        aging = _payables_aging(db)
+        rows = [
+            [
+                (a["name_ar"] or a["name_en"]) if ar else a["name_en"],
+                a["payment_terms"],
+                f"{a['buckets']['current']:.2f}",
+                f"{a['buckets']['1-30']:.2f}",
+                f"{a['buckets']['31-60']:.2f}",
+                f"{a['buckets']['61-90']:.2f}",
+                f"{a['buckets']['90+']:.2f}",
+                f"{a['balance_due']:.2f}",
+            ]
+            for a in aging
+        ]
+        if aging:
+            totals = [sum((D(a["buckets"][k]) for a in aging), Decimal("0")) for k in ("current", "1-30", "31-60", "61-90", "90+")]
+            rows.append(["الإجمالي" if ar else "TOTAL", ""] + [f"{money_float(t):.2f}" for t in totals]
+                        + [f"{money_float(sum((D(a['balance_due']) for a in aging), Decimal('0'))):.2f}"])
     elif report_type == "sales":
         q = db.query(Sale).options(joinedload(Sale.cashier)).filter(Sale.status == "completed").order_by(Sale.created_at.desc())
         if branch_id:
@@ -935,6 +1075,7 @@ def export_report(
         if not can_see_profit(current_user):
             headers = headers[:5] + headers[6:]
             rows = [r[:5] + r[6:] for r in rows]
+            money_cols, text_cols = [4], [0, 1]  # without the Profit column the old index 5 would hit Status
     elif report_type == "inventory":
         q = db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch))
         if branch_id:
@@ -954,6 +1095,10 @@ def export_report(
             for b in q.all()
             if b.quantity > 0
         ]
+        if not can_see_profit(current_user):
+            headers = headers[:5]
+            rows = [r[:5] for r in rows]
+            money_cols, text_cols = [], [2, 3]
     elif report_type == "low_stock":
         meds = db.query(Medicine).options(joinedload(Medicine.batches)).filter(Medicine.is_active == True).all()
         headers = ["Barcode", "Medicine", "Category", "Available Qty", "Min Stock", "Purchase Price"]
@@ -967,6 +1112,10 @@ def export_report(
             )
             if avail <= m.min_stock:
                 rows.append([m.barcode, nm(m), m.category, str(avail), str(m.min_stock), f"{m.purchase_price:.2f}"])
+        if not can_see_profit(current_user):
+            headers = headers[:5]
+            rows = [r[:5] for r in rows]
+            money_cols, text_cols = [], [0]
     elif report_type == "expired":
         q = db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch)).filter(
             MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= today + timedelta(days=60)
@@ -987,6 +1136,10 @@ def export_report(
             ]
             for b in q.order_by(MedicineBatch.expiry_date.asc()).all()
         ]
+        if not can_see_profit(current_user):
+            headers = headers[:6]
+            rows = [r[:6] for r in rows]
+            money_cols, text_cols = [], [2, 3]
     elif report_type == "financial":
         expenses = (
             db.query(Expense)
@@ -1047,8 +1200,10 @@ def export_report(
         subtitle = f"تاريخ الإصدار: {stamp}"
     else:
         title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
-        if att_title:
+        if att_title and report_type == "attendance":
             title = f"PharmaCore Attendance — {att_title}"
+        elif att_title:
+            title = f"{title} ({att_title})"
         subtitle = f"Generated on {stamp}"
 
     if fmt == "pdf":
@@ -1392,26 +1547,14 @@ def list_audit_logs(
 
 @router.get("/api/security/backups")
 def list_backups(current_user: User = Depends(require_roles(["admin"]))):
-    files = sorted(BACKUP_DIR.glob("*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
     return [
         {
             "filename": f.name,
             "size_kb": round(f.stat().st_size / 1024, 1),
             "created_at": datetime.fromtimestamp(f.stat().st_mtime).isoformat(),
         }
-        for f in files
+        for f in list_backup_files()
     ]
-
-
-def _sqlite_consistent_backup(src_path: Path, dst_path: Path) -> None:
-    """Create a 100% consistent, WAL-safe SQLite snapshot using the native SQLite Online Backup API."""
-    src_conn = sqlite3.connect(str(src_path), timeout=30)
-    dst_conn = sqlite3.connect(str(dst_path), timeout=30)
-    try:
-        src_conn.backup(dst_conn)
-    finally:
-        dst_conn.close()
-        src_conn.close()
 
 
 @router.post("/api/security/backup")
@@ -1419,12 +1562,11 @@ def create_backup(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    if not DB_PATH.exists():
-        raise HTTPException(status_code=404, detail="SQLite database file not found.")
     with WRITE_LOCK:
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
-        dest = BACKUP_DIR / f"pharmacore_backup_{ts}.db"
-        _sqlite_consistent_backup(DB_PATH, dest)
+        try:
+            dest = create_backup_file()
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="SQLite database file not found.")
         log_audit(db, "DATABASE_BACKUP", "system", dest.name, f"Created consistent backup {dest.name}", user=current_user)
         db.commit()
         return {"filename": dest.name, "size_kb": round(dest.stat().st_size / 1024, 1)}
@@ -1446,13 +1588,24 @@ def download_backup(
     )
 
 
+class RestoreConfirm(BaseModel):
+    """Restoring replaces the whole database, so the client must send the exact filename back."""
+    confirm: str = ""
+
+
 @router.post("/api/security/restore/{filename}")
 def restore_backup(
     filename: str,
+    payload: Optional[RestoreConfirm] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
     safe_name = Path(filename).name
+    if not payload or payload.confirm != safe_name:
+        raise HTTPException(
+            status_code=409,
+            detail=f"confirmation_required: restoring replaces the whole database. Send {{\"confirm\": \"{safe_name}\"}} to proceed.",
+        )
     source = BACKUP_DIR / safe_name
     if not source.exists() or source.suffix != ".db":
         raise HTTPException(status_code=404, detail="Backup file not found.")
@@ -1470,27 +1623,46 @@ def restore_backup(
     finally:
         check_conn.close()
 
+    live_path = live_sqlite_path()
+    if live_path is None:
+        raise HTTPException(status_code=400, detail="Restore is only available on SQLite. Use the database provider's tools on PostgreSQL.")
     with WRITE_LOCK:
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}.db"
-        if DB_PATH.exists():
-            _sqlite_consistent_backup(DB_PATH, safety_path)
+        if live_path.exists():
+            consistent_backup(live_path, safety_path)
 
         db.close()
         engine.dispose()
         # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
-        for sidecar in (Path(f"{DB_PATH}-wal"), Path(f"{DB_PATH}-shm")):
+        for sidecar in (Path(f"{live_path}-wal"), Path(f"{live_path}-shm")):
             if sidecar.exists():
                 try:
                     sidecar.unlink()
                 except OSError:
                     pass
-        _sqlite_consistent_backup(source, DB_PATH)
-        return {
-            "status": "restored",
-            "filename": safe_name,
-            "safety_backup": safety_path.name,
-        }
+        consistent_backup(source, live_path)
+
+    # The restore replaced the database, so the audit entry is written into the restored one.
+    fresh = SessionLocal()
+    try:
+        log_audit(
+            fresh,
+            "DATABASE_RESTORED",
+            "system",
+            safe_name,
+            f"{current_user.username} restored backup {safe_name}; previous database kept as {safety_path.name}",
+            username=current_user.username,
+            severity="critical",
+        )
+        fresh.commit()
+    finally:
+        fresh.close()
+    return {
+        "status": "restored",
+        "filename": safe_name,
+        "safety_backup": safety_path.name,
+    }
 
 
 # =========================
@@ -1511,12 +1683,17 @@ def update_settings(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    for k, v in payload.settings.items():
+    clean, errors = validate_settings(payload.settings)
+    if errors:
+        detail = "; ".join(f"{k}: {msg}" for k, msg in errors.items())
+        raise HTTPException(status_code=422, detail=f"Invalid settings. {detail}")
+    old = {r.key: r.value for r in db.query(SystemSetting).filter(SystemSetting.key.in_(list(clean.keys()))).all()}
+    for k, v in clean.items():
         row = db.query(SystemSetting).filter(SystemSetting.key == k).first()
         if row:
-            row.value = str(v)
+            row.value = v
         else:
-            db.add(SystemSetting(key=k, value=str(v)))
-    log_audit(db, "SETTINGS_UPDATED", "settings", details=f"Updated {len(payload.settings)} settings.", user=current_user)
+            db.add(SystemSetting(key=k, value=v))
+    log_audit(db, "SETTINGS_UPDATED", "settings", details=audit_summary(old, clean)[:480], user=current_user)
     db.commit()
     return {"status": "updated"}
