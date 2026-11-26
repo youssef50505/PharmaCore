@@ -65,13 +65,14 @@
 | `GET /api/attendance` | سجل الحضور | أي مستخدم (المحتوى حسب الدور) |
 | `GET /api/attendance/me` | حضوري أنا | أي مستخدم |
 | `POST /api/attendance/toggle` | check-in / check-out | أي مستخدم |
+| `GET /api/attendance/report` | تقرير حضور شهري: ساعات، تأخير، انصراف مبكر، غياب (`month=YYYY-MM`، سماحية `grace` بالدقائق) | أي مستخدم (المالك: كل الفروع، مدير الشيفت: فرعه) |
 | `GET /api/reports/analytics` | تقارير تحليلية | admin, pharmacist, inventory_manager |
 | `GET /api/reports/export` | تصدير PDF/Excel | admin, pharmacist, inventory_manager |
 | `GET /api/notifications` + قراءة | التنبيهات | أي مستخدم |
 | `GET /api/branches` | قائمة الفروع | أي مستخدم |
 | `POST /api/branches` | إضافة فرع | admin |
 | `GET/POST /api/branches/transfers` | تحويلات مخزون بين الفروع (FEFO) | عرض: أي مستخدم، إنشاء: admin, inventory_manager, pharmacist |
-| `GET /api/security/audit-logs` | سجل التدقيق | admin |
+| `GET /api/security/audit-logs` | سجل التدقيق (فلاتر: `group`, `username`, نص، فترة، خطورة، `before_id`) | admin |
 | `GET/POST /api/security/backups...` | النسخ الاحتياطي والاسترجاع والتحميل | admin |
 | `GET /api/settings` | إعدادات الصيدلية | أي مستخدم |
 | `PUT /api/settings` | تعديل الإعدادات | admin |
