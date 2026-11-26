@@ -54,6 +54,7 @@ from ..services import (
     build_pdf_report,
     money_float,
     next_sequence_number,
+    sanitize_csv_cell,
 )
 
 router = APIRouter()
@@ -1712,19 +1713,17 @@ AUDIT_GROUPS = {
 }
 
 
-@router.get("/api/security/audit-logs")
-def list_audit_logs(
-    limit: int = Query(default=80, ge=1, le=250),
-    action: Optional[str] = Query(default=None, max_length=80),
-    group: Optional[str] = Query(default=None, max_length=20),
-    username: Optional[str] = Query(default=None, max_length=60),
-    severity: Optional[str] = Query(default=None, pattern="^(info|warning|critical)$"),
-    q: Optional[str] = Query(default=None, max_length=80),
-    date_from: Optional[date] = Query(default=None),
-    date_to: Optional[date] = Query(default=None),
-    before_id: Optional[int] = Query(default=None),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin"])),
+def _audit_filtered_query(
+    db: Session,
+    action: Optional[str],
+    group: Optional[str],
+    username: Optional[str],
+    severity: Optional[str],
+    q: Optional[str],
+    date_from: Optional[date],
+    date_to: Optional[date],
+    branch_id: Optional[int],
+    before_id: Optional[int],
 ):
     qry = db.query(AuditLog)
     if action:
@@ -1745,9 +1744,29 @@ def list_audit_logs(
         qry = qry.filter(AuditLog.created_at >= datetime.combine(date_from, datetime.min.time()))
     if date_to:
         qry = qry.filter(AuditLog.created_at < datetime.combine(date_to + timedelta(days=1), datetime.min.time()))
+    if branch_id:
+        qry = qry.join(User, AuditLog.user_id == User.id).filter(User.branch_id == branch_id)
     if before_id:
         qry = qry.filter(AuditLog.id < before_id)
-    logs = qry.order_by(AuditLog.id.desc()).limit(limit).all()
+    return qry.order_by(AuditLog.id.desc())
+
+
+@router.get("/api/security/audit-logs")
+def list_audit_logs(
+    limit: int = Query(default=80, ge=1, le=250),
+    action: Optional[str] = Query(default=None, max_length=80),
+    group: Optional[str] = Query(default=None, max_length=20),
+    username: Optional[str] = Query(default=None, max_length=60),
+    severity: Optional[str] = Query(default=None, pattern="^(info|warning|critical)$"),
+    q: Optional[str] = Query(default=None, max_length=80),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    branch_id: Optional[int] = Query(default=None),
+    before_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, before_id).limit(limit).all()
     return [
         {
             "id": l.id,
@@ -1762,6 +1781,64 @@ def list_audit_logs(
         }
         for l in logs
     ]
+
+
+@router.get("/api/security/audit-logs/export")
+def export_audit_logs(
+    fmt: str = Query(default="csv", pattern="^(csv|xlsx)$"),
+    lang: str = Query(default="en", pattern="^(en|ar)$"),
+    action: Optional[str] = Query(default=None, max_length=80),
+    group: Optional[str] = Query(default=None, max_length=20),
+    username: Optional[str] = Query(default=None, max_length=60),
+    severity: Optional[str] = Query(default=None, pattern="^(info|warning|critical)$"),
+    q: Optional[str] = Query(default=None, max_length=80),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    branch_id: Optional[int] = Query(default=None),
+    limit: int = Query(default=5000, ge=1, le=20000),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Download the audit trail (same filters as the viewer) as CSV or Excel. Admin only."""
+    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None).limit(limit).all()
+    ar = lang == "ar"
+    sev_labels = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
+    headers = (
+        ["التاريخ", "المستخدم", "الإجراء", "النوع", "العنصر", "الخطورة", "التفاصيل", "IP"]
+        if ar
+        else ["Date", "User", "Action", "Entity Type", "Entity ID", "Severity", "Details", "IP"]
+    )
+    rows = [
+        [
+            l.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+            l.username,
+            l.action,
+            l.entity_type,
+            l.entity_id,
+            (sev_labels.get(l.severity, l.severity) if ar else l.severity),
+            l.details,
+            l.ip_address,
+        ]
+        for l in logs
+    ]
+    if not rows:
+        rows = [["لا توجد سجلات" if ar else "No records found"] + [""] * (len(headers) - 1)]
+    if fmt == "xlsx":
+        data = build_excel_report("سجل التدقيق" if ar else "audit_log", headers, rows, lang=lang, text_cols=[0, 1, 2, 3, 4, 7])
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": "attachment; filename=pharmacore_audit_log.xlsx"},
+        )
+    lines = [",".join('"' + str(sanitize_csv_cell(h)).replace('"', '""') + '"' for h in headers)]
+    for r in rows:
+        lines.append(",".join('"' + str(sanitize_csv_cell(c)).replace('"', '""') + '"' for c in r))
+    data = ("\ufeff" + "\n".join(lines)).encode("utf-8")
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=pharmacore_audit_log.csv"},
+    )
 
 
 @router.get("/api/security/backups")
