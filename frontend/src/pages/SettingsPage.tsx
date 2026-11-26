@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Save, Languages } from 'lucide-react';
+import { Save, Languages, ShieldCheck, Check, X } from 'lucide-react';
 import { apiRequest } from '../api';
 import { shrinkImage } from '../components/MedImage';
 import { useApp } from '../context/AppContext';
+import { translate } from '../i18n';
 
 const SHARED_DEVICE_TOGGLES = [
   { key: 'shared_device_mode', en: 'Shared device mode', ar: 'وضع الجهاز المشترك', hintEn: 'One computer: login = check-in, logout/switch/idle lock = check-out', hintAr: 'جهاز واحد: الدخول = حضور، والخروج أو التبديل أو القفل = انصراف' },
@@ -78,6 +79,12 @@ export const SettingsPage: React.FC = () => {
       notify(err.message, 'error');
     }
   };
+
+  const [matrix, setMatrix] = useState<any>(null);
+  useEffect(() => {
+    if (user?.role === 'admin') apiRequest('/api/security/role-matrix').then(setMatrix).catch(() => setMatrix(null));
+  }, [user?.role]);
+  const t = (k: string) => translate(lang, k);
 
   const [drivers, setDrivers] = useState<any[]>([]);
   const [drvName, setDrvName] = useState('');
@@ -259,6 +266,41 @@ export const SettingsPage: React.FC = () => {
             <Save className="w-4 h-4" />
             {lang === 'ar' ? 'حفظ قواعد التنبيهات' : 'Save alert rules'}
           </button>
+        </div>
+      )}
+      {user?.role === 'admin' && matrix && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-6">
+          <div className="flex items-center gap-2 mb-1">
+            <ShieldCheck className="w-5 h-5 text-teal-700" />
+            <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'مصفوفة الصلاحيات' : 'Permissions Matrix'}</h3>
+          </div>
+          <p className="text-xs text-slate-500 mb-4">
+            {lang === 'ar'
+              ? 'ملخص للقراءة فقط: كل دور يقدر يفتح إيه ويعمل إيه. التعديل الفردي بيتم من صفحة الموظفين.'
+              : 'Read-only summary of what each role can open and do. Per-person overrides are managed from the Employees page.'}
+          </p>
+          <div className="space-y-3">
+            {Object.entries(matrix.roles as Record<string, any>).map(([role, perms]: [string, any]) => (
+              <div key={role} className="rounded-xl border border-slate-200/80 bg-slate-50 p-3">
+                <div className="font-bold text-slate-800 text-sm mb-2">{t(`role_${role}`)}</div>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {(perms.pages as string[]).map((p) => (
+                    <span key={p} className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 text-[11px] font-semibold whitespace-nowrap">{t(`nav_${p}`)}</span>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                  {(matrix.capabilities as string[]).map((cap) => (
+                    <div key={cap} className="flex items-center gap-1.5">
+                      {perms[cap]
+                        ? <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        : <X className="w-3.5 h-3.5 text-slate-300 shrink-0" />}
+                      <span className={perms[cap] ? 'text-slate-700' : 'text-slate-400'}>{t(`cap_${cap}`)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
       {user?.role === 'admin' && (
