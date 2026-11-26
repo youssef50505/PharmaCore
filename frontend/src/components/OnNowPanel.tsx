@@ -15,7 +15,7 @@ interface OnNowItem {
 }
 interface OnNowData { mode: boolean; count: number; on_now: OnNowItem[]; server_time: string }
 
-const fmtTime = (v: string) => new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const fmtTime = (v: string, ar: boolean) => new Date(v).toLocaleTimeString(ar ? 'ar-EG' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
 const fmtMin = (m: number, ar: boolean) => `${Math.floor(m / 60)}${ar ? 'س' : 'h'} ${String(m % 60).padStart(2, '0')}${ar ? 'د' : 'm'}`;
 
 /** Live "who is working now" list for the owner / shift manager. Refreshes every 30 seconds. */
@@ -58,7 +58,7 @@ export const OnNowPanel: React.FC = () => {
                 <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${p.idle_minutes != null && p.idle_minutes >= 5 ? 'bg-amber-400' : 'bg-emerald-500'}`} aria-hidden />
                 <div className="min-w-0">
                   <div className="font-semibold truncate">{ar ? p.name_ar || p.name_en : p.name_en}</div>
-                  <div className="text-[11px] text-slate-500">{t(`role_${p.role}`)} • {ar ? 'من' : 'since'} {fmtTime(p.started_at)}</div>
+                  <div className="text-[11px] text-slate-500">{t(`role_${p.role}`)} • {ar ? 'من' : 'since'} {fmtTime(p.started_at, ar)}</div>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
