@@ -20,9 +20,11 @@ import {
   Menu,
   X,
   Clock,
+  KeyRound,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../api';
+import { ChangePasswordModal } from './ChangePasswordModal';
 import { PageId } from '../types';
 
 interface NavItem {
@@ -67,6 +69,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     notify,
   } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
 
   const allowedPages = user?.permissions?.pages;
   const allowedNav = NAV_ITEMS.filter((item) => !allowedPages || allowedPages.includes(item.id));
@@ -161,6 +164,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 <div className="text-[11px] text-teal-400 truncate">{t(`role_${user.role}`)}</div>
               </div>
               <button
+                onClick={() => setPwOpen(true)}
+                title={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
+                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4" />
+              </button>
+              <button
                 onClick={logout}
                 title={t('logout')}
                 className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition cursor-pointer"
@@ -171,6 +181,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
         )}
       </aside>
+      {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} />}
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">

@@ -40,3 +40,12 @@ npm.cmd run dev
 | Pharmacist | `pharmacist` | `pharma123` |
 | Cashier | `cashier` | `cash123` |
 | Inventory Manager | `inventory` | `inv123` |
+
+## Production start (no demo data, no known passwords)
+Set these before the first start:
+- `PHARMACORE_SECRET_KEY` a long random string (if missing, a random key is created once in `backend/data/.secret_key`)
+- `PHARMACORE_DEMO_DATA=0` creates one branch and one `admin` account, no sample data
+- `PHARMACORE_ADMIN_PASSWORD` the owner password (if missing, a random one is printed once in the server log)
+- `DATABASE_URL` a PostgreSQL URL for hosted use (SQLite on a serverless host is erased on restart)
+
+The demo accounts above exist only when `PHARMACORE_DEMO_DATA` is not `0`.

@@ -8,6 +8,11 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class MedicineCreate(BaseModel):
     name_en: str = Field(min_length=1)
     name_ar: str = Field(min_length=1)

@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+import os
 import random
 from sqlalchemy.orm import Session
 from .models import (
@@ -23,8 +24,33 @@ from .models import (
 from .security import hash_password
 
 
+def _demo_enabled() -> bool:
+    return os.getenv("PHARMACORE_DEMO_DATA", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _seed_minimal(db: Session):
+    """Real pharmacy start: one main branch and one owner account, no demo data and no known passwords.
+    The owner password comes from PHARMACORE_ADMIN_PASSWORD, or a random one is printed once in the log."""
+    import secrets
+    pwd = os.getenv("PHARMACORE_ADMIN_PASSWORD", "").strip()
+    generated = not pwd
+    if generated:
+        pwd = secrets.token_urlsafe(12)
+    branch = Branch(name_en="Main Branch", name_ar="الفرع الرئيسي", code="BR-MAIN-01", is_main=True)
+    db.add(branch)
+    db.flush()
+    db.add(User(username="admin", full_name_en="Owner", full_name_ar="المدير العام", password_hash=hash_password(pwd),
+                role="admin", branch_id=branch.id, shift_schedule="Full Day (09:00 - 18:00)"))
+    db.commit()
+    if generated:
+        print(f"[PharmaCore] First start: owner login is admin / {pwd}  (change it after signing in)", flush=True)
+
+
 def seed_database(db: Session):
     if db.query(Branch).first():
+        return
+    if not _demo_enabled():
+        _seed_minimal(db)
         return
 
     today = date.today()

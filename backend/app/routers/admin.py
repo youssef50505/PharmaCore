@@ -657,7 +657,10 @@ def list_branches(
     current_user: User = Depends(get_current_user),
 ):
     today = date.today()
-    branches = db.query(Branch).order_by(Branch.is_main.desc(), Branch.id.asc()).all()
+    bq = db.query(Branch)
+    if current_user.role != "admin" and current_user.branch_id:
+        bq = bq.filter(Branch.id == current_user.branch_id)  # other branches' sales are not shown
+    branches = bq.order_by(Branch.is_main.desc(), Branch.id.asc()).all()
     out = []
     for b in branches:
         sales_sum = (
