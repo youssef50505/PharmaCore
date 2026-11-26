@@ -627,7 +627,7 @@ def reports_analytics(
 
 @router.get("/api/reports/export")
 def export_report(
-    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers)$"),
+    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     branch_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
@@ -724,6 +724,28 @@ def export_report(
                 f"{e.amount:.2f}",
             ]
             for e in expenses
+        ]
+    elif report_type == "purchases":
+        q = (
+            db.query(PurchaseOrder)
+            .options(joinedload(PurchaseOrder.supplier), joinedload(PurchaseOrder.branch))
+            .order_by(PurchaseOrder.created_at.desc())
+        )
+        if branch_id:
+            q = q.filter(PurchaseOrder.branch_id == branch_id)
+        headers = ["PO Number", "Order Date", "Supplier", "Branch", "Status", "Total (EGP)", "Paid (EGP)", "Remaining (EGP)"]
+        rows = [
+            [
+                p.po_number,
+                p.order_date.isoformat() if p.order_date else "",
+                p.supplier.name_en if p.supplier else "",
+                p.branch.name_en if p.branch else "",
+                p.status,
+                f"{p.total_amount:.2f}",
+                f"{p.paid_amount:.2f}",
+                f"{money_float(D(p.total_amount) - D(p.paid_amount)):.2f}",
+            ]
+            for p in q.limit(500).all()
         ]
     else:
         sups = db.query(Supplier).all()

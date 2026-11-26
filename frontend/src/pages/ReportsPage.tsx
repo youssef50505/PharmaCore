@@ -11,6 +11,7 @@ const REPORT_EXPORTS = [
   { id: 'expired', en: 'Expired & Near-Expiry', ar: 'المنتهي وقريب الصلاحية' },
   { id: 'financial', en: 'Financial & Expenses', ar: 'التقرير المالي والمصروفات' },
   { id: 'suppliers', en: 'Suppliers & Payables', ar: 'تقرير الموردين' },
+  { id: 'purchases', en: 'Purchase Orders', ar: 'تقرير أوامر الشراء' },
 ];
 
 export const ReportsPage: React.FC = () => {
