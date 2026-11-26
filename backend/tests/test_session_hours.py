@@ -222,3 +222,18 @@ class ReportUnionTests(unittest.TestCase):
             self.assertEqual((emp["session_hours"], emp["manual_hours"], emp["needs_review_count"]), (4.0, 2.0, 0))  # 09-14 union, not 4 + 2
         finally:
             db.close()
+
+
+class AttendancePdfLayoutTests(unittest.TestCase):
+    def test_wide_attendance_pdf_is_landscape_and_narrow_reports_stay_portrait(self):
+        from app.services import build_pdf_report
+        wide = build_pdf_report("t", "s", [f"h{i}" for i in range(14)], [["x"] * 14], lang="ar")
+        narrow = build_pdf_report("t", "s", ["a", "b", "c"], [["x"] * 3], lang="ar")
+        import re
+        def box(b):
+            m = re.search(rb"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)", b)
+            return float(m.group(1)), float(m.group(2))
+        w, h = box(wide)
+        self.assertGreater(w, h)
+        w, h = box(narrow)
+        self.assertLess(w, h)
