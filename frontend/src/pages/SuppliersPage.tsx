@@ -469,16 +469,16 @@ export const SuppliersPage: React.FC = () => {
               <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => { setSupModal(false); setEditSupplierId(null); }}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSaveSupplier} className="grid grid-cols-2 gap-3 text-sm">
-              <input required placeholder="English Name *" value={supForm.name_en} onChange={(e) => setSupForm({ ...supForm, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required placeholder={lang === 'ar' ? 'الاسم بالإنجليزية *' : 'English Name *'} value={supForm.name_en} onChange={(e) => setSupForm({ ...supForm, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder="الاسم بالعربية *" value={supForm.name_ar} onChange={(e) => setSupForm({ ...supForm, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Contact Person" value={supForm.contact_person} onChange={(e) => setSupForm({ ...supForm, contact_person: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Phone" value={supForm.phone} onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Email" value={supForm.email} onChange={(e) => setSupForm({ ...supForm, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Payment Terms (e.g. Net 30)" value={supForm.payment_terms} onChange={(e) => setSupForm({ ...supForm, payment_terms: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Address" value={supForm.address} onChange={(e) => setSupForm({ ...supForm, address: e.target.value })} className="col-span-2 px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder={lang === 'ar' ? 'جهة الاتصال' : 'Contact Person'} value={supForm.contact_person} onChange={(e) => setSupForm({ ...supForm, contact_person: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={supForm.phone} onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'Email'} value={supForm.email} onChange={(e) => setSupForm({ ...supForm, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder={lang === 'ar' ? 'شروط الدفع (مثال: صافي 30 يوم)' : 'Payment Terms (e.g. Net 30)'} value={supForm.payment_terms} onChange={(e) => setSupForm({ ...supForm, payment_terms: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder={lang === 'ar' ? 'العنوان' : 'Address'} value={supForm.address} onChange={(e) => setSupForm({ ...supForm, address: e.target.value })} className="col-span-2 px-3 py-2 rounded-xl border border-slate-200" />
               <div className="col-span-2 flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => { setSupModal(false); setEditSupplierId(null); }} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Save Supplier</button>
+                <button type="button" onClick={() => { setSupModal(false); setEditSupplierId(null); }} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'حفظ المورد' : 'Save Supplier'}</button>
               </div>
             </form>
           </DialogBox>
@@ -490,7 +490,7 @@ export const SuppliersPage: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <DialogBox onClose={() => setPoModal(false)} labelledBy="sup-dlg-2" className="bg-white rounded-3xl w-full max-w-2xl max-h-[88vh] overflow-y-auto p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 id="sup-dlg-2" className="font-bold">Create Purchase Order</h3>
+              <h3 id="sup-dlg-2" className="font-bold">{lang === 'ar' ? 'إنشاء أمر شراء' : 'Create Purchase Order'}</h3>
               <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setPoModal(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleCreatePO} className="space-y-4 text-sm">
@@ -551,13 +551,13 @@ export const SuppliersPage: React.FC = () => {
                   onClick={() => setPoForm({ ...poForm, items: [...poForm.items, { medicine_id: '', quantity_ordered: 15, unit_cost: 40 }] })}
                   className="text-xs font-bold text-teal-700 hover:underline cursor-pointer"
                 >
-                  + Add another item
+                  {lang === 'ar' ? '+ إضافة صنف آخر' : '+ Add another item'}
                 </button>
               </div>
-              <input placeholder="Order Notes" value={poForm.notes} onChange={(e) => setPoForm({ ...poForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder={lang === 'ar' ? 'ملاحظات الأمر' : 'Order Notes'} value={poForm.notes} onChange={(e) => setPoForm({ ...poForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setPoModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Create Order</button>
+                <button type="button" onClick={() => setPoModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'إنشاء الأمر' : 'Create Order'}</button>
               </div>
             </form>
           </DialogBox>
@@ -569,7 +569,7 @@ export const SuppliersPage: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <DialogBox onClose={() => setReceivePO(null)} labelledBy="sup-dlg-3" className="bg-white rounded-3xl w-full max-w-2xl p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 id="sup-dlg-3" className="font-bold">Receive {receivePO.po_number} into Stock</h3>
+              <h3 id="sup-dlg-3" className="font-bold">{lang === 'ar' ? `استلام ${receivePO.po_number} وإضافته للمخزون` : `Receive ${receivePO.po_number} into Stock`}</h3>
               <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setReceivePO(null)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleReceiveSubmit} className="space-y-3 text-xs">
@@ -612,8 +612,8 @@ export const SuppliersPage: React.FC = () => {
                 </div>
               ))}
               <div className="flex justify-end gap-2 pt-3">
-                <button type="button" onClick={() => setReceivePO(null)} className="px-4 py-2 rounded-xl border border-slate-200 font-bold">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold">Confirm Receipt & Create Batches</button>
+                <button type="button" onClick={() => setReceivePO(null)} className="px-4 py-2 rounded-xl border border-slate-200 font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold">{lang === 'ar' ? 'تأكيد الاستلام وإنشاء التشغيلات' : 'Confirm Receipt & Create Batches'}</button>
               </div>
             </form>
           </DialogBox>
@@ -625,7 +625,7 @@ export const SuppliersPage: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <DialogBox onClose={() => setPaySupplier(null)} labelledBy="sup-dlg-4" className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 id="sup-dlg-4" className="font-bold">Pay {pick(paySupplier.name_en, paySupplier.name_ar)}</h3>
+              <h3 id="sup-dlg-4" className="font-bold">{lang === 'ar' ? `سداد دفعة: ${pick(paySupplier.name_en, paySupplier.name_ar)}` : `Pay ${pick(paySupplier.name_en, paySupplier.name_ar)}`}</h3>
               <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setPaySupplier(null)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handlePaySupplier} className="space-y-3 text-sm">
@@ -644,8 +644,8 @@ export const SuppliersPage: React.FC = () => {
               </div>
               <input placeholder={lang === 'ar' ? 'الرقم المرجعي' : 'Reference Number'} value={payForm.reference_no} onChange={(e) => setPayForm({ ...payForm, reference_no: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setPaySupplier(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Confirm Payment</button>
+                <button type="button" onClick={() => setPaySupplier(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'تأكيد الدفع' : 'Confirm Payment'}</button>
               </div>
             </form>
           </DialogBox>
