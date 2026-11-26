@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ScanBarcode,
   Trash2,
@@ -228,7 +228,7 @@ export const POSPage: React.FC = () => {
 
   const overStock = (l: CartLine) => lineTabs(l) > poolFor(l.medicine);
 
-  const addToCart = (med: MedicineItem) => {
+  const addToCart = (med: MedicineItem, at: number | null = null) => {
     if (med.available_quantity <= 0 && (med.available_tablets || 0) <= 0) {
       notify(L('هذا الصنف غير متاح (أو منتهي الصلاحية)', 'Out of non-expired stock in this branch!'), 'error');
       return;
@@ -249,7 +249,9 @@ export const POSPage: React.FC = () => {
       }
       // Strip is the default unit. Without strips_per_box the medicine has no strip price, so it falls back to a box.
       const byStrip = stripsOk(med);
-      return [...prev, { lid: newLid(), medicine: med, boxes: byStrip ? 0 : 1, strips: byStrip ? 1 : 0, tabs: 0, discount: 0 }];
+      const nl = { lid: newLid(), medicine: med, boxes: byStrip ? 0 : 1, strips: byStrip ? 1 : 0, tabs: 0, discount: 0 };
+      if (at !== null && at >= 0 && at <= prev.length) return [...prev.slice(0, at), nl, ...prev.slice(at)];
+      return [...prev, nl];
     });
   };
 
@@ -349,18 +351,47 @@ export const POSPage: React.FC = () => {
     custRef.current?.blur();
   };
 
+  const [insertAt, setInsertAt] = useState<number | null>(null);
+  const insertBelow = (idx?: number) => {
+    const i = idx !== undefined ? idx : selRow >= 0 && selRow < cart.length ? selRow : cart.length - 1;
+    setInsertAt(Math.max(0, i + 1));
+    setSearch('');
+    setSearchOpen(true);
+  };
+  const navCell = (e: React.KeyboardEvent<HTMLInputElement>, idx: number) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const r = idx + (e.key === 'ArrowDown' ? 1 : -1);
+      const c = Number(e.currentTarget.dataset.c);
+      const row = (Array.from(document.querySelectorAll(`input[data-r="${r}"]`)) as HTMLInputElement[]).filter((x) => !x.disabled);
+      const tgt = row.find((x) => Number(x.dataset.c) === c) || row.reduce((best: HTMLInputElement | null, x) => (!best || Math.abs(Number(x.dataset.c) - c) < Math.abs(Number(best.dataset.c) - c) ? x : best), null);
+      if (tgt) { tgt.focus(); tgt.select(); }
+      return;
+    }
+    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey) return;
+    e.preventDefault();
+    const all = Array.from(document.querySelectorAll('input[data-r]')) as HTMLInputElement[];
+    const cells = all.filter((el) => !el.disabled);
+    const at = cells.indexOf(e.currentTarget);
+    const next = cells[at + 1];
+    if (next) { next.focus(); next.select(); } else insertBelow(idx);
+  };
   const openSearch = (seed = '') => {
+    setInsertAt(null);
     setSearch(seed);
     setSearchOpen(true);
   };
   const closeSearch = () => {
     setSearchOpen(false);
+    setInsertAt(null);
     setSearch('');
     setTimeout(() => { const el = document.querySelector('[data-first-qty]') as HTMLInputElement | null; el?.focus(); el?.select(); }, 60);
   };
   const pickMedicine = (med: MedicineItem) => {
-    addToCart(med);
+    addToCart(med, insertAt);
+    const newPos = insertAt;
     closeSearch();
+    if (newPos !== null) setSelRow(newPos);
   };
 
   const handleSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -512,7 +543,8 @@ export const POSPage: React.FC = () => {
     if (e.altKey && /^Digit[1-9]$/.test(e.code)) { e.preventDefault(); const t = liveTabs[Number(e.code.slice(5)) - 1]; if (t) switchTab(t.id); return; }
     if (e.altKey && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); setOrderType((o) => (o === 'delivery' ? 'pickup' : 'delivery')); return; }
     if (e.altKey && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); custRef.current?.focus(); return; }
-    if (e.key === 'F2') { e.preventDefault(); openSearch(); }
+    if (e.key === 'Insert' || (e.shiftKey && e.key === 'Enter')) { e.preventDefault(); insertBelow(); }
+    else if (e.key === 'F2') { e.preventDefault(); openSearch(); }
     else if (e.key === 'F4') { e.preventDefault(); paidRef.current?.focus(); paidRef.current?.select(); }
     else if (e.key === 'F6') { e.preventDefault(); holdCart(); }
     else if (e.key === 'F7') { e.preventDefault(); setShowHeld((s) => !s); }
@@ -604,6 +636,9 @@ export const POSPage: React.FC = () => {
           <span><b>F7</b> {L('الفواتير المعلّقة', 'Held list')}</span>
           <span><b>F8</b> {L('تفريغ', 'Clear')}</span>
           <span><b>F9 / Ctrl+Enter</b> {L('إتمام البيع', 'Complete sale')}</span>
+          <span><b>Enter</b> {L('الخانة التالية', 'Next cell')}</span>
+          <span><b>↑ ↓</b> {L('خانة فوق/تحت', 'Cell above/below')}</span>
+          <span><b>Insert / Shift+Enter</b> {L('سطر جديد تحت الحالي', 'New row below')}</span>
           <span><b>Del</b> {L('حذف الصنف المحدد', 'Delete selected line')}</span>
         </div>
       )}
@@ -816,10 +851,12 @@ export const POSPage: React.FC = () => {
                       <td colSpan={12} className="py-10 text-center text-slate-400">{t('emptyCart')}</td>
                     </tr>
                   )}
+                  {insertAt === 0 && searchOpen && (<tr className="bg-amber-50"><td colSpan={12} className="px-3 py-2 text-xs text-amber-700">{L('اختار الصنف الجديد...', 'Pick the new item...')}</td></tr>)}
                   {cart.map((line, idx) => (
+                    <Fragment key={line.lid}>
                     <tr
-                      key={line.lid}
                       onClick={() => setSelRow(idx)}
+                      onFocus={() => setSelRow(idx)}
                       className={`${selRow === idx ? 'bg-teal-50' : 'hover:bg-slate-50'} cursor-pointer`}
                     >
                       <td className="px-2 py-1.5 text-center text-slate-400">{idx + 1}</td>
@@ -842,7 +879,7 @@ export const POSPage: React.FC = () => {
                           onFocus={(e) => e.target.select()}
                           onChange={(e) => setPart(line.lid, 'boxes', Number(e.target.value))}
                           {...(idx === cart.length - 1 && !stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
-                          onKeyDown={(e) => { if (e.key === 'Enter') { openSearch(); } }}
+                          data-r={idx} data-c={0} onKeyDown={(e) => navCell(e, idx)}
                           className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
                         />
                       </td>
@@ -856,7 +893,7 @@ export const POSPage: React.FC = () => {
                           onFocus={(e) => e.target.select()}
                           onChange={(e) => setPart(line.lid, 'strips', Number(e.target.value))}
                           {...(idx === cart.length - 1 && stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
-                          onKeyDown={(e) => { if (e.key === 'Enter') { openSearch(); } }}
+                          data-r={idx} data-c={1} onKeyDown={(e) => navCell(e, idx)}
                           className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
                         />
                       </td>
@@ -868,7 +905,7 @@ export const POSPage: React.FC = () => {
                           value={line.tabs}
                           onFocus={(e) => e.target.select()}
                           onChange={(e) => setPart(line.lid, 'tabs', Number(e.target.value))}
-                          onKeyDown={(e) => { if (e.key === 'Enter') { openSearch(); } }}
+                          data-r={idx} data-c={2} onKeyDown={(e) => navCell(e, idx)}
                           className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
                         />
                       </td>
@@ -883,6 +920,7 @@ export const POSPage: React.FC = () => {
                             value={line.discount}
                             onFocus={(e) => e.target.select()}
                             onChange={(e) => setLineDiscount(line.lid, Number(e.target.value))}
+                            data-r={idx} data-c={3} onKeyDown={(e) => navCell(e, idx)}
                             className="w-16 text-center py-1 rounded-lg border border-slate-300"
                           />
                           <input
@@ -894,6 +932,7 @@ export const POSPage: React.FC = () => {
                             value={lineGross(line) > 0 ? Number(((line.discount / lineGross(line)) * 100).toFixed(1)) : 0}
                             onFocus={(e) => e.target.select()}
                             onChange={(e) => setLineDiscountPct(line.lid, Number(e.target.value))}
+                            data-r={idx} data-c={4} onKeyDown={(e) => navCell(e, idx)}
                             className="w-14 text-center py-1 rounded-lg border border-slate-300"
                           />
                           <span className="text-slate-400">%</span>
@@ -912,6 +951,8 @@ export const POSPage: React.FC = () => {
                         </button>
                       </td>
                     </tr>
+                    {insertAt === idx + 1 && searchOpen && (<tr className="bg-amber-50"><td colSpan={12} className="px-3 py-2 text-xs text-amber-700">{L('اختار الصنف الجديد...', 'Pick the new item...')}</td></tr>)}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
