@@ -1591,6 +1591,7 @@ AUDIT_GROUPS = {
     "shifts": ("SHIFT_",),
     "prices": ("MEDICINE_PRICE",),
     "staff": ("USER_", "PASSWORD_", "LOGIN_"),
+    "sessions": ("SESSION_",),
     "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "PO_"),
 }
 
@@ -1603,6 +1604,7 @@ def list_audit_logs(
     username: Optional[str] = Query(default=None, max_length=60),
     severity: Optional[str] = Query(default=None, pattern="^(info|warning|critical)$"),
     q: Optional[str] = Query(default=None, max_length=80),
+    session_id: Optional[int] = Query(default=None),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
     before_id: Optional[int] = Query(default=None),
@@ -1619,6 +1621,8 @@ def list_audit_logs(
         qry = qry.filter(or_(*[AuditLog.action.like(p + "%") for p in AUDIT_GROUPS[group]]))
     if username:
         qry = qry.filter(AuditLog.username == username)
+    if session_id is not None:
+        qry = qry.filter(AuditLog.session_id == session_id)
     if severity:
         qry = qry.filter(AuditLog.severity == severity)
     if q:
@@ -1635,6 +1639,7 @@ def list_audit_logs(
         {
             "id": l.id,
             "username": l.username,
+            "session_id": l.session_id,
             "action": l.action,
             "entity_type": l.entity_type,
             "entity_id": l.entity_id,
