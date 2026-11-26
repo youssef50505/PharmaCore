@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Search, Plus, Award, Shield, Calendar, History, X } from 'lucide-react';
+import { Search, Plus, Award, Shield, Calendar, History, X, MapPin } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
@@ -61,7 +61,7 @@ export const CustomersPage: React.FC = () => {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={lang === 'ar' ? 'بحث بكود العميل أو الاسم أو التليفون...' : 'Search by customer code, name or phone...'}
+            placeholder={lang === 'ar' ? 'بحث بكود العميل أو الاسم أو التليفون أو العنوان...' : 'Search by code, name, phone or address...'}
             className="w-full ps-10 pe-4 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:border-teal-600"
           />
         </div>
@@ -87,6 +87,14 @@ export const CustomersPage: React.FC = () => {
                   <Award className="w-3.5 h-3.5" />
                   {c.loyalty_points} pts
                 </span>
+              </div>
+              <div className="mt-2 flex items-start gap-1.5 text-xs font-semibold text-slate-700" dir="auto">
+                <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0 text-teal-700" />
+                {c.address ? c.address : <span className="text-rose-600">{lang === 'ar' ? 'لا يوجد عنوان، من فضلك أضفه' : 'No address on file'}</span>}
+              </div>
+              <div className="mt-2 flex items-start gap-1.5 text-xs font-semibold text-slate-700" dir="auto">
+                <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0 text-teal-700" />
+                {c.address ? c.address : <span className="text-rose-600">{lang === 'ar' ? 'لا يوجد عنوان، من فضلك أضفه' : 'No address on file'}</span>}
               </div>
 
               <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1.5 text-xs">
@@ -134,11 +142,11 @@ export const CustomersPage: React.FC = () => {
             <form onSubmit={handleSave} className="grid grid-cols-2 gap-3 text-sm">
               <input required dir="auto" placeholder="اسم العميل (بالعربي) *" value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder="Phone Number *" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required dir="auto" placeholder="العنوان بالتفصيل (الشارع، المنطقة، المدينة) *" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
               <input placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder="Allergies (e.g. Penicillin)" value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder="Chronic Conditions" value={form.chronic_conditions} onChange={(e) => setForm({ ...form, chronic_conditions: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input type="date" value={form.next_refill_date} onChange={(e) => setForm({ ...form, next_refill_date: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <div className="col-span-2 flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Save Customer</button>
