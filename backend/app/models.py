@@ -492,3 +492,22 @@ class ShiftMember(Base):
 
     shift = relationship("Shift", back_populates="members")
     user = relationship("User")
+
+
+class ShiftHandover(Base):
+    """Drawer handover inside an open shift: the outgoing person counts blind, the next person takes responsibility."""
+    __tablename__ = "shift_handovers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shift_id = Column(Integer, ForeignKey("shifts.id"), nullable=False, index=True)
+    from_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    to_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    counted_cash = Column(Float, nullable=False, default=0.0)
+    expected_cash = Column(Float, nullable=False, default=0.0)  # owner only
+    difference = Column(Float, nullable=False, default=0.0)     # owner only
+    reason = Column(String(255), default="")
+    notes = Column(String(255), default="")
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    from_user = relationship("User", foreign_keys=[from_user_id])
+    to_user = relationship("User", foreign_keys=[to_user_id])

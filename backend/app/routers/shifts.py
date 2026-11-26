@@ -13,9 +13,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
-from ..models import AuditLog, Branch, Expense, Sale, Shift, ShiftMember, SupplierPayment, User
+from ..models import AuditLog, Branch, Expense, Sale, Shift, ShiftHandover, ShiftMember, SupplierPayment, User
 from ..permissions import can_close_shift, can_see_expected_cash
-from ..schemas import ShiftClose, ShiftOpen, ShiftReopen
+from ..schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
 from ..security import get_current_user, log_audit
 from ..services import D, money_float, money_round
 
@@ -34,12 +34,25 @@ def _branch_for(user: User, branch_id: Optional[int], db: Session) -> int:
     return bid
 
 
-def _window(shift: Shift):
-    return shift.opened_at, (shift.closed_at or datetime.now())
+def _handovers(db: Session, shift: Shift) -> list:
+    return db.query(ShiftHandover).filter(ShiftHandover.shift_id == shift.id).order_by(ShiftHandover.id).all()
+
+
+def _segment(db: Session, shift: Shift):
+    """The drawer is counted again at every handover, so expected cash restarts from the last counted amount."""
+    last = db.query(ShiftHandover).filter(ShiftHandover.shift_id == shift.id).order_by(ShiftHandover.id.desc()).first()
+    if last:
+        return last.created_at, D(last.counted_cash)
+    return shift.opened_at, D(shift.opening_cash)
+
+
+def _window(shift: Shift, start=None):
+    return (start or shift.opened_at), (shift.closed_at or datetime.now())
 
 
 def _figures(db: Session, shift: Shift) -> dict:
-    start, end = _window(shift)
+    start, opening = _segment(db, shift)
+    start, end = _window(shift, start)
     sales = (
         db.query(Sale)
         .filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
@@ -78,7 +91,6 @@ def _figures(db: Session, shift: Shift) -> dict:
             SupplierPayment.paid_at <= end).all()),
         Decimal("0"),
     )
-    opening = D(shift.opening_cash)
     expected = money_round(opening + cash_sales - refunds_cash - expenses_cash - supplier_cash)
     return {
         "invoices": sum(1 for s in sales if s.status == "completed"),
@@ -96,6 +108,15 @@ def _name(u: Optional[User]) -> dict:
     return {"en": u.full_name_en if u else "", "ar": u.full_name_ar if u else ""}
 
 
+def _handover_out(h: ShiftHandover, owner: bool) -> dict:
+    d = {"id": h.id, "from": _name(h.from_user), "to": _name(h.to_user),
+         "at": h.created_at.isoformat() if h.created_at else None}
+    if owner:  # the owner alone sees the numbers; everyone else counted blind
+        d.update(counted_cash=h.counted_cash, expected_cash=h.expected_cash, difference=h.difference,
+                 reason=h.reason, notes=h.notes)
+    return d
+
+
 def _out(db: Session, shift: Shift, user: User, with_figures: bool = True) -> dict:
     owner = can_see_expected_cash(user)
     data = {
@@ -110,12 +131,13 @@ def _out(db: Session, shift: Shift, user: User, with_figures: bool = True) -> di
         "closed_by": _name(shift.closer),
         "can_close": can_close_shift(user) and shift.status == "open",
         "notes": shift.notes,
-        "responsible": _name(shift.opener),
+        "responsible": _name(next((m.user for m in shift.members if m.is_responsible), shift.opener)),
         "members": [
             {"id": m.user_id, "name": _name(m.user), "role": m.user.role if m.user else "", "is_responsible": bool(m.is_responsible)}
             for m in shift.members
         ],
         "locked": shift.status == "closed",
+        "handovers": [_handover_out(h, owner) for h in _handovers(db, shift)],
         "can_reopen": owner and shift.status == "closed",
     }
     if can_close_shift(user) and with_figures:
@@ -286,3 +308,68 @@ def reopen_shift(
         db.commit()
     db.refresh(shift)
     return _out(db, shift, current_user)
+
+
+@router.post("/api/shifts/{shift_id}/handover")
+def handover_shift(
+    shift_id: int,
+    payload: ShiftHandoverIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Hand the drawer to the next person without closing the shift. The outgoing person counts blind."""
+    if not can_close_shift(current_user):
+        raise HTTPException(status_code=403, detail="You are not allowed to hand over the drawer.")
+    with WRITE_LOCK:
+        shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
+        if not shift:
+            raise HTTPException(status_code=404, detail="Shift not found.")
+        if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
+            raise HTTPException(status_code=403, detail="This shift belongs to another branch.")
+        if shift.status != "open":
+            raise HTTPException(status_code=400, detail="This shift is closed.")
+        responsible = next((m for m in shift.members if m.is_responsible), None)
+        if current_user.role != "admin" and (not responsible or responsible.user_id != current_user.id):
+            raise HTTPException(status_code=403, detail="Only the person responsible for the drawer can hand it over.")
+        if payload.to_user_id == current_user.id:
+            raise HTTPException(status_code=400, detail="Choose another person to take the drawer.")
+        nxt = db.query(User).filter(User.id == payload.to_user_id).first()
+        if not nxt or not nxt.is_active:
+            raise HTTPException(status_code=400, detail="Unknown or deactivated staff member.")
+        if nxt.branch_id and nxt.branch_id != shift.branch_id:
+            raise HTTPException(status_code=400, detail=f"{nxt.username} belongs to another branch.")
+        if not can_close_shift(nxt):
+            raise HTTPException(status_code=400, detail=f"{nxt.username} cannot be responsible for the drawer.")
+        other = (db.query(ShiftMember).join(Shift, Shift.id == ShiftMember.shift_id)
+                 .filter(Shift.status == "open", Shift.id != shift.id, ShiftMember.user_id == nxt.id).first())
+        if other:
+            raise HTTPException(status_code=400, detail=f"{nxt.username} is already in another open shift.")
+        expected = D(_figures(db, shift)["expected_cash"])
+        counted = D(payload.counted_cash)
+        diff = money_float(money_round(counted - expected))
+        reason = payload.difference_reason.strip()
+        if abs(diff) >= 0.01 and len(reason) < 3:
+            raise HTTPException(status_code=409, detail="reason_required: the drawer does not match, write the reason.")
+        who = current_user.id
+        row = ShiftHandover(shift_id=shift.id, from_user_id=who, to_user_id=nxt.id,
+                            counted_cash=money_float(counted), expected_cash=money_float(expected),
+                            difference=diff, reason=reason, notes=payload.notes.strip(), created_at=datetime.now())
+        db.add(row)
+        for m in shift.members:
+            m.is_responsible = False
+        target = next((m for m in shift.members if m.user_id == nxt.id), None)
+        if target:
+            target.is_responsible = True
+        else:
+            shift.members.append(ShiftMember(user_id=nxt.id, is_responsible=True))
+        db.flush()
+        log_audit(db, "SHIFT_HANDOVER", "shift", str(shift.id),
+                  f"Drawer handed from user {who} to {nxt.id}. Expected {row.expected_cash:.2f}, counted {row.counted_cash:.2f}, "
+                  f"difference {diff:.2f}. Reason: {reason}",
+                  user=current_user, severity="warning" if abs(diff) >= 0.01 else "info")
+        db.commit()
+    db.refresh(shift)
+    out = _out(db, shift, current_user)
+    if not can_see_expected_cash(current_user):
+        return {"id": shift.id, "status": "open", "handed_over_to": _name(nxt), "responsible": out["responsible"]}
+    return out

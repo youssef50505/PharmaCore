@@ -313,3 +313,10 @@ class ShiftClose(BaseModel):
     counted_cash: float = Field(ge=0)
     notes: str = Field(default="", max_length=255)
     difference_reason: str = Field(default="", max_length=255)
+
+
+class ShiftHandoverIn(BaseModel):
+    to_user_id: int
+    counted_cash: float = Field(ge=0)
+    difference_reason: str = Field(default="", max_length=255)
+    notes: str = Field(default="", max_length=255)
