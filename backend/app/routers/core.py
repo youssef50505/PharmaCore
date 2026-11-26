@@ -22,6 +22,7 @@ from ..models import (
     StockMovement,
     User,
 )
+from ..permissions import can_see_profit, effective_roles, permissions_for
 from ..schemas import BatchCreate, LoginRequest, MedicineCreate, MedicineUpdate, SaleCreate
 from ..security import (
     check_login_rate_limit,
@@ -118,12 +119,13 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
             "branch_name_en": user.branch.name_en if user.branch else "",
             "branch_name_ar": user.branch.name_ar if user.branch else "",
             "email": user.email,
+            "permissions": permissions_for(user, get_settings_dict(db)),
         },
     }
 
 
 @router.get("/api/auth/me")
-def get_me(current_user: User = Depends(get_current_user)):
+def get_me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return {
         "id": current_user.id,
         "username": current_user.username,
@@ -134,6 +136,7 @@ def get_me(current_user: User = Depends(get_current_user)):
         "branch_name_en": current_user.branch.name_en if current_user.branch else "",
         "branch_name_ar": current_user.branch.name_ar if current_user.branch else "",
         "email": current_user.email,
+        "permissions": permissions_for(current_user, get_settings_dict(db)),
     }
 
 
@@ -147,6 +150,17 @@ def dashboard_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    data = _dashboard_data(branch_id, period, db, current_user)
+    if not can_see_profit(current_user):
+        # Only the owner sees profit, cost and stock value.
+        for key in ("total_profit_today", "inventory_value_cost"):
+            data["kpis"].pop(key, None)
+        for row in data.get("sales_chart", []):
+            row.pop("profit", None)
+    return data
+
+
+def _dashboard_data(branch_id, period, db, current_user):
     today = date.today()
     today_start = datetime.combine(today, datetime.min.time())
 
@@ -866,7 +880,7 @@ def create_sale(
         combined_manual_discount = total_item_discounts + invoice_disc
 
         # Enforce cashier 10% cap across BOTH item-level AND invoice-level discounts combined!
-        if current_user.role == "cashier" and gross_subtotal > Decimal("0"):
+        if "cashier" in effective_roles(current_user) and gross_subtotal > Decimal("0"):
             if (combined_manual_discount / gross_subtotal) > Decimal("0.10"):
                 raise HTTPException(
                     status_code=403,
@@ -874,7 +888,7 @@ def create_sale(
                 )
 
         # Pharmacists are capped at 20%; only admins may go higher. Nobody can discount more than the invoice is worth.
-        if current_user.role == "pharmacist" and gross_subtotal > Decimal("0"):
+        if current_user.role in ("pharmacist", "shift_manager") and gross_subtotal > Decimal("0"):
             if (combined_manual_discount / gross_subtotal) > Decimal("0.20"):
                 raise HTTPException(status_code=403, detail="Discounts above 20% need an admin.")
         if combined_manual_discount + loyalty_discount > gross_subtotal:

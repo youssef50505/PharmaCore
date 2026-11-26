@@ -13,6 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 from .database import get_db
 from .models import AuditLog, User
+from .permissions import effective_roles
 
 SECRET_KEY = os.getenv("PHARMACORE_SECRET_KEY", "pharmacore-dev-jwt-secret-key-2026-change-in-prod")
 ALGORITHM = "HS256"
@@ -111,7 +112,7 @@ def require_roles(allowed_roles: Iterable[str]):
     allowed = set(allowed_roles)
 
     def checker(current_user: User = Depends(get_current_user)) -> User:
-        if current_user.role not in allowed:
+        if not (effective_roles(current_user) & allowed):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Permission denied. Required role: {', '.join(sorted(allowed))}",

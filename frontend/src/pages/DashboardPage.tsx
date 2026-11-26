@@ -78,13 +78,15 @@ export const DashboardPage: React.FC = () => {
       accent: 'bg-teal-50 text-teal-700',
       onClick: () => setPage('pos'),
     },
-    {
-      label: t('profitToday'),
-      value: money(kpis.total_profit_today),
-      icon: TrendingUp,
-      accent: 'bg-emerald-50 text-emerald-700',
-      onClick: () => setPage('finance'),
-    },
+    ...(kpis.total_profit_today === undefined
+      ? []
+      : [{
+          label: t('profitToday'),
+          value: money(kpis.total_profit_today),
+          icon: TrendingUp,
+          accent: 'bg-emerald-50 text-emerald-700',
+          onClick: () => setPage('finance'),
+        }]),
     {
       label: t('transactionsToday'),
       value: String(kpis.transactions_today || 0),
@@ -123,13 +125,15 @@ export const DashboardPage: React.FC = () => {
       tone: 'border-blue-200 bg-blue-50/70 text-blue-800',
       onClick: () => setPage('suppliers'),
     },
-    {
-      label: t('inventoryValuation'),
-      value: money(kpis.inventory_value_cost),
-      icon: Boxes,
-      tone: 'border-slate-200 bg-white text-slate-800',
-      onClick: () => setPage('inventory'),
-    },
+    ...(kpis.inventory_value_cost === undefined
+      ? []
+      : [{
+          label: t('inventoryValuation'),
+          value: money(kpis.inventory_value_cost),
+          icon: Boxes,
+          tone: 'border-slate-200 bg-white text-slate-800',
+          onClick: () => setPage('inventory'),
+        }]),
   ];
 
   return (
@@ -224,7 +228,7 @@ export const DashboardPage: React.FC = () => {
                 <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
                 <Tooltip />
                 <Area type="monotone" dataKey="sales" name="Sales (EGP)" stroke="#0d9488" strokeWidth={2.5} fill="url(#salesFill)" />
-                <Area type="monotone" dataKey="profit" name="Profit (EGP)" stroke="#10b981" strokeWidth={2} fill="url(#profitFill)" />
+                {data?.sales_chart?.some((r: any) => r.profit !== undefined) && <Area type="monotone" dataKey="profit" name="Profit (EGP)" stroke="#10b981" strokeWidth={2} fill="url(#profitFill)" />}
               </AreaChart>
             </ResponsiveContainer>
           </div>

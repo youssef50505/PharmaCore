@@ -22,6 +22,7 @@ from ..models import (
     SupplierPayment,
     User,
 )
+from ..permissions import has_role
 from ..schemas import (
     CustomerCreate,
     CustomerUpdate,
@@ -628,7 +629,7 @@ def receive_purchase_order(
                 margin_ratio = (old_selling_price / old_purchase_price) if old_purchase_price > Decimal("0") else Decimal("1.25")
                 suggested_sell = money_round(new_purchase_price * margin_ratio)
                 updated_default = False
-                if rec.update_default_selling_price and current_user.role in ("admin", "pharmacist"):
+                if rec.update_default_selling_price and has_role(current_user, "admin", "pharmacist"):
                     med.selling_price = money_float(D(rec.new_default_selling_price) if rec.new_default_selling_price is not None else suggested_sell)
                     updated_default = True
                 price_changes.append(
@@ -777,7 +778,7 @@ def list_customers(
             conds.append(Customer.id == int(m_code.group(1)))
         q = q.filter(or_(*conds))
     customers = q.order_by(Customer.name_en.asc()).all()
-    can_view_clinical = current_user.role in ("admin", "pharmacist")
+    can_view_clinical = has_role(current_user, "admin", "pharmacist")
 
     out = []
     for c in customers:
@@ -836,7 +837,7 @@ def update_customer(
     if not cust:
         raise HTTPException(status_code=404, detail="Customer not found.")
     data = payload.model_dump(exclude_unset=True)
-    if current_user.role not in ("admin", "pharmacist"):
+    if not has_role(current_user, "admin", "pharmacist"):
         if "debt_balance" in data:
             raise HTTPException(status_code=403, detail="Only administrators or pharmacists can modify customer debt balances.")
         data.pop("allergies", None)
@@ -905,7 +906,7 @@ def list_drivers(db: Session = Depends(get_db), current_user: User = Depends(get
 
 @router.post("/api/drivers")
 def create_driver(payload: _DriverIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    if current_user.role not in ("admin", "pharmacist"):
+    if not has_role(current_user, "admin", "pharmacist"):
         raise HTTPException(status_code=403, detail="Only administrators or pharmacists can manage drivers.")
     name = (payload.name or "").strip()
     if len(name) < 2:
@@ -919,7 +920,7 @@ def create_driver(payload: _DriverIn, db: Session = Depends(get_db), current_use
 
 @router.put("/api/drivers/{driver_id}")
 def update_driver(driver_id: int, payload: _DriverIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    if current_user.role not in ("admin", "pharmacist"):
+    if not has_role(current_user, "admin", "pharmacist"):
         raise HTTPException(status_code=403, detail="Only administrators or pharmacists can manage drivers.")
     d = db.query(Driver).filter(Driver.id == driver_id).first()
     if not d:

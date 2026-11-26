@@ -17,6 +17,7 @@ import { BarcodeStudioPage } from './pages/BarcodeStudioPage';
 import { BranchesPage } from './pages/BranchesPage';
 import { SecurityBackupPage } from './pages/SecurityBackupPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { HoursPage } from './pages/HoursPage';
 
 const AppRouter: React.FC = () => {
   const { user, authLoading, page } = useApp();
@@ -34,6 +35,10 @@ const AppRouter: React.FC = () => {
   }
 
   const renderPage = () => {
+    const allowed = user.permissions?.pages;
+    if (allowed && !allowed.includes(page)) {
+      return <HoursPage />;
+    }
     switch (page) {
       case 'dashboard':
         return <DashboardPage />;
@@ -65,6 +70,8 @@ const AppRouter: React.FC = () => {
         return <SecurityBackupPage />;
       case 'settings':
         return <SettingsPage />;
+      case 'hours':
+        return <HoursPage />;
       default:
         return <DashboardPage />;
     }

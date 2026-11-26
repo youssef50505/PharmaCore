@@ -32,6 +32,13 @@ interface AppContextValue {
   setPosQuickBarcode: (code: string | null) => void;
 }
 
+// First page a user may open (the delivery role has only "hours").
+const firstPage = (u: AuthUser | null): PageId => {
+  const pages = u?.permissions?.pages;
+  if (!pages || pages.includes('dashboard')) return 'dashboard';
+  return (pages[0] as PageId) || 'hours';
+};
+
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -91,6 +98,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const me = await apiRequest<AuthUser>('/api/auth/me');
         setUser(me);
+        setPage(firstPage(me));
         await refreshGlobal();
       } catch {
         setStoredToken(null);
@@ -112,7 +120,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (token: string, u: AuthUser) => {
       setStoredToken(token);
       setUser(u);
-      setPage('dashboard');
+      setPage(firstPage(u));
       refreshGlobal();
     },
     [refreshGlobal]

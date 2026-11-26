@@ -12,6 +12,8 @@ const dict: Record<string, { en: string; ar: string }> = {
   signIn: { en: 'Sign In', ar: 'دخول' },
   demoAccounts: { en: 'Quick Demo Roles (Click to fill)', ar: 'حسابات تجريبية سريعة (اضغط للتعبئة)' },
   // Navigation
+  nav_shifts: { en: 'Shift & Cash Drawer', ar: 'الشفت والدرج' },
+  nav_hours: { en: 'My Hours', ar: 'ساعات عملي' },
   nav_dashboard: { en: 'Dashboard', ar: 'لوحة التحكم' },
   nav_pos: { en: 'Point of Sale (POS)', ar: 'نقطة البيع (الكاشير)' },
   nav_medicines: { en: 'Medicines', ar: 'إدارة الأدوية' },
@@ -74,8 +76,11 @@ const dict: Record<string, { en: string; ar: string }> = {
   fefoActive: { en: 'FEFO Auto-Batch Enabled • Expired Blocked', ar: 'نظام FEFO مفعل • حظر تلقائي للمنتهي' },
   checkInOut: { en: 'Shift Check-in/Out', ar: 'تسجيل حضور/انصراف' },
   // Roles
-  role_admin: { en: 'Administrator', ar: 'مدير النظام' },
-  role_pharmacist: { en: 'Pharmacist', ar: 'صيدلي' },
+  role_admin: { en: 'Owner / Admin', ar: 'المدير العام (صاحب الصيدلية)' },
+  role_shift_manager: { en: 'Shift Manager (Doctor)', ar: 'مدير الشفت (دكتور)' },
+  role_assistant: { en: 'Pharmacist Assistant', ar: 'مساعد صيدلي' },
+  role_delivery: { en: 'Delivery', ar: 'دليفري' },
+  role_pharmacist: { en: 'Pharmacist (Doctor)', ar: 'صيدلي (دكتور)' },
   role_cashier: { en: 'Cashier', ar: 'كاشير' },
   role_inventory_manager: { en: 'Inventory Manager', ar: 'مدير المخزون' },
 };

@@ -35,6 +35,7 @@ from ..schemas import (
     UserCreate,
     UserUpdate,
 )
+from ..permissions import can_see_profit, valid_role
 from ..security import get_current_user, hash_password, log_audit, require_roles
 from ..services import (
     D,
@@ -57,7 +58,7 @@ def finance_summary(
     branch_id: Optional[int] = Query(default=None),
     days: int = Query(default=30, ge=1, le=365),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "pharmacist"])),
+    current_user: User = Depends(require_roles(["admin"])),
 ):
     since = datetime.combine(date.today() - timedelta(days=days - 1), datetime.min.time())
     sales_q = db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= since)
@@ -130,7 +131,7 @@ def finance_summary(
 def create_expense(
     payload: ExpenseCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "pharmacist"])),
+    current_user: User = Depends(require_roles(["admin"])),
 ):
     exp = Expense(
         branch_id=payload.branch_id,
@@ -155,9 +156,12 @@ def create_expense(
 @router.get("/api/users")
 def list_users(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "pharmacist"])),
+    current_user: User = Depends(require_roles(["admin", "shift_manager"])),
 ):
-    users = db.query(User).options(joinedload(User.branch)).order_by(User.id.asc()).all()
+    q = db.query(User).options(joinedload(User.branch))
+    if current_user.role != "admin" and current_user.branch_id:
+        q = q.filter(User.branch_id == current_user.branch_id)  # a shift manager sees his own branch only
+    users = q.order_by(User.id.asc()).all()
     out = []
     for u in users:
         sales_stats = (
@@ -182,7 +186,7 @@ def list_users(
                 "is_active": u.is_active,
                 "last_login": u.last_login.isoformat() if u.last_login else None,
                 "sales_count": int(sales_stats[0] or 0),
-                "sales_total": money_float(D(sales_stats[1] or 0)),
+                "sales_total": money_float(D(sales_stats[1] or 0)) if current_user.role == "admin" else 0.0,
             }
         )
     return out
@@ -196,6 +200,10 @@ def create_user(
 ):
     if db.query(User).filter(User.username == payload.username.strip()).first():
         raise HTTPException(status_code=400, detail="Username already exists.")
+    if not valid_role(payload.role):
+        raise HTTPException(status_code=400, detail="Unknown role.")
+    if payload.branch_id is not None and not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
+        raise HTTPException(status_code=400, detail="Branch not found.")
     u = User(
         username=payload.username.strip(),
         password_hash=hash_password(payload.password),
@@ -226,6 +234,18 @@ def update_user(
     if not u:
         raise HTTPException(status_code=404, detail="User not found.")
     data = payload.model_dump(exclude_unset=True)
+    if "role" in data and not valid_role(data["role"]):
+        raise HTTPException(status_code=400, detail="Unknown role.")
+    if data.get("branch_id") is not None and not db.query(Branch.id).filter(Branch.id == data["branch_id"]).first():
+        raise HTTPException(status_code=400, detail="Branch not found.")
+    # Never leave the pharmacy without an active owner, and never let admins lock themselves out.
+    removes_admin = u.role == "admin" and (data.get("role", "admin") != "admin" or data.get("is_active") is False)
+    if removes_admin:
+        other_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != u.id).count()
+        if other_admins == 0:
+            raise HTTPException(status_code=400, detail="At least one active admin is required.")
+    if u.id == current_user.id and (data.get("role", u.role) != u.role or data.get("is_active") is False):
+        raise HTTPException(status_code=400, detail="You cannot change your own role or deactivate yourself.")
     pwd = data.pop("password", None)
     if pwd:
         u.password_hash = hash_password(pwd)
@@ -236,33 +256,76 @@ def update_user(
     return {"id": u.id, "username": u.username, "is_active": u.is_active}
 
 
+def _hours(a: Attendance) -> float:
+    """Worked hours of one attendance record. An open record counts until now."""
+    if not a.check_in:
+        return 0.0
+    end = a.check_out or datetime.now()
+    return round(max((end - a.check_in).total_seconds(), 0) / 3600, 2)
+
+
+def _attendance_row(a: Attendance) -> dict:
+    return {
+        "id": a.id,
+        "user_id": a.user_id,
+        "user_name_en": a.user.full_name_en if a.user else "",
+        "user_name_ar": a.user.full_name_ar if a.user else "",
+        "role": a.user.role if a.user else "",
+        "branch_name_en": a.branch.name_en if a.branch else "",
+        "work_date": a.work_date.isoformat(),
+        "check_in": a.check_in.isoformat() if a.check_in else None,
+        "check_out": a.check_out.isoformat() if a.check_out else None,
+        "hours": _hours(a),
+        "open": bool(a.check_in and not a.check_out),
+        "shift_name": a.shift_name,
+        "status": a.status,
+    }
+
+
 @router.get("/api/attendance")
 def list_attendance(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    q = db.query(Attendance).options(joinedload(Attendance.user), joinedload(Attendance.branch))
+    if current_user.role != "admin":
+        if current_user.role == "shift_manager" and current_user.branch_id:
+            q = q.filter(Attendance.branch_id == current_user.branch_id)
+        else:
+            q = q.filter(Attendance.user_id == current_user.id)  # everyone else sees only his own hours
+    rows = q.order_by(Attendance.work_date.desc(), Attendance.id.desc()).limit(60).all()
+    return [_attendance_row(a) for a in rows]
+
+
+@router.get("/api/attendance/me")
+def my_attendance(
+    month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """My own hours for a month (default: this month). Every role can read this, nothing else."""
+    today = date.today()
+    y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
+    if not 1 <= m <= 12:
+        raise HTTPException(status_code=400, detail="Invalid month.")
+    start = date(y, m, 1)
+    end = date(y + (m == 12), (m % 12) + 1, 1)
     rows = (
         db.query(Attendance)
         .options(joinedload(Attendance.user), joinedload(Attendance.branch))
+        .filter(Attendance.user_id == current_user.id, Attendance.work_date >= start, Attendance.work_date < end)
         .order_by(Attendance.work_date.desc(), Attendance.id.desc())
-        .limit(40)
         .all()
     )
-    return [
-        {
-            "id": a.id,
-            "user_id": a.user_id,
-            "user_name_en": a.user.full_name_en if a.user else "",
-            "user_name_ar": a.user.full_name_ar if a.user else "",
-            "branch_name_en": a.branch.name_en if a.branch else "",
-            "work_date": a.work_date.isoformat(),
-            "check_in": a.check_in.isoformat() if a.check_in else None,
-            "check_out": a.check_out.isoformat() if a.check_out else None,
-            "shift_name": a.shift_name,
-            "status": a.status,
-        }
-        for a in rows
-    ]
+    items = [_attendance_row(a) for a in rows]
+    open_now = next((i for i in items if i["open"]), None)
+    return {
+        "month": f"{y:04d}-{m:02d}",
+        "total_hours": round(sum(i["hours"] for i in items), 2),
+        "days_worked": len({i["work_date"] for i in items}),
+        "checked_in_now": bool(open_now),
+        "records": items,
+    }
 
 
 @router.post("/api/attendance/toggle")
@@ -388,7 +451,7 @@ def reports_analytics(
     total_sales_dec = sum((D(s.total_amount) for s in sales), Decimal("0"))
     total_profit_dec = sum((D(s.total_amount) - D(s.total_cost) for s in sales), Decimal("0"))
 
-    return {
+    result = {
         "summary": {
             "total_sales": money_float(total_sales_dec),
             "total_profit": money_float(total_profit_dec),
@@ -401,6 +464,13 @@ def reports_analytics(
         "employee_performance": employee_perf,
         "category_breakdown": categories,
     }
+    if not can_see_profit(current_user):
+        # Profit is for the owner only. Sales and quantities stay visible.
+        result["summary"].pop("total_profit", None)
+        result["highest_profit"] = []
+        result["most_sold"] = [{k: v for k, v in r.items() if k != "profit"} for r in most_sold]
+        result["least_sold"] = [{k: v for k, v in r.items() if k != "profit"} for r in least_sold]
+    return result
 
 
 @router.get("/api/reports/export")
@@ -411,6 +481,8 @@ def export_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
 ):
+    if report_type == "financial" and not can_see_profit(current_user):
+        raise HTTPException(status_code=403, detail="The financial report is for the owner only.")
     today = date.today()
     title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
     subtitle = f"Generated on {datetime.now().strftime('%Y-%m-%d %H:%M')}"
