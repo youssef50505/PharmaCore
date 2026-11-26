@@ -19,6 +19,7 @@ from ..models import (
     Sale,
     StockMovement,
     Supplier,
+    SupplierCreditNote,
     SupplierPayment,
     User,
 )
@@ -32,6 +33,7 @@ from ..schemas import (
     StocktakeItemIn,
     SupplierCreate,
     SupplierPaymentIn,
+    SupplierReturnIn,
     SupplierUpdate,
 )
 from ..security import get_current_user, log_audit, require_roles
@@ -539,6 +541,129 @@ def list_supplier_payments(
                 "po_number": po.po_number if po else None,
             }
         )
+    return out
+
+
+@router.post("/api/suppliers/{supplier_id}/returns")
+def return_to_supplier(
+    supplier_id: int,
+    payload: SupplierReturnIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    """Return stock (recall, overstock, damaged) to the supplier that delivered it and issue a credit note."""
+    with WRITE_LOCK:
+        sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+        if not sup:
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+        batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).first()
+        if not batch:
+            raise HTTPException(status_code=404, detail="Batch not found.")
+        if batch.supplier_id != sup.id:
+            raise HTTPException(status_code=400, detail="This batch was not supplied by this supplier.")
+        if batch.status != "active":
+            raise HTTPException(status_code=400, detail=f"Batch is {batch.status}; only active batches can be returned.")
+        if payload.quantity > batch.quantity:
+            raise HTTPException(status_code=400, detail=f"Only {batch.quantity} units are in stock for this batch.")
+        amount = money_round(D(payload.quantity) * D(batch.purchase_price))
+        bal = D(sup.balance_due)
+        applied = min(amount, bal) if bal > Decimal("0") else Decimal("0")
+        batch.quantity -= payload.quantity
+        if batch.quantity == 0:
+            batch.status = "returned"
+        seq_val = next_sequence_number(db, "credit_note", start_at=0)
+        cn = SupplierCreditNote(
+            credit_number=f"CN-{date.today().year}-{seq_val:04d}",
+            supplier_id=sup.id,
+            batch_id=batch.id,
+            purchase_order_id=batch.purchase_order_id,
+            medicine_id=batch.medicine_id,
+            quantity=payload.quantity,
+            amount=money_float(amount),
+            applied_amount=money_float(applied),
+            reason=payload.reason.strip(),
+            created_by=current_user.id,
+        )
+        db.add(cn)
+        db.add(
+            StockMovement(
+                medicine_id=batch.medicine_id,
+                batch_id=batch.id,
+                branch_id=batch.branch_id,
+                movement_type="return_supplier",
+                quantity_change=-payload.quantity,
+                unit_cost=batch.purchase_price,
+                reference_type="SUPPLIER_RETURN",
+                reference_id=sup.id,
+                reason=f"Returned to {sup.name_en}: {payload.reason.strip()}",
+                user_id=current_user.id,
+            )
+        )
+        sup.balance_due = money_float(bal - applied)
+        log_audit(db, "SUPPLIER_RETURN", "supplier", str(sup.id),
+                  f"{cn.credit_number}: {payload.quantity} units of batch {batch.batch_number}, credit {float(amount):.2f} EGP",
+                  user=current_user, severity="warning")
+        db.commit()
+        return {
+            "credit_number": cn.credit_number,
+            "amount": money_float(amount),
+            "applied_to_balance": money_float(applied),
+            "unapplied_credit": money_float(amount - applied),
+            "new_balance_due": sup.balance_due,
+        }
+
+
+@router.get("/api/suppliers/{supplier_id}/returnable-batches")
+def returnable_batches(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    if not db.query(Supplier.id).filter(Supplier.id == supplier_id).first():
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    batches = (
+        db.query(MedicineBatch)
+        .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch))
+        .filter(MedicineBatch.supplier_id == supplier_id, MedicineBatch.status == "active", MedicineBatch.quantity > 0)
+        .order_by(MedicineBatch.expiry_date.asc())
+        .all()
+    )
+    return [
+        {
+            "batch_id": b.id,
+            "batch_number": b.batch_number,
+            "medicine_name_en": b.medicine.name_en if b.medicine else "",
+            "medicine_name_ar": b.medicine.name_ar if b.medicine else "",
+            "branch_name_en": b.branch.name_en if b.branch else "",
+            "quantity": b.quantity,
+            "expiry_date": b.expiry_date.isoformat(),
+            "unit_cost": money_float(D(b.purchase_price)),
+        }
+        for b in batches
+    ]
+
+
+@router.get("/api/suppliers/{supplier_id}/credit-notes")
+def list_credit_notes(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    if not db.query(Supplier.id).filter(Supplier.id == supplier_id).first():
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    notes = (db.query(SupplierCreditNote).filter(SupplierCreditNote.supplier_id == supplier_id)
+             .order_by(SupplierCreditNote.created_at.desc(), SupplierCreditNote.id.desc()).all())
+    out = []
+    for n in notes:
+        med = db.query(Medicine).filter(Medicine.id == n.medicine_id).first() if n.medicine_id else None
+        out.append({
+            "id": n.id, "credit_number": n.credit_number, "quantity": n.quantity,
+            "amount": money_float(D(n.amount)), "applied_amount": money_float(D(n.applied_amount)),
+            "unapplied_credit": money_float(D(n.amount) - D(n.applied_amount)),
+            "reason": n.reason, "medicine_name_en": med.name_en if med else "",
+            "medicine_name_ar": med.name_ar if med else "",
+            "created_at": n.created_at.isoformat() if n.created_at else None,
+        })
     return out
 
 

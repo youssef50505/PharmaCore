@@ -374,6 +374,44 @@ class PurchaseTests(unittest.TestCase):
         self.assertEqual(len(r.json()), 2)
         self.assertEqual(self.call("admin", "GET", "/api/suppliers/999999/price-history").status_code, 404)
 
+    def test_18_supplier_return_credit_note(self):
+        sid = self.mk_supplier()
+        other = self.mk_supplier()
+        po_id = self.mk_po(sid, qty=10, cost=20.0)
+        self.receive(po_id, 10, batch="BRET")
+        db = SessionLocal()
+        try:
+            batch_id = db.query(MedicineBatch).filter(MedicineBatch.purchase_order_id == po_id).one().id
+        finally:
+            db.close()
+        ret = lambda s, q, **k: self.call(k.get("role", "admin"), "POST", f"/api/suppliers/{s}/returns",
+                                          {"batch_id": batch_id, "quantity": q, "reason": k.get("reason", "recall")})
+        rb = self.call("admin", "GET", f"/api/suppliers/{sid}/returnable-batches").json()
+        self.assertEqual([b["batch_id"] for b in rb], [batch_id])
+        self.assertEqual(rb[0]["quantity"], 10)
+        self.assertEqual(ret(sid, 11).status_code, 400)            # more than in stock
+        self.assertEqual(ret(other, 1).status_code, 400)           # wrong supplier
+        self.assertEqual(ret(sid, 1, role="pharmacist").status_code, 403)
+        r = ret(sid, 4)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["amount"], 80.0)
+        self.assertEqual(r.json()["applied_to_balance"], 80.0)
+        self.assertEqual(r.json()["new_balance_due"], 120.0)
+        self.assertEqual(self.supplier(sid)["balance_due"], 120.0)
+        # pay everything, then a return becomes unapplied credit and balance stays 0
+        self.call("admin", "POST", "/api/suppliers/payments", {"supplier_id": sid, "amount": 120})
+        r = ret(sid, 6)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["applied_to_balance"], 0.0)
+        self.assertEqual(r.json()["unapplied_credit"], 120.0)
+        self.assertEqual(self.supplier(sid)["balance_due"], 0.0)
+        # batch now empty and returned
+        self.assertEqual(ret(sid, 1).status_code, 400)
+        notes = self.call("admin", "GET", f"/api/suppliers/{sid}/credit-notes").json()
+        self.assertEqual(len(notes), 2)
+        self.assertEqual(notes[0]["unapplied_credit"], 120.0)
+        self.assertNotEqual(notes[0]["credit_number"], notes[1]["credit_number"])
+
 
 if __name__ == "__main__":
     unittest.main()
