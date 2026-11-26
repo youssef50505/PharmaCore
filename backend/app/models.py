@@ -66,6 +66,9 @@ class User(Base):
     # Bumped when the password changes, so a password change ends every earlier session.
     token_version = Column(Integer, nullable=False, default=0)
     last_login = Column(DateTime, nullable=True)
+    # Quick-switch PIN for the shared computer (pbkdf2 hash, never the PIN itself).
+    pin_hash = Column(String(255), default="")
+    pin_set_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=local_now)
 
     branch = relationship("Branch")
