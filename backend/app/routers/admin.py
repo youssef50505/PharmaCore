@@ -44,7 +44,7 @@ from ..schemas import (
 )
 from ..permissions import OVERRIDE_KEYS, can_see_profit, effective_roles, parse_override_list, permissions_for, valid_role
 from ..settings_rules import audit_summary, validate_settings
-from ..alerts import scan_alerts, scan_if_due, visible_notifications as _visible_notifications
+from ..alerts import MUTABLE_CATEGORIES, get_muted, scan_alerts, scan_if_due, set_muted, visible_notifications as _visible_notifications
 from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
 from ..services import (
     D,
@@ -1330,6 +1330,27 @@ def list_notifications(
     ]
 
 
+@router.get("/api/notifications/preferences")
+def get_notification_preferences(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return {"muted": get_muted(db, current_user), "categories": list(MUTABLE_CATEGORIES)}
+
+
+@router.put("/api/notifications/preferences")
+def put_notification_preferences(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Mute alert types for yourself only. Other users and the alert rules themselves are not affected."""
+    muted = payload.get("muted")
+    if not isinstance(muted, list) or any(not isinstance(c, str) or c not in MUTABLE_CATEGORIES for c in muted):
+        raise HTTPException(status_code=422, detail="muted must be a list of: " + ", ".join(MUTABLE_CATEGORIES))
+    return {"muted": set_muted(db, current_user, muted)}
+
+
 @router.post("/api/notifications/scan")
 def scan_notifications_now(
     db: Session = Depends(get_db),
@@ -1748,7 +1769,7 @@ def get_settings(
     current_user: User = Depends(get_current_user),
 ):
     rows = db.query(SystemSetting).all()
-    return {r.key: r.value for r in rows}
+    return {r.key: r.value for r in rows if not r.key.startswith("alert_mute_user_")}
 
 
 @router.put("/api/settings")
