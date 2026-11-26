@@ -11,6 +11,7 @@ from ..database import WRITE_LOCK, get_db
 from ..models import (
     Branch,
     Customer,
+    Driver,
     Medicine,
     MedicineBatch,
     MedicineImage,
@@ -906,6 +907,17 @@ def create_sale(
         seq_val = next_sequence_number(db, "invoice", start_at=1060)
         invoice_number = f"INV-{date.today().year}-{seq_val}"
 
+        order_type = "delivery" if (payload.order_type or "").lower() == "delivery" else "pickup"
+        driver = None
+        eff_address = (payload.customer_address.strip() or (customer.address if customer else "") or "").strip()
+        if order_type == "delivery":
+            if not payload.driver_id:
+                raise HTTPException(status_code=400, detail="اختر سائق التوصيل.")
+            driver = db.query(Driver).filter(Driver.id == payload.driver_id, Driver.is_active == True).first()
+            if not driver:
+                raise HTTPException(status_code=400, detail="السائق غير موجود أو غير نشط.")
+            if not eff_address:
+                raise HTTPException(status_code=400, detail="العنوان مطلوب للتوصيل.")
         sale = Sale(
             invoice_number=invoice_number,
             idempotency_key=idem_key,
@@ -925,7 +937,15 @@ def create_sale(
             loyalty_points_earned=int(total_amount // Decimal("20")) if customer else 0,
             loyalty_points_redeemed=payload.redeem_loyalty_points if customer else 0,
             notes=payload.notes,
+            customer_name=((customer.name_en or customer.name_ar) if customer else payload.customer_name.strip())[:140],
+            customer_phone=((customer.phone or "") if customer else payload.customer_phone.strip())[:40],
+            customer_address=(payload.customer_address.strip() or (customer.address if customer else "") or "")[:255],
+            order_type=order_type,
+            driver_id=driver.id if driver else None,
+            driver_name=(driver.name if driver else "")[:140],
         )
+        if customer and payload.customer_address.strip() and payload.customer_address.strip() != (customer.address or ""):
+            customer.address = payload.customer_address.strip()[:255]
         db.add(sale)
         db.flush()
 
@@ -1110,6 +1130,13 @@ def _serialize_sale(sale: Sale) -> dict:
         "loyalty_points_earned": sale.loyalty_points_earned,
         "loyalty_points_redeemed": sale.loyalty_points_redeemed,
         "notes": sale.notes,
+        "order_type": sale.order_type or "pickup",
+        "driver_id": sale.driver_id,
+        "driver_name": sale.driver_name or "",
+        "customer_code": str(sale.customer_id) if sale.customer_id else "",
+        "customer_name": sale.customer_name or (((sale.customer.name_en or sale.customer.name_ar) if sale.customer else "")),
+        "customer_phone": sale.customer_phone or (sale.customer.phone if sale.customer else ""),
+        "customer_address": sale.customer_address or (sale.customer.address if sale.customer else "") or "",
         "created_at": sale.created_at.isoformat(),
         "items": [
             {
