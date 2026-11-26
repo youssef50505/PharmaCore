@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
-from sqlalchemy import func, or_, update
+from sqlalchemy import and_, false, func, or_, update
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
@@ -20,6 +20,7 @@ from ..models import (
     Sale,
     SaleItem,
     Shift,
+    ShiftMember,
     StockMovement,
     User,
 )
@@ -193,6 +194,8 @@ def dashboard_summary(
     # Roles that work the counter get their own sales dashboard instead of the pharmacy-wide one.
     if current_user.role in ("pharmacist", "assistant", "cashier"):
         return _my_sales_dashboard(db, current_user, period)
+    if current_user.role == "shift_manager" and not can_see_profit(current_user):
+        return _my_shift_dashboard(db, current_user, period)
     data = _dashboard_data(branch_id, period, db, current_user)
     data["role_view"] = {"admin": "owner", "shift_manager": "shift", "delivery": "hours"}.get(current_user.role, "stock")
     if current_user.role == "shift_manager":
@@ -284,10 +287,18 @@ def _recent_transactions(sales_q, limit: int = 8) -> list:
     ]
 
 
+def _own_shift_ids(db: Session, user: User) -> list:
+    """Shifts this person opened or worked in as a member."""
+    opened = [r[0] for r in db.query(Shift.id).filter(Shift.opened_by == user.id).all()]
+    member = [r[0] for r in db.query(ShiftMember.shift_id).filter(ShiftMember.user_id == user.id).all()]
+    return sorted(set(opened) | set(member))
+
+
 def _shift_results(db: Session, current_user: User, limit: int = 7) -> list:
-    """Recent shifts of the shift manager's branch with their sales result.
+    """Recent shifts the shift manager took part in, with their sales result.
     Cash drawer figures (expected/counted/difference) stay owner-only on purpose."""
     q = db.query(Shift).options(joinedload(Shift.opener)).order_by(Shift.opened_at.desc())
+    q = q.filter(Shift.id.in_(_own_shift_ids(db, current_user) or [0]))
     if current_user.branch_id:
         q = q.filter(Shift.branch_id == current_user.branch_id)
     out = []
@@ -332,6 +343,29 @@ def _my_sales_dashboard(db: Session, current_user: User, period: str) -> dict:
         },
         "sales_chart": _sales_chart(sales_q, today, period, with_profit=False),
         "recent_transactions": _recent_transactions(sales_q),
+    }
+
+
+def _my_shift_dashboard(db: Session, current_user: User, period: str) -> dict:
+    """Shift manager dashboard: sales totals of his own shifts only. No profit, cost or stock figures."""
+    today = date.today()
+    today_start = datetime.combine(today, datetime.min.time())
+    shifts = db.query(Shift).filter(Shift.id.in_(_own_shift_ids(db, current_user) or [0])).all()
+    windows = [
+        and_(Sale.branch_id == s.branch_id, Sale.created_at >= s.opened_at, Sale.created_at <= (s.closed_at or datetime.now()))
+        for s in shifts if s.opened_at
+    ]
+    sales_q = db.query(Sale).filter(Sale.status == "completed", or_(*windows) if windows else false())
+    today_sales = sales_q.filter(Sale.created_at >= today_start).all()
+    return {
+        "role_view": "shift",
+        "kpis": {
+            "total_sales_today": money_float(sum((D(s.total_amount) for s in today_sales), Decimal("0"))),
+            "transactions_today": len(today_sales),
+        },
+        "sales_chart": _sales_chart(sales_q, today, period, with_profit=False),
+        "recent_transactions": _recent_transactions(sales_q),
+        "shift_results": _shift_results(db, current_user),
     }
 
 
@@ -1313,7 +1347,7 @@ def list_sales(
     status: str = Query(default=""),
     limit: int = Query(default=60, le=200),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "cashier", "inventory_manager"])),
 ):
     q = (
         db.query(Sale)
@@ -1336,7 +1370,7 @@ def list_sales(
 def refund_sale(
     sale_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "pharmacist"])),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "cashier"])),
 ):
     with WRITE_LOCK:
         # Atomic compare-and-swap prevents concurrent double-refund stock inflation!
@@ -1422,4 +1456,5 @@ def download_sale_receipt_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename={sale.invoice_number}.pdf"},
     )
+
 
