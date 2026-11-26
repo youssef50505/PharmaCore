@@ -3,6 +3,7 @@ import { Clock, LogIn, LogOut } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { OnNowPanel } from '../components/OnNowPanel';
+import { SessionHoursPanel } from '../components/SessionHoursPanel';
 
 interface HoursData {
   month: string;
@@ -102,6 +103,7 @@ export const HoursPage: React.FC = () => {
           </tbody>
         </table>
       </div>
+      {canReport && <SessionHoursPanel month={month} />}
       {canReport && report && (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <div className="p-4 border-b border-slate-100">
