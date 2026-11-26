@@ -36,9 +36,11 @@ export const ReportsPage: React.FC = () => {
     apiRequest(`/api/reports/employee-sales?${qs.toString()}`).then(setEmpData).catch((e) => notify(e.message, 'error'));
   }, [canViewStaff, empFrom, empTo, selectedBranchId]);
 
+  const [attMonth, setAttMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const dl = async (type: string, fmt: 'pdf' | 'xlsx') => {
     try {
       const qs = new URLSearchParams({ report_type: type, fmt });
+      if (type === 'attendance') qs.set('month', attMonth);
       if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
       await apiDownload(`/api/reports/export?${qs.toString()}`, `pharmacore_${type}.${fmt}`);
     } catch (err: any) {
@@ -56,6 +58,28 @@ export const ReportsPage: React.FC = () => {
           {lang === 'ar' ? 'مركز تصدير التقارير (PDF و Excel)' : 'One-Click Export Center (PDF & Excel)'}
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {canViewStaff && (
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-800">
+                {lang === 'ar' ? 'تقرير الحضور (شيت المرتبات)' : 'Attendance (payroll sheet)'}
+                <input type="month" value={attMonth} onChange={(e) => setAttMonth(e.target.value)} className="mt-1 block px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-normal" />
+              </div>
+              <div className="flex gap-1.5 shrink-0">
+                <button
+                  onClick={() => dl('attendance', 'pdf')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" /> PDF
+                </button>
+                <button
+                  onClick={() => dl('attendance', 'xlsx')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
+                </button>
+              </div>
+            </div>
+          )}
           {REPORT_EXPORTS.map((r) => (
             <div key={r.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-800">{lang === 'ar' ? r.ar : r.en}</div>
