@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 import jwt
 from fastapi import Depends, HTTPException, Request, status
+from starlette.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 from .database import DATA_DIR, get_db
@@ -197,14 +198,18 @@ async def branch_scope(request: Request, db: Session = Depends(get_db)):
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("bearer "):
         return
-    try:
+    def _lookup():
         payload = jwt.decode(auth[7:].strip(), SECRET_KEY, algorithms=[ALGORITHM])
         user = db.query(User).filter(User.id == int(payload.get("sub", 0)), User.is_active == True).first()
+        return (user.role, user.branch_id) if user else None
+
+    try:
+        found = await run_in_threadpool(_lookup)  # keep the blocking query off the event loop
     except Exception:
         return
-    if not user or user.role == "admin" or not user.branch_id:
+    if not found or found[0] == "admin" or not found[1]:
         return
-    own = user.branch_id
+    own = found[1]
 
     def _bad(value) -> bool:
         try:
