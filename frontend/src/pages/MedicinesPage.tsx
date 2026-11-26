@@ -14,6 +14,7 @@ import {
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
+import { MedImage, shrinkImage } from '../components/MedImage';
 
 const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
 const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel', 'Cream', 'Drops', 'Solution', 'Suppository'];
@@ -32,6 +33,8 @@ export const MedicinesPage: React.FC = () => {
   const [historyMed, setHistoryMed] = useState<MedicineItem | null>(null);
   const [historyRows, setHistoryRows] = useState<any[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
+  const photoRef = useRef<HTMLInputElement>(null);
+  const [photoData, setPhotoData] = useState<string | null>(null); // new photo chosen (data URL)
 
   const canManage = user && ['admin', 'pharmacist', 'inventory_manager'].includes(user.role);
 
@@ -46,6 +49,8 @@ export const MedicinesPage: React.FC = () => {
     dosage_form: 'Tablet',
     strength: '',
     package_size: '',
+    strips_per_box: 1,
+    tablets_per_strip: 1,
     purchase_price: 0,
     selling_price: 0,
     min_stock: 15,
@@ -86,6 +91,7 @@ export const MedicinesPage: React.FC = () => {
   }, [search, category, lowStockOnly, selectedBranchId]);
 
   const openNew = () => {
+    setPhotoData(null);
     setEditing(null);
     setForm({
       name_en: '',
@@ -98,6 +104,8 @@ export const MedicinesPage: React.FC = () => {
       dosage_form: 'Tablet',
       strength: '',
       package_size: '',
+    strips_per_box: 1,
+    tablets_per_strip: 1,
       purchase_price: 50,
       selling_price: 70,
       min_stock: 15,
@@ -111,6 +119,7 @@ export const MedicinesPage: React.FC = () => {
   };
 
   const openEdit = (m: MedicineItem) => {
+    setPhotoData(null);
     setEditing(m);
     setForm({
       name_en: m.name_en,
@@ -123,6 +132,8 @@ export const MedicinesPage: React.FC = () => {
       dosage_form: m.dosage_form,
       strength: m.strength,
       package_size: m.package_size,
+      strips_per_box: m.strips_per_box || 1,
+      tablets_per_strip: m.tablets_per_strip || 1,
       purchase_price: m.purchase_price,
       selling_price: m.selling_price,
       min_stock: m.min_stock,
@@ -138,7 +149,9 @@ export const MedicinesPage: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      let savedId: number | null = null;
       if (editing) {
+        savedId = editing.id;
         await apiRequest(`/api/medicines/${editing.id}`, {
           method: 'PUT',
           body: JSON.stringify({
@@ -152,6 +165,8 @@ export const MedicinesPage: React.FC = () => {
             dosage_form: form.dosage_form,
             strength: form.strength,
             package_size: form.package_size,
+            strips_per_box: Number(form.strips_per_box) || 1,
+            tablets_per_strip: Number(form.tablets_per_strip) || 1,
             purchase_price: Number(form.purchase_price),
             selling_price: Number(form.selling_price),
             min_stock: Number(form.min_stock),
@@ -161,10 +176,12 @@ export const MedicinesPage: React.FC = () => {
         });
         notify(lang === 'ar' ? 'تم تحديث بيانات الدواء' : 'Medicine updated successfully');
       } else {
-        await apiRequest('/api/medicines', {
+        const created = await apiRequest<MedicineItem>('/api/medicines', {
           method: 'POST',
           body: JSON.stringify({
             ...form,
+            strips_per_box: Number(form.strips_per_box) || 1,
+            tablets_per_strip: Number(form.tablets_per_strip) || 1,
             purchase_price: Number(form.purchase_price),
             selling_price: Number(form.selling_price),
             min_stock: Number(form.min_stock),
@@ -173,7 +190,16 @@ export const MedicinesPage: React.FC = () => {
             expiry_date: form.expiry_date || null,
           }),
         });
+        savedId = created.id;
         notify(lang === 'ar' ? 'تمت إضافة الدواء والتشغيلة بنجاح' : 'Medicine & initial batch created');
+      }
+      // Photo is optional: a failed upload never blocks the medicine itself.
+      if (photoData && savedId) {
+        try {
+          await apiRequest(`/api/medicines/${savedId}/image`, { method: 'PUT', body: JSON.stringify({ data_url: photoData }) });
+        } catch (imgErr: any) {
+          notify((lang === 'ar' ? 'تم الحفظ لكن الصورة لم تُرفع: ' : 'Saved, but photo failed: ') + imgErr.message, 'info');
+        }
       }
       setModalOpen(false);
       load();
@@ -326,6 +352,7 @@ export const MedicinesPage: React.FC = () => {
                 <tr key={m.id} className="hover:bg-slate-50/70">
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
+                      <MedImage src={m.image_url} name={m.name_en} size={40} />
                       <span className="font-bold text-slate-900">{pick(m.name_en, m.name_ar)}</span>
                       {m.requires_prescription && (
                         <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">Rx</span>
@@ -452,6 +479,37 @@ export const MedicinesPage: React.FC = () => {
               <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg hover:bg-slate-100"><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
+              <div className="sm:col-span-2 flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-dashed border-slate-300">
+                {photoData ? (
+                  <img src={photoData} alt="" className="w-16 h-16 rounded-lg object-contain bg-white border border-slate-200" />
+                ) : (
+                  <MedImage src={editing?.image_url} name={form.name_en || '?'} size={64} />
+                )}
+                <div className="flex-1">
+                  <div className="text-xs font-semibold text-slate-700">{lang === 'ar' ? 'صورة العلبة (اختياري)' : 'Box photo (optional)'}</div>
+                  <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'بتتصغّر تلقائياً. تقدر تتخطاها وتضيفها بعدين.' : 'Resized automatically. You can skip it and add it later.'}</div>
+                </div>
+                <input
+                  ref={photoRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    try {
+                      setPhotoData(await shrinkImage(f));
+                    } catch {
+                      notify(lang === 'ar' ? 'تعذّر قراءة الصورة' : 'Could not read the image', 'error');
+                    }
+                    e.target.value = '';
+                  }}
+                />
+                <button type="button" onClick={() => photoRef.current?.click()} className="px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">
+                  {lang === 'ar' ? 'اختر / صوّر' : 'Choose / Take photo'}
+                </button>
+              </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">English Name *</label>
                 <input required value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
@@ -495,6 +553,14 @@ export const MedicinesPage: React.FC = () => {
               <div>
                 <label className="text-xs font-semibold text-slate-600">Package Size</label>
                 <input value={form.package_size} onChange={(e) => setForm({ ...form, package_size: e.target.value })} placeholder="e.g. 20 Tablets" className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'عدد الأشرطة في العلبة' : 'Strips per box'}</label>
+                <input type="number" min={1} value={form.strips_per_box} onChange={(e) => setForm({ ...form, strips_per_box: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'عدد الأقراص في الشريط (أو في العلبة لو شريط واحد)' : 'Tablets per strip (per box if 1 strip)'}</label>
+                <input type="number" min={1} value={form.tablets_per_strip} onChange={(e) => setForm({ ...form, tablets_per_strip: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">Purchase Price (EGP) *</label>
@@ -647,3 +713,4 @@ export const MedicinesPage: React.FC = () => {
     </div>
   );
 };
+

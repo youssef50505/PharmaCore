@@ -13,6 +13,7 @@ from ..models import (
     Customer,
     Medicine,
     MedicineBatch,
+    MedicineImage,
     Notification,
     PurchaseOrder,
     Sale,
@@ -34,6 +35,11 @@ from ..security import (
 from ..services import (
     D,
     allocate_fefo_batches,
+    allocate_fefo_tablets,
+    deduct_tablets,
+    restore_tablets,
+    tablets_per_box,
+    unit_size,
     atomic_deduct_batch,
     build_sale_receipt_pdf,
     get_settings_dict,
@@ -357,6 +363,52 @@ def list_medicines(
     return items
 
 
+MAX_IMAGE_BYTES = 100 * 1024
+
+
+@router.get("/api/medicines/{medicine_id}/image")
+def get_medicine_image(medicine_id: int, db: Session = Depends(get_db)):
+    """Public on purpose: <img> tags cannot send the login token. Box photos are not sensitive."""
+    row = db.query(MedicineImage).filter(MedicineImage.medicine_id == medicine_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="No image.")
+    import base64
+    header, _, b64 = row.data_url.partition(",")
+    mime = header.split(";")[0].replace("data:", "") or "image/jpeg"
+    return Response(content=base64.b64decode(b64), media_type=mime, headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.put("/api/medicines/{medicine_id}/image")
+def set_medicine_image(
+    medicine_id: int,
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    import base64
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if not med:
+        raise HTTPException(status_code=404, detail="Medicine not found.")
+    data_url = str(payload.get("data_url") or "")
+    if not data_url.startswith(("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")):
+        raise HTTPException(status_code=400, detail="Image must be JPEG, PNG or WebP.")
+    try:
+        raw = base64.b64decode(data_url.split(",", 1)[1], validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid image data.")
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=400, detail="Image is larger than 100 KB after resizing.")
+    row = db.query(MedicineImage).filter(MedicineImage.medicine_id == medicine_id).first()
+    if row:
+        row.data_url = data_url
+    else:
+        db.add(MedicineImage(medicine_id=medicine_id, data_url=data_url))
+    med.image_url = f"/api/medicines/{medicine_id}/image?v={int(datetime.now().timestamp())}"
+    log_audit(db, "MEDICINE_IMAGE_SET", "medicine", str(medicine_id), "Box photo updated", user=current_user)
+    db.commit()
+    return {"image_url": med.image_url}
+
+
 @router.get("/api/medicines/barcode/{barcode}")
 def lookup_medicine_by_barcode(
     barcode: str,
@@ -522,6 +574,8 @@ def create_medicine(
         storage_requirements=payload.storage_requirements.strip(),
         image_url=payload.image_url.strip(),
         requires_prescription=payload.requires_prescription,
+        strips_per_box=payload.strips_per_box,
+        tablets_per_strip=payload.tablets_per_strip,
     )
     db.add(med)
     db.flush()
@@ -724,20 +778,33 @@ def create_sale(
         total_cost = Decimal("0")
         prepared_allocations = []
 
+        seen_medicines = set()
         for item in payload.items:
+            if item.medicine_id in seen_medicines:
+                raise HTTPException(status_code=400, detail="Each medicine can appear once on the invoice. Change its quantity instead.")
+            seen_medicines.add(item.medicine_id)
             med = db.query(Medicine).filter(Medicine.id == item.medicine_id, Medicine.is_active == True).first()
             if not med:
                 raise HTTPException(status_code=404, detail=f"Medicine #{item.medicine_id} not found.")
-            try:
-                allocs = allocate_fefo_batches(db, med.id, payload.branch_id, item.quantity)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=f"{med.name_en}: {exc}")
-
-            # Compute exact line gross respecting pricing policy (batch_price vs default_price)
-            line_gross = Decimal("0")
-            for batch, take_qty in allocs:
-                unit_sell = D(batch.selling_price) if (pricing_policy == "batch_price" and batch.selling_price is not None) else D(med.selling_price)
-                line_gross += money_round(unit_sell * D(take_qty))
+            unit = (item.unit or "box").lower()
+            if unit == "box":
+                try:
+                    allocs = allocate_fefo_batches(db, med.id, payload.branch_id, item.quantity)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=f"{med.name_en}: {exc}")
+                # Exact line gross respecting pricing policy (batch_price vs default_price)
+                line_gross = Decimal("0")
+                for batch, take_qty in allocs:
+                    unit_sell = D(batch.selling_price) if (pricing_policy == "batch_price" and batch.selling_price is not None) else D(med.selling_price)
+                    line_gross += money_round(unit_sell * D(take_qty))
+            else:
+                try:
+                    usize = unit_size(med, unit)
+                    allocs = allocate_fefo_tablets(db, med, payload.branch_id, item.quantity * usize)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=f"{med.name_en}: {exc}")
+                price_per_unit = money_round(D(med.selling_price) * D(usize) / D(tablets_per_box(med)))
+                line_gross = money_round(price_per_unit * D(item.quantity))
 
             item_disc = money_round(D(item.discount_amount))
             if item_disc > line_gross:
@@ -746,7 +813,7 @@ def create_sale(
             gross_subtotal += line_gross
             total_item_discounts += item_disc
             net_subtotal += (line_gross - item_disc)
-            prepared_allocations.append((med, item, allocs, item_disc))
+            prepared_allocations.append((med, item, allocs, item_disc, unit, line_gross))
 
         loyalty_discount = Decimal("0")
         customer = None
@@ -770,6 +837,13 @@ def create_sale(
                     detail="Cashiers cannot apply combined discounts exceeding 10% without pharmacist/admin approval.",
                 )
 
+        # Pharmacists are capped at 20%; only admins may go higher. Nobody can discount more than the invoice is worth.
+        if current_user.role == "pharmacist" and gross_subtotal > Decimal("0"):
+            if (combined_manual_discount / gross_subtotal) > Decimal("0.20"):
+                raise HTTPException(status_code=403, detail="Discounts above 20% need an admin.")
+        if combined_manual_discount + loyalty_discount > gross_subtotal:
+            raise HTTPException(status_code=400, detail="Total discount cannot exceed the invoice value.")
+
         total_invoice_discount = invoice_disc + loyalty_discount
         if total_invoice_discount > net_subtotal:
             total_invoice_discount = net_subtotal
@@ -779,10 +853,20 @@ def create_sale(
         total_amount = money_round(taxable + tax_amount)
         paid_dec = money_round(D(payload.amount_paid))
 
-        if payload.payment_method != "credit" and paid_dec < total_amount:
+        # Vodafone/Orange Cash: the customer pays a fee on top (default 1%, setting wallet_fee_pct), shown as its own line.
+        wallet_fee = Decimal("0")
+        if payload.payment_method == "wallet":
+            try:
+                fee_pct = Decimal(str(settings.get("wallet_fee_pct", "1") or "0"))
+            except Exception:
+                fee_pct = Decimal("1")
+            wallet_fee = money_round(total_amount * fee_pct / Decimal("100"))
+        amount_due = total_amount + wallet_fee
+
+        if payload.payment_method != "credit" and paid_dec < amount_due:
             raise HTTPException(status_code=400, detail="Amount paid is less than total amount.")
 
-        change_amount = max(Decimal("0"), money_round(paid_dec - total_amount))
+        change_amount = max(Decimal("0"), money_round(paid_dec - amount_due))
 
         seq_val = next_sequence_number(db, "invoice", start_at=1060)
         invoice_number = f"INV-{date.today().year}-{seq_val}"
@@ -790,6 +874,7 @@ def create_sale(
         sale = Sale(
             invoice_number=invoice_number,
             idempotency_key=idem_key,
+            wallet_fee=money_float(wallet_fee),
             branch_id=payload.branch_id,
             customer_id=customer.id if customer else None,
             cashier_id=current_user.id,
@@ -809,8 +894,61 @@ def create_sale(
         db.add(sale)
         db.flush()
 
-        for med, item_in, allocs, item_disc in prepared_allocations:
-            for batch, take_qty in allocs:
+        for med, item_in, allocs, item_disc, unit, line_gross in prepared_allocations:
+            if unit != "box":
+                tpb = tablets_per_box(med)
+                total_tabs = sum(t for _, t in allocs)
+                line_net = line_gross - item_disc
+                per_tab_sell = D(med.selling_price) / D(tpb)
+                done_total = Decimal("0")
+                done_disc = Decimal("0")
+                for i, (batch, take_tabs) in enumerate(allocs):
+                    try:
+                        deduct_tablets(batch, take_tabs, tpb)
+                    except ValueError as exc:
+                        db.rollback()
+                        raise HTTPException(status_code=409, detail=str(exc))
+                    unit_cost = D(batch.purchase_price if batch.purchase_price is not None else med.purchase_price) / D(tpb)
+                    total_cost += money_round(unit_cost * D(take_tabs))
+                    if i == len(allocs) - 1:
+                        portion_disc = item_disc - done_disc
+                        portion_total = line_net - done_total
+                    else:
+                        portion_disc = money_round(item_disc * D(take_tabs) / D(total_tabs))
+                        portion_total = money_round(line_net * D(take_tabs) / D(total_tabs))
+                    done_disc += portion_disc
+                    done_total += portion_total
+                    db.add(
+                        SaleItem(
+                            sale_id=sale.id,
+                            medicine_id=med.id,
+                            batch_id=batch.id,
+                            medicine_name_en=med.name_en,
+                            medicine_name_ar=med.name_ar,
+                            batch_number=batch.batch_number,
+                            quantity=take_tabs,
+                            unit="tablet",
+                            unit_price=float(round(per_tab_sell, 4)),
+                            unit_cost=float(round(unit_cost, 4)),
+                            discount_amount=money_float(portion_disc),
+                            line_total=money_float(max(Decimal("0"), portion_total)),
+                        )
+                    )
+                    db.add(
+                        StockMovement(
+                            medicine_id=med.id,
+                            batch_id=batch.id,
+                            branch_id=payload.branch_id,
+                            movement_type="sale",
+                            quantity_change=-take_tabs,
+                            unit_cost=float(round(unit_cost, 4)),
+                            reference_type="SALE",
+                            reference_id=sale.id,
+                            reason=f"POS Sale {invoice_number} (FEFO, {take_tabs} tablets)",
+                            user_id=current_user.id,
+                        )
+                    )
+            for batch, take_qty in (allocs if unit == "box" else []):
                 try:
                     atomic_deduct_batch(db, batch.id, take_qty)
                 except ValueError as exc:
@@ -932,6 +1070,7 @@ def _serialize_sale(sale: Sale) -> dict:
         "amount_paid": sale.amount_paid,
         "change_amount": sale.change_amount,
         "payment_method": sale.payment_method,
+        "wallet_fee": sale.wallet_fee or 0.0,
         "status": sale.status,
         "loyalty_points_earned": sale.loyalty_points_earned,
         "loyalty_points_redeemed": sale.loyalty_points_redeemed,
@@ -945,6 +1084,7 @@ def _serialize_sale(sale: Sale) -> dict:
                 "medicine_name_ar": it.medicine_name_ar,
                 "batch_number": it.batch_number,
                 "quantity": it.quantity,
+                "unit": it.unit or "box",
                 "unit_price": it.unit_price,
                 "unit_cost": it.unit_cost,
                 "discount_amount": it.discount_amount,
@@ -1006,7 +1146,12 @@ def refund_sale(
             .first()
         )
         for it in sale.items:
-            if it.batch_id:
+            if it.batch_id and (it.unit or "box") == "tablet":
+                rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).first()
+                rm = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
+                if rb and rm:
+                    restore_tablets(rb, it.quantity, tablets_per_box(rm))
+            elif it.batch_id:
                 db.execute(
                     update(MedicineBatch)
                     .where(MedicineBatch.id == it.batch_id)
@@ -1065,3 +1210,4 @@ def download_sale_receipt_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename={sale.invoice_number}.pdf"},
     )
+
