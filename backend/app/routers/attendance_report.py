@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Attendance, User
+from ..models import Attendance, Leave, User
 from ..security import get_current_user
 
 router = APIRouter()
@@ -74,6 +74,14 @@ def attendance_report(
 
     recs = db.query(Attendance).filter(Attendance.work_date >= first, Attendance.work_date <= last,
                                        Attendance.user_id.in_([u.id for u in users] or [0])).all()
+    leaves = db.query(Leave).filter(Leave.date_from <= last, Leave.date_to >= first,
+                                    Leave.user_id.in_([u.id for u in users] or [0])).all()
+    leave_days_by_user: dict[int, dict] = {}
+    for l in leaves:
+        d = max(l.date_from, first)
+        while d <= min(l.date_to, last):
+            leave_days_by_user.setdefault(l.user_id, {})[d] = l.kind
+            d += timedelta(days=1)
     by_user: dict[int, dict[date, list[Attendance]]] = {}
     for a in recs:
         by_user.setdefault(a.user_id, {}).setdefault(a.work_date, []).append(a)
@@ -84,6 +92,8 @@ def attendance_report(
         weekly_off = parse_weekly_off(u.weekly_off)
         days = by_user.get(u.id, {})
         late_days, early_days, absent_days, overtime_days, unclosed_days = [], [], [], [], []
+        user_leave_days = leave_days_by_user.get(u.id, {})
+        leave_list = [{"date": d.isoformat(), "kind": k} for d, k in sorted(user_leave_days.items()) if d.weekday() not in weekly_off]
         late_min = early_min = overtime_min = 0
         hours = 0.0
         for d, rows in days.items():
@@ -107,6 +117,9 @@ def attendance_report(
             d = first
             while d <= last:
                 if d.weekday() not in weekly_off and d >= created:
+                    if d in user_leave_days:  # approved leave is not an absence
+                        d += timedelta(days=1)
+                        continue
                     s, e = _day_bounds(d, *sched)
                     rows = [a for a in days.get(d, []) if a.check_in]
                     if rows:
@@ -152,5 +165,7 @@ def attendance_report(
             "overtime_days": overtime_days,
             "unclosed_days": unclosed_days,
             "weekly_off": u.weekly_off or "Friday",
+            "leave_count": len(leave_list),
+            "leave_days": leave_list,
         })
     return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
