@@ -1,3 +1,4 @@
+import { na } from '../na';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Search,
@@ -358,18 +359,18 @@ export const MedicinesPage: React.FC = () => {
                         <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">Rx</span>
                       )}
                     </div>
-                    <div className="text-xs text-slate-500">{m.active_ingredient} • {m.manufacturer}</div>
-                    <div className="text-[11px] text-slate-400">{lang === 'ar' ? m.name_en : m.name_ar}</div>
+                    <div className="text-xs text-slate-500">{na(m.active_ingredient)} • {na(m.manufacturer)}</div>
+                    <div className="text-[11px] text-slate-400">{na(lang === 'ar' ? m.name_en : m.name_ar)}</div>
                   </td>
                   <td className="px-4 py-3">
-                    <div className="font-mono text-xs text-slate-700">{m.barcode}</div>
+                    <div className="font-mono text-xs text-slate-700">{na(m.barcode)}</div>
                     <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
-                      {m.category}
+                      {na(m.category)}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-700">
-                    <div className="font-semibold">{m.dosage_form} • {m.strength}</div>
-                    <div className="text-slate-400">{m.package_size}</div>
+                    <div className="font-semibold">{na(m.dosage_form)} • {na(m.strength)}</div>
+                    <div className="text-slate-400">{na(m.package_size)}</div>
                   </td>
                   <td className="px-4 py-3 text-end">
                     <div className="font-bold text-teal-700">{money(m.selling_price)}</div>

@@ -19,6 +19,7 @@ import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem, SaleRecord } from '../types';
 import { MedImage } from '../components/MedImage';
+import { na } from '../na';
 
 type Unit = 'box' | 'strip' | 'tablet';
 
@@ -1040,14 +1041,14 @@ export const POSPage: React.FC = () => {
                 <div className="text-[11px] text-slate-400">{new Date(receiptSale.created_at).toLocaleString()}</div>
               </div>
               <div className="text-center text-[11px] font-bold border-b border-dashed border-slate-300 pb-2" dir="auto">
-                {receiptSale.order_type === 'delivery' ? `${L('توصيل', 'Delivery')}${receiptSale.driver_name ? ` • ${L('السائق', 'Driver')}: ${receiptSale.driver_name}` : ''}` : L('استلام من الصيدلية', 'Pickup')}
+                {receiptSale.order_type === 'delivery' ? `نوع الطلب: توصيل${receiptSale.driver_name ? ` • السائق: ${receiptSale.driver_name}` : ''}` : 'نوع الطلب: استلام من الصيدلية'}
               </div>
-              {(receiptSale.customer_name || receiptSale.customer_phone || receiptSale.customer_address) && (
+              {true && (
                 <div className="space-y-0.5 text-[11px] border-b border-dashed border-slate-300 pb-2" dir="auto">
-                  {receiptSale.customer_code && <div><b>{L('كود العميل', 'Customer code')}:</b> {receiptSale.customer_code}</div>}
-                  {receiptSale.customer_name && <div><b>{L('العميل', 'Customer')}:</b> {receiptSale.customer_name}</div>}
-                  {receiptSale.customer_phone && <div><b>{L('التليفون', 'Phone')}:</b> <span dir="ltr">{receiptSale.customer_phone}</span></div>}
-                  {receiptSale.customer_address && <div><b>{L('العنوان', 'Address')}:</b> {receiptSale.customer_address}</div>}
+                  <div><b>{L('كود العميل', 'Customer code')}:</b> {na(receiptSale.customer_code)}</div>
+                  <div><b>{L('العميل', 'Customer')}:</b> {na(receiptSale.customer_name)}</div>
+                  <div><b>{L('التليفون', 'Phone')}:</b> <span dir="ltr">{na(receiptSale.customer_phone)}</span></div>
+                  <div><b>{L('العنوان', 'Address')}:</b> {na(receiptSale.customer_address)}</div>
                 </div>
               )}
               <div className="space-y-1.5">
