@@ -84,3 +84,5 @@ GitHub Actions (`.github/workflows/ci.yml`) بيشتغل على كل PR وكل p
 - job اسمه `backend`: بيثبت الاعتماديات ويشغل كل ملف في `backend/tests/test_*.py` لوحده (كل ملف بيستخدم قاعدة بيانات مؤقتة خاصة).
 - job اسمه `frontend`: `npm ci` وبعدين `npm run build` (TypeScript + Vite build).
 - job اسمه `frontend-tests`: `npm run test` (Vitest + Testing Library على Node 22).
+- job اسمه `e2e`: اختبارات Playwright ضد backend حقيقي وبيانات تجريبية (`npm run test:e2e`).
+- كل jobs الـ frontend على Node 22.

@@ -43,6 +43,8 @@
 | `POST /api/suppliers/{id}/reactivate` | إعادة تفعيل مورد | admin, inventory_manager |
 | `GET /api/suppliers/{id}/payments` | سجل دفعات المورد | أي مستخدم |
 | `GET /api/suppliers/{id}/statement` | كشف حساب مورد (مشتريات/دفعات/رصيد) | أي مستخدم |
+| `GET /api/suppliers/{id}/price-history` | تاريخ أسعار المورد | أي مستخدم |
+| `GET /api/purchases/payables-aging` | مستحقات الموردين بالتأخير | admin, inventory_manager |
 | `POST /api/suppliers/payments` | تسجيل دفعة لمورد | admin, inventory_manager |
 | `GET /api/purchases` | أوامر الشراء | أي مستخدم |
 | `POST /api/purchases` | إنشاء أمر شراء | can_purchase (شوف الأدوار) |
@@ -60,6 +62,8 @@
 | `GET /api/finance/summary` | P&L: إيراد، COGS، مصروفات، صافي ربح، مرتبات، حركة كاش | admin |
 | `POST/PUT/DELETE /api/finance/expenses...` | تسجيل/تعديل/حذف مصروف (مع audit) | admin |
 | `GET /api/users` | قائمة الموظفين | admin, shift_manager |
+| `PUT /api/users/{id}/permissions` | صلاحيات إضافية/ممنوعة لموظف | حق manage_staff |
+| `GET /api/reports/employee-sales` | تقرير مبيعات الموظفين | حق view_staff |
 | `POST /api/users` | إضافة موظف | admin |
 | `PUT /api/users/{id}` | تعديل/تعطيل موظف | admin |
 | `GET /api/attendance` | سجل الحضور | أي مستخدم (المحتوى حسب الدور) |
