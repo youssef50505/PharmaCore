@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { apiRequest, getStoredToken, setStoredToken } from '../api';
 import { formatEGP, Lang, pickLang, translate } from '../i18n';
 import { AuthUser, BranchItem, PageId } from '../types';
+import { restoreDrafts, stashDrafts } from '../userDrafts';
 
 interface Toast {
   id: number;
@@ -27,6 +28,7 @@ interface AppContextValue {
   refreshGlobal: () => Promise<void>;
   loginSuccess: (token: string, user: AuthUser) => void;
   logout: () => void;
+  switchUser: (userId: number, cred: { pin?: string; password?: string }) => Promise<void>;
   notify: (message: string, type?: 'success' | 'error' | 'info') => void;
   posQuickBarcode: string | null;
   setPosQuickBarcode: (code: string | null) => void;
@@ -110,7 +112,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     init();
 
     const onUnauthorized = () => {
-      setUser(null);
+      setUser((prev) => {
+        stashDrafts(prev?.id);
+        return null;
+      });
     };
     window.addEventListener('pharmacore:unauthorized', onUnauthorized);
     return () => window.removeEventListener('pharmacore:unauthorized', onUnauthorized);
@@ -119,6 +124,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const loginSuccess = useCallback(
     (token: string, u: AuthUser) => {
       setStoredToken(token);
+      restoreDrafts(u.id);
       setUser(u);
       setPage(firstPage(u));
       refreshGlobal();
@@ -126,7 +132,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [refreshGlobal]
   );
 
+  const userRef = React.useRef<AuthUser | null>(null);
+  userRef.current = user;
+
+  const switchUser = useCallback(
+    async (userId: number, cred: { pin?: string; password?: string }) => {
+      const res = await apiRequest<{ access_token: string; user: AuthUser }>('/api/auth/switch', {
+        method: 'POST',
+        body: JSON.stringify({ user_id: userId, ...cred }),
+      });
+      stashDrafts(userRef.current?.id);
+      setStoredToken(res.access_token);
+      restoreDrafts(res.user.id);
+      setUser(res.user);
+      setPage(firstPage(res.user));
+      setSelectedBranchId(null);
+      refreshGlobal();
+    },
+    [refreshGlobal]
+  );
+
   const logout = useCallback(() => {
+    stashDrafts(userRef.current?.id);
     setStoredToken(null);
     setUser(null);
     setPage('dashboard');
@@ -156,6 +183,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshGlobal,
         loginSuccess,
         logout,
+        switchUser,
         notify,
         posQuickBarcode,
         setPosQuickBarcode,
