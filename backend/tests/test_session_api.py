@@ -150,6 +150,32 @@ class SessionApiTests(unittest.TestCase):
         self.assertIsNotNone(db.query(AuditLog).filter(AuditLog.action == "SESSION_SWITCHED").first())
         db.close()
 
+    def test_relogin_same_device_continues_session_other_device_closes_old(self):
+        j1, _ = self.login("cashier", "cash123", device="pc1")
+        j2, _ = self.login("cashier", "cash123", device="pc1")
+        self.assertEqual(j1["session"]["id"], j2["session"]["id"])
+        j3, _ = self.login("cashier", "cash123", device="pc2")
+        self.assertNotEqual(j1["session"]["id"], j3["session"]["id"])
+        db = SessionLocal()
+        self.assertEqual(db.get(WorkSession, j1["session"]["id"]).status, "closed")
+        self.assertEqual(db.query(WorkSession).filter(WorkSession.status == "open").count(), 1)
+        db.close()
+
+    def test_switch_from_locked_session_finishes_it(self):
+        db = SessionLocal()
+        from app.models import User
+        u = db.query(User).filter(User.username == "cashier").first()
+        a = db.query(User).filter(User.username == "admin").first()
+        s = S.open_session(db, u, "pc1")
+        S.close_session(db, s, "lock")
+        db.commit()
+        S.switch_session(db, u, a, "pc1")
+        db.commit()
+        db.refresh(s)
+        self.assertEqual(s.status, "closed")
+        self.assertEqual(s.end_reason, "lock")
+        db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -106,6 +106,21 @@ def close_session(db: Session, s: WorkSession, reason: str, at: Optional[datetim
     return s
 
 
+def login_session(db: Session, user: User, device_id: str = "default", request=None, now: Optional[datetime] = None) -> WorkSession:
+    """Session for a fresh password login. Stale sessions are swept first. If the person is already on this
+    device (still active) the same session continues, so hours stay one block. Open sessions of the same person on
+    other devices are closed, so one person never counts twice at the same time."""
+    now = now or datetime.now()
+    sweep(db, now)
+    for other in db.query(WorkSession).filter(WorkSession.user_id == user.id, WorkSession.status == "open", WorkSession.device_id != device_id).all():
+        close_session(db, other, "logout", at=now, actor=user, request=request)
+    cur = get_active_session(db, user.id, device_id)
+    if cur:
+        cur.last_activity_at = now
+        return cur
+    return open_session(db, user, device_id, "login", request=request, now=now)
+
+
 def switch_session(db: Session, from_user: Optional[User], to_user: User, device_id: str = "default", request=None, now: Optional[datetime] = None) -> WorkSession:
     """Close the current person's session and open the next one. One transaction (caller commits)."""
     now = now or datetime.now()
@@ -113,6 +128,8 @@ def switch_session(db: Session, from_user: Optional[User], to_user: User, device
         cur = get_active_session(db, from_user.id, device_id)
         if cur:
             close_session(db, cur, "switch", at=now, actor=from_user, request=request)
+        for lk in db.query(WorkSession).filter(WorkSession.user_id == from_user.id, WorkSession.status == "locked", WorkSession.device_id == device_id).all():
+            close_session(db, lk, "switch", at=now, actor=from_user, request=request)  # locked: already stopped counting, just finish it
     return open_session(db, to_user, device_id, "switch", request=request, now=now)
 
 

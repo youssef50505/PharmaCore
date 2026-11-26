@@ -168,7 +168,7 @@ class OnNowTests(unittest.TestCase):
         cls.c = TestClient(app)
         cls.h = {}
         for role, (u, p) in {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123")}.items():
-            r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
+            r = cls.c.post("/api/auth/login", json={"username": u, "password": p}, headers={"X-Device-Id": "pc1"})
             cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
     @classmethod
