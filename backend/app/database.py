@@ -7,8 +7,11 @@ from sqlalchemy.orm import sessionmaker, declarative_base
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 BACKUP_DIR = BASE_DIR / "backups"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+for _d in (DATA_DIR, BACKUP_DIR):
+    try:
+        _d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass  # read-only filesystem (e.g. Vercel serverless)
 
 DB_PATH = DATA_DIR / "pharmacore.db"
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DB_PATH.as_posix()}")
@@ -16,7 +19,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DB_PATH.as_posix()}")
 IS_SQLITE = DATABASE_URL.startswith("sqlite")
 connect_args = {"check_same_thread": False, "timeout": 30} if IS_SQLITE else {}
 
-engine = create_engine(DATABASE_URL, connect_args=connect_args, future=True)
+engine = create_engine(DATABASE_URL, connect_args=connect_args, future=True, pool_pre_ping=True)
 
 # Process-wide write lock for SQLite atomic sections (PostgreSQL relies on SELECT FOR UPDATE)
 WRITE_LOCK = threading.RLock()
