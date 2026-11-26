@@ -176,6 +176,40 @@ class SessionApiTests(unittest.TestCase):
         self.assertEqual(s.end_reason, "lock")
         db.close()
 
+    def test_unlock_with_pin_and_wrong_pin_counts_toward_rate_limit(self):
+        _, h = self.login("cashier", "cash123")
+        self.assertEqual(self.c.put("/api/auth/pin", json={"current_password": "cash123", "pin": "4826"}, headers=h).status_code, 200)
+        self.c.post("/api/sessions/lock", json={}, headers=h)
+        bad = self.c.post("/api/sessions/unlock", json={"pin": "9137"}, headers=h)
+        self.assertEqual(bad.status_code, 401)
+        ok = self.c.post("/api/sessions/unlock", json={"pin": "4826"}, headers=h)
+        self.assertEqual(ok.status_code, 200, ok.text)
+        self.assertEqual(ok.json()["user"]["username"], "cashier")
+        db = SessionLocal()
+        self.assertIsNotNone(db.query(AuditLog).filter(AuditLog.action == "SESSION_UNLOCKED").first())
+        db.close()
+
+    def test_unlock_without_pin_set_rejects_pin(self):
+        _, h = self.login("admin", "admin123")
+        self.c.post("/api/sessions/lock", json={}, headers=h)
+        self.assertEqual(self.c.post("/api/sessions/unlock", json={"pin": "4826"}, headers=h).status_code, 401)
+
+    def test_forgotten_session_found_late_is_flagged_and_counts_to_last_activity(self):
+        db = SessionLocal()
+        from app.models import User
+        u = db.query(User).filter(User.username == "cashier").first()
+        t = datetime.now() - timedelta(hours=30)
+        s = S.open_session(db, u, "pc1", now=t)
+        s.last_activity_at = t + timedelta(hours=5)
+        db.commit()
+        S.reset_sweep_throttle()
+        self.assertEqual(S.sweep(db), 1)
+        db.commit(); db.refresh(s)
+        self.assertEqual((s.end_reason, s.needs_review), ("forgotten", True))
+        self.assertEqual(s.counted_end, t + timedelta(hours=5, minutes=2))
+        self.assertEqual(S.sessions_minutes(db, u.id, t.date(), datetime.now().date()), 5 * 60 + 2)
+        db.close()
+
 
 if __name__ == "__main__":
     unittest.main()
