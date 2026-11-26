@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from .. import session_hooks, sessions
+from .. import session_hooks
 from ..database import get_db
 from ..models import User
 from ..permissions import permissions_for
@@ -177,9 +177,8 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
         user=target, request=request,
     )
     session_hooks.on_switch(db, current_user, target, request)
-    if sessions.shared_mode_on(db):
-        # Shared-device mode: the leaving person's hours stop and the arriving person's start, in this transaction.
-        sessions.switch_session(db, current_user, target, sessions.device_id_of(request), request=request)
+    # Shared-device mode: sessions._hook_switch (registered in session_hooks) closes the leaving person's
+    # session and opens the next one, on the X-Device-Id device, in this transaction. Do not call it twice.
     db.commit()
     from ..sessions import device_id_of, get_active_session
     sess = get_active_session(db, target.id, device_id_of(request))  # opened by the session hook when shared mode is on
