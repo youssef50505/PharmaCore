@@ -145,6 +145,7 @@ export interface NotificationItem {
   category: string;
   severity: 'critical' | 'warning' | 'info';
   is_read: boolean;
+  branch_id?: number | null;
   created_at: string;
 }
 
