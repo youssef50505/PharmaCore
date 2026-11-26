@@ -32,6 +32,7 @@ export const ReportsPage: React.FC = () => {
   const [empTo, setEmpTo] = useState(today);
   const [empData, setEmpData] = useState<any>(null);
   const [branchCmp, setBranchCmp] = useState<any>(null);
+  const [expiryBr, setExpiryBr] = useState<any>(null);
   const isOwner = user?.role === 'admin';
 
   useEffect(() => {
@@ -46,6 +47,12 @@ export const ReportsPage: React.FC = () => {
     const qs = new URLSearchParams({ date_from: anFrom, date_to: anTo });
     apiRequest(`/api/reports/branch-comparison?${qs.toString()}`).then(setBranchCmp).catch((e) => notify(e.message, 'error'));
   }, [isOwner, anFrom, anTo]);
+
+  const canSeeCost = ['admin', 'inventory_manager'].includes(user?.role || '');
+  useEffect(() => {
+    if (!canSeeCost) return;
+    apiRequest('/api/reports/expiry-by-branch').then(setExpiryBr).catch(() => {});
+  }, [canSeeCost]);
 
   const pctBadge = (v: number | null | undefined) => {
     if (v === null || v === undefined) return <span className="text-slate-400">-</span>;
@@ -275,6 +282,47 @@ export const ReportsPage: React.FC = () => {
                   <td className="px-4 py-3 text-end">{branchCmp.totals.invoices}</td>
                   <td></td>
                   <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {canSeeCost && expiryBr && expiryBr.branches.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="p-5 border-b border-slate-100">
+            <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'قيمة الصلاحية المعرضة للخسارة حسب الفرع' : 'Expiry Value at Risk by Branch'}</h3>
+            <p className="text-xs text-slate-500">
+              {lang === 'ar' ? `بسعر التكلفة: المنتهي وما ينتهي خلال ${expiryBr.near_expiry_days} يوم` : `At cost: expired stock and stock expiring within ${expiryBr.near_expiry_days} days`}
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-slate-500 text-xs">
+                <tr>
+                  <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'منتهي' : 'Expired'}</th>
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'قريب الانتهاء' : 'Near expiry'}</th>
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الإجمالي' : 'Total'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {expiryBr.branches.map((b: any) => (
+                  <tr key={b.branch_id}>
+                    <td className="px-4 py-3 font-bold text-slate-800">{lang === 'ar' ? b.name_ar || b.name_en : b.name_en}</td>
+                    <td className="px-4 py-3 text-end text-rose-700">{money(b.expired_value)} <span className="text-slate-400 text-xs">({b.expired_batches})</span></td>
+                    <td className="px-4 py-3 text-end text-amber-700">{money(b.near_value)} <span className="text-slate-400 text-xs">({b.near_batches})</span></td>
+                    <td className="px-4 py-3 text-end font-bold">{money(b.total_at_risk)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="bg-slate-50 font-bold">
+                <tr>
+                  <td className="px-4 py-3">{lang === 'ar' ? 'الإجمالي' : 'Total'}</td>
+                  <td className="px-4 py-3 text-end text-rose-700">{money(expiryBr.totals.expired_value)}</td>
+                  <td className="px-4 py-3 text-end text-amber-700">{money(expiryBr.totals.near_value)}</td>
+                  <td className="px-4 py-3 text-end">{money(expiryBr.totals.total_at_risk)}</td>
                 </tr>
               </tfoot>
             </table>

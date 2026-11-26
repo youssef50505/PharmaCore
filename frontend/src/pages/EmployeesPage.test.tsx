@@ -39,6 +39,43 @@ describe('EmployeesPage staff management', () => {
     expect(screen.queryByLabelText('Role for Boss')).not.toBeInTheDocument();
   });
 
+
+  it('saving an unchanged attendance correction sends no PUT (same-minute records)', async () => {
+    const rec = {
+      id: 9, user_id: 2, user_name_en: 'Cash', user_name_ar: 'كاشير', role: 'cashier',
+      branch_name_en: 'Main', work_date: '2026-11-27',
+      check_in: '2026-11-27T09:15:38.622', check_out: '2026-11-27T09:15:40.100',
+      hours: 0, open: false, shift_name: 'Morning', status: 'present',
+    };
+    const puts: string[] = [];
+    const user = {
+      id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin',
+      branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '',
+      permissions: { pages: ['employees'], manage_staff: true, view_staff: true },
+    };
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, staff));
+      if (url.includes('/api/branches')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+      if (url.includes('/api/attendance')) {
+        if (init?.method === 'PUT') { puts.push(url); return Promise.resolve(json(200, rec)); }
+        return Promise.resolve(json(200, [rec]));
+      }
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'en');
+    render(<AppProvider><EmployeesPage /></AppProvider>);
+
+    const pencil = await screen.findByTitle('Correct times');
+    pencil.click();
+    const save = await screen.findByRole('button', { name: 'Save' });
+    save.click();
+    await screen.findByText('Attendance corrected');
+    expect(puts).toHaveLength(0);
+  });
+
   it('hides role selects and the add button from non-managers', async () => {
     setup(false);
     await waitFor(() => expect(screen.getByText('Cash')).toBeInTheDocument());
