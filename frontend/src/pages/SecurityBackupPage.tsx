@@ -35,7 +35,9 @@ export const SecurityBackupPage: React.FC = () => {
   const createBackup = async () => {
     try {
       const res = await apiRequest<{ filename: string; size_kb: number }>('/api/security/backup', { method: 'POST' });
-      notify(`Database backup created: ${res.filename} (${res.size_kb} KB)`);
+      notify(lang === 'ar'
+        ? `تم إنشاء نسخة احتياطية: ${res.filename} (${res.size_kb} ك.ب)`
+        : `Database backup created: ${res.filename} (${res.size_kb} KB)`);
       load();
     } catch (err: any) {
       notify(err.message, 'error');
@@ -43,14 +45,16 @@ export const SecurityBackupPage: React.FC = () => {
   };
 
   const restoreBackup = async (filename: string) => {
-    if (!confirm(`Restore database from ${filename}? The whole current database will be replaced (a safety copy is kept).`)) return;
+    if (!confirm(lang === 'ar'
+      ? `استعادة قاعدة البيانات من ${filename}؟ سيتم استبدال قاعدة البيانات الحالية بالكامل (مع الاحتفاظ بنسخة أمان).`
+      : `Restore database from ${filename}? The whole current database will be replaced (a safety copy is kept).`)) return;
     try {
       // The server asks for the exact filename back, so a restore can never fire by accident.
       await apiRequest(`/api/security/restore/${encodeURIComponent(filename)}`, {
         method: 'POST',
         body: JSON.stringify({ confirm: filename }),
       });
-      notify(`Restored ${filename}. Refreshing...`, 'info');
+      notify(lang === 'ar' ? `تمت الاستعادة من ${filename}. جارٍ التحديث...` : `Restored ${filename}. Refreshing...`, 'info');
       setTimeout(() => window.location.reload(), 1000);
     } catch (err: any) {
       notify(err.message, 'error');
@@ -68,7 +72,9 @@ export const SecurityBackupPage: React.FC = () => {
           <div>
             <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'الأمان والنسخ الاحتياطي لقاعدة البيانات' : 'Security Controls & Database Backups'}</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              PBKDF2-SHA256 password hashing • JWT Session Auth • Role-Based Access Control • Full Audit Logging
+              {lang === 'ar'
+                ? 'تشفير كلمات المرور PBKDF2-SHA256 • جلسات JWT • صلاحيات حسب الدور • سجل تدقيق كامل'
+                : 'PBKDF2-SHA256 password hashing • JWT Session Auth • Role-Based Access Control • Full Audit Logging'}
             </p>
           </div>
         </div>
