@@ -4,6 +4,13 @@ import { apiRequest } from '../api';
 import { shrinkImage } from '../components/MedImage';
 import { useApp } from '../context/AppContext';
 
+const ALERT_RULES = [
+  { key: 'alert_low_stock', en: 'Low stock', ar: 'نواقص المخزون', hintEn: 'Medicines at or below their minimum stock, per branch', hintAr: 'أدوية وصلت للحد الأدنى أو أقل، لكل فرع' },
+  { key: 'alert_expiry', en: 'Expired and near-expiry stock', ar: 'المنتهي وقريب الانتهاء', hintEn: 'Uses the near-expiry window above', hintAr: 'بيستخدم فترة التحذير اللي فوق' },
+  { key: 'alert_payables', en: 'Overdue supplier payables', ar: 'مستحقات الموردين المتأخرة', hintEn: 'Based on each supplier payment terms', hintAr: 'حسب شروط الدفع لكل مورد' },
+  { key: 'alert_shift_difference', en: 'Shift cash difference', ar: 'فرق درج الشيفت', hintEn: 'When counted cash differs from expected at close', hintAr: 'لما الكاش المعدود يختلف عن المتوقع عند القفل' },
+];
+
 export const SettingsPage: React.FC = () => {
   const { user, lang, toggleLang, notify } = useApp();
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -23,6 +30,18 @@ export const SettingsPage: React.FC = () => {
       notify(err.message, 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveAlertRules = async () => {
+    const keys = [...ALERT_RULES.map((r) => r.key), 'shift_difference_threshold'];
+    const body: Record<string, string> = {};
+    keys.forEach((k) => { body[k] = settings[k] ?? (k === 'shift_difference_threshold' ? '1' : '1'); });
+    try {
+      await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: body }) });
+      notify(lang === 'ar' ? 'تم حفظ قواعد التنبيهات' : 'Alert rules saved');
+    } catch (err: any) {
+      notify(err.message, 'error');
     }
   };
 
@@ -158,6 +177,52 @@ export const SettingsPage: React.FC = () => {
           )}
         </form>
       </div>
+      {user?.role === 'admin' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-6">
+          <h3 className="font-bold text-slate-900 mb-1">{lang === 'ar' ? 'قواعد التنبيهات' : 'Alert Rules'}</h3>
+          <p className="text-xs text-slate-500 mb-4">
+            {lang === 'ar' ? 'اختار التنبيهات اللي تظهر في صفحة التنبيهات.' : 'Choose which alerts appear on the Notifications page.'}
+          </p>
+          <div className="space-y-2 text-sm">
+            {ALERT_RULES.map((r) => (
+              <label key={r.key} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80 cursor-pointer">
+                <span>
+                  <span className="font-semibold text-slate-800">{lang === 'ar' ? r.ar : r.en}</span>
+                  <span className="block text-[11px] text-slate-500">{lang === 'ar' ? r.hintAr : r.hintEn}</span>
+                </span>
+                <input
+                  type="checkbox"
+                  className="w-4 h-4 accent-teal-700"
+                  checked={(settings[r.key] ?? '1') !== '0'}
+                  onChange={(e) => setField(r.key, e.target.checked ? '1' : '0')}
+                />
+              </label>
+            ))}
+            <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+              <span className="font-semibold text-slate-800">
+                {lang === 'ar' ? 'أقل فرق في الدرج يتنبّه عليه (ج.م)' : 'Smallest drawer difference to alert on (EGP)'}
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="0.5"
+                dir="ltr"
+                value={settings.shift_difference_threshold ?? '1'}
+                onChange={(e) => setField('shift_difference_threshold', e.target.value)}
+                className="w-24 px-3 py-1.5 rounded-lg border border-slate-200"
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={saveAlertRules}
+            className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            {lang === 'ar' ? 'حفظ قواعد التنبيهات' : 'Save alert rules'}
+          </button>
+        </div>
+      )}
       <div className="bg-white rounded-2xl border border-slate-200 p-6">
         <h3 className="font-bold text-slate-900 mb-1">سواقين التوصيل</h3>
         <p className="text-xs text-slate-500 mb-4">القايمة اللي بتظهر في الفاتورة عند اختيار "توصيل"</p>

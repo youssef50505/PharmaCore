@@ -1,13 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, CheckCheck, AlertTriangle, Info, ShieldAlert } from 'lucide-react';
+import { Bell, CheckCheck, AlertTriangle, Info, ShieldAlert, RefreshCw } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { NotificationItem } from '../types';
 
 export const NotificationsPage: React.FC = () => {
-  const { lang, pick, refreshGlobal } = useApp();
+  const { lang, pick, refreshGlobal, notify } = useApp();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [filter, setFilter] = useState<'all' | 'unread' | 'critical'>('all');
+  const [category, setCategory] = useState('');
+  const CATEGORIES: Record<string, [string, string]> = {
+    low_stock: ['Low stock', 'نواقص'],
+    expiry: ['Expiry', 'الصلاحية'],
+    payables_overdue: ['Supplier payables', 'مستحقات الموردين'],
+    shift_difference: ['Shift cash', 'درج الشيفت'],
+    security: ['Security', 'الأمان'],
+  };
+  const catLabel = (c: string) => (CATEGORIES[c] ? CATEGORIES[c][lang === 'ar' ? 1 : 0] : c);
+  const FILTER_LABELS = { all: ['All', 'الكل'], unread: ['Unread', 'غير المقروء'], critical: ['Needs attention', 'محتاج متابعة'] } as const;
 
   const load = async () => {
     const data = await apiRequest<NotificationItem[]>('/api/notifications');
@@ -23,6 +33,20 @@ export const NotificationsPage: React.FC = () => {
     await Promise.all([load(), refreshGlobal()]);
   };
 
+  const scanNow = async () => {
+    try {
+      const r = await apiRequest<{ created: number }>('/api/notifications/scan', { method: 'POST' });
+      await Promise.all([load(), refreshGlobal()]);
+      notify(
+        r.created > 0
+          ? (lang === 'ar' ? `تم إضافة ${r.created} تنبيه جديد` : `${r.created} new alert(s)`)
+          : (lang === 'ar' ? 'مفيش تنبيهات جديدة' : 'No new alerts'),
+      );
+    } catch (e: any) {
+      notify(e.message, 'error');
+    }
+  };
+
   const markAll = async () => {
     await apiRequest('/api/notifications/read-all', { method: 'POST' });
     await Promise.all([load(), refreshGlobal()]);
@@ -30,7 +54,8 @@ export const NotificationsPage: React.FC = () => {
 
   const visible = items.filter((n) => {
     if (filter === 'unread') return !n.is_read;
-    if (filter === 'critical') return n.severity === 'critical' || n.severity === 'warning';
+    if (filter === 'critical' && !(n.severity === 'critical' || n.severity === 'warning')) return false;
+    if (category && n.category !== category) return false;
     return true;
   });
 
@@ -46,10 +71,28 @@ export const NotificationsPage: React.FC = () => {
                 filter === f ? 'bg-teal-700 text-white' : 'text-slate-600'
               }`}
             >
-              {f}
+              {FILTER_LABELS[f][lang === 'ar' ? 1 : 0]}
             </button>
           ))}
         </div>
+        <select
+          value={category}
+          onChange={(e) => setCategory(e.target.value)}
+          className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold"
+          aria-label={lang === 'ar' ? 'النوع' : 'Type'}
+        >
+          <option value="">{lang === 'ar' ? 'كل الأنواع' : 'All types'}</option>
+          {Object.keys(CATEGORIES).map((c) => (
+            <option key={c} value={c}>{catLabel(c)}</option>
+          ))}
+        </select>
+        <button
+          onClick={scanNow}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+        >
+          <RefreshCw className="w-4 h-4 text-teal-700" />
+          {lang === 'ar' ? 'فحص التنبيهات الآن' : 'Check alerts now'}
+        </button>
         <button
           onClick={markAll}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
@@ -79,7 +122,7 @@ export const NotificationsPage: React.FC = () => {
                   <div className="font-bold text-sm">{pick(n.title_en, n.title_ar)}</div>
                   <div className="text-xs opacity-90 mt-0.5">{pick(n.message_en, n.message_ar)}</div>
                   <div className="text-[11px] opacity-60 mt-1.5">
-                    {n.category.toUpperCase()} • {new Date(n.created_at).toLocaleString()}
+                    {catLabel(n.category)} • {new Date(n.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB')}
                   </div>
                 </div>
               </div>
@@ -97,7 +140,7 @@ export const NotificationsPage: React.FC = () => {
         {visible.length === 0 && (
           <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400 text-sm">
             <Bell className="w-8 h-8 mx-auto mb-2 opacity-40" />
-            {lang === 'ar' ? 'لا توجد تنبيهات حالياً' : 'All caught up — no alerts here.'}
+            {lang === 'ar' ? 'لا توجد تنبيهات حالياً' : 'All caught up. No alerts here.'}
           </div>
         )}
       </div>
