@@ -81,7 +81,7 @@ export const SettingsPage: React.FC = () => {
         <div className="flex items-center justify-between mb-5">
           <div>
             <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'إعدادات الصيدلية والنظام' : 'Pharmacy Profile & Operational Settings'}</h3>
-            <p className="text-xs text-slate-500">Applies to receipts, reports, expiration alerts, and defaults</p>
+            <p className="text-xs text-slate-500">{lang === 'ar' ? 'بتتطبق على الفواتير والتقارير وتنبيهات الصلاحية والقيم الافتراضية' : 'Applies to receipts, reports, expiration alerts, and defaults'}</p>
           </div>
           <button
             type="button"
@@ -131,35 +131,50 @@ export const SettingsPage: React.FC = () => {
 
         <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
           <div>
-            <label className="text-xs font-semibold text-slate-600">Pharmacy Name (English)</label>
+            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'اسم الصيدلية (إنجليزي)' : 'Pharmacy Name (English)'}</label>
             <input value={settings.pharmacy_name_en || ''} onChange={(e) => setField('pharmacy_name_en', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">اسم الصيدلية (العربية)</label>
+            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'اسم الصيدلية (عربي)' : 'Pharmacy Name (Arabic)'}</label>
             <input value={settings.pharmacy_name_ar || ''} onChange={(e) => setField('pharmacy_name_ar', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">Hotline / Phone</label>
+            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'الخط الساخن / التليفون' : 'Hotline / Phone'}</label>
             <input value={settings.phone || ''} onChange={(e) => setField('phone', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">Tax Registration ID</label>
+            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رقم التسجيل الضريبي' : 'Tax Registration ID'}</label>
             <input value={settings.tax_number || ''} onChange={(e) => setField('tax_number', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">Near-Expiry Warning Window (Days)</label>
-            <input type="number" value={settings.near_expiry_days || '60'} onChange={(e) => setField('near_expiry_days', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'فترة التحذير قبل انتهاء الصلاحية (أيام)' : 'Near-Expiry Warning Window (Days)'}</label>
+            <input type="number" min={1} max={365} value={settings.near_expiry_days || '60'} onChange={(e) => setField('near_expiry_days', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">Default Min Stock Threshold</label>
-            <input type="number" value={settings.default_min_stock || '15'} onChange={(e) => setField('default_min_stock', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'الحد الأدنى الافتراضي للمخزون' : 'Default Min Stock Threshold'}</label>
+            <input type="number" min={0} value={settings.default_min_stock || '15'} onChange={(e) => setField('default_min_stock', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تسجيل خروج تلقائي بعد (دقيقة)' : 'Auto logout after (minutes)'}</label>
+            <input type="number" min={5} max={1440} value={settings.auto_logout_minutes || '60'} onChange={(e) => setField('auto_logout_minutes', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'سياسة تسعير البيع' : 'Selling price policy'}</label>
+            <select value={settings.pricing_policy || 'default_price'} onChange={(e) => setField('pricing_policy', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+              <option value="default_price">{lang === 'ar' ? 'سعر الدواء الثابت' : 'Fixed medicine price'}</option>
+              <option value="batch_price">{lang === 'ar' ? 'سعر التشغيلة (لو متسجل)' : 'Batch price (when set)'}</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رسوم المحافظ الإلكترونية (%)' : 'E-wallet fee (%)'}</label>
+            <input type="number" min={0} max={100} step="0.1" dir="ltr" value={settings.wallet_fee_pct ?? '1'} onChange={(e) => setField('wallet_fee_pct', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div className="sm:col-span-2">
-            <label className="text-xs font-semibold text-slate-600">Receipt Footer (English)</label>
+            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تذييل الفاتورة (إنجليزي)' : 'Receipt Footer (English)'}</label>
             <input value={settings.receipt_footer_en || ''} onChange={(e) => setField('receipt_footer_en', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div className="sm:col-span-2">
-            <label className="text-xs font-semibold text-slate-600">تذييل الفاتورة (العربية)</label>
+            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تذييل الفاتورة (عربي)' : 'Receipt Footer (Arabic)'}</label>
             <input value={settings.receipt_footer_ar || ''} onChange={(e) => setField('receipt_footer_ar', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
 
@@ -171,7 +186,7 @@ export const SettingsPage: React.FC = () => {
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
               >
                 <Save className="w-4 h-4" />
-                {saving ? 'Saving...' : (lang === 'ar' ? 'حفظ التغييرات' : 'Save Settings')}
+                {saving ? (lang === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (lang === 'ar' ? 'حفظ التغييرات' : 'Save Settings')}
               </button>
             </div>
           )}
