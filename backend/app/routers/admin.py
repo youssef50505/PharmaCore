@@ -517,6 +517,77 @@ def toggle_my_attendance(
 # =========================
 # 11. REPORTS & ANALYTICS (PDF + EXCEL)
 # =========================
+@router.get("/api/reports/employee-sales")
+def employee_sales_report(
+    branch_id: Optional[int] = Query(default=None),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    user_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_capability("view_staff")),
+):
+    """Per-employee sales report: invoices, net sales, discounts and refunds for a period."""
+    start, end = _period(30, date_from, date_to)
+    q = db.query(Sale).filter(
+        Sale.created_at >= datetime.combine(start, datetime.min.time()),
+        Sale.created_at < datetime.combine(end + timedelta(days=1), datetime.min.time()),
+    )
+    if branch_id:
+        q = q.filter(Sale.branch_id == branch_id)
+    if user_id:
+        q = q.filter(Sale.cashier_id == user_id)
+    sales = q.all()
+
+    rows: dict = {}
+    for s in sales:
+        r = rows.setdefault(
+            s.cashier_id,
+            {"transactions": 0, "total": Decimal("0"), "discounts": Decimal("0"), "refunds_count": 0, "refunds_total": Decimal("0")},
+        )
+        if s.status == "completed":
+            r["transactions"] += 1
+            r["total"] += D(s.total_amount)
+            r["discounts"] += D(s.discount_amount)
+        elif s.status == "refunded":
+            r["refunds_count"] += 1
+            r["refunds_total"] += D(s.total_amount)
+
+    users = {u.id: u for u in db.query(User).options(joinedload(User.branch)).filter(User.id.in_(rows.keys())).all()} if rows else {}
+    employees = []
+    for uid, r in rows.items():
+        u = users.get(uid)
+        employees.append(
+            {
+                "user_id": uid,
+                "name_en": u.full_name_en if u else "",
+                "name_ar": u.full_name_ar if u else "",
+                "role": u.role if u else "",
+                "branch_name_en": u.branch.name_en if u and u.branch else "",
+                "branch_name_ar": u.branch.name_ar if u and u.branch else "",
+                "transactions": r["transactions"],
+                "total": money_float(r["total"]),
+                "discounts": money_float(r["discounts"]),
+                "refunds_count": r["refunds_count"],
+                "refunds_total": money_float(r["refunds_total"]),
+                "avg_ticket": money_float(r["total"] / D(r["transactions"])) if r["transactions"] else 0.0,
+            }
+        )
+    employees.sort(key=lambda e: e["total"], reverse=True)
+    return {
+        "date_from": start.isoformat(),
+        "date_to": end.isoformat(),
+        "branch_id": branch_id,
+        "employees": employees,
+        "totals": {
+            "transactions": sum(e["transactions"] for e in employees),
+            "total": money_float(sum((D(e["total"]) for e in employees), Decimal("0"))),
+            "discounts": money_float(sum((D(e["discounts"]) for e in employees), Decimal("0"))),
+            "refunds_count": sum(e["refunds_count"] for e in employees),
+            "refunds_total": money_float(sum((D(e["refunds_total"]) for e in employees), Decimal("0"))),
+        },
+    }
+
+
 @router.get("/api/reports/analytics")
 def reports_analytics(
     branch_id: Optional[int] = Query(default=None),

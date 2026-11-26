@@ -15,13 +15,26 @@ const REPORT_EXPORTS = [
 ];
 
 export const ReportsPage: React.FC = () => {
-  const { lang, pick, money, selectedBranchId, notify } = useApp();
+  const { user, lang, pick, money, selectedBranchId, notify } = useApp();
   const [data, setData] = useState<any>(null);
+  const canViewStaff = !!user?.permissions?.view_staff;
+  const today = new Date().toISOString().slice(0, 10);
+  const monthStart = `${today.slice(0, 8)}01`;
+  const [empFrom, setEmpFrom] = useState(monthStart);
+  const [empTo, setEmpTo] = useState(today);
+  const [empData, setEmpData] = useState<any>(null);
 
   useEffect(() => {
     const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
     apiRequest(`/api/reports/analytics${qs}`).then(setData).catch((e) => notify(e.message, 'error'));
   }, [selectedBranchId]);
+
+  useEffect(() => {
+    if (!canViewStaff) return;
+    const qs = new URLSearchParams({ date_from: empFrom, date_to: empTo });
+    if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+    apiRequest(`/api/reports/employee-sales?${qs.toString()}`).then(setEmpData).catch((e) => notify(e.message, 'error'));
+  }, [canViewStaff, empFrom, empTo, selectedBranchId]);
 
   const dl = async (type: string, fmt: 'pdf' | 'xlsx') => {
     try {
@@ -102,6 +115,71 @@ export const ReportsPage: React.FC = () => {
           </ResponsiveContainer>
         </div>
       </div>
+
+      {/* Per-employee sales report (owner / shift manager) */}
+      {canViewStaff && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'تقرير مبيعات الموظفين' : 'Employee Sales Report'}</h3>
+              <p className="text-xs text-slate-500">
+                {lang === 'ar' ? 'فواتير وصافي مبيعات وخصومات ومرتجعات كل موظف في الفترة' : 'Invoices, net sales, discounts and refunds per employee for the period'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <input type="date" value={empFrom} onChange={(e) => setEmpFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+              <span className="text-slate-400">→</span>
+              <input type="date" value={empTo} onChange={(e) => setEmpTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
+                <tr>
+                  <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الموظف' : 'Employee'}</th>
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الفواتير' : 'Invoices'}</th>
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'متوسط الفاتورة' : 'Avg invoice'}</th>
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الخصومات' : 'Discounts'}</th>
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'المرتجعات' : 'Refunds'}</th>
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'صافي المبيعات' : 'Net sales'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(empData?.employees || []).map((e: any) => (
+                  <tr key={e.user_id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3">
+                      <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
+                      <div className="text-[11px] text-slate-400 uppercase">{e.role}</div>
+                    </td>
+                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{e.transactions}</td>
+                    <td className="px-4 py-3 text-end text-xs font-semibold text-slate-600">{money(e.avg_ticket)}</td>
+                    <td className="px-4 py-3 text-end text-xs font-semibold text-amber-700">{money(e.discounts)}</td>
+                    <td className="px-4 py-3 text-end text-xs font-semibold text-rose-700">
+                      {e.refunds_count} ({money(e.refunds_total)})
+                    </td>
+                    <td className="px-4 py-3 text-end font-bold text-teal-700">{money(e.total)}</td>
+                  </tr>
+                ))}
+                {(!empData?.employees || empData.employees.length === 0) && (
+                  <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-400">{lang === 'ar' ? 'مفيش مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
+                )}
+              </tbody>
+              {empData?.employees?.length > 0 && (
+                <tfoot className="bg-slate-50 text-xs font-bold">
+                  <tr>
+                    <td className="px-4 py-3">{lang === 'ar' ? 'الإجمالي' : 'Total'}</td>
+                    <td className="px-4 py-3 text-end">{empData.totals.transactions}</td>
+                    <td className="px-4 py-3 text-end"></td>
+                    <td className="px-4 py-3 text-end text-amber-700">{money(empData.totals.discounts)}</td>
+                    <td className="px-4 py-3 text-end text-rose-700">{empData.totals.refunds_count} ({money(empData.totals.refunds_total)})</td>
+                    <td className="px-4 py-3 text-end text-teal-700">{money(empData.totals.total)}</td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Top Profit & Employee Performance */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
