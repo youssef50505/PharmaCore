@@ -509,6 +509,28 @@ export const MedicinesPage: React.FC = () => {
                 <button type="button" onClick={() => photoRef.current?.click()} className="px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">
                   {lang === 'ar' ? 'اختر / صوّر' : 'Choose / Take photo'}
                 </button>
+                {(photoData || editing?.image_url) && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (photoData) {
+                        setPhotoData(null);
+                        return;
+                      }
+                      try {
+                        await apiRequest(`/api/medicines/${editing!.id}/image`, { method: 'DELETE' });
+                        setEditing({ ...editing!, image_url: '' } as any);
+                        notify(lang === 'ar' ? 'تم حذف الصورة' : 'Photo removed');
+                        load();
+                      } catch (err: any) {
+                        notify(err.message, 'error');
+                      }
+                    }}
+                    className="px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200 text-xs font-bold cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'حذف الصورة' : 'Remove photo'}
+                  </button>
+                )}
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">English Name *</label>
