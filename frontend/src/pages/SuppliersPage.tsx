@@ -18,6 +18,7 @@ export const SuppliersPage: React.FC = () => {
   const [editSupplierId, setEditSupplierId] = useState<number | null>(null);
   const [statement, setStatement] = useState<any>(null);
   const [aging, setAging] = useState<any>(null);
+  const [returnForm, setReturnForm] = useState({ batch_id: '', quantity: 1, reason: '' });
   const canManage = user?.role === 'admin' || user?.role === 'inventory_manager';
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
@@ -101,7 +102,27 @@ export const SuppliersPage: React.FC = () => {
         apiRequest<any>(`/api/suppliers/${sup.id}/statement`),
         apiRequest<any[]>(`/api/suppliers/${sup.id}/price-history`),
       ]);
-      setStatement({ ...st, price_history: prices.slice(0, 12) });
+      const [notes, batches] = canManage
+        ? await Promise.all([
+            apiRequest<any[]>(`/api/suppliers/${sup.id}/credit-notes`),
+            apiRequest<any[]>(`/api/suppliers/${sup.id}/returnable-batches`),
+          ])
+        : [[], []];
+      setStatement({ ...st, price_history: prices.slice(0, 12), credit_notes: notes, batches });
+      setReturnForm({ batch_id: '', quantity: 1, reason: '' });
+    } catch (err: any) { notify(err.message, 'error'); }
+  };
+
+  const handleReturn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const r: any = await apiRequest(`/api/suppliers/${statement.supplier_id}/returns`, {
+        method: 'POST',
+        body: JSON.stringify({ batch_id: Number(returnForm.batch_id), quantity: Number(returnForm.quantity), reason: returnForm.reason }),
+      });
+      notify(`${r.credit_number}: ${money(r.amount)}`);
+      await openStatement({ id: statement.supplier_id });
+      load();
     } catch (err: any) { notify(err.message, 'error'); }
   };
 
@@ -677,6 +698,40 @@ export const SuppliersPage: React.FC = () => {
                 <div className="text-xs text-slate-400">{lang === 'ar' ? 'لا توجد مدفوعات' : 'No payments yet'}</div>
               )}
             </div>
+            {canManage && (
+              <>
+                <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'مرتجع للمورد (إشعار دائن)' : 'Return to Supplier (Credit Note)'}</h4>
+                {statement.batches && statement.batches.length > 0 ? (
+                  <form onSubmit={handleReturn} className="grid grid-cols-12 gap-2 text-xs">
+                    <select required value={returnForm.batch_id} onChange={(e) => setReturnForm({ ...returnForm, batch_id: e.target.value })} className="col-span-12 sm:col-span-5 px-2.5 py-2 rounded-xl border border-slate-200 bg-white">
+                      <option value="">{lang === 'ar' ? '-- اختر التشغيلة --' : '-- Select batch --'}</option>
+                      {statement.batches.map((b: any) => (
+                        <option key={b.batch_id} value={b.batch_id}>
+                          {pick(b.medicine_name_en, b.medicine_name_ar)} • {b.batch_number} • {b.quantity}
+                        </option>
+                      ))}
+                    </select>
+                    <input type="number" min={1} required value={returnForm.quantity} onChange={(e) => setReturnForm({ ...returnForm, quantity: Number(e.target.value) })} className="col-span-4 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200" />
+                    <input required placeholder={lang === 'ar' ? 'السبب' : 'Reason'} value={returnForm.reason} onChange={(e) => setReturnForm({ ...returnForm, reason: e.target.value })} className="col-span-8 sm:col-span-3 px-2.5 py-2 rounded-xl border border-slate-200" />
+                    <button type="submit" className="col-span-12 sm:col-span-2 px-3 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer">{lang === 'ar' ? 'مرتجع' : 'Return'}</button>
+                  </form>
+                ) : (
+                  <div className="text-xs text-slate-400">{lang === 'ar' ? 'لا توجد تشغيلات متاحة للإرجاع' : 'No returnable stock from this supplier'}</div>
+                )}
+                {statement.credit_notes && statement.credit_notes.length > 0 && (
+                  <div className="space-y-1.5 mt-3">
+                    {statement.credit_notes.map((n: any) => (
+                      <div key={n.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-rose-50/60 text-xs">
+                        <span className="font-mono font-bold text-rose-700">{n.credit_number}</span>
+                        <span className="font-semibold">{pick(n.medicine_name_en, n.medicine_name_ar)} × {n.quantity}</span>
+                        <span className="text-slate-500">{n.reason}</span>
+                        <span className="font-bold">{money(n.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
             {statement.price_history && statement.price_history.length > 0 && (
               <>
                 <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'سجل أسعار الشراء' : 'Purchase Price History'}</h4>

@@ -263,6 +263,26 @@ class SupplierPayment(Base):
     supplier = relationship("Supplier")
 
 
+class SupplierCreditNote(Base):
+    """Credit note for stock returned to a supplier. Reduces what we owe; any excess stays as unapplied credit."""
+    __tablename__ = "supplier_credit_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    credit_number = Column(String(40), unique=True, nullable=False, index=True)
+    supplier_id = Column(Integer, ForeignKey("suppliers.id"), nullable=False)
+    batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=True)
+    purchase_order_id = Column(Integer, ForeignKey("purchase_orders.id"), nullable=True)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=True)
+    quantity = Column(Integer, default=0)
+    amount = Column(Float, nullable=False)
+    applied_amount = Column(Float, default=0.0)
+    reason = Column(String(255), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+
+    supplier = relationship("Supplier")
+
+
 class Driver(Base):
     __tablename__ = "drivers"
 

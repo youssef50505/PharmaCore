@@ -177,6 +177,12 @@ class ReceivePORequest(BaseModel):
     items: List[ReceivePOItemIn]
 
 
+class SupplierReturnIn(BaseModel):
+    batch_id: int
+    quantity: int = Field(gt=0)
+    reason: str = Field(min_length=1)
+
+
 class SupplierPaymentIn(BaseModel):
     supplier_id: int
     purchase_order_id: Optional[int] = None
