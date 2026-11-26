@@ -235,6 +235,17 @@ export const EmployeesPage: React.FC = () => {
       </div>
     );
   };
+  const autoCheckout = (settings.attendance_auto_checkout || 'false') === 'true';
+  const toggleAutoCheckout = async () => {
+    try {
+      await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: { attendance_auto_checkout: autoCheckout ? 'false' : 'true' } }) });
+      notify(ar ? 'تم حفظ الإعداد' : 'Setting saved');
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
   const toggleAssistantBuys = async () => {
     try {
       await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: { assistant_can_purchase: assistantBuys ? 'false' : 'true' } }) });
@@ -368,6 +379,12 @@ export const EmployeesPage: React.FC = () => {
         <div className="p-4 border-b border-slate-100 flex items-center gap-2 font-bold text-sm">
           <Clock className="w-4 h-4 text-teal-700" />
           {ar ? 'الحضور والانصراف وساعات العمل' : 'Attendance & working hours'}
+          {isAdmin && (
+            <label className="ms-auto flex items-center gap-2 text-xs font-semibold cursor-pointer" title={ar ? 'أي يوم مفتوح بيتقفل تلقائيًا في نهاية الشفت، وبييجيك إشعار' : 'Any forgotten open day closes automatically at shift end, and you get a notification'}>
+              <input type="checkbox" checked={autoCheckout} onChange={toggleAutoCheckout} />
+              {ar ? 'قفل الانصراف التلقائي' : 'Automatic check-out'}
+            </label>
+          )}
         </div>
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500">

@@ -182,4 +182,7 @@ def attendance_report(
 ):
     if current_user.role not in ("admin", "shift_manager"):
         raise HTTPException(status_code=403, detail="Not allowed.")
+    from .admin import sweep_auto_checkout  # local import: admin must not import this module back
+
+    sweep_auto_checkout(db)
     return build_report(db, current_user, month, branch_id, grace)
