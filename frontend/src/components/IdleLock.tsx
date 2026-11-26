@@ -1,0 +1,143 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Lock, UserRoundCog, LogOut } from 'lucide-react';
+import { apiRequest, setStoredToken } from '../api';
+import { useApp } from '../context/AppContext';
+import { useSharedDeviceSettings } from './sharedDevice';
+
+const ACTIVITY_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'];
+const HEARTBEAT_MS = 30_000;
+const CHECK_MS = 5_000;
+
+/**
+ * Locks the screen after the configured idle time (shared-device mode only).
+ * The app underneath stays mounted, so the cart and any open form survive the lock.
+ * The server closes the counted time at the last real activity, not at the moment of the lock.
+ */
+export const IdleLock: React.FC = () => {
+  const { user, t, lang, notify, logout } = useApp();
+  const cfg = useSharedDeviceSettings();
+  const ar = lang === 'ar';
+  const [locked, setLocked] = useState(false);
+  const last = useRef(Date.now());
+  const beaten = useRef(Date.now());
+  const [mode, setMode] = useState<'pin' | 'password'>('pin');
+  const [secret, setSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  const lock = useCallback(async () => {
+    const at = new Date(last.current).toISOString();
+    setLocked(true);
+    setSecret('');
+    setErr('');
+    try {
+      await apiRequest('/api/sessions/lock', { method: 'POST', body: JSON.stringify({ last_activity_at: at }) });
+    } catch {
+      // the screen is locked either way; the server also closes idle sessions by itself
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!cfg.on || !user || locked) return;
+    last.current = Date.now();
+    const mark = () => {
+      last.current = Date.now();
+    };
+    ACTIVITY_EVENTS.forEach((e) => window.addEventListener(e, mark, { passive: true }));
+    const timer = setInterval(() => {
+      const now = Date.now();
+      if (now - last.current >= cfg.idleMinutes * 60_000) {
+        lock();
+      } else if (last.current > beaten.current && now - beaten.current >= HEARTBEAT_MS) {
+        beaten.current = now;
+        apiRequest('/api/sessions/heartbeat', { method: 'POST' }).catch(() => {});
+      }
+    }, CHECK_MS);
+    return () => {
+      ACTIVITY_EVENTS.forEach((e) => window.removeEventListener(e, mark));
+      clearInterval(timer);
+    };
+  }, [cfg.on, cfg.idleMinutes, user, locked, lock]);
+
+  useEffect(() => {
+    if (cfg.on && !cfg.pinRequired) setMode('password');
+  }, [cfg.on, cfg.pinRequired]);
+
+  if (!cfg.on || !user || !locked) return null;
+
+  const unlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!secret) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const body = mode === 'pin' ? { username: user.username, pin: secret } : { username: user.username, password: secret };
+      const res = await apiRequest<{ access_token?: string }>('/api/sessions/unlock', { method: 'POST', body: JSON.stringify(body) });
+      if (res?.access_token) setStoredToken(res.access_token);
+      last.current = beaten.current = Date.now();
+      setLocked(false);
+      setSecret('');
+      notify(ar ? 'تم فتح القفل' : 'Unlocked', 'info');
+    } catch (ex: any) {
+      setErr(ex.message || (ar ? 'تعذر فتح القفل' : 'Could not unlock'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={ar ? 'الشاشة مقفولة' : 'Screen locked'}
+      data-testid="lock-screen"
+      className="fixed inset-0 z-[100] bg-slate-900/90 backdrop-blur-md flex items-center justify-center p-4"
+    >
+      <form onSubmit={unlock} className="w-full max-w-sm bg-white rounded-3xl p-6 space-y-4 shadow-2xl text-center">
+        <div className="mx-auto w-14 h-14 rounded-2xl bg-teal-700 flex items-center justify-center">
+          <Lock className="w-7 h-7 text-white" />
+        </div>
+        <div>
+          <div className="font-extrabold text-lg text-slate-900">{ar ? 'الشاشة مقفولة' : 'Screen locked'}</div>
+          <div className="text-xs text-slate-500 mt-1">
+            {ar ? 'ساعاتك وقفت. اكتب ' : 'Your counted time paused. Enter your '}
+            {mode === 'pin' ? (ar ? 'الـ PIN' : 'PIN') : ar ? 'كلمة المرور' : 'password'}
+            {ar ? ' عشان تكمل.' : ' to continue.'}
+          </div>
+        </div>
+        <div className="rounded-2xl bg-slate-50 p-3">
+          <div className="text-sm font-bold text-slate-900">{lang === 'ar' ? user.full_name_ar : user.full_name_en}</div>
+          <div className="text-[11px] text-teal-700">{t(`role_${user.role}`)}</div>
+        </div>
+        <input
+          autoFocus
+          type="password"
+          inputMode={mode === 'pin' ? 'numeric' : 'text'}
+          aria-label={mode === 'pin' ? 'PIN' : ar ? 'كلمة المرور' : 'Password'}
+          value={secret}
+          onChange={(e) => setSecret(e.target.value)}
+          className="w-full px-4 py-3 rounded-xl border border-slate-200 text-center text-lg tracking-widest"
+        />
+        {err && <div role="alert" className="text-xs text-rose-600 font-semibold">{err}</div>}
+        <button disabled={busy || !secret} className="w-full py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-sm cursor-pointer">
+          {ar ? 'فتح القفل' : 'Unlock'}
+        </button>
+        <div className="flex items-center justify-between text-xs">
+          {cfg.pinRequired ? <span /> : (
+            <button type="button" onClick={() => { setMode(mode === 'pin' ? 'password' : 'pin'); setSecret(''); }} className="text-slate-500 hover:text-teal-700 cursor-pointer">
+              {mode === 'pin' ? (ar ? 'استخدم كلمة المرور' : 'Use password') : ar ? 'استخدم الـ PIN' : 'Use PIN'}
+            </button>
+          )}
+          <span className="flex items-center gap-3">
+            <button type="button" onClick={() => window.dispatchEvent(new Event('pharmacore:switch-user'))} className="inline-flex items-center gap-1 text-slate-500 hover:text-teal-700 cursor-pointer">
+              <UserRoundCog className="w-3.5 h-3.5" />{ar ? 'تبديل المستخدم' : 'Switch user'}
+            </button>
+            <button type="button" onClick={logout} className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 cursor-pointer">
+              <LogOut className="w-3.5 h-3.5" />{t('logout')}
+            </button>
+          </span>
+        </div>
+      </form>
+    </div>
+  );
+};
