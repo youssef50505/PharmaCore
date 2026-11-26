@@ -139,7 +139,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         session_hours = manual_hours = 0.0
         for d, rows in days.items():
             sched_end = _day_bounds(d, *sched)[1] if sched else None
-            spans = []
+            spans, sess_spans, man_spans = [], [], []
             for a in rows:
                 if not a.check_in:
                     continue
@@ -155,8 +155,11 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                         unclosed_days.append(d.isoformat())
                 if end > a.check_in:
                     spans.append((a.check_in, end))
+                    (sess_spans if a.source == "session" else man_spans).append((a.check_in, end))
             # union per day: a manual check-in overlapping a session is counted once, not twice
             hours += _union_seconds(spans) / 3600
+            session_hours += _union_seconds(sess_spans) / 3600
+            manual_hours += _union_seconds(man_spans) / 3600
         if sched:
             created = u.created_at.date() if u.created_at else first
             d = first

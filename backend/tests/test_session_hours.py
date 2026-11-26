@@ -218,6 +218,7 @@ class ReportUnionTests(unittest.TestCase):
             admin = db.query(User).filter(User.role == "admin").first()
             rep = build_report(db, admin, d.strftime("%Y-%m"), None, 10)
             emp = [e for e in rep["employees"] if e["user_id"] == u.id][0]
-            self.assertEqual(emp["hours"], 5.0)  # 09-14 union, not 4 + 2
+            self.assertEqual(emp["hours"], 5.0)
+            self.assertEqual((emp["session_hours"], emp["manual_hours"], emp["needs_review_count"]), (4.0, 2.0, 0))  # 09-14 union, not 4 + 2
         finally:
             db.close()
