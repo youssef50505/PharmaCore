@@ -1,0 +1,216 @@
+"""Shifts and the cash drawer.
+
+Expected cash = opening cash + cash sales made during the shift - cash refunds paid during the shift
+                - cash expenses - cash supplier payments recorded during the shift.
+Only the owner sees the expected amount before closing. Shift manager and pharmacist count the drawer blind
+and the owner sees the difference afterwards. Assistant, cashier and delivery cannot close a shift.
+"""
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
+
+from ..database import WRITE_LOCK, get_db
+from ..models import AuditLog, Branch, Expense, Sale, Shift, SupplierPayment, User
+from ..permissions import can_close_shift, can_see_expected_cash
+from ..schemas import ShiftClose, ShiftOpen
+from ..security import get_current_user, log_audit
+from ..services import D, money_float, money_round
+
+router = APIRouter()
+
+
+def _branch_for(user: User, branch_id: Optional[int], db: Session) -> int:
+    bid = branch_id or user.branch_id
+    if user.role != "admin" and user.branch_id:
+        bid = user.branch_id
+    if not bid:
+        main = db.query(Branch).filter(Branch.is_main == True).first() or db.query(Branch).first()
+        bid = main.id if main else None
+    if not bid or not db.query(Branch.id).filter(Branch.id == bid).first():
+        raise HTTPException(status_code=400, detail="Branch not found.")
+    return bid
+
+
+def _window(shift: Shift):
+    return shift.opened_at, (shift.closed_at or datetime.now())
+
+
+def _figures(db: Session, shift: Shift) -> dict:
+    start, end = _window(shift)
+    sales = (
+        db.query(Sale)
+        .filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
+                Sale.status.in_(("completed", "refunded")))
+        .all()
+    )
+    by_method: dict[str, Decimal] = {}
+    for s in sales:
+        if s.status == "completed":
+            by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
+    cash_sales = sum((D(s.total_amount) for s in sales if s.payment_method == "cash"), Decimal("0"))
+
+    # cash handed back for refunds during this shift (the sale itself may belong to an earlier shift)
+    refund_rows = (
+        db.query(AuditLog.entity_id)
+        .filter(AuditLog.action == "SALE_REFUNDED", AuditLog.created_at >= start, AuditLog.created_at <= end)
+        .all()
+    )
+    refund_ids = [int(r[0]) for r in refund_rows if str(r[0]).isdigit()]
+    refunds_cash = Decimal("0")
+    if refund_ids:
+        refunded = db.query(Sale).filter(Sale.id.in_(refund_ids), Sale.branch_id == shift.branch_id,
+                                         Sale.payment_method == "cash").all()
+        refunds_cash = sum((D(s.total_amount) for s in refunded), Decimal("0"))
+
+    expenses_cash = sum(
+        (D(e.amount) for e in db.query(Expense).filter(
+            Expense.branch_id == shift.branch_id, Expense.payment_method == "cash",
+            Expense.created_at >= start, Expense.created_at <= end,
+            Expense.category != "supplier_payment").all()),
+        Decimal("0"),
+    )
+    supplier_cash = sum(
+        (D(p.amount) for p in db.query(SupplierPayment).filter(
+            SupplierPayment.payment_method == "cash", SupplierPayment.paid_at >= start,
+            SupplierPayment.paid_at <= end).all()),
+        Decimal("0"),
+    )
+    opening = D(shift.opening_cash)
+    expected = money_round(opening + cash_sales - refunds_cash - expenses_cash - supplier_cash)
+    return {
+        "invoices": sum(1 for s in sales if s.status == "completed"),
+        "sales_total": money_float(sum(by_method.values(), Decimal("0"))),
+        "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(by_method.items())],
+        "cash_sales": money_float(cash_sales),
+        "cash_refunds": money_float(refunds_cash),
+        "cash_expenses": money_float(expenses_cash),
+        "cash_supplier_payments": money_float(supplier_cash),
+        "expected_cash": money_float(expected),
+    }
+
+
+def _name(u: Optional[User]) -> dict:
+    return {"en": u.full_name_en if u else "", "ar": u.full_name_ar if u else ""}
+
+
+def _out(db: Session, shift: Shift, user: User, with_figures: bool = True) -> dict:
+    owner = can_see_expected_cash(user)
+    data = {
+        "id": shift.id,
+        "branch_id": shift.branch_id,
+        "branch_name_en": shift.branch.name_en if shift.branch else "",
+        "branch_name_ar": shift.branch.name_ar if shift.branch else "",
+        "status": shift.status,
+        "opened_at": shift.opened_at.isoformat() if shift.opened_at else None,
+        "closed_at": shift.closed_at.isoformat() if shift.closed_at else None,
+        "opened_by": _name(shift.opener),
+        "closed_by": _name(shift.closer),
+        "can_close": can_close_shift(user) and shift.status == "open",
+        "notes": shift.notes,
+    }
+    if can_close_shift(user) and with_figures:
+        fig = _figures(db, shift)
+        if not owner:
+            for k in ("expected_cash", "cash_sales", "cash_refunds", "cash_expenses", "cash_supplier_payments"):
+                fig.pop(k, None)  # the drawer is counted blind
+        data["figures"] = fig
+    if owner:
+        data["opening_cash"] = shift.opening_cash
+        data["expected_cash"] = shift.expected_cash
+        data["counted_cash"] = shift.counted_cash
+        data["difference"] = shift.difference
+    return data
+
+
+@router.get("/api/shifts/current")
+def current_shift(
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    bid = _branch_for(current_user, branch_id, db)
+    shift = (
+        db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer))
+        .filter(Shift.branch_id == bid, Shift.status == "open").first()
+    )
+    return {"branch_id": bid, "shift": _out(db, shift, current_user) if shift else None,
+            "can_open": can_close_shift(current_user)}
+
+
+@router.post("/api/shifts/open")
+def open_shift(
+    payload: ShiftOpen,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not can_close_shift(current_user):
+        raise HTTPException(status_code=403, detail="Only the owner, shift manager or pharmacist opens a shift.")
+    bid = _branch_for(current_user, payload.branch_id, db)
+    with WRITE_LOCK:
+        if db.query(Shift.id).filter(Shift.branch_id == bid, Shift.status == "open").first():
+            raise HTTPException(status_code=400, detail="This branch already has an open shift.")
+        shift = Shift(branch_id=bid, opened_by=current_user.id, opened_at=datetime.now(),
+                      opening_cash=money_float(D(payload.opening_cash)), status="open")
+        db.add(shift)
+        db.flush()
+        log_audit(db, "SHIFT_OPENED", "shift", str(shift.id), f"Opening cash {shift.opening_cash:.2f}", user=current_user)
+        db.commit()
+    db.refresh(shift)
+    return _out(db, shift, current_user)
+
+
+@router.post("/api/shifts/{shift_id}/close")
+def close_shift(
+    shift_id: int,
+    payload: ShiftClose,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not can_close_shift(current_user):
+        raise HTTPException(status_code=403, detail="You are not allowed to close the shift.")
+    with WRITE_LOCK:
+        shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
+        if not shift:
+            raise HTTPException(status_code=404, detail="Shift not found.")
+        if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
+            raise HTTPException(status_code=403, detail="This shift belongs to another branch.")
+        if shift.status != "open":
+            raise HTTPException(status_code=400, detail="This shift is already closed.")
+        shift.closed_at = datetime.now()
+        fig = _figures(db, shift)
+        counted = D(payload.counted_cash)
+        expected = D(fig["expected_cash"])
+        shift.expected_cash = money_float(expected)
+        shift.counted_cash = money_float(counted)
+        shift.difference = money_float(money_round(counted - expected))
+        shift.closed_by = current_user.id
+        shift.status = "closed"
+        shift.notes = payload.notes.strip()
+        log_audit(db, "SHIFT_CLOSED", "shift", str(shift.id),
+                  f"Expected {shift.expected_cash:.2f}, counted {shift.counted_cash:.2f}, difference {shift.difference:.2f}",
+                  user=current_user, severity="warning" if abs(shift.difference) >= 0.01 else "info")
+        db.commit()
+    db.refresh(shift)
+    out = _out(db, shift, current_user)
+    if not can_see_expected_cash(current_user):
+        out = {"id": shift.id, "status": "closed", "closed_at": out["closed_at"], "invoices": fig["invoices"]}
+    return out
+
+
+@router.get("/api/shifts")
+def list_shifts(
+    branch_id: Optional[int] = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    q = db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer))
+    if current_user.role != "admin" and current_user.branch_id:
+        q = q.filter(Shift.branch_id == current_user.branch_id)
+    elif branch_id:
+        q = q.filter(Shift.branch_id == branch_id)
+    rows = q.order_by(Shift.opened_at.desc()).limit(limit).all()
+    return [_out(db, s, current_user, with_figures=False) for s in rows]

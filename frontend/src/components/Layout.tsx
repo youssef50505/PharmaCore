@@ -48,6 +48,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'barcodes', icon: QrCode, labelKey: 'nav_barcodes' },
   { id: 'branches', icon: Building2, labelKey: 'nav_branches' },
   { id: 'security', icon: ShieldCheck, labelKey: 'nav_security' },
+  { id: 'shifts', icon: Wallet, labelKey: 'nav_shifts' },
   { id: 'hours', icon: Clock, labelKey: 'nav_hours' },
   { id: 'settings', icon: Settings, labelKey: 'nav_settings' },
 ];

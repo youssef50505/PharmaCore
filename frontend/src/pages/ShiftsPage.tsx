@@ -1,0 +1,183 @@
+import React, { useEffect, useState } from 'react';
+import { Wallet, PlayCircle, Lock } from 'lucide-react';
+import { apiRequest } from '../api';
+import { useApp } from '../context/AppContext';
+
+const methodLabel: Record<string, { en: string; ar: string }> = {
+  cash: { en: 'Cash', ar: 'كاش' },
+  card: { en: 'Card', ar: 'كارت' },
+  instapay: { en: 'InstaPay', ar: 'إنستاباي' },
+  wallet: { en: 'Wallet', ar: 'محفظة' },
+  credit: { en: 'Credit', ar: 'آجل' },
+};
+const fmtDT = (v: string | null) => (v ? new Date(v).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '-');
+
+export const ShiftsPage: React.FC = () => {
+  const { user, lang, money, pick, notify, selectedBranchId } = useApp();
+  const ar = lang === 'ar';
+  const isOwner = !!user?.permissions?.see_expected_cash;
+  const [cur, setCur] = useState<any>(null);
+  const [history, setHistory] = useState<any[]>([]);
+  const [opening, setOpening] = useState('0');
+  const [counted, setCounted] = useState('');
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const qs = isOwner && selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
+  const load = async () => {
+    try {
+      const [c, h] = await Promise.all([apiRequest<any>(`/api/shifts/current${qs}`), apiRequest<any[]>(`/api/shifts${qs}`)]);
+      setCur(c);
+      setHistory(h);
+    } catch (e: any) {
+      notify(e.message, 'error');
+    }
+  };
+  useEffect(() => {
+    load();
+  }, [selectedBranchId]);
+
+  const act = async (fn: () => Promise<any>, ok: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      notify(ok);
+      setCounted('');
+      setNotes('');
+      await load();
+    } catch (e: any) {
+      notify(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const shift = cur?.shift;
+  const fig = shift?.figures;
+  const expected: number | undefined = fig?.expected_cash;
+  const diffPreview = isOwner && expected !== undefined && counted !== '' ? Number(counted) - expected : null;
+  const card = 'bg-white rounded-2xl border border-slate-200';
+
+  return (
+    <div className="space-y-5 max-w-4xl">
+      <div>
+        <h3 className="font-bold text-slate-900 flex items-center gap-2"><Wallet className="w-5 h-5 text-teal-700" />{ar ? 'الشفت والدرج' : 'Shift & Cash Drawer'}</h3>
+        <p className="text-xs text-slate-500">{ar ? 'افتح الشفت، وفي آخره عدّ الدرج واقفل' : 'Open the shift, count the drawer at the end and close it'}</p>
+      </div>
+
+      {!shift && (
+        <div className={`${card} p-5 space-y-3`}>
+          <div className="font-bold text-sm">{ar ? 'مفيش شفت مفتوح' : 'No shift is open'}</div>
+          {cur?.can_open ? (
+            <div className="flex items-end gap-3 flex-wrap">
+              <label className="text-xs text-slate-500">
+                {ar ? 'الكاش في الدرج عند الفتح (ج.م)' : 'Cash in the drawer at opening (EGP)'}
+                <input type="number" min={0} step="0.01" value={opening} onChange={(e) => setOpening(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
+              </label>
+              <button disabled={busy} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: Number(opening || 0), branch_id: cur?.branch_id }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+                <PlayCircle className="w-4 h-4" />{ar ? 'فتح الشفت' : 'Open shift'}
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">{ar ? 'الدكتور أو المدير بيفتح الشفت.' : 'The doctor on duty or the owner opens the shift.'}</p>
+          )}
+        </div>
+      )}
+
+      {shift && (
+        <div className={`${card} p-5 space-y-4`}>
+          <div className="flex justify-between flex-wrap gap-2">
+            <div>
+              <div className="font-bold text-sm text-emerald-700">{ar ? 'الشفت مفتوح' : 'Shift is open'}</div>
+              <div className="text-xs text-slate-500">{ar ? 'فتحه' : 'Opened by'} {pick(shift.opened_by.en, shift.opened_by.ar)} • {fmtDT(shift.opened_at)}</div>
+            </div>
+            <div className="text-xs text-slate-500">{pick(shift.branch_name_en, shift.branch_name_ar)}</div>
+          </div>
+
+          {fig && (
+            <>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{ar ? 'مبيعات الشفت' : 'Shift sales'}</div><div className="font-extrabold">{money(fig.sales_total)}</div></div>
+                <div className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{ar ? 'عدد الفواتير' : 'Invoices'}</div><div className="font-extrabold">{fig.invoices}</div></div>
+                {fig.by_method.map((m: any) => (
+                  <div key={m.method} className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{methodLabel[m.method] ? (ar ? methodLabel[m.method].ar : methodLabel[m.method].en) : m.method}</div><div className="font-bold">{money(m.amount)}</div></div>
+                ))}
+              </div>
+              {isOwner && expected !== undefined && (
+                <div className="p-4 rounded-2xl bg-teal-50 border border-teal-200">
+                  <div className="text-xs text-teal-800 font-bold">{ar ? 'الكاش المتوقع في الدرج الآن' : 'Expected cash in the drawer now'}</div>
+                  <div className="text-3xl font-extrabold text-teal-800 mt-1">{money(expected)}</div>
+                  <div className="text-[11px] text-teal-700 mt-1">
+                    {ar ? 'افتتاح' : 'Opening'} {money(shift.opening_cash)} + {ar ? 'مبيعات كاش' : 'cash sales'} {money(fig.cash_sales)} − {ar ? 'مرتجعات' : 'refunds'} {money(fig.cash_refunds)} − {ar ? 'مصروفات' : 'expenses'} {money(fig.cash_expenses + fig.cash_supplier_payments)}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {shift.can_close ? (
+            <div className="border-t border-slate-100 pt-4 space-y-3">
+              <div className="font-bold text-sm flex items-center gap-1.5"><Lock className="w-4 h-4 text-rose-600" />{ar ? 'قفل الشفت' : 'Close the shift'}</div>
+              {!isOwner && <p className="text-xs text-slate-500">{ar ? 'عدّ الكاش اللي في الدرج واكتبه. الفرق بيوصل للمدير.' : 'Count the cash in the drawer and type it. The owner sees the difference.'}</p>}
+              <div className="flex gap-3 flex-wrap items-end">
+                <label className="text-xs text-slate-500">
+                  {ar ? 'الكاش المعدود (ج.م)' : 'Counted cash (EGP)'}
+                  <input type="number" min={0} step="0.01" value={counted} onChange={(e) => setCounted(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
+                </label>
+                <label className="text-xs text-slate-500 flex-1 min-w-[180px]">
+                  {ar ? 'ملاحظات' : 'Notes'}
+                  <input value={notes} maxLength={255} onChange={(e) => setNotes(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-full" />
+                </label>
+                <button
+                  disabled={busy || counted === ''}
+                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && act(() => apiRequest(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: Number(counted), notes }) }), ar ? 'تم قفل الشفت' : 'Shift closed')}
+                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                >
+                  {ar ? 'قفل الشفت' : 'Close shift'}
+                </button>
+              </div>
+              {diffPreview !== null && (
+                <div className={`text-sm font-bold ${Math.abs(diffPreview) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {Math.abs(diffPreview) < 0.005 ? (ar ? 'الدرج مضبوط' : 'Drawer matches') : diffPreview < 0 ? `${ar ? 'عجز' : 'Short by'} ${money(-diffPreview)}` : `${ar ? 'زيادة' : 'Over by'} ${money(diffPreview)}`}
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 border-t border-slate-100 pt-3">{ar ? 'قفل الشفت للدكتور أو المدير.' : 'Closing the shift is for the doctor on duty or the owner.'}</p>
+          )}
+        </div>
+      )}
+
+      <div className={`${card} overflow-x-auto`}>
+        <div className="p-4 border-b border-slate-100 font-bold text-sm">{ar ? 'الشفتات السابقة' : 'Previous shifts'}</div>
+        <table className="w-full text-xs">
+          <thead className="bg-slate-50 text-slate-500">
+            <tr>
+              <th className="px-4 py-2 text-start">{ar ? 'الفتح' : 'Opened'}</th>
+              <th className="px-4 py-2 text-start">{ar ? 'القفل' : 'Closed'}</th>
+              <th className="px-4 py-2 text-start">{ar ? 'بواسطة' : 'By'}</th>
+              {isOwner && <><th className="px-4 py-2 text-end">{ar ? 'المتوقع' : 'Expected'}</th><th className="px-4 py-2 text-end">{ar ? 'المعدود' : 'Counted'}</th><th className="px-4 py-2 text-end">{ar ? 'الفرق' : 'Difference'}</th></>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {history.filter((h) => h.status === 'closed').map((h) => (
+              <tr key={h.id}>
+                <td className="px-4 py-2">{fmtDT(h.opened_at)}</td>
+                <td className="px-4 py-2">{fmtDT(h.closed_at)}</td>
+                <td className="px-4 py-2">{pick(h.closed_by.en, h.closed_by.ar)}</td>
+                {isOwner && (
+                  <>
+                    <td className="px-4 py-2 text-end">{money(h.expected_cash)}</td>
+                    <td className="px-4 py-2 text-end">{money(h.counted_cash)}</td>
+                    <td className={`px-4 py-2 text-end font-bold ${Math.abs(h.difference || 0) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>{money(h.difference)}</td>
+                  </>
+                )}
+              </tr>
+            ))}
+            {history.filter((h) => h.status === 'closed').length === 0 && <tr><td colSpan={6} className="px-4 py-5 text-center text-slate-400">{ar ? 'لا توجد شفتات مقفولة' : 'No closed shifts yet'}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};

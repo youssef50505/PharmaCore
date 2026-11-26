@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
 
 from .database import IS_SQLITE, Base, SessionLocal, engine
-from .routers import admin, core, operations
+from .routers import admin, core, operations, shifts
 from .security import branch_scope
 from .seed import seed_database
 
@@ -78,6 +78,7 @@ app.add_middleware(
 app.include_router(core.router, dependencies=[Depends(branch_scope)])
 app.include_router(operations.router, dependencies=[Depends(branch_scope)])
 app.include_router(admin.router, dependencies=[Depends(branch_scope)])
+app.include_router(shifts.router, dependencies=[Depends(branch_scope)])
 
 
 @app.get("/api/health")
