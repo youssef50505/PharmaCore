@@ -28,8 +28,19 @@ export async function apiRequest<T = any>(
   });
 
   if (res.status === 401) {
-    setStoredToken(null);
-    window.dispatchEvent(new Event('pharmacore:unauthorized'));
+    let code = '';
+    try {
+      code = String((await res.clone().json())?.detail || '');
+    } catch {
+      // not json
+    }
+    if (code === 'session_locked') {
+      // keep the token and the screen state (cart!): the lock screen takes over until the person unlocks
+      window.dispatchEvent(new Event('pharmacore:session-locked'));
+    } else {
+      setStoredToken(null);
+      window.dispatchEvent(new Event('pharmacore:unauthorized'));
+    }
   }
 
   if (!res.ok) {
