@@ -248,8 +248,14 @@ class SettingsUpdate(BaseModel):
 class ShiftOpen(BaseModel):
     branch_id: Optional[int] = None
     opening_cash: float = Field(default=0.0, ge=0)
+    member_ids: list[int] = Field(default_factory=list)
+
+
+class ShiftReopen(BaseModel):
+    reason: str = Field(min_length=5, max_length=255)
 
 
 class ShiftClose(BaseModel):
     counted_cash: float = Field(ge=0)
     notes: str = Field(default="", max_length=255)
+    difference_reason: str = Field(default="", max_length=255)

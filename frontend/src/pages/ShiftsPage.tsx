@@ -22,6 +22,10 @@ export const ShiftsPage: React.FC = () => {
   const [counted, setCounted] = useState('');
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
+  const [reason, setReason] = useState('');
+  const [needReason, setNeedReason] = useState(false);
+  const [staff, setStaff] = useState<any[]>([]);
+  const [members, setMembers] = useState<number[]>([]);
 
   const qs = isOwner && selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
   const load = async () => {
@@ -36,6 +40,9 @@ export const ShiftsPage: React.FC = () => {
   useEffect(() => {
     load();
   }, [selectedBranchId]);
+  useEffect(() => {
+    apiRequest<any[]>('/api/users').then((u) => setStaff(u.filter((x) => x.is_active !== false))).catch(() => setStaff([]));
+  }, []);
 
   const act = async (fn: () => Promise<any>, ok: string) => {
     setBusy(true);
@@ -44,9 +51,15 @@ export const ShiftsPage: React.FC = () => {
       notify(ok);
       setCounted('');
       setNotes('');
+      setReason('');
+      setNeedReason(false);
+      setMembers([]);
       await load();
     } catch (e: any) {
-      notify(e.message, 'error');
+      if (String(e.message).startsWith('reason_required')) {
+        setNeedReason(true);
+        notify(ar ? 'الدرج مش مطابق. اكتب السبب.' : 'The drawer does not match. Write the reason.', 'error');
+      } else notify(e.message, 'error');
     } finally {
       setBusy(false);
     }
@@ -74,9 +87,22 @@ export const ShiftsPage: React.FC = () => {
                 {ar ? 'الكاش في الدرج عند الفتح (ج.م)' : 'Cash in the drawer at opening (EGP)'}
                 <input type="number" min={0} step="0.01" value={opening} onChange={(e) => setOpening(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
               </label>
-              <button disabled={busy} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: Number(opening || 0), branch_id: cur?.branch_id }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+              <button disabled={busy} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: Number(opening || 0), branch_id: cur?.branch_id, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
                 <PlayCircle className="w-4 h-4" />{ar ? 'فتح الشفت' : 'Open shift'}
               </button>
+              {staff.length > 0 && (
+                <div className="w-full">
+                  <div className="text-xs text-slate-500 mb-1">{ar ? 'الموظفين في الشفت (أنت المسؤول)' : 'Staff in this shift (you are responsible)'}</div>
+                  <div className="flex flex-wrap gap-2">
+                    {staff.filter((u) => u.role !== 'admin').map((u) => (
+                      <label key={u.id} className={`px-3 py-1.5 rounded-full border text-xs cursor-pointer ${members.includes(u.id) ? 'bg-teal-700 text-white border-teal-700' : 'bg-white border-slate-200'}`}>
+                        <input type="checkbox" className="hidden" checked={members.includes(u.id)} onChange={() => setMembers(members.includes(u.id) ? members.filter((x) => x !== u.id) : [...members, u.id])} />
+                        {pick(u.full_name_en, u.full_name_ar)}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <p className="text-xs text-slate-500">{ar ? 'الدكتور أو المدير بيفتح الشفت.' : 'The doctor on duty or the owner opens the shift.'}</p>
@@ -93,6 +119,15 @@ export const ShiftsPage: React.FC = () => {
             </div>
             <div className="text-xs text-slate-500">{pick(shift.branch_name_en, shift.branch_name_ar)}</div>
           </div>
+          {shift.members?.length > 0 && (
+            <div className="flex flex-wrap gap-2 text-[11px]">
+              {shift.members.map((m: any) => (
+                <span key={m.id} className={`px-2.5 py-1 rounded-full ${m.is_responsible ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                  {pick(m.name.en, m.name.ar)}{m.is_responsible ? (ar ? ' (المسؤول)' : ' (responsible)') : ''}
+                </span>
+              ))}
+            </div>
+          )}
 
           {fig && (
             <>
@@ -130,12 +165,18 @@ export const ShiftsPage: React.FC = () => {
                 </label>
                 <button
                   disabled={busy || counted === ''}
-                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && act(() => apiRequest(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: Number(counted), notes }) }), ar ? 'تم قفل الشفت' : 'Shift closed')}
+                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && act(() => apiRequest(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: Number(counted), notes, difference_reason: reason }) }), ar ? 'تم قفل الشفت' : 'Shift closed')}
                   className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {ar ? 'قفل الشفت' : 'Close shift'}
                 </button>
               </div>
+              {(needReason || (diffPreview !== null && Math.abs(diffPreview) >= 0.005)) && (
+                <label className="text-xs text-slate-500 block">
+                  {ar ? 'سبب العجز أو الزيادة (مطلوب)' : 'Reason for the shortage or surplus (required)'}
+                  <input value={reason} maxLength={255} onChange={(e) => setReason(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-full" />
+                </label>
+              )}
               {diffPreview !== null && (
                 <div className={`text-sm font-bold ${Math.abs(diffPreview) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>
                   {Math.abs(diffPreview) < 0.005 ? (ar ? 'الدرج مضبوط' : 'Drawer matches') : diffPreview < 0 ? `${ar ? 'عجز' : 'Short by'} ${money(-diffPreview)}` : `${ar ? 'زيادة' : 'Over by'} ${money(diffPreview)}`}
@@ -156,7 +197,7 @@ export const ShiftsPage: React.FC = () => {
               <th className="px-4 py-2 text-start">{ar ? 'الفتح' : 'Opened'}</th>
               <th className="px-4 py-2 text-start">{ar ? 'القفل' : 'Closed'}</th>
               <th className="px-4 py-2 text-start">{ar ? 'بواسطة' : 'By'}</th>
-              {isOwner && <><th className="px-4 py-2 text-end">{ar ? 'المتوقع' : 'Expected'}</th><th className="px-4 py-2 text-end">{ar ? 'المعدود' : 'Counted'}</th><th className="px-4 py-2 text-end">{ar ? 'الفرق' : 'Difference'}</th></>}
+              {isOwner && <><th className="px-4 py-2 text-end">{ar ? 'المتوقع' : 'Expected'}</th><th className="px-4 py-2 text-end">{ar ? 'المعدود' : 'Counted'}</th><th className="px-4 py-2 text-end">{ar ? 'الفرق' : 'Difference'}</th><th className="px-4 py-2 text-start">{ar ? 'السبب' : 'Reason'}</th><th className="px-4 py-2"></th></>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -170,11 +211,20 @@ export const ShiftsPage: React.FC = () => {
                     <td className="px-4 py-2 text-end">{money(h.expected_cash)}</td>
                     <td className="px-4 py-2 text-end">{money(h.counted_cash)}</td>
                     <td className={`px-4 py-2 text-end font-bold ${Math.abs(h.difference || 0) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>{money(h.difference)}</td>
+                    <td className="px-4 py-2 text-slate-600">{h.difference_reason || '-'}{h.reopen_reason ? ` • ${ar ? 'اتفتح تاني: ' : 'reopened: '}${h.reopen_reason}` : ''}</td>
+                    <td className="px-4 py-2 text-end">
+                      {h.can_reopen && (
+                        <button className="text-[11px] font-bold text-rose-600 cursor-pointer" onClick={() => {
+                          const r = window.prompt(ar ? 'سبب إعادة فتح الشفت المقفول (إجباري):' : 'Reason for reopening this locked shift (required):');
+                          if (r && r.trim().length >= 5) act(() => apiRequest(`/api/shifts/${h.id}/reopen`, { method: 'POST', body: JSON.stringify({ reason: r.trim() }) }), ar ? 'اتفتح الشفت' : 'Shift reopened');
+                        }}>{ar ? 'إعادة فتح' : 'Reopen'}</button>
+                      )}
+                    </td>
                   </>
                 )}
               </tr>
             ))}
-            {history.filter((h) => h.status === 'closed').length === 0 && <tr><td colSpan={6} className="px-4 py-5 text-center text-slate-400">{ar ? 'لا توجد شفتات مقفولة' : 'No closed shifts yet'}</td></tr>}
+            {history.filter((h) => h.status === 'closed').length === 0 && <tr><td colSpan={8} className="px-4 py-5 text-center text-slate-400">{ar ? 'لا توجد شفتات مقفولة' : 'No closed shifts yet'}</td></tr>}
           </tbody>
         </table>
       </div>

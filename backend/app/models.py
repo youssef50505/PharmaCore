@@ -421,7 +421,25 @@ class Shift(Base):
     difference = Column(Float, nullable=True)      # counted - expected
     status = Column(String(20), default="open", index=True)  # open, closed
     notes = Column(String(255), default="")
+    difference_reason = Column(String(255), default="")  # why the drawer was short or over
+    reopened_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    reopened_at = Column(DateTime, nullable=True)
+    reopen_reason = Column(String(255), default="")
 
     branch = relationship("Branch")
     opener = relationship("User", foreign_keys=[opened_by])
     closer = relationship("User", foreign_keys=[closed_by])
+    members = relationship("ShiftMember", back_populates="shift", cascade="all, delete-orphan")
+
+
+class ShiftMember(Base):
+    """Staff working in a shift. The opener is the person responsible."""
+    __tablename__ = "shift_members"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shift_id = Column(Integer, ForeignKey("shifts.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    is_responsible = Column(Boolean, default=False)
+
+    shift = relationship("Shift", back_populates="members")
+    user = relationship("User")

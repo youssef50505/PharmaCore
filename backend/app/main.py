@@ -17,6 +17,7 @@ def _apply_safe_sqlite_migrations():
     wanted = {
         "medicine_batches": [("selling_price", "FLOAT"), ("purchase_order_id", "INTEGER"), ("loose_units", "INTEGER NOT NULL DEFAULT 0")],
         "sales": [("idempotency_key", "VARCHAR(120)"), ("wallet_fee", "FLOAT DEFAULT 0"), ("customer_name", "VARCHAR(140) DEFAULT ''"), ("customer_phone", "VARCHAR(40) DEFAULT ''"), ("customer_address", "VARCHAR(255) DEFAULT ''"), ("order_type", "VARCHAR(20) DEFAULT 'pickup'"), ("driver_id", "INTEGER"), ("driver_name", "VARCHAR(140) DEFAULT ''")],
+        "shifts": [("difference_reason", "VARCHAR(255) DEFAULT ''"), ("reopened_by", "INTEGER"), ("reopened_at", "TIMESTAMP"), ("reopen_reason", "VARCHAR(255) DEFAULT ''")],
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
         "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1")],
     }
