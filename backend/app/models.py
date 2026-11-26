@@ -63,6 +63,9 @@ class User(Base):
     perm_allow = Column(Text, default="[]")
     perm_deny = Column(Text, default="[]")
     last_login = Column(DateTime, nullable=True)
+    # Quick-switch PIN for the shared computer (pbkdf2 hash, never the PIN itself).
+    pin_hash = Column(String(255), default="")
+    pin_set_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=local_now)
 
     branch = relationship("Branch")

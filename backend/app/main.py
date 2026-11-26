@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
 
 from .database import IS_SQLITE, Base, SessionLocal, engine
-from .routers import admin, attendance_report, core, leaves, operations, shifts
+from .routers import admin, attendance_report, core, leaves, operations, quick_switch, shifts
 from .security import branch_scope
 from .seed import seed_database
 
@@ -20,7 +20,7 @@ def _apply_safe_sqlite_migrations():
         "shifts": [("difference_reason", "VARCHAR(255) DEFAULT ''"), ("reopened_by", "INTEGER"), ("reopened_at", "TIMESTAMP"), ("reopen_reason", "VARCHAR(255) DEFAULT ''")],
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
         "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1")],
-        "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'")],
+        "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'"), ("pin_hash", "VARCHAR(255) DEFAULT ''"), ("pin_set_at", "TIMESTAMP")],
     }
     fresh_units = False
     with engine.begin() as conn:
@@ -83,6 +83,7 @@ app.include_router(admin.router, dependencies=[Depends(branch_scope)])
 app.include_router(shifts.router, dependencies=[Depends(branch_scope)])
 app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)])
 app.include_router(leaves.router, dependencies=[Depends(branch_scope)])
+app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)])
 
 
 @app.get("/api/health")
