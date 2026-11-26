@@ -609,6 +609,10 @@ def correct_attendance(
     a = db.query(Attendance).options(joinedload(Attendance.user), joinedload(Attendance.branch)).filter(Attendance.id == attendance_id).first()
     if not a:
         raise HTTPException(status_code=404, detail="Attendance record not found.")
+    if (a.source or "manual") == "session":
+        # Session rows are rebuilt from work_sessions by sync_attendance; editing them here
+        # would be overwritten. Correct the session itself instead.
+        raise HTTPException(status_code=409, detail="attendance_managed_by_sessions: this row is mirrored from a work session. Correct the session instead (POST /api/sessions/{id}/correct).")
     if current_user.role != "admin" and a.branch_id != current_user.branch_id:
         raise HTTPException(status_code=403, detail="You can only correct attendance in your own branch.")
     if a.source == "session":
