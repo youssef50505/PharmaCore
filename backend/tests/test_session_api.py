@@ -130,26 +130,6 @@ class SessionApiTests(unittest.TestCase):
         self.assertEqual(r.json()["status"], "open")
         self.assertEqual(r.json()["idle_lock_minutes"], 10)
 
-    def test_manager_closes_forgotten_session_with_audit_and_others_cannot(self):
-        j, hc = self.login("cashier", "cash123")
-        _, ha = self.login("admin", "admin123")
-        sid = j["session"]["id"]
-        db = SessionLocal(); db.get(WorkSession, sid).started_at = datetime.now() - timedelta(hours=3); db.commit(); db.close()
-        end = (datetime.now() - timedelta(minutes=1)).isoformat()
-        self.assertEqual(self.c.post(f"/api/sessions/{sid}/close", json={"ended_at": end}, headers=hc).status_code, 403)
-        r = self.c.post(f"/api/sessions/{sid}/close", json={"ended_at": (datetime.now() - timedelta(days=1)).isoformat()}, headers=ha)
-        self.assertEqual(r.status_code, 400)
-        r = self.c.post(f"/api/sessions/{sid}/close", json={"ended_at": end}, headers=ha)
-        self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["status"], "closed")
-        db = SessionLocal()
-        self.assertIsNotNone(db.query(AuditLog).filter(AuditLog.action == "SESSION_CORRECTED").first())
-        row = db.query(Attendance).filter(Attendance.session_id == sid).first()
-        self.assertIsNotNone(row.check_out)
-        # the manual-correction endpoint refuses session rows
-        self.assertEqual(self.c.put(f"/api/attendance/{row.id}", json={"check_out": end}, headers=ha).status_code, 409)
-        db.close()
-
 
 if __name__ == "__main__":
     unittest.main()

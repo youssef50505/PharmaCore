@@ -1,13 +1,29 @@
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
+from starlette.concurrency import run_in_threadpool
 
+from .backups import run_scheduled_backup_if_due
 from .database import IS_SQLITE, Base, SessionLocal, engine
-from .routers import admin, attendance_report, core, leaves, operations, sessions_api, shifts
+from .routers import admin, attendance_report, core, leaves, operations, session_hours, sessions_api, shifts
 from .security import branch_scope
 from .seed import seed_database
+
+BACKUP_SCHEDULER_TICK_SECONDS = 900
+
+
+async def _backup_scheduler():
+    """Periodic tick for scheduled backups. The due-check itself lives in app.backups
+    so tests can call it directly; this loop only wakes it up."""
+    while True:
+        await asyncio.sleep(BACKUP_SCHEDULER_TICK_SECONDS)
+        try:
+            await run_in_threadpool(run_scheduled_backup_if_due)
+        except Exception:
+            pass  # a failed tick never kills the scheduler
 
 
 def _apply_safe_sqlite_migrations():
@@ -56,7 +72,12 @@ async def lifespan(app: FastAPI):
         seed_database(db)
     finally:
         db.close()
-    yield
+    scheduler = asyncio.create_task(_backup_scheduler()) if IS_SQLITE else None
+    try:
+        yield
+    finally:
+        if scheduler:
+            scheduler.cancel()
 
 
 app = FastAPI(
@@ -86,6 +107,7 @@ app.include_router(shifts.router, dependencies=[Depends(branch_scope)])
 app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)])
 app.include_router(sessions_api.router, dependencies=[Depends(branch_scope)])
 app.include_router(leaves.router, dependencies=[Depends(branch_scope)])
+app.include_router(session_hours.router, dependencies=[Depends(branch_scope)])
 
 
 @app.get("/api/health")

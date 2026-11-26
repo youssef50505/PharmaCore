@@ -33,11 +33,6 @@ class UnlockIn(BaseModel):
     pin: Optional[str] = None
 
 
-class CloseIn(BaseModel):
-    ended_at: datetime
-    reason: Optional[str] = None
-
-
 def _naive(v: datetime) -> datetime:
     from datetime import timezone
     return v.astimezone(timezone.utc).replace(tzinfo=None) if v.tzinfo else v
@@ -188,29 +183,3 @@ def list_sessions(
         q = q.filter(WorkSession.started_at < datetime.combine(date_to + timedelta(days=1), time.min))
     rows = [session_row(s) for s in q.order_by(WorkSession.id.desc()).limit(500).all()]
     return {"sessions": rows, "total_minutes": sum(r["minutes"] for r in rows)}
-
-
-@router.post("/api/sessions/{session_id}/close")
-def close_forgotten(session_id: int, payload: CloseIn, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    if current_user.role not in MANAGER_ROLES:
-        raise HTTPException(status_code=403, detail="Only the owner or a shift manager can fix a session.")
-    s = db.query(WorkSession).options(joinedload(WorkSession.user)).filter(WorkSession.id == session_id).first()
-    if not s:
-        raise HTTPException(status_code=404, detail="Session not found.")
-    if current_user.role != "admin" and s.branch_id != current_user.branch_id:
-        raise HTTPException(status_code=403, detail="You can only fix sessions in your own branch.")
-    end = _naive(payload.ended_at)
-    if end < s.started_at:
-        raise HTTPException(status_code=400, detail="End time is before the session started.")
-    if end > datetime.now() + timedelta(minutes=1):
-        raise HTTPException(status_code=400, detail="End time is in the future.")
-    old = s.counted_end.isoformat(timespec="seconds") if s.counted_end else "open"
-    s.ended_at = s.counted_end = end
-    s.status = "closed"
-    s.end_reason = (payload.reason or "forced")[:20]
-    s.needs_review = False
-    from ..sessions import sync_attendance, _audit
-    _audit(db, "SESSION_CORRECTED", s, current_user, f"{s.user.username if s.user else s.user_id}: {old} -> {end.isoformat(timespec='seconds')}", severity="warning", request=request)
-    sync_attendance(db, s)
-    db.commit()
-    return session_row(s)

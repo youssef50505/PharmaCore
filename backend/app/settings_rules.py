@@ -80,6 +80,12 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "alert_expiry": _flag,
     "alert_payables": _flag,
     "alert_shift_difference": _flag,
+    # Shared single-device mode (docs/shared-device-sessions-contract.md)
+    "shared_device_mode": _choice("true", "false"),
+    "session_pin_required": _choice("true", "false"),
+    "session_idle_lock_minutes": _int(1, 120),
+    "session_idle_grace_minutes": _int(0, 30),
+    "session_max_hours": _int(1, 24),
 }
 
 _KEY = re.compile(r"^[a-z0-9_]{1,60}$")

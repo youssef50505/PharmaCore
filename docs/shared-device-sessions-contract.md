@@ -51,7 +51,7 @@ All need a Bearer token. Errors are JSON `{detail}`.
 - Switch: endpoint is owned by Lane B: `POST /api/auth/switch` (PIN/password check, rate limit, returns login shape + `switched_from`). It calls `sessions.switch_session(db, from_user, to_user, device_id, request)` which closes the old session (`switch`) and opens the new one in ONE transaction, and the response includes `session`. Lane A does not expose its own switch endpoint. B's `session_hooks.on_login/on_switch/on_logout` registry: A registers implementations that call `open_session` / `switch_session` / `close_session`. Same signatures as B proposed.
 - `GET /api/sessions/current` -> `{mode, device_id, on_now:[{session_id,user_id,name_ar,name_en,role,started_at,last_activity_at,status,minutes_so_far}], me:{session_id,...}|null}`. Owner/shift manager see everyone; other roles see only the active person on the device and themselves (names without hours of others). Delivery sees only itself.
 - `GET /api/sessions?user_id=&date_from=&date_to=` -> session rows with hours. Owner (all), shift manager (own branch), everybody else only own rows (delivery too).
-- `POST /api/sessions/{id}/close` body `{ended_at, reason?}` owner/shift manager: closes a forgotten session at a given time, audit `SESSION_CORRECTED`, clears `needs_review`. (Lane E builds UI; existing `PUT /api/attendance/{id}` is for manual rows only and answers 409 for session rows.)
+- Corrections of forgotten sessions: `POST /api/sessions/{id}/correct` (Lane E, `session_hours.py`). Lane A has no /close endpoint.
 
 ## Server rules
 1. Auto-close sweeper runs lazily on login, `/api/sessions/*`, `/api/attendance*` and the sync call, no background thread:
@@ -78,4 +78,4 @@ All need a Bearer token. Errors are JSON `{detail}`.
 - `session_for_request` returns the session whatever its status; stamp sales only when `status == "open"`.
 - Mirrored attendance rows are rebuilt on every sync, so their ids change. Do not deep-link them; use `session_id`.
 - Segment ending exactly at 00:00 produces no row on the next day.
-- Correction: `POST /api/sessions/{id}/close` (owner/shift manager); `PUT /api/attendance/{id}` answers 409 `session_row_use_sessions_close` for session rows.
+- Corrections: `POST /api/sessions/{id}/correct` (Lane E). `PUT /api/attendance/{id}` answers 409 `session_row_use_sessions_correct` for session rows.

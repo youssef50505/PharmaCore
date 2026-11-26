@@ -75,6 +75,28 @@ class SharedDeviceSettingsTests(unittest.TestCase):
         )
         self.assertEqual(r.status_code, 403)
 
+    def test_05_invalid_values_rejected(self):
+        for bad in (
+            {"shared_device_mode": "yes"},
+            {"session_idle_lock_minutes": "0"},
+            {"session_idle_lock_minutes": "999"},
+            {"session_idle_grace_minutes": "-1"},
+            {"session_max_hours": "abc"},
+        ):
+            r = self.c.put("/api/settings", json={"settings": bad}, headers=self.h["admin"])
+            self.assertEqual(r.status_code, 422, bad)
+
+    def test_06_valid_values_normalized_and_saved(self):
+        r = self.c.put(
+            "/api/settings",
+            json={"settings": {"session_idle_lock_minutes": " 8 ", "session_pin_required": "true"}},
+            headers=self.h["admin"],
+        )
+        self.assertEqual(r.status_code, 200)
+        body = self.c.get("/api/settings", headers=self.h["admin"]).json()
+        self.assertEqual(body["session_idle_lock_minutes"], "8")
+        self.assertEqual(body["session_pin_required"], "true")
+
 
 if __name__ == "__main__":
     unittest.main()

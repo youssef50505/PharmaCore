@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Wallet, PlayCircle, Lock } from 'lucide-react';
+import { Wallet, PlayCircle, Lock, Repeat } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
@@ -11,6 +11,8 @@ const methodLabel: Record<string, { en: string; ar: string }> = {
   credit: { en: 'Credit', ar: 'آجل' },
 };
 const fmtDT = (v: string | null) => (v ? new Date(v).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '-');
+
+const m_is_resp = (shift: any, id: number) => !!(shift?.members || []).find((m: any) => m.id === id && m.is_responsible);
 
 export const ShiftsPage: React.FC = () => {
   const { user, lang, money, pick, notify, selectedBranchId } = useApp();
@@ -26,6 +28,10 @@ export const ShiftsPage: React.FC = () => {
   const [needReason, setNeedReason] = useState(false);
   const [staff, setStaff] = useState<any[]>([]);
   const [members, setMembers] = useState<number[]>([]);
+  const [handTo, setHandTo] = useState('');
+  const [handCounted, setHandCounted] = useState('');
+  const [handReason, setHandReason] = useState('');
+  const [handNeedReason, setHandNeedReason] = useState(false);
 
   const qs = isOwner && selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
   const load = async () => {
@@ -56,10 +62,15 @@ export const ShiftsPage: React.FC = () => {
       setReason('');
       setNeedReason(false);
       setMembers([]);
+      setHandTo('');
+      setHandCounted('');
+      setHandReason('');
+      setHandNeedReason(false);
       await load();
     } catch (e: any) {
       if (String(e.message).startsWith('reason_required')) {
         setNeedReason(true);
+        setHandNeedReason(true);
         notify(ar ? 'الدرج مش مطابق. اكتب السبب.' : 'The drawer does not match. Write the reason.', 'error');
       } else notify(e.message, 'error');
     } finally {
@@ -71,6 +82,9 @@ export const ShiftsPage: React.FC = () => {
   const fig = shift?.figures;
   const expected: number | undefined = fig?.expected_cash;
   const diffPreview = isOwner && expected !== undefined && counted !== '' ? Number(counted) - expected : null;
+  const closerRoles = ['shift_manager', 'pharmacist', 'admin'];
+  const handoverTargets: any[] = (staff.length ? staff : (shift?.members || []).map((m: any) => ({ id: m.id, name: m.name, role: m.role })))
+    .filter((u: any) => u.id !== user?.id && closerRoles.includes(u.role) && (staff.length ? true : !m_is_resp(shift, u.id)));
   const card = 'bg-white rounded-2xl border border-slate-200';
 
   return (
@@ -150,6 +164,50 @@ export const ShiftsPage: React.FC = () => {
                 </div>
               )}
             </>
+          )}
+
+          {shift.can_close && (shift.members || []).some((m: any) => m.is_responsible && m.id === user?.id || isOwner) && (
+            <div className="border-t border-slate-100 pt-4 space-y-3" data-testid="handover-panel">
+              <div className="font-bold text-sm flex items-center gap-1.5"><Repeat className="w-4 h-4 text-teal-700" />{ar ? 'تسليم الدرج لزميل' : 'Hand the drawer to a colleague'}</div>
+              <p className="text-xs text-slate-500">{isOwner ? (ar ? 'المتوقع ظاهر لك كمالك.' : 'You see the expected amount as the owner.') : (ar ? 'عدّ الكاش اللي في الدرج واكتبه من غير ما تعرف المتوقع. الشيفت يفضل مفتوح.' : 'Count the cash in the drawer without seeing the expected amount. The shift stays open.')}</p>
+              <div className="flex gap-3 flex-wrap items-end">
+                <label className="text-xs text-slate-500">
+                  {ar ? 'المستلم' : 'Taking over'}
+                  <select value={handTo} onChange={(e) => setHandTo(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48">
+                    <option value="">{ar ? 'اختار' : 'Choose'}</option>
+                    {handoverTargets.map((u: any) => <option key={u.id} value={u.id}>{pick(u.full_name_en ?? u.name?.en, u.full_name_ar ?? u.name?.ar)}</option>)}
+                  </select>
+                </label>
+                <label className="text-xs text-slate-500">
+                  {ar ? 'المعدود للتسليم (ج.م)' : 'Drawer count to hand over (EGP)'}
+                  <input type="number" min={0} step="0.01" value={handCounted} onChange={(e) => setHandCounted(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-40" />
+                </label>
+                <button
+                  disabled={busy || handCounted === '' || !handTo}
+                  onClick={() => act(() => apiRequest(`/api/shifts/${shift.id}/handover`, { method: 'POST', body: JSON.stringify({ to_user_id: Number(handTo), counted_cash: Number(handCounted), difference_reason: handReason }) }), ar ? 'تم تسليم الدرج' : 'Drawer handed over')}
+                  className="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                >
+                  {ar ? 'تسليم الدرج' : 'Hand over'}
+                </button>
+              </div>
+              {handNeedReason && (
+                <label className="text-xs text-slate-500 block">
+                  {ar ? 'سبب العجز أو الزيادة (مطلوب)' : 'Reason for the shortage or surplus (required)'}
+                  <input value={handReason} maxLength={255} onChange={(e) => setHandReason(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-full" />
+                </label>
+              )}
+            </div>
+          )}
+          {(shift.handovers || []).length > 0 && (
+            <div className="text-[11px] text-slate-600 space-y-1" data-testid="handover-log">
+              <div className="font-bold">{ar ? 'تسليمات الدرج' : 'Drawer handovers'}</div>
+              {shift.handovers.map((h: any) => (
+                <div key={h.id}>
+                  {fmtDT(h.at)} • {pick(h.from.en, h.from.ar)} → {pick(h.to.en, h.to.ar)}
+                  {isOwner && h.counted_cash !== undefined && ` • ${ar ? 'معدود' : 'counted'} ${money(h.counted_cash)} • ${ar ? 'متوقع' : 'expected'} ${money(h.expected_cash)} • ${ar ? 'فرق' : 'diff'} ${money(h.difference)}${h.reason ? ` (${h.reason})` : ''}`}
+                </div>
+              ))}
+            </div>
           )}
 
           {shift.can_close ? (
