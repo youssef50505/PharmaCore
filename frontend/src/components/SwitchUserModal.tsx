@@ -121,7 +121,7 @@ export const SwitchUserModal: React.FC<{ onClose: () => void }> = ({ onClose }) 
                     <span key={i} className={`w-3.5 h-3.5 rounded-full border-2 ${i < pin.length ? 'bg-teal-700 border-teal-700' : 'border-slate-300'}`} />
                   ))}
                 </div>
-                <div className="grid grid-cols-3 gap-2" dir="ltr">
+                <div className="grid grid-cols-3 gap-2" dir="ltr" style={{ direction: 'ltr' }}>
                   {PAD.map((d) => (
                     <button key={d} type="button" onClick={() => press(d)} className="py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-lg font-bold cursor-pointer">{d}</button>
                   ))}
