@@ -26,6 +26,8 @@ import { useApp } from '../context/AppContext';
 import { apiRequest } from '../api';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { PageId } from '../types';
+import { IdleLock } from './IdleLock';
+import { WhoIsOn } from './WhoIsOn';
 
 interface NavItem {
   id: PageId;
@@ -182,6 +184,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
         )}
       </aside>
+      <IdleLock />
       {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} />}
 
       {/* Main Column */}
@@ -201,6 +204,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <WhoIsOn />
             {/* Branch Filter */}
             {page !== 'pos' && (!allowedPages || allowedPages.includes('dashboard')) && (
             <select
