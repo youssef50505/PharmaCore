@@ -101,7 +101,7 @@ export const SettingsPage: React.FC = () => {
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="bg-white rounded-2xl border border-slate-200 p-6">
-        <div className="flex items-center justify-between mb-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div>
             <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'إعدادات الصيدلية والنظام' : 'Pharmacy Profile & Operational Settings'}</h3>
             <p className="text-xs text-slate-500">{lang === 'ar' ? 'بتتطبق على الفواتير والتقارير وتنبيهات الصلاحية والقيم الافتراضية' : 'Applies to receipts, reports, expiration alerts, and defaults'}</p>
@@ -117,7 +117,7 @@ export const SettingsPage: React.FC = () => {
         </div>
 
         {user?.role === 'admin' && (
-          <div className="mb-5 flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-dashed border-slate-300">
+          <div className="mb-5 flex flex-wrap items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-dashed border-slate-300">
             <div className="w-20 h-20 rounded-xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden">
               {settings.pharmacy_logo ? <img src={settings.pharmacy_logo} alt="" className="max-w-full max-h-full object-contain" /> : <span className="text-[10px] text-slate-400">LOGO</span>}
             </div>
