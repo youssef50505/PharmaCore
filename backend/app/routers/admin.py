@@ -854,6 +854,66 @@ _AR_VALUES = {
 }
 
 
+@router.get("/api/reports/branch-comparison")
+def branch_comparison(
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Sales, profit and invoices per branch for a period, with the change against the previous
+    period of the same length. Owner only (it compares branches)."""
+    d_start, d_end = _period(30, date_from, date_to)
+    days = (d_end - d_start).days + 1
+    start = datetime.combine(d_start, datetime.min.time())
+    end = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
+    prev_start = start - timedelta(days=days)
+
+    def totals(lo: datetime, hi: datetime) -> dict:
+        out: dict[int, dict] = {}
+        for s_ in db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi).all():
+            t = out.setdefault(s_.branch_id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
+            t["sales"] += D(s_.total_amount)
+            t["profit"] += D(s_.total_amount) - D(s_.total_cost)
+            t["count"] += 1
+        return out
+
+    cur, prev = totals(start, end), totals(prev_start, start)
+    show_profit = can_see_profit(current_user)
+    rows = []
+    for b in db.query(Branch).order_by(Branch.id).all():
+        c = cur.get(b.id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
+        p = prev.get(b.id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
+        row = {
+            "branch_id": b.id,
+            "name_en": b.name_en,
+            "name_ar": b.name_ar,
+            "total_sales": money_float(c["sales"]),
+            "invoices": c["count"],
+            "avg_ticket": money_float(c["sales"] / D(c["count"])) if c["count"] else 0.0,
+            "previous_sales": money_float(p["sales"]),
+            "sales_change_pct": _pct_change(c["sales"], p["sales"]),
+        }
+        if show_profit:
+            row["total_profit"] = money_float(c["profit"])
+            row["margin_pct"] = float((c["profit"] / c["sales"] * D(100)).quantize(Decimal("0.1"))) if c["sales"] else 0.0
+            row["profit_change_pct"] = _pct_change(c["profit"], p["profit"])
+        rows.append(row)
+    total_sales = sum((D(r["total_sales"]) for r in rows), Decimal("0"))
+    for r in rows:
+        r["share_pct"] = float((D(r["total_sales"]) / total_sales * D(100)).quantize(Decimal("0.1"))) if total_sales else 0.0
+    rows.sort(key=lambda r: r["total_sales"], reverse=True)
+    return {
+        "period": {"date_from": d_start.isoformat(), "date_to": d_end.isoformat(), "days": days},
+        "branches": rows,
+        "totals": {
+            "total_sales": money_float(total_sales),
+            "invoices": sum(r["invoices"] for r in rows),
+            **({"total_profit": money_float(sum((D(r["total_profit"]) for r in rows), Decimal("0")))} if show_profit else {}),
+        },
+    }
+
+
 @router.get("/api/reports/export")
 def export_report(
     report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance)$"),

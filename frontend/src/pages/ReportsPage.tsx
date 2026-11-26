@@ -29,6 +29,8 @@ export const ReportsPage: React.FC = () => {
   const [empFrom, setEmpFrom] = useState(monthStart);
   const [empTo, setEmpTo] = useState(today);
   const [empData, setEmpData] = useState<any>(null);
+  const [branchCmp, setBranchCmp] = useState<any>(null);
+  const isOwner = user?.role === 'admin';
 
   useEffect(() => {
     if (!anFrom || !anTo || anFrom > anTo) return;
@@ -36,6 +38,21 @@ export const ReportsPage: React.FC = () => {
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
     apiRequest(`/api/reports/analytics?${qs.toString()}`).then(setData).catch((e) => notify(e.message, 'error'));
   }, [selectedBranchId, anFrom, anTo]);
+
+  useEffect(() => {
+    if (!isOwner || !anFrom || !anTo || anFrom > anTo) return;
+    const qs = new URLSearchParams({ date_from: anFrom, date_to: anTo });
+    apiRequest(`/api/reports/branch-comparison?${qs.toString()}`).then(setBranchCmp).catch((e) => notify(e.message, 'error'));
+  }, [isOwner, anFrom, anTo]);
+
+  const pctBadge = (v: number | null | undefined) => {
+    if (v === null || v === undefined) return <span className="text-slate-400">-</span>;
+    return (
+      <span className={`font-bold ${v >= 0 ? 'text-emerald-700' : 'text-rose-700'}`} dir="ltr">
+        {v >= 0 ? '▲' : '▼'} {Math.abs(v).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%
+      </span>
+    );
+  };
 
   const setLastDays = (n: number) => {
     const end = new Date();
@@ -199,6 +216,65 @@ export const ReportsPage: React.FC = () => {
           </ResponsiveContainer>
         </div>
       </div>
+
+      {/* Branch comparison (owner) */}
+      {isOwner && branchCmp && branchCmp.branches.length > 1 && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="p-5 border-b border-slate-100">
+            <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'مقارنة الفروع' : 'Branch Comparison'}</h3>
+            <p className="text-xs text-slate-500">
+              {lang === 'ar' ? 'مبيعات كل فرع في الفترة المختارة، والتغيير عن الفترة السابقة' : 'Each branch for the selected period, with change against the previous period'}
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-xs text-slate-500">
+                <tr>
+                  <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'المبيعات' : 'Sales'}</th>
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'التغيير' : 'Change'}</th>
+                  {branchCmp.totals.total_profit !== undefined && <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الربح' : 'Profit'}</th>}
+                  {branchCmp.totals.total_profit !== undefined && <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الهامش' : 'Margin'}</th>}
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الفواتير' : 'Invoices'}</th>
+                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'متوسط الفاتورة' : 'Avg invoice'}</th>
+                  <th className="px-4 py-3 text-start w-40">{lang === 'ar' ? 'الحصة' : 'Share'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {branchCmp.branches.map((b: any) => (
+                  <tr key={b.branch_id}>
+                    <td className="px-4 py-3 font-bold text-slate-900">{pick(b.name_en, b.name_ar)}</td>
+                    <td className="px-4 py-3 text-end font-bold text-teal-700">{money(b.total_sales)}</td>
+                    <td className="px-4 py-3 text-end text-xs">{pctBadge(b.sales_change_pct)}</td>
+                    {b.total_profit !== undefined && <td className="px-4 py-3 text-end text-xs font-semibold text-indigo-700">{money(b.total_profit)}</td>}
+                    {b.margin_pct !== undefined && <td className="px-4 py-3 text-end text-xs" dir="ltr">{b.margin_pct.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%</td>}
+                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{b.invoices}</td>
+                    <td className="px-4 py-3 text-end text-xs text-slate-600">{money(b.avg_ticket)}</td>
+                    <td className="px-4 py-3">
+                      <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div className="h-full bg-teal-600" style={{ width: `${Math.min(100, b.share_pct)}%` }} />
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-1">{b.share_pct.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%</div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="bg-slate-50 text-xs font-bold">
+                <tr>
+                  <td className="px-4 py-3">{lang === 'ar' ? 'الإجمالي' : 'Total'}</td>
+                  <td className="px-4 py-3 text-end text-teal-700">{money(branchCmp.totals.total_sales)}</td>
+                  <td></td>
+                  {branchCmp.totals.total_profit !== undefined && <td className="px-4 py-3 text-end text-indigo-700">{money(branchCmp.totals.total_profit)}</td>}
+                  {branchCmp.totals.total_profit !== undefined && <td></td>}
+                  <td className="px-4 py-3 text-end">{branchCmp.totals.invoices}</td>
+                  <td></td>
+                  <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Category Revenue Chart */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5">
