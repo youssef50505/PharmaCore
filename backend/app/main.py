@@ -10,22 +10,36 @@ from .seed import seed_database
 
 
 def _apply_safe_sqlite_migrations():
-    """Add newly introduced columns cleanly on existing local SQLite databases without losing data."""
-    if not IS_SQLITE:
-        return
+    """Add newly introduced columns on existing databases (SQLite or Postgres) without losing data."""
     insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    wanted = {
+        "medicine_batches": [("selling_price", "FLOAT"), ("purchase_order_id", "INTEGER"), ("loose_units", "INTEGER NOT NULL DEFAULT 0")],
+        "sales": [("idempotency_key", "VARCHAR(120)"), ("wallet_fee", "FLOAT DEFAULT 0")],
+        "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
+        "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1")],
+    }
+    fresh_units = False
     with engine.begin() as conn:
-        if "medicine_batches" in insp.get_table_names():
-            cols = {c["name"] for c in insp.get_columns("medicine_batches")}
-            if "selling_price" not in cols:
-                conn.execute(text("ALTER TABLE medicine_batches ADD COLUMN selling_price FLOAT"))
-            if "purchase_order_id" not in cols:
-                conn.execute(text("ALTER TABLE medicine_batches ADD COLUMN purchase_order_id INTEGER"))
-        if "sales" in insp.get_table_names():
-            cols = {c["name"] for c in insp.get_columns("sales")}
-            if "idempotency_key" not in cols:
-                conn.execute(text("ALTER TABLE sales ADD COLUMN idempotency_key VARCHAR(120)"))
-                conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_sales_idempotency_key ON sales (idempotency_key)"))
+        for table, cols_wanted in wanted.items():
+            if table not in tables:
+                continue
+            have = {c["name"] for c in insp.get_columns(table)}
+            for name, ddl in cols_wanted:
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN " + ("" if IS_SQLITE else "IF NOT EXISTS ") + f"{name} {ddl}"))
+                    if table == "sales" and name == "idempotency_key":
+                        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_sales_idempotency_key ON sales (idempotency_key)"))
+                    if table == "medicines" and name == "tablets_per_strip":
+                        fresh_units = True
+        if fresh_units:
+            # First time only: read "24 Capsules" style package sizes as tablets per box. Strips stay 1 until a pharmacist sets them.
+            import re
+            rows = conn.execute(text("SELECT id, package_size, dosage_form FROM medicines")).fetchall()
+            for rid, size, form in rows:
+                mt = re.match(r"\s*(\d+)\s*(tab|cap|lozen|sach)", (size or ""), re.I)
+                if mt and int(mt.group(1)) > 1:
+                    conn.execute(text("UPDATE medicines SET tablets_per_strip = :n, strips_per_box = 1 WHERE id = :i"), {"n": int(mt.group(1)), "i": rid})
 
 
 @asynccontextmanager
@@ -68,3 +82,4 @@ app.include_router(admin.router)
 @app.get("/api/health")
 def health():
     return {"status": "ok", "system": "PharmaCore v1.0.1", "mode": "pharmacy-management-v1"}
+
