@@ -48,16 +48,8 @@ def _day_bounds(day: date, start: time, end: time) -> tuple[datetime, datetime]:
     return s, e
 
 
-@router.get("/api/attendance/report")
-def attendance_report(
-    month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
-    branch_id: Optional[int] = Query(default=None),
-    grace: int = Query(default=10, ge=0, le=120),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    if current_user.role not in ("admin", "shift_manager"):
-        raise HTTPException(status_code=403, detail="Not allowed.")
+def build_report(db: Session, current_user: User, month: Optional[str], branch_id: Optional[int], grace: int) -> dict:
+    """The attendance report computation, shared by the API endpoint and the payroll export."""
     today = date.today()
     y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
     if not 1 <= m <= 12:
@@ -169,3 +161,16 @@ def attendance_report(
             "leave_days": leave_list,
         })
     return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
+
+
+@router.get("/api/attendance/report")
+def attendance_report(
+    month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    branch_id: Optional[int] = Query(default=None),
+    grace: int = Query(default=10, ge=0, le=120),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.role not in ("admin", "shift_manager"):
+        raise HTTPException(status_code=403, detail="Not allowed.")
+    return build_report(db, current_user, month, branch_id, grace)

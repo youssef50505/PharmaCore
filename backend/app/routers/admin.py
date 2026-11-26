@@ -38,7 +38,7 @@ from ..schemas import (
     UserCreate,
     UserUpdate,
 )
-from ..permissions import OVERRIDE_KEYS, can_see_profit, parse_override_list, valid_role
+from ..permissions import OVERRIDE_KEYS, can_see_profit, effective_roles, parse_override_list, permissions_for, valid_role
 from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
 from ..services import (
     D,
@@ -699,19 +699,59 @@ def reports_analytics(
 
 @router.get("/api/reports/export")
 def export_report(
-    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases)$"),
+    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     branch_id: Optional[int] = Query(default=None),
+    month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+    current_user: User = Depends(get_current_user),
 ):
+    if report_type == "attendance":
+        # the payroll sheet follows the attendance report's own permission (owner, shift manager, overrides)
+        if not permissions_for(current_user).get("view_staff"):
+            raise HTTPException(status_code=403, detail="Permission denied. Required permission: view_staff")
+    elif not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
+        raise HTTPException(status_code=403, detail="Permission denied.")
     if report_type == "financial" and not can_see_profit(current_user):
         raise HTTPException(status_code=403, detail="The financial report is for the owner only.")
     today = date.today()
     title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
     subtitle = f"Generated on {datetime.now().strftime('%Y-%m-%d %H:%M')}"
 
-    if report_type == "sales":
+    if report_type == "attendance":
+        from .attendance_report import build_report
+        rep = build_report(db, current_user, month, branch_id, grace=10)
+        title = f"PharmaCore Attendance — {rep['month']}"
+        headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout"]
+        rows = [
+            [
+                e["name_en"],
+                e["schedule"] if e["schedule_known"] else "not set",
+                e["weekly_off"],
+                str(e["days_worked"]),
+                f"{e['hours']:.2f}",
+                str(e["late_minutes"]),
+                str(e["early_leave_minutes"]),
+                str(e["overtime_minutes"]),
+                str(e["leave_count"]),
+                str(e["absent_count"]) if e["schedule_known"] else "-",
+                ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
+            ]
+            for e in rep["employees"]
+        ]
+        if rep["employees"]:
+            rows.append([
+                "TOTAL", "", "",
+                str(sum(e["days_worked"] for e in rep["employees"])),
+                f"{sum(e['hours'] for e in rep['employees']):.2f}",
+                str(sum(e["late_minutes"] for e in rep["employees"])),
+                str(sum(e["early_leave_minutes"] for e in rep["employees"])),
+                str(sum(e["overtime_minutes"] for e in rep["employees"])),
+                str(sum(e["leave_count"] for e in rep["employees"])),
+                str(sum(e["absent_count"] for e in rep["employees"])),
+                "",
+            ])
+    elif report_type == "sales":
         q = db.query(Sale).options(joinedload(Sale.cashier)).filter(Sale.status == "completed").order_by(Sale.created_at.desc())
         if branch_id:
             q = q.filter(Sale.branch_id == branch_id)
