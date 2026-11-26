@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from .. import session_hooks
+from .. import session_hooks, sessions
 from ..database import get_db
 from ..models import User
 from ..permissions import permissions_for
@@ -172,6 +172,9 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
         user=target, request=request,
     )
     session_hooks.on_switch(db, current_user, target, request)
+    if sessions.shared_mode_on(db):
+        # Shared-device mode: the leaving person's hours stop and the arriving person's start, in this transaction.
+        sessions.switch_session(db, current_user, target, "default", request=request)
     db.commit()
     return {
         "access_token": create_access_token(target),

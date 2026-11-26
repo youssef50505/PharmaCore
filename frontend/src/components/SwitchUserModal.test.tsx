@@ -59,4 +59,16 @@ describe('quick user switch', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Wrong PIN');
     expect(localStorage.getItem('pharmacore_token')).toBe('tok-admin');
   });
+
+  it('opens from the lock screen event', async () => {
+    localStorage.setItem('pharmacore_token', 'tok-admin');
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, U(1, 'Owner', 'admin')));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><Layout><div>content</div></Layout></AppProvider>);
+    await screen.findByLabelText('Switch user');
+    window.dispatchEvent(new Event('pharmacore:switch-user'));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
 });
