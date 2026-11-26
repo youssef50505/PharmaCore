@@ -25,6 +25,8 @@ class MedicineCreate(BaseModel):
     storage_requirements: str = "Room temp (<25°C)"
     image_url: str = ""
     requires_prescription: bool = False
+    strips_per_box: int = Field(default=1, ge=1, le=100)
+    tablets_per_strip: int = Field(default=1, ge=1, le=1000)
     initial_quantity: int = Field(default=0, ge=0)
     batch_number: Optional[str] = None
     manufacture_date: Optional[date] = None
@@ -49,6 +51,8 @@ class MedicineUpdate(BaseModel):
     storage_requirements: Optional[str] = None
     image_url: Optional[str] = None
     requires_prescription: Optional[bool] = None
+    strips_per_box: Optional[int] = Field(default=None, ge=1, le=100)
+    tablets_per_strip: Optional[int] = Field(default=None, ge=1, le=1000)
     is_active: Optional[bool] = None
 
 
@@ -68,6 +72,7 @@ class SaleItemIn(BaseModel):
     medicine_id: int
     quantity: int = Field(gt=0)
     discount_amount: float = Field(default=0.0, ge=0)
+    unit: str = "box"  # box, strip or tablet
 
 
 class SaleCreate(BaseModel):
@@ -227,3 +232,4 @@ class StockTransferCreate(BaseModel):
 
 class SettingsUpdate(BaseModel):
     settings: dict[str, str]
+

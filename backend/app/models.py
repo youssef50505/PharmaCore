@@ -116,11 +116,22 @@ class Medicine(Base):
     storage_requirements = Column(String(160), default="Room temperature (15-25°C)")
     image_url = Column(String(255), default="")
     requires_prescription = Column(Boolean, default=False)
+    strips_per_box = Column(Integer, default=1)      # strips in one box (1 = not sold by strip)
+    tablets_per_strip = Column(Integer, default=1)   # tablets/capsules in one strip (tablets per box if strips_per_box = 1)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=local_now)
     updated_at = Column(DateTime, default=local_now, onupdate=local_now)
 
     batches = relationship("MedicineBatch", back_populates="medicine", cascade="all, delete-orphan")
+
+
+class MedicineImage(Base):
+    """Box photo of a medicine, stored as a small data URL (max ~100 KB) so no extra storage service is needed."""
+    __tablename__ = "medicine_images"
+
+    medicine_id = Column(Integer, ForeignKey("medicines.id", ondelete="CASCADE"), primary_key=True)
+    data_url = Column(Text, nullable=False)
+    updated_at = Column(DateTime, default=local_now, onupdate=local_now)
 
 
 class MedicineBatch(Base):
@@ -138,6 +149,7 @@ class MedicineBatch(Base):
     manufacture_date = Column(Date, nullable=True)
     expiry_date = Column(Date, nullable=False, index=True)
     quantity = Column(Integer, nullable=False, default=0)
+    loose_units = Column(Integer, nullable=False, default=0)  # tablets left from an opened box (0 .. tablets_per_box-1)
     initial_quantity = Column(Integer, nullable=False, default=0)
     purchase_price = Column(Float, nullable=False, default=0.0)
     selling_price = Column(Float, nullable=True)  # Per-batch selling price preservation
@@ -252,6 +264,7 @@ class Sale(Base):
     id = Column(Integer, primary_key=True, index=True)
     invoice_number = Column(String(60), unique=True, nullable=False, index=True)
     idempotency_key = Column(String(120), unique=True, nullable=True, index=True)
+    wallet_fee = Column(Float, default=0.0)  # fee added when paying by Vodafone/Orange Cash
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
     cashier_id = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -286,6 +299,7 @@ class SaleItem(Base):
     medicine_name_ar = Column(String(160), default="")
     batch_number = Column(String(80), default="")
     quantity = Column(Integer, nullable=False)
+    unit = Column(String(10), default="box")   # box, or tablet when sold by strip/tablet (quantity is then in tablets)
     unit_price = Column(Float, nullable=False)
     unit_cost = Column(Float, default=0.0)
     discount_amount = Column(Float, default=0.0)
@@ -372,3 +386,4 @@ class SystemSetting(Base):
 
     key = Column(String(80), primary_key=True)
     value = Column(Text, default="")
+

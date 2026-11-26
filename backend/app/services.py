@@ -107,6 +107,13 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "min_stock": med.min_stock,
         "storage_requirements": med.storage_requirements,
         "image_url": med.image_url,
+        "strips_per_box": med.strips_per_box or 1,
+        "tablets_per_strip": med.tablets_per_strip or 1,
+        "available_tablets": sum(
+            b.quantity * tablets_per_box(med) + (b.loose_units or 0)
+            for b in batches
+            if b.status == "active" and b.expiry_date > today and (b.quantity > 0 or (b.loose_units or 0) > 0)
+        ),
         "requires_prescription": med.requires_prescription,
         "is_active": med.is_active,
         "available_quantity": available_qty,
@@ -135,6 +142,76 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
             for b in sorted(batches, key=lambda x: x.expiry_date)
         ],
     }
+
+
+def tablets_per_box(med) -> int:
+    return max(1, med.strips_per_box or 1) * max(1, med.tablets_per_strip or 1)
+
+
+def unit_size(med, unit: str) -> int:
+    """How many tablets one selling unit holds. Raises ValueError for a unit this medicine cannot be sold in."""
+    tpb = tablets_per_box(med)
+    if unit == "box":
+        return tpb
+    if unit == "strip":
+        if (med.strips_per_box or 1) <= 1:
+            raise ValueError("This medicine is not sold by strip.")
+        return max(1, med.tablets_per_strip or 1)
+    if unit == "tablet":
+        if tpb <= 1:
+            raise ValueError("This medicine is not sold by tablet.")
+        return 1
+    raise ValueError("Unknown unit.")
+
+
+def allocate_fefo_tablets(
+    db: Session, med, branch_id: int, tablets_needed: int
+) -> List[Tuple[MedicineBatch, int]]:
+    """FEFO allocation in tablets. Opened boxes (loose tablets) are used first inside each batch."""
+    today = date.today()
+    tpb = tablets_per_box(med)
+    q = (
+        db.query(MedicineBatch)
+        .filter(
+            MedicineBatch.medicine_id == med.id,
+            MedicineBatch.branch_id == branch_id,
+            MedicineBatch.status == "active",
+            MedicineBatch.expiry_date > today,
+        )
+        .order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc())
+    )
+    if not IS_SQLITE:
+        q = q.with_for_update()
+    batches = [b for b in q.all() if b.quantity > 0 or (b.loose_units or 0) > 0]
+    total = sum(b.quantity * tpb + (b.loose_units or 0) for b in batches)
+    if total < tablets_needed:
+        raise ValueError(
+            f"Insufficient non-expired stock (requested {tablets_needed} tablets, available {total}). Expired batches are blocked."
+        )
+    out: List[Tuple[MedicineBatch, int]] = []
+    remaining = tablets_needed
+    for b in batches:
+        if remaining <= 0:
+            break
+        take = min(b.quantity * tpb + (b.loose_units or 0), remaining)
+        out.append((b, take))
+        remaining -= take
+    return out
+
+
+def deduct_tablets(batch: MedicineBatch, tablets: int, tpb: int) -> None:
+    total = batch.quantity * tpb + (batch.loose_units or 0)
+    if tablets > total:
+        raise ValueError("Concurrent stock change detected: insufficient non-expired batch quantity.")
+    total -= tablets
+    batch.quantity = total // tpb
+    batch.loose_units = total % tpb
+
+
+def restore_tablets(batch: MedicineBatch, tablets: int, tpb: int) -> None:
+    total = batch.quantity * tpb + (batch.loose_units or 0) + tablets
+    batch.quantity = total // tpb
+    batch.loose_units = total % tpb
 
 
 def allocate_fefo_batches(
@@ -279,3 +356,4 @@ def build_excel_report(sheet_name: str, headers: List[str], rows: List[List]) ->
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
