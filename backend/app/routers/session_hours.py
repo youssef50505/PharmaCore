@@ -29,9 +29,12 @@ def _visible_users(db: Session, me: User, user_id: Optional[int]) -> list[User]:
         q = q.filter(User.branch_id == me.branch_id)
     else:
         q = q.filter(User.id == me.id)  # cashier, assistant, pharmacist, delivery: own hours only
-    if user_id and user_id in {u.id for u in q.all()}:
-        q = q.filter(User.id == user_id)
-    return q.order_by(User.id).all()
+    users = q.order_by(User.id).all()
+    if user_id:
+        users = [u for u in users if u.id == user_id]
+        if not users:
+            raise HTTPException(status_code=403, detail="You cannot see this person's hours.")
+    return users
 
 
 def _session_row(s: WorkSession, now: Optional[datetime] = None) -> dict:
@@ -78,7 +81,7 @@ def attendance_daily(
 @router.get("/api/attendance/review")
 def sessions_needing_review(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_capability("manage_staff")),
+    current_user: User = Depends(require_capability("view_staff")),
 ):
     """Sessions the system closed as forgotten logouts. Owner/manager fixes each one with the correct end time."""
     S.sweep(db)
@@ -94,7 +97,7 @@ def correct_session(
     session_id: int,
     payload: SessionCorrection,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_capability("manage_staff")),
+    current_user: User = Depends(require_capability("view_staff")),
 ):
     """Fix a forgotten logout (or a wrong start). A reason is required, the change is audit logged,
     and the mirrored attendance rows are rebuilt so reports and payroll follow."""

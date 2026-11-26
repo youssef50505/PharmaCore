@@ -54,7 +54,7 @@ class SessionHoursTests(unittest.TestCase):
             db.close()
         cls.c = TestClient(app)
         cls.h = {}
-        for role, (u, p) in {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123")}.items():
+        for role, (u, p) in {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123"), "shift": ("shift", "shift123")}.items():
             r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
             cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
@@ -83,8 +83,13 @@ class SessionHoursTests(unittest.TestCase):
         r = self._daily("cashier")
         self.assertEqual(r.status_code, 200)
         self.assertEqual({x["user_id"] for x in r.json()["days"]}, {self.cashier})
-        r = self._daily("cashier", user_id=self.admin)
-        self.assertEqual({x["user_id"] for x in r.json()["days"]}, {self.cashier})
+        self.assertEqual(self._daily("cashier", user_id=self.admin).status_code, 403)
+        self.assertEqual(self._daily("cashier", user_id=self.cashier).status_code, 200)
+
+    def test_shift_manager_can_review_and_correct(self):
+        r = self.c.get("/api/attendance/review", headers=self.h["shift"])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self._daily("shift").status_code, 200)
 
     def test_review_list_and_permission(self):
         r = self.c.get("/api/attendance/review", headers=self.h["admin"])
