@@ -1,0 +1,202 @@
+"""Suppliers, purchase orders, receiving into batches, supplier payments, and the
+assistant-purchases toggle. Isolated temporary SQLite database."""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_purchases_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'purchases.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Medicine, MedicineBatch, PurchaseOrder, Supplier  # noqa: E402
+from app.seed import seed_database  # noqa: E402
+
+LOGINS = {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123"),
+          "assistant": ("assistant", "assist123"), "cashier": ("cashier", "cash123")}
+EXPIRY = (date.today() + timedelta(days=365)).isoformat()
+
+
+class PurchaseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            cls.med_id = db.query(Medicine.id).first()[0]
+            cls.branch_id = db.query(MedicineBatch.branch_id).first()[0]
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.h = {}
+        for role, (u, p) in LOGINS.items():
+            r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
+            cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        cls.n = 0
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def call(self, role, method, path, body=None):
+        return self.c.request(method, path, json=body, headers=self.h[role])
+
+    def mk_supplier(self, role="admin"):
+        self.n += 1
+        r = self.call(role, "POST", "/api/suppliers",
+                      {"name_en": f"Test Supplier {self.n}", "name_ar": f"مورد {self.n}"})
+        assert r.status_code == 200, r.text
+        return r.json()["id"]
+
+    def mk_po(self, supplier_id, qty=10, cost=25.0, role="admin"):
+        r = self.call(role, "POST", "/api/purchases",
+                      {"supplier_id": supplier_id, "branch_id": self.branch_id,
+                       "items": [{"medicine_id": self.med_id, "quantity_ordered": qty, "unit_cost": cost}]})
+        assert r.status_code == 200, r.text
+        return r.json()["id"]
+
+    def po(self, po_id):
+        r = self.call("admin", "GET", "/api/purchases")
+        return next(p for p in r.json() if p["id"] == po_id)
+
+    def supplier(self, sid):
+        r = self.call("admin", "GET", "/api/suppliers")
+        return next(s for s in r.json() if s["id"] == sid)
+
+    def receive(self, po_id, qty, role="admin", batch="B1", expiry=EXPIRY):
+        item_id = self.po(po_id)["items"][0]["id"]
+        return self.call(role, "POST", f"/api/purchases/{po_id}/receive",
+                         {"items": [{"item_id": item_id, "quantity_received": qty,
+                                     "batch_number": batch, "expiry_date": expiry}]})
+
+    def test_01_supplier_create_list_and_role_guard(self):
+        sid = self.mk_supplier()
+        s = self.supplier(sid)
+        self.assertEqual(s["balance_due"], 0.0)
+        self.assertEqual(s["po_count"], 0)
+        r = self.call("pharmacist", "POST", "/api/suppliers", {"name_en": "Nope", "name_ar": "Nope"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_02_receive_full_updates_status_balance_and_batch(self):
+        sid = self.mk_supplier()
+        po_id = self.mk_po(sid, qty=10, cost=25.0)
+        r = self.receive(po_id, 10, batch="BFULL")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["status"], "received")
+        po = self.po(po_id)
+        self.assertEqual(po["status"], "received")
+        self.assertIsNotNone(po["received_date"])
+        self.assertEqual(self.supplier(sid)["balance_due"], 250.0)
+        db = SessionLocal()
+        try:
+            b = db.query(MedicineBatch).filter(MedicineBatch.purchase_order_id == po_id).one()
+            self.assertEqual(b.quantity, 10)
+            self.assertEqual(b.status, "active")
+            self.assertEqual(b.batch_number, "BFULL")
+        finally:
+            db.close()
+
+    def test_03_receive_partial_then_remainder(self):
+        sid = self.mk_supplier()
+        po_id = self.mk_po(sid, qty=8, cost=10.0)
+        r = self.receive(po_id, 3, batch="BP1")
+        self.assertEqual(r.json()["status"], "partial")
+        self.assertEqual(self.supplier(sid)["balance_due"], 30.0)
+        r = self.receive(po_id, 5, batch="BP2")
+        self.assertEqual(r.json()["status"], "received")
+        self.assertEqual(self.supplier(sid)["balance_due"], 80.0)
+
+    def test_04_receive_rejections(self):
+        sid = self.mk_supplier()
+        po_id = self.mk_po(sid, qty=5, cost=10.0)
+        self.assertEqual(self.receive(po_id, 6).status_code, 400)          # over-receive
+        self.assertEqual(self.receive(po_id, 5, expiry=date.today().isoformat()).status_code, 400)  # expired
+        self.assertEqual(self.receive(po_id, 5, batch="   ").status_code, 400)                      # blank batch
+        self.assertEqual(self.po(po_id)["status"], "pending")              # nothing received
+        self.assertEqual(self.supplier(sid)["balance_due"], 0.0)
+
+    def test_05_cancel_pending_then_received_po_reverses(self):
+        sid = self.mk_supplier()
+        po_id = self.mk_po(sid, qty=4, cost=15.0)
+        r = self.call("admin", "POST", f"/api/purchases/{po_id}/cancel")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.po(po_id)["status"], "cancelled")
+        self.assertEqual(self.call("admin", "POST", f"/api/purchases/{po_id}/cancel").status_code, 400)
+
+        po_id2 = self.mk_po(sid, qty=4, cost=15.0)
+        self.receive(po_id2, 4, batch="BC")
+        self.assertEqual(self.supplier(sid)["balance_due"], 60.0)
+        r = self.call("admin", "POST", f"/api/purchases/{po_id2}/cancel")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["reversed_value"], 60.0)
+        self.assertEqual(self.supplier(sid)["balance_due"], 0.0)
+        db = SessionLocal()
+        try:
+            b = db.query(MedicineBatch).filter(MedicineBatch.purchase_order_id == po_id2).one()
+            self.assertEqual(b.quantity, 0)
+            self.assertEqual(b.status, "returned")
+        finally:
+            db.close()
+
+    def test_06_supplier_payments_rules(self):
+        sid = self.mk_supplier()
+        other_sid = self.mk_supplier()
+        other_po = self.mk_po(other_sid, qty=1, cost=5.0)
+        po_id = self.mk_po(sid, qty=10, cost=20.0)
+        self.receive(po_id, 10, batch="BPAY")
+        self.assertEqual(self.supplier(sid)["balance_due"], 200.0)
+
+        pay = lambda body: self.call("admin", "POST", "/api/suppliers/payments", body)
+        # payment tied to another supplier's PO is rejected
+        self.assertEqual(pay({"supplier_id": sid, "purchase_order_id": other_po, "amount": 50}).status_code, 400)
+        # overpayment is rejected
+        self.assertEqual(pay({"supplier_id": sid, "amount": 250}).status_code, 400)
+        # partial payment reduces balance and tracks the PO
+        r = pay({"supplier_id": sid, "purchase_order_id": po_id, "amount": 120})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["new_balance_due"], 80.0)
+        self.assertEqual(self.po(po_id)["paid_amount"], 120.0)
+        # pay the rest, then any further payment is rejected (no outstanding balance)
+        self.assertEqual(pay({"supplier_id": sid, "amount": 80}).status_code, 200)
+        self.assertEqual(self.supplier(sid)["balance_due"], 0.0)
+        self.assertEqual(pay({"supplier_id": sid, "amount": 1}).status_code, 400)
+
+    def test_07_assistant_purchases_toggle(self):
+        sid = self.mk_supplier()
+        body = {"supplier_id": sid, "branch_id": self.branch_id,
+                "items": [{"medicine_id": self.med_id, "quantity_ordered": 2, "unit_cost": 10.0}]}
+        # toggle off (default): assistant and cashier are blocked
+        self.assertEqual(self.call("assistant", "POST", "/api/purchases", body).status_code, 403)
+        self.assertEqual(self.call("cashier", "POST", "/api/purchases", body).status_code, 403)
+        # owner enables the assistant toggle
+        r = self.call("admin", "PUT", "/api/settings", {"settings": {"assistant_can_purchase": "true"}})
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.call("assistant", "POST", "/api/purchases", body)
+        self.assertEqual(r.status_code, 200, r.text)
+        po_id = r.json()["id"]
+        self.assertEqual(self.receive(po_id, 2, role="assistant", batch="BA").status_code, 200)
+        # cashier stays blocked even with the toggle on
+        self.assertEqual(self.call("cashier", "POST", "/api/purchases", body).status_code, 403)
+        # toggle back off
+        self.call("admin", "PUT", "/api/settings", {"settings": {"assistant_can_purchase": "false"}})
+        self.assertEqual(self.call("assistant", "POST", "/api/purchases", body).status_code, 403)
+
+    def test_08_pharmacist_still_purchases(self):
+        sid = self.mk_supplier()
+        po_id = self.mk_po(sid, qty=2, cost=10.0, role="pharmacist")
+        self.assertEqual(self.receive(po_id, 2, role="pharmacist", batch="BPH").status_code, 200)
+        # pharmacists still cannot record supplier payments (money stays owner-only)
+        r = self.call("pharmacist", "POST", "/api/suppliers/payments", {"supplier_id": sid, "amount": 5})
+        self.assertEqual(r.status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

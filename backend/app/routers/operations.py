@@ -22,7 +22,7 @@ from ..models import (
     SupplierPayment,
     User,
 )
-from ..permissions import has_role
+from ..permissions import can_purchase, has_role
 from ..schemas import (
     CustomerCreate,
     CustomerUpdate,
@@ -34,7 +34,7 @@ from ..schemas import (
     SupplierPaymentIn,
 )
 from ..security import get_current_user, log_audit, require_roles
-from ..services import D, money_float, money_round, next_sequence_number
+from ..services import D, get_settings_dict, money_float, money_round, next_sequence_number
 
 router = APIRouter()
 
@@ -383,6 +383,16 @@ def handle_expired_batch(
 # =========================
 # 7. SUPPLIERS & PURCHASING
 # =========================
+def require_purchase_access(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Create and receive purchase orders: purchasing staff, plus assistants when the owner enables it in settings."""
+    if not can_purchase(current_user, get_settings_dict(db)):
+        raise HTTPException(status_code=403, detail="Permission denied. You do not have purchasing access.")
+    return current_user
+
+
 @router.get("/api/suppliers")
 def list_suppliers(
     db: Session = Depends(get_db),
@@ -490,7 +500,7 @@ def list_purchase_orders(
 def create_purchase_order(
     payload: PurchaseOrderCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+    current_user: User = Depends(require_purchase_access),
 ):
     if not payload.items:
         raise HTTPException(status_code=400, detail="Purchase order must contain at least one item.")
@@ -542,7 +552,7 @@ def receive_purchase_order(
     po_id: int,
     payload: ReceivePORequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+    current_user: User = Depends(require_purchase_access),
 ):
     today = date.today()
     with WRITE_LOCK:
@@ -570,6 +580,9 @@ def receive_purchase_order(
                 raise HTTPException(status_code=400, detail="Cannot receive an already-expired medicine batch.")
             if rec.manufacture_date and rec.expiry_date <= rec.manufacture_date:
                 raise HTTPException(status_code=400, detail="Expiry date must be after manufacture date.")
+            bn = rec.batch_number.strip()
+            if not bn:
+                raise HTTPException(status_code=400, detail="Batch number cannot be empty.")
 
             med = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
             old_purchase_price = D(med.purchase_price) if med else Decimal("0")
@@ -588,7 +601,7 @@ def receive_purchase_order(
             )
 
             it.quantity_received += rec.quantity_received
-            it.batch_number = rec.batch_number.strip()
+            it.batch_number = bn
             it.manufacture_date = rec.manufacture_date
             it.expiry_date = rec.expiry_date
 
@@ -597,7 +610,7 @@ def receive_purchase_order(
                 branch_id=po.branch_id,
                 supplier_id=po.supplier_id,
                 purchase_order_id=po.id,
-                batch_number=rec.batch_number.strip(),
+                batch_number=bn,
                 manufacture_date=rec.manufacture_date,
                 expiry_date=rec.expiry_date,
                 quantity=rec.quantity_received,
@@ -734,8 +747,18 @@ def record_supplier_payment(
         if not sup:
             raise HTTPException(status_code=404, detail="Supplier not found.")
         amt = money_round(D(payload.amount))
-        if amt > D(sup.balance_due) and D(sup.balance_due) > Decimal("0"):
+        bal = D(sup.balance_due)
+        if bal <= Decimal("0"):
+            raise HTTPException(status_code=400, detail="This supplier has no outstanding balance to pay.")
+        if amt > bal:
             raise HTTPException(status_code=400, detail=f"Payment exceeds supplier balance due ({sup.balance_due:.2f} EGP).")
+        po = None
+        if payload.purchase_order_id:
+            po = db.query(PurchaseOrder).filter(PurchaseOrder.id == payload.purchase_order_id).first()
+            if not po:
+                raise HTTPException(status_code=404, detail="Purchase order not found.")
+            if po.supplier_id != sup.id:
+                raise HTTPException(status_code=400, detail="This purchase order belongs to a different supplier.")
 
         pay = SupplierPayment(
             supplier_id=payload.supplier_id,
@@ -748,10 +771,8 @@ def record_supplier_payment(
         )
         db.add(pay)
         sup.balance_due = money_float(max(Decimal("0"), D(sup.balance_due) - amt))
-        if payload.purchase_order_id:
-            po = db.query(PurchaseOrder).filter(PurchaseOrder.id == payload.purchase_order_id).first()
-            if po:
-                po.paid_amount = money_float(D(po.paid_amount) + amt)
+        if po is not None:
+            po.paid_amount = money_float(D(po.paid_amount) + amt)
 
         log_audit(db, "SUPPLIER_PAYMENT", "supplier", str(sup.id), f"Paid {float(amt):.2f} EGP to {sup.name_en}", user=current_user)
         db.commit()
