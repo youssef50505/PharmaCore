@@ -189,6 +189,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
           <div className="flex items-center gap-2 sm:gap-3">
             {/* Branch Filter */}
+            {page !== 'pos' && (
             <select
               value={selectedBranchId ?? ''}
               onChange={(e) => setSelectedBranchId(e.target.value ? Number(e.target.value) : null)}
@@ -201,6 +202,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 </option>
               ))}
             </select>
+            )}
 
             {/* Quick POS Button */}
             {page !== 'pos' && (
@@ -254,3 +256,4 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     </div>
   );
 };
+

@@ -14,7 +14,6 @@ import {
   PlayCircle,
   Loader2,
   Keyboard,
-  Building2,
 } from 'lucide-react';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
@@ -106,6 +105,8 @@ export const POSPage: React.FC = () => {
   const [customerId, setCustomerId] = useState<number | ''>('');
   const [invoiceDiscount, setInvoiceDiscount] = useState(0);
   const [notes, setNotes] = useState('');
+  const [walkName, setWalkName] = useState('');
+  const [walkPhone, setWalkPhone] = useState('');
   const [redeemPoints, setRedeemPoints] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<Pay>('cash');
   const [amountPaid, setAmountPaid] = useState<string>('');
@@ -332,7 +333,8 @@ export const POSPage: React.FC = () => {
           payment_method: paymentMethod,
           amount_paid: paidNum,
           redeem_loyalty_points: redeemPoints,
-          notes: notes.trim(),
+          // Walk-in name/phone have no field on the sale, so they are kept at the start of the notes
+          notes: [!customerId && (walkName.trim() || walkPhone.trim()) ? `${L('عميل', 'Customer')}: ${walkName.trim()} ${walkPhone.trim()}`.trim() : '', notes.trim()].filter(Boolean).join(' | '),
         }),
       });
       setCheckoutKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -343,6 +345,8 @@ export const POSPage: React.FC = () => {
       setAmountPaid('');
       setCustomerId('');
       setNotes('');
+      setWalkName('');
+      setWalkPhone('');
       notify(L(`تم إصدار الفاتورة ${sale.invoice_number}`, `Sale completed: ${sale.invoice_number}`));
       await Promise.all([loadData(), refreshGlobal()]);
     } catch (err: any) {
@@ -448,10 +452,6 @@ export const POSPage: React.FC = () => {
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold">
-            <Building2 className="w-4 h-4 text-teal-700" />
-            {L('الفرع', 'Branch')}: {activeBranch ? pick(activeBranch.name_en, activeBranch.name_ar) : '-'}
-          </div>
           <button onClick={() => setShowHeld((s) => !s)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold cursor-pointer">
             <PlayCircle className="w-4 h-4" />
             {L('فواتير معلّقة', 'Held')} ({held.length}) F7
@@ -518,12 +518,24 @@ export const POSPage: React.FC = () => {
                 <option key={c.id} value={c.id}>{pick(c.name_en, c.name_ar)}</option>
               ))}
             </select>
-            {selectedCustomer && (
-              <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('تليفون', 'Phone')}</b> <span dir="ltr">{selectedCustomer.phone || '-'}</span> • <b className="text-slate-400 font-semibold">{L('نقاط', 'Points')}</b> {selectedCustomer.loyalty_points}</span>
-            )}
+            <input
+              value={selectedCustomer ? pick(selectedCustomer.name_en, selectedCustomer.name_ar) : walkName}
+              readOnly={!!selectedCustomer}
+              onChange={(e) => setWalkName(e.target.value)}
+              placeholder={L('اسم العميل', 'Customer name')}
+              className="w-36 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs read-only:bg-slate-50"
+            />
+            <input
+              dir="ltr"
+              value={selectedCustomer ? selectedCustomer.phone || '' : walkPhone}
+              readOnly={!!selectedCustomer}
+              onChange={(e) => setWalkPhone(e.target.value)}
+              placeholder={L('التليفون', 'Phone')}
+              className="w-32 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs read-only:bg-slate-50"
+            />
+            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('نقاط', 'Points')}</b> {selectedCustomer ? selectedCustomer.loyalty_points : '-'}</span>
             <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('فاتورة', 'Inv.')}</b> {L('تلقائي', 'Auto')}</span>
             <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('التاريخ', 'Date')}</b> {new Date().toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB')}</span>
-            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('الفرع', 'Branch')}</b> {activeBranch ? pick(activeBranch.name_en, activeBranch.name_ar) : '-'}</span>
             <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('الكاشير', 'Cashier')}</b> {(lang === 'ar' ? user?.full_name_ar : user?.full_name_en) || user?.username || '-'}</span>
             <input
               value={notes}
