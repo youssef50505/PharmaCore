@@ -490,6 +490,9 @@ def toggle_my_attendance(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    from ..sessions import shared_mode_on
+    if shared_mode_on(db):
+        raise HTTPException(status_code=409, detail="attendance_managed_by_sessions")
     today = date.today()
     rec = (
         db.query(Attendance)
@@ -532,6 +535,8 @@ def correct_attendance(
         raise HTTPException(status_code=404, detail="Attendance record not found.")
     if current_user.role != "admin" and a.branch_id != current_user.branch_id:
         raise HTTPException(status_code=403, detail="You can only correct attendance in your own branch.")
+    if a.source == "session":
+        raise HTTPException(status_code=409, detail="session_row_use_sessions_close")
     def _naive_utc(v: Optional[datetime]) -> Optional[datetime]:
         # The browser sends ISO strings with a timezone; stored values are naive local time.
         if v is not None and v.tzinfo is not None:

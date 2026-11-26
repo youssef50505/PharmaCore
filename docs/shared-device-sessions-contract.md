@@ -70,3 +70,12 @@ All need a Bearer token. Errors are JSON `{detail}`.
 - `session_for_request(request, db)` -> the WorkSession of the current token (None when mode off). Lane D stamps `sales.session_id` from this.
 - `sync_attendance(db, session)`; `sessions_minutes(db, user_id, start, end)`.
 - `shared_mode_on(db) -> bool`, `session_settings(db) -> dict`.
+
+## Notes (PR2)
+- `GET /api/sessions` returns `{sessions:[...], total_minutes}`.
+- Logout twice: second call answers 200 `{status:"already_closed"}`; any other endpoint with that token answers 401 `session_closed` (or `session_locked`).
+- Audit: A emits `SESSION_*`. Lane B's switch endpoint also writes `USER_SWITCH`; filter on both. Extra: `SESSION_UNLOCK_DENIED` (someone tried to unlock another person's lock screen).
+- `session_for_request` returns the session whatever its status; stamp sales only when `status == "open"`.
+- Mirrored attendance rows are rebuilt on every sync, so their ids change. Do not deep-link them; use `session_id`.
+- Segment ending exactly at 00:00 produces no row on the next day.
+- Correction: `POST /api/sessions/{id}/close` (owner/shift manager); `PUT /api/attendance/{id}` answers 409 `session_row_use_sessions_close` for session rows.

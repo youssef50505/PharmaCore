@@ -114,6 +114,12 @@ class WorkSessionTests(unittest.TestCase):
         self.assertEqual(S.sessions_minutes(self.db, self.cashier.id, date(2026, 3, 10), date(2026, 3, 10)), 120)
         self.assertEqual(S.sessions_minutes(self.db, self.cashier.id, date(2026, 3, 11), date(2026, 3, 11)), 120)
 
+    def test_end_exactly_at_midnight_has_no_zero_length_row_next_day(self):
+        s = S.open_session(self.db, self.cashier, "pc1", now=datetime(2026, 3, 10, 22, 0))
+        S.close_session(self.db, s, "logout", at=datetime(2026, 3, 11, 0, 0))
+        r = self.rows(self.cashier)
+        self.assertEqual([(x.work_date, x.check_in.hour, x.check_out) for x in r], [(date(2026, 3, 10), 22, datetime(2026, 3, 11, 0, 0))])
+
     def test_lock_then_unlock_gap_not_counted(self):
         s = S.open_session(self.db, self.cashier, "pc1", now=self.t0)
         S.close_session(self.db, s, "lock", at=self.t0 + timedelta(hours=1), counted_end=self.t0 + timedelta(minutes=50))

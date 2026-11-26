@@ -26,6 +26,7 @@ from ..models import (
 from ..permissions import can_see_profit, effective_roles, permissions_for
 from ..schemas import BatchCreate, LoginRequest, MedicineCreate, MedicineUpdate, SaleCreate
 from ..schemas import ChangePasswordRequest
+from ..sessions import device_id_of, open_session, shared_mode_on
 from ..alerts import visible_notifications
 from ..security import (
     check_login_rate_limit,
@@ -107,12 +108,16 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         user=user,
         request=request,
     )
+    sess = None
+    if shared_mode_on(db):
+        sess = open_session(db, user, device_id_of(request), "login", request=request)
     db.commit()
 
-    token = create_access_token(user)
+    token = create_access_token(user, sess.id if sess else None)
     return {
         "access_token": token,
         "token_type": "bearer",
+        "session": ({"id": sess.id, "started_at": sess.started_at.isoformat(), "device_id": sess.device_id} if sess else None),
         "user": {
             "id": user.id,
             "username": user.username,

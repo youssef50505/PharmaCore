@@ -85,6 +85,10 @@ def close_session(db: Session, s: WorkSession, reason: str, at: Optional[datetim
                   actor: Optional[User] = None, request=None, needs_review: bool = False) -> WorkSession:
     if s.status == "closed":
         return s
+    if s.status == "locked":  # already stopped counting at the lock; just mark it finished
+        s.status = "closed"
+        db.flush()
+        return s
     now = at or datetime.now()
     end = counted_end if counted_end is not None else now
     end = max(min(end, now), s.started_at)
@@ -146,7 +150,7 @@ def _segments(s: WorkSession, now: datetime):
     out = []
     while True:
         midnight = datetime.combine(cur.date() + timedelta(days=1), time.min)
-        if last < midnight:
+        if last < midnight or (end is not None and last == midnight):
             out.append((cur.date(), cur, end))
             break
         out.append((cur.date(), cur, midnight))
@@ -183,3 +187,61 @@ def session_for_request(request, db: Session) -> Optional[WorkSession]:
         return None
     sid = decode_token(auth[7:]).get("sid")
     return db.get(WorkSession, int(sid)) if sid else None
+
+
+_last_sweep = {"at": None}
+
+
+def enforce_session(db: Session, sid: int) -> None:
+    """Called from get_current_user for tokens carrying a `sid`. 401 when the session ended or is locked,
+    otherwise records activity (throttled to once per 20 s) and runs the lazy sweep (once per 30 s)."""
+    from fastapi import HTTPException
+    now = datetime.now()
+    if _last_sweep["at"] is None or (now - _last_sweep["at"]).total_seconds() >= 30:
+        _last_sweep["at"] = now
+        if sweep(db, now):
+            db.commit()
+    s = db.get(WorkSession, sid)
+    if s is None or s.status == "closed":
+        raise HTTPException(status_code=401, detail="session_closed")
+    if s.status == "locked":
+        raise HTTPException(status_code=401, detail="session_locked")
+    if (now - s.last_activity_at).total_seconds() >= 20:
+        s.last_activity_at = now
+        db.commit()
+
+
+def reset_sweep_throttle() -> None:
+    _last_sweep["at"] = None
+
+
+def verify_session_credential(db: Session, user: User, password: Optional[str] = None, pin: Optional[str] = None) -> bool:
+    """Password check now; a PIN check plugs in here when lane B's PIN storage exists."""
+    from .security import verify_password
+    if pin:
+        try:
+            from .session_hooks import verify_pin  # lane B
+        except Exception:
+            return False
+        return bool(verify_pin(db, user, pin))
+    return bool(password) and verify_password(password, user.password_hash)
+
+
+def device_id_of(request) -> str:
+    return (request.headers.get("x-device-id") or "default").strip()[:80] or "default"
+
+
+def session_row(s: WorkSession, now: Optional[datetime] = None) -> dict:
+    now = now or datetime.now()
+    end = s.counted_end if s.status != "open" else min(now, now)
+    minutes = int(max(((end or now) - s.started_at).total_seconds(), 0) // 60)
+    return {
+        "id": s.id, "user_id": s.user_id, "branch_id": s.branch_id, "device_id": s.device_id,
+        "name_ar": s.user.full_name_ar if s.user else "", "name_en": s.user.full_name_en if s.user else "",
+        "role": s.user.role if s.user else "", "status": s.status,
+        "started_at": s.started_at.isoformat(), "last_activity_at": s.last_activity_at.isoformat(),
+        "ended_at": s.ended_at.isoformat() if s.ended_at else None,
+        "counted_end": s.counted_end.isoformat() if s.counted_end else None,
+        "start_reason": s.start_reason, "end_reason": s.end_reason, "needs_review": bool(s.needs_review),
+        "minutes": minutes, "hours": round(minutes / 60, 2),
+    }
