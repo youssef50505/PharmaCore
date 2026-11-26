@@ -308,6 +308,7 @@ def list_users(
                 "perm_allow": sorted(parse_override_list(u.perm_allow)),
                 "perm_deny": sorted(parse_override_list(u.perm_deny)),
                 "last_login": u.last_login.isoformat() if u.last_login else None,
+                "has_pin": bool(u.pin_hash),
                 "sales_count": int(sales_stats[0] or 0),
                 "sales_total": money_float(D(sales_stats[1] or 0)) if current_user.role == "admin" else 0.0,
             }
