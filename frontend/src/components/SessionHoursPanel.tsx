@@ -88,11 +88,11 @@ export const SessionHoursPanel: React.FC<{ month: string }> = ({ month }) => {
         <table className="w-full text-xs">
           <thead className="bg-slate-50 text-slate-500">
             <tr>
-              <th className="px-4 py-2 text-start">{ar ? 'اليوم' : 'Date'}</th>
-              <th className="px-4 py-2 text-start">{ar ? 'الموظف' : 'Employee'}</th>
-              <th className="px-4 py-2 text-end">{ar ? 'جلسات' : 'Sessions'}</th>
-              <th className="px-4 py-2 text-end">{ar ? 'حضور يدوي' : 'Manual'}</th>
-              <th className="px-4 py-2 text-end">{ar ? 'الإجمالي' : 'Total'}</th>
+              <th scope="col" className="px-4 py-2 text-start">{ar ? 'اليوم' : 'Date'}</th>
+              <th scope="col" className="px-4 py-2 text-start">{ar ? 'الموظف' : 'Employee'}</th>
+              <th scope="col" className="px-4 py-2 text-end">{ar ? 'جلسات' : 'Sessions'}</th>
+              <th scope="col" className="px-4 py-2 text-end">{ar ? 'حضور يدوي' : 'Manual'}</th>
+              <th scope="col" className="px-4 py-2 text-end">{ar ? 'الإجمالي' : 'Total'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">

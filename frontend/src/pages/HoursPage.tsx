@@ -92,10 +92,10 @@ export const HoursPage: React.FC = () => {
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500">
             <tr>
-              <th className="px-4 py-2.5 text-start">{ar ? 'اليوم' : 'Date'}</th>
-              <th className="px-4 py-2.5 text-start">{ar ? 'حضور' : 'In'}</th>
-              <th className="px-4 py-2.5 text-start">{ar ? 'انصراف' : 'Out'}</th>
-              <th className="px-4 py-2.5 text-end">{ar ? 'الساعات' : 'Hours'}</th>
+              <th scope="col" className="px-4 py-2.5 text-start">{ar ? 'اليوم' : 'Date'}</th>
+              <th scope="col" className="px-4 py-2.5 text-start">{ar ? 'حضور' : 'In'}</th>
+              <th scope="col" className="px-4 py-2.5 text-start">{ar ? 'انصراف' : 'Out'}</th>
+              <th scope="col" className="px-4 py-2.5 text-end">{ar ? 'الساعات' : 'Hours'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-xs">
@@ -123,16 +123,16 @@ export const HoursPage: React.FC = () => {
           <table className="w-full text-xs">
             <thead className="bg-slate-50 text-slate-500">
               <tr>
-                <th className="px-4 py-2 text-start">{ar ? 'الموظف' : 'Employee'}</th>
-                <th className="px-4 py-2 text-start">{ar ? 'الدوام' : 'Schedule'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'أيام' : 'Days'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'ساعات' : 'Hours'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'تأخير' : 'Late'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'انصراف مبكر' : 'Early leave'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'إضافي' : 'Overtime'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'إجازات' : 'Leave'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'غياب' : 'Absent'}</th>
-                {report.employees.some((e: any) => e.total_pay !== undefined) && <th className="px-4 py-2 text-end">{ar ? 'المرتب' : 'Pay'}</th>}
+                <th scope="col" className="px-4 py-2 text-start">{ar ? 'الموظف' : 'Employee'}</th>
+                <th scope="col" className="px-4 py-2 text-start">{ar ? 'الدوام' : 'Schedule'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'أيام' : 'Days'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'ساعات' : 'Hours'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'تأخير' : 'Late'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'انصراف مبكر' : 'Early leave'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'إضافي' : 'Overtime'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'إجازات' : 'Leave'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'غياب' : 'Absent'}</th>
+                {report.employees.some((e: any) => e.total_pay !== undefined) && <th scope="col" className="px-4 py-2 text-end">{ar ? 'المرتب' : 'Pay'}</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
