@@ -40,8 +40,23 @@ def _apply_safe_sqlite_migrations():
         "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1")],
         "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'"), ("token_version", "INTEGER NOT NULL DEFAULT 0"), ("pin_hash", "VARCHAR(255) DEFAULT ''"), ("pin_set_at", "TIMESTAMP")],
     }
+    # Indexes for the report/list queries. CREATE INDEX IF NOT EXISTS works on SQLite and
+    # Postgres, so this is safe to run at every startup on old and new databases alike.
+    wanted_indexes = {
+        "sales": [("ix_sales_cashier_id", "cashier_id"), ("ix_sales_status", "status")],
+        "sale_items": [("ix_sale_items_sale_id", "sale_id")],
+        "attendance": [("ix_attendance_user_date", "user_id, work_date")],
+        "audit_logs": [("ix_audit_logs_action", "action")],
+        "expenses": [("ix_expenses_branch_id", "branch_id")],
+        "leaves": [("ix_leaves_user_id", "user_id")],
+    }
     fresh_units = False
     with engine.begin() as conn:
+        for table, idxs in wanted_indexes.items():
+            if table not in tables:
+                continue
+            for idx_name, cols in idxs:
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table} ({cols})"))
         for table, cols_wanted in wanted.items():
             if table not in tables:
                 continue
