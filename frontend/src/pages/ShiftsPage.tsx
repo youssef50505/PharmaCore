@@ -294,7 +294,7 @@ export const ShiftsPage: React.FC = () => {
       {slip && (
         <div className={`${card} p-5 space-y-3`} data-testid="closing-slip">
           <div className="flex items-center justify-between">
-            <div className="font-bold text-sm text-emerald-700">{ar ? 'تم قفل الشفت. إيصال القفل جاهز' : 'Shift closed. Closing slip ready'}</div>
+            <div className="font-bold text-sm text-emerald-700">{ar ? 'إيصال القفل جاهز للطباعة' : 'Closing slip ready to print'}</div>
             <div className="flex gap-2">
               <button onClick={() => window.print()} className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" />{ar ? 'طباعة' : 'Print'}</button>
               <button onClick={() => setSlip(null)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{ar ? 'إغلاق' : 'Dismiss'}</button>
