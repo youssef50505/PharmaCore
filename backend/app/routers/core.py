@@ -180,6 +180,10 @@ def dashboard_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    # Delivery gets an empty hours-view shell: the UI renders only his own attendance,
+    # so the pharmacy-wide numbers, stock value and customer names never leave the server.
+    if current_user.role == "delivery":
+        return {"role_view": "hours"}
     # Roles that work the counter get their own sales dashboard instead of the pharmacy-wide one.
     if current_user.role in ("pharmacist", "assistant", "cashier"):
         return _my_sales_dashboard(db, current_user, period)
