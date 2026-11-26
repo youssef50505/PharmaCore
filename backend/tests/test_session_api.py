@@ -130,6 +130,26 @@ class SessionApiTests(unittest.TestCase):
         self.assertEqual(r.json()["status"], "open")
         self.assertEqual(r.json()["idle_lock_minutes"], 10)
 
+    def test_quick_switch_closes_old_session_opens_new_with_sid(self):
+        j, h = self.login("cashier", "cash123")
+        db = SessionLocal()
+        from app.models import User
+        admin_id = db.query(User).filter(User.username == "admin").first().id
+        db.close()
+        r = self.c.post("/api/auth/switch", json={"user_id": admin_id, "password": "admin123"}, headers=h)
+        self.assertEqual(r.status_code, 200, r.text)
+        new = r.json()
+        self.assertTrue(new["session"]["id"])
+        self.assertNotEqual(new["session"]["id"], j["session"]["id"])
+        self.assertEqual(self.c.get("/api/auth/me", headers=h).json()["detail"], "session_closed")
+        h2 = {"Authorization": f"Bearer {new['access_token']}", "X-Device-Id": "pc1"}
+        self.assertEqual(self.c.get("/api/auth/me", headers=h2).json()["username"], "admin")
+        db = SessionLocal()
+        old = db.get(WorkSession, j["session"]["id"])
+        self.assertEqual(old.end_reason, "switch")
+        self.assertIsNotNone(db.query(AuditLog).filter(AuditLog.action == "SESSION_SWITCHED").first())
+        db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

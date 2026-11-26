@@ -216,14 +216,10 @@ def reset_sweep_throttle() -> None:
 
 
 def verify_session_credential(db: Session, user: User, password: Optional[str] = None, pin: Optional[str] = None) -> bool:
-    """Password check now; a PIN check plugs in here when lane B's PIN storage exists."""
+    """Password or PIN (lane B stores PIN hashes with the same PBKDF2 as passwords)."""
     from .security import verify_password
     if pin:
-        try:
-            from .session_hooks import verify_pin  # lane B
-        except Exception:
-            return False
-        return bool(verify_pin(db, user, pin))
+        return bool(getattr(user, "pin_hash", None)) and verify_password(pin, user.pin_hash)
     return bool(password) and verify_password(password, user.password_hash)
 
 
@@ -245,3 +241,18 @@ def session_row(s: WorkSession, now: Optional[datetime] = None) -> dict:
         "start_reason": s.start_reason, "end_reason": s.end_reason, "needs_review": bool(s.needs_review),
         "minutes": minutes, "hours": round(minutes / 60, 2),
     }
+
+
+# --- registered with lane B's session_hooks so quick user switch / login keep sessions in step ---
+def _hook_switch(db, from_user, to_user, request) -> None:
+    if shared_mode_on(db):
+        switch_session(db, from_user, to_user, device_id_of(request) if request is not None else "default", request=request)
+
+
+def _register() -> None:
+    from . import session_hooks
+    if _hook_switch not in session_hooks._switch:
+        session_hooks.register_switch(_hook_switch)
+
+
+_register()

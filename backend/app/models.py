@@ -10,6 +10,7 @@ from sqlalchemy import (
     Text,
     ForeignKey,
     CheckConstraint,
+    Index,
 )
 from sqlalchemy.orm import relationship
 from .database import Base
@@ -66,6 +67,9 @@ class User(Base):
     # Bumped when the password changes, so a password change ends every earlier session.
     token_version = Column(Integer, nullable=False, default=0)
     last_login = Column(DateTime, nullable=True)
+    # Quick-switch PIN for the shared computer (pbkdf2 hash, never the PIN itself).
+    pin_hash = Column(String(255), default="")
+    pin_set_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=local_now)
 
     branch = relationship("Branch")
@@ -77,7 +81,7 @@ class Leave(Base):
     __tablename__ = "leaves"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
     date_from = Column(Date, nullable=False)
     date_to = Column(Date, nullable=False)
@@ -93,6 +97,9 @@ class Leave(Base):
 
 class Attendance(Base):
     __tablename__ = "attendance"
+    __table_args__ = (
+        Index("ix_attendance_user_date", "user_id", "work_date"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -351,7 +358,7 @@ class Sale(Base):
     wallet_fee = Column(Float, default=0.0)  # fee added when paying by Vodafone/Orange Cash
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
-    cashier_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    cashier_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     subtotal = Column(Float, nullable=False, default=0.0)
     discount_amount = Column(Float, default=0.0)
     tax_amount = Column(Float, default=0.0)
@@ -360,7 +367,7 @@ class Sale(Base):
     amount_paid = Column(Float, default=0.0)
     change_amount = Column(Float, default=0.0)
     payment_method = Column(String(40), default="cash")
-    status = Column(String(30), default="completed")
+    status = Column(String(30), default="completed", index=True)
     loyalty_points_earned = Column(Integer, default=0)
     loyalty_points_redeemed = Column(Integer, default=0)
     notes = Column(String(255), default="")
@@ -382,7 +389,7 @@ class SaleItem(Base):
     __tablename__ = "sale_items"
 
     id = Column(Integer, primary_key=True, index=True)
-    sale_id = Column(Integer, ForeignKey("sales.id"), nullable=False)
+    sale_id = Column(Integer, ForeignKey("sales.id"), nullable=False, index=True)
     medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False)
     batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=True)
     medicine_name_en = Column(String(160), nullable=False)
@@ -404,7 +411,7 @@ class Expense(Base):
     __tablename__ = "expenses"
 
     id = Column(Integer, primary_key=True, index=True)
-    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     category = Column(String(60), nullable=False)
     description = Column(String(255), nullable=False)
     amount = Column(Float, nullable=False)
@@ -462,7 +469,7 @@ class AuditLog(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     username = Column(String(60), default="system")
-    action = Column(String(80), nullable=False)
+    action = Column(String(80), nullable=False, index=True)
     entity_type = Column(String(60), default="")
     entity_id = Column(String(60), default="")
     details = Column(Text, default="")
