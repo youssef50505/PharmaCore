@@ -163,11 +163,11 @@ export const FinancePage: React.FC = () => {
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500">
               <tr>
-                <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
-                <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الإيراد' : 'Revenue'}</th>
-                <th className="px-4 py-3 text-end">{lang === 'ar' ? 'إجمالي الربح' : 'Gross'}</th>
-                <th className="px-4 py-3 text-end">{lang === 'ar' ? 'المصروفات' : 'Expenses'}</th>
-                <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الصافي' : 'Net'}</th>
+                <th scope="col" className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
+                <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الإيراد' : 'Revenue'}</th>
+                <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'إجمالي الربح' : 'Gross'}</th>
+                <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'المصروفات' : 'Expenses'}</th>
+                <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الصافي' : 'Net'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -250,13 +250,13 @@ export const FinancePage: React.FC = () => {
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
             <tr>
-              <th className="px-4 py-3 text-start">{tr('Date', 'التاريخ')}</th>
-              <th className="px-4 py-3 text-start">{tr('Branch', 'الفرع')}</th>
-              <th className="px-4 py-3 text-start">{tr('Category', 'البند')}</th>
-              <th className="px-4 py-3 text-start">{tr('Description', 'الوصف')}</th>
-              <th className="px-4 py-3 text-start">{tr('Method', 'الدفع')}</th>
-              <th className="px-4 py-3 text-end">{tr('Amount', 'المبلغ')}</th>
-              <th className="px-4 py-3"></th>
+              <th scope="col" className="px-4 py-3 text-start">{tr('Date', 'التاريخ')}</th>
+              <th scope="col" className="px-4 py-3 text-start">{tr('Branch', 'الفرع')}</th>
+              <th scope="col" className="px-4 py-3 text-start">{tr('Category', 'البند')}</th>
+              <th scope="col" className="px-4 py-3 text-start">{tr('Description', 'الوصف')}</th>
+              <th scope="col" className="px-4 py-3 text-start">{tr('Method', 'الدفع')}</th>
+              <th scope="col" className="px-4 py-3 text-end">{tr('Amount', 'المبلغ')}</th>
+              <th scope="col" className="px-4 py-3"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">

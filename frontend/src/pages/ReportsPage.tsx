@@ -243,14 +243,14 @@ export const ReportsPage: React.FC = () => {
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
-                  <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'المبيعات' : 'Sales'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'التغيير' : 'Change'}</th>
-                  {branchCmp.totals.total_profit !== undefined && <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الربح' : 'Profit'}</th>}
-                  {branchCmp.totals.total_profit !== undefined && <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الهامش' : 'Margin'}</th>}
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الفواتير' : 'Invoices'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'متوسط الفاتورة' : 'Avg invoice'}</th>
-                  <th className="px-4 py-3 text-start w-40">{lang === 'ar' ? 'الحصة' : 'Share'}</th>
+                  <th scope="col" className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'المبيعات' : 'Sales'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'التغيير' : 'Change'}</th>
+                  {branchCmp.totals.total_profit !== undefined && <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الربح' : 'Profit'}</th>}
+                  {branchCmp.totals.total_profit !== undefined && <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الهامش' : 'Margin'}</th>}
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الفواتير' : 'Invoices'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'متوسط الفاتورة' : 'Avg invoice'}</th>
+                  <th scope="col" className="px-4 py-3 text-start w-40">{lang === 'ar' ? 'الحصة' : 'Share'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -301,10 +301,10 @@ export const ReportsPage: React.FC = () => {
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-slate-500 text-xs">
                 <tr>
-                  <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'منتهي' : 'Expired'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'قريب الانتهاء' : 'Near expiry'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الإجمالي' : 'Total'}</th>
+                  <th scope="col" className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'منتهي' : 'Expired'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'قريب الانتهاء' : 'Near expiry'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الإجمالي' : 'Total'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -368,12 +368,12 @@ export const ReportsPage: React.FC = () => {
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
                 <tr>
-                  <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الموظف' : 'Employee'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الفواتير' : 'Invoices'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'متوسط الفاتورة' : 'Avg invoice'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الخصومات' : 'Discounts'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'المرتجعات' : 'Refunds'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'صافي المبيعات' : 'Net sales'}</th>
+                  <th scope="col" className="px-4 py-3 text-start">{lang === 'ar' ? 'الموظف' : 'Employee'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الفواتير' : 'Invoices'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'متوسط الفاتورة' : 'Avg invoice'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الخصومات' : 'Discounts'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'المرتجعات' : 'Refunds'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'صافي المبيعات' : 'Net sales'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
