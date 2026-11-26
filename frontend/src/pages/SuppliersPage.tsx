@@ -229,7 +229,13 @@ export const SuppliersPage: React.FC = () => {
             {lang === 'ar' ? 'مورد جديد' : 'New Supplier'}
           </button>
           <button
-            onClick={() => setPoModal(true)}
+            onClick={() => {
+              setPoForm({
+                ...poForm,
+                branch_id: selectedBranchId || branches.find((b) => b.is_main)?.id || branches[0]?.id || 1,
+              });
+              setPoModal(true);
+            }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
           >
             <Plus className="w-4 h-4" />
