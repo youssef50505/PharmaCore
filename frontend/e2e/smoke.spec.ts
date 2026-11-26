@@ -78,3 +78,15 @@ test('admin can create a purchase order', async ({ page }) => {
   await expect(page.getByText('Purchase order created')).toBeVisible({ timeout: 15_000 });
   await expect(modal).toHaveCount(0);
 });
+
+test('charts render in Arabic (RTL) mode', async ({ page }) => {
+  await login(page, 'admin', 'admin123');
+
+  await page.getByRole('button', { name: 'عربي', exact: true }).click();
+  await page.getByRole('navigation').getByText('لوحة التحكم', { exact: true }).click();
+  await page.waitForTimeout(2500);
+
+  // the dashboard area chart must actually draw its series, not only the grid
+  await expect(page.locator('.recharts-area-curve').first()).toBeVisible({ timeout: 15_000 });
+  expect(await page.locator('.recharts-area-curve').count()).toBeGreaterThan(0);
+});

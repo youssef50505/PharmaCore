@@ -43,3 +43,6 @@
     background: white;
   }
 }
+
+/* Recharts renders nothing inside RTL documents unless its wrapper is LTR */
+.recharts-wrapper { direction: ltr; }
