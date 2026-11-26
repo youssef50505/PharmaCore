@@ -107,6 +107,18 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      <a
+        href="#main-content"
+        onClick={(e) => {
+          e.preventDefault();
+          const m = document.getElementById('main-content');
+          m?.focus();
+          m?.scrollIntoView();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-[200] focus:px-4 focus:py-2 focus:rounded-xl focus:bg-teal-700 focus:text-white focus:text-sm focus:font-bold focus:shadow-lg"
+      >
+        {lang === 'ar' ? 'تخطي إلى المحتوى' : 'Skip to content'}
+      </a>
       {/* Mobile Backdrop */}
       {mobileOpen && (
         <div
@@ -297,7 +309,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 p-4 lg:p-6 overflow-x-hidden max-w-[1600px] w-full mx-auto">
+        <main id="main-content" tabIndex={-1} className="outline-none flex-1 p-4 lg:p-6 overflow-x-hidden max-w-[1600px] w-full mx-auto">
           {children}
         </main>
       </div>
