@@ -163,10 +163,15 @@ export const EmployeesPage: React.FC = () => {
     e.preventDefault();
     if (!editAtt) return;
     try {
+      // Only send fields the user actually changed: datetime-local drops the
+      // seconds, so resending an untouched value would shift the time (and can
+      // make check-in == check-out on same-minute records, which the API rejects).
       const body: any = {};
-      if (attForm.check_in) body.check_in = new Date(attForm.check_in).toISOString();
-      if (attForm.check_out) body.check_out = new Date(attForm.check_out).toISOString();
-      await apiRequest(`/api/attendance/${editAtt.id}`, { method: 'PUT', body: JSON.stringify(body) });
+      if (attForm.check_in && attForm.check_in !== toLocal(editAtt.check_in)) body.check_in = new Date(attForm.check_in).toISOString();
+      if (attForm.check_out && attForm.check_out !== toLocal(editAtt.check_out)) body.check_out = new Date(attForm.check_out).toISOString();
+      if (Object.keys(body).length > 0) {
+        await apiRequest(`/api/attendance/${editAtt.id}`, { method: 'PUT', body: JSON.stringify(body) });
+      }
       notify(ar ? 'تم تصحيح الحضور' : 'Attendance corrected');
       setEditAtt(null);
       load();
