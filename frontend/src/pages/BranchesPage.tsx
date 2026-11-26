@@ -3,6 +3,7 @@ import { Building2, ArrowLeftRight, Plus, X } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
+import { DialogBox } from '../components/DialogBox';
 
 export const BranchesPage: React.FC = () => {
   const { user, lang, pick, money, branches, refreshGlobal, notify } = useApp();
@@ -180,10 +181,10 @@ export const BranchesPage: React.FC = () => {
       {/* Add Branch Modal */}
       {branchModal && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
+          <DialogBox onClose={() => setBranchModal(false)} labelledBy="branch-title" className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">{lang === 'ar' ? 'إضافة فرع جديد للصيدلية' : 'Add New Pharmacy Branch'}</h3>
-              <button onClick={() => setBranchModal(false)}><X className="w-5 h-5" /></button>
+              <h3 id="branch-title" className="font-bold">{lang === 'ar' ? 'إضافة فرع جديد للصيدلية' : 'Add New Pharmacy Branch'}</h3>
+              <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setBranchModal(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleAddBranch} className="space-y-3 text-sm">
               <input required placeholder={lang === 'ar' ? 'اسم الفرع (إنجليزي)' : 'Branch Name (EN)'} value={branchForm.name_en} onChange={(e) => setBranchForm({ ...branchForm, name_en: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
@@ -197,7 +198,7 @@ export const BranchesPage: React.FC = () => {
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'حفظ الفرع' : 'Save Branch'}</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
         </div>
       )}
     </div>
