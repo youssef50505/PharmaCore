@@ -8,9 +8,11 @@ from sqlalchemy.orm import Session
 
 from .. import session_hooks
 from ..database import get_db
-from ..models import User
+from ..models import Notification, User
 from ..permissions import permissions_for
 from ..security import (
+    LOGIN_FREE_TRIES,
+    _FAILED,
     check_login_rate_limit,
     clear_failed_logins,
     create_access_token,
@@ -146,6 +148,18 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
             f"{current_user.username} failed to switch to user #{payload.user_id}: {reason}.",
             user=current_user, severity="warning", request=request,
         )
+        if _FAILED.get(key, (0, 0.0))[0] == LOGIN_FREE_TRIES:
+            # The throttle just kicked in for this person: tell the owner once per lockout.
+            who = target.full_name_en if target else f"#{payload.user_id}"
+            who_ar = target.full_name_ar if target else f"#{payload.user_id}"
+            db.add(Notification(
+                title_en="Repeated wrong PIN on the shared computer",
+                title_ar="محاولات PIN غلط متكررة على الجهاز المشترك",
+                message_en=f"{LOGIN_FREE_TRIES} wrong PIN/password attempts to switch to {who} (from {current_user.username}). Further attempts are delayed.",
+                message_ar=f"{LOGIN_FREE_TRIES} محاولات PIN أو كلمة مرور غلط للتبديل إلى {who_ar} (من حساب {current_user.username}). المحاولات القادمة هتتأخر.",
+                category="security",
+                severity="warning",
+            ))
         db.commit()
         # 403, not 401: a 401 would make the browser drop the CURRENT user's session.
         raise HTTPException(status_code=403, detail="Wrong PIN or password.")
