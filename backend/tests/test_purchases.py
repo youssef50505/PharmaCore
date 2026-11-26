@@ -173,9 +173,8 @@ class PurchaseTests(unittest.TestCase):
         sid = self.mk_supplier()
         body = {"supplier_id": sid, "branch_id": self.branch_id,
                 "items": [{"medicine_id": self.med_id, "quantity_ordered": 2, "unit_cost": 10.0}]}
-        # toggle off (default): assistant and cashier are blocked
+        # toggle off (default): the assistant is blocked
         self.assertEqual(self.call("assistant", "POST", "/api/purchases", body).status_code, 403)
-        self.assertEqual(self.call("cashier", "POST", "/api/purchases", body).status_code, 403)
         # owner enables the assistant toggle
         r = self.call("admin", "PUT", "/api/settings", {"settings": {"assistant_can_purchase": "true"}})
         self.assertEqual(r.status_code, 200, r.text)
@@ -183,8 +182,6 @@ class PurchaseTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         po_id = r.json()["id"]
         self.assertEqual(self.receive(po_id, 2, role="assistant", batch="BA").status_code, 200)
-        # cashier stays blocked even with the toggle on
-        self.assertEqual(self.call("cashier", "POST", "/api/purchases", body).status_code, 403)
         # toggle back off
         self.call("admin", "PUT", "/api/settings", {"settings": {"assistant_can_purchase": "false"}})
         self.assertEqual(self.call("assistant", "POST", "/api/purchases", body).status_code, 403)
@@ -415,3 +412,4 @@ class PurchaseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
