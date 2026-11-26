@@ -218,6 +218,11 @@ class PurchaseTests(unittest.TestCase):
         # hidden from the active list
         self.assertNotIn(sid, [x["id"] for x in self.call("admin", "GET", "/api/suppliers").json()])
         self.assertEqual(self.call("admin", "POST", f"/api/suppliers/{sid}/deactivate").status_code, 400)
+        # admin can still see inactive suppliers with include_inactive; pharmacist cannot
+        ids = [x["id"] for x in self.call("admin", "GET", "/api/suppliers?include_inactive=true").json()]
+        self.assertIn(sid, ids)
+        ids = [x["id"] for x in self.call("pharmacist", "GET", "/api/suppliers?include_inactive=true").json()]
+        self.assertNotIn(sid, ids)
         r = self.call("admin", "POST", f"/api/suppliers/{sid}/reactivate")
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn(sid, [x["id"] for x in self.call("admin", "GET", "/api/suppliers").json()])
