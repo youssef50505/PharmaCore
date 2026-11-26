@@ -234,6 +234,49 @@ class QuickSwitchTests(unittest.TestCase):
         self.assertFalse(next(u for u in self.client.get("/api/users", headers=h).json() if u["id"] == uid)["has_pin"])
         PW["delivery"] = "NewPass#12345"
 
+    def test_switch_works_from_a_locked_screen_and_keeps_the_device(self):
+        from app.models import SystemSetting, WorkSession
+        db = SessionLocal()
+        try:
+            row = db.query(SystemSetting).filter(SystemSetting.key == "shared_device_mode").first()
+            if row:
+                row.value = "true"
+            else:
+                db.add(SystemSetting(key="shared_device_mode", value="true"))
+            db.commit()
+        finally:
+            db.close()
+        try:
+            dev = {"X-Device-Id": "pc1"}
+            r = self.client.post("/api/auth/login", json={"username": "admin", "password": PW["admin"]}, headers=dev)
+            self.assertEqual(r.status_code, 200, r.text)
+            h = {"Authorization": f"Bearer {r.json()['access_token']}", **dev}
+            self.assertEqual(self.client.post("/api/sessions/lock", json={}, headers=h).status_code, 200)
+            self.assertEqual(self.client.get("/api/auth/me", headers=h).status_code, 401)  # locked: normal API refused
+            roster = self.client.get("/api/auth/switch-roster", headers=h)
+            self.assertEqual(roster.status_code, 200, roster.text)
+            self.set_pin("pharmacist", "5937")
+            pid = next(x["id"] for x in roster.json() if x["role"] == "pharmacist")
+            r = self.client.post("/api/auth/switch", json={"user_id": pid, "pin": "5937"}, headers=h)
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertIsNotNone(r.json()["session"])
+            self.assertEqual(r.json()["session"]["device_id"], "pc1")
+            db = SessionLocal()
+            try:
+                admin_open = db.query(WorkSession).filter(WorkSession.user_id == 1, WorkSession.status.in_(["open", "locked"])).count()
+                self.assertEqual(admin_open, 0)  # the locked session was finished by the switch
+            finally:
+                db.close()
+            nh = {"Authorization": f"Bearer {r.json()['access_token']}", **dev}
+            self.assertEqual(self.client.get("/api/auth/me", headers=nh).json()["username"], "pharmacist")
+        finally:
+            db = SessionLocal()
+            try:
+                db.query(SystemSetting).filter(SystemSetting.key == "shared_device_mode").update({"value": "false"})
+                db.commit()
+            finally:
+                db.close()
+
     def test_owner_can_reset_pin_others_cannot(self):
         self.set_pin("cashier", "4821")
         h, _ = self.login("admin")
