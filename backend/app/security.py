@@ -13,7 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 from .database import DATA_DIR, get_db
 from .models import AuditLog, User
-from .permissions import effective_roles
+from .permissions import effective_roles, permissions_for
 
 def _load_secret_key() -> str:
     """JWT secret: from the environment, else a random key created once and kept next to the database.
@@ -155,6 +155,21 @@ def require_roles(allowed_roles: Iterable[str]):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Permission denied. Required role: {', '.join(sorted(allowed))}",
+            )
+        return current_user
+
+    return checker
+
+
+def require_capability(capability: str):
+    """Permission-based guard: the role default plus the user's own allow/deny overrides.
+    Use this instead of require_roles where the owner can grant the permission per employee."""
+
+    def checker(current_user: User = Depends(get_current_user)) -> User:
+        if not permissions_for(current_user).get(capability, False):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Permission denied. Required permission: {capability}",
             )
         return current_user
 

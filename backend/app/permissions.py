@@ -15,6 +15,7 @@ a shift manager passes every check a pharmacist passes, an assistant passes ever
 Rules that differ (profit, finance, closing a shift) are written with explicit roles below.
 """
 from typing import Iterable, Optional
+import json
 
 ROLES = ("admin", "shift_manager", "pharmacist", "assistant", "cashier", "delivery", "inventory_manager")
 
@@ -55,45 +56,104 @@ def has_role(user_or_role, *allowed: str) -> bool:
 
 
 def can_see_profit(user_or_role) -> bool:
-    """Only the owner sees pharmacy profit, cost and stock value."""
-    return role_of(user_or_role) == "admin"
+    """Only the owner sees pharmacy profit, cost and stock value (unless overridden per user)."""
+    return _apply(user_or_role, "see_profit", role_of(user_or_role) == "admin")
 
 
 def can_close_shift(user_or_role) -> bool:
-    return role_of(user_or_role) in ("admin", "shift_manager", "pharmacist")
+    return _apply(user_or_role, "close_shift", role_of(user_or_role) in ("admin", "shift_manager", "pharmacist"))
 
 
 def can_see_expected_cash(user_or_role) -> bool:
     """The owner sees the expected drawer amount before closing. Others count the drawer blind."""
-    return role_of(user_or_role) == "admin"
+    return _apply(user_or_role, "see_expected_cash", role_of(user_or_role) == "admin")
 
 
 def can_purchase(user_or_role, settings: Optional[dict] = None) -> bool:
     role = role_of(user_or_role)
     if role in ("admin", "shift_manager", "pharmacist", "inventory_manager"):
-        return True
-    if role == "assistant":
-        return str((settings or {}).get(SETTING_ASSISTANT_PURCHASES, "false")).lower() in ("1", "true", "yes", "on")
-    return False
+        base = True
+    elif role == "assistant":
+        base = str((settings or {}).get(SETTING_ASSISTANT_PURCHASES, "false")).lower() in ("1", "true", "yes", "on")
+    else:
+        base = False
+    return _apply(user_or_role, "purchases", base)
 
 
 def permissions_for(user_or_role, settings: Optional[dict] = None) -> dict:
     role = role_of(user_or_role)
-    pages = list(ROLE_PAGES.get(role, ["hours"]))
-    purchases = can_purchase(role, settings)
-    if purchases and "suppliers" not in pages:
-        pages.insert(0, "suppliers")
-    return {
-        "pages": pages,
-        "see_profit": can_see_profit(role),
-        "close_shift": can_close_shift(role),
-        "see_expected_cash": can_see_expected_cash(role),
-        "manage_staff": role == "admin",
-        "view_staff": role in ("admin", "shift_manager"),
-        "purchases": purchases,
-        "finance": role == "admin",
+    allow, deny = _overrides(user_or_role)
+    pages = [p for p in ROLE_PAGES.get(role, ["hours"]) if PAGE_PREFIX + p not in deny]
+    for key in sorted(allow):
+        if key.startswith(PAGE_PREFIX):
+            page = key[len(PAGE_PREFIX):]
+            if page in ALL_PAGES and page not in pages:
+                pages.append(page)
+    caps = {
+        "see_profit": can_see_profit(user_or_role),
+        "close_shift": can_close_shift(user_or_role),
+        "see_expected_cash": can_see_expected_cash(user_or_role),
+        "manage_staff": _apply(user_or_role, "manage_staff", role == "admin"),
+        "view_staff": _apply(user_or_role, "view_staff", role in ("admin", "shift_manager")),
+        "purchases": can_purchase(user_or_role, settings),
+        "finance": _apply(user_or_role, "finance", role == "admin"),
     }
+    # A granted capability opens its menu page too (unless that page was explicitly denied).
+    for cap, page in CAP_IMPLIED_PAGE.items():
+        if caps[cap] and page not in pages and PAGE_PREFIX + page not in deny:
+            pages.insert(0, page)
+    return {"pages": pages, **caps}
 
 
 def valid_role(role: str) -> bool:
     return role in ROLES
+
+
+# ---------------------------------------------------------------------------
+# Per-employee permission overrides
+# ---------------------------------------------------------------------------
+# On top of the role defaults above, the owner can grant (allow) or take away
+# (deny) single permissions for one employee from the staff page. Keys are
+# capability names ("see_profit", "finance", ...) or pages ("page:pos", ...).
+# Deny always beats allow, allow beats the role default.
+
+CAPABILITIES = ("see_profit", "close_shift", "see_expected_cash", "manage_staff", "view_staff", "purchases", "finance")
+
+PAGE_PREFIX = "page:"
+ALL_PAGES = sorted({p for pages in ROLE_PAGES.values() for p in pages} | {"hours"})
+OVERRIDE_KEYS = frozenset(CAPABILITIES) | {PAGE_PREFIX + p for p in ALL_PAGES}
+
+# Capabilities that imply a menu page when granted as an override.
+CAP_IMPLIED_PAGE = {"finance": "finance", "manage_staff": "employees", "view_staff": "employees", "purchases": "suppliers"}
+
+
+def parse_override_list(raw) -> set:
+    """Read a stored JSON list of override keys, dropping anything unknown."""
+    if not raw:
+        return set()
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return set()
+    if not isinstance(data, list):
+        return set()
+    return {str(k) for k in data if str(k) in OVERRIDE_KEYS}
+
+
+def _overrides(user_or_role) -> tuple:
+    """(allow set, deny set) for a User object; empty for a plain role string."""
+    if isinstance(user_or_role, str):
+        return set(), set()
+    return (
+        parse_override_list(getattr(user_or_role, "perm_allow", None)),
+        parse_override_list(getattr(user_or_role, "perm_deny", None)),
+    )
+
+
+def _apply(user_or_role, key: str, base: bool) -> bool:
+    allow, deny = _overrides(user_or_role)
+    if key in deny:
+        return False
+    if key in allow:
+        return True
+    return base

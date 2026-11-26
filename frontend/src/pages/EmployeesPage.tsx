@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike } from 'lucide-react';
+import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
@@ -21,6 +21,10 @@ const ROLE_HINT: Record<string, { en: string; ar: string }> = {
 };
 
 const ROLE_ORDER = ['admin', 'shift_manager', 'pharmacist', 'assistant', 'cashier', 'delivery', 'inventory_manager'];
+
+// Permission keys the owner can allow or deny per employee (same keys as the backend).
+const CAP_KEYS = ['see_profit', 'close_shift', 'see_expected_cash', 'manage_staff', 'view_staff', 'purchases', 'finance'];
+const PAGE_KEYS = ['dashboard', 'pos', 'medicines', 'inventory', 'expirations', 'suppliers', 'customers', 'finance', 'employees', 'shifts', 'hours', 'reports', 'notifications', 'barcodes', 'branches', 'security', 'settings'];
 const fmtTime = (v: string | null) => (v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-');
 const fmtHours = (h: number) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
 
@@ -32,6 +36,9 @@ export const EmployeesPage: React.FC = () => {
   const [attendance, setAttendance] = useState<any[]>([]);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [modalOpen, setModalOpen] = useState(false);
+  const [permUser, setPermUser] = useState<any>(null);
+  const [permAllow, setPermAllow] = useState<Set<string>>(new Set());
+  const [permDeny, setPermDeny] = useState<Set<string>>(new Set());
   const [form, setForm] = useState({
     username: '',
     password: '',
@@ -86,6 +93,67 @@ export const EmployeesPage: React.FC = () => {
   };
 
   const assistantBuys = (settings.assistant_can_purchase || 'false') === 'true';
+
+  const openPermModal = (u: any) => {
+    setPermUser(u);
+    setPermAllow(new Set(u.perm_allow || []));
+    setPermDeny(new Set(u.perm_deny || []));
+  };
+
+  const setPermState = (key: string, state: 'default' | 'allow' | 'deny') => {
+    const allow = new Set(permAllow);
+    const deny = new Set(permDeny);
+    allow.delete(key);
+    deny.delete(key);
+    if (state === 'allow') allow.add(key);
+    if (state === 'deny') deny.add(key);
+    setPermAllow(allow);
+    setPermDeny(deny);
+  };
+
+  const savePerms = async () => {
+    if (!permUser) return;
+    try {
+      await apiRequest(`/api/users/${permUser.id}/permissions`, {
+        method: 'PUT',
+        body: JSON.stringify({ allow: [...permAllow], deny: [...permDeny] }),
+      });
+      notify(t('permSaved'));
+      setPermUser(null);
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const permRow = (key: string, label: string) => {
+    const state = permDeny.has(key) ? 'deny' : permAllow.has(key) ? 'allow' : 'default';
+    return (
+      <div key={key} className="flex items-center justify-between gap-3 py-1.5">
+        <span className="text-xs font-semibold text-slate-700">{label}</span>
+        <div className="inline-flex rounded-lg bg-slate-100 p-0.5 shrink-0">
+          {(['default', 'allow', 'deny'] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setPermState(key, s)}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                state === s
+                  ? s === 'allow'
+                    ? 'bg-emerald-600 text-white'
+                    : s === 'deny'
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-white text-slate-800 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {t(`perm${s[0].toUpperCase()}${s.slice(1)}`)}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  };
   const toggleAssistantBuys = async () => {
     try {
       await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: { assistant_can_purchase: assistantBuys ? 'false' : 'true' } }) });
@@ -151,13 +219,24 @@ export const EmployeesPage: React.FC = () => {
                       <td className="px-4 py-3 text-xs text-slate-600">{u.shift_schedule}</td>
                       {isAdmin && <td className="px-4 py-3 text-end text-xs font-semibold">{money(u.salary)}</td>}
                       <td className="px-4 py-3 text-center">
-                        <button
-                          disabled={!isAdmin || u.id === user?.id}
-                          onClick={() => update(u, { is_active: !u.is_active }, u.is_active ? 'Deactivated' : 'Activated')}
-                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer disabled:cursor-default ${u.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}
-                        >
-                          {u.is_active ? (ar ? 'شغال' : 'Active') : ar ? 'موقوف' : 'Disabled'}
-                        </button>
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            disabled={!isAdmin || u.id === user?.id}
+                            onClick={() => update(u, { is_active: !u.is_active }, u.is_active ? 'Deactivated' : 'Activated')}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer disabled:cursor-default ${u.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}
+                          >
+                            {u.is_active ? (ar ? 'شغال' : 'Active') : ar ? 'موقوف' : 'Disabled'}
+                          </button>
+                          {isAdmin && u.id !== user?.id && (
+                            <button
+                              onClick={() => openPermModal(u)}
+                              title={t('customPermissions')}
+                              className={`p-1.5 rounded-lg border cursor-pointer ${(u.perm_allow?.length || u.perm_deny?.length) ? 'border-teal-300 bg-teal-50 text-teal-700' : 'border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300'}`}
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -211,6 +290,37 @@ export const EmployeesPage: React.FC = () => {
           </tbody>
         </table>
       </div>
+
+      {permUser && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
+            <div className="flex justify-between items-center mb-1">
+              <h3 className="font-bold flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-teal-700" />
+                {t('customPermissions')} — {pick(permUser.full_name_en, permUser.full_name_ar)}
+              </h3>
+              <button onClick={() => setPermUser(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <p className="text-[11px] text-slate-500 mb-3">{t('permHint')}</p>
+            <div className="font-bold text-xs text-slate-500 uppercase mt-2">{t('capabilitiesSection')}</div>
+            <div className="divide-y divide-slate-100">
+              {CAP_KEYS.map((k) => permRow(k, t(`cap_${k}`)))}
+            </div>
+            <div className="font-bold text-xs text-slate-500 uppercase mt-4">{t('pagesSection')}</div>
+            <div className="divide-y divide-slate-100">
+              {PAGE_KEYS.map((k) => permRow(`page:${k}`, t(`nav_${k}`)))}
+            </div>
+            <div className="flex justify-end gap-2 pt-4">
+              <button type="button" onClick={() => setPermUser(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">
+                {ar ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button type="button" onClick={savePerms} className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">
+                {ar ? 'حفظ' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {modalOpen && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">

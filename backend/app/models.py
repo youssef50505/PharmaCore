@@ -56,6 +56,10 @@ class User(Base):
     salary = Column(Float, default=0.0)
     shift_schedule = Column(String(120), default="Morning (09:00 - 17:00)")
     is_active = Column(Boolean, default=True)
+    # Per-employee permission overrides on top of the role: JSON lists of keys
+    # (capabilities like "see_profit" or pages like "page:finance"). Deny beats allow.
+    perm_allow = Column(Text, default="[]")
+    perm_deny = Column(Text, default="[]")
     last_login = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=local_now)
 

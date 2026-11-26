@@ -20,6 +20,7 @@ def _apply_safe_sqlite_migrations():
         "shifts": [("difference_reason", "VARCHAR(255) DEFAULT ''"), ("reopened_by", "INTEGER"), ("reopened_at", "TIMESTAMP"), ("reopen_reason", "VARCHAR(255) DEFAULT ''")],
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
         "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1")],
+        "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'")],
     }
     fresh_units = False
     with engine.begin() as conn:
