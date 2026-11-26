@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
 
 from .database import IS_SQLITE, Base, SessionLocal, engine
-from .routers import admin, attendance_report, core, leaves, operations, quick_switch, shifts
+from .routers import admin, attendance_report, core, leaves, operations, quick_switch, session_hours, shifts
 from .security import branch_scope
 from .seed import seed_database
 
@@ -86,6 +86,7 @@ app.include_router(shifts.router, dependencies=[Depends(branch_scope)])
 app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)])
 app.include_router(leaves.router, dependencies=[Depends(branch_scope)])
 app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)])
+app.include_router(session_hours.router, dependencies=[Depends(branch_scope)])
 
 
 @app.get("/api/health")

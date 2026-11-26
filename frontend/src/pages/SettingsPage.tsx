@@ -4,6 +4,17 @@ import { apiRequest } from '../api';
 import { shrinkImage } from '../components/MedImage';
 import { useApp } from '../context/AppContext';
 
+const SHARED_DEVICE_TOGGLES = [
+  { key: 'shared_device_mode', en: 'Shared device mode', ar: 'وضع الجهاز المشترك', hintEn: 'One computer: login = check-in, logout/switch/idle lock = check-out', hintAr: 'جهاز واحد: الدخول = حضور، والخروج أو التبديل أو القفل = انصراف' },
+  { key: 'session_pin_required', en: 'Require PIN on switch/unlock', ar: 'طلب الـ PIN عند التبديل وفتح القفل', hintEn: 'Recommended once every staff member has set a PIN', hintAr: 'يُفضَّل بعد ما كل موظف يعمل PIN' },
+];
+
+const SHARED_DEVICE_NUMBERS = [
+  { key: 'session_idle_lock_minutes', fallback: '10', min: 1, max: 120, en: 'Idle minutes before auto-lock', ar: 'دقائق الخمول قبل القفل التلقائي' },
+  { key: 'session_idle_grace_minutes', fallback: '2', min: 0, max: 30, en: 'Idle grace counted (minutes)', ar: 'سماحية الخمول المحسوبة (دقائق)' },
+  { key: 'session_max_hours', fallback: '14', min: 1, max: 24, en: 'Max session hours (forgotten logout)', ar: 'أقصى ساعات للجلسة (نسيان تسجيل الخروج)' },
+];
+
 const ALERT_RULES = [
   { key: 'alert_low_stock', en: 'Low stock', ar: 'نواقص المخزون', hintEn: 'Medicines at or below their minimum stock, per branch', hintAr: 'أدوية وصلت للحد الأدنى أو أقل، لكل فرع' },
   { key: 'alert_expiry', en: 'Expired and near-expiry stock', ar: 'المنتهي وقريب الانتهاء', hintEn: 'Uses the near-expiry window above', hintAr: 'بيستخدم فترة التحذير اللي فوق' },
@@ -30,6 +41,18 @@ export const SettingsPage: React.FC = () => {
       notify(err.message, 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveSharedDevice = async () => {
+    const body: Record<string, string> = {};
+    SHARED_DEVICE_TOGGLES.forEach((t) => { body[t.key] = settings[t.key] ?? 'false'; });
+    SHARED_DEVICE_NUMBERS.forEach((n) => { body[n.key] = settings[n.key] ?? n.fallback; });
+    try {
+      await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: body }) });
+      notify(lang === 'ar' ? 'تم حفظ إعدادات الجهاز المشترك' : 'Shared device settings saved');
+    } catch (err: any) {
+      notify(err.message, 'error');
     }
   };
 
@@ -235,6 +258,54 @@ export const SettingsPage: React.FC = () => {
           >
             <Save className="w-4 h-4" />
             {lang === 'ar' ? 'حفظ قواعد التنبيهات' : 'Save alert rules'}
+          </button>
+        </div>
+      )}
+      {user?.role === 'admin' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-6">
+          <h3 className="font-bold text-slate-900 mb-1">{lang === 'ar' ? 'الجهاز المشترك (الحضور من تسجيل الدخول)' : 'Shared Device (Session Attendance)'}</h3>
+          <p className="text-xs text-slate-500 mb-4">
+            {lang === 'ar'
+              ? 'لصيدلية فيها جهاز واحد: ساعات كل موظف بتتحسب من جلسته الفعلية على الجهاز، من غير ما الحضور والمرتبات الحالية تتأثر.'
+              : 'For a pharmacy with one computer: each person\u2019s hours are counted from their real session, without changing existing attendance/payroll.'}
+          </p>
+          <div className="space-y-2 text-sm">
+            {SHARED_DEVICE_TOGGLES.map((t) => (
+              <label key={t.key} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80 cursor-pointer">
+                <span>
+                  <span className="font-semibold text-slate-800">{lang === 'ar' ? t.ar : t.en}</span>
+                  <span className="block text-[11px] text-slate-500">{lang === 'ar' ? t.hintAr : t.hintEn}</span>
+                </span>
+                <input
+                  type="checkbox"
+                  className="w-4 h-4 accent-teal-700"
+                  checked={(settings[t.key] ?? 'false') !== 'false' && (settings[t.key] ?? 'false') !== '0'}
+                  onChange={(e) => setField(t.key, e.target.checked ? 'true' : 'false')}
+                />
+              </label>
+            ))}
+            {SHARED_DEVICE_NUMBERS.map((n) => (
+              <div key={n.key} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                <span className="font-semibold text-slate-800">{lang === 'ar' ? n.ar : n.en}</span>
+                <input
+                  type="number"
+                  min={n.min}
+                  max={n.max}
+                  dir="ltr"
+                  value={settings[n.key] ?? n.fallback}
+                  onChange={(e) => setField(n.key, e.target.value)}
+                  className="w-24 px-3 py-1.5 rounded-lg border border-slate-200"
+                />
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={saveSharedDevice}
+            className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            {lang === 'ar' ? 'حفظ إعدادات الجهاز المشترك' : 'Save shared device settings'}
           </button>
         </div>
       )}

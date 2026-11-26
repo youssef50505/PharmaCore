@@ -115,8 +115,10 @@ class QuickSwitchTests(unittest.TestCase):
         r = self.client.post("/api/auth/switch", json={"user_id": uid, "password": PW["delivery"]}, headers=h)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["user"]["role"], "delivery")
-        r = self.client.post("/api/auth/switch", json={"user_id": uid}, headers=h)
-        self.assertIn(r.status_code, (400, 422))
+        hd = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        admin_id = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=hd).json() if x["role"] == "admin")
+        r = self.client.post("/api/auth/switch", json={"user_id": admin_id}, headers=hd)
+        self.assertEqual(r.status_code, 400)
 
     def test_cannot_switch_to_self_or_inactive(self):
         h, me = self.login("admin")
@@ -140,9 +142,45 @@ class QuickSwitchTests(unittest.TestCase):
         rows = self.client.get("/api/auth/switch-roster", headers=h).json()
         self.assertTrue(rows)
         for row in rows:
-            self.assertEqual(set(row), {"id", "full_name_en", "full_name_ar", "role", "has_pin"})
+            self.assertEqual(set(row), {"id", "full_name_en", "full_name_ar", "role", "has_pin", "needs_credential", "pin_only"})
         self.assertTrue(next(x for x in rows if x["role"] == "cashier")["has_pin"])
         self.assertEqual(self.client.get("/api/auth/switch-roster").status_code, 401)
+
+    def set_setting(self, value):
+        from app.models import SystemSetting
+        db = SessionLocal()
+        try:
+            row = db.query(SystemSetting).filter(SystemSetting.key == "session_pin_required").first()
+            if row:
+                row.value = value
+            else:
+                db.add(SystemSetting(key="session_pin_required", value=value))
+            db.commit()
+        finally:
+            db.close()
+
+    def test_pin_required_setting(self):
+        h, _ = self.login("admin")
+        rows = {x["role"]: x for x in self.client.get("/api/auth/switch-roster", headers=h).json()}
+        did = rows["delivery"]["id"]
+        self.set_setting("false")
+        # setting off: a tap switches a plain employee without a PIN, but never owner/shift manager
+        r = self.client.post("/api/auth/switch", json={"user_id": did}, headers=h)
+        self.assertEqual(r.status_code, 200, r.text)
+        hd = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        self.assertEqual(self.client.post("/api/auth/switch", json={"user_id": rows["admin"]["id"]}, headers=hd).status_code, 400)
+        self.assertEqual(self.client.post("/api/auth/switch", json={"user_id": rows["shift_manager"]["id"]}, headers=hd).status_code, 400)
+        # setting on: a tap is refused, and once a PIN exists the password no longer works for switching
+        self.set_setting("true")
+        h, _ = self.login("admin")
+        self.assertEqual(self.client.post("/api/auth/switch", json={"user_id": did}, headers=h).status_code, 400)
+        self.set_pin("delivery", "6420")
+        h, _ = self.login("admin")
+        r = self.client.post("/api/auth/switch", json={"user_id": did, "password": PW["delivery"]}, headers=h)
+        self.assertEqual(r.status_code, 403)
+        r = self.client.post("/api/auth/switch", json={"user_id": did, "pin": "6420"}, headers=h)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.set_setting("false")
 
     def test_owner_can_reset_pin_others_cannot(self):
         self.set_pin("cashier", "4821")
