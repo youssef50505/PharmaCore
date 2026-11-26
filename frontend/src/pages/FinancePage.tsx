@@ -7,6 +7,8 @@ import { useApp } from '../context/AppContext';
 export const FinancePage: React.FC = () => {
   const { lang, pick, money, branches, selectedBranchId, notify } = useApp();
   const [days, setDays] = useState(30);
+  const [dFrom, setDFrom] = useState('');
+  const [dTo, setDTo] = useState('');
   const [data, setData] = useState<any>(null);
   const [expForm, setExpForm] = useState({
     branch_id: selectedBranchId || branches[0]?.id || 1,
@@ -18,6 +20,7 @@ export const FinancePage: React.FC = () => {
 
   const load = async () => {
     const qs = new URLSearchParams({ days: String(days) });
+    if (dFrom && dTo) { qs.set('date_from', dFrom); qs.set('date_to', dTo); }
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
     const res = await apiRequest(`/api/finance/summary?${qs.toString()}`);
     setData(res);
@@ -25,7 +28,18 @@ export const FinancePage: React.FC = () => {
 
   useEffect(() => {
     load();
-  }, [days, selectedBranchId]);
+  }, [days, selectedBranchId, dFrom, dTo]);
+
+  const handleDelete = async (id: number) => {
+    if (!window.confirm(lang === 'ar' ? 'حذف المصروف؟' : 'Delete this expense?')) return;
+    try {
+      await apiRequest(`/api/finance/expenses/${id}`, { method: 'DELETE' });
+      notify(lang === 'ar' ? 'تم الحذف' : 'Expense deleted');
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
 
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,7 +65,7 @@ export const FinancePage: React.FC = () => {
           {[7, 30, 90, 365].map((d) => (
             <button
               key={d}
-              onClick={() => setDays(d)}
+              onClick={() => { setDays(d); setDFrom(''); setDTo(''); }}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
                 days === d ? 'bg-teal-700 text-white' : 'text-slate-600'
               }`}
@@ -59,6 +73,11 @@ export const FinancePage: React.FC = () => {
               {d}d
             </button>
           ))}
+        </div>
+        <div className="flex items-center gap-2 text-xs">
+          <input type="date" value={dFrom} onChange={(e) => setDFrom(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
+          <span className="text-slate-400">{lang === 'ar' ? 'إلى' : 'to'}</span>
+          <input type="date" value={dTo} onChange={(e) => setDTo(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
         </div>
         <button
           onClick={() => apiDownload('/api/reports/export?report_type=financial&fmt=pdf', 'financial_report.pdf')}
@@ -94,6 +113,55 @@ export const FinancePage: React.FC = () => {
           <div className="text-[11px] text-rose-600">Supplier Debts: {money(pnl.supplier_debts)}</div>
         </div>
       </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+        <div className="bg-white p-3 rounded-2xl border border-slate-200">
+          <div className="font-semibold text-slate-500">{lang === 'ar' ? 'هامش صافي الربح' : 'Net margin'}</div>
+          <div className="text-lg font-extrabold mt-1">{pnl.net_margin_pct || 0}%</div>
+        </div>
+        <div className="bg-white p-3 rounded-2xl border border-slate-200">
+          <div className="font-semibold text-slate-500">{lang === 'ar' ? 'مرتبات لم تسجل في الفترة' : 'Payroll not recorded'}</div>
+          <div className="text-lg font-extrabold mt-1 text-amber-700">{money(pnl.payroll_not_recorded)}</div>
+          <div className="text-slate-400">{lang === 'ar' ? 'الصافي بعدها: ' : 'Net after it: '}{money(pnl.net_profit_after_unrecorded_payroll)}</div>
+        </div>
+        <div className="bg-white p-3 rounded-2xl border border-slate-200">
+          <div className="font-semibold text-slate-500">{lang === 'ar' ? 'دفعات الموردين' : 'Supplier payments'}</div>
+          <div className="text-lg font-extrabold mt-1">{money(pnl.supplier_payments_out)}</div>
+          <div className="text-slate-400">{lang === 'ar' ? 'مش بتتخصم من الربح (التكلفة محسوبة في COGS)' : 'Not deducted from profit (cost is in COGS)'}</div>
+        </div>
+        <div className="bg-white p-3 rounded-2xl border border-slate-200">
+          <div className="font-semibold text-slate-500">{lang === 'ar' ? 'صافي حركة النقدية' : 'Net cash movement'}</div>
+          <div className={`text-lg font-extrabold mt-1 ${(pnl.cash_net || 0) >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>{money(pnl.cash_net)}</div>
+        </div>
+      </div>
+
+      {(data?.branches || []).length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="p-4 border-b border-slate-100 font-bold text-sm">{lang === 'ar' ? 'ربح كل فرع' : 'Profit by branch'}</div>
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-xs text-slate-500">
+              <tr>
+                <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
+                <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الإيراد' : 'Revenue'}</th>
+                <th className="px-4 py-3 text-end">{lang === 'ar' ? 'إجمالي الربح' : 'Gross'}</th>
+                <th className="px-4 py-3 text-end">{lang === 'ar' ? 'المصروفات' : 'Expenses'}</th>
+                <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الصافي' : 'Net'}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {data.branches.map((b: any) => (
+                <tr key={b.branch_id}>
+                  <td className="px-4 py-2.5 text-xs font-medium">{pick(b.name_en, b.name_ar)}</td>
+                  <td className="px-4 py-2.5 text-end">{money(b.revenue)}</td>
+                  <td className="px-4 py-2.5 text-end">{money(b.gross_profit)}</td>
+                  <td className="px-4 py-2.5 text-end">{money(b.expenses)}</td>
+                  <td className="px-4 py-2.5 text-end font-bold">{money(b.net_profit)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {/* Charts + Add Expense */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
@@ -157,6 +225,7 @@ export const FinancePage: React.FC = () => {
               <th className="px-4 py-3 text-start">Description</th>
               <th className="px-4 py-3 text-start">Method</th>
               <th className="px-4 py-3 text-end">Amount</th>
+              <th className="px-4 py-3"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -168,6 +237,7 @@ export const FinancePage: React.FC = () => {
                 <td className="px-4 py-2.5 text-xs font-medium">{e.description}</td>
                 <td className="px-4 py-2.5 text-xs uppercase">{e.payment_method}</td>
                 <td className="px-4 py-2.5 text-end font-bold text-rose-600">{money(e.amount)}</td>
+                <td className="px-4 py-2.5 text-end"><button onClick={() => handleDelete(e.id)} className="text-[11px] font-bold text-rose-600 cursor-pointer">{lang === 'ar' ? 'حذف' : 'Delete'}</button></td>
               </tr>
             ))}
           </tbody>
