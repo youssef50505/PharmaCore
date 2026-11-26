@@ -1,0 +1,79 @@
+import { test, expect } from '@playwright/test';
+import { login, navItem } from './helpers';
+
+test('login as admin shows the full menu', async ({ page }) => {
+  await login(page, 'admin', 'admin123');
+
+  for (const label of [
+    'Dashboard', 'Point of Sale (POS)', 'Medicines', 'Suppliers & Purchasing',
+    'Financial Management', 'Shift & Cash Drawer', 'Settings',
+  ]) {
+    await expect(navItem(page, label)).toBeVisible();
+  }
+});
+
+test('login as cashier shows only the cashier menu', async ({ page }) => {
+  await login(page, 'cashier', 'cash123');
+
+  for (const label of ['Point of Sale (POS)', 'Customers & Patients', 'My Hours', 'Shift & Cash Drawer', 'Notifications & Alerts']) {
+    await expect(navItem(page, label)).toBeVisible();
+  }
+  for (const label of ['Dashboard', 'Medicines', 'Suppliers & Purchasing', 'Financial Management', 'Settings']) {
+    await expect(navItem(page, label)).toHaveCount(0);
+  }
+});
+
+test('admin can open and close a shift', async ({ page }) => {
+  page.on('dialog', (d) => d.accept());
+  await login(page, 'admin', 'admin123');
+
+  await navItem(page, 'Shift & Cash Drawer').click();
+
+  const openBtn = page.getByRole('button', { name: 'Open shift' });
+  const closeBtn = page.getByRole('button', { name: 'Close shift' });
+  // wait until the current-shift state has loaded (either an open form or a close form)
+  await expect(openBtn.or(closeBtn).first()).toBeVisible({ timeout: 15_000 });
+  if (await openBtn.isVisible().catch(() => false)) {
+    await page.locator('label', { hasText: 'Cash in the drawer at opening' }).locator('input').fill('100');
+    await openBtn.click();
+    await expect(page.getByText('Shift is open')).toBeVisible({ timeout: 15_000 });
+  }
+
+  // close with any counted amount; give a reason so a mismatch is accepted
+  await page.locator('label', { hasText: 'Counted cash' }).locator('input').fill('100');
+  const reasonInput = page.locator('label', { hasText: 'Reason for the shortage' }).locator('input');
+  await reasonInput.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => null);
+  if (await reasonInput.isVisible().catch(() => false)) {
+    await reasonInput.fill('e2e smoke close');
+  }
+  await page.getByRole('button', { name: 'Close shift' }).click();
+
+  await expect(page.getByText('Shift closed')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('No shift is open')).toBeVisible();
+});
+
+test('admin can create a purchase order', async ({ page }) => {
+  await login(page, 'admin', 'admin123');
+
+  await navItem(page, 'Suppliers & Purchasing').click();
+  await page.getByRole('button', { name: 'New Purchase Order' }).click();
+
+  const modal = page.locator('div.fixed.inset-0', {
+    has: page.getByRole('heading', { name: 'Create Purchase Order' }),
+  });
+  await expect(modal).toBeVisible();
+
+  const supplierSelect = modal.locator('select').filter({ hasText: '-- Select Supplier --' });
+  await supplierSelect.selectOption({ index: 1 });
+
+  const medicineSelect = modal.locator('select').filter({ hasText: '-- Medicine --' }).first();
+  await medicineSelect.selectOption({ index: 1 });
+
+  await modal.locator('input[placeholder="Qty"]').first().fill('5');
+  await modal.locator('input[placeholder="Cost"]').first().fill('12.5');
+
+  await modal.getByRole('button', { name: 'Create Order' }).click();
+
+  await expect(page.getByText('Purchase order created')).toBeVisible({ timeout: 15_000 });
+  await expect(modal).toHaveCount(0);
+});
