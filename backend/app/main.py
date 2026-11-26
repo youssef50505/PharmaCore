@@ -19,6 +19,7 @@ def _apply_safe_sqlite_migrations():
         "sales": [("idempotency_key", "VARCHAR(120)"), ("wallet_fee", "FLOAT DEFAULT 0"), ("customer_name", "VARCHAR(140) DEFAULT ''"), ("customer_phone", "VARCHAR(40) DEFAULT ''"), ("customer_address", "VARCHAR(255) DEFAULT ''"), ("order_type", "VARCHAR(20) DEFAULT 'pickup'"), ("driver_id", "INTEGER"), ("driver_name", "VARCHAR(140) DEFAULT ''")],
         "shifts": [("difference_reason", "VARCHAR(255) DEFAULT ''"), ("reopened_by", "INTEGER"), ("reopened_at", "TIMESTAMP"), ("reopen_reason", "VARCHAR(255) DEFAULT ''")],
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
+        "leaves": [("hours", "FLOAT")],
         "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1")],
         "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'")],
     }

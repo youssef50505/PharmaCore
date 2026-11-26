@@ -108,7 +108,7 @@ export const EmployeesPage: React.FC = () => {
   const [leaveUser, setLeaveUser] = useState<any>(null);
   const [leaves, setLeaves] = useState<any[]>([]);
   const today = new Date().toISOString().slice(0, 10);
-  const [leaveForm, setLeaveForm] = useState({ date_from: today, date_to: today, kind: 'vacation', note: '' });
+  const [leaveForm, setLeaveForm] = useState({ date_from: today, date_to: today, kind: 'vacation', hours: 2, note: '' });
   const LEAVE_KINDS = [
     { id: 'vacation', en: 'Vacation', ar: 'أجازة' },
     { id: 'sick', en: 'Sick', ar: 'مرضية' },
@@ -118,7 +118,7 @@ export const EmployeesPage: React.FC = () => {
 
   const openLeaveModal = async (u: any) => {
     setLeaveUser(u);
-    setLeaveForm({ date_from: today, date_to: today, kind: 'vacation', note: '' });
+    setLeaveForm({ date_from: today, date_to: today, kind: 'vacation', hours: 2, note: '' });
     try {
       setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${u.id}`));
     } catch (err: any) {
@@ -130,7 +130,9 @@ export const EmployeesPage: React.FC = () => {
     e.preventDefault();
     if (!leaveUser) return;
     try {
-      await apiRequest('/api/leaves', { method: 'POST', body: JSON.stringify({ ...leaveForm, user_id: leaveUser.id }) });
+      const body: any = { ...leaveForm, user_id: leaveUser.id };
+      if (body.kind !== 'permission') delete body.hours;
+      await apiRequest('/api/leaves', { method: 'POST', body: JSON.stringify(body) });
       notify(ar ? 'تم تسجيل الإجازة' : 'Leave saved');
       setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${leaveUser.id}`));
     } catch (err: any) {
@@ -437,10 +439,17 @@ export const EmployeesPage: React.FC = () => {
             <form onSubmit={addLeave} className="grid grid-cols-2 gap-2 text-sm mb-4">
               <input type="date" required value={leaveForm.date_from} onChange={(e) => setLeaveForm({ ...leaveForm, date_from: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input type="date" required value={leaveForm.date_to} onChange={(e) => setLeaveForm({ ...leaveForm, date_to: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <select value={leaveForm.kind} onChange={(e) => setLeaveForm({ ...leaveForm, kind: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+              <select value={leaveForm.kind} onChange={(e) => setLeaveForm({ ...leaveForm, kind: e.target.value, date_to: e.target.value === 'permission' ? leaveForm.date_from : leaveForm.date_to })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {LEAVE_KINDS.map((k) => <option key={k.id} value={k.id}>{ar ? k.ar : k.en}</option>)}
               </select>
-              <input placeholder={ar ? 'ملاحظة' : 'Note'} value={leaveForm.note} onChange={(e) => setLeaveForm({ ...leaveForm, note: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              {leaveForm.kind === 'permission' ? (
+                <div className="flex items-center gap-1.5">
+                  <input type="number" min={0.5} max={16} step={0.5} required value={leaveForm.hours} onChange={(e) => setLeaveForm({ ...leaveForm, hours: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                  <span className="text-[11px] text-slate-500 shrink-0">{ar ? 'ساعة' : 'hrs'}</span>
+                </div>
+              ) : (
+                <input placeholder={ar ? 'ملاحظة' : 'Note'} value={leaveForm.note} onChange={(e) => setLeaveForm({ ...leaveForm, note: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              )}
               <button type="submit" className="col-span-2 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل إجازة' : 'Add leave'}</button>
             </form>
             <div className="divide-y divide-slate-100">
@@ -450,6 +459,7 @@ export const EmployeesPage: React.FC = () => {
                     <span className="font-bold">{l.date_from}{l.date_to !== l.date_from ? ` → ${l.date_to}` : ''}</span>
                     <span className="text-slate-500"> ({l.days} {ar ? 'يوم' : 'd'})</span>
                     <span className="ms-2 px-1.5 py-0.5 rounded bg-slate-100 font-semibold">{ar ? LEAVE_KINDS.find((k) => k.id === l.kind)?.ar : l.kind}</span>
+                    {l.kind === 'permission' && l.hours && <span className="ms-1 text-slate-500">({l.hours}{ar ? ' ساعة' : 'h'})</span>}
                     {l.note && <div className="text-slate-400 mt-0.5">{l.note}</div>}
                   </div>
                   <button onClick={() => removeLeave(l.id)} title={ar ? 'مسح' : 'Remove'} className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>

@@ -25,6 +25,7 @@ class LeaveCreate(BaseModel):
     date_from: date
     date_to: date
     kind: str = Field(default="vacation")
+    hours: Optional[float] = Field(default=None, gt=0, le=16)
     note: str = Field(default="", max_length=255)
 
 
@@ -38,6 +39,7 @@ def _leave_dict(l: Leave, user: Optional[User] = None) -> dict:
         "date_to": l.date_to.isoformat(),
         "days": (l.date_to - l.date_from).days + 1,
         "kind": l.kind,
+        "hours": l.hours,
         "note": l.note,
         "created_at": l.created_at.isoformat() if l.created_at else None,
     }
@@ -74,6 +76,14 @@ def create_leave(
         raise HTTPException(status_code=400, detail=f"Unknown leave kind. Use one of: {', '.join(LEAVE_KINDS)}.")
     if payload.date_to < payload.date_from:
         raise HTTPException(status_code=400, detail="End date is before the start date.")
+    if payload.kind == "permission":
+        # a permission is partial-day: single day, with the hours he is excused for
+        if payload.date_to != payload.date_from:
+            raise HTTPException(status_code=400, detail="A permission is for part of one day; use vacation for full days.")
+        if not payload.hours:
+            raise HTTPException(status_code=400, detail="A permission needs the excused hours.")
+    elif payload.hours is not None:
+        raise HTTPException(status_code=400, detail="Hours only apply to permission leave.")
     if (payload.date_to - payload.date_from).days + 1 > MAX_RANGE_DAYS:
         raise HTTPException(status_code=400, detail=f"Leave range is too long (max {MAX_RANGE_DAYS} days).")
     target = db.query(User).filter(User.id == payload.user_id).first()
@@ -94,6 +104,7 @@ def create_leave(
         date_from=payload.date_from,
         date_to=payload.date_to,
         kind=payload.kind,
+        hours=payload.hours if payload.kind == "permission" else None,
         note=payload.note.strip(),
         created_by=current_user.id,
     )
