@@ -1710,6 +1710,7 @@ AUDIT_GROUPS = {
     "prices": ("MEDICINE_PRICE",),
     "staff": ("USER_", "PASSWORD_", "LOGIN_"),
     "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "PO_"),
+    "drivers": ("DRIVER_",),
 }
 
 
