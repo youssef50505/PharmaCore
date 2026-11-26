@@ -39,7 +39,6 @@ class QuickSwitchTests(unittest.TestCase):
 
     def setUp(self):
         sec._FAILED.clear()
-        session_hooks.reset()
 
     def login(self, u):
         r = self.client.post("/api/auth/login", json={"username": u, "password": PW[u]})
@@ -73,7 +72,8 @@ class QuickSwitchTests(unittest.TestCase):
         h, admin = self.login("admin")
         cashier_id = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["role"] == "cashier")
         calls = []
-        session_hooks.register_switch(lambda db, a, b, req: calls.append((a.username, b.username)))
+        spy = lambda db, a, b, req: calls.append((a.username, b.username))  # noqa: E731
+        session_hooks.register_switch(spy)
         r = self.client.post("/api/auth/switch", json={"user_id": cashier_id, "pin": "4821"}, headers=h)
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
@@ -82,6 +82,7 @@ class QuickSwitchTests(unittest.TestCase):
         self.assertIn("permissions", body["user"])
         me = self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"})
         self.assertEqual(me.json()["username"], "cashier")
+        session_hooks._switch.remove(spy)
         self.assertEqual(calls, [("admin", "cashier")])
         db = SessionLocal()
         try:
@@ -207,6 +208,7 @@ class QuickSwitchTests(unittest.TestCase):
                 mine = db.query(WorkSession).filter(WorkSession.user_id == pid, WorkSession.status == "open").all()
                 self.assertEqual(len(mine), 1)
                 self.assertEqual(mine[0].start_reason, "switch")
+                self.assertEqual(db.query(WorkSession).filter(WorkSession.user_id == pid, WorkSession.start_reason == "switch").count(), 1)  # not opened twice
             finally:
                 db.close()
         finally:

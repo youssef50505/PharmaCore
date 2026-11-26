@@ -84,4 +84,17 @@ describe('IdleLock', () => {
     expect(screen.getByTestId('lock-screen')).toBeTruthy();
     expect(localStorage.getItem('pharmacore_token')).toBe('tok');
   });
+
+  it('a wrong PIN shows an error and keeps the token and the lock screen', async () => {
+    const fn = setup({ shared_device_mode: 'true', session_pin_required: 'true', session_idle_lock_minutes: '1' });
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
+    fn.mockImplementationOnce(() => Promise.resolve(json(401, { detail: 'Invalid credentials.' })));
+    fireEvent.change(screen.getByLabelText('PIN'), { target: { value: '0000' } });
+    await act(async () => { fireEvent.submit(screen.getByTestId('lock-screen').querySelector('form')!); });
+    await flush();
+    expect(screen.getByRole('alert').textContent).toMatch(/Invalid credentials/);
+    expect(screen.getByTestId('lock-screen')).toBeTruthy();
+    expect(localStorage.getItem('pharmacore_token')).toBe('tok');
+  });
 });
