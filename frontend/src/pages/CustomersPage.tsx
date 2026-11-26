@@ -1,3 +1,4 @@
+import { na } from '../na';
 import React, { useEffect, useState } from 'react';
 import { Search, Plus, Award, Shield, Calendar, History, X, MapPin } from 'lucide-react';
 import { apiRequest } from '../api';
@@ -36,7 +37,7 @@ export const CustomersPage: React.FC = () => {
     try {
       await apiRequest('/api/customers', {
         method: 'POST',
-        body: JSON.stringify({ ...form, next_refill_date: form.next_refill_date || null }),
+        body: JSON.stringify({ ...form, email: form.email.trim() || 'N/A', allergies: form.allergies.trim() || 'N/A', chronic_conditions: form.chronic_conditions.trim() || 'N/A', notes: form.notes.trim() || 'N/A', next_refill_date: form.next_refill_date || null }),
       });
       notify('Customer added');
       setModalOpen(false);
@@ -98,16 +99,18 @@ export const CustomersPage: React.FC = () => {
                   <Shield className="w-3.5 h-3.5 text-teal-600" />
                   {lang === 'ar' ? 'البيانات الصحية (محمية بالصلاحيات)' : 'Clinical Profile (Role-Protected)'}
                 </div>
-                <div><span className="text-slate-400">Allergies:</span> <span className="font-medium text-rose-700">{c.allergies || 'None'}</span></div>
-                <div><span className="text-slate-400">Chronic:</span> <span className="font-medium text-slate-700">{c.chronic_conditions || 'None'}</span></div>
+                <div><span className="text-slate-400">Allergies:</span> <span className="font-medium text-rose-700">{na(c.allergies)}</span></div>
+                <div><span className="text-slate-400">Chronic:</span> <span className="font-medium text-slate-700">{na(c.chronic_conditions)}</span></div>
               </div>
 
-              {c.next_refill_date && (
-                <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 text-xs font-semibold">
-                  <Calendar className="w-3.5 h-3.5" />
-                  {lang === 'ar' ? `موعد إعادة الصرف: ${c.next_refill_date}` : `Next Refill: ${c.next_refill_date}`}
-                </div>
-              )}
+              <div className="mt-2 text-xs text-slate-600 space-y-0.5">
+                <div><span className="text-slate-400">{lang === 'ar' ? 'الإيميل' : 'Email'}:</span> <span className="font-medium" dir="ltr">{na(c.email)}</span></div>
+                <div><span className="text-slate-400">{lang === 'ar' ? 'ملاحظات' : 'Notes'}:</span> <span className="font-medium">{na(c.notes)}</span></div>
+              </div>
+              <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 text-xs font-semibold">
+                <Calendar className="w-3.5 h-3.5" />
+                {lang === 'ar' ? `موعد إعادة الصرف: ${na(c.next_refill_date)}` : `Next Refill: ${na(c.next_refill_date)}`}
+              </div>
             </div>
 
             <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
