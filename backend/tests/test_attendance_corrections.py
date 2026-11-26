@@ -60,6 +60,14 @@ class AttendanceCorrectionTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_timezone_aware_input(self):
+        # The browser sends ISO strings with an offset; they must be normalized to naive UTC.
+        ci = f"{self.day.isoformat()}T09:00:00+02:00"
+        co = f"{self.day.isoformat()}T18:30:00+02:00"
+        r = self.c.put(f"/api/attendance/{self.row_id}", json={"check_in": ci, "check_out": co}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["hours"], 9.5)
+
     def test_validation(self):
         # check-out before check-in refused
         bad = datetime.combine(self.day, time(8, 0)).isoformat()

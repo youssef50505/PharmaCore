@@ -1,7 +1,7 @@
 import json
 import shutil
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -529,8 +529,14 @@ def correct_attendance(
         raise HTTPException(status_code=404, detail="Attendance record not found.")
     if current_user.role != "admin" and a.branch_id != current_user.branch_id:
         raise HTTPException(status_code=403, detail="You can only correct attendance in your own branch.")
-    new_in = payload.check_in if payload.check_in is not None else a.check_in
-    new_out = payload.check_out if payload.check_out is not None else a.check_out
+    def _naive_utc(v: Optional[datetime]) -> Optional[datetime]:
+        # The browser sends ISO strings with a timezone; stored values are naive local time.
+        if v is not None and v.tzinfo is not None:
+            return v.astimezone(timezone.utc).replace(tzinfo=None)
+        return v
+
+    new_in = _naive_utc(payload.check_in) if payload.check_in is not None else a.check_in
+    new_out = _naive_utc(payload.check_out) if payload.check_out is not None else a.check_out
     if new_in is None:
         raise HTTPException(status_code=400, detail="A check-in time is required.")
     now = datetime.now()
