@@ -152,6 +152,47 @@ class AttributionTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_session_id_visible_in_sale_and_audit_api(self):
+        tok, _ = token_with_sid("cashier", 601)
+        r = self.c.post("/api/sales", json=self._sale_body(self._branch()), headers={"Authorization": f"Bearer {tok}"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["session_id"], 601)
+        admin = {"Authorization": "Bearer " + self.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"}).json()["access_token"]}
+        logs = self.c.get("/api/security/audit-logs?session_id=601", headers=admin).json()
+        self.assertTrue(logs and all(l["session_id"] == 601 for l in logs))
+        self.assertTrue(any(l["action"] == "SALE_CREATED" or l["entity_type"] == "sale" for l in logs))
+        other = self.c.get("/api/security/audit-logs?session_id=999999", headers=admin).json()
+        self.assertEqual(other, [])
+        grp = self.c.get("/api/security/audit-logs?group=sessions", headers=admin)
+        self.assertEqual(grp.status_code, 200)
+
+    def test_session_login_audit_points_at_its_own_session(self):
+        from app.models import SystemSetting
+        db = SessionLocal()
+        try:
+            db.merge(SystemSetting(key="shared_device_mode", value="true"))
+            db.commit()
+        finally:
+            db.close()
+        try:
+            r = self.c.post("/api/auth/login", json={"username": "assistant", "password": "assist123"}, headers={"X-Device-Id": "pcx"})
+            self.assertEqual(r.status_code, 200, r.text)
+            sid = r.json()["session"]["id"]
+            db = SessionLocal()
+            try:
+                a = db.query(AuditLog).filter(AuditLog.action == "SESSION_OPENED", AuditLog.entity_id == str(sid)).first()
+                self.assertIsNotNone(a)
+                self.assertEqual(a.session_id, sid)
+            finally:
+                db.close()
+        finally:
+            db = SessionLocal()
+            try:
+                db.merge(SystemSetting(key="shared_device_mode", value="false"))
+                db.commit()
+            finally:
+                db.close()
+
     def test_screen_user_mismatch_refused_and_audited(self):
         tok, uid = token_with_sid("cashier", 504)
         _, other = token_with_sid("pharmacist", 505)

@@ -1262,6 +1262,7 @@ def _serialize_sale(sale: Sale) -> dict:
         "customer_name_en": sale.customer.name_en if sale.customer else "Walk-in Customer",
         "customer_name_ar": sale.customer.name_ar if sale.customer else "عميل نقدي",
         "cashier_id": sale.cashier_id,
+        "session_id": sale.session_id,
         "cashier_name_en": sale.cashier.full_name_en if sale.cashier else "",
         "cashier_name_ar": sale.cashier.full_name_ar if sale.cashier else "",
         "subtotal": sale.subtotal,

@@ -229,6 +229,7 @@ export const SecurityBackupPage: React.FC = () => {
             <option value="shifts">{lang === 'ar' ? 'الشفتات' : 'Shifts'}</option>
             <option value="prices">{lang === 'ar' ? 'تغيير الأسعار' : 'Price changes'}</option>
             <option value="staff">{lang === 'ar' ? 'الموظفين والدخول' : 'Staff and logins'}</option>
+            <option value="sessions">{lang === 'ar' ? 'جلسات الجهاز (دخول/تبديل/قفل)' : 'Device sessions (login/switch/lock)'}</option>
             <option value="money">{lang === 'ar' ? 'المصروفات والموردين' : 'Money'}</option>
           </select>
           <select value={fAction} onChange={(e) => setFAction(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white max-w-[150px]">
@@ -258,7 +259,7 @@ export const SecurityBackupPage: React.FC = () => {
               <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'المستخدم' : 'User'}</th>
               <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الإجراء' : 'Action'}</th>
               <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'التفاصيل' : 'Details'}</th>
-              <th className="px-4 py-2.5 text-start hidden md:table-cell">IP</th>
+              <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'الجلسة / IP' : 'Session / IP'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -272,7 +273,7 @@ export const SecurityBackupPage: React.FC = () => {
                   </span>
                 </td>
                 <td className="px-4 py-2.5 text-slate-600 hidden md:table-cell">{l.details}</td>
-                <td className="px-4 py-2.5 font-mono text-slate-400 hidden md:table-cell">{l.ip_address}</td>
+                <td className="px-4 py-2.5 font-mono text-slate-400 hidden md:table-cell">{l.session_id ? <span className="text-teal-700 font-bold" dir="ltr">#{l.session_id} </span> : null}{l.ip_address}</td>
               </tr>
             ))}
             {logs.length === 0 && (

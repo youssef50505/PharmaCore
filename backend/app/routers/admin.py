@@ -1709,6 +1709,7 @@ AUDIT_GROUPS = {
     "shifts": ("SHIFT_",),
     "prices": ("MEDICINE_PRICE",),
     "staff": ("USER_", "PASSWORD_", "LOGIN_"),
+    "sessions": ("SESSION_",),
     "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "PO_"),
     "drivers": ("DRIVER_",),
 }
@@ -1725,6 +1726,7 @@ def _audit_filtered_query(
     date_to: Optional[date],
     branch_id: Optional[int],
     before_id: Optional[int],
+    session_id: Optional[int] = None,
 ):
     qry = db.query(AuditLog)
     if action:
@@ -1736,6 +1738,8 @@ def _audit_filtered_query(
         qry = qry.filter(or_(*[AuditLog.action.like(p + "%") for p in AUDIT_GROUPS[group]]))
     if username:
         qry = qry.filter(AuditLog.username == username)
+    if session_id is not None:
+        qry = qry.filter(AuditLog.session_id == session_id)
     if severity:
         qry = qry.filter(AuditLog.severity == severity)
     if q:
@@ -1763,15 +1767,17 @@ def list_audit_logs(
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
     branch_id: Optional[int] = Query(default=None),
+    session_id: Optional[int] = Query(default=None),
     before_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, before_id).limit(limit).all()
+    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, before_id, session_id).limit(limit).all()
     return [
         {
             "id": l.id,
             "username": l.username,
+            "session_id": l.session_id,
             "action": l.action,
             "entity_type": l.entity_type,
             "entity_id": l.entity_id,
