@@ -55,7 +55,7 @@ export const BarcodeStudioPage: React.FC = () => {
     try {
       const med = await apiRequest<MedicineItem>(`/api/medicines/barcode/${encodeURIComponent(scanInput.trim())}`);
       setSelected(med);
-      notify(`Matched: ${med.name_en}`);
+      notify(lang === 'ar' ? `تم العثور على: ${pick(med.name_en, med.name_ar)}` : `Matched: ${med.name_en}`);
     } catch (err: any) {
       notify(err.message, 'error');
     }
@@ -115,7 +115,7 @@ export const BarcodeStudioPage: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center p-4 rounded-2xl bg-slate-50 border border-slate-200">
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200">
-                <div className="text-[11px] font-bold text-slate-500 mb-1">CODE-128 BARCODE</div>
+                <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'باركود CODE-128' : 'CODE-128 BARCODE'}</div>
                 <svg ref={barcodeSvgRef} />
               </div>
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200">
@@ -173,7 +173,7 @@ export const BarcodeStudioPage: React.FC = () => {
                   </div>
                   <div className="flex justify-between text-[10px] font-bold text-slate-700 pt-0.5">
                     <span>{money(selected.selling_price)}</span>
-                    <span>Exp: {selected.nearest_expiry?.slice(2, 7) || '-'}</span>
+                    <span>{lang === 'ar' ? 'الصلاحية' : 'Exp'}: {selected.nearest_expiry?.slice(2, 7) || '-'}</span>
                   </div>
                 </div>
               ))}
