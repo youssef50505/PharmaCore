@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { FileDown, FileSpreadsheet } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line, Legend } from 'recharts';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
@@ -17,6 +17,12 @@ const REPORT_EXPORTS = [
 export const ReportsPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify } = useApp();
   const [data, setData] = useState<any>(null);
+  const [anFrom, setAnFrom] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 29);
+    return d.toISOString().slice(0, 10);
+  });
+  const [anTo, setAnTo] = useState(new Date().toISOString().slice(0, 10));
   const canViewStaff = !!user?.permissions?.view_staff;
   const today = new Date().toISOString().slice(0, 10);
   const monthStart = `${today.slice(0, 8)}01`;
@@ -25,9 +31,33 @@ export const ReportsPage: React.FC = () => {
   const [empData, setEmpData] = useState<any>(null);
 
   useEffect(() => {
-    const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
-    apiRequest(`/api/reports/analytics${qs}`).then(setData).catch((e) => notify(e.message, 'error'));
-  }, [selectedBranchId]);
+    if (!anFrom || !anTo || anFrom > anTo) return;
+    const qs = new URLSearchParams({ date_from: anFrom, date_to: anTo });
+    if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+    apiRequest(`/api/reports/analytics?${qs.toString()}`).then(setData).catch((e) => notify(e.message, 'error'));
+  }, [selectedBranchId, anFrom, anTo]);
+
+  const setLastDays = (n: number) => {
+    const end = new Date();
+    const start = new Date();
+    start.setDate(end.getDate() - (n - 1));
+    setAnFrom(start.toISOString().slice(0, 10));
+    setAnTo(end.toISOString().slice(0, 10));
+  };
+
+  const delta = (key: string) => {
+    const v = data?.change_pct?.[key];
+    if (v === null || v === undefined) {
+      return <div className="text-[11px] text-slate-400 mt-1">{lang === 'ar' ? 'لا مقارنة (الفترة السابقة صفر)' : 'No comparison (previous period is zero)'}</div>;
+    }
+    const up = v >= 0;
+    return (
+      <div className={`text-[11px] font-bold mt-1 ${up ? 'text-emerald-700' : 'text-rose-700'}`} dir="ltr">
+        {up ? '▲' : '▼'} {Math.abs(v).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%
+        <span className="font-normal text-slate-400" dir={lang === 'ar' ? 'rtl' : 'ltr'}> {lang === 'ar' ? 'عن الفترة السابقة' : 'vs previous period'}</span>
+      </div>
+    );
+  };
 
   useEffect(() => {
     if (!canViewStaff) return;
@@ -102,31 +132,77 @@ export const ReportsPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Period filter */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="font-bold text-slate-900 text-sm">{lang === 'ar' ? 'تحليلات المبيعات' : 'Sales Analytics'}</h3>
+          {data?.previous_period && (
+            <p className="text-[11px] text-slate-500">
+              {lang === 'ar' ? 'المقارنة مع الفترة السابقة:' : 'Compared with:'} {data.previous_period.date_from} → {data.previous_period.date_to}
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {[7, 30, 90].map((n) => (
+            <button key={n} onClick={() => setLastDays(n)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 font-bold cursor-pointer">
+              {lang === 'ar' ? `آخر ${n} يوم` : `Last ${n} days`}
+            </button>
+          ))}
+          <input type="date" value={anFrom} onChange={(e) => setAnFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+          <span className="text-slate-400">→</span>
+          <input type="date" value={anTo} onChange={(e) => setAnTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+        </div>
+      </div>
+
       {/* Summary KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
-          <div className="text-xs text-slate-500">Total Revenue</div>
+          <div className="text-xs text-slate-500">{lang === 'ar' ? 'إجمالي المبيعات' : 'Total Revenue'}</div>
           <div className="text-2xl font-extrabold text-slate-900 mt-1">{money(sum.total_sales)}</div>
+          {delta('total_sales')}
         </div>
         {sum.total_profit !== undefined && (
           <div className="bg-white p-4 rounded-2xl border border-slate-200">
-            <div className="text-xs text-slate-500">Gross Profit</div>
+            <div className="text-xs text-slate-500">{lang === 'ar' ? 'إجمالي الربح' : 'Gross Profit'}</div>
             <div className="text-2xl font-extrabold text-teal-700 mt-1">{money(sum.total_profit)}</div>
+            {delta('total_profit')}
           </div>
         )}
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
-          <div className="text-xs text-slate-500">Completed Invoices</div>
+          <div className="text-xs text-slate-500">{lang === 'ar' ? 'الفواتير المكتملة' : 'Completed Invoices'}</div>
           <div className="text-2xl font-extrabold text-slate-900 mt-1">{sum.total_transactions || 0}</div>
+          {delta('total_transactions')}
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
-          <div className="text-xs text-slate-500">Average Basket</div>
+          <div className="text-xs text-slate-500">{lang === 'ar' ? 'متوسط الفاتورة' : 'Average Basket'}</div>
           <div className="text-2xl font-extrabold text-indigo-700 mt-1">{money(sum.avg_ticket)}</div>
+          {delta('avg_ticket')}
+        </div>
+      </div>
+
+      {/* Daily sales and profit */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5">
+        <h3 className="font-bold text-slate-900 mb-4">{lang === 'ar' ? 'المبيعات والربح يوم بيوم' : 'Daily Sales and Profit (EGP)'}</h3>
+        <div className="h-64" dir="ltr">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={data?.daily || []}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(v: string) => v.slice(5)} />
+              <YAxis tick={{ fontSize: 11 }} />
+              <Tooltip />
+              <Legend />
+              <Line type="monotone" dataKey="sales" name={lang === 'ar' ? 'المبيعات' : 'Sales'} stroke="#0d9488" strokeWidth={2} dot={false} />
+              {sum.total_profit !== undefined && (
+                <Line type="monotone" dataKey="profit" name={lang === 'ar' ? 'الربح' : 'Profit'} stroke="#4f46e5" strokeWidth={2} dot={false} />
+              )}
+            </LineChart>
+          </ResponsiveContainer>
         </div>
       </div>
 
       {/* Category Revenue Chart */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5">
-        <h3 className="font-bold text-slate-900 mb-4">{lang === 'ar' ? 'الإيرادات حسب التصنيف الدوائي' : 'Revenue by Medicine Category (EGP)'}</h3>
+        <h3 className="font-bold text-slate-900 mb-4">{lang === 'ar' ? 'الإيراد والربح حسب التصنيف الدوائي' : 'Revenue and Profit by Medicine Category (EGP)'}</h3>
         <div className="h-64" dir="ltr">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data?.category_breakdown || []}>
@@ -134,7 +210,9 @@ export const ReportsPage: React.FC = () => {
               <XAxis dataKey="category" tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} />
               <Tooltip />
-              <Bar dataKey="revenue" fill="#0d9488" radius={[8, 8, 0, 0]} />
+              <Legend />
+              <Bar dataKey="revenue" name={lang === 'ar' ? 'الإيراد' : 'Revenue'} fill="#0d9488" radius={[8, 8, 0, 0]} />
+              {sum.total_profit !== undefined && <Bar dataKey="profit" name={lang === 'ar' ? 'الربح' : 'Profit'} fill="#4f46e5" radius={[8, 8, 0, 0]} />}
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -214,7 +292,7 @@ export const ReportsPage: React.FC = () => {
               <div key={m.medicine_id} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(m.name_en, m.name_ar)}</div>
-                  <div className="text-slate-400">{m.units_sold} units • Rev: {money(m.revenue)}</div>
+                  <div className="text-slate-400">{m.units_sold} {lang === 'ar' ? 'وحدة' : 'units'} • {lang === 'ar' ? 'الإيراد:' : 'Rev:'} {money(m.revenue)}</div>
                 </div>
                 <div className="font-extrabold text-emerald-700">{money(m.profit)}</div>
               </div>
@@ -229,7 +307,7 @@ export const ReportsPage: React.FC = () => {
               <div key={idx} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                  <div className="text-slate-400 uppercase">{e.role} • {e.transactions} invoices</div>
+                  <div className="text-slate-400 uppercase">{e.role} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
                 </div>
                 <div className="font-extrabold text-teal-700">{money(e.revenue)}</div>
               </div>
