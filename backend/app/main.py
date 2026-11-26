@@ -93,10 +93,19 @@ def _apply_safe_sqlite_migrations():
                     conn.execute(text("UPDATE medicines SET tablets_per_strip = :n, strips_per_box = 1 WHERE id = :i"), {"n": int(mt.group(1)), "i": rid})
 
 
+def _merge_cashier_into_assistant():
+    """The cashier role was merged into assistant: move old cashier accounts over."""
+    if "users" not in set(inspect(engine).get_table_names()):
+        return
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE users SET role = 'assistant' WHERE role = 'cashier'"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     _apply_safe_sqlite_migrations()
+    _merge_cashier_into_assistant()
     db = SessionLocal()
     try:
         seed_database(db)
@@ -183,4 +192,5 @@ def health():
             content={"status": "degraded", "database": "unreachable", "system": "PharmaCore v1.0.1"},
         )
     return {"status": "ok", "database": "ok", "system": "PharmaCore v1.0.1", "mode": "pharmacy-management-v1"}
+
 
