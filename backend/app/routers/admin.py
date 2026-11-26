@@ -1,5 +1,4 @@
 import json
-import shutil
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -9,7 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from ..database import BACKUP_DIR, DB_PATH, WRITE_LOCK, engine, get_db
+from pydantic import BaseModel
+
+from ..backups import consistent_backup, create_backup_file, list_backup_files, live_sqlite_path
+from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
     Attendance,
     AuditLog,
@@ -1460,26 +1462,14 @@ def list_audit_logs(
 
 @router.get("/api/security/backups")
 def list_backups(current_user: User = Depends(require_roles(["admin"]))):
-    files = sorted(BACKUP_DIR.glob("*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
     return [
         {
             "filename": f.name,
             "size_kb": round(f.stat().st_size / 1024, 1),
             "created_at": datetime.fromtimestamp(f.stat().st_mtime).isoformat(),
         }
-        for f in files
+        for f in list_backup_files()
     ]
-
-
-def _sqlite_consistent_backup(src_path: Path, dst_path: Path) -> None:
-    """Create a 100% consistent, WAL-safe SQLite snapshot using the native SQLite Online Backup API."""
-    src_conn = sqlite3.connect(str(src_path), timeout=30)
-    dst_conn = sqlite3.connect(str(dst_path), timeout=30)
-    try:
-        src_conn.backup(dst_conn)
-    finally:
-        dst_conn.close()
-        src_conn.close()
 
 
 @router.post("/api/security/backup")
@@ -1487,12 +1477,11 @@ def create_backup(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    if not DB_PATH.exists():
-        raise HTTPException(status_code=404, detail="SQLite database file not found.")
     with WRITE_LOCK:
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
-        dest = BACKUP_DIR / f"pharmacore_backup_{ts}.db"
-        _sqlite_consistent_backup(DB_PATH, dest)
+        try:
+            dest = create_backup_file()
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="SQLite database file not found.")
         log_audit(db, "DATABASE_BACKUP", "system", dest.name, f"Created consistent backup {dest.name}", user=current_user)
         db.commit()
         return {"filename": dest.name, "size_kb": round(dest.stat().st_size / 1024, 1)}
@@ -1514,13 +1503,24 @@ def download_backup(
     )
 
 
+class RestoreConfirm(BaseModel):
+    """Restoring replaces the whole database, so the client must send the exact filename back."""
+    confirm: str = ""
+
+
 @router.post("/api/security/restore/{filename}")
 def restore_backup(
     filename: str,
+    payload: Optional[RestoreConfirm] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
     safe_name = Path(filename).name
+    if not payload or payload.confirm != safe_name:
+        raise HTTPException(
+            status_code=409,
+            detail=f"confirmation_required: restoring replaces the whole database. Send {{\"confirm\": \"{safe_name}\"}} to proceed.",
+        )
     source = BACKUP_DIR / safe_name
     if not source.exists() or source.suffix != ".db":
         raise HTTPException(status_code=404, detail="Backup file not found.")
@@ -1538,27 +1538,46 @@ def restore_backup(
     finally:
         check_conn.close()
 
+    live_path = live_sqlite_path()
+    if live_path is None:
+        raise HTTPException(status_code=400, detail="Restore is only available on SQLite. Use the database provider's tools on PostgreSQL.")
     with WRITE_LOCK:
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}.db"
-        if DB_PATH.exists():
-            _sqlite_consistent_backup(DB_PATH, safety_path)
+        if live_path.exists():
+            consistent_backup(live_path, safety_path)
 
         db.close()
         engine.dispose()
         # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
-        for sidecar in (Path(f"{DB_PATH}-wal"), Path(f"{DB_PATH}-shm")):
+        for sidecar in (Path(f"{live_path}-wal"), Path(f"{live_path}-shm")):
             if sidecar.exists():
                 try:
                     sidecar.unlink()
                 except OSError:
                     pass
-        _sqlite_consistent_backup(source, DB_PATH)
-        return {
-            "status": "restored",
-            "filename": safe_name,
-            "safety_backup": safety_path.name,
-        }
+        consistent_backup(source, live_path)
+
+    # The restore replaced the database, so the audit entry is written into the restored one.
+    fresh = SessionLocal()
+    try:
+        log_audit(
+            fresh,
+            "DATABASE_RESTORED",
+            "system",
+            safe_name,
+            f"{current_user.username} restored backup {safe_name}; previous database kept as {safety_path.name}",
+            username=current_user.username,
+            severity="critical",
+        )
+        fresh.commit()
+    finally:
+        fresh.close()
+    return {
+        "status": "restored",
+        "filename": safe_name,
+        "safety_backup": safety_path.name,
+    }
 
 
 # =========================

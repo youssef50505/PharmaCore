@@ -43,9 +43,13 @@ export const SecurityBackupPage: React.FC = () => {
   };
 
   const restoreBackup = async (filename: string) => {
-    if (!confirm(`Restore database from ${filename}? Current unsaved changes will be replaced.`)) return;
+    if (!confirm(`Restore database from ${filename}? The whole current database will be replaced (a safety copy is kept).`)) return;
     try {
-      await apiRequest(`/api/security/restore/${encodeURIComponent(filename)}`, { method: 'POST' });
+      // The server asks for the exact filename back, so a restore can never fire by accident.
+      await apiRequest(`/api/security/restore/${encodeURIComponent(filename)}`, {
+        method: 'POST',
+        body: JSON.stringify({ confirm: filename }),
+      });
       notify(`Restored ${filename}. Refreshing...`, 'info');
       setTimeout(() => window.location.reload(), 1000);
     } catch (err: any) {
