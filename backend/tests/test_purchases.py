@@ -301,6 +301,17 @@ class PurchaseTests(unittest.TestCase):
         self.assertIn("spreadsheetml", r.headers["content-type"])
         self.assertEqual(self.call("cashier", "GET", "/api/reports/export?report_type=purchases&fmt=pdf").status_code, 403)
 
+    def test_14_duplicate_batch_number_rejected(self):
+        sid = self.mk_supplier()
+        po1 = self.mk_po(sid, qty=3, cost=10.0)
+        self.assertEqual(self.receive(po1, 3, batch="DUP-1").status_code, 200)
+        po2 = self.mk_po(sid, qty=3, cost=10.0)
+        r = self.receive(po2, 3, batch="DUP-1")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("already exists", r.json()["detail"])
+        # a different batch number on the same medicine still works
+        self.assertEqual(self.receive(po2, 3, batch="DUP-2").status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()
