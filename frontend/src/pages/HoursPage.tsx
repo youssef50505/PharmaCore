@@ -19,6 +19,8 @@ export const HoursPage: React.FC = () => {
   const ar = lang === 'ar';
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [data, setData] = useState<HoursData | null>(null);
+  const [report, setReport] = useState<any>(null);
+  const canReport = !!user?.permissions?.view_staff;
 
   const load = async () => {
     try {
@@ -29,6 +31,7 @@ export const HoursPage: React.FC = () => {
   };
   useEffect(() => {
     load();
+    if (canReport) apiRequest<any>(`/api/attendance/report?month=${month}`).then(setReport).catch(() => setReport(null));
   }, [month]);
 
   const toggle = async () => {
@@ -41,7 +44,7 @@ export const HoursPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5 max-w-3xl">
+    <div className="space-y-5 max-w-5xl">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h3 className="font-bold text-slate-900 flex items-center gap-2"><Clock className="w-5 h-5 text-teal-700" />{ar ? 'ساعات عملي' : 'My Hours'}</h3>
@@ -94,6 +97,40 @@ export const HoursPage: React.FC = () => {
           </tbody>
         </table>
       </div>
+      {canReport && report && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <div className="p-4 border-b border-slate-100">
+            <div className="font-bold text-sm">{ar ? 'تقرير الحضور: التأخير والغياب' : 'Attendance report: lateness and absence'}</div>
+            <div className="text-[11px] text-slate-500">{ar ? `سماح ${report.grace_minutes} دقيقة، الإجازة الأسبوعية الجمعة` : `${report.grace_minutes} min grace, weekly day off is Friday`}</div>
+          </div>
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 text-slate-500">
+              <tr>
+                <th className="px-4 py-2 text-start">{ar ? 'الموظف' : 'Employee'}</th>
+                <th className="px-4 py-2 text-start">{ar ? 'الدوام' : 'Schedule'}</th>
+                <th className="px-4 py-2 text-end">{ar ? 'أيام' : 'Days'}</th>
+                <th className="px-4 py-2 text-end">{ar ? 'ساعات' : 'Hours'}</th>
+                <th className="px-4 py-2 text-end">{ar ? 'تأخير' : 'Late'}</th>
+                <th className="px-4 py-2 text-end">{ar ? 'انصراف مبكر' : 'Early leave'}</th>
+                <th className="px-4 py-2 text-end">{ar ? 'غياب' : 'Absent'}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {report.employees.map((e: any) => (
+                <tr key={e.user_id} title={e.absent_days.join(', ')}>
+                  <td className="px-4 py-2 font-semibold">{ar ? e.name_ar : e.name_en}</td>
+                  <td className="px-4 py-2 text-slate-500">{e.schedule_known ? e.schedule : (ar ? 'غير محدد' : 'not set')}</td>
+                  <td className="px-4 py-2 text-end">{e.days_worked}</td>
+                  <td className="px-4 py-2 text-end">{fmtHours(e.hours)}</td>
+                  <td className={`px-4 py-2 text-end ${e.late_count ? 'text-amber-700 font-bold' : ''}`}>{e.late_count ? `${e.late_count} (${e.late_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
+                  <td className={`px-4 py-2 text-end ${e.early_leave_count ? 'text-amber-700 font-bold' : ''}`}>{e.early_leave_count ? `${e.early_leave_count} (${e.early_leave_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
+                  <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>{e.schedule_known ? e.absent_count : '-'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 };
