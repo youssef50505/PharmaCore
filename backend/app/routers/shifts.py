@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
 from ..models import AuditLog, Branch, Expense, Sale, Shift, ShiftHandover, ShiftMember, SupplierPayment, User
-from ..permissions import can_close_shift, can_see_expected_cash
+from ..permissions import can_close_shift, can_see_expected_cash, can_see_shift_figures
 from ..schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
 from ..security import get_current_user, log_audit
 from ..services import D, money_float, money_round
@@ -141,7 +141,7 @@ def _out(db: Session, shift: Shift, user: User, with_figures: bool = True) -> di
         "handovers": [_handover_out(h, owner) for h in _handovers(db, shift)],
         "can_reopen": owner and shift.status == "closed",
     }
-    if can_close_shift(user) and with_figures:
+    if can_see_shift_figures(user) and with_figures:
         fig = _figures(db, shift)
         if not owner:
             for k in ("expected_cash", "cash_sales", "cash_refunds", "cash_expenses", "cash_supplier_payments"):

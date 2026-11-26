@@ -66,6 +66,12 @@ def can_close_shift(user_or_role) -> bool:
     return _apply(user_or_role, "close_shift", True)
 
 
+def can_see_shift_figures(user_or_role) -> bool:
+    """Shift sales figures stay with the roles that managed the drawer before; the wider
+    close permission does not widen what a closer sees."""
+    return _apply(user_or_role, "see_shift_figures", role_of(user_or_role) in ("admin", "shift_manager", "pharmacist"))
+
+
 def can_see_expected_cash(user_or_role) -> bool:
     """The owner sees the expected drawer amount before closing. Others count the drawer blind."""
     return _apply(user_or_role, "see_expected_cash", role_of(user_or_role) == "admin")
