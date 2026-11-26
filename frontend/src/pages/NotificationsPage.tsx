@@ -12,6 +12,8 @@ export const NotificationsPage: React.FC = () => {
   const [loadError, setLoadError] = useState(false);
   const [filter, setFilter] = useState<'all' | 'unread' | 'critical'>('all');
   const [category, setCategory] = useState('');
+  const [muted, setMuted] = useState<string[]>([]);
+  const [showMute, setShowMute] = useState(false);
   const CATEGORIES: Record<string, [string, string]> = {
     low_stock: ['Low stock', 'نواقص'],
     expiry: ['Expiry', 'الصلاحية'],
@@ -37,7 +39,19 @@ export const NotificationsPage: React.FC = () => {
 
   useEffect(() => {
     load();
+    apiRequest<{ muted: string[] }>('/api/notifications/preferences').then((p) => setMuted(Array.isArray(p?.muted) ? p.muted : [])).catch(() => {});
   }, []);
+
+  const toggleMute = async (c: string) => {
+    const next = muted.includes(c) ? muted.filter((x) => x !== c) : [...muted, c];
+    try {
+      const r = await apiRequest<{ muted: string[] }>('/api/notifications/preferences', { method: 'PUT', body: JSON.stringify({ muted: next }) });
+      setMuted(r.muted);
+      await Promise.all([load(), refreshGlobal()]);
+    } catch (e: any) {
+      notify(e.message, 'error');
+    }
+  };
 
   const failed = () =>
     notify(lang === 'ar' ? 'حصلت مشكلة، العملية متمتش. جرّب تاني.' : 'Something went wrong. Try again.', 'error');
@@ -109,6 +123,12 @@ export const NotificationsPage: React.FC = () => {
           ))}
         </select>
         <button
+          onClick={() => setShowMute((v) => !v)}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+        >
+          {lang === 'ar' ? 'كتم أنواع لي' : 'Mute types for me'}{muted.length > 0 ? ` (${muted.length})` : ''}
+        </button>
+        <button
           onClick={scanNow}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
         >
@@ -137,7 +157,24 @@ export const NotificationsPage: React.FC = () => {
           </button>
         </div>
       )}
+      {showMute && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 text-xs">
+          <p className="text-slate-500 mb-2">
+            {lang === 'ar' ? 'الأنواع المكتومة مش بتظهر ليك ولا في عداد الجرس. باقي المستخدمين مش بيتأثروا.' : 'Muted types are hidden for you and from the bell count. Other users are not affected.'}
+          </p>
+          <div className="flex flex-wrap gap-3">
+            {['low_stock', 'expiry', 'payables_overdue', 'shift_difference'].map((c) => (
+              <label key={c} className="inline-flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" className="accent-teal-700" checked={muted.includes(c)} onChange={() => toggleMute(c)} />
+                <span className="font-bold text-slate-700">{catLabel(c)}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+
       {!loading && !(loadError && items.length === 0) && (
+
       <div className="space-y-2.5">
         {visible.map((n) => {
           const Icon = n.severity === 'critical' ? ShieldAlert : n.severity === 'warning' ? AlertTriangle : Info;
