@@ -155,15 +155,20 @@ export const POSPage: React.FC = () => {
     setCart((prev) => {
       const existing = prev.find((l) => l.medicine.id === med.id);
       if (existing) {
-        const next = { ...existing, boxes: existing.boxes + 1 };
+        if (stripsOk(med) && existing.strips + 1 > Math.max(1, med.strips_per_box || 1)) {
+          notify(L('الأشرطة وصلت عدد أشرطة العلبة. زوّد العلبة بدل كده.', 'Strips reached the strips in one box. Add a box instead.'), 'error');
+          return prev;
+        }
+        const next = stripsOk(med) ? { ...existing, strips: existing.strips + 1 } : { ...existing, boxes: existing.boxes + 1 };
         if (overStock(next)) {
           notify(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'), 'error');
           return prev;
         }
         return prev.map((l) => (l.lid === existing.lid ? next : l));
       }
-      const boxFirst = med.available_quantity > 0;
-      return [...prev, { lid: newLid(), medicine: med, boxes: boxFirst ? 1 : 0, strips: !boxFirst && stripsOk(med) ? 1 : 0, tabs: !boxFirst && !stripsOk(med) ? 1 : 0, discount: 0 }];
+      // Strip is the default unit. Without strips_per_box the medicine has no strip price, so it falls back to a box.
+      const byStrip = stripsOk(med);
+      return [...prev, { lid: newLid(), medicine: med, boxes: byStrip ? 0 : 1, strips: byStrip ? 1 : 0, tabs: 0, discount: 0 }];
     });
   };
 
@@ -172,6 +177,17 @@ export const POSPage: React.FC = () => {
       prev.map((l) => {
         if (l.lid !== lid) return l;
         let v = Math.max(0, Math.floor(raw || 0));
+        // Per-line limits: strips up to one box, tablets up to one strip
+        const lim = part === 'strips' ? Math.max(1, l.medicine.strips_per_box || 1) : part === 'tabs' ? Math.max(1, l.medicine.tablets_per_strip || 1) : Infinity;
+        if (v > lim) {
+          notify(
+            part === 'strips'
+              ? L(`الأشرطة لا تزيد عن عدد أشرطة العلبة (${lim}). اكتب علبة بدل كده.`, `Strips cannot exceed the strips in one box (${lim}). Use the Box column instead.`)
+              : L(`الأقراص لا تزيد عن عدد أقراص الشريط (${lim}). اكتب شريط بدل كده.`, `Tablets cannot exceed the tablets in one strip (${lim}). Use the Strip column instead.`),
+            'error'
+          );
+          v = lim;
+        }
         let next = { ...l, [part]: v } as CartLine;
         if (overStock(next)) {
           notify(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'), 'error');
@@ -235,7 +251,7 @@ export const POSPage: React.FC = () => {
   const closeSearch = () => {
     setSearchOpen(false);
     setSearch('');
-    setTimeout(() => (document.querySelector('[data-first-qty]') as HTMLInputElement | null)?.focus(), 50);
+    setTimeout(() => { const el = document.querySelector('[data-first-qty]') as HTMLInputElement | null; el?.focus(); el?.select(); }, 60);
   };
   const pickMedicine = (med: MedicineItem) => {
     addToCart(med);
@@ -633,7 +649,7 @@ export const POSPage: React.FC = () => {
                           value={line.boxes}
                           onFocus={(e) => e.target.select()}
                           onChange={(e) => setPart(line.lid, 'boxes', Number(e.target.value))}
-                          {...(idx === cart.length - 1 ? { 'data-first-qty': '1' } : {})}
+                          {...(idx === cart.length - 1 && !stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
                           onKeyDown={(e) => { if (e.key === 'Enter') { openSearch(); } }}
                           className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
                         />
@@ -642,10 +658,12 @@ export const POSPage: React.FC = () => {
                         <input
                           type="number"
                           min={0}
+                          max={Math.max(1, line.medicine.strips_per_box || 1)}
                           disabled={!stripsOk(line.medicine)}
                           value={line.strips}
                           onFocus={(e) => e.target.select()}
                           onChange={(e) => setPart(line.lid, 'strips', Number(e.target.value))}
+                          {...(idx === cart.length - 1 && stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
                           onKeyDown={(e) => { if (e.key === 'Enter') { openSearch(); } }}
                           className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
                         />
