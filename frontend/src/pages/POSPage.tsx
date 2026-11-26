@@ -23,6 +23,12 @@ import { na } from '../na';
 
 type Unit = 'box' | 'strip' | 'tablet';
 
+// The invoice being typed survives navigation and refresh. It is reset after a sale, Clear (F8) or Hold.
+const DRAFT_KEY = 'pharmacore_pos_tabs_v2';
+const loadDraft = (): any => {
+  try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}') || {}; } catch { return {}; }
+};
+
 interface CartLine {
   lid: string;
   medicine: MedicineItem;
@@ -91,6 +97,11 @@ export const POSPage: React.FC = () => {
     posQuickBarcode,
     setPosQuickBarcode,
   } = useApp();
+  // Several invoices can be open at once. State below is the ACTIVE one; the others sit in `tabs` as snapshots.
+  const [boot] = useState(() => loadDraft());
+  const [tabs, setTabs] = useState<{ id: string; snap: any }[]>(Array.isArray(boot.tabs) && boot.tabs.length ? boot.tabs : [{ id: 't1', snap: null }]);
+  const [activeTab, setActiveTab] = useState<string>(boot.activeTab && (boot.tabs || []).some((x: any) => x.id === boot.activeTab) ? boot.activeTab : (tabs[0]?.id || 't1'));
+  const DRAFT0: any = (tabs.find((x) => x.id === activeTab) || tabs[0])?.snap || {};
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
 
   const activeBranchId = selectedBranchId || user?.branch_id || branches[0]?.id || 1;
@@ -102,26 +113,26 @@ export const POSPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [hi, setHi] = useState(0); // highlighted search result
   const [searchOpen, setSearchOpen] = useState(false);
-  const [cart, setCart] = useState<CartLine[]>([]);
-  const [customerId, setCustomerId] = useState<number | ''>('');
-  const [invoiceDiscount, setInvoiceDiscount] = useState(0);
-  const [notes, setNotes] = useState('');
+  const [cart, setCart] = useState<CartLine[]>(Array.isArray(DRAFT0.cart) ? DRAFT0.cart : []);
+  const [customerId, setCustomerId] = useState<number | ''>(DRAFT0.customerId || '');
+  const [invoiceDiscount, setInvoiceDiscount] = useState<number>(Number(DRAFT0.invoiceDiscount) || 0);
+  const [notes, setNotes] = useState<string>(DRAFT0.notes || '');
   const [copies, setCopies] = useState(1);
   const [custQuery, setCustQuery] = useState('');
   const [custOpen, setCustOpen] = useState(false);
   const [custHi, setCustHi] = useState(0);
   const custRef = useRef<HTMLInputElement>(null);
   const [shop, setShop] = useState<Record<string, string>>({});
-  const [walkName, setWalkName] = useState('');
-  const [walkPhone, setWalkPhone] = useState('');
-  const [addr, setAddr] = useState('');
-  const [orderType, setOrderType] = useState<'pickup' | 'delivery'>('pickup');
-  const [driverId, setDriverId] = useState<number | ''>('');
+  const [walkName, setWalkName] = useState<string>(DRAFT0.walkName || '');
+  const [walkPhone, setWalkPhone] = useState<string>(DRAFT0.walkPhone || '');
+  const [addr, setAddr] = useState<string>(DRAFT0.addr || '');
+  const [orderType, setOrderType] = useState<'pickup' | 'delivery'>(DRAFT0.orderType === 'delivery' ? 'delivery' : 'pickup');
+  const [driverId, setDriverId] = useState<number | ''>(DRAFT0.driverId || '');
   const [drivers, setDrivers] = useState<any[]>([]);
   useEffect(() => { apiRequest<any[]>('/api/drivers').then((d) => setDrivers(d.filter((x) => x.is_active))).catch(() => {}); }, []);
-  const [redeemPoints, setRedeemPoints] = useState(0);
-  const [paymentMethod, setPaymentMethod] = useState<Pay>('cash');
-  const [amountPaid, setAmountPaid] = useState<string>('');
+  const [redeemPoints, setRedeemPoints] = useState<number>(Number(DRAFT0.redeemPoints) || 0);
+  const [paymentMethod, setPaymentMethod] = useState<Pay>(DRAFT0.paymentMethod || 'cash');
+  const [amountPaid, setAmountPaid] = useState<string>(DRAFT0.amountPaid || '');
   const [submitting, setSubmitting] = useState(false);
   const [checkoutKey, setCheckoutKey] = useState(() => `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [receiptSale, setReceiptSale] = useState<SaleRecord | null>(null);
@@ -133,6 +144,59 @@ export const POSPage: React.FC = () => {
     }
   });
   const [showHeld, setShowHeld] = useState(false);
+  const snapshot = () => ({ cart, customerId, invoiceDiscount, notes, walkName, walkPhone, addr, orderType, driverId, redeemPoints, paymentMethod, amountPaid });
+  const applySnap = (sn: any) => {
+    const d = sn || {};
+    setCart(Array.isArray(d.cart) ? d.cart : []); setCustomerId(d.customerId || ''); setInvoiceDiscount(Number(d.invoiceDiscount) || 0);
+    setNotes(d.notes || ''); setWalkName(d.walkName || ''); setWalkPhone(d.walkPhone || ''); setAddr(d.addr || '');
+    setOrderType(d.orderType === 'delivery' ? 'delivery' : 'pickup'); setDriverId(d.driverId || ''); setRedeemPoints(Number(d.redeemPoints) || 0);
+    setPaymentMethod(d.paymentMethod || 'cash'); setAmountPaid(d.amountPaid || ''); setCustQuery('');
+  };
+  const liveTabs = tabs.map((x) => (x.id === activeTab ? { ...x, snap: snapshot() } : x));
+  useEffect(() => {
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ tabs: liveTabs, activeTab }));
+    } catch { /* storage full or blocked: drafts just stay in memory */ }
+  }); // runs after every change, cheap
+  const newTab = () => {
+    const id = `t${Date.now()}`;
+    setTabs([...liveTabs, { id, snap: null }]);
+    setActiveTab(id);
+    applySnap(null);
+    setTab('register');
+  };
+  const switchTab = (id: string) => {
+    if (id === activeTab) return;
+    const target = liveTabs.find((x) => x.id === id);
+    if (!target) return;
+    setTabs(liveTabs);
+    setActiveTab(id);
+    applySnap(target.snap);
+  };
+  const closeTab = (id: string) => {
+    if (liveTabs.length <= 1) { applySnap(null); setTabs([{ id: liveTabs[0].id, snap: null }]); return; }
+    const idx = liveTabs.findIndex((x) => x.id === id);
+    const rest = liveTabs.filter((x) => x.id !== id);
+    setTabs(rest);
+    if (id === activeTab) {
+      const nx = rest[Math.min(idx, rest.length - 1)];
+      setActiveTab(nx.id);
+      applySnap(nx.snap);
+    }
+  };
+  // tablets of each medicine already taken by the OTHER open invoices (no overselling across tabs)
+  const reservedElsewhere = (medId: number) =>
+    tabs.filter((x) => x.id !== activeTab).reduce((sum, x) => sum + ((x.snap?.cart || []) as CartLine[]).filter((l) => l.medicine.id === medId).reduce((a, l) => a + lineTabs(l), 0), 0);
+  const poolFor = (m: MedicineItem) => Math.max(0, poolTablets(m) - reservedElsewhere(m.id));
+  // refresh stock numbers of restored lines once the medicine list is loaded
+  useEffect(() => {
+    if (!medicines.length) return;
+    setCart((c) => (c.length ? c.map((l) => ({ ...l, medicine: medicines.find((m) => m.id === l.medicine.id) || l.medicine })) : c));
+  }, [medicines]);
+  const resetDraft = () => {
+    setCart([]); setInvoiceDiscount(0); setRedeemPoints(0); setAmountPaid(''); setCustomerId(''); setCustQuery('');
+    setNotes(''); setWalkName(''); setWalkPhone(''); setAddr(''); setOrderType('pickup'); setDriverId(''); setPaymentMethod('cash');
+  };
   const [showKeys, setShowKeys] = useState(false);
   const [selRow, setSelRow] = useState(-1);
   const scanInputRef = useRef<HTMLInputElement>(null);
@@ -162,7 +226,7 @@ export const POSPage: React.FC = () => {
     localStorage.setItem('pharmacore_held_carts', JSON.stringify(held));
   }, [held]);
 
-  const overStock = (l: CartLine) => lineTabs(l) > poolTablets(l.medicine);
+  const overStock = (l: CartLine) => lineTabs(l) > poolFor(l.medicine);
 
   const addToCart = (med: MedicineItem) => {
     if (med.available_quantity <= 0 && (med.available_tablets || 0) <= 0) {
@@ -210,7 +274,7 @@ export const POSPage: React.FC = () => {
           notify(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'), 'error');
           const unit = unitSize(l.medicine, part === 'boxes' ? 'box' : part === 'strips' ? 'strip' : 'tablet');
           const others = lineTabs(l) - l[part] * unit;
-          v = Math.max(0, Math.floor((poolTablets(l.medicine) - others) / unit));
+          v = Math.max(0, Math.floor((poolFor(l.medicine) - others) / unit));
           next = { ...l, [part]: v } as CartLine;
         }
         const maxDisc = lineGross(next);
@@ -383,17 +447,7 @@ export const POSPage: React.FC = () => {
       });
       setCheckoutKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       setReceiptSale(sale);
-      setCart([]);
-      setInvoiceDiscount(0);
-      setRedeemPoints(0);
-      setAmountPaid('');
-      setCustomerId('');
-      setNotes('');
-      setWalkName('');
-      setWalkPhone('');
-      setAddr('');
-      setOrderType('pickup');
-      setDriverId('');
+      closeTab(activeTab);
       notify(L(`تم إصدار الفاتورة ${sale.invoice_number}`, `Sale completed: ${sale.invoice_number}`));
       await Promise.all([loadData(), refreshGlobal()]);
     } catch (err: any) {
@@ -419,11 +473,7 @@ export const POSPage: React.FC = () => {
   const holdCart = () => {
     if (!hasCart) return;
     setHeld((h) => [...h, { id: `h-${Date.now()}`, at: new Date().toISOString(), cart, customerId, invoiceDiscount, notes }]);
-    setNotes('');
-    setCart([]);
-    setInvoiceDiscount(0);
-    setAmountPaid('');
-    setCustomerId('');
+    resetDraft();
     notify(L('تم تعليق الفاتورة', 'Invoice put on hold'), 'info');
     openSearch();
   };
@@ -457,13 +507,16 @@ export const POSPage: React.FC = () => {
       openSearch(e.key === '/' ? '' : e.key);
       return;
     }
+    if (e.altKey && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); newTab(); return; }
+    if (e.altKey && (e.key === 'w' || e.key === 'W')) { e.preventDefault(); closeTab(activeTab); return; }
+    if (e.altKey && /^Digit[1-9]$/.test(e.code)) { e.preventDefault(); const t = liveTabs[Number(e.code.slice(5)) - 1]; if (t) switchTab(t.id); return; }
     if (e.altKey && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); setOrderType((o) => (o === 'delivery' ? 'pickup' : 'delivery')); return; }
     if (e.altKey && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); custRef.current?.focus(); return; }
     if (e.key === 'F2') { e.preventDefault(); openSearch(); }
     else if (e.key === 'F4') { e.preventDefault(); paidRef.current?.focus(); paidRef.current?.select(); }
     else if (e.key === 'F6') { e.preventDefault(); holdCart(); }
     else if (e.key === 'F7') { e.preventDefault(); setShowHeld((s) => !s); }
-    else if (e.key === 'F8') { e.preventDefault(); setCart([]); setInvoiceDiscount(0); setAmountPaid(''); }
+    else if (e.key === 'F8') { e.preventDefault(); resetDraft(); }
     else if (e.key === 'F9' || (e.ctrlKey && e.key === 'Enter')) { e.preventDefault(); handleCompleteSale(); }
     else if (e.key === 'F1') { e.preventDefault(); setPaymentMethod('cash'); }
     else if (e.key === 'F3') { e.preventDefault(); setPaymentMethod('card'); }
@@ -516,6 +569,27 @@ export const POSPage: React.FC = () => {
         </div>
       </div>
 
+      {tab === 'register' && (
+        <div className="flex items-center gap-1.5 flex-wrap" role="tablist" aria-label="open invoices">
+          {liveTabs.map((x, i) => {
+            const sn = x.snap || {};
+            const c = (customers || []).find((cc: any) => cc.id === Number(sn.customerId));
+            const label = (c ? (c.name_en || c.name_ar) : sn.walkName) || `فاتورة ${i + 1}`;
+            const count = ((sn.cart || []) as CartLine[]).length;
+            const on = x.id === activeTab;
+            return (
+              <div key={x.id} className={`inline-flex items-center rounded-lg border text-xs font-bold overflow-hidden ${on ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200'}`}>
+                <button type="button" role="tab" aria-selected={on} onClick={() => switchTab(x.id)} className="px-3 py-1.5 cursor-pointer max-w-[180px] truncate" title={`Alt+${i + 1}`}>
+                  <span className="opacity-60 me-1">{i + 1}</span>{label}{count > 0 && <span className={`ms-1.5 px-1.5 rounded-full ${on ? 'bg-white/20' : 'bg-slate-100'}`}>{count}</span>}
+                </button>
+                {liveTabs.length > 1 && <button type="button" onClick={() => closeTab(x.id)} className="px-2 py-1.5 opacity-70 hover:opacity-100 cursor-pointer" title="Alt+W">✕</button>}
+              </div>
+            );
+          })}
+          <button type="button" onClick={newTab} className="px-3 py-1.5 rounded-lg border border-dashed border-teal-400 text-teal-700 text-xs font-bold cursor-pointer">+ فاتورة جديدة (Alt+N)</button>
+        </div>
+      )}
+
       {showKeys && (
         <div className="rounded-xl bg-slate-800 text-slate-100 text-xs p-3 flex flex-wrap gap-x-6 gap-y-1">
           <span><b>F2</b> {L('بحث/باركود', 'Search/scan')}</span>
@@ -523,6 +597,9 @@ export const POSPage: React.FC = () => {
           <span><b>F1</b> {L('نقدي', 'Cash')}</span>
           <span><b>F3</b> {L('كارت', 'Card')}</span>
           <span><b>F4</b> {L('المبلغ المدفوع', 'Amount paid')}</span>
+          <span><b>Alt+N</b> {L('فاتورة جديدة', 'New invoice')}</span>
+          <span><b>Alt+1..9</b> {L('تبديل الفاتورة', 'Switch invoice')}</span>
+          <span><b>Alt+W</b> {L('إغلاق الفاتورة', 'Close invoice')}</span>
           <span><b>F6</b> {L('تعليق الفاتورة', 'Hold')}</span>
           <span><b>F7</b> {L('الفواتير المعلّقة', 'Held list')}</span>
           <span><b>F8</b> {L('تفريغ', 'Clear')}</span>
@@ -709,7 +786,7 @@ export const POSPage: React.FC = () => {
                   <PauseCircle className="w-4 h-4" /> {L('تعليق', 'Hold')} F6
                 </button>
                 {hasCart && (
-                  <button onClick={() => { setCart([]); setInvoiceDiscount(0); setAmountPaid(''); }} className="hover:underline cursor-pointer">
+                  <button onClick={() => resetDraft()} className="hover:underline cursor-pointer">
                     {L('تفريغ', 'Clear')} F8
                   </button>
                 )}
