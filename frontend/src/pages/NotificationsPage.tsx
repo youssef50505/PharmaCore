@@ -6,12 +6,13 @@ import { NotificationItem } from '../types';
 import { SkeletonList } from '../components/Skeleton';
 
 export const NotificationsPage: React.FC = () => {
-  const { lang, pick, refreshGlobal, notify } = useApp();
+  const { lang, pick, refreshGlobal, notify, branches } = useApp();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [filter, setFilter] = useState<'all' | 'unread' | 'critical'>('all');
   const [category, setCategory] = useState('');
+  const [branchId, setBranchId] = useState('');
   const [muted, setMuted] = useState<string[]>([]);
   const [showMute, setShowMute] = useState(false);
   const CATEGORIES: Record<string, [string, string]> = {
@@ -31,7 +32,8 @@ export const NotificationsPage: React.FC = () => {
 
   const load = async () => {
     try {
-      const data = await apiRequest<NotificationItem[]>('/api/notifications');
+      const qs = branchId ? `?branch_id=${branchId}` : '';
+      const data = await apiRequest<NotificationItem[]>(`/api/notifications${qs}`);
       setItems(data);
       setLoadError(false);
     } catch (e: any) {
@@ -45,7 +47,7 @@ export const NotificationsPage: React.FC = () => {
   useEffect(() => {
     load();
     apiRequest<{ muted: string[] }>('/api/notifications/preferences').then((p) => setMuted(Array.isArray(p?.muted) ? p.muted : [])).catch(() => {});
-  }, []);
+  }, [branchId]);
 
   const toggleMute = async (c: string) => {
     const next = muted.includes(c) ? muted.filter((x) => x !== c) : [...muted, c];
@@ -99,6 +101,13 @@ export const NotificationsPage: React.FC = () => {
     if (category && n.category !== category) return false;
     return true;
   });
+  const groups: { key: string; items: NotificationItem[] }[] = [];
+  visible.forEach((n) => {
+    const g = groups.find((x) => x.key === n.category);
+    if (g) g.items.push(n);
+    else groups.push({ key: n.category, items: [n] });
+  });
+  const filtersActive = filter !== 'all' || category !== '' || branchId !== '';
 
   return (
     <div className="space-y-5 max-w-4xl">
@@ -116,17 +125,30 @@ export const NotificationsPage: React.FC = () => {
             </button>
           ))}
         </div>
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold"
-          aria-label={lang === 'ar' ? 'النوع' : 'Type'}
-        >
-          <option value="">{lang === 'ar' ? 'كل الأنواع' : 'All types'}</option>
-          {Object.keys(CATEGORIES).map((c) => (
-            <option key={c} value={c}>{catLabel(c)}</option>
-          ))}
-        </select>
+        <div className="flex gap-2 flex-wrap">
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold"
+            aria-label={lang === 'ar' ? 'النوع' : 'Type'}
+          >
+            <option value="">{lang === 'ar' ? 'كل الأنواع' : 'All types'}</option>
+            {Object.keys(CATEGORIES).map((c) => (
+              <option key={c} value={c}>{catLabel(c)}</option>
+            ))}
+          </select>
+          <select
+            value={branchId}
+            onChange={(e) => setBranchId(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold"
+            aria-label={lang === 'ar' ? 'الفرع' : 'Branch'}
+          >
+            <option value="">{lang === 'ar' ? 'كل الفروع' : 'All branches'}</option>
+            {branches.map((b) => (
+              <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>
+            ))}
+          </select>
+        </div>
         <button
           onClick={() => setShowMute((v) => !v)}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
@@ -190,8 +212,15 @@ export const NotificationsPage: React.FC = () => {
 
       {!loading && !(loadError && items.length === 0) && (
 
-      <div className="space-y-2.5">
-        {visible.map((n) => {
+      <div className="space-y-5">
+        {groups.map((g) => (
+          <div key={g.key}>
+            <div className="flex items-center gap-2 mb-2 px-1">
+              <span className="text-xs font-bold text-slate-500">{catLabel(g.key)}</span>
+              <span className="text-[11px] text-slate-400">({g.items.length})</span>
+            </div>
+            <div className="space-y-2.5">
+        {g.items.map((n) => {
           const Icon = n.severity === 'critical' ? ShieldAlert : n.severity === 'warning' ? AlertTriangle : Info;
           const tone =
             n.severity === 'critical'
@@ -225,10 +254,15 @@ export const NotificationsPage: React.FC = () => {
             </div>
           );
         })}
+            </div>
+          </div>
+        ))}
         {visible.length === 0 && (
           <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400 text-sm">
             <Bell className="w-8 h-8 mx-auto mb-2 opacity-40" />
-            {lang === 'ar' ? 'مفيش تنبيهات دلوقتي، كله تمام' : 'All caught up. No alerts here.'}
+            {filtersActive
+              ? (lang === 'ar' ? 'مفيش تنبيهات مطابقة للفلاتر الحالية' : 'No alerts match the current filters')
+              : (lang === 'ar' ? 'مفيش تنبيهات دلوقتي، كله تمام' : 'All caught up. No alerts here.')}
           </div>
         )}
       </div>
