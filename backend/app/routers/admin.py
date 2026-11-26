@@ -40,6 +40,7 @@ from ..schemas import (
     UserUpdate,
 )
 from ..permissions import OVERRIDE_KEYS, can_see_profit, effective_roles, parse_override_list, permissions_for, valid_role
+from ..settings_rules import audit_summary, validate_settings
 from ..alerts import scan_alerts, scan_if_due, visible_notifications as _visible_notifications
 from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
 from ..services import (
@@ -1518,12 +1519,17 @@ def update_settings(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    for k, v in payload.settings.items():
+    clean, errors = validate_settings(payload.settings)
+    if errors:
+        detail = "; ".join(f"{k}: {msg}" for k, msg in errors.items())
+        raise HTTPException(status_code=422, detail=f"Invalid settings. {detail}")
+    old = {r.key: r.value for r in db.query(SystemSetting).filter(SystemSetting.key.in_(list(clean.keys()))).all()}
+    for k, v in clean.items():
         row = db.query(SystemSetting).filter(SystemSetting.key == k).first()
         if row:
-            row.value = str(v)
+            row.value = v
         else:
-            db.add(SystemSetting(key=k, value=str(v)))
-    log_audit(db, "SETTINGS_UPDATED", "settings", details=f"Updated {len(payload.settings)} settings.", user=current_user)
+            db.add(SystemSetting(key=k, value=v))
+    log_audit(db, "SETTINGS_UPDATED", "settings", details=audit_summary(old, clean)[:480], user=current_user)
     db.commit()
     return {"status": "updated"}
