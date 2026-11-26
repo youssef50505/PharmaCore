@@ -1,6 +1,19 @@
 from datetime import date
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+WEEKDAY_NAMES = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
+
+
+def _clean_weekly_off(v: Optional[str]) -> Optional[str]:
+    """Normalize a weekly day off value: comma-separated English day names, default Friday."""
+    if v is None:
+        return None
+    parts = [p.strip().title() for p in str(v).split(",") if p.strip()]
+    bad = [p for p in parts if p.lower() not in WEEKDAY_NAMES]
+    if bad:
+        raise ValueError(f"Unknown day name(s): {', '.join(bad)}")
+    return ",".join(parts) if parts else "Friday"
 
 
 class LoginRequest(BaseModel):
@@ -219,6 +232,12 @@ class UserCreate(BaseModel):
     branch_id: Optional[int] = None
     salary: float = Field(default=0.0, ge=0)
     shift_schedule: str = "Morning (09:00 - 17:00)"
+    weekly_off: str = "Friday"
+
+    @field_validator("weekly_off")
+    @classmethod
+    def _v_off(cls, v):
+        return _clean_weekly_off(v)
 
 
 class UserUpdate(BaseModel):
@@ -230,7 +249,13 @@ class UserUpdate(BaseModel):
     branch_id: Optional[int] = None
     salary: Optional[float] = Field(default=None, ge=0)
     shift_schedule: Optional[str] = None
+    weekly_off: Optional[str] = None
     is_active: Optional[bool] = None
+
+    @field_validator("weekly_off")
+    @classmethod
+    def _v_off(cls, v):
+        return _clean_weekly_off(v)
     password: Optional[str] = Field(default=None, min_length=6)
 
 

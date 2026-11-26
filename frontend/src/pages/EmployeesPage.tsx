@@ -3,6 +3,16 @@ import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyR
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
+const WEEK_DAYS = [
+  { en: 'Saturday', ar: 'السبت' },
+  { en: 'Sunday', ar: 'الأحد' },
+  { en: 'Monday', ar: 'الاثنين' },
+  { en: 'Tuesday', ar: 'الثلاثاء' },
+  { en: 'Wednesday', ar: 'الأربعاء' },
+  { en: 'Thursday', ar: 'الخميس' },
+  { en: 'Friday', ar: 'الجمعة' },
+];
+
 const SECTIONS: { id: string; roles: string[]; en: string; ar: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'mgmt', roles: ['admin', 'shift_manager'], en: 'Management', ar: 'الإدارة', icon: ShieldCheck },
   { id: 'pharm', roles: ['pharmacist', 'assistant', 'inventory_manager'], en: 'Pharmacy team', ar: 'فريق الصيدلية', icon: Stethoscope },
@@ -50,6 +60,7 @@ export const EmployeesPage: React.FC = () => {
     branch_id: branches[0]?.id || 1,
     salary: 10000,
     shift_schedule: 'Morning (09:00 - 17:00)',
+    weekly_off: 'Friday',
   });
 
   const load = async () => {
@@ -216,7 +227,18 @@ export const EmployeesPage: React.FC = () => {
                         {roleSelect(u)}
                         <div className="text-[11px] text-slate-500 mt-0.5">{pick(u.branch_name_en, u.branch_name_ar)}</div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-600">{u.shift_schedule}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        <div>{u.shift_schedule}</div>
+                        <select
+                          value={u.weekly_off || 'Friday'}
+                          disabled={!isAdmin}
+                          onChange={(e) => update(u, { weekly_off: e.target.value }, ar ? 'تم تحديث الإجازة' : 'Day off updated')}
+                          title={ar ? 'الإجازة الأسبوعية' : 'Weekly day off'}
+                          className="mt-0.5 px-1.5 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] disabled:opacity-70"
+                        >
+                          {WEEK_DAYS.map((d) => <option key={d.en} value={d.en}>{ar ? `الإجازة: ${d.ar}` : `Off: ${d.en}`}</option>)}
+                        </select>
+                      </td>
                       {isAdmin && <td className="px-4 py-3 text-end text-xs font-semibold">{money(u.salary)}</td>}
                       <td className="px-4 py-3 text-center">
                         <div className="flex items-center justify-center gap-1.5">
@@ -346,6 +368,9 @@ export const EmployeesPage: React.FC = () => {
               <input type="number" placeholder="Monthly Salary (EGP)" value={form.salary} onChange={(e) => setForm({ ...form, salary: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder="Shift Schedule" value={form.shift_schedule} onChange={(e) => setForm({ ...form, shift_schedule: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <select value={form.weekly_off} onChange={(e) => setForm({ ...form, weekly_off: e.target.value })} title={ar ? 'الإجازة الأسبوعية' : 'Weekly day off'} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                {WEEK_DAYS.map((d) => <option key={d.en} value={d.en}>{ar ? `الإجازة: ${d.ar}` : `Day off: ${d.en}`}</option>)}
+              </select>
               <div className="col-span-2 flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{ar ? 'إلغاء' : 'Cancel'}</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{ar ? 'إنشاء الحساب' : 'Create Account'}</button>

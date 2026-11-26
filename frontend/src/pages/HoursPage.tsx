@@ -11,6 +11,8 @@ interface HoursData {
   records: { id: number; work_date: string; check_in: string | null; check_out: string | null; hours: number; open: boolean; shift_name: string }[];
 }
 
+const DAY_AR: Record<string, string> = { Saturday: 'السبت', Sunday: 'الأحد', Monday: 'الاثنين', Tuesday: 'الثلاثاء', Wednesday: 'الأربعاء', Thursday: 'الخميس', Friday: 'الجمعة' };
+const dayAr = (v: string) => (v || 'Friday').split(',').map((p) => DAY_AR[p.trim()] || p.trim()).join('، ');
 const fmtTime = (v: string | null) => (v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-');
 const fmtHours = (h: number) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
 
@@ -100,8 +102,8 @@ export const HoursPage: React.FC = () => {
       {canReport && report && (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <div className="p-4 border-b border-slate-100">
-            <div className="font-bold text-sm">{ar ? 'تقرير الحضور: التأخير والغياب' : 'Attendance report: lateness and absence'}</div>
-            <div className="text-[11px] text-slate-500">{ar ? `سماح ${report.grace_minutes} دقيقة، الإجازة الأسبوعية الجمعة` : `${report.grace_minutes} min grace, weekly day off is Friday`}</div>
+            <div className="font-bold text-sm">{ar ? 'تقرير الحضور: التأخير والغياب والإضافي' : 'Attendance report: lateness, absence and overtime'}</div>
+            <div className="text-[11px] text-slate-500">{ar ? `سماح ${report.grace_minutes} دقيقة، الإجازة الأسبوعية لكل موظف تحت اسمه` : `${report.grace_minutes} min grace, each employee's weekly day off shows under his name`}</div>
           </div>
           <table className="w-full text-xs">
             <thead className="bg-slate-50 text-slate-500">
@@ -112,18 +114,28 @@ export const HoursPage: React.FC = () => {
                 <th className="px-4 py-2 text-end">{ar ? 'ساعات' : 'Hours'}</th>
                 <th className="px-4 py-2 text-end">{ar ? 'تأخير' : 'Late'}</th>
                 <th className="px-4 py-2 text-end">{ar ? 'انصراف مبكر' : 'Early leave'}</th>
+                <th className="px-4 py-2 text-end">{ar ? 'إضافي' : 'Overtime'}</th>
                 <th className="px-4 py-2 text-end">{ar ? 'غياب' : 'Absent'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {report.employees.map((e: any) => (
                 <tr key={e.user_id} title={e.absent_days.join(', ')}>
-                  <td className="px-4 py-2 font-semibold">{ar ? e.name_ar : e.name_en}</td>
+                  <td className="px-4 py-2 font-semibold">
+                    {ar ? e.name_ar : e.name_en}
+                    <div className="text-[10px] font-normal text-slate-400">{ar ? `الإجازة: ${dayAr(e.weekly_off)}` : `Off: ${e.weekly_off}`}</div>
+                  </td>
                   <td className="px-4 py-2 text-slate-500">{e.schedule_known ? e.schedule : (ar ? 'غير محدد' : 'not set')}</td>
-                  <td className="px-4 py-2 text-end">{e.days_worked}</td>
+                  <td className="px-4 py-2 text-end">
+                    {e.days_worked}
+                    {e.unclosed_days?.length > 0 && (
+                      <span className="text-amber-600" title={(ar ? 'أيام بدون تسجيل انصراف: ' : 'Days missing checkout: ') + e.unclosed_days.join(', ')}> ⚠{e.unclosed_days.length}</span>
+                    )}
+                  </td>
                   <td className="px-4 py-2 text-end">{fmtHours(e.hours)}</td>
                   <td className={`px-4 py-2 text-end ${e.late_count ? 'text-amber-700 font-bold' : ''}`}>{e.late_count ? `${e.late_count} (${e.late_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
                   <td className={`px-4 py-2 text-end ${e.early_leave_count ? 'text-amber-700 font-bold' : ''}`}>{e.early_leave_count ? `${e.early_leave_count} (${e.early_leave_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
+                  <td className={`px-4 py-2 text-end ${e.overtime_count ? 'text-emerald-700 font-bold' : ''}`} title={(e.overtime_days || []).map((d: any) => `${d.date}: ${d.minutes}m`).join(', ')}>{e.schedule_known && e.overtime_count ? `${e.overtime_count} (${e.overtime_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
                   <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>{e.schedule_known ? e.absent_count : '-'}</td>
                 </tr>
               ))}

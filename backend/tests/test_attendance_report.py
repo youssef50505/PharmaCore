@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, User  # noqa: E402
-from app.routers.attendance_report import parse_schedule  # noqa: E402
+from app.routers.attendance_report import parse_schedule, parse_weekly_off  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
 
@@ -88,6 +88,109 @@ class AttendanceReportTests(unittest.TestCase):
         # shift manager sees his branch only, cashier is refused
         self.assertEqual(self.c.get("/api/attendance/report", headers=self.h["shift"]).status_code, 200)
         self.assertEqual(self.c.get("/api/attendance/report", headers=self.h["cashier"]).status_code, 403)
+
+    def _past_month(self):
+        today = date.today()
+        return (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
+
+    def _workday(self, y, m, start=1, off=(4,)):
+        d = date(y, m, start)
+        while d.weekday() in off:
+            d += timedelta(days=1)
+        return d
+
+    def test_overtime_counted_beyond_grace(self):
+        y, m = self._past_month()
+        db = SessionLocal()
+        try:
+            u = db.query(User).filter(User.username == "cashier").first()
+            u.shift_schedule = "Morning (09:00 - 17:00)"
+            u.created_at = datetime(y - 1, 1, 1)
+            db.query(Attendance).filter(Attendance.user_id == u.id).delete()
+            d1 = self._workday(y, m, 1)      # 75 minutes overtime -> counted
+            d2 = self._workday(y, m, 2)      # 5 minutes overtime -> within grace, not counted
+            db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d1, check_in=datetime.combine(d1, time(9, 0)),
+                              check_out=datetime.combine(d1, time(18, 15))))
+            db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d2, check_in=datetime.combine(d2, time(9, 0)),
+                              check_out=datetime.combine(d2, time(17, 5))))
+            db.commit()
+            uid = u.id
+        finally:
+            db.close()
+        r = self.c.get(f"/api/attendance/report?month={y:04d}-{m:02d}", headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        row = next(e for e in r.json()["employees"] if e["user_id"] == uid)
+        self.assertEqual(row["overtime_count"], 1)
+        self.assertEqual(row["overtime_minutes"], 75)
+        self.assertEqual(row["overtime_days"], [{"date": d1.isoformat(), "minutes": 75}])
+
+    def test_per_employee_weekly_off(self):
+        y, m = self._past_month()
+        db = SessionLocal()
+        try:
+            u = db.query(User).filter(User.username == "cashier").first()
+            u.shift_schedule = "Morning (09:00 - 17:00)"
+            u.created_at = datetime(y - 1, 1, 1)
+            u.weekly_off = "Sunday"
+            db.query(Attendance).filter(Attendance.user_id == u.id).delete()
+            db.commit()
+            uid = u.id
+        finally:
+            db.close()
+        import calendar
+        r = self.c.get(f"/api/attendance/report?month={y:04d}-{m:02d}", headers=self.h["admin"])
+        row = next(e for e in r.json()["employees"] if e["user_id"] == uid)
+        sundays = sum(1 for k in range(1, calendar.monthrange(y, m)[1] + 1) if date(y, m, k).weekday() == 6)
+        fridays = sum(1 for k in range(1, calendar.monthrange(y, m)[1] + 1) if date(y, m, k).weekday() == 4)
+        working = calendar.monthrange(y, m)[1] - sundays
+        # never checked in: absent on every working day except his Sundays off; Fridays count as workdays for him
+        self.assertEqual(row["absent_count"], working)
+        self.assertEqual(row["weekly_off"], "Sunday")
+        absent = set(row["absent_days"])
+        self.assertTrue(all(date.fromisoformat(d).weekday() != 6 for d in absent))
+        self.assertTrue(any(date.fromisoformat(d).weekday() == 4 for d in absent) or fridays == 0)
+
+    def test_parse_weekly_off_default_and_multi(self):
+        self.assertEqual(parse_weekly_off(None), {4})
+        self.assertEqual(parse_weekly_off(""), {4})
+        self.assertEqual(parse_weekly_off("sunday"), {6})
+        self.assertEqual(parse_weekly_off("Friday, Sunday"), {4, 6})
+        self.assertEqual(parse_weekly_off("nonsense"), {4})
+
+    def test_unclosed_checkout_capped_and_flagged(self):
+        y, m = self._past_month()
+        db = SessionLocal()
+        try:
+            u = db.query(User).filter(User.username == "cashier").first()
+            u.shift_schedule = "Morning (09:00 - 17:00)"
+            u.created_at = datetime(y - 1, 1, 1)
+            u.weekly_off = "Friday"
+            db.query(Attendance).filter(Attendance.user_id == u.id).delete()
+            d1 = self._workday(y, m, 1)
+            # checked in 09:00, never checked out: hours cap at the 17:00 shift end, day flagged
+            db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d1, check_in=datetime.combine(d1, time(9, 0)),
+                              check_out=None))
+            db.commit()
+            uid = u.id
+        finally:
+            db.close()
+        r = self.c.get(f"/api/attendance/report?month={y:04d}-{m:02d}", headers=self.h["admin"])
+        row = next(e for e in r.json()["employees"] if e["user_id"] == uid)
+        self.assertEqual(row["hours"], 8.0)
+        self.assertEqual(row["unclosed_days"], [d1.isoformat()])
+
+    def test_weekly_off_validation(self):
+        db = SessionLocal()
+        try:
+            uid = db.query(User).filter(User.username == "assistant").first().id
+        finally:
+            db.close()
+        r = self.c.put(f"/api/users/{uid}", json={"weekly_off": "Funday"}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 422, r.text)
+        r = self.c.put(f"/api/users/{uid}", json={"weekly_off": "saturday"}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        users = self.c.get("/api/users", headers=self.h["admin"]).json()
+        self.assertEqual(next(x for x in users if x["id"] == uid)["weekly_off"], "Saturday")
 
 
 if __name__ == "__main__":

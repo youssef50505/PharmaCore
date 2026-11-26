@@ -55,6 +55,8 @@ class User(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True)
     salary = Column(Float, default=0.0)
     shift_schedule = Column(String(120), default="Morning (09:00 - 17:00)")
+    # Weekly day off per employee (day name, e.g. "Friday"; comma-separated names allowed). Default Friday.
+    weekly_off = Column(String(40), default="Friday")
     is_active = Column(Boolean, default=True)
     # Per-employee permission overrides on top of the role: JSON lists of keys
     # (capabilities like "see_profit" or pages like "page:finance"). Deny beats allow.
