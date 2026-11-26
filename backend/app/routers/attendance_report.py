@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Attendance, Leave, SystemSetting, User, WorkSession
 from ..security import get_current_user
+from ..session_hours import _union_seconds
 
 router = APIRouter()
 DEFAULT_WEEKLY_OFF = {4}  # Python weekday(): Friday
@@ -138,6 +139,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         session_hours = manual_hours = 0.0
         for d, rows in days.items():
             sched_end = _day_bounds(d, *sched)[1] if sched else None
+            spans = []
             for a in rows:
                 if not a.check_in:
                     continue
@@ -151,7 +153,10 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                     end = min(sched_end, cap) if sched_end else cap
                     if d.isoformat() not in unclosed_days:
                         unclosed_days.append(d.isoformat())
-                hours += max((end - a.check_in).total_seconds(), 0) / 3600
+                if end > a.check_in:
+                    spans.append((a.check_in, end))
+            # union per day: a manual check-in overlapping a session is counted once, not twice
+            hours += _union_seconds(spans) / 3600
         if sched:
             created = u.created_at.date() if u.created_at else first
             d = first

@@ -116,7 +116,7 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
-def create_access_token(user: User) -> str:
+def create_access_token(user: User, sid: Optional[int] = None) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user.id),
@@ -127,6 +127,8 @@ def create_access_token(user: User) -> str:
         "iat": now,
         "exp": now + timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS),
     }
+    if sid:
+        payload["sid"] = int(sid)  # shared-device work session this token belongs to
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 
@@ -156,6 +158,9 @@ def get_current_user(
     # A password change bumps token_version, which ends every session started before it.
     if int(payload.get("tv") or 0) != int(user.token_version or 0):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired. Please sign in again.")
+    if payload.get("sid"):
+        from .sessions import enforce_session
+        enforce_session(db, int(payload["sid"]))
     return user
 
 

@@ -44,7 +44,7 @@ from ..schemas import (
 )
 from ..permissions import OVERRIDE_KEYS, can_see_profit, effective_roles, parse_override_list, permissions_for, valid_role
 from ..settings_rules import audit_summary, validate_settings
-from ..alerts import scan_alerts, scan_if_due, visible_notifications as _visible_notifications
+from ..alerts import MUTABLE_CATEGORIES, get_muted, scan_alerts, scan_if_due, set_muted, visible_notifications as _visible_notifications
 from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
 from ..services import (
     D,
@@ -376,6 +376,8 @@ def update_user(
     if pwd:
         u.password_hash = hash_password(pwd)
         u.token_version = int(u.token_version or 0) + 1  # an admin reset ends the user's earlier sessions too
+        u.pin_hash = ""  # and the quick-switch PIN: the person sets a new one
+        u.pin_set_at = None
     for k, v in data.items():
         setattr(u, k, v)
     log_audit(db, "USER_UPDATED", "user", str(u.id), f"Updated user {u.username}", user=current_user)
@@ -559,6 +561,9 @@ def toggle_my_attendance(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    from ..sessions import shared_mode_on
+    if shared_mode_on(db):
+        raise HTTPException(status_code=409, detail="attendance_managed_by_sessions")
     today = date.today()
     rec = (
         db.query(Attendance)
@@ -606,6 +611,8 @@ def correct_attendance(
         raise HTTPException(status_code=404, detail="Attendance record not found.")
     if current_user.role != "admin" and a.branch_id != current_user.branch_id:
         raise HTTPException(status_code=403, detail="You can only correct attendance in your own branch.")
+    if a.source == "session":
+        raise HTTPException(status_code=409, detail="session_row_use_sessions_correct")
     def _naive_utc(v: Optional[datetime]) -> Optional[datetime]:
         # The browser sends ISO strings with a timezone; stored values are naive local time.
         if v is not None and v.tzinfo is not None:
@@ -1337,6 +1344,27 @@ def list_notifications(
     ]
 
 
+@router.get("/api/notifications/preferences")
+def get_notification_preferences(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return {"muted": get_muted(db, current_user), "categories": list(MUTABLE_CATEGORIES)}
+
+
+@router.put("/api/notifications/preferences")
+def put_notification_preferences(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Mute alert types for yourself only. Other users and the alert rules themselves are not affected."""
+    muted = payload.get("muted")
+    if not isinstance(muted, list) or any(not isinstance(c, str) or c not in MUTABLE_CATEGORIES for c in muted):
+        raise HTTPException(status_code=422, detail="muted must be a list of: " + ", ".join(MUTABLE_CATEGORIES))
+    return {"muted": set_muted(db, current_user, muted)}
+
+
 @router.post("/api/notifications/scan")
 def scan_notifications_now(
     db: Session = Depends(get_db),
@@ -1755,7 +1783,7 @@ def get_settings(
     current_user: User = Depends(get_current_user),
 ):
     rows = db.query(SystemSetting).all()
-    return {r.key: r.value for r in rows}
+    return {r.key: r.value for r in rows if not r.key.startswith("alert_mute_user_")}
 
 
 @router.put("/api/settings")

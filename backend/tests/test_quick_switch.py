@@ -18,7 +18,7 @@ from app.main import app  # noqa: E402
 from app.models import AuditLog, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
-PW = {"admin": "admin123", "cashier": "cash123", "pharmacist": "pharma123", "delivery": "deliver123"}
+PW = {"admin": "admin123", "cashier": "cash123", "pharmacist": "pharma123", "delivery": "deliver123", "inventory": "inv123"}
 
 
 class QuickSwitchTests(unittest.TestCase):
@@ -224,6 +224,15 @@ class QuickSwitchTests(unittest.TestCase):
         self.assertTrue(next(u for u in rows if u["username"] == "cashier")["has_pin"])
         self.assertNotIn("pin_hash", rows[0])
         self.assertNotIn("pbkdf2", str(rows))
+
+    def test_owner_password_reset_also_clears_the_pin(self):
+        self.set_pin("delivery", "8264")
+        h, _ = self.login("admin")
+        uid = next(u["id"] for u in self.client.get("/api/users", headers=h).json() if u["username"] == "delivery")
+        r = self.client.put(f"/api/users/{uid}", json={"password": "NewPass#12345"}, headers=h)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse(next(u for u in self.client.get("/api/users", headers=h).json() if u["id"] == uid)["has_pin"])
+        PW["delivery"] = "NewPass#12345"
 
     def test_owner_can_reset_pin_others_cannot(self):
         self.set_pin("cashier", "4821")

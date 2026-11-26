@@ -12,7 +12,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload
 
-from .models import Branch, Medicine, MedicineBatch, Notification, Shift, User
+from .models import Branch, Medicine, MedicineBatch, Notification, Shift, SystemSetting, User
 from .permissions import effective_roles
 from .services import D, get_settings_dict, money_float
 
@@ -26,7 +26,7 @@ SCAN_EVERY_SECONDS = 600
 _last_scan = 0.0
 
 
-def visible_notifications(db: Session, user: User, branch_id: Optional[int] = None):
+def _visible_base(db: Session, user: User, branch_id: Optional[int] = None):
     """Notifications this user may see. Owners see everything. Others see their own branch plus
     shared alerts, but not security alerts (owner only) and payables (owner and inventory manager)."""
     q = db.query(Notification)
@@ -42,6 +42,39 @@ def visible_notifications(db: Session, user: User, branch_id: Optional[int] = No
     q = q.filter(~Notification.category.in_(hidden))
     if own:
         q = q.filter((Notification.branch_id == own) | (Notification.branch_id.is_(None)))
+    return q
+
+
+MUTABLE_CATEGORIES = ("low_stock", "expiry", "payables_overdue", "shift_difference")
+
+
+def _mute_key(user: User) -> str:
+    return f"alert_mute_user_{user.id}"
+
+
+def get_muted(db: Session, user: User) -> list[str]:
+    row = db.query(SystemSetting).filter(SystemSetting.key == _mute_key(user)).first()
+    items = [c for c in (row.value if row else "").split(",") if c in MUTABLE_CATEGORIES]
+    return items
+
+
+def set_muted(db: Session, user: User, categories: list[str]) -> list[str]:
+    clean = [c for c in MUTABLE_CATEGORIES if c in categories]
+    row = db.query(SystemSetting).filter(SystemSetting.key == _mute_key(user)).first()
+    if row:
+        row.value = ",".join(clean)
+    else:
+        db.add(SystemSetting(key=_mute_key(user), value=",".join(clean)))
+    db.commit()
+    return clean
+
+
+def visible_notifications(db: Session, user: User, branch_id: Optional[int] = None):
+    """What this user sees: their role and branch scope, minus the categories they muted for themselves."""
+    q = _visible_base(db, user, branch_id)
+    muted = get_muted(db, user)
+    if muted:
+        q = q.filter(~Notification.category.in_(muted))
     return q
 
 
