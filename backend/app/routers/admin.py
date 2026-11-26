@@ -609,6 +609,10 @@ def correct_attendance(
     a = db.query(Attendance).options(joinedload(Attendance.user), joinedload(Attendance.branch)).filter(Attendance.id == attendance_id).first()
     if not a:
         raise HTTPException(status_code=404, detail="Attendance record not found.")
+    if (a.source or "manual") == "session":
+        # Session rows are rebuilt from work_sessions by sync_attendance; editing them here
+        # would be overwritten. Correct the session itself instead.
+        raise HTTPException(status_code=409, detail="attendance_managed_by_sessions: this row is mirrored from a work session. Correct the session instead (POST /api/sessions/{id}/correct).")
     if current_user.role != "admin" and a.branch_id != current_user.branch_id:
         raise HTTPException(status_code=403, detail="You can only correct attendance in your own branch.")
     if a.source == "session":
@@ -908,6 +912,7 @@ def reports_analytics(
 
 
 _AR_HEADERS = {
+    "Type": "النوع", "Severity": "الأهمية", "Title": "العنوان", "Message": "الرسالة", "Read": "مقروء",
     "Invoice": "الفاتورة", "Date": "التاريخ", "Cashier": "الكاشير", "Payment": "الدفع",
     "Total (EGP)": "الإجمالي (ج.م)", "Profit (EGP)": "الربح (ج.م)", "Status": "الحالة",
     "Medicine": "الدواء", "Branch": "الفرع", "Batch": "التشغيلة", "Expiry": "الصلاحية",
@@ -921,6 +926,7 @@ _AR_HEADERS = {
     "Employee": "الموظف", "Schedule": "الجدول", "Day Off": "الإجازة الأسبوعية", "Days": "الأيام", "Hours": "الساعات",
     "Late (min)": "التأخير (د)", "Early Leave (min)": "انصراف مبكر (د)", "Overtime (min)": "إضافي (د)",
     "Leave (days)": "إجازات (أيام)", "Absent (days)": "غياب (أيام)", "Missing Checkout": "بدون انصراف",
+    "Session Hours": "ساعات الجلسات", "Manual Hours": "ساعات الحضور اليدوي", "Forgotten Logouts": "خروج منسي",
     "Invoices": "الفواتير", "Sales (EGP)": "المبيعات (ج.م)", "Margin %": "هامش الربح %",
     "Payment Terms": "شروط الدفع", "Not due (EGP)": "غير مستحق (ج.م)", "1-30 days (EGP)": "1-30 يوم (ج.م)",
     "31-60 days (EGP)": "31-60 يوم (ج.م)", "61-90 days (EGP)": "61-90 يوم (ج.م)", "90+ days (EGP)": "أكثر من 90 يوم (ج.م)",
@@ -930,8 +936,10 @@ _AR_HEADERS = {
 _AR_TITLES = {
     "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
     "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
-    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "payables_aging": "أعمار مستحقات الموردين",
+    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
 }
+_AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام"}
+_AR_SEVERITY = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
 _AR_VALUES = {
     "cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
     "completed": "مكتملة", "refunded": "مرتجعة", "pending": "قيد الانتظار", "partial": "جزئي",
@@ -999,9 +1007,61 @@ def branch_comparison(
     }
 
 
+@router.get("/api/reports/expiry-by-branch")
+def expiry_by_branch(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Cost value of expired and soon-to-expire stock per branch. The window follows the
+    near_expiry_days setting. Cost data, so owner and inventory manager only."""
+    if not effective_roles(current_user) & {"admin", "inventory_manager"}:
+        raise HTTPException(status_code=403, detail="Permission denied.")
+    today = date.today()
+    row = db.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
+    try:
+        near_days = max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
+    except (TypeError, ValueError):
+        near_days = 60
+    zero = lambda: {"expired_value": Decimal("0"), "near_value": Decimal("0"), "expired_batches": 0, "near_batches": 0}  # noqa: E731
+    per: dict[int, dict] = {}
+    batches = (
+        db.query(MedicineBatch)
+        .filter(MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= today + timedelta(days=near_days))
+        .all()
+    )
+    for b in batches:
+        t = per.setdefault(b.branch_id, zero())
+        v = D(b.quantity) * D(b.purchase_price)
+        if b.expiry_date <= today:
+            t["expired_value"] += v
+            t["expired_batches"] += 1
+        else:
+            t["near_value"] += v
+            t["near_batches"] += 1
+    rows = []
+    for br in db.query(Branch).order_by(Branch.id).all():
+        t = per.get(br.id, zero())
+        rows.append({
+            "branch_id": br.id, "name_en": br.name_en, "name_ar": br.name_ar,
+            "expired_value": money_float(t["expired_value"]), "near_value": money_float(t["near_value"]),
+            "total_at_risk": money_float(t["expired_value"] + t["near_value"]),
+            "expired_batches": t["expired_batches"], "near_batches": t["near_batches"],
+        })
+    rows.sort(key=lambda r: r["total_at_risk"], reverse=True)
+    return {
+        "near_expiry_days": near_days,
+        "branches": rows,
+        "totals": {
+            "expired_value": money_float(sum((D(r["expired_value"]) for r in rows), Decimal("0"))),
+            "near_value": money_float(sum((D(r["near_value"]) for r in rows), Decimal("0"))),
+            "total_at_risk": money_float(sum((D(r["total_at_risk"]) for r in rows), Decimal("0"))),
+        },
+    }
+
+
 @router.get("/api/reports/export")
 def export_report(
-    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging)$"),
+    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging|notifications)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     branch_id: Optional[int] = Query(default=None),
     month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
@@ -1011,7 +1071,9 @@ def export_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if report_type == "attendance":
+    if report_type == "notifications":
+        pass  # the log is scoped per user (role, branch, muted types) by visible_notifications below
+    elif report_type == "attendance":
         # the payroll sheet follows the attendance report's own permission (owner, shift manager, overrides)
         if not permissions_for(current_user).get("view_staff"):
             raise HTTPException(status_code=403, detail="Permission denied. Required permission: view_staff")
@@ -1040,7 +1102,7 @@ def export_report(
         from .attendance_report import build_report
         rep = build_report(db, current_user, month, branch_id, grace=10)
         att_title = rep["month"]
-        headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout"]
+        headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout", "Session Hours", "Manual Hours", "Forgotten Logouts"]
         text_cols = [1, 2, 10]
         emps = rep["employees"]
         rows = [
@@ -1056,6 +1118,9 @@ def export_report(
                 str(e["leave_count"]),
                 str(e["absent_count"]) if e["schedule_known"] else "-",
                 ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
+                f"{e['session_hours']:.2f}",
+                f"{e['manual_hours']:.2f}",
+                str(e["needs_review_count"]),
             ]
             for e in emps
         ]
@@ -1070,7 +1135,34 @@ def export_report(
                 str(sum(e["leave_count"] for e in emps)),
                 str(sum(e["absent_count"] for e in emps)),
                 "",
+                f"{sum(e['session_hours'] for e in emps):.2f}",
+                f"{sum(e['manual_hours'] for e in emps):.2f}",
+                str(sum(e["needs_review_count"] for e in emps)),
             ])
+    elif report_type == "notifications":
+        d_start, d_end = _period(30, date_from, date_to)
+        att_title = f"{d_start.isoformat()} {'إلى' if ar else 'to'} {d_end.isoformat()}"
+        nq = (
+            _visible_notifications(db, current_user, branch_id)
+            .filter(
+                Notification.created_at >= datetime.combine(d_start, datetime.min.time()),
+                Notification.created_at < datetime.combine(d_end + timedelta(days=1), datetime.min.time()),
+            )
+            .order_by(Notification.created_at.desc(), Notification.id.desc())
+        )
+        headers = ["Date", "Type", "Severity", "Title", "Message", "Read"]
+        text_cols = [0, 1, 2, 3, 4, 5]
+        rows = [
+            [
+                n.created_at.strftime("%Y-%m-%d %H:%M"),
+                _AR_NOTIF_CATEGORY.get(n.category, n.category) if ar else n.category,
+                _AR_SEVERITY.get(n.severity, n.severity) if ar else n.severity,
+                (n.title_ar or n.title_en) if ar else n.title_en,
+                (n.message_ar or n.message_en) if ar else n.message_en,
+                ("نعم" if n.is_read else "لا") if ar else ("Yes" if n.is_read else "No"),
+            ]
+            for n in nq.limit(1000).all()
+        ]
     elif report_type == "daily_profit":
         d_start, d_end = _period(30, date_from, date_to)
         att_title = f"{d_start.isoformat()} {'إلى' if ar else 'to'} {d_end.isoformat()}"

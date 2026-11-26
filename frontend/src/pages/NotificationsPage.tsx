@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, CheckCheck, AlertTriangle, Info, ShieldAlert, RefreshCw } from 'lucide-react';
-import { apiRequest } from '../api';
+import { Bell, CheckCheck, AlertTriangle, Info, ShieldAlert, RefreshCw, Download } from 'lucide-react';
+import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { NotificationItem } from '../types';
 import { SkeletonList } from '../components/Skeleton';
@@ -20,6 +20,11 @@ export const NotificationsPage: React.FC = () => {
     payables_overdue: ['Supplier payables', 'مستحقات الموردين'],
     shift_difference: ['Shift cash', 'درج الشيفت'],
     security: ['Security', 'الأمان'],
+    expired: ['Expired stock', 'مخزون منتهي'],
+    purchase: ['Purchasing', 'المشتريات'],
+    backup: ['Backup', 'النسخ الاحتياطي'],
+    attendance: ['Attendance', 'الحضور'],
+    damage_loss: ['Damage & loss', 'التالف والفاقد'],
   };
   const catLabel = (c: string) => (CATEGORIES[c] ? CATEGORIES[c][lang === 'ar' ? 1 : 0] : c);
   const FILTER_LABELS = { all: ['All', 'الكل'], unread: ['Unread', 'غير المقروء'], critical: ['Needs attention', 'محتاج متابعة'] } as const;
@@ -128,6 +133,16 @@ export const NotificationsPage: React.FC = () => {
         >
           {lang === 'ar' ? 'كتم أنواع لي' : 'Mute types for me'}{muted.length > 0 ? ` (${muted.length})` : ''}
         </button>
+        {(['xlsx', 'pdf'] as const).map((f) => (
+          <button
+            key={f}
+            onClick={() => apiDownload(`/api/reports/export?report_type=notifications&fmt=${f}&lang=${lang}`, `pharmacore_notifications.${f}`).catch(() => {})}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-teal-700" />
+            {f === 'xlsx' ? (lang === 'ar' ? 'تصدير Excel' : 'Export Excel') : (lang === 'ar' ? 'تصدير PDF' : 'Export PDF')}
+          </button>
+        ))}
         <button
           onClick={scanNow}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"

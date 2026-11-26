@@ -96,7 +96,7 @@
 | `POST /api/sessions/lock` + `/unlock` | قفل/فتح الجلسة (الخمول أو يدوي) | أي مستخدم |
 | `GET /api/sessions/current` | مين شغال دلوقتي (المحتوى حسب الدور) | أي مستخدم |
 | `GET /api/sessions` | سجل الجلسات بالساعات (المالك الكل، مدير الشيفت فرعه، الباقي نفسه بس) | أي مستخدم |
-| `POST /api/sessions/{id}/close` | قفل جلسة منسية بوقت محدد (تصحيح، متسجل) | admin, shift_manager |
+| `POST /api/sessions/{id}/correct` | تصحيح نهاية جلسة منسية بوقت محدد (متسجل في الـ audit) | admin, shift_manager |
 
 ## الشيفتات (shifts.py)
 
@@ -123,7 +123,6 @@
 | `POST/GET/DELETE /api/leaves` | سجل الإجازات | حق `view_staff` / `manage_staff` |
 | `PUT /api/attendance/{id}` | تصحيح حضور/انصراف مسجل (مع audit) | `manage_staff` |
 | `GET /api/attendance/daily` / `review` | ساعات كل شخص يوميا، ومراجعة تسجيلات الخروج المنسية | حسب الدور |
-| `POST /api/sessions/{id}/correct` | تصحيح نهاية جلسة عمل بسبب | مالك/مدير شيفت |
 | `GET /api/reports/branch-comparison` | مقارنة الفروع | admin |
 | `GET /api/reports/analytics` | بيقبل `date_from` و `date_to` ويرجع مقارنة بالفترة السابقة | admin, pharmacist, inventory_manager |
 | `GET /api/reports/export` | `report_type` بقى فيه `attendance`, `purchases`, `daily_profit`, `payables_aging`، و `lang=ar|en` | حسب النوع |

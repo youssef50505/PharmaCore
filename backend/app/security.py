@@ -141,10 +141,7 @@ def decode_token(token: str) -> dict:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
 
 
-def get_current_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-    db: Session = Depends(get_db),
-) -> User:
+def _user_from_token(credentials, db: Session, enforce_session_state: bool) -> User:
     if not credentials or not credentials.credentials:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
     payload = decode_token(credentials.credentials)
@@ -158,10 +155,26 @@ def get_current_user(
     # A password change bumps token_version, which ends every session started before it.
     if int(payload.get("tv") or 0) != int(user.token_version or 0):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired. Please sign in again.")
-    if payload.get("sid"):
+    if enforce_session_state and payload.get("sid"):
         from .sessions import enforce_session
         enforce_session(db, int(payload["sid"]))
     return user
+
+
+def get_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    return _user_from_token(credentials, db, True)
+
+
+def get_current_user_even_if_locked(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    """Same checks, but a locked or ended work session does not block it. Only for the lock screen's
+    "switch user" (the person at the keyboard proves who they are with their own PIN or password)."""
+    return _user_from_token(credentials, db, False)
 
 
 def require_roles(allowed_roles: Iterable[str]):

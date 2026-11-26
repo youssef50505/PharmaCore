@@ -15,6 +15,7 @@ from ..security import (
     clear_failed_logins,
     create_access_token,
     get_current_user,
+    get_current_user_even_if_locked,
     hash_password,
     log_audit,
     record_failed_login,
@@ -116,7 +117,7 @@ def reset_pin(user_id: int, request: Request, db: Session = Depends(get_db), cur
 
 
 @router.get("/api/auth/switch-roster")
-def switch_roster(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def switch_roster(db: Session = Depends(get_db), current_user: User = Depends(get_current_user_even_if_locked)):
     """People who can be picked on the switch screen: active users of my branch (owner sees all). No secrets."""
     q = db.query(User).filter(User.is_active == True)  # noqa: E712
     if current_user.role != "admin" and current_user.branch_id:
@@ -128,7 +129,7 @@ def switch_roster(db: Session = Depends(get_db), current_user: User = Depends(ge
 
 
 @router.post("/api/auth/switch")
-def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user_even_if_locked)):
     """Become another employee on this device with a PIN (or password) without a full logout."""
     ip = request.client.host if request.client else "local"
     key = f"pin:{payload.user_id}"
@@ -178,7 +179,7 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
     session_hooks.on_switch(db, current_user, target, request)
     if sessions.shared_mode_on(db):
         # Shared-device mode: the leaving person's hours stop and the arriving person's start, in this transaction.
-        sessions.switch_session(db, current_user, target, "default", request=request)
+        sessions.switch_session(db, current_user, target, sessions.device_id_of(request), request=request)
     db.commit()
     from ..sessions import device_id_of, get_active_session
     sess = get_active_session(db, target.id, device_id_of(request))  # opened by the session hook when shared mode is on

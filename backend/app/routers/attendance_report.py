@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Attendance, Leave, SystemSetting, User
+from ..models import Attendance, Leave, SystemSetting, User, WorkSession
 from ..security import get_current_user
 from ..session_hours import _union_seconds
 
@@ -119,6 +119,10 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     for a in recs:
         by_user.setdefault(a.user_id, {}).setdefault(a.work_date, []).append(a)
 
+    review_by_user: dict[int, int] = {}
+    for ws in db.query(WorkSession).filter(WorkSession.needs_review == True, WorkSession.started_at >= datetime.combine(first, time.min), WorkSession.started_at < datetime.combine(last + timedelta(days=1), time.min)).all():  # noqa: E712
+        review_by_user[ws.user_id] = review_by_user.get(ws.user_id, 0) + 1
+
     out = []
     for u in users:
         sched = parse_schedule(u.shift_schedule)
@@ -132,6 +136,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         permission_list = [{"date": d.isoformat(), "hours": h} for d, h in sorted(permission_hours_by_user.get(u.id, {}).items())]
         late_min = early_min = overtime_min = 0
         hours = 0.0
+        session_hours = manual_hours = 0.0
         for d, rows in days.items():
             sched_end = _day_bounds(d, *sched)[1] if sched else None
             spans = []
@@ -192,6 +197,9 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "schedule_known": sched is not None,
             "days_worked": len(days),
             "hours": round(hours, 2),
+            "session_hours": round(session_hours, 2),
+            "manual_hours": round(manual_hours, 2),
+            "needs_review_count": review_by_user.get(u.id, 0),
             "late_count": len(late_days),
             "late_minutes": late_min,
             "late_days": late_days,

@@ -71,4 +71,19 @@ describe('quick user switch', () => {
     window.dispatchEvent(new Event('pharmacore:switch-user'));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
+
+  it('nudges a user without a PIN in shared mode, once per session', async () => {
+    localStorage.setItem('pharmacore_token', 'tok-admin');
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, U(1, 'Owner', 'admin')));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, { shared_device_mode: 'true' }));
+      if (url.includes('/api/auth/switch-roster')) return Promise.resolve(json(200, [{ id: 1, full_name_en: 'Owner', full_name_ar: 'Owner', role: 'admin', has_pin: false }]));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><Layout><div>content</div></Layout></AppProvider>);
+    expect(await screen.findByText(/This computer is shared/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+    expect(screen.queryByText(/This computer is shared/)).not.toBeInTheDocument();
+    expect(sessionStorage.getItem('pharmacore_pin_nudge_skip_1')).toBe('1');
+  });
 });

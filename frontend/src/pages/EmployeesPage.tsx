@@ -163,10 +163,15 @@ export const EmployeesPage: React.FC = () => {
     e.preventDefault();
     if (!editAtt) return;
     try {
+      // Only send fields the user actually changed: datetime-local drops the
+      // seconds, so resending an untouched value would shift the time (and can
+      // make check-in == check-out on same-minute records, which the API rejects).
       const body: any = {};
-      if (attForm.check_in) body.check_in = new Date(attForm.check_in).toISOString();
-      if (attForm.check_out) body.check_out = new Date(attForm.check_out).toISOString();
-      await apiRequest(`/api/attendance/${editAtt.id}`, { method: 'PUT', body: JSON.stringify(body) });
+      if (attForm.check_in && attForm.check_in !== toLocal(editAtt.check_in)) body.check_in = new Date(attForm.check_in).toISOString();
+      if (attForm.check_out && attForm.check_out !== toLocal(editAtt.check_out)) body.check_out = new Date(attForm.check_out).toISOString();
+      if (Object.keys(body).length > 0) {
+        await apiRequest(`/api/attendance/${editAtt.id}`, { method: 'PUT', body: JSON.stringify(body) });
+      }
       notify(ar ? 'تم تصحيح الحضور' : 'Attendance corrected');
       setEditAtt(null);
       load();
@@ -313,7 +318,7 @@ export const EmployeesPage: React.FC = () => {
                     <tr key={u.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3">
                         <div className="font-bold text-slate-900">{pick(u.full_name_en, u.full_name_ar)}</div>
-                        <div className="text-xs font-mono text-slate-400">@{u.username} • {u.phone}</div>
+                        <div className="text-xs font-mono text-slate-400 whitespace-nowrap">@{u.username} • {u.phone}</div>
                       </td>
                       <td className="px-4 py-3">
                         {roleSelect(u)}
@@ -449,10 +454,10 @@ export const EmployeesPage: React.FC = () => {
             {attendance.map((a) => (
               <tr key={a.id}>
                 <td className="px-4 py-2.5 font-semibold">{pick(a.user_name_en, a.user_name_ar)} <span className="text-slate-400 font-normal">{t(`role_${a.role}`)}</span></td>
-                <td className="px-4 py-2.5">{a.work_date}</td>
-                <td className="px-4 py-2.5 font-mono">{fmtTime(a.check_in)}</td>
-                <td className="px-4 py-2.5 font-mono">{a.open ? (ar ? 'شغال الآن' : 'Working now') : fmtTime(a.check_out)}</td>
-                <td className="px-4 py-2.5 text-end font-bold">{fmtHours(a.hours)}</td>
+                <td className="px-4 py-2.5 whitespace-nowrap">{a.work_date}</td>
+                <td className="px-4 py-2.5 font-mono whitespace-nowrap">{fmtTime(a.check_in)}</td>
+                <td className="px-4 py-2.5 font-mono whitespace-nowrap">{a.open ? (ar ? 'شغال الآن' : 'Working now') : fmtTime(a.check_out)}</td>
+                <td className="px-4 py-2.5 text-end font-bold whitespace-nowrap">{fmtHours(a.hours)}</td>
                 {isAdmin && (
                   <td className="px-4 py-2.5 text-end">
                     <button onClick={() => openAttEdit(a)} title={ar ? 'تصحيح المواعيد' : 'Correct times'} className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer">
@@ -574,7 +579,7 @@ export const EmployeesPage: React.FC = () => {
               <h3 className="font-bold">{ar ? 'إضافة موظف' : 'Add Employee'}</h3>
               <button onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={handleCreate} className="grid grid-cols-2 gap-3 text-sm">
+            <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <input required placeholder="Username *" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required type="password" placeholder="Password *" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder="Full Name (EN) *" value={form.full_name_en} onChange={(e) => setForm({ ...form, full_name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
