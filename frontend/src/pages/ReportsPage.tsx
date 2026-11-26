@@ -17,7 +17,7 @@ const REPORT_EXPORTS = [
 ];
 
 export const ReportsPage: React.FC = () => {
-  const { user, lang, pick, money, selectedBranchId, notify } = useApp();
+  const { user, lang, pick, money, selectedBranchId, notify, t } = useApp();
   const [data, setData] = useState<any>(null);
   const [anFrom, setAnFrom] = useState(() => {
     const d = new Date();
@@ -381,7 +381,7 @@ export const ReportsPage: React.FC = () => {
                   <tr key={e.user_id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3">
                       <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                      <div className="text-[11px] text-slate-400 uppercase">{e.role}</div>
+                      <div className="text-[11px] text-slate-400 uppercase">{t(`role_${e.role}`)}</div>
                     </td>
                     <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{e.transactions}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-slate-600 whitespace-nowrap">{money(e.avg_ticket)}</td>
@@ -437,7 +437,7 @@ export const ReportsPage: React.FC = () => {
               <div key={idx} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                  <div className="text-slate-400 uppercase">{e.role} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
+                  <div className="text-slate-400 uppercase">{t(`role_${e.role}`)} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
                 </div>
                 <div className="font-extrabold text-teal-700">{money(e.revenue)}</div>
               </div>
