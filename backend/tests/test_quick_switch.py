@@ -95,7 +95,7 @@ class QuickSwitchTests(unittest.TestCase):
         pid = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["role"] == "pharmacist")
         for _ in range(sec.LOGIN_FREE_TRIES):
             r = self.client.post("/api/auth/switch", json={"user_id": pid, "pin": "0852"}, headers=h)
-            self.assertEqual(r.status_code, 401)
+            self.assertEqual(r.status_code, 403)
         r = self.client.post("/api/auth/switch", json={"user_id": pid, "pin": "7391"}, headers=h)
         self.assertEqual(r.status_code, 429)  # even the right PIN waits
         db = SessionLocal()
@@ -111,13 +111,12 @@ class QuickSwitchTests(unittest.TestCase):
         uid = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["role"] == "delivery")
         # delivery has no PIN yet: PIN switch refused, password works
         r = self.client.post("/api/auth/switch", json={"user_id": uid, "pin": "4821"}, headers=h)
-        self.assertEqual(r.status_code, 401)
+        self.assertEqual(r.status_code, 403)
         r = self.client.post("/api/auth/switch", json={"user_id": uid, "password": PW["delivery"]}, headers=h)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["user"]["role"], "delivery")
         r = self.client.post("/api/auth/switch", json={"user_id": uid}, headers=h)
-        self.assertEqual(r.status_code, 422 if False else r.status_code)
-        self.assertIn(r.status_code, (400, 401, 422))
+        self.assertIn(r.status_code, (400, 422))
 
     def test_cannot_switch_to_self_or_inactive(self):
         h, me = self.login("admin")
@@ -132,7 +131,7 @@ class QuickSwitchTests(unittest.TestCase):
         finally:
             db.close()
         r = self.client.post("/api/auth/switch", json={"user_id": uid, "password": "inv123"}, headers=h)
-        self.assertEqual(r.status_code, 401)
+        self.assertEqual(r.status_code, 403)
         self.assertNotIn(uid, [x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json()])
 
     def test_roster_has_no_secrets_and_is_branch_scoped(self):
@@ -153,7 +152,7 @@ class QuickSwitchTests(unittest.TestCase):
         self.assertEqual(self.client.delete(f"/api/auth/pin/{cid}", headers=hc).status_code, 403)
         self.assertEqual(self.client.delete(f"/api/auth/pin/{cid}", headers=h).status_code, 200)
         r = self.client.post("/api/auth/switch", json={"user_id": cid, "pin": "4821"}, headers=h)
-        self.assertEqual(r.status_code, 401)
+        self.assertEqual(r.status_code, 403)
 
 
 if __name__ == "__main__":

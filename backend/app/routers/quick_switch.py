@@ -129,7 +129,8 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
             user=current_user, severity="warning", request=request,
         )
         db.commit()
-        raise HTTPException(status_code=401, detail="Wrong PIN or password.")
+        # 403, not 401: a 401 would make the browser drop the CURRENT user's session.
+        raise HTTPException(status_code=403, detail="Wrong PIN or password.")
 
     if payload.pin is None and payload.password is None:
         raise HTTPException(status_code=400, detail="PIN or password required.")
