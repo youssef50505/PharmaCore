@@ -693,8 +693,15 @@ def update_medicine(
         existing = db.query(Medicine).filter(Medicine.barcode == update_data["barcode"], Medicine.id != medicine_id).first()
         if existing:
             raise HTTPException(status_code=400, detail="Another medicine already uses this barcode.")
+    price_changes = [
+        f"{f}: {getattr(med, f, None)} -> {update_data[f]}"
+        for f in ("selling_price", "purchase_price")
+        if f in update_data and getattr(med, f, None) != update_data[f]
+    ]
     for k, v in update_data.items():
         setattr(med, k, v)
+    if price_changes:
+        log_audit(db, "MEDICINE_PRICE_CHANGED", "medicine", str(med.id), f"{med.name_en}: " + "; ".join(price_changes), user=current_user, severity="warning")
 
     log_audit(db, "MEDICINE_UPDATED", "medicine", str(med.id), f"Updated fields: {', '.join(update_data.keys())}", user=current_user)
     db.commit()
