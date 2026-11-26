@@ -113,6 +113,11 @@ export const POSPage: React.FC = () => {
   const [shop, setShop] = useState<Record<string, string>>({});
   const [walkName, setWalkName] = useState('');
   const [walkPhone, setWalkPhone] = useState('');
+  const [addr, setAddr] = useState('');
+  const [orderType, setOrderType] = useState<'pickup' | 'delivery'>('pickup');
+  const [driverId, setDriverId] = useState<number | ''>('');
+  const [drivers, setDrivers] = useState<any[]>([]);
+  useEffect(() => { apiRequest<any[]>('/api/drivers').then((d) => setDrivers(d.filter((x) => x.is_active))).catch(() => {}); }, []);
   const [redeemPoints, setRedeemPoints] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<Pay>('cash');
   const [amountPaid, setAmountPaid] = useState<string>('');
@@ -272,6 +277,7 @@ export const POSPage: React.FC = () => {
   }, [customers, custQuery]);
   const chooseCustomer = (c: any) => {
     setCustomerId(c.id);
+    setAddr(c.address || '');
     setCustQuery('');
     setCustOpen(false);
     setRedeemPoints(0);
@@ -334,7 +340,7 @@ export const POSPage: React.FC = () => {
   const changeDue = hasCart ? Math.max(0, diff) : 0;
   const remaining = 0;
   const underpaid = hasCart && diff < 0;
-  const blocked = !hasCart || submitting || overCap || overSubtotal || underpaid;
+  const blocked = !hasCart || submitting || overCap || overSubtotal || underpaid || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
 
   const handleCompleteSale = async () => {
     if (blocked || submittingRef.current) return;
@@ -366,8 +372,12 @@ export const POSPage: React.FC = () => {
           payment_method: paymentMethod,
           amount_paid: paidNum,
           redeem_loyalty_points: redeemPoints,
-          // Walk-in name/phone have no field on the sale, so they are kept at the start of the notes
-          notes: [!customerId && (walkName.trim() || walkPhone.trim()) ? `${L('عميل', 'Customer')}: ${walkName.trim()} ${walkPhone.trim()}`.trim() : '', notes.trim()].filter(Boolean).join(' | '),
+          notes: notes.trim(),
+          customer_name: customerId ? '' : walkName.trim(),
+          customer_phone: customerId ? '' : walkPhone.trim(),
+          customer_address: addr.trim(),
+          order_type: orderType,
+          driver_id: orderType === 'delivery' && driverId ? driverId : null,
         }),
       });
       setCheckoutKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -380,6 +390,9 @@ export const POSPage: React.FC = () => {
       setNotes('');
       setWalkName('');
       setWalkPhone('');
+      setAddr('');
+      setOrderType('pickup');
+      setDriverId('');
       notify(L(`تم إصدار الفاتورة ${sale.invoice_number}`, `Sale completed: ${sale.invoice_number}`));
       await Promise.all([loadData(), refreshGlobal()]);
     } catch (err: any) {
@@ -443,6 +456,7 @@ export const POSPage: React.FC = () => {
       openSearch(e.key === '/' ? '' : e.key);
       return;
     }
+    if (e.altKey && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); setOrderType((o) => (o === 'delivery' ? 'pickup' : 'delivery')); return; }
     if (e.altKey && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); custRef.current?.focus(); return; }
     if (e.key === 'F2') { e.preventDefault(); openSearch(); }
     else if (e.key === 'F4') { e.preventDefault(); paidRef.current?.focus(); paidRef.current?.select(); }
@@ -563,7 +577,7 @@ export const POSPage: React.FC = () => {
                 className="w-56 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
               />
               {selectedCustomer && (
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setCustomerId(''); setCustQuery(''); setRedeemPoints(0); }} className="absolute end-1.5 top-1 text-slate-400 hover:text-rose-600 cursor-pointer text-xs">✕</button>
+                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setCustomerId(''); setCustQuery(''); setRedeemPoints(0); setAddr(''); }} className="absolute end-1.5 top-1 text-slate-400 hover:text-rose-600 cursor-pointer text-xs">✕</button>
               )}
               {custOpen && !selectedCustomer && custQuery.trim() !== '' && (
                 <div className="absolute z-40 mt-1 w-72 max-h-64 overflow-y-auto bg-white rounded-xl border border-slate-200 shadow-xl">
@@ -599,6 +613,28 @@ export const POSPage: React.FC = () => {
               placeholder={L('التليفون', 'Phone')}
               className="w-32 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs read-only:bg-slate-50"
             />
+            <input
+              value={addr}
+              maxLength={250}
+              onChange={(e) => setAddr(e.target.value)}
+              dir="auto"
+              placeholder="العنوان (إلزامي للعميل المسجل)"
+              className={`w-72 px-2 py-1 rounded-lg border bg-white text-xs ${selectedCustomer && !addr.trim() ? 'border-rose-400' : 'border-slate-200'}`}
+            />
+            <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs font-bold" role="group" aria-label="order type">
+              <button type="button" onClick={() => setOrderType('pickup')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'pickup' ? 'bg-teal-700 text-white' : 'bg-white text-slate-600'}`}>استلام من الصيدلية</button>
+              <button type="button" onClick={() => setOrderType('delivery')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'delivery' ? 'bg-amber-600 text-white' : 'bg-white text-slate-600'}`}>توصيل (Alt+D)</button>
+            </div>
+            {orderType === 'delivery' && (
+              <select
+                value={driverId}
+                onChange={(e) => setDriverId(e.target.value ? Number(e.target.value) : '')}
+                className={`px-2 py-1 rounded-lg border bg-white text-xs ${driverId ? 'border-slate-200' : 'border-rose-400'}`}
+              >
+                <option value="">اختر السائق *</option>
+                {drivers.map((d) => <option key={d.id} value={d.id}>{d.name}{d.phone ? ` • ${d.phone}` : ''}</option>)}
+              </select>
+            )}
             <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('نقاط', 'Points')}</b> {selectedCustomer ? selectedCustomer.loyalty_points : '-'}</span>
             <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('فاتورة', 'Inv.')}</b> {L('تلقائي', 'Auto')}</span>
             <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('التاريخ', 'Date')}</b> {new Date().toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB')}</span>
@@ -933,7 +969,7 @@ export const POSPage: React.FC = () => {
                       <div className="font-mono text-xs font-bold text-teal-700">{s.invoice_number}</div>
                       <div className="text-[11px] text-slate-400">{new Date(s.created_at).toLocaleString()}</div>
                     </td>
-                    <td className="px-4 py-3 text-xs">{(s.customer_name_en || s.customer_name_ar)}</td>
+                    <td className="px-4 py-3 text-xs">{s.customer_name || (s.customer_name_en || s.customer_name_ar)}{s.order_type === 'delivery' && <span className="ms-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">توصيل{s.driver_name ? ` • ${s.driver_name}` : ''}</span>}</td>
                     <td className="px-4 py-3 text-xs">{pick(s.cashier_name_en, s.cashier_name_ar)}</td>
                     <td className="px-4 py-3 text-xs uppercase font-semibold">{s.payment_method}</td>
                     <td className="px-4 py-3 text-end font-bold">{money(s.total_amount)}</td>
@@ -956,7 +992,7 @@ export const POSPage: React.FC = () => {
                           <Printer className="w-4 h-4" />
                         </button>
                         <button
-                          onClick={() => apiDownload(`/api/sales/${s.id}/receipt/pdf`, `${s.invoice_number}.pdf`)}
+                          onClick={() => setReceiptSale(s)}
                           className="p-1.5 rounded-lg hover:bg-teal-50 text-teal-700 cursor-pointer"
                           title="Download PDF"
                         >
@@ -1003,6 +1039,17 @@ export const POSPage: React.FC = () => {
                 <div className="font-mono font-bold text-teal-700 mt-1">{receiptSale.invoice_number}</div>
                 <div className="text-[11px] text-slate-400">{new Date(receiptSale.created_at).toLocaleString()}</div>
               </div>
+              <div className="text-center text-[11px] font-bold border-b border-dashed border-slate-300 pb-2" dir="auto">
+                {receiptSale.order_type === 'delivery' ? `${L('توصيل', 'Delivery')}${receiptSale.driver_name ? ` • ${L('السائق', 'Driver')}: ${receiptSale.driver_name}` : ''}` : L('استلام من الصيدلية', 'Pickup')}
+              </div>
+              {(receiptSale.customer_name || receiptSale.customer_phone || receiptSale.customer_address) && (
+                <div className="space-y-0.5 text-[11px] border-b border-dashed border-slate-300 pb-2" dir="auto">
+                  {receiptSale.customer_code && <div><b>{L('كود العميل', 'Customer code')}:</b> {receiptSale.customer_code}</div>}
+                  {receiptSale.customer_name && <div><b>{L('العميل', 'Customer')}:</b> {receiptSale.customer_name}</div>}
+                  {receiptSale.customer_phone && <div><b>{L('التليفون', 'Phone')}:</b> <span dir="ltr">{receiptSale.customer_phone}</span></div>}
+                  {receiptSale.customer_address && <div><b>{L('العنوان', 'Address')}:</b> {receiptSale.customer_address}</div>}
+                </div>
+              )}
               <div className="space-y-1.5">
                 {receiptSale.items.map((it) => (
                   <div key={it.id} className="flex justify-between gap-2">
@@ -1054,7 +1101,7 @@ export const POSPage: React.FC = () => {
                 {t('print')}
               </button>
               <button
-                onClick={() => apiDownload(`/api/sales/${receiptSale.id}/receipt/pdf`, `${receiptSale.invoice_number}.pdf`)}
+                onClick={() => { notify(L('اختر "حفظ كـ PDF" من نافذة الطباعة', 'Choose "Save as PDF" in the print window'), 'info' as any); window.print(); }}
                 className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <FileDown className="w-4 h-4" />

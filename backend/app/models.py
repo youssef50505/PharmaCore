@@ -239,6 +239,16 @@ class SupplierPayment(Base):
     supplier = relationship("Supplier")
 
 
+class Driver(Base):
+    __tablename__ = "drivers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(140), nullable=False)
+    phone = Column(String(40), default="")
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=local_now)
+
+
 class Customer(Base):
     __tablename__ = "customers"
 
@@ -280,6 +290,12 @@ class Sale(Base):
     loyalty_points_earned = Column(Integer, default=0)
     loyalty_points_redeemed = Column(Integer, default=0)
     notes = Column(String(255), default="")
+    customer_name = Column(String(140), default="")
+    customer_phone = Column(String(40), default="")
+    customer_address = Column(String(255), default="")
+    order_type = Column(String(20), default="pickup")
+    driver_id = Column(Integer, nullable=True)
+    driver_name = Column(String(140), default="")
     created_at = Column(DateTime, default=local_now, index=True)
 
     branch = relationship("Branch")

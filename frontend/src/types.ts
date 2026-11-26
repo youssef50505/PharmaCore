@@ -100,6 +100,13 @@ export interface SaleRecord {
   loyalty_points_earned: number;
   loyalty_points_redeemed: number;
   notes: string;
+  customer_name?: string;
+  customer_phone?: string;
+  customer_address?: string;
+  customer_code?: string;
+  order_type?: string;
+  driver_id?: number | null;
+  driver_name?: string;
   wallet_fee?: number;
   created_at: string;
   items: {

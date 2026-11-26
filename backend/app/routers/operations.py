@@ -9,6 +9,7 @@ from ..database import WRITE_LOCK, get_db
 from ..models import (
     Branch,
     Customer,
+    Driver,
     Expense,
     Medicine,
     MedicineBatch,
@@ -769,7 +770,7 @@ def list_customers(
     if search.strip():
         like = f"%{search.strip()}%"
         import re as _re
-        conds = [Customer.name_en.ilike(like), Customer.name_ar.ilike(like), Customer.phone.ilike(like)]
+        conds = [Customer.name_en.ilike(like), Customer.name_ar.ilike(like), Customer.phone.ilike(like), Customer.address.ilike(like)]
         # Customer code = sequential number (the id: 1, 2, 3...): searching "7" finds customer #7 exactly
         m_code = _re.match(r"^\s*#?0*(\d+)\s*$", search.strip(), _re.I)
         if m_code:
@@ -879,3 +880,56 @@ def customer_purchases(
         for s in sales
     ]
 
+
+
+# =========================
+# DELIVERY DRIVERS
+# =========================
+from pydantic import BaseModel as _BM
+
+
+class _DriverIn(_BM):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+def _driver_out(d: Driver) -> dict:
+    return {"id": d.id, "name": d.name, "phone": d.phone or "", "is_active": bool(d.is_active)}
+
+
+@router.get("/api/drivers")
+def list_drivers(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return [_driver_out(d) for d in db.query(Driver).order_by(Driver.is_active.desc(), Driver.name.asc()).all()]
+
+
+@router.post("/api/drivers")
+def create_driver(payload: _DriverIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    if current_user.role not in ("admin", "pharmacist"):
+        raise HTTPException(status_code=403, detail="Only administrators or pharmacists can manage drivers.")
+    name = (payload.name or "").strip()
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="اسم السائق مطلوب.")
+    d = Driver(name=name[:140], phone=(payload.phone or "").strip()[:40], is_active=True)
+    db.add(d)
+    db.commit()
+    db.refresh(d)
+    return _driver_out(d)
+
+
+@router.put("/api/drivers/{driver_id}")
+def update_driver(driver_id: int, payload: _DriverIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    if current_user.role not in ("admin", "pharmacist"):
+        raise HTTPException(status_code=403, detail="Only administrators or pharmacists can manage drivers.")
+    d = db.query(Driver).filter(Driver.id == driver_id).first()
+    if not d:
+        raise HTTPException(status_code=404, detail="Driver not found.")
+    if payload.name is not None and len(payload.name.strip()) >= 2:
+        d.name = payload.name.strip()[:140]
+    if payload.phone is not None:
+        d.phone = payload.phone.strip()[:40]
+    if payload.is_active is not None:
+        d.is_active = payload.is_active
+    db.commit()
+    db.refresh(d)
+    return _driver_out(d)

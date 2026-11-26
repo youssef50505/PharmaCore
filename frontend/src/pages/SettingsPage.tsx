@@ -37,6 +37,23 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const [drivers, setDrivers] = useState<any[]>([]);
+  const [drvName, setDrvName] = useState('');
+  const [drvPhone, setDrvPhone] = useState('');
+  const loadDrivers = () => apiRequest<any[]>('/api/drivers').then(setDrivers).catch(() => {});
+  useEffect(() => { loadDrivers(); }, []);
+  const addDriver = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/drivers', { method: 'POST', body: JSON.stringify({ name: drvName, phone: drvPhone }) });
+      setDrvName(''); setDrvPhone(''); loadDrivers();
+    } catch (err: any) { notify(err.message, 'error'); }
+  };
+  const toggleDriver = async (d: any) => {
+    try { await apiRequest(`/api/drivers/${d.id}`, { method: 'PUT', body: JSON.stringify({ is_active: !d.is_active }) }); loadDrivers(); }
+    catch (err: any) { notify(err.message, 'error'); }
+  };
+
   const setField = (k: string, v: string) => setSettings((prev) => ({ ...prev, [k]: v }));
 
   return (
@@ -140,6 +157,24 @@ export const SettingsPage: React.FC = () => {
             </div>
           )}
         </form>
+      </div>
+      <div className="bg-white rounded-2xl border border-slate-200 p-6">
+        <h3 className="font-bold text-slate-900 mb-1">سواقين التوصيل</h3>
+        <p className="text-xs text-slate-500 mb-4">القايمة اللي بتظهر في الفاتورة عند اختيار "توصيل"</p>
+        <form onSubmit={addDriver} className="flex flex-wrap gap-2 mb-4">
+          <input required dir="auto" value={drvName} onChange={(e) => setDrvName(e.target.value)} placeholder="اسم السائق *" className="flex-1 min-w-[160px] px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+          <input dir="ltr" value={drvPhone} onChange={(e) => setDrvPhone(e.target.value)} placeholder="التليفون" className="w-40 px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+          <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">إضافة سائق</button>
+        </form>
+        <div className="divide-y divide-slate-100">
+          {drivers.length === 0 && <div className="text-xs text-slate-400 py-2">مفيش سواقين لسه</div>}
+          {drivers.map((d) => (
+            <div key={d.id} className="flex items-center justify-between py-2 text-sm">
+              <div className={d.is_active ? '' : 'opacity-50'}><span className="font-semibold">{d.name}</span> <span className="text-slate-400 text-xs" dir="ltr">{d.phone}</span></div>
+              <button type="button" onClick={() => toggleDriver(d)} className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${d.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{d.is_active ? 'نشط' : 'متوقف'}</button>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
