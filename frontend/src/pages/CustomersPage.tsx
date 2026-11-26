@@ -12,7 +12,6 @@ export const CustomersPage: React.FC = () => {
   const [purchases, setPurchases] = useState<any[]>([]);
   const [form, setForm] = useState({
     name_en: '',
-    name_ar: '',
     phone: '',
     email: '',
     address: '',
@@ -41,7 +40,7 @@ export const CustomersPage: React.FC = () => {
       });
       notify('Customer added');
       setModalOpen(false);
-      setForm({ name_en: '', name_ar: '', phone: '', email: '', address: '', allergies: '', chronic_conditions: '', notes: '', next_refill_date: '' });
+      setForm({ name_en: '', phone: '', email: '', address: '', allergies: '', chronic_conditions: '', notes: '', next_refill_date: '' });
       load();
     } catch (err: any) {
       notify(err.message, 'error');
@@ -81,7 +80,7 @@ export const CustomersPage: React.FC = () => {
             <div>
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="font-bold text-slate-900">{pick(c.name_en, c.name_ar)}</h3>
+                  <h3 className="font-bold text-slate-900">{(c.name_en || c.name_ar)}</h3>
                   <div className="text-xs font-mono text-slate-500 mt-0.5"><span className="inline-block px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 font-bold me-1.5">{c.code}</span>{c.phone}</div>
                 </div>
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
@@ -133,8 +132,7 @@ export const CustomersPage: React.FC = () => {
               <button onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSave} className="grid grid-cols-2 gap-3 text-sm">
-              <input required placeholder="English Name *" value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="الاسم بالعربية" value={form.name_ar} onChange={(e) => setForm({ ...form, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required dir="auto" placeholder="اسم العميل (بالعربي) *" value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder="Phone Number *" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder="Allergies (e.g. Penicillin)" value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
@@ -155,7 +153,7 @@ export const CustomersPage: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl w-full max-w-xl max-h-[80vh] overflow-y-auto p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">{pick(historyCust.name_en, historyCust.name_ar)} — Purchases</h3>
+              <h3 className="font-bold">{(historyCust.name_en || historyCust.name_ar)} — Purchases</h3>
               <button onClick={() => setHistoryCust(null)}><X className="w-5 h-5" /></button>
             </div>
             <div className="space-y-3">

@@ -544,7 +544,7 @@ export const POSPage: React.FC = () => {
             <div className="relative">
               <input
                 ref={custRef}
-                value={selectedCustomer ? `${selectedCustomer.code || ''} • ${pick(selectedCustomer.name_en, selectedCustomer.name_ar)}` : custQuery}
+                value={selectedCustomer ? `${selectedCustomer.code || ''} • ${(selectedCustomer.name_en || selectedCustomer.name_ar)}` : custQuery}
                 onFocus={(e) => { setCustOpen(true); if (selectedCustomer) e.target.select(); }}
                 onBlur={() => setTimeout(() => setCustOpen(false), 150)}
                 onChange={(e) => {
@@ -577,7 +577,7 @@ export const POSPage: React.FC = () => {
                       className={`w-full text-start px-3 py-1.5 flex items-center gap-2 cursor-pointer ${i === custHi ? 'bg-teal-50' : 'hover:bg-slate-50'}`}
                     >
                       <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 font-bold">{c.code}</span>
-                      <span className="flex-1 truncate font-semibold text-slate-800">{pick(c.name_en, c.name_ar)}</span>
+                      <span className="flex-1 truncate font-semibold text-slate-800">{(c.name_en || c.name_ar)}</span>
                       <span className="text-slate-400" dir="ltr">{c.phone}</span>
                     </button>
                   ))}
@@ -585,10 +585,10 @@ export const POSPage: React.FC = () => {
               )}
             </div>
             <input
-              value={selectedCustomer ? pick(selectedCustomer.name_en, selectedCustomer.name_ar) : walkName}
+              value={selectedCustomer ? (selectedCustomer.name_en || selectedCustomer.name_ar) : walkName}
               readOnly={!!selectedCustomer}
               onChange={(e) => setWalkName(e.target.value)}
-              placeholder={L('اسم العميل', 'Customer name')}
+              dir="auto" placeholder="اسم العميل"
               className="w-36 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs read-only:bg-slate-50"
             />
             <input
@@ -933,7 +933,7 @@ export const POSPage: React.FC = () => {
                       <div className="font-mono text-xs font-bold text-teal-700">{s.invoice_number}</div>
                       <div className="text-[11px] text-slate-400">{new Date(s.created_at).toLocaleString()}</div>
                     </td>
-                    <td className="px-4 py-3 text-xs">{pick(s.customer_name_en, s.customer_name_ar)}</td>
+                    <td className="px-4 py-3 text-xs">{(s.customer_name_en || s.customer_name_ar)}</td>
                     <td className="px-4 py-3 text-xs">{pick(s.cashier_name_en, s.cashier_name_ar)}</td>
                     <td className="px-4 py-3 text-xs uppercase font-semibold">{s.payment_method}</td>
                     <td className="px-4 py-3 text-end font-bold">{money(s.total_amount)}</td>
