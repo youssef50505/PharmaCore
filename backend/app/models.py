@@ -62,6 +62,9 @@ class User(Base):
     # (capabilities like "see_profit" or pages like "page:finance"). Deny beats allow.
     perm_allow = Column(Text, default="[]")
     perm_deny = Column(Text, default="[]")
+    # Session version: tokens carry it as "tv" and a mismatch rejects the token.
+    # Bumped when the password changes, so a password change ends every earlier session.
+    token_version = Column(Integer, nullable=False, default=0)
     last_login = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=local_now)
 

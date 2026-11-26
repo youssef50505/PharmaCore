@@ -21,7 +21,7 @@ def _apply_safe_sqlite_migrations():
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
         "leaves": [("hours", "FLOAT")],
         "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1")],
-        "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'")],
+        "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'"), ("token_version", "INTEGER NOT NULL DEFAULT 0")],
     }
     fresh_units = False
     with engine.begin() as conn:

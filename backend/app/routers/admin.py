@@ -368,6 +368,7 @@ def update_user(
     pwd = data.pop("password", None)
     if pwd:
         u.password_hash = hash_password(pwd)
+        u.token_version = int(u.token_version or 0) + 1  # an admin reset ends the user's earlier sessions too
     for k, v in data.items():
         setattr(u, k, v)
     log_audit(db, "USER_UPDATED", "user", str(u.id), f"Updated user {u.username}", user=current_user)

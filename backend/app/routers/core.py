@@ -147,6 +147,7 @@ def change_password(
         raise HTTPException(status_code=400, detail="The new password must be different.")
     clear_failed_logins(key)
     current_user.password_hash = hash_password(payload.new_password)
+    current_user.token_version = int(current_user.token_version or 0) + 1  # end every earlier session
     log_audit(db, "PASSWORD_CHANGED", "user", str(current_user.id), f"{current_user.username} changed his password.", user=current_user, request=request)
     db.commit()
     return {"status": "changed"}
