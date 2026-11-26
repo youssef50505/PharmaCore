@@ -67,3 +67,15 @@
 - `require_purchase_access` على إنشاء واستلام أوامر الشراء، وبيحترم `can_purchase()` بما فيها إعداد الـ assistant.
 - `branch_scope` بيقيد أي مستخدم مش admin على فرعه هو بس (query وbody)، و"كل الفروع" للـ admin بس.
 - إخفاء الربح بيتم في الـ dashboard والتقارير وتصدير المالية: أي حد مش `admin` مبيلاقيش الأرقام دي أصلا في الرد.
+
+## صلاحيات لكل موظف (Overrides)
+
+فوق الدور، المالك يقدر يزود أو يمنع صلاحيات لموظف معين (`perm_allow` / `perm_deny`) من صفحة الموظفين.
+- المفاتيح: الحقوق (`see_profit`, `close_shift`, `see_expected_cash`, `manage_staff`, `view_staff`, `purchases`, `finance`) والصفحات (`page:<اسم>`).
+- المنع يغلب السماح، والسماح يغلب افتراضي الدور.
+- بتتطبق في السيرفر عن طريق `require_capability`، مش في القايمة بس.
+- الـ endpoint: `PUT /api/users/{id}/permissions`.
+
+## الداشبورد حسب الدور
+
+`role_view` في رد `/api/dashboard/summary`: مالك `owner`، مدير شيفت `shift`، صيدلي/مساعد/كاشير `sales`، ديليفري `hours`، مسؤول مخزون `stock`. الربح والتكلفة للمالك بس.
