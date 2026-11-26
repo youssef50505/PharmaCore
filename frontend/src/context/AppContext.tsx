@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiRequest, getStoredToken, setStoredToken } from '../api';
+import { apiRequest, getStoredToken, setActiveUserId, setStoredToken } from '../api';
 import { formatEGP, Lang, pickLang, translate } from '../i18n';
 import { AuthUser, BranchItem, PageId } from '../types';
 import { restoreDrafts, stashDrafts } from '../userDrafts';
@@ -117,9 +117,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return null;
       });
     };
+    // Another tab switched the person on this shared device: show who is really logged in now.
+    const onMismatch = async () => {
+      try {
+        const me = await apiRequest<AuthUser>('/api/auth/me');
+        setActiveUserId(me.id);
+        setUser(me);
+        setPage(firstPage(me));
+        notify(translate(localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar', 'user_changed_notice'), 'error');
+      } catch {
+        setUser(null);
+      }
+    };
     window.addEventListener('pharmacore:unauthorized', onUnauthorized);
-    return () => window.removeEventListener('pharmacore:unauthorized', onUnauthorized);
-  }, [refreshGlobal]);
+    window.addEventListener('pharmacore:user-mismatch', onMismatch);
+    return () => {
+      window.removeEventListener('pharmacore:unauthorized', onUnauthorized);
+      window.removeEventListener('pharmacore:user-mismatch', onMismatch);
+    };
+  }, [refreshGlobal, notify]);
+
+  useEffect(() => {
+    setActiveUserId(user ? user.id : null);
+  }, [user]);
 
   const loginSuccess = useCallback(
     (token: string, u: AuthUser) => {
