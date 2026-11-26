@@ -62,7 +62,7 @@ export const CustomersPage: React.FC = () => {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={lang === 'ar' ? 'بحث باسم العميل أو رقم الهاتف...' : 'Search customers by name or phone...'}
+            placeholder={lang === 'ar' ? 'بحث بكود العميل أو الاسم أو التليفون...' : 'Search by customer code, name or phone...'}
             className="w-full ps-10 pe-4 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:border-teal-600"
           />
         </div>
@@ -82,7 +82,7 @@ export const CustomersPage: React.FC = () => {
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h3 className="font-bold text-slate-900">{pick(c.name_en, c.name_ar)}</h3>
-                  <div className="text-xs font-mono text-slate-500 mt-0.5">{c.phone}</div>
+                  <div className="text-xs font-mono text-slate-500 mt-0.5"><span className="inline-block px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 font-bold me-1.5">{c.code}</span>{c.phone}</div>
                 </div>
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
                   <Award className="w-3.5 h-3.5" />
@@ -184,3 +184,4 @@ export const CustomersPage: React.FC = () => {
     </div>
   );
 };
+

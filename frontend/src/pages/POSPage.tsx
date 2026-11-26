@@ -105,6 +105,12 @@ export const POSPage: React.FC = () => {
   const [customerId, setCustomerId] = useState<number | ''>('');
   const [invoiceDiscount, setInvoiceDiscount] = useState(0);
   const [notes, setNotes] = useState('');
+  const [copies, setCopies] = useState(1);
+  const [custQuery, setCustQuery] = useState('');
+  const [custOpen, setCustOpen] = useState(false);
+  const [custHi, setCustHi] = useState(0);
+  const custRef = useRef<HTMLInputElement>(null);
+  const [shop, setShop] = useState<Record<string, string>>({});
   const [walkName, setWalkName] = useState('');
   const [walkPhone, setWalkPhone] = useState('');
   const [redeemPoints, setRedeemPoints] = useState(0);
@@ -141,6 +147,10 @@ export const POSPage: React.FC = () => {
   useEffect(() => {
     loadData();
   }, [activeBranchId]);
+
+  useEffect(() => {
+    apiRequest<Record<string, string>>('/api/settings').then(setShop).catch(() => {});
+  }, [receiptSale]);
 
   useEffect(() => {
     localStorage.setItem('pharmacore_held_carts', JSON.stringify(held));
@@ -244,6 +254,29 @@ export const POSPage: React.FC = () => {
   }, [medicines, search]);
 
   useEffect(() => setHi(0), [search]);
+
+  const custMatches = useMemo(() => {
+    const q = custQuery.trim().toLowerCase();
+    if (!q) return [] as any[];
+    const digits = q.replace(/^c-?/, '').replace(/^0+/, '');
+    return customers
+      .filter(
+        (c) =>
+          (c.code || '').toLowerCase().includes(q) ||
+          (/^\d+$/.test(digits) && String(c.id) === digits) ||
+          (c.name_en || '').toLowerCase().includes(q) ||
+          (c.name_ar || '').toLowerCase().includes(q) ||
+          (c.phone || '').includes(q)
+      )
+      .slice(0, 8);
+  }, [customers, custQuery]);
+  const chooseCustomer = (c: any) => {
+    setCustomerId(c.id);
+    setCustQuery('');
+    setCustOpen(false);
+    setRedeemPoints(0);
+    custRef.current?.blur();
+  };
 
   const openSearch = (seed = '') => {
     setSearch(seed);
@@ -410,6 +443,7 @@ export const POSPage: React.FC = () => {
       openSearch(e.key === '/' ? '' : e.key);
       return;
     }
+    if (e.altKey && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); custRef.current?.focus(); return; }
     if (e.key === 'F2') { e.preventDefault(); openSearch(); }
     else if (e.key === 'F4') { e.preventDefault(); paidRef.current?.focus(); paidRef.current?.select(); }
     else if (e.key === 'F6') { e.preventDefault(); holdCart(); }
@@ -507,17 +541,49 @@ export const POSPage: React.FC = () => {
         <div className="space-y-3">
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
-            <select
-              value={customerId}
-              onChange={(e) => { setCustomerId(e.target.value ? Number(e.target.value) : ''); setRedeemPoints(0); }}
-              className="w-44 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
-              title={L('العميل', 'Customer')}
-            >
-              <option value="">{L('عميل نقدي', 'Walk-in Customer')}</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>{pick(c.name_en, c.name_ar)}</option>
-              ))}
-            </select>
+            <div className="relative">
+              <input
+                ref={custRef}
+                value={selectedCustomer ? `${selectedCustomer.code || ''} • ${pick(selectedCustomer.name_en, selectedCustomer.name_ar)}` : custQuery}
+                onFocus={(e) => { setCustOpen(true); if (selectedCustomer) e.target.select(); }}
+                onBlur={() => setTimeout(() => setCustOpen(false), 150)}
+                onChange={(e) => {
+                  if (customerId) { setCustomerId(''); setRedeemPoints(0); }
+                  setCustQuery(e.target.value);
+                  setCustHi(0);
+                  setCustOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') { e.preventDefault(); setCustHi((h) => Math.min(h + 1, custMatches.length - 1)); }
+                  else if (e.key === 'ArrowUp') { e.preventDefault(); setCustHi((h) => Math.max(h - 1, 0)); }
+                  else if (e.key === 'Enter') { e.preventDefault(); if (custMatches[custHi]) chooseCustomer(custMatches[custHi]); }
+                  else if (e.key === 'Escape') { setCustOpen(false); (e.target as HTMLInputElement).blur(); }
+                }}
+                placeholder={L('عميل: كود / اسم / تليفون (Alt+C)', 'Customer: code / name / phone (Alt+C)')}
+                className="w-56 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
+              />
+              {selectedCustomer && (
+                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setCustomerId(''); setCustQuery(''); setRedeemPoints(0); }} className="absolute end-1.5 top-1 text-slate-400 hover:text-rose-600 cursor-pointer text-xs">✕</button>
+              )}
+              {custOpen && !selectedCustomer && custQuery.trim() !== '' && (
+                <div className="absolute z-40 mt-1 w-72 max-h-64 overflow-y-auto bg-white rounded-xl border border-slate-200 shadow-xl">
+                  {custMatches.length === 0 && <div className="px-3 py-2 text-slate-400">{L('مفيش عميل بالبيانات دي (هيتسجل كعميل نقدي)', 'No match (kept as walk-in)')}</div>}
+                  {custMatches.map((c, i) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => chooseCustomer(c)}
+                      className={`w-full text-start px-3 py-1.5 flex items-center gap-2 cursor-pointer ${i === custHi ? 'bg-teal-50' : 'hover:bg-slate-50'}`}
+                    >
+                      <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 font-bold">{c.code}</span>
+                      <span className="flex-1 truncate font-semibold text-slate-800">{pick(c.name_en, c.name_ar)}</span>
+                      <span className="text-slate-400" dir="ltr">{c.phone}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <input
               value={selectedCustomer ? pick(selectedCustomer.name_en, selectedCustomer.name_ar) : walkName}
               readOnly={!!selectedCustomer}
@@ -923,9 +989,16 @@ export const POSPage: React.FC = () => {
               <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'إيصال البيع' : 'Sales Receipt'}</h3>
               <button onClick={() => setReceiptSale(null)} className="p-1 rounded-lg hover:bg-slate-100"><X className="w-5 h-5" /></button>
             </div>
-            <div className="print-area p-4 rounded-2xl border border-dashed border-slate-300 space-y-3 text-xs">
+            <div className="print-area">
+            {Array.from({ length: copies }).map((_, ci) => (
+            <div
+              key={ci}
+              className={`p-4 rounded-2xl border border-dashed border-slate-300 space-y-3 text-xs ${ci === 0 ? '' : 'hidden print:block'}`}
+              style={ci < copies - 1 ? { breakAfter: 'page' } : undefined}
+            >
               <div className="text-center border-b border-dashed border-slate-300 pb-3">
-                <div className="font-extrabold text-base text-slate-900">PharmaCore Pharmacy • صيدلية فارما كور</div>
+                {shop.pharmacy_logo && <img src={shop.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />}
+                <div className="font-extrabold text-base text-slate-900">{shop.pharmacy_name_en || 'PharmaCore Pharmacy'}{shop.pharmacy_name_ar ? ` • ${shop.pharmacy_name_ar}` : ' • صيدلية فارما كور'}</div>
                 <div className="text-slate-500 mt-0.5">{pick(receiptSale.branch_name_en, receiptSale.branch_name_ar)}</div>
                 <div className="font-mono font-bold text-teal-700 mt-1">{receiptSale.invoice_number}</div>
                 <div className="text-[11px] text-slate-400">{new Date(receiptSale.created_at).toLocaleString()}</div>
@@ -957,8 +1030,22 @@ export const POSPage: React.FC = () => {
                 {lang === 'ar' ? 'نتمنى لكم دوام الصحة والعافية!' : 'Wishing you good health! Keep medicines out of reach of children.'}
               </div>
             </div>
+            ))}
+            </div>
 
-            <div className="flex gap-2 mt-4">
+            <div className="flex items-center gap-2 mt-4">
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 shrink-0">
+                {lang === 'ar' ? 'عدد النسخ' : 'Copies'}
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={copies}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setCopies(Math.min(10, Math.max(1, Math.floor(Number(e.target.value) || 1))))}
+                  className="w-14 text-center py-1.5 rounded-lg border border-slate-300 font-bold"
+                />
+              </label>
               <button
                 onClick={() => window.print()}
                 className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"

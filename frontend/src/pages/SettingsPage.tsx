@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Save, Languages, Sparkles } from 'lucide-react';
 import { apiRequest } from '../api';
+import { shrinkImage } from '../components/MedImage';
 import { useApp } from '../context/AppContext';
 
 export const SettingsPage: React.FC = () => {
@@ -25,6 +26,17 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const logoRef = React.useRef<HTMLInputElement>(null);
+  const saveLogo = async (value: string) => {
+    try {
+      await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: { pharmacy_logo: value } }) });
+      setSettings((prev) => ({ ...prev, pharmacy_logo: value }));
+      notify(value ? (lang === 'ar' ? 'تم حفظ الشعار' : 'Logo saved') : (lang === 'ar' ? 'تم حذف الشعار' : 'Logo removed'));
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
   const setField = (k: string, v: string) => setSettings((prev) => ({ ...prev, [k]: v }));
 
   return (
@@ -44,6 +56,42 @@ export const SettingsPage: React.FC = () => {
             {lang === 'en' ? 'Switch to Arabic (RTL)' : 'التبديل إلى الإنجليزية (LTR)'}
           </button>
         </div>
+
+        {user?.role === 'admin' && (
+          <div className="mb-5 flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-dashed border-slate-300">
+            <div className="w-20 h-20 rounded-xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden">
+              {settings.pharmacy_logo ? <img src={settings.pharmacy_logo} alt="" className="max-w-full max-h-full object-contain" /> : <span className="text-[10px] text-slate-400">LOGO</span>}
+            </div>
+            <div className="flex-1">
+              <div className="text-xs font-semibold text-slate-700">{lang === 'ar' ? 'شعار الصيدلية (اختياري)' : 'Pharmacy logo (optional)'}</div>
+              <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'بيظهر على الإيصال المطبوع. بيتصغّر تلقائياً.' : 'Shown on the printed receipt. Resized automatically.'}</div>
+            </div>
+            <input
+              ref={logoRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                try {
+                  await saveLogo(await shrinkImage(f, 240));
+                } catch {
+                  notify(lang === 'ar' ? 'تعذّر قراءة الصورة' : 'Could not read the image', 'error');
+                }
+                e.target.value = '';
+              }}
+            />
+            <button type="button" onClick={() => logoRef.current?.click()} className="px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">
+              {lang === 'ar' ? 'رفع شعار' : 'Upload logo'}
+            </button>
+            {settings.pharmacy_logo && (
+              <button type="button" onClick={() => saveLogo('')} className="px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200 text-xs font-bold cursor-pointer">
+                {lang === 'ar' ? 'حذف الشعار' : 'Remove logo'}
+              </button>
+            )}
+          </div>
+        )}
 
         <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
           <div>
@@ -113,3 +161,4 @@ export const SettingsPage: React.FC = () => {
     </div>
   );
 };
+
