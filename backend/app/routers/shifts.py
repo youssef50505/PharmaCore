@@ -18,6 +18,8 @@ from ..models import AuditLog, Branch, Expense, Sale, Shift, ShiftHandover, Shif
 from ..permissions import can_close_shift, can_see_expected_cash
 from ..schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
 from ..security import get_current_user, log_audit
+from ..sessions import close_session, shared_mode_on
+from ..models import WorkSession
 from ..services import D, money_float, money_round
 
 router = APIRouter()
@@ -246,6 +248,12 @@ def close_shift(
         shift.closed_session_id = current_session_id()
         shift.status = "closed"
         shift.notes = payload.notes.strip()
+        if shared_mode_on(db):
+            # the work day of the other members ends with the shift; the person closing keeps their own session
+            ids = [m.user_id for m in shift.members if m.user_id != current_user.id]
+            if ids:
+                for ws in db.query(WorkSession).filter(WorkSession.user_id.in_(ids), WorkSession.status == "open").all():
+                    close_session(db, ws, "shift_close", actor=current_user)
         log_audit(db, "SHIFT_CLOSED", "shift", str(shift.id),
                   f"Expected {shift.expected_cash:.2f}, counted {shift.counted_cash:.2f}, difference {shift.difference:.2f}. Reason: {reason}",
                   user=current_user, severity="warning" if abs(shift.difference) >= 0.01 else "info")
