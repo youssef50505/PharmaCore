@@ -118,22 +118,22 @@ export const BarcodeStudioPage: React.FC = () => {
                 <svg ref={barcodeSvgRef} />
               </div>
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200">
-                <div className="text-[11px] font-bold text-slate-500 mb-1">INTERNAL QR CODE</div>
+                <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'رمز QR الداخلي' : 'INTERNAL QR CODE'}</div>
                 {qrDataUrl && <img src={qrDataUrl} alt="Medicine QR" className="w-32 h-32" />}
               </div>
             </div>
 
             <div className="grid grid-cols-3 gap-3 text-center text-xs">
               <div className="p-3 rounded-xl bg-slate-50">
-                <div className="text-slate-400">Price</div>
+                <div className="text-slate-400">{lang === 'ar' ? 'السعر' : 'Price'}</div>
                 <div className="font-extrabold text-teal-700 mt-0.5">{money(selected.selling_price)}</div>
               </div>
               <div className="p-3 rounded-xl bg-slate-50">
-                <div className="text-slate-400">Available</div>
+                <div className="text-slate-400">{lang === 'ar' ? 'المتاح' : 'Available'}</div>
                 <div className="font-extrabold text-slate-900 mt-0.5">{selected.available_quantity}</div>
               </div>
               <div className="p-3 rounded-xl bg-slate-50">
-                <div className="text-slate-400">FEFO Expiry</div>
+                <div className="text-slate-400">{lang === 'ar' ? 'أقرب صلاحية (FEFO)' : 'FEFO Expiry'}</div>
                 <div className="font-extrabold text-slate-900 mt-0.5">{selected.nearest_expiry || '-'}</div>
               </div>
             </div>

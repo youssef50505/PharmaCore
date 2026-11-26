@@ -68,7 +68,7 @@ export const BranchesPage: React.FC = () => {
       <div className="flex items-center justify-between">
         <div>
           <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'فروع الصيدلية والمقارنة' : 'Pharmacy Branches & Performance'}</h3>
-          <p className="text-xs text-slate-500">Centralized database with isolated per-branch FEFO inventories</p>
+          <p className="text-xs text-slate-500">{lang === 'ar' ? 'قاعدة بيانات مركزية مع مخزون FEFO مستقل لكل فرع' : 'Centralized database with isolated per-branch FEFO inventories'}</p>
         </div>
         {user?.role === 'admin' && (
           <button
@@ -100,12 +100,12 @@ export const BranchesPage: React.FC = () => {
             <div className="text-xs text-slate-500">{b.address} • {b.phone}</div>
             <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-100 text-xs">
               <div className="p-2.5 rounded-xl bg-slate-50">
-                <div className="text-slate-400">Sales</div>
+                <div className="text-slate-400">{lang === 'ar' ? 'المبيعات' : 'Sales'}</div>
                 <div className="font-extrabold text-teal-700">{money(b.total_sales)}</div>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50">
-                <div className="text-slate-400">Active Stock</div>
-                <div className="font-extrabold text-slate-900">{b.active_stock_units.toLocaleString()} units</div>
+                <div className="text-slate-400">{lang === 'ar' ? 'المخزون المتاح' : 'Active Stock'}</div>
+                <div className="font-extrabold text-slate-900">{b.active_stock_units.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')} {lang === 'ar' ? 'عبوة' : 'units'}</div>
               </div>
             </div>
           </div>
@@ -121,26 +121,26 @@ export const BranchesPage: React.FC = () => {
           </h3>
           <form onSubmit={handleTransfer} className="space-y-3 text-sm">
             <div>
-              <label className="text-xs font-semibold text-slate-500">From Branch</label>
+              <label className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'من فرع' : 'From Branch'}</label>
               <select value={trForm.from_branch_id} onChange={(e) => setTrForm({ ...trForm, from_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
             </div>
             <div>
-              <label className="text-xs font-semibold text-slate-500">To Branch</label>
+              <label className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'إلى فرع' : 'To Branch'}</label>
               <select value={trForm.to_branch_id} onChange={(e) => setTrForm({ ...trForm, to_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
             </div>
             <div>
-              <label className="text-xs font-semibold text-slate-500">Medicine</label>
+              <label className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'الدواء' : 'Medicine'}</label>
               <select required value={trForm.medicine_id} onChange={(e) => setTrForm({ ...trForm, medicine_id: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                <option value="">-- Select Medicine --</option>
+                <option value="">{lang === 'ar' ? '-- اختر الدواء --' : '-- Select Medicine --'}</option>
                 {medicines.map((m) => <option key={m.id} value={m.id}>{pick(m.name_en, m.name_ar)}</option>)}
               </select>
             </div>
-            <input type="number" min={1} required value={trForm.quantity} onChange={(e) => setTrForm({ ...trForm, quantity: Number(e.target.value) })} placeholder="Quantity" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-            <input value={trForm.notes} onChange={(e) => setTrForm({ ...trForm, notes: e.target.value })} placeholder="Transfer notes" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+            <input type="number" min={1} required value={trForm.quantity} onChange={(e) => setTrForm({ ...trForm, quantity: Number(e.target.value) })} placeholder={lang === 'ar' ? 'الكمية' : 'Quantity'} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+            <input value={trForm.notes} onChange={(e) => setTrForm({ ...trForm, notes: e.target.value })} placeholder={lang === 'ar' ? 'ملاحظات التحويل' : 'Transfer notes'} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
             <button type="submit" className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
               {lang === 'ar' ? 'تنفيذ التحويل (FEFO)' : 'Execute FEFO Transfer'}
             </button>
@@ -152,11 +152,11 @@ export const BranchesPage: React.FC = () => {
           <table className="w-full text-xs">
             <thead className="bg-slate-50 text-slate-500 uppercase">
               <tr>
-                <th className="px-4 py-2.5 text-start">Ref #</th>
-                <th className="px-4 py-2.5 text-start">Medicine</th>
-                <th className="px-4 py-2.5 text-start">Route</th>
-                <th className="px-4 py-2.5 text-center">Qty</th>
-                <th className="px-4 py-2.5 text-end">Date</th>
+                <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'المرجع' : 'Ref #'}</th>
+                <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الدواء' : 'Medicine'}</th>
+                <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'المسار' : 'Route'}</th>
+                <th className="px-4 py-2.5 text-center">{lang === 'ar' ? 'الكمية' : 'Qty'}</th>
+                <th className="px-4 py-2.5 text-end">{lang === 'ar' ? 'التاريخ' : 'Date'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -166,11 +166,11 @@ export const BranchesPage: React.FC = () => {
                   <td className="px-4 py-2.5 font-semibold">{pick(tr.medicine_name_en, tr.medicine_name_ar)}</td>
                   <td className="px-4 py-2.5">{pick(tr.from_branch_en, tr.from_branch_ar)} → {pick(tr.to_branch_en, tr.to_branch_ar)}</td>
                   <td className="px-4 py-2.5 text-center font-bold">{tr.quantity}</td>
-                  <td className="px-4 py-2.5 text-end text-slate-400">{new Date(tr.created_at).toLocaleDateString()}</td>
+                  <td className="px-4 py-2.5 text-end text-slate-400"><span dir="ltr">{new Date(tr.created_at).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></td>
                 </tr>
               ))}
               {transfers.length === 0 && (
-                <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">No inter-branch transfers recorded yet.</td></tr>
+                <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">{lang === 'ar' ? 'لا توجد تحويلات بين الفروع حتى الآن.' : 'No inter-branch transfers recorded yet.'}</td></tr>
               )}
             </tbody>
           </table>
@@ -182,19 +182,19 @@ export const BranchesPage: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">Add New Pharmacy Branch</h3>
+              <h3 className="font-bold">{lang === 'ar' ? 'إضافة فرع جديد للصيدلية' : 'Add New Pharmacy Branch'}</h3>
               <button onClick={() => setBranchModal(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleAddBranch} className="space-y-3 text-sm">
               <input required placeholder="Branch Name (EN)" value={branchForm.name_en} onChange={(e) => setBranchForm({ ...branchForm, name_en: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder="اسم الفرع (AR)" value={branchForm.name_ar} onChange={(e) => setBranchForm({ ...branchForm, name_ar: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder="Code (e.g. BR-ALEX-04)" value={branchForm.code} onChange={(e) => setBranchForm({ ...branchForm, code: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
-              <input placeholder="Address" value={branchForm.address} onChange={(e) => setBranchForm({ ...branchForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Phone" value={branchForm.phone} onChange={(e) => setBranchForm({ ...branchForm, phone: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Branch Manager" value={branchForm.manager_name} onChange={(e) => setBranchForm({ ...branchForm, manager_name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder={lang === 'ar' ? 'العنوان' : 'Address'} value={branchForm.address} onChange={(e) => setBranchForm({ ...branchForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={branchForm.phone} onChange={(e) => setBranchForm({ ...branchForm, phone: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder={lang === 'ar' ? 'مدير الفرع' : 'Branch Manager'} value={branchForm.manager_name} onChange={(e) => setBranchForm({ ...branchForm, manager_name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setBranchModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Save Branch</button>
+                <button type="button" onClick={() => setBranchModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'حفظ الفرع' : 'Save Branch'}</button>
               </div>
             </form>
           </div>

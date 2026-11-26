@@ -81,27 +81,27 @@ export const SecurityBackupPage: React.FC = () => {
       <div className="bg-white rounded-2xl border border-slate-200 p-5">
         <h4 className="font-bold text-sm text-slate-900 mb-3">{lang === 'ar' ? 'النسخ الاحتياطية المحفوظة' : 'Saved Database Backups'}</h4>
         {backups.length === 0 ? (
-          <p className="text-xs text-slate-400">No backups created yet. Click "Create Backup Snapshot Now" above.</p>
+          <p className="text-xs text-slate-400">{lang === 'ar' ? 'لا توجد نسخ احتياطية حتى الآن. اضغط "إنشاء نسخة احتياطية الآن" بالأعلى.' : 'No backups created yet. Click "Create Backup Snapshot Now" above.'}</p>
         ) : (
           <div className="space-y-2">
             {backups.map((b) => (
               <div key={b.filename} className="p-3 rounded-xl bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
                   <div className="font-mono font-bold text-slate-800">{b.filename}</div>
-                  <div className="text-slate-400">{b.size_kb} KB • {new Date(b.created_at).toLocaleString()}</div>
+                  <div className="text-slate-400">{b.size_kb} KB • <span dir="ltr">{new Date(b.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></div>
                 </div>
                 <div className="flex gap-2">
                   <button
                     onClick={() => apiDownload(`/api/security/backup/download/${encodeURIComponent(b.filename)}`, b.filename)}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-slate-200 font-bold text-slate-700 cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5" /> Download
+                    <Download className="w-3.5 h-3.5" /> {lang === 'ar' ? 'تحميل' : 'Download'}
                   </button>
                   <button
                     onClick={() => restoreBackup(b.filename)}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 font-bold text-amber-800 cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" /> Restore
+                    <RotateCcw className="w-3.5 h-3.5" /> {lang === 'ar' ? 'استعادة' : 'Restore'}
                   </button>
                 </div>
               </div>
@@ -135,17 +135,17 @@ export const SecurityBackupPage: React.FC = () => {
         <table className="w-full text-xs">
           <thead className="bg-slate-50 text-slate-500 uppercase">
             <tr>
-              <th className="px-4 py-2.5 text-start">Time</th>
-              <th className="px-4 py-2.5 text-start">User</th>
-              <th className="px-4 py-2.5 text-start">Action</th>
-              <th className="px-4 py-2.5 text-start">Details</th>
+              <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الوقت' : 'Time'}</th>
+              <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'المستخدم' : 'User'}</th>
+              <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الإجراء' : 'Action'}</th>
+              <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'التفاصيل' : 'Details'}</th>
               <th className="px-4 py-2.5 text-start">IP</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {logs.map((l) => (
               <tr key={l.id}>
-                <td className="px-4 py-2.5 text-slate-400">{new Date(l.created_at).toLocaleString()}</td>
+                <td className="px-4 py-2.5 text-slate-400"><span dir="ltr">{new Date(l.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></td>
                 <td className="px-4 py-2.5 font-mono font-bold text-slate-700">{l.username}</td>
                 <td className="px-4 py-2.5">
                   <span className={`px-2 py-0.5 rounded-full font-bold ${l.severity === 'warning' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}`}>
