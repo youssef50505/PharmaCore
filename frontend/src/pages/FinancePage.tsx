@@ -11,6 +11,8 @@ export const FinancePage: React.FC = () => {
   const [dFrom, setDFrom] = useState('');
   const [dTo, setDTo] = useState('');
   const [data, setData] = useState<any>(null);
+  const [fCat, setFCat] = useState('');
+  const [fText, setFText] = useState('');
   const [expForm, setExpForm] = useState({
     branch_id: selectedBranchId || branches[0]?.id || 1,
     category: 'utilities',
@@ -25,6 +27,18 @@ export const FinancePage: React.FC = () => {
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
     const res = await apiRequest(`/api/finance/summary?${qs.toString()}`);
     setData(res);
+  };
+
+  const shownExpenses: any[] = (data?.expenses || []).filter((e: any) =>
+    (!fCat || e.category === fCat) && (!fText || String(e.description || '').toLowerCase().includes(fText.toLowerCase())));
+  const shownTotal = shownExpenses.reduce((a: number, e: any) => a + Number(e.amount || 0), 0);
+  const exportCsv = () => {
+    const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [['date', 'branch', 'category', 'description', 'method', 'amount'].join(',')].concat(
+      shownExpenses.map((e: any) => [e.expense_date, e.branch_name_en, e.category, e.description, e.payment_method, e.amount].map(q).join(',')));
+    const blob = new Blob(['\ufeff' + rows.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'expenses.csv'; a.click(); URL.revokeObjectURL(a.href);
   };
 
   useEffect(() => {
@@ -223,7 +237,16 @@ export const FinancePage: React.FC = () => {
 
       {/* Expenses Ledger */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-        <div className="p-4 border-b border-slate-100 font-bold text-sm">{lang === 'ar' ? 'سجل المصروفات' : 'Expenses Ledger'}</div>
+        <div className="p-4 border-b border-slate-100 flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-bold me-auto">{lang === 'ar' ? 'سجل المصروفات' : 'Expenses Ledger'}</span>
+          <select aria-label="category filter" value={fCat} onChange={(e) => setFCat(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs">
+            <option value="">{tr('All categories', 'كل البنود')}</option>
+            {['rent', 'utilities', 'salaries', 'maintenance', 'marketing', 'other'].map((c) => <option key={c} value={c}>{lab(catLabel, c)}</option>)}
+          </select>
+          <input value={fText} onChange={(e) => setFText(e.target.value)} placeholder={tr('Search description', 'بحث في الوصف')} className="px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
+          <span className="text-xs text-slate-500">{tr('Shown total', 'إجمالي المعروض')}: <b className="text-rose-600">{M(shownTotal)}</b></span>
+          <button onClick={exportCsv} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">CSV</button>
+        </div>
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
             <tr>
@@ -237,7 +260,7 @@ export const FinancePage: React.FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {(data?.expenses || []).map((e: any) => (
+            {shownExpenses.map((e: any) => (
               <tr key={e.id}>
                 <td className="px-4 py-2.5 text-xs text-slate-500">{e.expense_date}</td>
                 <td className="px-4 py-2.5 text-xs">{ar ? (branches.find((b) => b.id === e.branch_id)?.name_ar || e.branch_name_en) : e.branch_name_en}</td>
