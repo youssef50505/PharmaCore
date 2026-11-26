@@ -43,7 +43,7 @@ Each session segment, clipped per calendar day, is mirrored as its OWN `attendan
 ## Endpoints
 All need a Bearer token. Errors are JSON `{detail}`.
 
-- `POST /api/auth/login` (existing) adds, when mode is on: response `session: {id, started_at, device_id}` and the JWT contains `sid`. Login does NOT close other people's sessions (several people can be on at once, e.g. a delivery guy and a cashier). It closes the same user's previous open session on the same device first.
+- `POST /api/auth/login` (existing) adds, when mode is on: response `session: {id, started_at, device_id}` and the JWT contains `sid`. Login does NOT close other people's sessions (several people can be on at once, e.g. a delivery guy and a cashier). If the same user already has an open (still active) session on the same device, that session CONTINUES (same `session.id`, no new row). A login of the same user on ANOTHER device closes his session on the first device, so one person is never counted twice at the same time. Stale sessions are swept before the login.
 - `POST /api/auth/logout` -> `{status:"closed", session: {...}}`. Closes the current session (`logout`). Safe to call twice.
 - `POST /api/sessions/heartbeat` -> `{status, idle_lock_minutes, server_time}`. Call on user activity (throttle to ~30s on the client).
 - `POST /api/sessions/lock` body `{last_activity_at?}` -> closes counted time (`lock`; counted_end = min(now, last_activity_at + grace) if given). Session status becomes `locked`; the JWT is rejected (401 `session_locked`) until unlock.
