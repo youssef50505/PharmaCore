@@ -26,3 +26,6 @@ backend/data/.secret_key
 # Playwright
 frontend/test-results/
 frontend/playwright-report/
+
+# QA sweep output
+frontend/qa-shots/
