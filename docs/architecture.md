@@ -26,6 +26,8 @@ backend/
     permissions.py  قواعد الأدوار والصلاحيات في مكان واحد
     security.py     JWT، تشفير كلمات السر، تهدئة تسجيل الدخول، branch_scope
     services.py     منطق مشترك: فلوس (Decimal)، FEFO، PDF/Excel، ترقيم تسلسلي
+    sessions.py     جلسات الجهاز المشترك: فتح/قفل/تبديل، كنس الخمول، مرآة الحضور
+    settings_rules.py  التحقق من قيم الإعدادات قبل الحفظ (422 للقيم الغلط)
     seed.py         البيانات الأولية (تجريبية أو بداية حقيقية)
     routers/
       core.py       تسجيل الدخول، الـ dashboard، الأدوية، المبيعات (POS)
