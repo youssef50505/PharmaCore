@@ -25,7 +25,9 @@ class AutoCheckoutTests(unittest.TestCase):
             day = date.today() - timedelta(days=1)
             cls.stale = Attendance(user_id=u.id, branch_id=u.branch_id, work_date=day,
                                    check_in=datetime.combine(day, time(9, 5)), check_out=None)
-            cls.fresh = Attendance(user_id=u.id, branch_id=u.branch_id, work_date=date.today(),
+            # Dated tomorrow so it stays inside its shift window no matter what
+            # time of day the suite runs (CI runs in UTC, evenings there are past 17:00).
+            cls.fresh = Attendance(user_id=u.id, branch_id=u.branch_id, work_date=date.today() + timedelta(days=1),
                                    check_in=datetime.now(), check_out=None)
             db.add_all([cls.stale, cls.fresh])
             db.commit()
@@ -58,7 +60,7 @@ class AutoCheckoutTests(unittest.TestCase):
         fresh = next(r for r in rows if r["id"] == self.fresh_id)
         self.assertFalse(stale["open"])
         self.assertTrue(stale["check_out"].endswith("17:00:00"))
-        self.assertTrue(fresh["open"])  # today's running shift stays open
+        self.assertTrue(fresh["open"])  # a day still inside its shift window stays open
         db = SessionLocal()
         try:
             log = db.query(AuditLog).filter(AuditLog.action == "ATTENDANCE_AUTO_CHECKOUT", AuditLog.entity_id == str(self.stale_id)).first()
