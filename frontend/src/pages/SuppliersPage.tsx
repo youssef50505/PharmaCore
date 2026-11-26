@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { DialogBox } from '../components/DialogBox';
 import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
@@ -462,10 +463,10 @@ export const SuppliersPage: React.FC = () => {
       {/* New Supplier Modal */}
       {supModal && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
+          <DialogBox onClose={() => { setSupModal(false); setEditSupplierId(null); }} labelledBy="sup-dlg-1" className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">{editSupplierId ? (lang === 'ar' ? 'تعديل مورد' : 'Edit Supplier') : (lang === 'ar' ? 'مورد جديد' : 'Add Supplier')}</h3>
-              <button onClick={() => { setSupModal(false); setEditSupplierId(null); }}><X className="w-5 h-5" /></button>
+              <h3 id="sup-dlg-1" className="font-bold">{editSupplierId ? (lang === 'ar' ? 'تعديل مورد' : 'Edit Supplier') : (lang === 'ar' ? 'مورد جديد' : 'Add Supplier')}</h3>
+              <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => { setSupModal(false); setEditSupplierId(null); }}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSaveSupplier} className="grid grid-cols-2 gap-3 text-sm">
               <input required placeholder="English Name *" value={supForm.name_en} onChange={(e) => setSupForm({ ...supForm, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
@@ -480,17 +481,17 @@ export const SuppliersPage: React.FC = () => {
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Save Supplier</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
         </div>
       )}
 
       {/* New PO Modal */}
       {poModal && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[88vh] overflow-y-auto p-6 shadow-2xl">
+          <DialogBox onClose={() => setPoModal(false)} labelledBy="sup-dlg-2" className="bg-white rounded-3xl w-full max-w-2xl max-h-[88vh] overflow-y-auto p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">Create Purchase Order</h3>
-              <button onClick={() => setPoModal(false)}><X className="w-5 h-5" /></button>
+              <h3 id="sup-dlg-2" className="font-bold">Create Purchase Order</h3>
+              <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setPoModal(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleCreatePO} className="space-y-4 text-sm">
               <div className="grid grid-cols-2 gap-3">
@@ -559,17 +560,17 @@ export const SuppliersPage: React.FC = () => {
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Create Order</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
         </div>
       )}
 
       {/* Receive PO Modal */}
       {receivePO && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-2xl p-6 shadow-2xl">
+          <DialogBox onClose={() => setReceivePO(null)} labelledBy="sup-dlg-3" className="bg-white rounded-3xl w-full max-w-2xl p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">Receive {receivePO.po_number} into Stock</h3>
-              <button onClick={() => setReceivePO(null)}><X className="w-5 h-5" /></button>
+              <h3 id="sup-dlg-3" className="font-bold">Receive {receivePO.po_number} into Stock</h3>
+              <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setReceivePO(null)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleReceiveSubmit} className="space-y-3 text-xs">
               {receiveLines.map((l, idx) => (
@@ -615,17 +616,17 @@ export const SuppliersPage: React.FC = () => {
                 <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold">Confirm Receipt & Create Batches</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
         </div>
       )}
 
       {/* Supplier Payment Modal */}
       {paySupplier && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
+          <DialogBox onClose={() => setPaySupplier(null)} labelledBy="sup-dlg-4" className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">Pay {pick(paySupplier.name_en, paySupplier.name_ar)}</h3>
-              <button onClick={() => setPaySupplier(null)}><X className="w-5 h-5" /></button>
+              <h3 id="sup-dlg-4" className="font-bold">Pay {pick(paySupplier.name_en, paySupplier.name_ar)}</h3>
+              <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setPaySupplier(null)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handlePaySupplier} className="space-y-3 text-sm">
               <div>
@@ -647,17 +648,17 @@ export const SuppliersPage: React.FC = () => {
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Confirm Payment</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
         </div>
       )}
 
       {/* Supplier Statement Modal */}
       {statement && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[88vh] overflow-y-auto p-6 shadow-2xl">
+          <DialogBox onClose={() => setStatement(null)} labelledBy="sup-dlg-5" className="bg-white rounded-3xl w-full max-w-2xl max-h-[88vh] overflow-y-auto p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">{lang === 'ar' ? 'كشف حساب' : 'Statement'}: {pick(statement.name_en, statement.name_ar)}</h3>
-              <button onClick={() => setStatement(null)}><X className="w-5 h-5" /></button>
+              <h3 id="sup-dlg-5" className="font-bold">{lang === 'ar' ? 'كشف حساب' : 'Statement'}: {pick(statement.name_en, statement.name_ar)}</h3>
+              <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setStatement(null)}><X className="w-5 h-5" /></button>
             </div>
             <div className="grid grid-cols-3 gap-2 text-center text-xs">
               <div className="p-3 rounded-xl bg-slate-50">
@@ -751,7 +752,7 @@ export const SuppliersPage: React.FC = () => {
                 </div>
               </>
             )}
-          </div>
+          </DialogBox>
         </div>
       )}
     </div>
