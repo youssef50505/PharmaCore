@@ -99,6 +99,27 @@ const dict: Record<string, { en: string; ar: string }> = {
   cap_view_staff: { en: 'View the staff list', ar: 'يشوف قائمة الموظفين' },
   cap_purchases: { en: 'Handle purchases', ar: 'يتعامل مع المشتريات' },
   cap_finance: { en: 'Financial management', ar: 'الإدارة المالية' },
+  // Role dashboards
+  mySalesToday: { en: 'My sales today', ar: 'مبيعاتي النهارده' },
+  myTransactionsToday: { en: 'My invoices today', ar: 'فواتيري النهارده' },
+  myRecentSales: { en: 'My recent sales', ar: 'أحدث مبيعاتي' },
+  mySalesOverview: { en: 'My sales over time', ar: 'مبيعاتي مع الوقت' },
+  noSalesYet: { en: 'No sales yet.', ar: 'مفيش مبيعات لسه.' },
+  myHoursThisMonth: { en: 'My hours this month', ar: 'ساعاتي الشهر ده' },
+  daysWorked: { en: 'Days worked', ar: 'أيام العمل' },
+  checkedInNow: { en: 'Checked in now', ar: 'مسجل حضور الآن' },
+  notCheckedIn: { en: 'Not checked in', ar: 'مش مسجل حضور' },
+  myAttendance: { en: 'My attendance', ar: 'حضوري وانصرافي' },
+  openMyHours: { en: 'Open my hours', ar: 'فتح ساعات عملي' },
+  shiftResults: { en: 'Shift results', ar: 'نتائج الشفتات' },
+  openedByCol: { en: 'Opened by', ar: 'اتفتح بواسطة' },
+  salesTotalCol: { en: 'Sales', ar: 'المبيعات' },
+  openNow: { en: 'Open now', ar: 'مفتوح الآن' },
+  closedState: { en: 'Closed', ar: 'مقفول' },
+  noShiftsYet: { en: 'No shifts yet.', ar: 'مفيش شفتات لسه.' },
+  inCol: { en: 'In', ar: 'حضور' },
+  outCol: { en: 'Out', ar: 'انصراف' },
+  hoursCol: { en: 'Hours', ar: 'الساعات' },
 };
 
 export function translate(lang: Lang, key: string): string {

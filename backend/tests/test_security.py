@@ -97,7 +97,8 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/dashboard/summary?branch_id={other}", headers=ha).status_code, 200)
 
     def test_dashboard_without_branch_is_own_branch_for_staff(self):
-        h, me = self.auth("cashier", "cash123")
+        # shift manager keeps the branch-wide dashboard; the counter roles now get an own-sales dashboard
+        h, me = self.auth("shift", "shift123")
         ha, _ = self.auth("admin", "admin123")
         staff = self.client.get("/api/dashboard/summary", headers=h).json()["kpis"]["total_sales_today"]
         own = self.client.get(f"/api/dashboard/summary?branch_id={me['branch_id']}", headers=ha).json()["kpis"]["total_sales_today"]
