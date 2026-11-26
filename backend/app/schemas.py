@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import List, Optional
 from pydantic import BaseModel, Field, field_validator
 
@@ -219,6 +219,12 @@ class ExpenseCreate(BaseModel):
     payment_method: str = "cash"
     expense_date: Optional[date] = None
     reference_no: str = ""
+
+
+class AttendanceCorrection(BaseModel):
+    """Owner/shift-manager fix of a recorded attendance row (e.g. a forgotten checkout). Audited."""
+    check_in: Optional[datetime] = None
+    check_out: Optional[datetime] = None
 
 
 class UserCreate(BaseModel):

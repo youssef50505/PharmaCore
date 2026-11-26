@@ -30,6 +30,7 @@ from ..models import (
     User,
 )
 from ..schemas import (
+    AttendanceCorrection,
     BranchCreate,
     ExpenseCreate,
     PermissionOverridesUpdate,
@@ -513,6 +514,40 @@ def toggle_my_attendance(
         action = "reopened"
     db.commit()
     return {"action": action, "timestamp": now.isoformat()}
+
+
+@router.put("/api/attendance/{attendance_id}")
+def correct_attendance(
+    attendance_id: int,
+    payload: AttendanceCorrection,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_capability("manage_staff")),
+):
+    """Fix a recorded attendance row (e.g. a forgotten checkout). Every correction is audit logged."""
+    a = db.query(Attendance).options(joinedload(Attendance.user), joinedload(Attendance.branch)).filter(Attendance.id == attendance_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="Attendance record not found.")
+    if current_user.role != "admin" and a.branch_id != current_user.branch_id:
+        raise HTTPException(status_code=403, detail="You can only correct attendance in your own branch.")
+    new_in = payload.check_in if payload.check_in is not None else a.check_in
+    new_out = payload.check_out if payload.check_out is not None else a.check_out
+    if new_in is None:
+        raise HTTPException(status_code=400, detail="A check-in time is required.")
+    now = datetime.now()
+    if new_in > now or (new_out and new_out > now + timedelta(minutes=5)):
+        raise HTTPException(status_code=400, detail="Attendance times cannot be in the future.")
+    if new_out and new_out <= new_in:
+        raise HTTPException(status_code=400, detail="Check-out must be after check-in.")
+    day_start = datetime.combine(a.work_date, datetime.min.time())
+    if not (day_start - timedelta(hours=12) <= new_in <= day_start + timedelta(hours=36)):
+        raise HTTPException(status_code=400, detail="Times must belong to the record's day (night shifts may end the next morning).")
+    if new_out and new_out > day_start + timedelta(hours=36):
+        raise HTTPException(status_code=400, detail="Times must belong to the record's day (night shifts may end the next morning).")
+    old = f"{a.check_in} -> {a.check_out}"
+    a.check_in, a.check_out = new_in, new_out
+    log_audit(db, "ATTENDANCE_CORRECTED", "attendance", str(a.id), f"user {a.user_id} {a.work_date}: {old} -> {new_in} -> {new_out}", user=current_user)
+    db.commit()
+    return _attendance_row(a)
 
 
 # =========================
