@@ -42,6 +42,14 @@ ROLE_PAGES = {
 }
 
 
+OWNER_ROLES = ("admin", "owner")
+
+
+def is_owner(user_or_role) -> bool:
+    """The unrestricted account. Roles are being renamed (admin -> owner), so check both."""
+    return role_of(user_or_role) in OWNER_ROLES
+
+
 def role_of(user_or_role) -> str:
     return user_or_role if isinstance(user_or_role, str) else (getattr(user_or_role, "role", "") or "")
 

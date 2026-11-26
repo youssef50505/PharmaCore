@@ -124,7 +124,7 @@ class PermissionOverrideTests(unittest.TestCase):
         self.set_overrides("cashier")
 
     def test_manage_staff_override_lets_shift_manager_create_users(self):
-        body = {"username": "junior1", "password": "secret1", "full_name_en": "Junior", "full_name_ar": "صغير", "role": "delivery"}
+        body = {"username": "junior1", "password": "secret123", "full_name_en": "Junior", "full_name_ar": "صغير", "role": "delivery"}
         self.assertEqual(self.send("shift_manager", "POST", "/api/users", body).status_code, 403)
         self.set_overrides("shift_manager", allow=["manage_staff"])
         self.assertEqual(self.send("shift_manager", "POST", "/api/users", body).status_code, 200)

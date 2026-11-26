@@ -42,7 +42,7 @@ from ..schemas import (
     UserCreate,
     UserUpdate,
 )
-from ..permissions import OVERRIDE_KEYS, can_see_profit, effective_roles, parse_override_list, permissions_for, valid_role
+from ..permissions import OVERRIDE_KEYS, can_see_profit, effective_roles, is_owner, parse_override_list, permissions_for, valid_role
 from ..settings_rules import audit_summary, validate_settings
 from ..alerts import MUTABLE_CATEGORIES, get_muted, scan_alerts, scan_if_due, set_muted, visible_notifications as _visible_notifications
 from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
@@ -54,6 +54,7 @@ from ..services import (
     build_pdf_report,
     money_float,
     next_sequence_number,
+    sanitize_csv_cell,
 )
 
 router = APIRouter()
@@ -307,6 +308,8 @@ def list_users(
                 "overtime_limit_hours": u.overtime_limit_hours if current_user.role == "admin" else None,
                 "overtime_multiplier": u.overtime_multiplier if current_user.role == "admin" else None,
                 "is_active": u.is_active,
+                # Flags a non-admin account without a branch so the owner can fix it from the staff page.
+                "needs_branch": u.branch_id is None and not is_owner(u),
                 "perm_allow": sorted(parse_override_list(u.perm_allow)),
                 "perm_deny": sorted(parse_override_list(u.perm_deny)),
                 "last_login": u.last_login.isoformat() if u.last_login else None,
@@ -330,6 +333,18 @@ def create_user(
         raise HTTPException(status_code=400, detail="Unknown role.")
     if payload.branch_id is not None and not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
         raise HTTPException(status_code=400, detail="Branch not found.")
+    # manage_staff is scoped: only the owner creates owner accounts or works across branches.
+    # A non-owner manager creates staff inside his own branch only.
+    branch_id = payload.branch_id
+    if not is_owner(current_user):
+        if payload.role in ("admin", "owner"):
+            raise HTTPException(status_code=403, detail="فقط المالك يقدر ينشئ حساب مالك.")
+        if branch_id is not None and branch_id != current_user.branch_id:
+            raise HTTPException(status_code=403, detail="تقدر تنشئ موظفين في فرعك فقط.")
+        branch_id = current_user.branch_id
+    elif payload.role not in ("admin", "owner") and branch_id is None:
+        # Owner decision: a non-admin account must always belong to a branch.
+        raise HTTPException(status_code=400, detail="يجب اختيار الفرع لهذا الدور قبل إنشاء الحساب.")
     u = User(
         username=payload.username.strip(),
         password_hash=hash_password(payload.password),
@@ -338,7 +353,7 @@ def create_user(
         email=payload.email.strip(),
         phone=payload.phone.strip(),
         role=payload.role,
-        branch_id=payload.branch_id,
+        branch_id=branch_id,
         salary=money_float(D(payload.salary)),
         shift_schedule=payload.shift_schedule,
     )
@@ -364,6 +379,15 @@ def update_user(
         raise HTTPException(status_code=400, detail="Unknown role.")
     if data.get("branch_id") is not None and not db.query(Branch.id).filter(Branch.id == data["branch_id"]).first():
         raise HTTPException(status_code=400, detail="Branch not found.")
+    if not is_owner(current_user):
+        # A non-owner manager edits only his own branch's staff: never an owner account,
+        # never a promotion to owner, never a move to another branch.
+        if u.branch_id != current_user.branch_id:
+            raise HTTPException(status_code=403, detail="تقدر تعدل موظفي فرعك فقط.")
+        if u.role in ("admin", "owner") or data.get("role") in ("admin", "owner"):
+            raise HTTPException(status_code=403, detail="فقط المالك يقدر يعدل أو يعين حساب مالك.")
+        if data.get("branch_id") is not None and data["branch_id"] != current_user.branch_id:
+            raise HTTPException(status_code=403, detail="تقدر تنقل الموظف داخل فرعك فقط.")
     # Never leave the pharmacy without an active owner, and never let admins lock themselves out.
     removes_admin = u.role == "admin" and (data.get("role", "admin") != "admin" or data.get("is_active") is False)
     if removes_admin:
@@ -398,6 +422,8 @@ def update_user_permissions(
         raise HTTPException(status_code=404, detail="User not found.")
     if u.id == current_user.id:
         raise HTTPException(status_code=400, detail="You cannot change your own permissions.")
+    if not is_owner(current_user) and (u.branch_id != current_user.branch_id or u.role in ("admin", "owner")):
+        raise HTTPException(status_code=403, detail="تقدر تعدل صلاحيات موظفي فرعك فقط.")
     allow = sorted(set(payload.allow))
     deny = sorted(set(payload.deny))
     unknown = [k for k in allow + deny if k not in OVERRIDE_KEYS]
@@ -1688,20 +1714,18 @@ AUDIT_GROUPS = {
 }
 
 
-@router.get("/api/security/audit-logs")
-def list_audit_logs(
-    limit: int = Query(default=80, ge=1, le=250),
-    action: Optional[str] = Query(default=None, max_length=80),
-    group: Optional[str] = Query(default=None, max_length=20),
-    username: Optional[str] = Query(default=None, max_length=60),
-    severity: Optional[str] = Query(default=None, pattern="^(info|warning|critical)$"),
-    q: Optional[str] = Query(default=None, max_length=80),
-    session_id: Optional[int] = Query(default=None),
-    date_from: Optional[date] = Query(default=None),
-    date_to: Optional[date] = Query(default=None),
-    before_id: Optional[int] = Query(default=None),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin"])),
+def _audit_filtered_query(
+    db: Session,
+    action: Optional[str],
+    group: Optional[str],
+    username: Optional[str],
+    severity: Optional[str],
+    q: Optional[str],
+    date_from: Optional[date],
+    date_to: Optional[date],
+    branch_id: Optional[int],
+    before_id: Optional[int],
+    session_id: Optional[int] = None,
 ):
     qry = db.query(AuditLog)
     if action:
@@ -1724,9 +1748,30 @@ def list_audit_logs(
         qry = qry.filter(AuditLog.created_at >= datetime.combine(date_from, datetime.min.time()))
     if date_to:
         qry = qry.filter(AuditLog.created_at < datetime.combine(date_to + timedelta(days=1), datetime.min.time()))
+    if branch_id:
+        qry = qry.join(User, AuditLog.user_id == User.id).filter(User.branch_id == branch_id)
     if before_id:
         qry = qry.filter(AuditLog.id < before_id)
-    logs = qry.order_by(AuditLog.id.desc()).limit(limit).all()
+    return qry.order_by(AuditLog.id.desc())
+
+
+@router.get("/api/security/audit-logs")
+def list_audit_logs(
+    limit: int = Query(default=80, ge=1, le=250),
+    action: Optional[str] = Query(default=None, max_length=80),
+    group: Optional[str] = Query(default=None, max_length=20),
+    username: Optional[str] = Query(default=None, max_length=60),
+    severity: Optional[str] = Query(default=None, pattern="^(info|warning|critical)$"),
+    q: Optional[str] = Query(default=None, max_length=80),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    branch_id: Optional[int] = Query(default=None),
+    session_id: Optional[int] = Query(default=None),
+    before_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, before_id, session_id).limit(limit).all()
     return [
         {
             "id": l.id,
@@ -1742,6 +1787,64 @@ def list_audit_logs(
         }
         for l in logs
     ]
+
+
+@router.get("/api/security/audit-logs/export")
+def export_audit_logs(
+    fmt: str = Query(default="csv", pattern="^(csv|xlsx)$"),
+    lang: str = Query(default="en", pattern="^(en|ar)$"),
+    action: Optional[str] = Query(default=None, max_length=80),
+    group: Optional[str] = Query(default=None, max_length=20),
+    username: Optional[str] = Query(default=None, max_length=60),
+    severity: Optional[str] = Query(default=None, pattern="^(info|warning|critical)$"),
+    q: Optional[str] = Query(default=None, max_length=80),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    branch_id: Optional[int] = Query(default=None),
+    limit: int = Query(default=5000, ge=1, le=20000),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Download the audit trail (same filters as the viewer) as CSV or Excel. Admin only."""
+    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None).limit(limit).all()
+    ar = lang == "ar"
+    sev_labels = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
+    headers = (
+        ["التاريخ", "المستخدم", "الإجراء", "النوع", "العنصر", "الخطورة", "التفاصيل", "IP"]
+        if ar
+        else ["Date", "User", "Action", "Entity Type", "Entity ID", "Severity", "Details", "IP"]
+    )
+    rows = [
+        [
+            l.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+            l.username,
+            l.action,
+            l.entity_type,
+            l.entity_id,
+            (sev_labels.get(l.severity, l.severity) if ar else l.severity),
+            l.details,
+            l.ip_address,
+        ]
+        for l in logs
+    ]
+    if not rows:
+        rows = [["لا توجد سجلات" if ar else "No records found"] + [""] * (len(headers) - 1)]
+    if fmt == "xlsx":
+        data = build_excel_report("سجل التدقيق" if ar else "audit_log", headers, rows, lang=lang, text_cols=[0, 1, 2, 3, 4, 7])
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": "attachment; filename=pharmacore_audit_log.xlsx"},
+        )
+    lines = [",".join('"' + str(sanitize_csv_cell(h)).replace('"', '""') + '"' for h in headers)]
+    for r in rows:
+        lines.append(",".join('"' + str(sanitize_csv_cell(c)).replace('"', '""') + '"' for c in r))
+    data = ("\ufeff" + "\n".join(lines)).encode("utf-8")
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=pharmacore_audit_log.csv"},
+    )
 
 
 @router.get("/api/security/backups")

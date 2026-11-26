@@ -97,10 +97,13 @@ class RolesTests(unittest.TestCase):
             self.assertEqual(self.get(r, "/api/users").status_code, 403, r)
 
     def test_only_admin_creates_staff_and_role_is_validated(self):
-        body = {"username": "newguy", "password": "secret1", "full_name_en": "New", "full_name_ar": "جديد", "role": "delivery"}
+        body = {"username": "newguy", "password": "secret123", "full_name_en": "New", "full_name_ar": "جديد", "role": "delivery"}
         self.assertEqual(self.send("shift_manager", "POST", "/api/users", body).status_code, 403)
         self.assertEqual(self.send("admin", "POST", "/api/users", {**body, "role": "wizard"}).status_code, 400)
-        self.assertEqual(self.send("admin", "POST", "/api/users", body).status_code, 200)
+        # non-owner roles must belong to a branch (owner decision)
+        self.assertEqual(self.send("admin", "POST", "/api/users", body).status_code, 400)
+        branch_id = self.get("admin", "/api/branches").json()[0]["id"]
+        self.assertEqual(self.send("admin", "POST", "/api/users", {**body, "branch_id": branch_id}).status_code, 200)
 
     def test_last_admin_and_self_protection(self):
         me = self.me["admin"]["id"]

@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from .backups import run_scheduled_backup_if_due
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
-from .routers import admin, attendance_report, core, leaves, operations, quick_switch, session_hours, sessions_api, shifts
+from .routers import admin, advances, attendance_report, core, leaves, operations, quick_switch, session_hours, sessions_api, shifts
 from .security import branch_scope
 from .seed import seed_database
 
@@ -130,6 +130,7 @@ app.include_router(shifts.router, dependencies=[Depends(branch_scope)])
 app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)])
 app.include_router(sessions_api.router, dependencies=[Depends(branch_scope)])
 app.include_router(leaves.router, dependencies=[Depends(branch_scope)])
+app.include_router(advances.router, dependencies=[Depends(branch_scope)])
 app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)])
 app.include_router(session_hours.router, dependencies=[Depends(branch_scope)])
 
