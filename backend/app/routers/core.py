@@ -794,11 +794,30 @@ def create_sale(
         total_cost = Decimal("0")
         prepared_allocations = []
 
-        seen_medicines = set()
+        # A medicine may appear once per unit (e.g. boxes and strips together). Stock is checked pooled, in tablets.
+        seen_pairs = set()
+        need_tablets: dict = {}
         for item in payload.items:
-            if item.medicine_id in seen_medicines:
-                raise HTTPException(status_code=400, detail="Each medicine can appear once on the invoice. Change its quantity instead.")
-            seen_medicines.add(item.medicine_id)
+            pair = (item.medicine_id, (item.unit or "box").lower())
+            if pair in seen_pairs:
+                raise HTTPException(status_code=400, detail="Each medicine can appear once per unit on the invoice. Add the quantities together.")
+            seen_pairs.add(pair)
+        for item in payload.items:
+            med_chk = db.query(Medicine).filter(Medicine.id == item.medicine_id, Medicine.is_active == True).first()
+            if not med_chk:
+                raise HTTPException(status_code=404, detail=f"Medicine #{item.medicine_id} not found.")
+            u_chk = (item.unit or "box").lower()
+            try:
+                size_chk = tablets_per_box(med_chk) if u_chk == "box" else unit_size(med_chk, u_chk)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=f"{med_chk.name_en}: {exc}")
+            need_tablets[med_chk.id] = need_tablets.get(med_chk.id, 0) + item.quantity * size_chk
+        for mid_chk, need_chk in need_tablets.items():
+            med_chk = db.query(Medicine).filter(Medicine.id == mid_chk).first()
+            have_chk = serialize_medicine(med_chk, payload.branch_id)["available_tablets"]
+            if need_chk > have_chk:
+                raise HTTPException(status_code=400, detail=f"{med_chk.name_en}: only {have_chk} tablets in stock for this invoice (boxes + strips + tablets together).")
+        for item in payload.items:
             med = db.query(Medicine).filter(Medicine.id == item.medicine_id, Medicine.is_active == True).first()
             if not med:
                 raise HTTPException(status_code=404, detail=f"Medicine #{item.medicine_id} not found.")
