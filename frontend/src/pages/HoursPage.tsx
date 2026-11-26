@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Clock, LogIn, LogOut } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { OnNowPanel } from '../components/OnNowPanel';
 
 interface HoursData {
   month: string;
@@ -54,6 +55,8 @@ export const HoursPage: React.FC = () => {
         </div>
         <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => setMonth(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-sm" />
       </div>
+
+      {canReport && <OnNowPanel />}
 
       <button
         onClick={toggle}

@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
-from ..models import AuditLog, User, WorkSession
+from ..models import Attendance, User, WorkSession
 from ..security import get_current_user, log_audit, require_capability
 from ..session_hours import daily_hours
 from .. import sessions as S
@@ -133,3 +133,44 @@ def correct_session(
     db.commit()
     db.refresh(s)
     return _session_row(s)
+
+
+@router.get("/api/attendance/on-now")
+def who_is_on_now(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_capability("view_staff")),
+):
+    """Live panel: who is working right now. Open sessions on the shared device, plus anyone still on the
+    old manual check-in today (flagged source=manual) so both ways of counting show in one list."""
+    S.sweep(db)
+    db.commit()
+    now = datetime.now()
+    sq = db.query(WorkSession).options(joinedload(WorkSession.user)).filter(WorkSession.status == "open")
+    aq = db.query(Attendance).options(joinedload(Attendance.user)).filter(
+        Attendance.source != "session", Attendance.check_in.isnot(None), Attendance.check_out.is_(None),
+        Attendance.work_date == date.today())
+    if current_user.role != "admin":
+        sq = sq.filter(WorkSession.branch_id == current_user.branch_id)
+        aq = aq.filter(Attendance.branch_id == current_user.branch_id)
+    out = []
+    seen = set()
+    for s in sq.order_by(WorkSession.started_at).all():
+        seen.add(s.user_id)
+        out.append({
+            "user_id": s.user_id, "name_ar": s.user.full_name_ar, "name_en": s.user.full_name_en, "role": s.user.role,
+            "source": "session", "session_id": s.id, "device_id": s.device_id,
+            "started_at": s.started_at.isoformat(), "last_activity_at": s.last_activity_at.isoformat(),
+            "minutes_so_far": int((now - s.started_at).total_seconds() // 60),
+            "idle_minutes": int(max((now - s.last_activity_at).total_seconds(), 0) // 60),
+        })
+    for a in aq.order_by(Attendance.check_in).all():
+        if a.user_id in seen or not a.user:
+            continue
+        seen.add(a.user_id)  # one line per person even with several open manual rows
+        out.append({
+            "user_id": a.user_id, "name_ar": a.user.full_name_ar, "name_en": a.user.full_name_en, "role": a.user.role,
+            "source": "manual", "session_id": None, "device_id": None,
+            "started_at": a.check_in.isoformat(), "last_activity_at": None,
+            "minutes_so_far": int((now - a.check_in).total_seconds() // 60), "idle_minutes": None,
+        })
+    return {"mode": S.shared_mode_on(db), "count": len(out), "on_now": out, "server_time": now.isoformat()}
