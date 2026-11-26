@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Save, Languages, Sparkles } from 'lucide-react';
+import { Save, Languages } from 'lucide-react';
 import { apiRequest } from '../api';
 import { shrinkImage } from '../components/MedImage';
 import { useApp } from '../context/AppContext';
@@ -140,23 +140,6 @@ export const SettingsPage: React.FC = () => {
             </div>
           )}
         </form>
-      </div>
-
-      {/* V2 Extension Readiness Card */}
-      <div className="bg-gradient-to-br from-teal-900 to-slate-900 text-white rounded-2xl p-6 flex items-start gap-4">
-        <div className="w-10 h-10 rounded-xl bg-teal-400/20 flex items-center justify-center shrink-0">
-          <Sparkles className="w-5 h-5 text-teal-300" />
-        </div>
-        <div>
-          <h4 className="font-bold text-sm">
-            {lang === 'ar' ? 'الإصدار الثاني (v2) — جاهز لدمج قارئ الروشتات بالذكاء الاصطناعي (Roshtaty)' : 'Version 2.0 Ready — Roshtaty AI Prescription Reader Module'}
-          </h4>
-          <p className="text-xs text-teal-100/80 mt-1 leading-relaxed">
-            {lang === 'ar'
-              ? 'هذا الإصدار (v1) مخصص بالكامل لإدارة عمليات الصيدلية. قاعدة بيانات الأدوية والمواد الفعالة والتشغيلات مصممة ومهيأة للربط المباشر مع Gemini Vision API لقراءة الروشتات العربية والإنجليزية في الإصدار القادم.'
-              : 'Version 1.0 focuses strictly on core pharmacy operations. The medicine catalog, active-ingredient index, and POS cart APIs are cleanly structured to plug in the Gemini Vision Arabic/English Prescription Reader in v2.'}
-          </p>
-        </div>
       </div>
     </div>
   );
