@@ -96,6 +96,33 @@ class ExportTests(unittest.TestCase):
         r = self.get("admin", "/api/reports/export?report_type=attendance&fmt=pdf&lang=ar")
         self.assertTrue(r.content.startswith(b"%PDF"))
 
+    def test_daily_profit_export_matches_analytics(self):
+        from datetime import date, timedelta
+        t = date.today()
+        qs = f"date_from={t - timedelta(days=13)}&date_to={t}"
+        an = self.get("admin", f"/api/reports/analytics?{qs}").json()
+        r = self.get("admin", f"/api/reports/export?report_type=daily_profit&fmt=xlsx&lang=ar&{qs}")
+        self.assertEqual(r.status_code, 200)
+        ws = load_workbook(io.BytesIO(r.content)).active
+        rows = list(ws.iter_rows(values_only=True))
+        self.assertEqual(len(rows), 1 + 14 + 1)  # header, 14 days, total
+        self.assertAlmostEqual(rows[-1][2], an["summary"]["total_sales"], places=2)
+        self.assertAlmostEqual(rows[-1][3], an["summary"]["total_profit"], places=2)
+        self.assertEqual(rows[0][0], "التاريخ")
+        for role in ("pharmacist",):
+            self.assertEqual(self.get(role, f"/api/reports/export?report_type=daily_profit&fmt=pdf&{qs}").status_code, 403)
+
+    def test_payables_aging_export_totals(self):
+        aging = self.get("admin", "/api/purchases/payables-aging").json()
+        r = self.get("admin", "/api/reports/export?report_type=payables_aging&fmt=xlsx")
+        self.assertEqual(r.status_code, 200)
+        rows = list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        due = sum(a["balance_due"] for a in aging["suppliers"])
+        if aging["suppliers"]:
+            self.assertAlmostEqual(rows[-1][7], due, places=2)
+        self.assertEqual(self.get("admin", "/api/reports/export?report_type=payables_aging&fmt=pdf&lang=ar").status_code, 200)
+        self.assertEqual(self.get("pharmacist", "/api/reports/export?report_type=payables_aging&fmt=pdf").status_code, 403)
+
     def test_shape_ar_keeps_dates_in_reading_order(self):
         self.assertIn("2026-11-27 00:55", shape_ar("تاريخ الإصدار: 2026-11-27 00:55"))
 
