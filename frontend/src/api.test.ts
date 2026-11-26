@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest, getStoredToken, setStoredToken } from './api';
+import { apiRequest, setActiveUserId, getStoredToken, setStoredToken } from './api';
 
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -34,6 +34,20 @@ describe('apiRequest', () => {
     expect(url).toBe('/api/things');
     expect(opts.headers['Authorization']).toBe('Bearer tok-1');
     expect(opts.headers['Content-Type']).toBe('application/json');
+  });
+
+  it('sends X-Active-User-Id and announces a user mismatch (409 active_user_mismatch)', async () => {
+    setStoredToken('tok-2');
+    setActiveUserId(7);
+    const listener = vi.fn();
+    window.addEventListener('pharmacore:user-mismatch', listener);
+    (fetch as any).mockResolvedValueOnce(jsonResponse(409, { detail: 'active_user_mismatch' }));
+    await expect(apiRequest('/api/sales', { method: 'POST', body: '{}' })).rejects.toThrow('active_user_mismatch');
+    const [, opts] = (fetch as any).mock.calls[0];
+    expect(opts.headers['X-Active-User-Id']).toBe('7');
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.removeEventListener('pharmacore:user-mismatch', listener);
+    setActiveUserId(null);
   });
 
   it('omits the Authorization header when logged out', async () => {

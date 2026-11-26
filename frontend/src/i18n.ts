@@ -4,6 +4,7 @@ const dict: Record<string, { en: string; ar: string }> = {
   appName: { en: 'PharmaCore', ar: 'فارما كور' },
   appSubtitle: { en: 'Pharmacy Management System', ar: 'نظام إدارة الصيدليات المتكامل' },
   allBranches: { en: 'All Branches', ar: 'جميع الفروع' },
+  user_changed_notice: { en: 'Someone else is signed in on this device now. The screen was refreshed and your last action was not saved.', ar: 'حد تاني دخل على الجهاز. الشاشة اتحدثت والعملية الأخيرة ما اتسجلتش.' },
   logout: { en: 'Sign Out', ar: 'تسجيل الخروج' },
   loginTitle: { en: 'Sign in to PharmaCore', ar: 'تسجيل الدخول إلى فارما كور' },
   loginSubtitle: { en: 'Enterprise Pharmacy Operations, POS, Inventory & FEFO Compliance', ar: 'إدارة الصيدليات، نقاط البيع، المخزون وصلاحيات التشغيلات' },

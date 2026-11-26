@@ -236,6 +236,7 @@ class StockMovement(Base):
     reference_id = Column(Integer, nullable=True)
     reason = Column(String(255), default="")
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    session_id = Column(Integer, nullable=True, index=True)
     created_at = Column(DateTime, default=local_now, index=True)
 
     medicine = relationship("Medicine")
@@ -295,6 +296,7 @@ class SupplierPayment(Base):
     reference_no = Column(String(80), default="")
     notes = Column(String(255), default="")
     paid_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    session_id = Column(Integer, nullable=True, index=True)
     paid_at = Column(DateTime, default=local_now)
 
     supplier = relationship("Supplier")
@@ -359,6 +361,7 @@ class Sale(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
     cashier_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    session_id = Column(Integer, nullable=True, index=True)  # work session (shared device) that made the sale
     subtotal = Column(Float, nullable=False, default=0.0)
     discount_amount = Column(Float, default=0.0)
     tax_amount = Column(Float, default=0.0)
@@ -419,6 +422,7 @@ class Expense(Base):
     expense_date = Column(Date, default=date.today, index=True)
     reference_no = Column(String(80), default="")
     recorded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    session_id = Column(Integer, nullable=True, index=True)
     created_at = Column(DateTime, default=local_now)
 
     branch = relationship("Branch")
@@ -468,6 +472,7 @@ class AuditLog(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    session_id = Column(Integer, nullable=True, index=True)
     username = Column(String(60), default="system")
     action = Column(String(80), nullable=False, index=True)
     entity_type = Column(String(60), default="")
@@ -506,6 +511,8 @@ class Shift(Base):
     reopened_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     reopened_at = Column(DateTime, nullable=True)
     reopen_reason = Column(String(255), default="")
+    opened_session_id = Column(Integer, nullable=True)
+    closed_session_id = Column(Integer, nullable=True)
 
     branch = relationship("Branch")
     opener = relationship("User", foreign_keys=[opened_by])
