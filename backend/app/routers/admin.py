@@ -782,86 +782,87 @@ def reports_analytics(
     return result
 
 
+_AR_HEADERS = {
+    "Invoice": "الفاتورة", "Date": "التاريخ", "Cashier": "الكاشير", "Payment": "الدفع",
+    "Total (EGP)": "الإجمالي (ج.م)", "Profit (EGP)": "الربح (ج.م)", "Status": "الحالة",
+    "Medicine": "الدواء", "Branch": "الفرع", "Batch": "التشغيلة", "Expiry": "الصلاحية",
+    "Qty": "الكمية", "Cost (EGP)": "التكلفة (ج.م)", "Total Cost (EGP)": "إجمالي التكلفة (ج.م)",
+    "Barcode": "الباركود", "Category": "التصنيف", "Available Qty": "الكمية المتاحة",
+    "Min Stock": "حد الطلب", "Purchase Price": "سعر الشراء (ج.م)",
+    "Expiry Date": "تاريخ الصلاحية", "Days Left": "الأيام المتبقية", "Cost Value (EGP)": "قيمة التكلفة (ج.م)",
+    "Description": "الوصف", "Method": "الطريقة", "Amount (EGP)": "المبلغ (ج.م)",
+    "PO Number": "رقم الأمر", "Order Date": "تاريخ الأمر", "Supplier": "المورد",
+    "Paid (EGP)": "المدفوع (ج.م)", "Remaining (EGP)": "المتبقي (ج.م)",
+    "Contact": "المسؤول", "Phone": "الهاتف", "Payment Terms": "شروط الدفع", "Balance Due (EGP)": "المستحق (ج.م)",
+}
+_AR_TITLES = {
+    "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
+    "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
+    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء",
+}
+_AR_VALUES = {
+    "cash": "نقدي", "card": "بطاقة", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
+    "completed": "مكتملة", "refunded": "مرتجعة", "pending": "قيد الانتظار", "partial": "جزئي",
+    "received": "تم الاستلام", "cancelled": "ملغاة", "No records found": "لا توجد بيانات",
+}
+
+
 @router.get("/api/reports/export")
 def export_report(
-    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance)$"),
+    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     branch_id: Optional[int] = Query(default=None),
-    month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    lang: str = Query(default="en", pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
 ):
-    if report_type == "attendance":
-        # the payroll sheet follows the attendance report's own permission (owner, shift manager, overrides)
-        if not permissions_for(current_user).get("view_staff"):
-            raise HTTPException(status_code=403, detail="Permission denied. Required permission: view_staff")
-    elif not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
-        raise HTTPException(status_code=403, detail="Permission denied.")
     if report_type == "financial" and not can_see_profit(current_user):
         raise HTTPException(status_code=403, detail="The financial report is for the owner only.")
+    ar = lang == "ar"
     today = date.today()
-    title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
-    subtitle = f"Generated on {datetime.now().strftime('%Y-%m-%d %H:%M')}"
 
-    if report_type == "attendance":
-        from .attendance_report import build_report
-        rep = build_report(db, current_user, month, branch_id, grace=10)
-        title = f"PharmaCore Attendance — {rep['month']}"
-        headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout"]
-        rows = [
-            [
-                e["name_en"],
-                e["schedule"] if e["schedule_known"] else "not set",
-                e["weekly_off"],
-                str(e["days_worked"]),
-                f"{e['hours']:.2f}",
-                str(e["late_minutes"]),
-                str(e["early_leave_minutes"]),
-                str(e["overtime_minutes"]),
-                str(e["leave_count"]),
-                str(e["absent_count"]) if e["schedule_known"] else "-",
-                ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
-            ]
-            for e in rep["employees"]
-        ]
-        if rep["employees"]:
-            rows.append([
-                "TOTAL", "", "",
-                str(sum(e["days_worked"] for e in rep["employees"])),
-                f"{sum(e['hours'] for e in rep['employees']):.2f}",
-                str(sum(e["late_minutes"] for e in rep["employees"])),
-                str(sum(e["early_leave_minutes"] for e in rep["employees"])),
-                str(sum(e["overtime_minutes"] for e in rep["employees"])),
-                str(sum(e["leave_count"] for e in rep["employees"])),
-                str(sum(e["absent_count"] for e in rep["employees"])),
-                "",
-            ])
-    elif report_type == "sales":
+    def nm(obj, en_attr="name_en", ar_attr="name_ar") -> str:
+        if obj is None:
+            return ""
+        return (getattr(obj, ar_attr, "") or getattr(obj, en_attr, "") or "") if ar else (getattr(obj, en_attr, "") or "")
+
+    def val(x) -> str:
+        return _AR_VALUES.get(x, x) if ar else x
+
+    money_cols: list[int] = []
+    text_cols: list[int] = []
+
+    if report_type == "sales":
         q = db.query(Sale).options(joinedload(Sale.cashier)).filter(Sale.status == "completed").order_by(Sale.created_at.desc())
         if branch_id:
             q = q.filter(Sale.branch_id == branch_id)
         headers = ["Invoice", "Date", "Cashier", "Payment", "Total (EGP)", "Profit (EGP)", "Status"]
+        money_cols, text_cols = [4, 5], [0, 1]
         rows = [
             [
                 s.invoice_number,
                 s.created_at.strftime("%Y-%m-%d %H:%M"),
-                s.cashier.full_name_en if s.cashier else "",
-                s.payment_method,
+                nm(s.cashier, "full_name_en", "full_name_ar"),
+                val(s.payment_method),
                 f"{s.total_amount:.2f}",
                 f"{money_float(D(s.total_amount) - D(s.total_cost)):.2f}",
-                s.status,
+                val(s.status),
             ]
             for s in q.limit(200).all()
         ]
+        if not can_see_profit(current_user):
+            headers = headers[:5] + headers[6:]
+            rows = [r[:5] + r[6:] for r in rows]
     elif report_type == "inventory":
         q = db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch))
         if branch_id:
             q = q.filter(MedicineBatch.branch_id == branch_id)
         headers = ["Medicine", "Branch", "Batch", "Expiry", "Qty", "Cost (EGP)", "Total Cost (EGP)"]
+        money_cols, text_cols = [5, 6], [2, 3]
         rows = [
             [
-                b.medicine.name_en if b.medicine else "",
-                b.branch.name_en if b.branch else "",
+                nm(b.medicine),
+                nm(b.branch),
                 b.batch_number,
                 b.expiry_date.isoformat(),
                 str(b.quantity),
@@ -874,6 +875,7 @@ def export_report(
     elif report_type == "low_stock":
         meds = db.query(Medicine).options(joinedload(Medicine.batches)).filter(Medicine.is_active == True).all()
         headers = ["Barcode", "Medicine", "Category", "Available Qty", "Min Stock", "Purchase Price"]
+        money_cols, text_cols = [5], [0]
         rows = []
         for m in meds:
             avail = sum(
@@ -882,7 +884,7 @@ def export_report(
                 if (not branch_id or b.branch_id == branch_id) and b.status == "active" and b.expiry_date > today
             )
             if avail <= m.min_stock:
-                rows.append([m.barcode, m.name_en, m.category, str(avail), str(m.min_stock), f"{m.purchase_price:.2f}"])
+                rows.append([m.barcode, nm(m), m.category, str(avail), str(m.min_stock), f"{m.purchase_price:.2f}"])
     elif report_type == "expired":
         q = db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch)).filter(
             MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= today + timedelta(days=60)
@@ -890,10 +892,11 @@ def export_report(
         if branch_id:
             q = q.filter(MedicineBatch.branch_id == branch_id)
         headers = ["Medicine", "Branch", "Batch", "Expiry Date", "Days Left", "Qty", "Cost Value (EGP)"]
+        money_cols, text_cols = [6], [2, 3]
         rows = [
             [
-                b.medicine.name_en if b.medicine else "",
-                b.branch.name_en if b.branch else "",
+                nm(b.medicine),
+                nm(b.branch),
                 b.batch_number,
                 b.expiry_date.isoformat(),
                 str((b.expiry_date - today).days),
@@ -911,13 +914,14 @@ def export_report(
             .all()
         )
         headers = ["Date", "Branch", "Category", "Description", "Method", "Amount (EGP)"]
+        money_cols, text_cols = [5], [0]
         rows = [
             [
                 e.expense_date.isoformat(),
-                e.branch.name_en if e.branch else "",
+                nm(e.branch),
                 e.category,
                 e.description,
-                e.payment_method,
+                val(e.payment_method),
                 f"{e.amount:.2f}",
             ]
             for e in expenses
@@ -931,13 +935,14 @@ def export_report(
         if branch_id:
             q = q.filter(PurchaseOrder.branch_id == branch_id)
         headers = ["PO Number", "Order Date", "Supplier", "Branch", "Status", "Total (EGP)", "Paid (EGP)", "Remaining (EGP)"]
+        money_cols, text_cols = [5, 6, 7], [0, 1]
         rows = [
             [
                 p.po_number,
                 p.order_date.isoformat() if p.order_date else "",
-                p.supplier.name_en if p.supplier else "",
-                p.branch.name_en if p.branch else "",
-                p.status,
+                nm(p.supplier),
+                nm(p.branch),
+                val(p.status),
                 f"{p.total_amount:.2f}",
                 f"{p.paid_amount:.2f}",
                 f"{money_float(D(p.total_amount) - D(p.paid_amount)):.2f}",
@@ -947,20 +952,30 @@ def export_report(
     else:
         sups = db.query(Supplier).all()
         headers = ["Supplier", "Contact", "Phone", "Payment Terms", "Balance Due (EGP)"]
-        rows = [[s.name_en, s.contact_person, s.phone, s.payment_terms, f"{s.balance_due:.2f}"] for s in sups]
+        money_cols, text_cols = [4], [2]
+        rows = [[nm(s), s.contact_person, s.phone, s.payment_terms, f"{s.balance_due:.2f}"] for s in sups]
 
     if not rows:
-        rows = [["No records found"] + [""] * (len(headers) - 1)]
+        rows = [[val("No records found")] + [""] * (len(headers) - 1)]
+
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    if ar:
+        headers = [_AR_HEADERS.get(h, h) for h in headers]
+        title = f"فارما كور: {_AR_TITLES[report_type]}"
+        subtitle = f"تاريخ الإصدار: {stamp}"
+    else:
+        title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
+        subtitle = f"Generated on {stamp}"
 
     if fmt == "pdf":
-        data = build_pdf_report(title, subtitle, headers, rows)
+        data = build_pdf_report(title, subtitle, headers, rows, lang=lang)
         return Response(
             content=data,
             media_type="application/pdf",
             headers={"Content-Disposition": f"attachment; filename=pharmacore_{report_type}.pdf"},
         )
     else:
-        data = build_excel_report(report_type, headers, rows)
+        data = build_excel_report(_AR_TITLES[report_type] if ar else report_type, headers, rows, lang=lang, money_cols=money_cols, text_cols=text_cols)
         return Response(
             content=data,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

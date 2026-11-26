@@ -69,7 +69,7 @@ export const ReportsPage: React.FC = () => {
   const [attMonth, setAttMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const dl = async (type: string, fmt: 'pdf' | 'xlsx') => {
     try {
-      const qs = new URLSearchParams({ report_type: type, fmt });
+      const qs = new URLSearchParams({ report_type: type, fmt, lang });
       if (type === 'attendance') qs.set('month', attMonth);
       if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
       await apiDownload(`/api/reports/export?${qs.toString()}`, `pharmacore_${type}.${fmt}`);

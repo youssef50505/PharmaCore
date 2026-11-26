@@ -1,5 +1,6 @@
 import io
 import re
+from pathlib import Path
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
@@ -13,7 +14,12 @@ def payment_terms_days(terms: str) -> int:
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+import arabic_reshaper
+from bidi.algorithm import get_display
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
@@ -275,26 +281,71 @@ def atomic_deduct_batch(db: Session, batch_id: int, qty: int) -> None:
         raise ValueError("Concurrent stock change detected: insufficient non-expired batch quantity.")
 
 
-def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]]) -> bytes:
+_FONT_DIR = Path(__file__).resolve().parent / "fonts"
+_FONT_READY: Optional[bool] = None
+
+
+def _register_fonts() -> bool:
+    """Register a font with Arabic and Latin glyphs. False when the files are missing."""
+    global _FONT_READY
+    if _FONT_READY is None:
+        try:
+            pdfmetrics.registerFont(TTFont("PCSans", str(_FONT_DIR / "DejaVuSans.ttf")))
+            pdfmetrics.registerFont(TTFont("PCSans-Bold", str(_FONT_DIR / "DejaVuSans-Bold.ttf")))
+            pdfmetrics.registerFontFamily("PCSans", normal="PCSans", bold="PCSans-Bold")
+            _FONT_READY = True
+        except Exception:
+            _FONT_READY = False
+    return _FONT_READY
+
+
+def shape_ar(text: str) -> str:
+    """Join Arabic letters and put mixed Arabic/Latin text into visual order for the PDF."""
+    text = str(text)
+    if not re.search(r"[\u0600-\u06FF]", text):
+        return text
+    # Keep dates, times and amounts as one left-to-right run so 2026-11-27 does not flip.
+    text = re.sub(r"\d[\d:\-/.,]*", lambda m: "\u200e" + m.group() + "\u200e", text)
+    return get_display(arabic_reshaper.reshape(text)).replace("\u200e", "")
+
+
+def _escape(text: str) -> str:
+    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en") -> bytes:
+    rtl = lang == "ar" and _register_fonts()
+    use_font = _register_fonts()
+    base_font = "PCSans" if use_font else "Helvetica"
+    bold_font = "PCSans-Bold" if use_font else "Helvetica-Bold"
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=28, rightMargin=28, topMargin=32, bottomMargin=28)
     styles = getSampleStyleSheet()
+    align = TA_RIGHT if rtl else TA_LEFT
+    title_style = ParagraphStyle("t", parent=styles["Title"], fontName=bold_font, alignment=TA_RIGHT if rtl else TA_CENTER)
+    sub_style = ParagraphStyle("s", parent=styles["Normal"], fontName=base_font, alignment=align)
+    cell_style = ParagraphStyle("c", parent=styles["Normal"], fontName=base_font, fontSize=8.5, leading=11, alignment=align)
+    head_style = ParagraphStyle("h", parent=cell_style, fontName=bold_font, fontSize=9, textColor=colors.white)
+
+    def fmt(x) -> str:
+        return _escape(shape_ar(x) if rtl else x)
+
     elements = [
-        Paragraph(f"<b>{title}</b>", styles["Title"]),
-        Paragraph(subtitle, styles["Normal"]),
+        Paragraph(f"<b>{fmt(title)}</b>" if not use_font else fmt(title), title_style),
+        Paragraph(fmt(subtitle), sub_style),
         Spacer(1, 14),
     ]
-
-    data = [headers] + rows
-    table = Table(data, repeatRows=1)
+    head = [Paragraph(fmt(h), head_style) for h in headers]
+    body = [[Paragraph(fmt(c), cell_style) for c in r] for r in rows]
+    if rtl:
+        head.reverse()
+        for r in body:
+            r.reverse()
+    table = Table([head] + body, repeatRows=1)
     table.setStyle(
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f766e")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("FONTSIZE", (0, 0), (-1, 0), 9),
-                ("FONTSIZE", (0, 1), (-1, -1), 8.5),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
                 ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -338,10 +389,29 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
     return build_pdf_report(f"{pharmacy_name} — Sales Receipt", subtitle, headers, rows)
 
 
-def build_excel_report(sheet_name: str, headers: List[str], rows: List[List]) -> bytes:
+def _as_number(x):
+    """'1234.50' -> Decimal-exact float so Excel can sum it. Anything else stays text."""
+    if isinstance(x, str) and re.fullmatch(r"-?\d+(\.\d+)?", x.strip()):
+        return float(Decimal(x.strip()))
+    return x
+
+
+def build_excel_report(
+    sheet_name: str,
+    headers: List[str],
+    rows: List[List],
+    lang: str = "en",
+    money_cols: Optional[List[int]] = None,
+    text_cols: Optional[List[int]] = None,
+) -> bytes:
+    """money_cols are formatted #,##0.00. text_cols (barcodes, batch numbers, invoice numbers) stay text."""
+    money_cols = money_cols or []
+    text_cols = text_cols or []
     wb = Workbook()
     ws = wb.active
     ws.title = sheet_name[:31]
+    if lang == "ar":
+        ws.sheet_view.rightToLeft = True
 
     header_fill = PatternFill(start_color="0F766E", end_color="0F766E", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True)
@@ -352,9 +422,21 @@ def build_excel_report(sheet_name: str, headers: List[str], rows: List[List]) ->
         cell.fill = header_fill
         cell.font = header_font
         cell.alignment = Alignment(horizontal="center")
+    ws.freeze_panes = "A2"
 
     for r in rows:
-        ws.append([sanitize_csv_cell(x) if isinstance(x, str) else x for x in r])
+        out = []
+        for i, x in enumerate(r):
+            if isinstance(x, str):
+                num = _as_number(x) if i not in text_cols else x
+                x = num if not isinstance(num, str) else sanitize_csv_cell(x)
+            out.append(x)
+        ws.append(out)
+    for i in money_cols:
+        for row in ws.iter_rows(min_row=2, min_col=i + 1, max_col=i + 1):
+            for c in row:
+                if isinstance(c.value, (int, float)):
+                    c.number_format = "#,##0.00"
 
     for col in ws.columns:
         max_len = max((len(str(c.value or "")) for c in col), default=10)
@@ -363,4 +445,3 @@ def build_excel_report(sheet_name: str, headers: List[str], rows: List[List]) ->
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
-
