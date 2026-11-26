@@ -86,6 +86,11 @@ class SaleCreate(BaseModel):
     redeem_loyalty_points: int = Field(default=0, ge=0)
     idempotency_key: Optional[str] = None
     notes: str = ""
+    customer_name: str = ""
+    customer_phone: str = ""
+    customer_address: str = ""
+    order_type: str = "pickup"
+    driver_id: Optional[int] = None
 
 
 class StockAdjustmentIn(BaseModel):
@@ -157,7 +162,7 @@ class CustomerCreate(BaseModel):
     name_ar: str = ""
     phone: str = Field(min_length=4)
     email: str = ""
-    address: str = ""
+    address: str = Field(min_length=2)
     allergies: str = ""
     chronic_conditions: str = ""
     notes: str = ""
