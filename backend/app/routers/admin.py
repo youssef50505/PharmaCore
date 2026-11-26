@@ -297,6 +297,7 @@ def list_users(
                 "branch_name_ar": u.branch.name_ar if u.branch else "",
                 "salary": u.salary if current_user.role == "admin" else 0.0,
                 "shift_schedule": u.shift_schedule,
+                "weekly_off": u.weekly_off or "Friday",
                 "is_active": u.is_active,
                 "perm_allow": sorted(parse_override_list(u.perm_allow)),
                 "perm_deny": sorted(parse_override_list(u.perm_deny)),

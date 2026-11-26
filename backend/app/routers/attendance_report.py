@@ -1,8 +1,10 @@
-"""Attendance report: lateness, early leave and absence from each employee's scheduled shift.
+"""Attendance report: lateness, early leave, overtime and absence from each employee's scheduled shift.
 
 The schedule is the text on the employee, e.g. "Morning (09:00 - 17:00)". Employees without a readable time range
-are reported with hours only (no lateness or absence), so nothing is guessed.
-Weekly day off is Friday. Grace period is 10 minutes (query parameter `grace`).
+are reported with hours only (no lateness, overtime or absence), so nothing is guessed.
+The weekly day off is per employee (User.weekly_off, default Friday). Grace period is 10 minutes (query parameter `grace`).
+A check-in left open on a past day is capped at the scheduled shift end (or 12 hours without a schedule) and flagged
+in unclosed_days, instead of silently counting hours until now.
 """
 import calendar
 import re
@@ -16,8 +18,16 @@ from ..models import Attendance, User
 from ..security import get_current_user
 
 router = APIRouter()
-WEEKLY_OFF = {4}  # Python weekday(): Friday
+DEFAULT_WEEKLY_OFF = {4}  # Python weekday(): Friday
+DAY_NUMBERS = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5, "sunday": 6}
+UNCLOSED_CAP_HOURS = 12
 _RANGE = re.compile(r"(\d{1,2}):(\d{2})\s*[-\u2013to]+\s*(\d{1,2}):(\d{2})")
+
+
+def parse_weekly_off(text: str) -> set[int]:
+    """Employee's weekly day(s) off as Python weekday numbers; default Friday."""
+    days = {DAY_NUMBERS[p.strip().lower()] for p in (text or "").split(",") if p.strip().lower() in DAY_NUMBERS}
+    return days or DEFAULT_WEEKLY_OFF
 
 
 def parse_schedule(text: str) -> Optional[tuple[time, time]]:
@@ -71,19 +81,32 @@ def attendance_report(
     out = []
     for u in users:
         sched = parse_schedule(u.shift_schedule)
+        weekly_off = parse_weekly_off(u.weekly_off)
         days = by_user.get(u.id, {})
-        late_days, early_days, absent_days = [], [], []
-        late_min = early_min = 0
+        late_days, early_days, absent_days, overtime_days, unclosed_days = [], [], [], [], []
+        late_min = early_min = overtime_min = 0
         hours = 0.0
         for d, rows in days.items():
+            sched_end = _day_bounds(d, *sched)[1] if sched else None
             for a in rows:
-                if a.check_in:
-                    hours += max(((a.check_out or now) - a.check_in).total_seconds(), 0) / 3600
+                if not a.check_in:
+                    continue
+                if a.check_out:
+                    end = a.check_out
+                elif d >= today:
+                    end = now  # still at work today
+                else:
+                    # forgotten checkout on a past day: cap instead of counting hours until now
+                    cap = a.check_in + timedelta(hours=UNCLOSED_CAP_HOURS)
+                    end = min(sched_end, cap) if sched_end else cap
+                    if d.isoformat() not in unclosed_days:
+                        unclosed_days.append(d.isoformat())
+                hours += max((end - a.check_in).total_seconds(), 0) / 3600
         if sched:
             created = u.created_at.date() if u.created_at else first
             d = first
             while d <= last:
-                if d.weekday() not in WEEKLY_OFF and d >= created:
+                if d.weekday() not in weekly_off and d >= created:
                     s, e = _day_bounds(d, *sched)
                     rows = [a for a in days.get(d, []) if a.check_in]
                     if rows:
@@ -94,10 +117,15 @@ def attendance_report(
                             late_min += late
                         outs = [a.check_out for a in rows if a.check_out]
                         if outs and len(outs) == len(rows):
-                            early = int((e - max(outs)).total_seconds() // 60)
+                            last_out = max(outs)
+                            early = int((e - last_out).total_seconds() // 60)
                             if early > grace:
                                 early_days.append({"date": d.isoformat(), "minutes": early})
                                 early_min += early
+                            overtime = int((last_out - e).total_seconds() // 60)
+                            if overtime > grace:
+                                overtime_days.append({"date": d.isoformat(), "minutes": overtime})
+                                overtime_min += overtime
                     elif e < now:  # the whole shift is over and he never checked in
                         absent_days.append(d.isoformat())
                 d += timedelta(days=1)
@@ -119,5 +147,10 @@ def attendance_report(
             "early_days": early_days,
             "absent_count": len(absent_days),
             "absent_days": absent_days,
+            "overtime_count": len(overtime_days),
+            "overtime_minutes": overtime_min,
+            "overtime_days": overtime_days,
+            "unclosed_days": unclosed_days,
+            "weekly_off": u.weekly_off or "Friday",
         })
-    return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "weekly_off": "Friday", "employees": out}
+    return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
