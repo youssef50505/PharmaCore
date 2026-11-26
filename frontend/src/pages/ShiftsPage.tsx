@@ -179,7 +179,7 @@ export const ShiftsPage: React.FC = () => {
                   </select>
                 </label>
                 <label className="text-xs text-slate-500">
-                  {ar ? 'الكاش المعدود (ج.م)' : 'Counted cash (EGP)'}
+                  {ar ? 'المعدود للتسليم (ج.م)' : 'Drawer count to hand over (EGP)'}
                   <input type="number" min={0} step="0.01" value={handCounted} onChange={(e) => setHandCounted(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-40" />
                 </label>
                 <button
