@@ -4,6 +4,8 @@ import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
 
+const PO_STATUS_AR: Record<string, string> = { pending: 'معلق', ordered: 'مطلوب', partial: 'استلام جزئي', received: 'مستلم', cancelled: 'ملغي' };
+
 export const SuppliersPage: React.FC = () => {
   const { user, lang, pick, money, branches, selectedBranchId, notify } = useApp();
   const [tab, setTab] = useState<'orders' | 'suppliers' | 'aging'>('orders');
@@ -280,7 +282,7 @@ export const SuppliersPage: React.FC = () => {
                         po.status === 'received' ? 'bg-emerald-100 text-emerald-800' : po.status === 'cancelled' ? 'bg-slate-200 text-slate-500' : 'bg-amber-100 text-amber-800'
                       }`}
                     >
-                      {po.status}
+                      {lang === 'ar' ? (PO_STATUS_AR[po.status] || po.status) : po.status}
                     </span>
                   </div>
                   <div className="text-xs text-slate-600 mt-1">
@@ -290,7 +292,7 @@ export const SuppliersPage: React.FC = () => {
                 <div className="flex items-center gap-3">
                   <div className="text-end">
                     <div className="text-sm font-extrabold text-slate-900">{money(po.total_amount)}</div>
-                    <div className="text-[11px] text-slate-400">Paid: {money(po.paid_amount)}</div>
+                    <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(po.paid_amount)}</div>
                   </div>
                   {po.status !== 'received' && po.status !== 'cancelled' && (
                     <button
@@ -317,7 +319,7 @@ export const SuppliersPage: React.FC = () => {
                   <div key={it.id} className="p-2.5 rounded-xl bg-slate-50 text-xs flex justify-between">
                     <div>
                       <div className="font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
-                      <div className="text-[11px] text-slate-400">Qty: {it.quantity_ordered} × {money(it.unit_cost)}</div>
+                      <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'الكمية' : 'Qty'}: {it.quantity_ordered} × {money(it.unit_cost)}</div>
                     </div>
                     <div className="font-bold">{money(it.line_total)}</div>
                   </div>
@@ -677,7 +679,7 @@ export const SuppliersPage: React.FC = () => {
                 <div key={p.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
                   <span className="font-mono font-bold text-teal-700">{p.po_number}</span>
                   <span className="text-slate-500">{p.order_date}</span>
-                  <span className="uppercase font-bold text-[11px]">{p.status}</span>
+                  <span className="uppercase font-bold text-[11px]">{lang === 'ar' ? (PO_STATUS_AR[p.status] || p.status) : p.status}</span>
                   <span className="font-bold">{money(p.total_amount)}</span>
                   <span className="text-slate-500">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(p.paid_amount)}</span>
                 </div>
