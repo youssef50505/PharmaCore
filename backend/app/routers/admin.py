@@ -1006,6 +1006,58 @@ def branch_comparison(
     }
 
 
+@router.get("/api/reports/expiry-by-branch")
+def expiry_by_branch(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Cost value of expired and soon-to-expire stock per branch. The window follows the
+    near_expiry_days setting. Cost data, so owner and inventory manager only."""
+    if not effective_roles(current_user) & {"admin", "inventory_manager"}:
+        raise HTTPException(status_code=403, detail="Permission denied.")
+    today = date.today()
+    row = db.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
+    try:
+        near_days = max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
+    except (TypeError, ValueError):
+        near_days = 60
+    zero = lambda: {"expired_value": Decimal("0"), "near_value": Decimal("0"), "expired_batches": 0, "near_batches": 0}  # noqa: E731
+    per: dict[int, dict] = {}
+    batches = (
+        db.query(MedicineBatch)
+        .filter(MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= today + timedelta(days=near_days))
+        .all()
+    )
+    for b in batches:
+        t = per.setdefault(b.branch_id, zero())
+        v = D(b.quantity) * D(b.purchase_price)
+        if b.expiry_date <= today:
+            t["expired_value"] += v
+            t["expired_batches"] += 1
+        else:
+            t["near_value"] += v
+            t["near_batches"] += 1
+    rows = []
+    for br in db.query(Branch).order_by(Branch.id).all():
+        t = per.get(br.id, zero())
+        rows.append({
+            "branch_id": br.id, "name_en": br.name_en, "name_ar": br.name_ar,
+            "expired_value": money_float(t["expired_value"]), "near_value": money_float(t["near_value"]),
+            "total_at_risk": money_float(t["expired_value"] + t["near_value"]),
+            "expired_batches": t["expired_batches"], "near_batches": t["near_batches"],
+        })
+    rows.sort(key=lambda r: r["total_at_risk"], reverse=True)
+    return {
+        "near_expiry_days": near_days,
+        "branches": rows,
+        "totals": {
+            "expired_value": money_float(sum((D(r["expired_value"]) for r in rows), Decimal("0"))),
+            "near_value": money_float(sum((D(r["near_value"]) for r in rows), Decimal("0"))),
+            "total_at_risk": money_float(sum((D(r["total_at_risk"]) for r in rows), Decimal("0"))),
+        },
+    }
+
+
 @router.get("/api/reports/export")
 def export_report(
     report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging|notifications)$"),
