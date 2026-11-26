@@ -20,6 +20,11 @@ export const NotificationsPage: React.FC = () => {
     payables_overdue: ['Supplier payables', 'مستحقات الموردين'],
     shift_difference: ['Shift cash', 'درج الشيفت'],
     security: ['Security', 'الأمان'],
+    expired: ['Expired stock', 'مخزون منتهي'],
+    purchase: ['Purchasing', 'المشتريات'],
+    backup: ['Backup', 'النسخ الاحتياطي'],
+    attendance: ['Attendance', 'الحضور'],
+    damage_loss: ['Damage & loss', 'التالف والفاقد'],
   };
   const catLabel = (c: string) => (CATEGORIES[c] ? CATEGORIES[c][lang === 'ar' ? 1 : 0] : c);
   const FILTER_LABELS = { all: ['All', 'الكل'], unread: ['Unread', 'غير المقروء'], critical: ['Needs attention', 'محتاج متابعة'] } as const;
