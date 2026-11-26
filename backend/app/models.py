@@ -79,6 +79,8 @@ class Leave(Base):
     date_from = Column(Date, nullable=False)
     date_to = Column(Date, nullable=False)
     kind = Column(String(20), default="vacation")  # vacation | sick | permission | unpaid
+    # "permission" is partial-day: the employee still works that day, just N hours less. NULL for full-day kinds.
+    hours = Column(Float, nullable=True)
     note = Column(String(255), default="")
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=local_now)

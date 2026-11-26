@@ -137,7 +137,9 @@ export const HoursPage: React.FC = () => {
                   <td className={`px-4 py-2 text-end ${e.late_count ? 'text-amber-700 font-bold' : ''}`}>{e.late_count ? `${e.late_count} (${e.late_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
                   <td className={`px-4 py-2 text-end ${e.early_leave_count ? 'text-amber-700 font-bold' : ''}`}>{e.early_leave_count ? `${e.early_leave_count} (${e.early_leave_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
                   <td className={`px-4 py-2 text-end ${e.overtime_count ? 'text-emerald-700 font-bold' : ''}`} title={(e.overtime_days || []).map((d: any) => `${d.date}: ${d.minutes}m`).join(', ')}>{e.schedule_known && e.overtime_count ? `${e.overtime_count} (${e.overtime_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
-                  <td className={`px-4 py-2 text-end ${e.leave_count ? 'text-sky-700 font-bold' : ''}`} title={(e.leave_days || []).map((d: any) => `${d.date}: ${d.kind}`).join(', ')}>{e.leave_count ? e.leave_count : '-'}</td>
+                  <td className={`px-4 py-2 text-end ${e.leave_count || e.permission_count ? 'text-sky-700 font-bold' : ''}`} title={[...(e.leave_days || []).map((d: any) => `${d.date}: ${d.kind}`), ...(e.permission_days || []).map((d: any) => `${d.date}: ${ar ? 'إذن' : 'permission'} ${d.hours}h`)].join(', ')}>
+                    {e.leave_count ? e.leave_count : ''}{e.leave_count && e.permission_count ? ' + ' : ''}{e.permission_count ? `${ar ? 'إذن' : 'perm'} ${e.permission_hours}${ar ? 'س' : 'h'}` : ''}{!e.leave_count && !e.permission_count ? '-' : ''}
+                  </td>
                   <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>{e.schedule_known ? e.absent_count : '-'}</td>
                 </tr>
               ))}

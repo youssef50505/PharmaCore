@@ -69,10 +69,13 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     leaves = db.query(Leave).filter(Leave.date_from <= last, Leave.date_to >= first,
                                     Leave.user_id.in_([u.id for u in users] or [0])).all()
     leave_days_by_user: dict[int, dict] = {}
+    permission_hours_by_user: dict[int, dict] = {}
     for l in leaves:
         d = max(l.date_from, first)
         while d <= min(l.date_to, last):
             leave_days_by_user.setdefault(l.user_id, {})[d] = l.kind
+            if l.kind == "permission" and l.hours:
+                permission_hours_by_user.setdefault(l.user_id, {})[d] = float(l.hours)
             d += timedelta(days=1)
     by_user: dict[int, dict[date, list[Attendance]]] = {}
     for a in recs:
@@ -85,7 +88,10 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         days = by_user.get(u.id, {})
         late_days, early_days, absent_days, overtime_days, unclosed_days = [], [], [], [], []
         user_leave_days = leave_days_by_user.get(u.id, {})
-        leave_list = [{"date": d.isoformat(), "kind": k} for d, k in sorted(user_leave_days.items()) if d.weekday() not in weekly_off]
+        # full-day leave (vacation/sick/unpaid) skips the day; a permission is partial-day and does not
+        leave_list = [{"date": d.isoformat(), "kind": k} for d, k in sorted(user_leave_days.items())
+                      if d.weekday() not in weekly_off and k != "permission"]
+        permission_list = [{"date": d.isoformat(), "hours": h} for d, h in sorted(permission_hours_by_user.get(u.id, {}).items())]
         late_min = early_min = overtime_min = 0
         hours = 0.0
         for d, rows in days.items():
@@ -109,7 +115,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             d = first
             while d <= last:
                 if d.weekday() not in weekly_off and d >= created:
-                    if d in user_leave_days:  # approved leave is not an absence
+                    if d in user_leave_days and user_leave_days[d] != "permission":  # approved full-day leave is not an absence
                         d += timedelta(days=1)
                         continue
                     s, e = _day_bounds(d, *sched)
@@ -159,6 +165,9 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "weekly_off": u.weekly_off or "Friday",
             "leave_count": len(leave_list),
             "leave_days": leave_list,
+            "permission_count": len(permission_list),
+            "permission_hours": round(sum(p["hours"] for p in permission_list), 2),
+            "permission_days": permission_list,
         })
     return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
 
