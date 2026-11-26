@@ -3,7 +3,7 @@
 Expected cash = opening cash + cash sales made during the shift - cash refunds paid during the shift
                 - cash expenses - cash supplier payments recorded during the shift.
 Only the owner sees the expected amount before closing. Shift manager and pharmacist count the drawer blind
-and the owner sees the difference afterwards. Assistant, cashier and delivery cannot close a shift.
+and the owner sees the difference afterwards. Any role that works a shift can close it (the owner can deny individuals).
 """
 from ..attribution import current_session_id
 from datetime import datetime

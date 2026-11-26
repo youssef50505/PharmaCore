@@ -61,7 +61,9 @@ def can_see_profit(user_or_role) -> bool:
 
 
 def can_close_shift(user_or_role) -> bool:
-    return _apply(user_or_role, "close_shift", role_of(user_or_role) in ("admin", "shift_manager", "pharmacist"))
+    # Any role that works a shift may close it (owner's rule); the owner can still
+    # deny specific employees through their permission overrides.
+    return _apply(user_or_role, "close_shift", True)
 
 
 def can_see_expected_cash(user_or_role) -> bool:
