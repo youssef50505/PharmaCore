@@ -197,6 +197,74 @@ class PurchaseTests(unittest.TestCase):
         r = self.call("pharmacist", "POST", "/api/suppliers/payments", {"supplier_id": sid, "amount": 5})
         self.assertEqual(r.status_code, 403)
 
+    def test_09_supplier_update(self):
+        sid = self.mk_supplier()
+        r = self.call("admin", "PUT", f"/api/suppliers/{sid}",
+                      {"phone": "01000000000", "payment_terms": "Net 60", "contact_person": "New Person"})
+        self.assertEqual(r.status_code, 200, r.text)
+        s = self.supplier(sid)
+        self.assertEqual(s["phone"], "01000000000")
+        self.assertEqual(s["payment_terms"], "Net 60")
+        self.assertEqual(s["contact_person"], "New Person")
+        # untouched fields stay
+        self.assertTrue(s["name_en"].startswith("Test Supplier"))
+        self.assertEqual(self.call("pharmacist", "PUT", f"/api/suppliers/{sid}", {"phone": "1"}).status_code, 403)
+        self.assertEqual(self.call("admin", "PUT", "/api/suppliers/999999", {"phone": "1"}).status_code, 404)
+
+    def test_10_deactivate_reactivate(self):
+        sid = self.mk_supplier()
+        r = self.call("admin", "POST", f"/api/suppliers/{sid}/deactivate")
+        self.assertEqual(r.status_code, 200, r.text)
+        # hidden from the active list
+        self.assertNotIn(sid, [x["id"] for x in self.call("admin", "GET", "/api/suppliers").json()])
+        self.assertEqual(self.call("admin", "POST", f"/api/suppliers/{sid}/deactivate").status_code, 400)
+        # admin can still see inactive suppliers with include_inactive; pharmacist cannot
+        ids = [x["id"] for x in self.call("admin", "GET", "/api/suppliers?include_inactive=true").json()]
+        self.assertIn(sid, ids)
+        ids = [x["id"] for x in self.call("pharmacist", "GET", "/api/suppliers?include_inactive=true").json()]
+        self.assertNotIn(sid, ids)
+        r = self.call("admin", "POST", f"/api/suppliers/{sid}/reactivate")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn(sid, [x["id"] for x in self.call("admin", "GET", "/api/suppliers").json()])
+        self.assertEqual(self.call("admin", "POST", f"/api/suppliers/{sid}/reactivate").status_code, 400)
+        # deactivation is blocked while a balance is outstanding
+        sid2 = self.mk_supplier()
+        po_id = self.mk_po(sid2, qty=2, cost=10.0)
+        self.receive(po_id, 2, batch="BDEACT")
+        r = self.call("admin", "POST", f"/api/suppliers/{sid2}/deactivate")
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(self.call("pharmacist", "POST", f"/api/suppliers/{sid2}/deactivate").status_code, 403)
+
+    def test_11_payments_list_and_statement(self):
+        sid = self.mk_supplier()
+        po_id = self.mk_po(sid, qty=10, cost=30.0)
+        self.receive(po_id, 10, batch="BSTMT")
+        pay = lambda amt: self.call("admin", "POST", "/api/suppliers/payments",
+                                    {"supplier_id": sid, "purchase_order_id": po_id, "amount": amt,
+                                     "payment_method": "cash", "reference_no": f"R{amt}"})
+        self.assertEqual(pay(100).status_code, 200)
+        self.assertEqual(pay(50).status_code, 200)
+
+        r = self.call("pharmacist", "GET", f"/api/suppliers/{sid}/payments")
+        self.assertEqual(r.status_code, 200, r.text)
+        pays = r.json()
+        self.assertEqual(len(pays), 2)
+        self.assertEqual([p["amount"] for p in pays], [50.0, 100.0])  # newest first
+        self.assertEqual(pays[0]["reference_no"], "R50")
+        self.assertTrue(pays[0]["paid_by_name"])
+
+        r = self.call("admin", "GET", f"/api/suppliers/{sid}/statement")
+        self.assertEqual(r.status_code, 200, r.text)
+        st = r.json()
+        self.assertEqual(st["total_purchased"], 300.0)
+        self.assertEqual(st["total_paid"], 150.0)
+        self.assertEqual(st["balance_due"], 150.0)
+        self.assertEqual(len(st["purchase_orders"]), 1)
+        self.assertEqual(st["purchase_orders"][0]["paid_amount"], 150.0)
+        self.assertEqual(len(st["payments"]), 2)
+        self.assertEqual(self.call("admin", "GET", "/api/suppliers/999999/statement").status_code, 404)
+        self.assertEqual(self.call("admin", "GET", "/api/suppliers/999999/payments").status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,10 +7,21 @@ export const SecurityBackupPage: React.FC = () => {
   const { lang, notify } = useApp();
   const [logs, setLogs] = useState<any[]>([]);
   const [backups, setBackups] = useState<any[]>([]);
+  const [fGroup, setFGroup] = useState('');
+  const [fUser, setFUser] = useState('');
+  const [fQ, setFQ] = useState('');
+  const [fFrom, setFFrom] = useState('');
+  const [fTo, setFTo] = useState('');
 
   const load = async () => {
+    const qs = new URLSearchParams({ limit: '150' });
+    if (fGroup) qs.set('group', fGroup);
+    if (fUser) qs.set('username', fUser);
+    if (fQ) qs.set('q', fQ);
+    if (fFrom) qs.set('date_from', fFrom);
+    if (fTo) qs.set('date_to', fTo);
     const [l, b] = await Promise.all([
-      apiRequest<any[]>('/api/security/audit-logs'),
+      apiRequest<any[]>(`/api/security/audit-logs?${qs.toString()}`),
       apiRequest<any[]>('/api/security/backups'),
     ]);
     setLogs(l);
@@ -19,7 +30,7 @@ export const SecurityBackupPage: React.FC = () => {
 
   useEffect(() => {
     load();
-  }, []);
+  }, [fGroup, fFrom, fTo]);
 
   const createBackup = async () => {
     try {
@@ -104,6 +115,22 @@ export const SecurityBackupPage: React.FC = () => {
         <div className="p-4 border-b border-slate-100 flex items-center gap-2 font-bold text-sm">
           <FileText className="w-4 h-4 text-teal-700" />
           {lang === 'ar' ? 'سجل التدقيق والنشاطات الأمنية' : 'System Audit Trail'}
+        </div>
+        <div className="p-3 border-b border-slate-100 flex flex-wrap gap-2 items-center text-xs">
+          <select value={fGroup} onChange={(e) => setFGroup(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white">
+            <option value="">{lang === 'ar' ? 'كل الأنشطة' : 'All activity'}</option>
+            <option value="sales">{lang === 'ar' ? 'المبيعات' : 'Sales'}</option>
+            <option value="refunds">{lang === 'ar' ? 'المرتجعات' : 'Refunds'}</option>
+            <option value="shifts">{lang === 'ar' ? 'الشفتات' : 'Shifts'}</option>
+            <option value="prices">{lang === 'ar' ? 'تغيير الأسعار' : 'Price changes'}</option>
+            <option value="staff">{lang === 'ar' ? 'الموظفين والدخول' : 'Staff and logins'}</option>
+            <option value="money">{lang === 'ar' ? 'المصروفات والمشتريات' : 'Expenses and purchases'}</option>
+          </select>
+          <input value={fUser} onChange={(e) => setFUser(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'اسم المستخدم' : 'Username'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-32" />
+          <input value={fQ} onChange={(e) => setFQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'بحث في التفاصيل' : 'Search details'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-44" />
+          <input type="date" value={fFrom} onChange={(e) => setFFrom(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
+          <input type="date" value={fTo} onChange={(e) => setFTo(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
+          <button onClick={load} className="px-3 py-1.5 rounded-lg bg-teal-700 text-white font-bold cursor-pointer">{lang === 'ar' ? 'بحث' : 'Search'}</button>
         </div>
         <table className="w-full text-xs">
           <thead className="bg-slate-50 text-slate-500 uppercase">

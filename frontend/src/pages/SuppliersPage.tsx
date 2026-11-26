@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Truck, Plus, PackageCheck, CreditCard, X } from 'lucide-react';
+import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, RotateCcw, XCircle } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
 
 export const SuppliersPage: React.FC = () => {
-  const { lang, pick, money, branches, selectedBranchId, notify } = useApp();
+  const { user, lang, pick, money, branches, selectedBranchId, notify } = useApp();
   const [tab, setTab] = useState<'orders' | 'suppliers'>('orders');
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
@@ -15,6 +15,9 @@ export const SuppliersPage: React.FC = () => {
   const [poModal, setPoModal] = useState(false);
   const [paySupplier, setPaySupplier] = useState<any>(null);
   const [receivePO, setReceivePO] = useState<any>(null);
+  const [editSupplierId, setEditSupplierId] = useState<number | null>(null);
+  const [statement, setStatement] = useState<any>(null);
+  const canManage = user?.role === 'admin' || user?.role === 'inventory_manager';
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
   const [payForm, setPayForm] = useState({ amount: 1000, payment_method: 'bank_transfer', reference_no: '', notes: '' });
@@ -28,7 +31,7 @@ export const SuppliersPage: React.FC = () => {
 
   const load = async () => {
     const [sups, pos, meds] = await Promise.all([
-      apiRequest<any[]>('/api/suppliers'),
+      apiRequest<any[]>('/api/suppliers?include_inactive=true'),
       apiRequest<any[]>(`/api/purchases${selectedBranchId ? `?branch_id=${selectedBranchId}` : ''}`),
       apiRequest<MedicineItem[]>('/api/medicines'),
     ]);
@@ -41,17 +44,67 @@ export const SuppliersPage: React.FC = () => {
     load();
   }, [selectedBranchId]);
 
-  const handleAddSupplier = async (e: React.FormEvent) => {
+  const blankSupForm = { name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' };
+
+  const handleSaveSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiRequest('/api/suppliers', { method: 'POST', body: JSON.stringify(supForm) });
-      notify('Supplier added');
+      if (editSupplierId) {
+        await apiRequest(`/api/suppliers/${editSupplierId}`, { method: 'PUT', body: JSON.stringify(supForm) });
+        notify('Supplier updated');
+      } else {
+        await apiRequest('/api/suppliers', { method: 'POST', body: JSON.stringify(supForm) });
+        notify('Supplier added');
+      }
       setSupModal(false);
-      setSupForm({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
+      setEditSupplierId(null);
+      setSupForm(blankSupForm);
       load();
     } catch (err: any) {
       notify(err.message, 'error');
     }
+  };
+
+  const openEditSupplier = (sup: any) => {
+    setEditSupplierId(sup.id);
+    setSupForm({
+      name_en: sup.name_en, name_ar: sup.name_ar, contact_person: sup.contact_person || '',
+      phone: sup.phone || '', email: sup.email || '', address: sup.address || '',
+      payment_terms: sup.payment_terms || 'Net 30',
+    });
+    setSupModal(true);
+  };
+
+  const handleDeactivate = async (sup: any) => {
+    if (!window.confirm(`Deactivate ${pick(sup.name_en, sup.name_ar)}?`)) return;
+    try {
+      await apiRequest(`/api/suppliers/${sup.id}/deactivate`, { method: 'POST' });
+      notify('Supplier deactivated');
+      load();
+    } catch (err: any) { notify(err.message, 'error'); }
+  };
+
+  const handleReactivate = async (sup: any) => {
+    try {
+      await apiRequest(`/api/suppliers/${sup.id}/reactivate`, { method: 'POST' });
+      notify('Supplier reactivated');
+      load();
+    } catch (err: any) { notify(err.message, 'error'); }
+  };
+
+  const openStatement = async (sup: any) => {
+    try {
+      setStatement(await apiRequest(`/api/suppliers/${sup.id}/statement`));
+    } catch (err: any) { notify(err.message, 'error'); }
+  };
+
+  const handleCancelPO = async (po: any) => {
+    if (!window.confirm(`Cancel purchase order ${po.po_number}? Untouched received batches will be returned.`)) return;
+    try {
+      await apiRequest(`/api/purchases/${po.id}/cancel`, { method: 'POST' });
+      notify('Purchase order cancelled');
+      load();
+    } catch (err: any) { notify(err.message, 'error'); }
   };
 
   const handlePaySupplier = async (e: React.FormEvent) => {
@@ -151,7 +204,7 @@ export const SuppliersPage: React.FC = () => {
 
         <div className="flex gap-2">
           <button
-            onClick={() => setSupModal(true)}
+            onClick={() => { setEditSupplierId(null); setSupForm(blankSupForm); setSupModal(true); }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
           >
             <Truck className="w-4 h-4" />
@@ -177,7 +230,7 @@ export const SuppliersPage: React.FC = () => {
                     <span className="font-mono font-bold text-teal-700">{po.po_number}</span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
-                        po.status === 'received' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        po.status === 'received' ? 'bg-emerald-100 text-emerald-800' : po.status === 'cancelled' ? 'bg-slate-200 text-slate-500' : 'bg-amber-100 text-amber-800'
                       }`}
                     >
                       {po.status}
@@ -192,13 +245,22 @@ export const SuppliersPage: React.FC = () => {
                     <div className="text-sm font-extrabold text-slate-900">{money(po.total_amount)}</div>
                     <div className="text-[11px] text-slate-400">Paid: {money(po.paid_amount)}</div>
                   </div>
-                  {po.status !== 'received' && (
+                  {po.status !== 'received' && po.status !== 'cancelled' && (
                     <button
                       onClick={() => openReceive(po)}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                     >
                       <PackageCheck className="w-4 h-4" />
                       {lang === 'ar' ? 'استلام وإضافة للمخزون' : 'Receive into Stock'}
+                    </button>
+                  )}
+                  {po.status !== 'received' && po.status !== 'cancelled' && canManage && (
+                    <button
+                      onClick={() => handleCancelPO(po)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold cursor-pointer"
+                    >
+                      <XCircle className="w-4 h-4" />
+                      {lang === 'ar' ? 'إلغاء الأمر' : 'Cancel PO'}
                     </button>
                   )}
                 </div>
@@ -220,16 +282,57 @@ export const SuppliersPage: React.FC = () => {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {suppliers.map((s) => (
-            <div key={s.id} className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-3">
+            <div key={s.id} className={`bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-3 ${s.is_active === false ? 'opacity-60' : ''}`}>
               <div>
                 <div className="flex items-start justify-between">
                   <div>
                     <h3 className="font-bold text-slate-900">{pick(s.name_en, s.name_ar)}</h3>
                     <div className="text-xs text-slate-500">{s.contact_person} • {s.phone}</div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{s.payment_terms}</span>
+                  <div className="flex items-center gap-1.5">
+                    {s.is_active === false && (
+                      <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 text-[11px] font-bold">{lang === 'ar' ? 'موقوف' : 'Inactive'}</span>
+                    )}
+                    <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{s.payment_terms}</span>
+                  </div>
                 </div>
                 <div className="text-xs text-slate-500 mt-2">{s.address}</div>
+                <div className="flex flex-wrap gap-2 mt-3">
+                  <button
+                    onClick={() => openStatement(s)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-600 cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    {lang === 'ar' ? 'كشف حساب' : 'Statement'}
+                  </button>
+                  {canManage && s.is_active !== false && (
+                    <>
+                      <button
+                        onClick={() => openEditSupplier(s)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-600 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        {lang === 'ar' ? 'تعديل' : 'Edit'}
+                      </button>
+                      <button
+                        onClick={() => handleDeactivate(s)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-[11px] font-bold text-rose-600 cursor-pointer"
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                        {lang === 'ar' ? 'إيقاف' : 'Deactivate'}
+                      </button>
+                    </>
+                  )}
+                  {canManage && s.is_active === false && (
+                    <button
+                      onClick={() => handleReactivate(s)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 hover:bg-emerald-50 text-[11px] font-bold text-emerald-700 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      {lang === 'ar' ? 'إعادة تفعيل' : 'Reactivate'}
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
                 <div>
@@ -261,10 +364,10 @@ export const SuppliersPage: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">Add Supplier</h3>
-              <button onClick={() => setSupModal(false)}><X className="w-5 h-5" /></button>
+              <h3 className="font-bold">{editSupplierId ? (lang === 'ar' ? 'تعديل مورد' : 'Edit Supplier') : (lang === 'ar' ? 'مورد جديد' : 'Add Supplier')}</h3>
+              <button onClick={() => { setSupModal(false); setEditSupplierId(null); }}><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={handleAddSupplier} className="grid grid-cols-2 gap-3 text-sm">
+            <form onSubmit={handleSaveSupplier} className="grid grid-cols-2 gap-3 text-sm">
               <input required placeholder="English Name *" value={supForm.name_en} onChange={(e) => setSupForm({ ...supForm, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder="الاسم بالعربية *" value={supForm.name_ar} onChange={(e) => setSupForm({ ...supForm, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder="Contact Person" value={supForm.contact_person} onChange={(e) => setSupForm({ ...supForm, contact_person: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
@@ -273,7 +376,7 @@ export const SuppliersPage: React.FC = () => {
               <input placeholder="Payment Terms (e.g. Net 30)" value={supForm.payment_terms} onChange={(e) => setSupForm({ ...supForm, payment_terms: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder="Address" value={supForm.address} onChange={(e) => setSupForm({ ...supForm, address: e.target.value })} className="col-span-2 px-3 py-2 rounded-xl border border-slate-200" />
               <div className="col-span-2 flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setSupModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
+                <button type="button" onClick={() => { setSupModal(false); setEditSupplierId(null); }} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Save Supplier</button>
               </div>
             </form>
@@ -444,6 +547,61 @@ export const SuppliersPage: React.FC = () => {
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Confirm Payment</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Supplier Statement Modal */}
+      {statement && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[88vh] overflow-y-auto p-6 shadow-2xl">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="font-bold">{lang === 'ar' ? 'كشف حساب' : 'Statement'}: {pick(statement.name_en, statement.name_ar)}</h3>
+              <button onClick={() => setStatement(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center text-xs">
+              <div className="p-3 rounded-xl bg-slate-50">
+                <div className="text-slate-400">{lang === 'ar' ? 'إجمالي المشتريات' : 'Total Purchased'}</div>
+                <div className="font-extrabold text-sm mt-1">{money(statement.total_purchased)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50">
+                <div className="text-slate-400">{lang === 'ar' ? 'إجمالي المدفوع' : 'Total Paid'}</div>
+                <div className="font-extrabold text-sm mt-1">{money(statement.total_paid)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50">
+                <div className="text-slate-400">{lang === 'ar' ? 'الرصيد المستحق' : 'Balance Due'}</div>
+                <div className={`font-extrabold text-sm mt-1 ${statement.balance_due > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{money(statement.balance_due)}</div>
+              </div>
+            </div>
+            <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'أوامر الشراء' : 'Purchase Orders'} ({statement.purchase_orders.length})</h4>
+            <div className="space-y-1.5">
+              {statement.purchase_orders.map((p: any) => (
+                <div key={p.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
+                  <span className="font-mono font-bold text-teal-700">{p.po_number}</span>
+                  <span className="text-slate-500">{p.order_date}</span>
+                  <span className="uppercase font-bold text-[11px]">{p.status}</span>
+                  <span className="font-bold">{money(p.total_amount)}</span>
+                  <span className="text-slate-500">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(p.paid_amount)}</span>
+                </div>
+              ))}
+              {statement.purchase_orders.length === 0 && (
+                <div className="text-xs text-slate-400">{lang === 'ar' ? 'لا توجد أوامر شراء' : 'No purchase orders'}</div>
+              )}
+            </div>
+            <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'المدفوعات' : 'Payments'} ({statement.payments.length})</h4>
+            <div className="space-y-1.5">
+              {statement.payments.map((p: any) => (
+                <div key={p.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
+                  <span className="text-slate-500">{p.paid_at ? p.paid_at.slice(0, 10) : ''}</span>
+                  <span className="uppercase">{p.payment_method}</span>
+                  <span className="font-mono">{p.reference_no}</span>
+                  <span className="font-bold text-emerald-700">{money(p.amount)}</span>
+                </div>
+              ))}
+              {statement.payments.length === 0 && (
+                <div className="text-xs text-slate-400">{lang === 'ar' ? 'لا توجد مدفوعات' : 'No payments yet'}</div>
+              )}
+            </div>
           </div>
         </div>
       )}

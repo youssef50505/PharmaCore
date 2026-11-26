@@ -32,6 +32,7 @@ from ..schemas import (
     StocktakeItemIn,
     SupplierCreate,
     SupplierPaymentIn,
+    SupplierUpdate,
 )
 from ..security import get_current_user, log_audit, require_roles
 from ..services import D, get_settings_dict, money_float, money_round, next_sequence_number
@@ -395,10 +396,14 @@ def require_purchase_access(
 
 @router.get("/api/suppliers")
 def list_suppliers(
+    include_inactive: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    suppliers = db.query(Supplier).filter(Supplier.is_active == True).order_by(Supplier.name_en.asc()).all()
+    q = db.query(Supplier)
+    if not (include_inactive and has_role(current_user, "admin", "inventory_manager")):
+        q = q.filter(Supplier.is_active == True)
+    suppliers = q.order_by(Supplier.name_en.asc()).all()
     out = []
     for s in suppliers:
         po_count = db.query(func.count(PurchaseOrder.id)).filter(PurchaseOrder.supplier_id == s.id).scalar() or 0
@@ -418,6 +423,7 @@ def list_suppliers(
                 "address": s.address,
                 "tax_id": s.tax_id,
                 "payment_terms": s.payment_terms,
+                "is_active": s.is_active,
                 "balance_due": money_float(D(s.balance_due)),
                 "po_count": po_count,
                 "total_purchased": money_float(D(total_purchased)),
@@ -439,6 +445,158 @@ def create_supplier(
     db.commit()
     db.refresh(sup)
     return sup
+
+
+@router.put("/api/suppliers/{supplier_id}")
+def update_supplier(
+    supplier_id: int,
+    payload: SupplierUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    changes = payload.model_dump(exclude_unset=True)
+    for k, v in changes.items():
+        setattr(sup, k, v)
+    if changes:
+        log_audit(db, "SUPPLIER_UPDATED", "supplier", str(sup.id), f"Updated {', '.join(sorted(changes))}", user=current_user)
+    db.commit()
+    db.refresh(sup)
+    return sup
+
+
+@router.post("/api/suppliers/{supplier_id}/deactivate")
+def deactivate_supplier(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    with WRITE_LOCK:
+        sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+        if not sup:
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+        if not sup.is_active:
+            raise HTTPException(status_code=400, detail="Supplier is already deactivated.")
+        if D(sup.balance_due) > Decimal("0"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Settle the outstanding balance ({sup.balance_due:.2f} EGP) before deactivating this supplier.",
+            )
+        sup.is_active = False
+        log_audit(db, "SUPPLIER_DEACTIVATED", "supplier", str(sup.id), f"Deactivated {sup.name_en}", user=current_user, severity="warning")
+        db.commit()
+        return {"status": "deactivated"}
+
+
+@router.post("/api/suppliers/{supplier_id}/reactivate")
+def reactivate_supplier(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    if sup.is_active:
+        raise HTTPException(status_code=400, detail="Supplier is already active.")
+    sup.is_active = True
+    log_audit(db, "SUPPLIER_REACTIVATED", "supplier", str(sup.id), f"Reactivated {sup.name_en}", user=current_user)
+    db.commit()
+    return {"status": "active"}
+
+
+@router.get("/api/suppliers/{supplier_id}/payments")
+def list_supplier_payments(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    pays = (
+        db.query(SupplierPayment)
+        .filter(SupplierPayment.supplier_id == supplier_id)
+        .order_by(SupplierPayment.paid_at.desc())
+        .all()
+    )
+    out = []
+    for p in pays:
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == p.purchase_order_id).first() if p.purchase_order_id else None
+        payer = db.query(User).filter(User.id == p.paid_by).first() if p.paid_by else None
+        out.append(
+            {
+                "id": p.id,
+                "amount": money_float(D(p.amount)),
+                "payment_method": p.payment_method,
+                "reference_no": p.reference_no,
+                "notes": p.notes,
+                "paid_at": p.paid_at.isoformat() if p.paid_at else None,
+                "paid_by_name": payer.full_name_en if payer else "",
+                "purchase_order_id": p.purchase_order_id,
+                "po_number": po.po_number if po else None,
+            }
+        )
+    return out
+
+
+@router.get("/api/suppliers/{supplier_id}/statement")
+def supplier_statement(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    pos = (
+        db.query(PurchaseOrder)
+        .filter(PurchaseOrder.supplier_id == supplier_id)
+        .order_by(PurchaseOrder.created_at.desc())
+        .all()
+    )
+    pays = (
+        db.query(SupplierPayment)
+        .filter(SupplierPayment.supplier_id == supplier_id)
+        .order_by(SupplierPayment.paid_at.desc())
+        .all()
+    )
+    total_purchased = sum((D(p.total_amount) for p in pos if p.status != "cancelled"), Decimal("0"))
+    total_paid = sum((D(p.amount) for p in pays), Decimal("0"))
+    return {
+        "supplier_id": sup.id,
+        "name_en": sup.name_en,
+        "name_ar": sup.name_ar,
+        "payment_terms": sup.payment_terms,
+        "is_active": sup.is_active,
+        "balance_due": money_float(D(sup.balance_due)),
+        "total_purchased": money_float(total_purchased),
+        "total_paid": money_float(total_paid),
+        "purchase_orders": [
+            {
+                "id": p.id,
+                "po_number": p.po_number,
+                "status": p.status,
+                "order_date": p.order_date.isoformat() if p.order_date else None,
+                "total_amount": money_float(D(p.total_amount)),
+                "paid_amount": money_float(D(p.paid_amount)),
+            }
+            for p in pos
+        ],
+        "payments": [
+            {
+                "id": p.id,
+                "amount": money_float(D(p.amount)),
+                "payment_method": p.payment_method,
+                "reference_no": p.reference_no,
+                "paid_at": p.paid_at.isoformat() if p.paid_at else None,
+                "purchase_order_id": p.purchase_order_id,
+            }
+            for p in pays
+        ],
+    }
 
 
 @router.get("/api/purchases")

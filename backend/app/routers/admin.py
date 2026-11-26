@@ -993,13 +993,52 @@ def create_stock_transfer(
 # =========================
 # 14. SECURITY, AUDIT LOGS & BACKUP
 # =========================
+AUDIT_GROUPS = {
+    "sales": ("SALE_",),
+    "refunds": ("SALE_REFUNDED",),
+    "shifts": ("SHIFT_",),
+    "prices": ("MEDICINE_PRICE",),
+    "staff": ("USER_", "PASSWORD_", "LOGIN_"),
+    "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "PO_"),
+}
+
+
 @router.get("/api/security/audit-logs")
 def list_audit_logs(
-    limit: int = Query(default=80, le=250),
+    limit: int = Query(default=80, ge=1, le=250),
+    action: Optional[str] = Query(default=None, max_length=80),
+    group: Optional[str] = Query(default=None, max_length=20),
+    username: Optional[str] = Query(default=None, max_length=60),
+    severity: Optional[str] = Query(default=None, pattern="^(info|warning|critical)$"),
+    q: Optional[str] = Query(default=None, max_length=80),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    before_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    logs = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit).all()
+    qry = db.query(AuditLog)
+    if action:
+        qry = qry.filter(AuditLog.action == action)
+    if group:
+        if group not in AUDIT_GROUPS:
+            raise HTTPException(status_code=400, detail="Unknown group")
+        from sqlalchemy import or_
+        qry = qry.filter(or_(*[AuditLog.action.like(p + "%") for p in AUDIT_GROUPS[group]]))
+    if username:
+        qry = qry.filter(AuditLog.username == username)
+    if severity:
+        qry = qry.filter(AuditLog.severity == severity)
+    if q:
+        like = f"%{q}%"
+        qry = qry.filter((AuditLog.details.ilike(like)) | (AuditLog.entity_id == q))
+    if date_from:
+        qry = qry.filter(AuditLog.created_at >= datetime.combine(date_from, datetime.min.time()))
+    if date_to:
+        qry = qry.filter(AuditLog.created_at < datetime.combine(date_to + timedelta(days=1), datetime.min.time()))
+    if before_id:
+        qry = qry.filter(AuditLog.id < before_id)
+    logs = qry.order_by(AuditLog.id.desc()).limit(limit).all()
     return [
         {
             "id": l.id,

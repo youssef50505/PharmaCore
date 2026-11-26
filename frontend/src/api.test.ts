@@ -1,0 +1,75 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiRequest, getStoredToken, setStoredToken } from './api';
+
+function jsonResponse(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+describe('token storage', () => {
+  it('stores, reads and clears the token', () => {
+    expect(getStoredToken()).toBeNull();
+    setStoredToken('abc123');
+    expect(getStoredToken()).toBe('abc123');
+    setStoredToken(null);
+    expect(getStoredToken()).toBeNull();
+  });
+});
+
+describe('apiRequest', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  it('sends the bearer token and JSON headers', async () => {
+    setStoredToken('tok-1');
+    (fetch as any).mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+
+    const out = await apiRequest('/api/things', { method: 'POST', body: JSON.stringify({ a: 1 }) });
+
+    expect(out).toEqual({ ok: true });
+    const [url, opts] = (fetch as any).mock.calls[0];
+    expect(url).toBe('/api/things');
+    expect(opts.headers['Authorization']).toBe('Bearer tok-1');
+    expect(opts.headers['Content-Type']).toBe('application/json');
+  });
+
+  it('omits the Authorization header when logged out', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(200, []));
+    await apiRequest('/api/public');
+    const [, opts] = (fetch as any).mock.calls[0];
+    expect(opts.headers['Authorization']).toBeUndefined();
+  });
+
+  it('clears the token and emits pharmacore:unauthorized on 401', async () => {
+    setStoredToken('expired');
+    const listener = vi.fn();
+    window.addEventListener('pharmacore:unauthorized', listener);
+    (fetch as any).mockResolvedValueOnce(jsonResponse(401, { detail: 'Invalid authentication' }));
+
+    await expect(apiRequest('/api/auth/me')).rejects.toThrow('Invalid authentication');
+
+    expect(getStoredToken()).toBeNull();
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.removeEventListener('pharmacore:unauthorized', listener);
+  });
+
+  it('throws the server detail string on errors', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(400, { detail: 'Not enough stock' }));
+    await expect(apiRequest('/api/sales')).rejects.toThrow('Not enough stock');
+  });
+
+  it('serializes non-string detail payloads', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(422, { detail: [{ loc: ['qty'], msg: 'required' }] }));
+    await expect(apiRequest('/api/sales')).rejects.toThrow('"required"');
+  });
+
+  it('falls back to a status message when the body is not JSON', async () => {
+    (fetch as any).mockResolvedValueOnce(
+      new Response('oops', { status: 500, headers: { 'content-type': 'text/plain' } })
+    );
+    await expect(apiRequest('/api/boom')).rejects.toThrow('Request failed (500)');
+  });
+});

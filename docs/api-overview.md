@@ -1,0 +1,95 @@
+# نظرة على الـ API (API Overview)
+
+كل الـ endpoints تحت `/api`. المصادقة بـ JWT Bearer token من `POST /api/auth/login`. الردود خطأ: 401 (مش مسجل)، 403 (ممنوع للدور أو الفرع)، 409 (تعارض منطقي زي سبب الفرق في الشيفت).
+
+الصلاحيات المختصرة: "أي مستخدم" = أي حساب مسجل دخوله. غير كده مذكور صراحة. اعزل الفروع بيتطبق تلقائيا على أي حد مش `admin` (شوف `docs/security-production.md`).
+
+## المصادقة والنواة (core.py)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `POST /api/auth/login` | تسجيل الدخول، بيرجع token + الدور + الصفحات المسموحة | عام (مع throttle) |
+| `POST /api/auth/change-password` | تغيير كلمة السر | أي مستخدم |
+| `GET /api/auth/me` | بيانات المستخدم الحالي وصلاحياته | أي مستخدم |
+| `GET /api/dashboard/summary` | ملخص الـ dashboard (الربح للمالك بس) | أي مستخدم |
+| `GET /api/medicines` | قائمة الأدوية | أي مستخدم |
+| `POST /api/medicines` | إضافة دواء | admin, pharmacist, inventory_manager |
+| `PUT /api/medicines/{id}` | تعديل دواء | admin, pharmacist, inventory_manager |
+| `DELETE /api/medicines/{id}` | حذف دواء | admin, inventory_manager |
+| `GET /api/medicines/barcode/{barcode}` | بحث بالباركود | أي مستخدم |
+| `GET /api/medicines/export/csv` | تصدير CSV | أي مستخدم |
+| `POST /api/medicines/import/csv` | استيراد CSV | admin, pharmacist, inventory_manager |
+| `POST /api/medicines/batches` | إضافة تشغيلة (batch) | admin, pharmacist, inventory_manager |
+| `GET /api/medicines/{id}/history` | حركة الدواء | أي مستخدم |
+| `GET/PUT/DELETE /api/medicines/{id}/image` | صورة الدواء | قراءة: أي مستخدم، تعديل/حذف: admin, pharmacist, inventory_manager |
+| `POST /api/sales` | بيع جديد (FEFO، خصومات بحدود الدور، idempotency) | أي مستخدم |
+| `GET /api/sales` | قائمة المبيعات | أي مستخدم |
+| `POST /api/sales/{id}/refund` | مرتجع | admin, pharmacist |
+| `GET /api/sales/{id}/receipt/pdf` | إيصال PDF | أي مستخدم |
+
+## العمليات (operations.py)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/inventory/overview` | نظرة المخزون والتقييم | أي مستخدم (التقييم بالتكلفة للمالك بس) |
+| `POST /api/inventory/adjust` | تسوية/تالف | admin, pharmacist, inventory_manager |
+| `POST /api/inventory/stocktake` | جرد فعلي | admin, pharmacist, inventory_manager |
+| `GET /api/expirations` | الصلاحيات (منتهي/حرج/تحذير/آمن) | أي مستخدم |
+| `POST /api/expirations/{batch_id}/action` | إتلاف أو رجوع للمورد | admin, pharmacist, inventory_manager |
+| `GET /api/suppliers` | قائمة الموردين | أي مستخدم |
+| `POST /api/suppliers` | إضافة مورد | admin, inventory_manager |
+| `PUT /api/suppliers/{id}` | تعديل مورد | admin, inventory_manager |
+| `POST /api/suppliers/{id}/deactivate` | إيقاف مورد (مرفوض لو عليه رصيد) | admin, inventory_manager |
+| `POST /api/suppliers/{id}/reactivate` | إعادة تفعيل مورد | admin, inventory_manager |
+| `GET /api/suppliers/{id}/payments` | سجل دفعات المورد | أي مستخدم |
+| `GET /api/suppliers/{id}/statement` | كشف حساب مورد (مشتريات/دفعات/رصيد) | أي مستخدم |
+| `POST /api/suppliers/payments` | تسجيل دفعة لمورد | admin, inventory_manager |
+| `GET /api/purchases` | أوامر الشراء | أي مستخدم |
+| `POST /api/purchases` | إنشاء أمر شراء | can_purchase (شوف الأدوار) |
+| `POST /api/purchases/{id}/receive` | استلام أمر شراء كتشغيلات FEFO | can_purchase |
+| `POST /api/purchases/{id}/cancel` | إلغاء أمر شراء | admin, inventory_manager |
+| `GET/POST/PUT /api/customers...` | العملاء والمرضى (الملاحظات السرية محمية بالدور) | أي مستخدم |
+| `GET/POST/PUT /api/drivers...` | السائقون | أي مستخدم |
+
+`can_purchase` = admin, shift_manager, pharmacist, inventory_manager، والـ assistant لو إعداد `assistant_can_purchase` شغال.
+
+## الإدارة (admin.py)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/finance/summary` | P&L: إيراد، COGS، مصروفات، صافي ربح، مرتبات، حركة كاش | admin |
+| `POST/PUT/DELETE /api/finance/expenses...` | تسجيل/تعديل/حذف مصروف (مع audit) | admin |
+| `GET /api/users` | قائمة الموظفين | admin, shift_manager |
+| `POST /api/users` | إضافة موظف | admin |
+| `PUT /api/users/{id}` | تعديل/تعطيل موظف | admin |
+| `GET /api/attendance` | سجل الحضور | أي مستخدم (المحتوى حسب الدور) |
+| `GET /api/attendance/me` | حضوري أنا | أي مستخدم |
+| `POST /api/attendance/toggle` | check-in / check-out | أي مستخدم |
+| `GET /api/reports/analytics` | تقارير تحليلية | admin, pharmacist, inventory_manager |
+| `GET /api/reports/export` | تصدير PDF/Excel | admin, pharmacist, inventory_manager |
+| `GET /api/notifications` + قراءة | التنبيهات | أي مستخدم |
+| `GET /api/branches` | قائمة الفروع | أي مستخدم |
+| `POST /api/branches` | إضافة فرع | admin |
+| `GET/POST /api/branches/transfers` | تحويلات مخزون بين الفروع (FEFO) | عرض: أي مستخدم، إنشاء: admin, inventory_manager, pharmacist |
+| `GET /api/security/audit-logs` | سجل التدقيق | admin |
+| `GET/POST /api/security/backups...` | النسخ الاحتياطي والاسترجاع والتحميل | admin |
+| `GET /api/settings` | إعدادات الصيدلية | أي مستخدم |
+| `PUT /api/settings` | تعديل الإعدادات | admin |
+
+## الشيفتات (shifts.py)
+
+شوف `docs/shifts-and-drawer.md` للتفاصيل الكاملة.
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/shifts/current` | الشيفت المفتوح | أي مستخدم (الأرقام حسب الدور) |
+| `POST /api/shifts/open` | فتح | admin, shift_manager, pharmacist |
+| `POST /api/shifts/{id}/close` | قفل (blind) | admin, shift_manager, pharmacist |
+| `GET /api/shifts` | السجل | أي مستخدم |
+| `POST /api/shifts/{id}/reopen` | إعادة فتح بسبب مكتوب | admin بس |
+
+## صحة النظام
+
+| Method & Path | الوصف |
+| --- | --- |
+| `GET /api/health` | فحص حالة بسيط من غير مصادقة |

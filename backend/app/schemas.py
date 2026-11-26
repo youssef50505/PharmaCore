@@ -124,6 +124,17 @@ class SupplierCreate(BaseModel):
     payment_terms: str = "Net 30"
 
 
+class SupplierUpdate(BaseModel):
+    name_en: Optional[str] = Field(default=None, min_length=1)
+    name_ar: Optional[str] = Field(default=None, min_length=1)
+    contact_person: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
+    tax_id: Optional[str] = None
+    payment_terms: Optional[str] = None
+
+
 class PurchaseOrderItemIn(BaseModel):
     medicine_id: int
     quantity_ordered: int = Field(gt=0)
@@ -254,8 +265,14 @@ class SettingsUpdate(BaseModel):
 class ShiftOpen(BaseModel):
     branch_id: Optional[int] = None
     opening_cash: float = Field(default=0.0, ge=0)
+    member_ids: list[int] = Field(default_factory=list)
+
+
+class ShiftReopen(BaseModel):
+    reason: str = Field(min_length=5, max_length=255)
 
 
 class ShiftClose(BaseModel):
     counted_cash: float = Field(ge=0)
     notes: str = Field(default="", max_length=255)
+    difference_reason: str = Field(default="", max_length=255)
