@@ -396,10 +396,14 @@ def require_purchase_access(
 
 @router.get("/api/suppliers")
 def list_suppliers(
+    include_inactive: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    suppliers = db.query(Supplier).filter(Supplier.is_active == True).order_by(Supplier.name_en.asc()).all()
+    q = db.query(Supplier)
+    if not (include_inactive and has_role(current_user, "admin", "inventory_manager")):
+        q = q.filter(Supplier.is_active == True)
+    suppliers = q.order_by(Supplier.name_en.asc()).all()
     out = []
     for s in suppliers:
         po_count = db.query(func.count(PurchaseOrder.id)).filter(PurchaseOrder.supplier_id == s.id).scalar() or 0
@@ -419,6 +423,7 @@ def list_suppliers(
                 "address": s.address,
                 "tax_id": s.tax_id,
                 "payment_terms": s.payment_terms,
+                "is_active": s.is_active,
                 "balance_due": money_float(D(s.balance_due)),
                 "po_count": po_count,
                 "total_purchased": money_float(D(total_purchased)),
