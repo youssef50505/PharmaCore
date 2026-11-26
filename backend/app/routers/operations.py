@@ -770,8 +770,8 @@ def list_customers(
         like = f"%{search.strip()}%"
         import re as _re
         conds = [Customer.name_en.ilike(like), Customer.name_ar.ilike(like), Customer.phone.ilike(like)]
-        # Customer code is C-0007 (auto, from the id): "C-7", "c0007" and "7" all find customer #7
-        m_code = _re.match(r"^\s*(?:c-?)?0*(\d+)\s*$", search.strip(), _re.I)
+        # Customer code = sequential number (the id: 1, 2, 3...): searching "7" finds customer #7 exactly
+        m_code = _re.match(r"^\s*#?0*(\d+)\s*$", search.strip(), _re.I)
         if m_code:
             conds.append(Customer.id == int(m_code.group(1)))
         q = q.filter(or_(*conds))
@@ -788,7 +788,7 @@ def list_customers(
         out.append(
             {
                 "id": c.id,
-                "code": f"C-{c.id:04d}",
+                "code": str(c.id),
                 "name_en": c.name_en,
                 "name_ar": c.name_ar,
                 "phone": c.phone,
