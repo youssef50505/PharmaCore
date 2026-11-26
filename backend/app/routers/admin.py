@@ -793,12 +793,15 @@ _AR_HEADERS = {
     "Description": "الوصف", "Method": "الطريقة", "Amount (EGP)": "المبلغ (ج.م)",
     "PO Number": "رقم الأمر", "Order Date": "تاريخ الأمر", "Supplier": "المورد",
     "Paid (EGP)": "المدفوع (ج.م)", "Remaining (EGP)": "المتبقي (ج.م)",
+    "Employee": "الموظف", "Schedule": "الجدول", "Day Off": "الإجازة الأسبوعية", "Days": "الأيام", "Hours": "الساعات",
+    "Late (min)": "التأخير (د)", "Early Leave (min)": "انصراف مبكر (د)", "Overtime (min)": "إضافي (د)",
+    "Leave (days)": "إجازات (أيام)", "Absent (days)": "غياب (أيام)", "Missing Checkout": "بدون انصراف",
     "Contact": "المسؤول", "Phone": "الهاتف", "Payment Terms": "شروط الدفع", "Balance Due (EGP)": "المستحق (ج.م)",
 }
 _AR_TITLES = {
     "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
     "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
-    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء",
+    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب",
 }
 _AR_VALUES = {
     "cash": "نقدي", "card": "بطاقة", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
@@ -809,13 +812,20 @@ _AR_VALUES = {
 
 @router.get("/api/reports/export")
 def export_report(
-    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases)$"),
+    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     branch_id: Optional[int] = Query(default=None),
+    month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
     lang: str = Query(default="en", pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+    current_user: User = Depends(get_current_user),
 ):
+    if report_type == "attendance":
+        # the payroll sheet follows the attendance report's own permission (owner, shift manager, overrides)
+        if not permissions_for(current_user).get("view_staff"):
+            raise HTTPException(status_code=403, detail="Permission denied. Required permission: view_staff")
+    elif not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
+        raise HTTPException(status_code=403, detail="Permission denied.")
     if report_type == "financial" and not can_see_profit(current_user):
         raise HTTPException(status_code=403, detail="The financial report is for the owner only.")
     ar = lang == "ar"
@@ -832,7 +842,43 @@ def export_report(
     money_cols: list[int] = []
     text_cols: list[int] = []
 
-    if report_type == "sales":
+    att_title = ""
+    if report_type == "attendance":
+        from .attendance_report import build_report
+        rep = build_report(db, current_user, month, branch_id, grace=10)
+        att_title = rep["month"]
+        headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout"]
+        text_cols = [1, 2, 10]
+        emps = rep["employees"]
+        rows = [
+            [
+                (e["name_ar"] or e["name_en"]) if ar else e["name_en"],
+                e["schedule"] if e["schedule_known"] else ("غير محدد" if ar else "not set"),
+                e["weekly_off"],
+                str(e["days_worked"]),
+                f"{e['hours']:.2f}",
+                str(e["late_minutes"]),
+                str(e["early_leave_minutes"]),
+                str(e["overtime_minutes"]),
+                str(e["leave_count"]),
+                str(e["absent_count"]) if e["schedule_known"] else "-",
+                ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
+            ]
+            for e in emps
+        ]
+        if emps:
+            rows.append([
+                "الإجمالي" if ar else "TOTAL", "", "",
+                str(sum(e["days_worked"] for e in emps)),
+                f"{sum(e['hours'] for e in emps):.2f}",
+                str(sum(e["late_minutes"] for e in emps)),
+                str(sum(e["early_leave_minutes"] for e in emps)),
+                str(sum(e["overtime_minutes"] for e in emps)),
+                str(sum(e["leave_count"] for e in emps)),
+                str(sum(e["absent_count"] for e in emps)),
+                "",
+            ])
+    elif report_type == "sales":
         q = db.query(Sale).options(joinedload(Sale.cashier)).filter(Sale.status == "completed").order_by(Sale.created_at.desc())
         if branch_id:
             q = q.filter(Sale.branch_id == branch_id)
@@ -961,10 +1007,12 @@ def export_report(
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     if ar:
         headers = [_AR_HEADERS.get(h, h) for h in headers]
-        title = f"فارما كور: {_AR_TITLES[report_type]}"
+        title = f"فارما كور: {_AR_TITLES[report_type]}" + (f" {att_title}" if att_title else "")
         subtitle = f"تاريخ الإصدار: {stamp}"
     else:
         title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
+        if att_title:
+            title = f"PharmaCore Attendance — {att_title}"
         subtitle = f"Generated on {stamp}"
 
     if fmt == "pdf":

@@ -87,6 +87,15 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(shape_ar("INV-001"), "INV-001")
         self.assertNotEqual(shape_ar("مرحبا"), "مرحبا")
 
+    def test_attendance_export_in_arabic(self):
+        r = self.get("admin", "/api/reports/export?report_type=attendance&fmt=xlsx&lang=ar")
+        self.assertEqual(r.status_code, 200)
+        ws = load_workbook(io.BytesIO(r.content)).active
+        self.assertEqual(ws["A1"].value, "الموظف")
+        self.assertTrue(ws.sheet_view.rightToLeft)
+        r = self.get("admin", "/api/reports/export?report_type=attendance&fmt=pdf&lang=ar")
+        self.assertTrue(r.content.startswith(b"%PDF"))
+
     def test_shape_ar_keeps_dates_in_reading_order(self):
         self.assertIn("2026-11-27 00:55", shape_ar("تاريخ الإصدار: 2026-11-27 00:55"))
 
