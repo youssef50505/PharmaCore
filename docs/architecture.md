@@ -31,6 +31,7 @@ backend/
       core.py       تسجيل الدخول، الـ dashboard، الأدوية، المبيعات (POS)
       operations.py المخزون، الصلاحيات، الموردون، المشتريات، العملاء، السائقون
       admin.py      المالية، الموظفون، الحضور، التقارير، الفروع، النسخ الاحتياطي، الإعدادات
+      attendance_report.py  تقرير الحضور: تأخير وانصراف مبكر وغياب
       shifts.py     الشيفتات ودرج الكاش
   tests/            اختبارات pytest (كل ملف بيشتغل بقاعدة بيانات مؤقتة لوحده)
   index.py          مدخل Vercel للـ backend
@@ -82,3 +83,4 @@ frontend/
 GitHub Actions (`.github/workflows/ci.yml`) بيشتغل على كل PR وكل push على main:
 - job اسمه `backend`: بيثبت الاعتماديات ويشغل كل ملف في `backend/tests/test_*.py` لوحده (كل ملف بيستخدم قاعدة بيانات مؤقتة خاصة).
 - job اسمه `frontend`: `npm ci` وبعدين `npm run build` (TypeScript + Vite build).
+- job اسمه `frontend-tests`: `npm run test` (Vitest + Testing Library على Node 22).
