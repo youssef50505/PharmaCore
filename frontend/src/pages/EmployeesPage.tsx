@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound, CalendarOff, Trash2 } from 'lucide-react';
+import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound, CalendarOff, Trash2, Pencil } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
@@ -133,6 +133,31 @@ export const EmployeesPage: React.FC = () => {
       await apiRequest('/api/leaves', { method: 'POST', body: JSON.stringify({ ...leaveForm, user_id: leaveUser.id }) });
       notify(ar ? 'تم تسجيل الإجازة' : 'Leave saved');
       setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${leaveUser.id}`));
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const [editAtt, setEditAtt] = useState<any>(null);
+  const toLocal = (iso: string | null) => (iso ? iso.slice(0, 16) : '');
+  const [attForm, setAttForm] = useState({ check_in: '', check_out: '' });
+
+  const openAttEdit = (a: any) => {
+    setEditAtt(a);
+    setAttForm({ check_in: toLocal(a.check_in), check_out: toLocal(a.check_out) });
+  };
+
+  const saveAttEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editAtt) return;
+    try {
+      const body: any = {};
+      if (attForm.check_in) body.check_in = new Date(attForm.check_in).toISOString();
+      if (attForm.check_out) body.check_out = new Date(attForm.check_out).toISOString();
+      await apiRequest(`/api/attendance/${editAtt.id}`, { method: 'PUT', body: JSON.stringify(body) });
+      notify(ar ? 'تم تصحيح الحضور' : 'Attendance corrected');
+      setEditAtt(null);
+      load();
     } catch (err: any) {
       notify(err.message, 'error');
     }
@@ -349,6 +374,7 @@ export const EmployeesPage: React.FC = () => {
               <th className="px-4 py-2.5 text-start">{ar ? 'حضور' : 'In'}</th>
               <th className="px-4 py-2.5 text-start">{ar ? 'انصراف' : 'Out'}</th>
               <th className="px-4 py-2.5 text-end">{ar ? 'الساعات' : 'Hours'}</th>
+              {isAdmin && <th className="px-4 py-2.5 text-end">{ar ? 'تصحيح' : 'Fix'}</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-xs">
@@ -359,11 +385,42 @@ export const EmployeesPage: React.FC = () => {
                 <td className="px-4 py-2.5 font-mono">{fmtTime(a.check_in)}</td>
                 <td className="px-4 py-2.5 font-mono">{a.open ? (ar ? 'شغال الآن' : 'Working now') : fmtTime(a.check_out)}</td>
                 <td className="px-4 py-2.5 text-end font-bold">{fmtHours(a.hours)}</td>
+                {isAdmin && (
+                  <td className="px-4 py-2.5 text-end">
+                    <button onClick={() => openAttEdit(a)} title={ar ? 'تصحيح المواعيد' : 'Correct times'} className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer">
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      {editAtt && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-sm p-6 shadow-2xl">
+            <div className="flex justify-between items-center mb-1">
+              <h3 className="font-bold">{ar ? 'تصحيح حضور' : 'Correct attendance'} — {pick(editAtt.user_name_en, editAtt.user_name_ar)}</h3>
+              <button onClick={() => setEditAtt(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <p className="text-[11px] text-slate-500 mb-3">{editAtt.work_date} • {ar ? 'كل تصحيح بيتسجل في سجل المراجعة' : 'Every correction is written to the audit log'}</p>
+            <form onSubmit={saveAttEdit} className="space-y-3 text-sm">
+              <label className="block text-xs font-bold text-slate-600">{ar ? 'حضور' : 'Check-in'}
+                <input type="datetime-local" required value={attForm.check_in} onChange={(e) => setAttForm({ ...attForm, check_in: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </label>
+              <label className="block text-xs font-bold text-slate-600">{ar ? 'انصراف' : 'Check-out'}
+                <input type="datetime-local" value={attForm.check_out} onChange={(e) => setAttForm({ ...attForm, check_out: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </label>
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" onClick={() => setEditAtt(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{ar ? 'إلغاء' : 'Cancel'}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{ar ? 'حفظ' : 'Save'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {leaveUser && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
