@@ -32,6 +32,7 @@ import { SetPinModal } from './SetPinModal';
 import { PageId } from '../types';
 import { IdleLock } from './IdleLock';
 import { WhoIsOn } from './WhoIsOn';
+import { NotificationBell } from './NotificationBell';
 
 interface NavItem {
   id: PageId;
@@ -273,17 +274,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </button>
 
             {/* Notifications Bell */}
-            {(!allowedPages || allowedPages.includes('notifications')) && <button
-              onClick={() => setPage('notifications')}
-              className="relative p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
-            >
-              <Bell className="w-4 h-4" />
-              {unreadNotifications > 0 && (
-                <span className="absolute -top-1 -end-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
-                  {unreadNotifications > 9 ? '9+' : unreadNotifications}
-                </span>
-              )}
-            </button>}
+            {(!allowedPages || allowedPages.includes('notifications')) && <NotificationBell />}
 
             {/* Language / RTL Switch */}
             <button
