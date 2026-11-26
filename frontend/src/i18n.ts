@@ -83,6 +83,22 @@ const dict: Record<string, { en: string; ar: string }> = {
   role_pharmacist: { en: 'Pharmacist (Doctor)', ar: 'صيدلي (دكتور)' },
   role_cashier: { en: 'Cashier', ar: 'كاشير' },
   role_inventory_manager: { en: 'Inventory Manager', ar: 'مدير المخزون' },
+  // Per-employee permission overrides
+  customPermissions: { en: 'Custom permissions', ar: 'صلاحيات مخصصة' },
+  permHint: { en: 'Extra allow or deny on top of the role. "Default" follows the role.', ar: 'سماح أو منع إضافي فوق صلاحيات الوظيفة. "افتراضي" يتبع الوظيفة.' },
+  permDefault: { en: 'Default', ar: 'افتراضي' },
+  permAllow: { en: 'Allow', ar: 'سماح' },
+  permDeny: { en: 'Deny', ar: 'منع' },
+  capabilitiesSection: { en: 'Capabilities', ar: 'القدرات' },
+  pagesSection: { en: 'Pages', ar: 'الصفحات' },
+  permSaved: { en: 'Permissions updated', ar: 'تم تحديث الصلاحيات' },
+  cap_see_profit: { en: 'See pharmacy profit & stock value', ar: 'يشوف ربح الصيدلية وقيمة المخزون' },
+  cap_close_shift: { en: 'Open & close shifts', ar: 'يفتح ويقفل الشفت' },
+  cap_see_expected_cash: { en: 'See expected cash before closing', ar: 'يشوف المبلغ المتوقع قبل قفل الدرج' },
+  cap_manage_staff: { en: 'Manage staff accounts', ar: 'يدير حسابات الموظفين' },
+  cap_view_staff: { en: 'View the staff list', ar: 'يشوف قائمة الموظفين' },
+  cap_purchases: { en: 'Handle purchases', ar: 'يتعامل مع المشتريات' },
+  cap_finance: { en: 'Financial management', ar: 'الإدارة المالية' },
 };
 
 export function translate(lang: Lang, key: string): string {

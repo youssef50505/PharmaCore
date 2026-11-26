@@ -1,3 +1,4 @@
+import json
 import shutil
 import sqlite3
 from datetime import date, datetime, timedelta
@@ -31,13 +32,14 @@ from ..models import (
 from ..schemas import (
     BranchCreate,
     ExpenseCreate,
+    PermissionOverridesUpdate,
     SettingsUpdate,
     StockTransferCreate,
     UserCreate,
     UserUpdate,
 )
-from ..permissions import can_see_profit, valid_role
-from ..security import get_current_user, hash_password, log_audit, require_roles
+from ..permissions import OVERRIDE_KEYS, can_see_profit, parse_override_list, valid_role
+from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
 from ..services import (
     D,
     allocate_fefo_batches,
@@ -75,7 +77,7 @@ def finance_summary(
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin"])),
+    current_user: User = Depends(require_capability("finance")),
 ):
     start, end = _period(days, date_from, date_to)
     since = datetime.combine(start, datetime.min.time())
@@ -203,7 +205,7 @@ def _check_expense(db: Session, payload: ExpenseCreate) -> None:
 def create_expense(
     payload: ExpenseCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin"])),
+    current_user: User = Depends(require_capability("finance")),
 ):
     _check_expense(db, payload)
     exp = Expense(
@@ -228,7 +230,7 @@ def update_expense(
     expense_id: int,
     payload: ExpenseCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin"])),
+    current_user: User = Depends(require_capability("finance")),
 ):
     exp = db.query(Expense).filter(Expense.id == expense_id).first()
     if not exp or exp.category == "supplier_payment":
@@ -251,7 +253,7 @@ def update_expense(
 def delete_expense(
     expense_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin"])),
+    current_user: User = Depends(require_capability("finance")),
 ):
     exp = db.query(Expense).filter(Expense.id == expense_id).first()
     if not exp or exp.category == "supplier_payment":
@@ -268,7 +270,7 @@ def delete_expense(
 @router.get("/api/users")
 def list_users(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "shift_manager"])),
+    current_user: User = Depends(require_capability("view_staff")),
 ):
     q = db.query(User).options(joinedload(User.branch))
     if current_user.role != "admin" and current_user.branch_id:
@@ -296,6 +298,8 @@ def list_users(
                 "salary": u.salary if current_user.role == "admin" else 0.0,
                 "shift_schedule": u.shift_schedule,
                 "is_active": u.is_active,
+                "perm_allow": sorted(parse_override_list(u.perm_allow)),
+                "perm_deny": sorted(parse_override_list(u.perm_deny)),
                 "last_login": u.last_login.isoformat() if u.last_login else None,
                 "sales_count": int(sales_stats[0] or 0),
                 "sales_total": money_float(D(sales_stats[1] or 0)) if current_user.role == "admin" else 0.0,
@@ -308,7 +312,7 @@ def list_users(
 def create_user(
     payload: UserCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin"])),
+    current_user: User = Depends(require_capability("manage_staff")),
 ):
     if db.query(User).filter(User.username == payload.username.strip()).first():
         raise HTTPException(status_code=400, detail="Username already exists.")
@@ -340,7 +344,7 @@ def update_user(
     user_id: int,
     payload: UserUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin"])),
+    current_user: User = Depends(require_capability("manage_staff")),
 ):
     u = db.query(User).filter(User.id == user_id).first()
     if not u:
@@ -366,6 +370,42 @@ def update_user(
     log_audit(db, "USER_UPDATED", "user", str(u.id), f"Updated user {u.username}", user=current_user)
     db.commit()
     return {"id": u.id, "username": u.username, "is_active": u.is_active}
+
+
+@router.put("/api/users/{user_id}/permissions")
+def update_user_permissions(
+    user_id: int,
+    payload: PermissionOverridesUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_capability("manage_staff")),
+):
+    """Per-employee permission overrides on top of the role. Deny beats allow, allow beats the role default."""
+    u = db.query(User).filter(User.id == user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if u.id == current_user.id:
+        raise HTTPException(status_code=400, detail="You cannot change your own permissions.")
+    allow = sorted(set(payload.allow))
+    deny = sorted(set(payload.deny))
+    unknown = [k for k in allow + deny if k not in OVERRIDE_KEYS]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unknown permission keys: {', '.join(unknown)}")
+    if u.role == "admin" and "manage_staff" in deny:
+        other_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != u.id).count()
+        if other_admins == 0:
+            raise HTTPException(status_code=400, detail="The only active admin must keep staff management.")
+    u.perm_allow = json.dumps(allow)
+    u.perm_deny = json.dumps(deny)
+    log_audit(
+        db,
+        "PERMISSIONS_UPDATED",
+        "user",
+        str(u.id),
+        f"Permissions for {u.username}: allow={allow} deny={deny}",
+        user=current_user,
+    )
+    db.commit()
+    return {"id": u.id, "username": u.username, "perm_allow": allow, "perm_deny": deny}
 
 
 def _hours(a: Attendance) -> float:

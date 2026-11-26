@@ -223,6 +223,12 @@ class UserUpdate(BaseModel):
     password: Optional[str] = Field(default=None, min_length=6)
 
 
+class PermissionOverridesUpdate(BaseModel):
+    """Per-employee permission keys granted (allow) or taken away (deny) on top of the role."""
+    allow: List[str] = []
+    deny: List[str] = []
+
+
 class BranchCreate(BaseModel):
     name_en: str = Field(min_length=1)
     name_ar: str = Field(min_length=1)
