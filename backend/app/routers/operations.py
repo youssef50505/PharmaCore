@@ -768,13 +768,13 @@ def list_customers(
     q = db.query(Customer).filter(Customer.is_active == True)
     if search.strip():
         like = f"%{search.strip()}%"
-        q = q.filter(
-            or_(
-                Customer.name_en.ilike(like),
-                Customer.name_ar.ilike(like),
-                Customer.phone.ilike(like),
-            )
-        )
+        import re as _re
+        conds = [Customer.name_en.ilike(like), Customer.name_ar.ilike(like), Customer.phone.ilike(like)]
+        # Customer code is C-0007 (auto, from the id): "C-7", "c0007" and "7" all find customer #7
+        m_code = _re.match(r"^\s*(?:c-?)?0*(\d+)\s*$", search.strip(), _re.I)
+        if m_code:
+            conds.append(Customer.id == int(m_code.group(1)))
+        q = q.filter(or_(*conds))
     customers = q.order_by(Customer.name_en.asc()).all()
     can_view_clinical = current_user.role in ("admin", "pharmacist")
 
@@ -788,6 +788,7 @@ def list_customers(
         out.append(
             {
                 "id": c.id,
+                "code": f"C-{c.id:04d}",
                 "name_en": c.name_en,
                 "name_ar": c.name_ar,
                 "phone": c.phone,
@@ -877,3 +878,4 @@ def customer_purchases(
         }
         for s in sales
     ]
+
