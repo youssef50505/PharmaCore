@@ -41,8 +41,10 @@ export const ShiftsPage: React.FC = () => {
     load();
   }, [selectedBranchId]);
   useEffect(() => {
+    // only roles that may list staff ask for the list (the others would get 403)
+    if (!user?.permissions?.view_staff || !user?.permissions?.close_shift) return;
     apiRequest<any[]>('/api/users').then((u) => setStaff(u.filter((x) => x.is_active !== false))).catch(() => setStaff([]));
-  }, []);
+  }, [user?.permissions?.view_staff, user?.permissions?.close_shift]);
 
   const act = async (fn: () => Promise<any>, ok: string) => {
     setBusy(true);
