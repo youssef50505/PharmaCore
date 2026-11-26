@@ -115,3 +115,19 @@
 | Method & Path | الوصف |
 | --- | --- |
 | `GET /api/health` | فحص حالة بسيط من غير مصادقة |
+\n 
+## إضافات لاحقة (#42 - #80)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `POST/GET/DELETE /api/leaves` | سجل الإجازات | حق `view_staff` / `manage_staff` |
+| `PUT /api/attendance/{id}` | تصحيح حضور/انصراف مسجل (مع audit) | `manage_staff` |
+| `GET /api/attendance/daily` / `review` | ساعات كل شخص يوميا، ومراجعة تسجيلات الخروج المنسية | حسب الدور |
+| `POST /api/sessions/{id}/correct` | تصحيح نهاية جلسة عمل بسبب | مالك/مدير شيفت |
+| `GET /api/reports/branch-comparison` | مقارنة الفروع | admin |
+| `GET /api/reports/analytics` | بيقبل `date_from` و `date_to` ويرجع مقارنة بالفترة السابقة | admin, pharmacist, inventory_manager |
+| `GET /api/reports/export` | `report_type` بقى فيه `attendance`, `purchases`, `daily_profit`, `payables_aging`، و `lang=ar|en` | حسب النوع |
+| `POST /api/suppliers/{id}/returns` | مرتجع لمورد بإشعار دائن | admin, inventory_manager |
+| `POST /api/shifts/{id}/handover` | تسليم الدرج (blind) | المسؤول عن الشيفت |
+| `PUT /api/auth/pin` / `GET /api/auth/switch-roster` / `POST /api/auth/switch` | PIN وتبديل المستخدم السريع | أي مستخدم |
+| `POST /api/security/restore/{filename}` | لازم body فيه `confirm` باسم الملف | admin |
