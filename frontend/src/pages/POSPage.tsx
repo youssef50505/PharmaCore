@@ -258,16 +258,16 @@ export const POSPage: React.FC = () => {
   const custMatches = useMemo(() => {
     const q = custQuery.trim().toLowerCase();
     if (!q) return [] as any[];
-    const digits = q.replace(/^c-?/, '').replace(/^0+/, '');
+    const digits = q.replace(/^#/, '').replace(/^0+/, '');
     return customers
       .filter(
         (c) =>
-          (c.code || '').toLowerCase().includes(q) ||
-          (/^\d+$/.test(digits) && String(c.id) === digits) ||
+          (/^#?\d+$/.test(q) && String(c.id) === digits) ||
           (c.name_en || '').toLowerCase().includes(q) ||
           (c.name_ar || '').toLowerCase().includes(q) ||
           (c.phone || '').includes(q)
       )
+      .sort((x, y) => (String(y.id) === digits ? 1 : 0) - (String(x.id) === digits ? 1 : 0))
       .slice(0, 8);
   }, [customers, custQuery]);
   const chooseCustomer = (c: any) => {
@@ -559,7 +559,7 @@ export const POSPage: React.FC = () => {
                   else if (e.key === 'Enter') { e.preventDefault(); if (custMatches[custHi]) chooseCustomer(custMatches[custHi]); }
                   else if (e.key === 'Escape') { setCustOpen(false); (e.target as HTMLInputElement).blur(); }
                 }}
-                placeholder={L('عميل: كود / اسم / تليفون (Alt+C)', 'Customer: code / name / phone (Alt+C)')}
+                placeholder={L('عميل: رقم / اسم / تليفون (Alt+C)', 'Customer: no. / name / phone (Alt+C)')}
                 className="w-56 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
               />
               {selectedCustomer && (
