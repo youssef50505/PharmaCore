@@ -3,11 +3,14 @@ import { Building2, ArrowLeftRight, Plus, X } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
+import { Skeleton } from '../components/Skeleton';
 
 export const BranchesPage: React.FC = () => {
   const { user, lang, pick, money, branches, refreshGlobal, notify } = useApp();
   const [transfers, setTransfers] = useState<any[]>([]);
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [branchModal, setBranchModal] = useState(false);
   const [branchForm, setBranchForm] = useState({ name_en: '', name_ar: '', code: '', address: '', phone: '', manager_name: '' });
   const [trForm, setTrForm] = useState({
@@ -19,12 +22,20 @@ export const BranchesPage: React.FC = () => {
   });
 
   const load = async () => {
-    const [tr, meds] = await Promise.all([
-      apiRequest<any[]>('/api/branches/transfers'),
-      apiRequest<MedicineItem[]>('/api/medicines'),
-    ]);
-    setTransfers(tr);
-    setMedicines(meds);
+    try {
+      const [tr, meds] = await Promise.all([
+        apiRequest<any[]>('/api/branches/transfers'),
+        apiRequest<MedicineItem[]>('/api/medicines'),
+      ]);
+      setTransfers(tr);
+      setMedicines(meds);
+      setLoadError(false);
+    } catch {
+      setLoadError(true);
+      notify(lang === 'ar' ? 'تعذر تحميل بيانات الفروع. جرّب تاني.' : 'Could not load branch data. Try again.', 'error');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -35,7 +46,7 @@ export const BranchesPage: React.FC = () => {
     e.preventDefault();
     try {
       await apiRequest('/api/branches', { method: 'POST', body: JSON.stringify(branchForm) });
-      notify('Branch created');
+      notify(lang === 'ar' ? 'تم إضافة الفرع' : 'Branch created');
       setBranchModal(false);
       await refreshGlobal();
     } catch (err: any) {
@@ -56,7 +67,7 @@ export const BranchesPage: React.FC = () => {
           notes: trForm.notes,
         }),
       });
-      notify(`Stock transfer completed: ${res.transfer_number}`);
+      notify(lang === 'ar' ? `تم تحويل المخزون: ${res.transfer_number}` : `Stock transfer completed: ${res.transfer_number}`);
       await Promise.all([load(), refreshGlobal()]);
     } catch (err: any) {
       notify(err.message, 'error');
@@ -169,7 +180,18 @@ export const BranchesPage: React.FC = () => {
                   <td className="px-4 py-2.5 text-end text-slate-400"><span dir="ltr">{new Date(tr.created_at).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></td>
                 </tr>
               ))}
-              {transfers.length === 0 && (
+              {loading && [0, 1, 2].map((i) => (
+                <tr key={`sk${i}`} role="status" aria-label={lang === 'ar' ? 'جاري تحميل التحويلات' : 'Loading transfers'}>
+                  <td colSpan={5} className="px-4 py-3"><Skeleton className="h-4 w-full" /></td>
+                </tr>
+              ))}
+              {!loading && loadError && transfers.length === 0 && (
+                <tr role="alert"><td colSpan={5} className="px-4 py-8 text-center text-rose-700">
+                  <div className="font-bold mb-2">{lang === 'ar' ? 'مقدرناش نحمّل سجل التحويلات' : 'We could not load the transfers'}</div>
+                  <button onClick={() => { setLoading(true); load(); }} className="px-3.5 py-1.5 rounded-xl bg-white border border-rose-200 text-xs font-bold cursor-pointer">{lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}</button>
+                </td></tr>
+              )}
+              {!loading && !loadError && transfers.length === 0 && (
                 <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">{lang === 'ar' ? 'لا توجد تحويلات بين الفروع حتى الآن.' : 'No inter-branch transfers recorded yet.'}</td></tr>
               )}
             </tbody>
