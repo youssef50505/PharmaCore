@@ -103,6 +103,31 @@ class Attendance(Base):
     shift_name = Column(String(60), default="Morning")
     status = Column(String(30), default="present")
     notes = Column(String(255), default="")
+    # "manual" = the old check-in button; "session" = mirrored from a WorkSession (shared-device mode)
+    source = Column(String(12), default="manual")
+    session_id = Column(Integer, ForeignKey("work_sessions.id"), nullable=True, index=True)
+
+    user = relationship("User")
+    branch = relationship("Branch")
+
+
+class WorkSession(Base):
+    """One continuous counted interval of one person working on a device (shared-device mode).
+    Login/unlock/switch-in opens it; logout/lock/switch-out/idle closes it."""
+    __tablename__ = "work_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    device_id = Column(String(80), default="default")
+    started_at = Column(DateTime, default=local_now, nullable=False, index=True)
+    last_activity_at = Column(DateTime, default=local_now, nullable=False)
+    ended_at = Column(DateTime, nullable=True)
+    counted_end = Column(DateTime, nullable=True)
+    status = Column(String(12), default="open", index=True)  # open, locked, closed
+    start_reason = Column(String(20), default="login")       # login, switch, unlock
+    end_reason = Column(String(20), nullable=True)           # logout, switch, lock, idle_timeout, forgotten, forced, shift_close
+    needs_review = Column(Boolean, default=False)
 
     user = relationship("User")
     branch = relationship("Branch")
