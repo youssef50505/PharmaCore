@@ -60,6 +60,9 @@ export interface MedicineItem {
   min_stock: number;
   storage_requirements: string;
   image_url: string;
+  strips_per_box: number;
+  tablets_per_strip: number;
+  available_tablets: number;
   requires_prescription: boolean;
   is_active: boolean;
   available_quantity: number;
@@ -97,6 +100,7 @@ export interface SaleRecord {
   loyalty_points_earned: number;
   loyalty_points_redeemed: number;
   notes: string;
+  wallet_fee?: number;
   created_at: string;
   items: {
     id: number;
@@ -105,6 +109,7 @@ export interface SaleRecord {
     medicine_name_ar: string;
     batch_number: string;
     quantity: number;
+    unit?: string;
     unit_price: number;
     unit_cost: number;
     discount_amount: number;
@@ -140,3 +145,4 @@ export type PageId =
   | 'branches'
   | 'security'
   | 'settings';
+
