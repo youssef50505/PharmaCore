@@ -912,6 +912,7 @@ def reports_analytics(
 
 
 _AR_HEADERS = {
+    "Type": "النوع", "Severity": "الأهمية", "Title": "العنوان", "Message": "الرسالة", "Read": "مقروء",
     "Invoice": "الفاتورة", "Date": "التاريخ", "Cashier": "الكاشير", "Payment": "الدفع",
     "Total (EGP)": "الإجمالي (ج.م)", "Profit (EGP)": "الربح (ج.م)", "Status": "الحالة",
     "Medicine": "الدواء", "Branch": "الفرع", "Batch": "التشغيلة", "Expiry": "الصلاحية",
@@ -934,8 +935,10 @@ _AR_HEADERS = {
 _AR_TITLES = {
     "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
     "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
-    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "payables_aging": "أعمار مستحقات الموردين",
+    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
 }
+_AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام"}
+_AR_SEVERITY = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
 _AR_VALUES = {
     "cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
     "completed": "مكتملة", "refunded": "مرتجعة", "pending": "قيد الانتظار", "partial": "جزئي",
@@ -1005,7 +1008,7 @@ def branch_comparison(
 
 @router.get("/api/reports/export")
 def export_report(
-    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging)$"),
+    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging|notifications)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     branch_id: Optional[int] = Query(default=None),
     month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
@@ -1015,7 +1018,9 @@ def export_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if report_type == "attendance":
+    if report_type == "notifications":
+        pass  # the log is scoped per user (role, branch, muted types) by visible_notifications below
+    elif report_type == "attendance":
         # the payroll sheet follows the attendance report's own permission (owner, shift manager, overrides)
         if not permissions_for(current_user).get("view_staff"):
             raise HTTPException(status_code=403, detail="Permission denied. Required permission: view_staff")
@@ -1075,6 +1080,30 @@ def export_report(
                 str(sum(e["absent_count"] for e in emps)),
                 "",
             ])
+    elif report_type == "notifications":
+        d_start, d_end = _period(30, date_from, date_to)
+        att_title = f"{d_start.isoformat()} {'إلى' if ar else 'to'} {d_end.isoformat()}"
+        nq = (
+            _visible_notifications(db, current_user, branch_id)
+            .filter(
+                Notification.created_at >= datetime.combine(d_start, datetime.min.time()),
+                Notification.created_at < datetime.combine(d_end + timedelta(days=1), datetime.min.time()),
+            )
+            .order_by(Notification.created_at.desc(), Notification.id.desc())
+        )
+        headers = ["Date", "Type", "Severity", "Title", "Message", "Read"]
+        text_cols = [0, 1, 2, 3, 4, 5]
+        rows = [
+            [
+                n.created_at.strftime("%Y-%m-%d %H:%M"),
+                _AR_NOTIF_CATEGORY.get(n.category, n.category) if ar else n.category,
+                _AR_SEVERITY.get(n.severity, n.severity) if ar else n.severity,
+                (n.title_ar or n.title_en) if ar else n.title_en,
+                (n.message_ar or n.message_en) if ar else n.message_en,
+                ("نعم" if n.is_read else "لا") if ar else ("Yes" if n.is_read else "No"),
+            ]
+            for n in nq.limit(1000).all()
+        ]
     elif report_type == "daily_profit":
         d_start, d_end = _period(30, date_from, date_to)
         att_title = f"{d_start.isoformat()} {'إلى' if ar else 'to'} {d_end.isoformat()}"
