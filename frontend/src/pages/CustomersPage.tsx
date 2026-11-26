@@ -92,10 +92,6 @@ export const CustomersPage: React.FC = () => {
                 <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0 text-teal-700" />
                 {c.address ? c.address : <span className="text-rose-600">{lang === 'ar' ? 'لا يوجد عنوان، من فضلك أضفه' : 'No address on file'}</span>}
               </div>
-              <div className="mt-2 flex items-start gap-1.5 text-xs font-semibold text-slate-700" dir="auto">
-                <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0 text-teal-700" />
-                {c.address ? c.address : <span className="text-rose-600">{lang === 'ar' ? 'لا يوجد عنوان، من فضلك أضفه' : 'No address on file'}</span>}
-              </div>
 
               <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1.5 text-xs">
                 <div className="flex items-center gap-1.5 text-slate-500 font-semibold">
