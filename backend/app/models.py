@@ -68,6 +68,24 @@ class User(Base):
     branch = relationship("Branch")
 
 
+class Leave(Base):
+    """Approved time off for an employee: vacation, sick, permission (hours) or unpaid.
+    A leave day is not an absence; the attendance report shows it as leave instead."""
+    __tablename__ = "leaves"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
+    date_from = Column(Date, nullable=False)
+    date_to = Column(Date, nullable=False)
+    kind = Column(String(20), default="vacation")  # vacation | sick | permission | unpaid
+    note = Column(String(255), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
 class Attendance(Base):
     __tablename__ = "attendance"
 

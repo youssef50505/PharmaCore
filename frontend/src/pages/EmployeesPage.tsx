@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound } from 'lucide-react';
+import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound, CalendarOff, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
@@ -104,6 +104,49 @@ export const EmployeesPage: React.FC = () => {
   };
 
   const assistantBuys = (settings.assistant_can_purchase || 'false') === 'true';
+
+  const [leaveUser, setLeaveUser] = useState<any>(null);
+  const [leaves, setLeaves] = useState<any[]>([]);
+  const today = new Date().toISOString().slice(0, 10);
+  const [leaveForm, setLeaveForm] = useState({ date_from: today, date_to: today, kind: 'vacation', note: '' });
+  const LEAVE_KINDS = [
+    { id: 'vacation', en: 'Vacation', ar: 'أجازة' },
+    { id: 'sick', en: 'Sick', ar: 'مرضية' },
+    { id: 'permission', en: 'Permission', ar: 'إذن' },
+    { id: 'unpaid', en: 'Unpaid', ar: 'بدون أجر' },
+  ];
+
+  const openLeaveModal = async (u: any) => {
+    setLeaveUser(u);
+    setLeaveForm({ date_from: today, date_to: today, kind: 'vacation', note: '' });
+    try {
+      setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${u.id}`));
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const addLeave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!leaveUser) return;
+    try {
+      await apiRequest('/api/leaves', { method: 'POST', body: JSON.stringify({ ...leaveForm, user_id: leaveUser.id }) });
+      notify(ar ? 'تم تسجيل الإجازة' : 'Leave saved');
+      setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${leaveUser.id}`));
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const removeLeave = async (id: number) => {
+    try {
+      await apiRequest(`/api/leaves/${id}`, { method: 'DELETE' });
+      notify(ar ? 'تم مسح الإجازة' : 'Leave removed');
+      if (leaveUser) setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${leaveUser.id}`));
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
 
   const openPermModal = (u: any) => {
     setPermUser(u);
@@ -251,6 +294,15 @@ export const EmployeesPage: React.FC = () => {
                           </button>
                           {isAdmin && u.id !== user?.id && (
                             <button
+                              onClick={() => openLeaveModal(u)}
+                              title={ar ? 'الإجازات' : 'Leave'}
+                              className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
+                            >
+                              <CalendarOff className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {isAdmin && u.id !== user?.id && (
+                            <button
                               onClick={() => openPermModal(u)}
                               title={t('customPermissions')}
                               className={`p-1.5 rounded-lg border cursor-pointer ${(u.perm_allow?.length || u.perm_deny?.length) ? 'border-teal-300 bg-teal-50 text-teal-700' : 'border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300'}`}
@@ -312,6 +364,44 @@ export const EmployeesPage: React.FC = () => {
           </tbody>
         </table>
       </div>
+
+      {leaveUser && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
+            <div className="flex justify-between items-center mb-1">
+              <h3 className="font-bold flex items-center gap-2">
+                <CalendarOff className="w-4 h-4 text-teal-700" />
+                {ar ? 'الإجازات' : 'Leave'} — {pick(leaveUser.full_name_en, leaveUser.full_name_ar)}
+              </h3>
+              <button onClick={() => setLeaveUser(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <p className="text-[11px] text-slate-500 mb-3">{ar ? 'يوم الإجازة المعتمد مش بيتحسب غياب في التقرير' : 'An approved leave day is not counted as absence in the report'}</p>
+            <form onSubmit={addLeave} className="grid grid-cols-2 gap-2 text-sm mb-4">
+              <input type="date" required value={leaveForm.date_from} onChange={(e) => setLeaveForm({ ...leaveForm, date_from: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input type="date" required value={leaveForm.date_to} onChange={(e) => setLeaveForm({ ...leaveForm, date_to: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <select value={leaveForm.kind} onChange={(e) => setLeaveForm({ ...leaveForm, kind: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                {LEAVE_KINDS.map((k) => <option key={k.id} value={k.id}>{ar ? k.ar : k.en}</option>)}
+              </select>
+              <input placeholder={ar ? 'ملاحظة' : 'Note'} value={leaveForm.note} onChange={(e) => setLeaveForm({ ...leaveForm, note: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <button type="submit" className="col-span-2 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل إجازة' : 'Add leave'}</button>
+            </form>
+            <div className="divide-y divide-slate-100">
+              {leaves.map((l) => (
+                <div key={l.id} className="flex items-center justify-between py-2 text-xs">
+                  <div>
+                    <span className="font-bold">{l.date_from}{l.date_to !== l.date_from ? ` → ${l.date_to}` : ''}</span>
+                    <span className="text-slate-500"> ({l.days} {ar ? 'يوم' : 'd'})</span>
+                    <span className="ms-2 px-1.5 py-0.5 rounded bg-slate-100 font-semibold">{ar ? LEAVE_KINDS.find((k) => k.id === l.kind)?.ar : l.kind}</span>
+                    {l.note && <div className="text-slate-400 mt-0.5">{l.note}</div>}
+                  </div>
+                  <button onClick={() => removeLeave(l.id)} title={ar ? 'مسح' : 'Remove'} className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                </div>
+              ))}
+              {leaves.length === 0 && <div className="py-4 text-center text-xs text-slate-400">{ar ? 'مفيش إجازات مسجلة' : 'No leave recorded'}</div>}
+            </div>
+          </div>
+        </div>
+      )}
 
       {permUser && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
