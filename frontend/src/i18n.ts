@@ -133,9 +133,19 @@ export function pickLang(lang: Lang, en?: string | null, ar?: string | null): st
 
 export function formatEGP(value: number | undefined | null, lang: Lang = 'en'): string {
   const num = Number(value || 0);
-  const formatted = num.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', {
+  // format the absolute value and add the sign ourselves: the locale puts invisible direction marks around "-" and it jumps to the wrong side in RTL
+  const formatted = Math.abs(num).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-  return lang === 'ar' ? `${formatted} ج.م` : `EGP ${formatted}`;
+  const neg = num <= -0.005 ? '-' : '';
+  // Arabic: the sign goes first (right side) and the digits keep their order; \u200F keeps the sign next to the number in RTL
+  return lang === 'ar' ? `${neg ? '\u200F-' : ''}${formatted} ج.م` : `${neg}EGP ${formatted}`;
+}
+
+/** Percent in the same digit style as formatEGP. In Arabic the sign sits on the right next to the number, like the money format. */
+export function formatPct(value: number | undefined | null, lang: Lang = 'en'): string {
+  const num = Number(value || 0);
+  const body = Math.abs(num).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+  return lang === 'ar' ? `${num < 0 ? '\u200F-' : ''}${body}٪` : `${num < 0 ? '-' : ''}${body}%`;
 }
