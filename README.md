@@ -11,7 +11,7 @@ Full-stack bilingual (**Arabic RTL / English LTR**, **EGP** currency) Pharmacy M
 6. **Suppliers & Purchasing** — Supplier directory & payables, Purchase Orders, Receive PO into FEFO batches, Supplier Payments.
 7. **Customer & Patient Management** — Profiles, loyalty points, refill reminders, role-protected clinical notes (allergies & chronic conditions), purchase history.
 8. **Financial Management** — P&L summary (Revenue, COGS, Gross Profit, Operating Expenses, Net Profit), Payment method breakdown, Expense recording, Supplier & Customer debts.
-9. **Employees & Shifts** — RBAC (`admin`, `pharmacist`, `cashier`, `inventory_manager`), staff management, attendance check-in/out, cashier sales performance.
+9. **Employees & Shifts** — RBAC (`admin` owner, `shift_manager`, `pharmacist`, `assistant`, `cashier`, `delivery`, `inventory_manager`), staff management, attendance check-in/out, cash-drawer shifts with blind close, cashier sales performance.
 10. **Reports & Analytics** — Most/Least sold, Highest-profit, Category breakdown, Employee performance, one-click **PDF** and **Excel (`.xlsx`)** exports.
 11. **Notifications & Alerts** — Low-stock, expiry, purchase orders, failed logins, backup reminders.
 12. **Barcode & QR Code Studio** — Barcode lookup, live Code128 & QR generation, printable multi-label sticker sheet.
@@ -33,13 +33,29 @@ cd frontend
 npm.cmd run dev
 ```
 
+## Documentation
+Detailed guides live in [`docs/`](docs/):
+- [Architecture](docs/architecture.md)
+- [Roles & Permissions matrix](docs/roles-and-permissions.md)
+- [Shifts & cash drawer rules](docs/shifts-and-drawer.md)
+- [Security & production settings](docs/security-production.md)
+- [API overview](docs/api-overview.md)
+- [Local setup & git flow](docs/setup-local.md)
+- [Vercel deployment (blocked deploys note)](docs/deployment-vercel.md)
+- [Changelog](docs/changelog.md)
+
 ## Demo Accounts
+Demo mode only (`PHARMACORE_DEMO_DATA` not `0`):
+
 | Role | Username | Password |
 | :--- | :--- | :--- |
-| Administrator | `admin` | `admin123` |
+| Owner (admin) | `admin` | `admin123` |
+| Shift Manager | `shift` | `shift123` |
 | Pharmacist | `pharmacist` | `pharma123` |
+| Assistant | `assistant` | `assist123` |
 | Cashier | `cashier` | `cash123` |
 | Inventory Manager | `inventory` | `inv123` |
+| Delivery | `delivery` | `deliver123` |
 
 ## Production start (no demo data, no known passwords)
 Set these before the first start:
