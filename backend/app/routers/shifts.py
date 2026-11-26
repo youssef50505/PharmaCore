@@ -248,12 +248,14 @@ def close_shift(
         shift.closed_session_id = current_session_id()
         shift.status = "closed"
         shift.notes = payload.notes.strip()
+        ended: list = []
         if shared_mode_on(db):
             # the work day of the other members ends with the shift; the person closing keeps their own session
             ids = [m.user_id for m in shift.members if m.user_id != current_user.id]
             if ids:
                 for ws in db.query(WorkSession).filter(WorkSession.user_id.in_(ids), WorkSession.status == "open").all():
                     close_session(db, ws, "shift_close", actor=current_user)
+                    ended.append(_name(ws.user) if getattr(ws, "user", None) else _name(db.query(User).get(ws.user_id)))
         log_audit(db, "SHIFT_CLOSED", "shift", str(shift.id),
                   f"Expected {shift.expected_cash:.2f}, counted {shift.counted_cash:.2f}, difference {shift.difference:.2f}. Reason: {reason}",
                   user=current_user, severity="warning" if abs(shift.difference) >= 0.01 else "info")
@@ -262,6 +264,7 @@ def close_shift(
     out = _out(db, shift, current_user)
     if not can_see_expected_cash(current_user):
         out = {"id": shift.id, "status": "closed", "closed_at": out["closed_at"], "invoices": fig["invoices"]}
+    out["sessions_ended"] = ended  # names of the other members whose work session ended with the shift
     return out
 
 
