@@ -489,58 +489,33 @@ export const POSPage: React.FC = () => {
 
       {tab === 'register' ? (
         <div className="space-y-3">
-          {/* Invoice header block: customer, invoice data, notes */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('بيانات الفاتورة والعميل', 'Invoice & customer')}</div>
-            <div className="p-3 grid grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs">
-              <div className="col-span-2">
-                <label className="text-[11px] font-semibold text-slate-500">{L('العميل', 'Customer')}</label>
-                <select
-                  value={customerId}
-                  onChange={(e) => { setCustomerId(e.target.value ? Number(e.target.value) : ''); setRedeemPoints(0); }}
-                  className="w-full mt-1 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
-                >
-                  <option value="">{L('عميل نقدي', 'Walk-in Customer')}</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>{pick(c.name_en, c.name_ar)}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <div className="text-[11px] font-semibold text-slate-500">{L('تليفون العميل', 'Customer phone')}</div>
-                <div className="mt-1 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 min-h-[34px]" dir="ltr">{selectedCustomer?.phone || '-'}</div>
-              </div>
-              <div>
-                <div className="text-[11px] font-semibold text-slate-500">{L('نقاط الولاء', 'Loyalty points')}</div>
-                <div className="mt-1 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 min-h-[34px]">{selectedCustomer ? selectedCustomer.loyalty_points : '-'}</div>
-              </div>
-              <div>
-                <div className="text-[11px] font-semibold text-slate-500">{L('رقم الفاتورة', 'Invoice no.')}</div>
-                <div className="mt-1 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 text-slate-500 min-h-[34px]">{L('تلقائي عند الحفظ', 'Auto on save')}</div>
-              </div>
-              <div>
-                <div className="text-[11px] font-semibold text-slate-500">{L('التاريخ', 'Date')}</div>
-                <div className="mt-1 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 min-h-[34px]">{new Date().toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB')}</div>
-              </div>
-              <div className="col-span-2">
-                <div className="text-[11px] font-semibold text-slate-500">{L('الفرع', 'Branch')}</div>
-                <div className="mt-1 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 min-h-[34px]">{activeBranch ? pick(activeBranch.name_en, activeBranch.name_ar) : '-'}</div>
-              </div>
-              <div className="col-span-2">
-                <div className="text-[11px] font-semibold text-slate-500">{L('الكاشير', 'Cashier')}</div>
-                <div className="mt-1 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 min-h-[34px]">{(lang === 'ar' ? user?.full_name_ar : user?.full_name_en) || user?.username || '-'}</div>
-              </div>
-              <div className="col-span-2 lg:col-span-2">
-                <label className="text-[11px] font-semibold text-slate-500">{L('ملاحظات', 'Notes')}</label>
-                <input
-                  value={notes}
-                  maxLength={200}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder={L('ملاحظات على الفاتورة', 'Invoice notes')}
-                  className="w-full mt-1 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
-                />
-              </div>
-            </div>
+          {/* Invoice header block: one compact row (customer, invoice data, notes) */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
+            <select
+              value={customerId}
+              onChange={(e) => { setCustomerId(e.target.value ? Number(e.target.value) : ''); setRedeemPoints(0); }}
+              className="w-44 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
+              title={L('العميل', 'Customer')}
+            >
+              <option value="">{L('عميل نقدي', 'Walk-in Customer')}</option>
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>{pick(c.name_en, c.name_ar)}</option>
+              ))}
+            </select>
+            {selectedCustomer && (
+              <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('تليفون', 'Phone')}</b> <span dir="ltr">{selectedCustomer.phone || '-'}</span> • <b className="text-slate-400 font-semibold">{L('نقاط', 'Points')}</b> {selectedCustomer.loyalty_points}</span>
+            )}
+            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('فاتورة', 'Inv.')}</b> {L('تلقائي', 'Auto')}</span>
+            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('التاريخ', 'Date')}</b> {new Date().toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB')}</span>
+            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('الفرع', 'Branch')}</b> {activeBranch ? pick(activeBranch.name_en, activeBranch.name_ar) : '-'}</span>
+            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('الكاشير', 'Cashier')}</b> {(lang === 'ar' ? user?.full_name_ar : user?.full_name_en) || user?.username || '-'}</span>
+            <input
+              value={notes}
+              maxLength={200}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder={L('ملاحظات', 'Notes')}
+              className="flex-1 min-w-[140px] px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
+            />
           </div>
 
           {/* Search opens as its own dialog (F2 or "/"), closes with Esc */}
@@ -609,7 +584,7 @@ export const POSPage: React.FC = () => {
                 )}
               </span>
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto min-h-[46vh]">
               <table className="w-full text-xs min-w-[980px]">
                 <thead className="bg-slate-100 text-slate-600">
                   <tr>
