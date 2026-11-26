@@ -24,9 +24,11 @@ import { MedImage } from '../components/MedImage';
 type Unit = 'box' | 'strip' | 'tablet';
 
 interface CartLine {
+  lid: string;
   medicine: MedicineItem;
-  unit: Unit;
-  quantity: number;
+  boxes: number;
+  strips: number;
+  tabs: number;
   discount: number; // EGP on the whole line
 }
 
@@ -36,6 +38,7 @@ interface HeldCart {
   cart: CartLine[];
   customerId: number | '';
   invoiceDiscount: number;
+  notes?: string;
 }
 
 const WALLET_FEE_PCT = 1; // default 1%, same default as the server (setting wallet_fee_pct)
@@ -43,6 +46,15 @@ const tabsPerBox = (m: MedicineItem) => Math.max(1, m.strips_per_box || 1) * Mat
 const unitSize = (m: MedicineItem, u: Unit) => (u === 'box' ? tabsPerBox(m) : u === 'strip' ? Math.max(1, m.tablets_per_strip || 1) : 1);
 const unitPrice = (m: MedicineItem, u: Unit) => Math.round(((m.selling_price * unitSize(m, u)) / tabsPerBox(m)) * 100) / 100;
 const maxQty = (m: MedicineItem, u: Unit) => (u === 'box' ? m.available_quantity : Math.floor((m.available_tablets || 0) / unitSize(m, u)));
+const stripsOk = (m: MedicineItem) => (m.strips_per_box || 1) > 1;
+const tabletsOk = (m: MedicineItem) => tabsPerBox(m) > 1;
+const lineTabs = (l: { medicine: MedicineItem; boxes: number; strips: number; tabs: number }) =>
+  l.boxes * tabsPerBox(l.medicine) + l.strips * unitSize(l.medicine, 'strip') + l.tabs;
+const lineGross = (l: { medicine: MedicineItem; boxes: number; strips: number; tabs: number }) =>
+  Math.round((unitPrice(l.medicine, 'box') * l.boxes + unitPrice(l.medicine, 'strip') * l.strips + unitPrice(l.medicine, 'tablet') * l.tabs) * 100) / 100;
+const lineCount = (l: { boxes: number; strips: number; tabs: number }) => l.boxes + l.strips + l.tabs;
+const newLid = () => `l-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+const poolTablets = (m: MedicineItem) => (m.available_tablets ?? m.available_quantity * tabsPerBox(m));
 const unitsFor = (m: MedicineItem): Unit[] => {
   const out: Unit[] = ['box'];
   if ((m.strips_per_box || 1) > 1) out.push('strip');
@@ -89,9 +101,11 @@ export const POSPage: React.FC = () => {
   const [salesHistory, setSalesHistory] = useState<SaleRecord[]>([]);
   const [search, setSearch] = useState('');
   const [hi, setHi] = useState(0); // highlighted search result
+  const [searchOpen, setSearchOpen] = useState(false);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [customerId, setCustomerId] = useState<number | ''>('');
   const [invoiceDiscount, setInvoiceDiscount] = useState(0);
+  const [notes, setNotes] = useState('');
   const [redeemPoints, setRedeemPoints] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<Pay>('cash');
   const [amountPaid, setAmountPaid] = useState<string>('');
@@ -131,6 +145,8 @@ export const POSPage: React.FC = () => {
     localStorage.setItem('pharmacore_held_carts', JSON.stringify(held));
   }, [held]);
 
+  const overStock = (l: CartLine) => lineTabs(l) > poolTablets(l.medicine);
+
   const addToCart = (med: MedicineItem) => {
     if (med.available_quantity <= 0 && (med.available_tablets || 0) <= 0) {
       notify(L('هذا الصنف غير متاح (أو منتهي الصلاحية)', 'Out of non-expired stock in this branch!'), 'error');
@@ -139,46 +155,54 @@ export const POSPage: React.FC = () => {
     setCart((prev) => {
       const existing = prev.find((l) => l.medicine.id === med.id);
       if (existing) {
-        if (existing.quantity + 1 > maxQty(med, existing.unit)) {
+        const next = { ...existing, boxes: existing.boxes + 1 };
+        if (overStock(next)) {
           notify(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'), 'error');
           return prev;
         }
-        return prev.map((l) => (l.medicine.id === med.id ? { ...l, quantity: l.quantity + 1 } : l));
+        return prev.map((l) => (l.lid === existing.lid ? next : l));
       }
-      const first: Unit = med.available_quantity > 0 ? 'box' : unitsFor(med).includes('strip') && maxQty(med, 'strip') > 0 ? 'strip' : 'tablet';
-      return [...prev, { medicine: med, unit: first, quantity: 1, discount: 0 }];
+      const boxFirst = med.available_quantity > 0;
+      return [...prev, { lid: newLid(), medicine: med, boxes: boxFirst ? 1 : 0, strips: !boxFirst && stripsOk(med) ? 1 : 0, tabs: !boxFirst && !stripsOk(med) ? 1 : 0, discount: 0 }];
     });
   };
 
-  const setQty = (medId: number, raw: number) => {
+  const setPart = (lid: string, part: 'boxes' | 'strips' | 'tabs', raw: number) => {
     setCart((prev) =>
       prev.map((l) => {
-        if (l.medicine.id !== medId) return l;
-        let q = Math.max(1, Math.floor(raw || 1));
-        const mx = maxQty(l.medicine, l.unit);
-        if (q > mx) {
+        if (l.lid !== lid) return l;
+        let v = Math.max(0, Math.floor(raw || 0));
+        let next = { ...l, [part]: v } as CartLine;
+        if (overStock(next)) {
           notify(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'), 'error');
-          q = Math.max(1, mx);
+          const unit = unitSize(l.medicine, part === 'boxes' ? 'box' : part === 'strips' ? 'strip' : 'tablet');
+          const others = lineTabs(l) - l[part] * unit;
+          v = Math.max(0, Math.floor((poolTablets(l.medicine) - others) / unit));
+          next = { ...l, [part]: v } as CartLine;
         }
-        return { ...l, quantity: q };
+        const maxDisc = lineGross(next);
+        return { ...next, discount: Math.min(next.discount, maxDisc) };
       })
     );
   };
 
-  const setLineDiscount = (medId: number, raw: number) => {
+  const setLineDiscount = (lid: string, raw: number) => {
+    setCart((prev) =>
+      prev.map((l) => (l.lid === lid ? { ...l, discount: Math.min(lineGross(l), Math.max(0, raw || 0)) } : l))
+    );
+  };
+
+  const setLineDiscountPct = (lid: string, pct: number) => {
     setCart((prev) =>
       prev.map((l) => {
-        if (l.medicine.id !== medId) return l;
-        const max = unitPrice(l.medicine, l.unit) * l.quantity;
-        return { ...l, discount: Math.min(max, Math.max(0, raw || 0)) };
+        if (l.lid !== lid) return l;
+        const p = Math.min(100, Math.max(0, pct || 0));
+        return { ...l, discount: Math.round(lineGross(l) * p) / 100 };
       })
     );
   };
 
-  const setUnit = (medId: number, unit: Unit) =>
-    setCart((prev) => prev.map((l) => (l.medicine.id === medId ? { ...l, unit, quantity: 1, discount: 0 } : l)));
-
-  const removeLine = (medId: number) => setCart((prev) => prev.filter((l) => l.medicine.id !== medId));
+  const removeLine = (lid: string) => setCart((prev) => prev.filter((l) => l.lid !== lid));
 
   useEffect(() => {
     if (posQuickBarcode && medicines.length > 0) {
@@ -204,6 +228,20 @@ export const POSPage: React.FC = () => {
 
   useEffect(() => setHi(0), [search]);
 
+  const openSearch = (seed = '') => {
+    setSearch(seed);
+    setSearchOpen(true);
+  };
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setSearch('');
+    setTimeout(() => (document.querySelector('[data-first-qty]') as HTMLInputElement | null)?.focus(), 50);
+  };
+  const pickMedicine = (med: MedicineItem) => {
+    addToCart(med);
+    closeSearch();
+  };
+
   const handleSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -212,14 +250,14 @@ export const POSPage: React.FC = () => {
       e.preventDefault();
       setHi((h) => Math.max(h - 1, 0));
     } else if (e.key === 'Escape') {
-      setSearch('');
+      e.preventDefault();
+      closeSearch();
     } else if (e.key === 'Enter' && search.trim()) {
       e.preventDefault();
       const exact = medicines.find((m) => m.barcode === search.trim());
       const pickMed = exact || filteredMeds[hi] || filteredMeds[0];
       if (pickMed) {
-        addToCart(pickMed);
-        setSearch('');
+        pickMedicine(pickMed);
       } else {
         notify(L('مفيش دواء بالاسم ده', 'No medicine matches'), 'error');
       }
@@ -228,7 +266,7 @@ export const POSPage: React.FC = () => {
 
   // ---- Totals ----
   const cap = DISCOUNT_CAP[user?.role || 'cashier'] ?? 10;
-  const grossSubtotal = cart.reduce((a, l) => a + unitPrice(l.medicine, l.unit) * l.quantity, 0);
+  const grossSubtotal = cart.reduce((a, l) => a + lineGross(l), 0);
   const lineDiscounts = cart.reduce((a, l) => a + l.discount, 0);
   const netLines = Math.max(0, grossSubtotal - lineDiscounts);
   const selectedCustomer = customers.find((c) => c.id === Number(customerId));
@@ -259,17 +297,26 @@ export const POSPage: React.FC = () => {
         body: JSON.stringify({
           branch_id: activeBranchId,
           customer_id: customerId ? Number(customerId) : null,
-          items: cart.map((l) => ({
-            medicine_id: l.medicine.id,
-            quantity: l.quantity,
-            discount_amount: l.discount,
-            unit: l.unit,
-          })),
+          items: cart.flatMap((l) => {
+            // one API row per unit typed on the line; the line discount is split by value
+            const parts = (['box', 'strip', 'tablet'] as Unit[])
+              .map((u) => ({ u, q: u === 'box' ? l.boxes : u === 'strip' ? l.strips : l.tabs }))
+              .filter((x) => x.q > 0);
+            const gross = lineGross(l);
+            let left = l.discount;
+            return parts.map((x, i) => {
+              const g = unitPrice(l.medicine, x.u) * x.q;
+              const d = i === parts.length - 1 ? left : Math.round((l.discount * g) / (gross || 1) * 100) / 100;
+              left = Math.round((left - d) * 100) / 100;
+              return { medicine_id: l.medicine.id, quantity: x.q, discount_amount: Math.min(Math.max(0, d), g), unit: x.u };
+            });
+          }),
           discount_amount: invoiceDiscount,
           tax_rate: 0,
           payment_method: paymentMethod,
           amount_paid: paidNum,
           redeem_loyalty_points: redeemPoints,
+          notes: notes.trim(),
         }),
       });
       setCheckoutKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -279,6 +326,7 @@ export const POSPage: React.FC = () => {
       setRedeemPoints(0);
       setAmountPaid('');
       setCustomerId('');
+      setNotes('');
       notify(L(`تم إصدار الفاتورة ${sale.invoice_number}`, `Sale completed: ${sale.invoice_number}`));
       await Promise.all([loadData(), refreshGlobal()]);
     } catch (err: any) {
@@ -303,13 +351,14 @@ export const POSPage: React.FC = () => {
   // ---- Hold / resume ----
   const holdCart = () => {
     if (!hasCart) return;
-    setHeld((h) => [...h, { id: `h-${Date.now()}`, at: new Date().toISOString(), cart, customerId, invoiceDiscount }]);
+    setHeld((h) => [...h, { id: `h-${Date.now()}`, at: new Date().toISOString(), cart, customerId, invoiceDiscount, notes }]);
+    setNotes('');
     setCart([]);
     setInvoiceDiscount(0);
     setAmountPaid('');
     setCustomerId('');
     notify(L('تم تعليق الفاتورة', 'Invoice put on hold'), 'info');
-    scanInputRef.current?.focus();
+    openSearch();
   };
   const resumeCart = (h: HeldCart) => {
     if (hasCart) {
@@ -318,8 +367,9 @@ export const POSPage: React.FC = () => {
     }
     // refresh stock info from the latest medicine list
     const fresh = h.cart
-      .map((l) => ({ ...l, unit: (l.unit || 'box') as Unit, medicine: medicines.find((m) => m.id === l.medicine.id) || l.medicine }))
-      .map((l) => ({ ...l, quantity: Math.min(l.quantity, Math.max(1, maxQty(l.medicine, l.unit))) }));
+          .map((l: any) => ({ lid: l.lid || newLid(), medicine: medicines.find((m) => m.id === l.medicine.id) || l.medicine, boxes: l.boxes ?? l.quantity ?? 1, strips: l.strips || 0, tabs: l.tabs || 0, discount: l.discount || 0 }))
+      .filter((l: CartLine) => !overStock(l));
+    setNotes(h.notes || '');
     setCart(fresh);
     setCustomerId(h.customerId);
     setInvoiceDiscount(h.invoiceDiscount);
@@ -331,15 +381,16 @@ export const POSPage: React.FC = () => {
   const keyRef = useRef<((e: KeyboardEvent) => void) | undefined>(undefined);
   keyRef.current = (e: KeyboardEvent) => {
     if (tab !== 'register' || receiptSale) return;
+    if (searchOpen) { if (e.key === 'Escape') closeSearch(); return; }
     const tag = (e.target as HTMLElement)?.tagName;
     const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
     // "/" or just starting to type jumps to the search box when nothing else is focused
     if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '/' || (e.key.length === 1 && e.key !== ' '))) {
-      if (e.key === '/') e.preventDefault();
-      scanInputRef.current?.focus();
+      e.preventDefault();
+      openSearch(e.key === '/' ? '' : e.key);
       return;
     }
-    if (e.key === 'F2') { e.preventDefault(); scanInputRef.current?.focus(); scanInputRef.current?.select(); }
+    if (e.key === 'F2') { e.preventDefault(); openSearch(); }
     else if (e.key === 'F4') { e.preventDefault(); paidRef.current?.focus(); paidRef.current?.select(); }
     else if (e.key === 'F6') { e.preventDefault(); holdCart(); }
     else if (e.key === 'F7') { e.preventDefault(); setShowHeld((s) => !s); }
@@ -348,7 +399,7 @@ export const POSPage: React.FC = () => {
     else if (e.key === 'F1') { e.preventDefault(); setPaymentMethod('cash'); }
     else if (e.key === 'F3') { e.preventDefault(); setPaymentMethod('card'); }
     else if (e.key === 'Delete' && selRow >= 0 && selRow < cart.length && (e.target as HTMLElement).tagName !== 'INPUT') {
-      removeLine(cart[selRow].medicine.id);
+      removeLine(cart[selRow].lid);
       setSelRow(-1);
     }
   };
@@ -423,7 +474,7 @@ export const POSPage: React.FC = () => {
             held.map((h) => (
               <div key={h.id} className="flex items-center justify-between gap-2 text-xs p-2 rounded-xl bg-amber-50">
                 <span>
-                  {new Date(h.at).toLocaleTimeString()} • {h.cart.reduce((s, l) => s + l.quantity, 0)} {L('عبوة', 'items')} •{' '}
+                  {new Date(h.at).toLocaleTimeString()} • {h.cart.reduce((s, l) => s + lineCount(l), 0)} {L('عبوة', 'items')} •{' '}
                   {h.cart.map((l) => pick(l.medicine.name_en, l.medicine.name_ar)).slice(0, 3).join('، ')}
                 </span>
                 <span className="flex gap-1.5">
@@ -438,54 +489,116 @@ export const POSPage: React.FC = () => {
 
       {tab === 'register' ? (
         <div className="space-y-3">
-          {/* Search card: its own panel, apart from the invoice */}
+          {/* Invoice header block: customer, invoice data, notes */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-3 border-b border-slate-100 relative">
-              <ScanBarcode className="w-5 h-5 text-teal-700 absolute start-6 top-6" />
-              <input
-                ref={scanInputRef}
-                autoFocus
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={handleSearchKey}
-                placeholder={`${t('scanOrSearch')}  (F2 / “/”)`}
-                className="w-full ps-11 pe-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:border-teal-600 focus:bg-white outline-none"
-              />
-            </div>
-            <div className="p-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 max-h-[250px] overflow-y-auto">
-              {filteredMeds.length === 0 && <div className="col-span-full text-center text-xs text-slate-400 py-6">{L('مفيش نتائج', 'No results')}</div>}
-              {filteredMeds.map((med, i) => {
-                const out = med.available_quantity <= 0 && (med.available_tablets || 0) <= 0;
-                const active = search.trim() !== '' && i === hi;
-                return (
-                  <button
-                    key={med.id}
-                    disabled={out}
-                    ref={active ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
-                    onClick={() => { addToCart(med); scanInputRef.current?.focus(); }}
-                    className={`p-2.5 rounded-2xl border text-start transition flex flex-col gap-1.5 ${active ? 'border-teal-600 ring-2 ring-teal-200' : ''} ${out ? 'bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed' : 'bg-white border-slate-200 hover:border-teal-500 hover:shadow-md cursor-pointer'}`}
-                  >
-                    <MedImage src={med.image_url} name={med.name_en} size={64} className="self-center" />
-                    <div className="font-bold text-xs text-slate-900 leading-snug line-clamp-2">{pick(med.name_en, med.name_ar)}</div>
-                    <div className="text-[10px] text-slate-400 truncate">{med.active_ingredient}</div>
-                    <div className="flex items-center justify-between">
-                      <span className="font-extrabold text-teal-700 text-xs">{money(med.selling_price)}</span>
-                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${out ? 'bg-rose-100 text-rose-700' : med.is_low_stock ? 'bg-amber-100 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}>
-                        {out ? L('نفد', 'Out') : med.available_quantity}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
+            <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('بيانات الفاتورة والعميل', 'Invoice & customer')}</div>
+            <div className="p-3 grid grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs">
+              <div className="col-span-2">
+                <label className="text-[11px] font-semibold text-slate-500">{L('العميل', 'Customer')}</label>
+                <select
+                  value={customerId}
+                  onChange={(e) => { setCustomerId(e.target.value ? Number(e.target.value) : ''); setRedeemPoints(0); }}
+                  className="w-full mt-1 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+                >
+                  <option value="">{L('عميل نقدي', 'Walk-in Customer')}</option>
+                  {customers.map((c) => (
+                    <option key={c.id} value={c.id}>{pick(c.name_en, c.name_ar)}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold text-slate-500">{L('تليفون العميل', 'Customer phone')}</div>
+                <div className="mt-1 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 min-h-[34px]" dir="ltr">{selectedCustomer?.phone || '-'}</div>
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold text-slate-500">{L('نقاط الولاء', 'Loyalty points')}</div>
+                <div className="mt-1 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 min-h-[34px]">{selectedCustomer ? selectedCustomer.loyalty_points : '-'}</div>
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold text-slate-500">{L('رقم الفاتورة', 'Invoice no.')}</div>
+                <div className="mt-1 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 text-slate-500 min-h-[34px]">{L('تلقائي عند الحفظ', 'Auto on save')}</div>
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold text-slate-500">{L('التاريخ', 'Date')}</div>
+                <div className="mt-1 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 min-h-[34px]">{new Date().toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB')}</div>
+              </div>
+              <div className="col-span-2">
+                <div className="text-[11px] font-semibold text-slate-500">{L('الفرع', 'Branch')}</div>
+                <div className="mt-1 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 min-h-[34px]">{activeBranch ? pick(activeBranch.name_en, activeBranch.name_ar) : '-'}</div>
+              </div>
+              <div className="col-span-2">
+                <div className="text-[11px] font-semibold text-slate-500">{L('الكاشير', 'Cashier')}</div>
+                <div className="mt-1 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 min-h-[34px]">{(lang === 'ar' ? user?.full_name_ar : user?.full_name_en) || user?.username || '-'}</div>
+              </div>
+              <div className="col-span-2 lg:col-span-2">
+                <label className="text-[11px] font-semibold text-slate-500">{L('ملاحظات', 'Notes')}</label>
+                <input
+                  value={notes}
+                  maxLength={200}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder={L('ملاحظات على الفاتورة', 'Invoice notes')}
+                  className="w-full mt-1 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+                />
+              </div>
             </div>
           </div>
+
+          {/* Search opens as its own dialog (F2 or "/"), closes with Esc */}
+          {searchOpen && (
+            <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-start justify-center p-4 pt-16" onMouseDown={(e) => { if (e.target === e.currentTarget) closeSearch(); }}>
+              <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+                <div className="p-3 border-b border-slate-100 relative">
+                  <ScanBarcode className="w-5 h-5 text-teal-700 absolute start-6 top-6" />
+                  <input
+                    ref={scanInputRef}
+                    autoFocus
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    onKeyDown={handleSearchKey}
+                    placeholder={t('scanOrSearch')}
+                    className="w-full ps-11 pe-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:border-teal-600 focus:bg-white outline-none"
+                  />
+                </div>
+                <div className="max-h-[55vh] overflow-y-auto divide-y divide-slate-100">
+                  {search.trim() === '' && <div className="text-center text-xs text-slate-400 py-8">{L('اكتب اسم الدواء أو الباركود. ↑ ↓ للتنقل، Enter للإضافة، Esc للإغلاق', 'Type a name or barcode. Arrows to move, Enter to add, Esc to close')}</div>}
+                  {search.trim() !== '' && filteredMeds.length === 0 && <div className="text-center text-xs text-slate-400 py-8">{L('مفيش نتائج', 'No results')}</div>}
+                  {search.trim() !== '' && filteredMeds.slice(0, 30).map((med, i) => {
+                    const out = med.available_quantity <= 0 && (med.available_tablets || 0) <= 0;
+                    const active = i === hi;
+                    return (
+                      <button
+                        key={med.id}
+                        disabled={out}
+                        ref={active ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
+                        onClick={() => pickMedicine(med)}
+                        className={`w-full flex items-center gap-3 px-3 py-2 text-start ${active ? 'bg-teal-50' : 'bg-white hover:bg-slate-50'} ${out ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                      >
+                        <MedImage src={med.image_url} name={med.name_en} size={44} />
+                        <div className="flex-1 min-w-0">
+                          <div className="font-bold text-sm text-slate-900 truncate">{pick(med.name_en, med.name_ar)} <span className="font-normal text-slate-500 text-xs">{med.strength}</span></div>
+                          <div className="text-[11px] text-slate-400 truncate">{med.active_ingredient} • {med.nearest_batch_number || '-'} • {expiryText(med)}</div>
+                        </div>
+                        <div className="text-end">
+                          <div className="font-extrabold text-teal-700 text-sm">{money(med.selling_price)}</div>
+                          <div className={`text-[11px] font-bold ${out ? 'text-rose-600' : med.is_low_stock ? 'text-amber-700' : 'text-emerald-700'}`}>{out ? L('نفد', 'Out') : `${med.available_quantity} ${L('علبة', 'box')}`}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Invoice lines grid */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="px-4 py-2.5 bg-slate-700 text-white text-xs font-bold flex items-center justify-between">
-              <span>{L('أصناف الفاتورة', 'Invoice items')} ({cart.reduce((s, x) => s + x.quantity, 0)})</span>
+              <span>{L('أصناف الفاتورة', 'Invoice items')} ({cart.reduce((s, x) => s + lineCount(x), 0)})</span>
               <span className="flex items-center gap-3">
+                <button onClick={() => openSearch()} className="inline-flex items-center gap-1 bg-teal-600 hover:bg-teal-500 px-2 py-0.5 rounded-lg cursor-pointer">
+                  <ScanBarcode className="w-4 h-4" /> {L('بحث', 'Search')} F2
+                </button>
                 <button onClick={holdCart} disabled={!hasCart} className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 disabled:opacity-40 cursor-pointer">
                   <PauseCircle className="w-4 h-4" /> {L('تعليق', 'Hold')} F6
                 </button>
@@ -497,16 +610,17 @@ export const POSPage: React.FC = () => {
               </span>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-xs min-w-[860px]">
+              <table className="w-full text-xs min-w-[980px]">
                 <thead className="bg-slate-100 text-slate-600">
                   <tr>
                     <th className="px-2 py-2 w-8 text-center">#</th>
                     <th className="px-2 py-2 text-start">{L('الكود', 'Code')}</th>
                     <th className="px-2 py-2 text-start">{L('الصنف', 'Item')}</th>
-                    <th className="px-2 py-2 text-center">{L('الوحدة', 'Unit')}</th>
-                    <th className="px-2 py-2 text-center w-20">{L('الكمية', 'Qty')}</th>
+                    <th className="px-2 py-2 text-center w-20">{L('علبة', 'Box')}</th>
+                    <th className="px-2 py-2 text-center w-20">{L('شريط', 'Strip')}</th>
+                    <th className="px-2 py-2 text-center w-20">{L('قرص', 'Tablet')}</th>
                     <th className="px-2 py-2 text-end">{L('السعر', 'Price')}</th>
-                    <th className="px-2 py-2 text-center w-24">{L('خصم', 'Disc.')}</th>
+                    <th className="px-2 py-2 text-center w-36">{L('خصم (قيمة / %)', 'Disc. (EGP / %)')}</th>
                     <th className="px-2 py-2 text-end">{L('الإجمالي', 'Total')}</th>
                     <th className="px-2 py-2 text-center">{L('تشغيلة / صلاحية', 'Batch / Exp')}</th>
                     <th className="px-2 py-2 text-center">{L('الرصيد', 'Stock')}</th>
@@ -516,12 +630,12 @@ export const POSPage: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {cart.length === 0 && (
                     <tr>
-                      <td colSpan={11} className="py-10 text-center text-slate-400">{t('emptyCart')}</td>
+                      <td colSpan={12} className="py-10 text-center text-slate-400">{t('emptyCart')}</td>
                     </tr>
                   )}
                   {cart.map((line, idx) => (
                     <tr
-                      key={line.medicine.id}
+                      key={line.lid}
                       onClick={() => setSelRow(idx)}
                       className={`${selRow === idx ? 'bg-teal-50' : 'hover:bg-slate-50'} cursor-pointer`}
                     >
@@ -537,49 +651,78 @@ export const POSPage: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-2 py-1.5 text-center">
-                        <select
-                          value={line.unit}
-                          onChange={(e) => setUnit(line.medicine.id, e.target.value as Unit)}
-                          className="py-1 px-1 rounded-lg border border-slate-300 bg-white text-xs"
-                        >
-                          {unitsFor(line.medicine).map((u) => (
-                            <option key={u} value={u}>{L(UNIT_LABEL[u].ar, UNIT_LABEL[u].en)}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-2 py-1.5 text-center">
                         <input
                           type="number"
-                          min={1}
-                          max={maxQty(line.medicine, line.unit)}
-                          value={line.quantity}
+                          min={0}
+                          
+                          value={line.boxes}
                           onFocus={(e) => e.target.select()}
-                          onChange={(e) => setQty(line.medicine.id, Number(e.target.value))}
-                          onKeyDown={(e) => { if (e.key === 'Enter') { scanInputRef.current?.focus(); } }}
-                          className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold"
+                          onChange={(e) => setPart(line.lid, 'boxes', Number(e.target.value))}
+                          {...(idx === cart.length - 1 ? { 'data-first-qty': '1' } : {})}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { openSearch(); } }}
+                          className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
                         />
                       </td>
-                      <td className="px-2 py-1.5 text-end">{money(unitPrice(line.medicine, line.unit))}</td>
                       <td className="px-2 py-1.5 text-center">
                         <input
                           type="number"
                           min={0}
-                          step="0.5"
-                          value={line.discount}
+                          disabled={!stripsOk(line.medicine)}
+                          value={line.strips}
                           onFocus={(e) => e.target.select()}
-                          onChange={(e) => setLineDiscount(line.medicine.id, Number(e.target.value))}
-                          className="w-20 text-center py-1 rounded-lg border border-slate-300"
+                          onChange={(e) => setPart(line.lid, 'strips', Number(e.target.value))}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { openSearch(); } }}
+                          className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
                         />
                       </td>
+                      <td className="px-2 py-1.5 text-center">
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={!tabletsOk(line.medicine)}
+                          value={line.tabs}
+                          onFocus={(e) => e.target.select()}
+                          onChange={(e) => setPart(line.lid, 'tabs', Number(e.target.value))}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { openSearch(); } }}
+                          className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
+                        />
+                      </td>
+                      <td className="px-2 py-1.5 text-end">{money(unitPrice(line.medicine, 'box'))}{stripsOk(line.medicine) && <div className="text-[10px] text-slate-400">{L('شريط', 'Strip')} {money(unitPrice(line.medicine, 'strip'))}</div>}</td>
+                      <td className="px-2 py-1.5 text-center">
+                        <div className="flex items-center justify-center gap-1">
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.5"
+                            title={L('خصم بالقيمة', 'Discount (EGP)')}
+                            value={line.discount}
+                            onFocus={(e) => e.target.select()}
+                            onChange={(e) => setLineDiscount(line.lid, Number(e.target.value))}
+                            className="w-16 text-center py-1 rounded-lg border border-slate-300"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            step="0.5"
+                            title={L('خصم %', 'Discount %')}
+                            value={lineGross(line) > 0 ? Number(((line.discount / lineGross(line)) * 100).toFixed(1)) : 0}
+                            onFocus={(e) => e.target.select()}
+                            onChange={(e) => setLineDiscountPct(line.lid, Number(e.target.value))}
+                            className="w-14 text-center py-1 rounded-lg border border-slate-300"
+                          />
+                          <span className="text-slate-400">%</span>
+                        </div>
+                      </td>
                       <td className="px-2 py-1.5 text-end font-extrabold text-teal-700">
-                        {money(Math.max(0, unitPrice(line.medicine, line.unit) * line.quantity - line.discount))}
+                        {money(Math.max(0, lineGross(line) - line.discount))}
                       </td>
                       <td className="px-2 py-1.5 text-center text-[11px] text-slate-500">
                         {line.medicine.nearest_batch_number} • {expiryText(line.medicine)}
                       </td>
-                      <td className="px-2 py-1.5 text-center text-slate-600">{maxQty(line.medicine, line.unit) - line.quantity} {L(UNIT_LABEL[line.unit].ar, UNIT_LABEL[line.unit].en)}</td>
+                      <td className="px-2 py-1.5 text-center text-slate-600">{Math.floor((poolTablets(line.medicine) - lineTabs(line)) / tabsPerBox(line.medicine))} {L('علبة', 'Box')}{tabsPerBox(line.medicine) > 1 && (poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine) > 0 ? ` +${(poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine)} ${L('قرص', 'tab')}` : ''}</td>
                       <td className="px-2 py-1.5 text-center">
-                        <button onClick={(e) => { e.stopPropagation(); removeLine(line.medicine.id); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer">
+                        <button onClick={(e) => { e.stopPropagation(); removeLine(line.lid); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </td>
@@ -593,21 +736,8 @@ export const POSPage: React.FC = () => {
           {/* Totals and payment */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
             <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-              <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('العميل والخصم', 'Customer & discount')}</div>
+              <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الخصم', 'Discount')}</div>
               <div className="p-3 space-y-2.5 text-xs">
-                <div>
-                  <label className="text-[11px] font-semibold text-slate-500">{L('العميل (اختياري)', 'Customer (Optional)')}</label>
-                  <select
-                    value={customerId}
-                    onChange={(e) => { setCustomerId(e.target.value ? Number(e.target.value) : ''); setRedeemPoints(0); }}
-                    className="w-full mt-1 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
-                  >
-                    <option value="">{L('عميل نقدي', 'Walk-in Customer')}</option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>{pick(c.name_en, c.name_ar)} ({c.loyalty_points} pts)</option>
-                    ))}
-                  </select>
-                </div>
                 <div>
                   <label className="text-[11px] font-semibold text-slate-500">{t('discount')} (EGP) — {L('الحد الأقصى', 'max')} {cap}%</label>
                   <input
