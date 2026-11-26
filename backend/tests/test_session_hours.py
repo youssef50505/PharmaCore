@@ -137,3 +137,52 @@ class SessionHoursTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OnNowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            db.query(Attendance).delete()
+            db.merge(SystemSetting(key="shared_device_mode", value="true"))
+            db.commit()
+            c = db.query(User).filter(User.username == "cashier").first()
+            cls.cashier = c.id
+            now = datetime.now()
+            ses = S.open_session(db, c, "pc1", now=now - timedelta(minutes=90))
+            ses.last_activity_at = now - timedelta(minutes=1)  # active, so the idle sweep leaves it open
+            # a person on the old manual check-in (no session) is listed too, flagged manual
+            ph = db.query(User).filter(User.role == "pharmacist").first()
+            cls.pharm = ph.id
+            db.add(Attendance(user_id=ph.id, branch_id=ph.branch_id, work_date=date.today(),
+                              check_in=now - timedelta(minutes=30), source="manual"))
+            db.commit()
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.h = {}
+        for role, (u, p) in {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123")}.items():
+            r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
+            cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def test_on_now_for_owner(self):
+        r = self.c.get("/api/attendance/on-now", headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        d = r.json()
+        self.assertTrue(d["mode"])
+        by = {x["user_id"]: x for x in d["on_now"]}
+        self.assertEqual(by[self.cashier]["source"], "session")
+        self.assertAlmostEqual(by[self.cashier]["minutes_so_far"], 90, delta=2)
+        self.assertEqual(by[self.pharm]["source"], "manual")
+        self.assertEqual(d["count"], len(d["on_now"]))
+
+    def test_on_now_denied_for_cashier(self):
+        self.assertEqual(self.c.get("/api/attendance/on-now", headers=self.h["cashier"]).status_code, 403)
