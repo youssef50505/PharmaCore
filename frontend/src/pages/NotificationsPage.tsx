@@ -3,10 +3,13 @@ import { Bell, CheckCheck, AlertTriangle, Info, ShieldAlert, RefreshCw } from 'l
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { NotificationItem } from '../types';
+import { SkeletonList } from '../components/Skeleton';
 
 export const NotificationsPage: React.FC = () => {
   const { lang, pick, refreshGlobal, notify } = useApp();
   const [items, setItems] = useState<NotificationItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [filter, setFilter] = useState<'all' | 'unread' | 'critical'>('all');
   const [category, setCategory] = useState('');
   const CATEGORIES: Record<string, [string, string]> = {
@@ -20,17 +23,32 @@ export const NotificationsPage: React.FC = () => {
   const FILTER_LABELS = { all: ['All', 'الكل'], unread: ['Unread', 'غير المقروء'], critical: ['Needs attention', 'محتاج متابعة'] } as const;
 
   const load = async () => {
-    const data = await apiRequest<NotificationItem[]>('/api/notifications');
-    setItems(data);
+    try {
+      const data = await apiRequest<NotificationItem[]>('/api/notifications');
+      setItems(data);
+      setLoadError(false);
+    } catch (e: any) {
+      setLoadError(true);
+      notify(lang === 'ar' ? 'تعذر تحميل التنبيهات. جرّب تاني.' : 'Could not load alerts. Try again.', 'error');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     load();
   }, []);
 
+  const failed = () =>
+    notify(lang === 'ar' ? 'حصلت مشكلة، العملية متمتش. جرّب تاني.' : 'Something went wrong. Try again.', 'error');
+
   const markRead = async (id: number) => {
-    await apiRequest(`/api/notifications/${id}/read`, { method: 'POST' });
-    await Promise.all([load(), refreshGlobal()]);
+    try {
+      await apiRequest(`/api/notifications/${id}/read`, { method: 'POST' });
+      await Promise.all([load(), refreshGlobal()]);
+    } catch {
+      failed();
+    }
   };
 
   const scanNow = async () => {
@@ -48,8 +66,12 @@ export const NotificationsPage: React.FC = () => {
   };
 
   const markAll = async () => {
-    await apiRequest('/api/notifications/read-all', { method: 'POST' });
-    await Promise.all([load(), refreshGlobal()]);
+    try {
+      await apiRequest('/api/notifications/read-all', { method: 'POST' });
+      await Promise.all([load(), refreshGlobal()]);
+    } catch {
+      failed();
+    }
   };
 
   const visible = items.filter((n) => {
@@ -102,6 +124,20 @@ export const NotificationsPage: React.FC = () => {
         </button>
       </div>
 
+      {loading && <SkeletonList label={lang === 'ar' ? 'جاري تحميل التنبيهات' : 'Loading alerts'} />}
+      {!loading && loadError && items.length === 0 && (
+        <div role="alert" className="bg-rose-50 rounded-2xl border border-rose-200 p-8 text-center text-rose-800 text-sm">
+          <ShieldAlert className="w-8 h-8 mx-auto mb-2 opacity-60" />
+          <div className="font-bold mb-3">{lang === 'ar' ? 'مقدرناش نحمّل التنبيهات' : 'We could not load the alerts'}</div>
+          <button
+            onClick={() => { setLoading(true); load(); }}
+            className="px-3.5 py-1.5 rounded-xl bg-white border border-rose-200 text-xs font-bold cursor-pointer"
+          >
+            {lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}
+          </button>
+        </div>
+      )}
+      {!loading && !(loadError && items.length === 0) && (
       <div className="space-y-2.5">
         {visible.map((n) => {
           const Icon = n.severity === 'critical' ? ShieldAlert : n.severity === 'warning' ? AlertTriangle : Info;
@@ -140,10 +176,11 @@ export const NotificationsPage: React.FC = () => {
         {visible.length === 0 && (
           <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400 text-sm">
             <Bell className="w-8 h-8 mx-auto mb-2 opacity-40" />
-            {lang === 'ar' ? 'لا توجد تنبيهات حالياً' : 'All caught up. No alerts here.'}
+            {lang === 'ar' ? 'مفيش تنبيهات دلوقتي، كله تمام' : 'All caught up. No alerts here.'}
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };

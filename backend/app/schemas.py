@@ -17,8 +17,8 @@ def _clean_weekly_off(v: Optional[str]) -> Optional[str]:
 
 
 class LoginRequest(BaseModel):
-    username: str
-    password: str
+    username: str = Field(min_length=1, max_length=60)
+    password: str = Field(min_length=1, max_length=128)
 
 
 class ChangePasswordRequest(BaseModel):

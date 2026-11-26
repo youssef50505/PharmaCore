@@ -9,7 +9,7 @@ const json = (status: number, body: unknown) =>
 
 const staff = [
   { id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', phone: '', salary: 0, is_active: true, shift_schedule: '' },
-  { id: 2, username: 'cashier', full_name_en: 'Cash', full_name_ar: 'كاشير', role: 'cashier', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', phone: '', salary: 5000, is_active: true, shift_schedule: '' },
+  { id: 2, username: 'cashier', full_name_en: 'Cash', full_name_ar: 'كاشير', role: 'cashier', has_pin: true, branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', phone: '', salary: 5000, is_active: true, shift_schedule: '' },
 ];
 
 function setup(manageStaff: boolean) {
@@ -44,5 +44,19 @@ describe('EmployeesPage staff management', () => {
     await waitFor(() => expect(screen.getByText('Cash')).toBeInTheDocument());
     expect(screen.queryByLabelText('Role for Cash')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add Employee' })).not.toBeInTheDocument();
+  });
+
+  it('owner can clear a PIN after confirming; managers cannot', async () => {
+    setup(true);
+    const btn = await screen.findByRole('button', { name: 'Clear PIN cashier' });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    btn.click();
+    await waitFor(() => expect((fetch as any).mock.calls.some((c: any[]) => String(c[0]).includes('/api/auth/pin/2') && c[1]?.method === 'DELETE')).toBe(true));
+  });
+
+  it('does not show Clear PIN to a non-owner', async () => {
+    setup(false);
+    await waitFor(() => expect(screen.getByText('Cash')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Clear PIN cashier' })).not.toBeInTheDocument();
   });
 });

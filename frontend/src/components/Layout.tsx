@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -21,11 +21,18 @@ import {
   X,
   Clock,
   KeyRound,
+  ArrowLeftRight,
+  Hash,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../api';
 import { ChangePasswordModal } from './ChangePasswordModal';
+import { SwitchUserModal } from './SwitchUserModal';
+import { SetPinModal } from './SetPinModal';
 import { PageId } from '../types';
+import { IdleLock } from './IdleLock';
+import { WhoIsOn } from './WhoIsOn';
+import { NotificationBell } from './NotificationBell';
 
 interface NavItem {
   id: PageId;
@@ -71,6 +78,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
+  const [pinOpen, setPinOpen] = useState(false);
+  const [switchOpen, setSwitchOpen] = useState(false);
+  // The idle lock screen asks for the switch screen with this event.
+  useEffect(() => {
+    const open = () => setSwitchOpen(true);
+    window.addEventListener('pharmacore:switch-user', open);
+    return () => window.removeEventListener('pharmacore:switch-user', open);
+  }, []);
 
   const allowedPages = user?.permissions?.pages;
   const allowedNav = NAV_ITEMS.filter((item) => !allowedPages || allowedPages.includes(item.id));
@@ -165,6 +180,22 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 <div className="text-[11px] text-teal-400 truncate">{t(`role_${user.role}`)}</div>
               </div>
               <button
+                onClick={() => setSwitchOpen(true)}
+                title={lang === 'ar' ? 'تبديل المستخدم' : 'Switch user'}
+                aria-label={lang === 'ar' ? 'تبديل المستخدم' : 'Switch user'}
+                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+              >
+                <ArrowLeftRight className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setPinOpen(true)}
+                title={lang === 'ar' ? 'الرقم السري للتبديل' : 'Quick-switch PIN'}
+                aria-label={lang === 'ar' ? 'الرقم السري للتبديل' : 'Quick-switch PIN'}
+                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+              >
+                <Hash className="w-4 h-4" />
+              </button>
+              <button
                 onClick={() => setPwOpen(true)}
                 title={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
                 className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
@@ -182,7 +213,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
         )}
       </aside>
+      <IdleLock />
       {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} />}
+      {pinOpen && <SetPinModal onClose={() => setPinOpen(false)} />}
+      {switchOpen && <SwitchUserModal onClose={() => setSwitchOpen(false)} />}
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
@@ -201,6 +235,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <WhoIsOn />
             {/* Branch Filter */}
             {page !== 'pos' && (!allowedPages || allowedPages.includes('dashboard')) && (
             <select
@@ -239,17 +274,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </button>
 
             {/* Notifications Bell */}
-            {(!allowedPages || allowedPages.includes('notifications')) && <button
-              onClick={() => setPage('notifications')}
-              className="relative p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
-            >
-              <Bell className="w-4 h-4" />
-              {unreadNotifications > 0 && (
-                <span className="absolute -top-1 -end-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
-                  {unreadNotifications > 9 ? '9+' : unreadNotifications}
-                </span>
-              )}
-            </button>}
+            {(!allowedPages || allowedPages.includes('notifications')) && <NotificationBell />}
 
             {/* Language / RTL Switch */}
             <button

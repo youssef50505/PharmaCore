@@ -29,6 +29,7 @@ from ..schemas import ChangePasswordRequest
 from ..sessions import device_id_of, login_session, shared_mode_on
 from ..alerts import visible_notifications
 from ..security import (
+    DUMMY_PASSWORD_HASH,
     check_login_rate_limit,
     clear_failed_logins,
     create_access_token,

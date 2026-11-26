@@ -100,6 +100,11 @@ def hash_password(password: str) -> str:
     return f"pbkdf2_sha256${salt}${dk.hex()}"
 
 
+# Verified in place of a missing account's hash, so the login attempt for an unknown
+# username takes the same time as a wrong password and the two stay indistinguishable.
+DUMMY_PASSWORD_HASH = hash_password(secrets.token_hex(16))
+
+
 def verify_password(password: str, stored_hash: str) -> bool:
     try:
         scheme, salt, hex_digest = stored_hash.split("$", 2)

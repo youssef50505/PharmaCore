@@ -9,6 +9,13 @@ export function setStoredToken(token: string | null) {
   else localStorage.removeItem('pharmacore_token');
 }
 
+// The person this screen shows. Sent on every call so the server can refuse a write when another
+// person has switched the shared device from a different tab (stale screen, someone else's token).
+let activeUserId: number | null = null;
+export function setActiveUserId(id: number | null) {
+  activeUserId = id;
+}
+
 export async function apiRequest<T = any>(
   path: string,
   options: RequestInit = {}
@@ -20,6 +27,7 @@ export async function apiRequest<T = any>(
   };
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
+    if (activeUserId != null) headers['X-Active-User-Id'] = String(activeUserId);
   }
 
   const res = await fetch(`${API_BASE}${path}`, {
@@ -28,8 +36,24 @@ export async function apiRequest<T = any>(
   });
 
   if (res.status === 401) {
-    setStoredToken(null);
-    window.dispatchEvent(new Event('pharmacore:unauthorized'));
+    let code = '';
+    try {
+      code = String((await res.clone().json())?.detail || '');
+    } catch {
+      // not json
+    }
+    if (code === 'session_locked') {
+      // keep the token and the screen state (cart!): the lock screen takes over until the person unlocks
+      window.dispatchEvent(new Event('pharmacore:session-locked'));
+    } else {
+      setStoredToken(null);
+      window.dispatchEvent(new Event('pharmacore:unauthorized'));
+    }
+  }
+
+  if (res.status === 409) {
+    const peek = await res.clone().json().catch(() => null);
+    if (peek?.detail === 'active_user_mismatch') window.dispatchEvent(new Event('pharmacore:user-mismatch'));
   }
 
   if (!res.ok) {

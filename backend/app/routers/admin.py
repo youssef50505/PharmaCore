@@ -1,6 +1,7 @@
 import json
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
+import re
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -307,6 +308,7 @@ def list_users(
                 "perm_allow": sorted(parse_override_list(u.perm_allow)),
                 "perm_deny": sorted(parse_override_list(u.perm_deny)),
                 "last_login": u.last_login.isoformat() if u.last_login else None,
+                "has_pin": bool(u.pin_hash),
                 "sales_count": int(sales_stats[0] or 0),
                 "sales_total": money_float(D(sales_stats[1] or 0)) if current_user.role == "admin" else 0.0,
             }
@@ -441,11 +443,74 @@ def _attendance_row(a: Attendance) -> dict:
     }
 
 
+AUTO_CHECKOUT_KEY = "attendance_auto_checkout"
+AUTO_CHECKOUT_GRACE_KEY = "attendance_auto_checkout_grace_min"
+_SCHED_RE = re.compile(r"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})")
+
+
+def sweep_auto_checkout(db: Session) -> int:
+    """Close forgotten open attendance records at shift end (opt-in setting). Returns how many were closed."""
+    enabled = db.query(SystemSetting).filter(SystemSetting.key == AUTO_CHECKOUT_KEY).first()
+    if not enabled or enabled.value.strip().lower() not in ("1", "true", "yes", "on"):
+        return 0
+    grace_row = db.query(SystemSetting).filter(SystemSetting.key == AUTO_CHECKOUT_GRACE_KEY).first()
+    try:
+        grace_min = max(0, int(grace_row.value)) if grace_row else 120
+    except ValueError:
+        grace_min = 120
+    now = datetime.now()
+    open_rows = (
+        db.query(Attendance)
+        .options(joinedload(Attendance.user))
+        .filter(Attendance.check_in.isnot(None), Attendance.check_out.is_(None))
+        .all()
+    )
+    closed = 0
+    for a in open_rows:
+        sched = a.user.shift_schedule if a.user else ""
+        m = _SCHED_RE.search(sched or "")
+        if m:
+            sh, sm, eh, em = (int(x) for x in m.groups())
+            end_dt = datetime.combine(a.work_date, time(eh % 24, em))
+            if eh * 60 + em <= sh * 60 + sm:  # overnight shift ends the next day
+                end_dt += timedelta(days=1)
+        else:
+            end_dt = datetime.combine(a.work_date, time(23, 59))
+        if now < end_dt + timedelta(minutes=grace_min):
+            continue  # still inside the shift or its grace period
+        a.check_out = end_dt
+        a.notes = ((a.notes + " ") if a.notes else "") + "(auto checkout)"
+        log_audit(
+            db,
+            "ATTENDANCE_AUTO_CHECKOUT",
+            "attendance",
+            entity_id=str(a.id),
+            details=f"Auto-closed forgotten check-in at shift end {end_dt.isoformat()}.",
+            username="system",
+        )
+        db.add(
+            Notification(
+                title_en="Automatic check-out",
+                title_ar="انصراف تلقائي",
+                message_en=f"{a.user.full_name_en if a.user else 'A staff member'} forgot to check out on {a.work_date.isoformat()}; the day was closed automatically at shift end.",
+                message_ar=f"{a.user.full_name_ar if a.user else 'موظف'} نسي يسجل الانصراف يوم {a.work_date.isoformat()}؛ اليوم اتقفل تلقائيًا في نهاية الشفت.",
+                category="attendance",
+                severity="warning",
+                branch_id=a.branch_id,
+            )
+        )
+        closed += 1
+    if closed:
+        db.commit()
+    return closed
+
+
 @router.get("/api/attendance")
 def list_attendance(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    sweep_auto_checkout(db)
     q = db.query(Attendance).options(joinedload(Attendance.user), joinedload(Attendance.branch))
     if current_user.role != "admin":
         if current_user.role == "shift_manager" and current_user.branch_id:
@@ -503,7 +568,12 @@ def toggle_my_attendance(
     )
     now = datetime.now()
     if not rec:
-        branch_id = current_user.branch_id or db.query(Branch.id).first()[0]
+        branch_id = current_user.branch_id
+        if not branch_id:
+            row = db.query(Branch.id).first()
+            if not row:
+                raise HTTPException(status_code=400, detail="No branch exists yet. Ask the owner to create a branch first.")
+            branch_id = row[0]
         rec = Attendance(
             user_id=current_user.id,
             branch_id=branch_id,
@@ -999,7 +1069,7 @@ def export_report(
             ])
     elif report_type == "daily_profit":
         d_start, d_end = _period(30, date_from, date_to)
-        att_title = f"{d_start.isoformat()} / {d_end.isoformat()}"
+        att_title = f"{d_start.isoformat()} {'إلى' if ar else 'to'} {d_end.isoformat()}"
         q = db.query(Sale).filter(
             Sale.status == "completed",
             Sale.created_at >= datetime.combine(d_start, datetime.min.time()),
@@ -1201,15 +1271,17 @@ def export_report(
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     if ar:
         headers = [_AR_HEADERS.get(h, h) for h in headers]
-        title = f"فارما كور: {_AR_TITLES[report_type]}" + (f" {att_title}" if att_title else "")
+        title = f"فارما كور: {_AR_TITLES[report_type]}" + (f" {att_title}" if att_title and report_type == "attendance" else "")
         subtitle = f"تاريخ الإصدار: {stamp}"
+        if att_title and report_type != "attendance":
+            subtitle += f" | الفترة: {att_title}"
     else:
         title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
         if att_title and report_type == "attendance":
             title = f"PharmaCore Attendance — {att_title}"
-        elif att_title:
-            title = f"{title} ({att_title})"
         subtitle = f"Generated on {stamp}"
+        if att_title and report_type != "attendance":
+            subtitle += f" | Period: {att_title}"
 
     if fmt == "pdf":
         data = build_pdf_report(title, subtitle, headers, rows, lang=lang)

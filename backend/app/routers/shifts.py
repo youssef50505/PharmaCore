@@ -5,6 +5,7 @@ Expected cash = opening cash + cash sales made during the shift - cash refunds p
 Only the owner sees the expected amount before closing. Shift manager and pharmacist count the drawer blind
 and the owner sees the difference afterwards. Assistant, cashier and delivery cannot close a shift.
 """
+from ..attribution import current_session_id
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional
@@ -200,7 +201,7 @@ def open_shift(
         if busy:
             who = db.query(User).filter(User.id == busy[0].user_id).first()
             raise HTTPException(status_code=400, detail=f"{who.username} is already in an open shift.")
-        shift = Shift(branch_id=bid, opened_by=current_user.id, opened_at=datetime.now(),
+        shift = Shift(branch_id=bid, opened_by=current_user.id, opened_session_id=current_session_id(), opened_at=datetime.now(),
                       opening_cash=money_float(D(payload.opening_cash)), status="open")
         shift.members = [ShiftMember(user_id=u.id, is_responsible=(u.id == current_user.id)) for u in staff]
         db.add(shift)
@@ -242,6 +243,7 @@ def close_shift(
         shift.difference = diff
         shift.difference_reason = reason
         shift.closed_by = current_user.id
+        shift.closed_session_id = current_session_id()
         shift.status = "closed"
         shift.notes = payload.notes.strip()
         log_audit(db, "SHIFT_CLOSED", "shift", str(shift.id),

@@ -80,7 +80,8 @@ const AppRouter: React.FC = () => {
     }
   };
 
-  return <Layout>{renderPage()}</Layout>;
+  // key: a user switch remounts everything so no screen keeps the previous person's state.
+  return <Layout key={user.id}>{renderPage()}</Layout>;
 };
 
 export default function App() {

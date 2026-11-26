@@ -1,13 +1,16 @@
 import asyncio
 import os
+import traceback
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import inspect, text
 from starlette.concurrency import run_in_threadpool
 
 from .backups import run_scheduled_backup_if_due
 from .database import IS_SQLITE, Base, SessionLocal, engine
+from .attribution import SessionAttributionMiddleware
 from .routers import admin, attendance_report, core, leaves, operations, quick_switch, session_hours, sessions_api, shifts
 from .security import branch_scope
 from .seed import seed_database
@@ -32,8 +35,12 @@ def _apply_safe_sqlite_migrations():
     tables = set(insp.get_table_names())
     wanted = {
         "medicine_batches": [("selling_price", "FLOAT"), ("purchase_order_id", "INTEGER"), ("loose_units", "INTEGER NOT NULL DEFAULT 0")],
-        "sales": [("idempotency_key", "VARCHAR(120)"), ("wallet_fee", "FLOAT DEFAULT 0"), ("customer_name", "VARCHAR(140) DEFAULT ''"), ("customer_phone", "VARCHAR(40) DEFAULT ''"), ("customer_address", "VARCHAR(255) DEFAULT ''"), ("order_type", "VARCHAR(20) DEFAULT 'pickup'"), ("driver_id", "INTEGER"), ("driver_name", "VARCHAR(140) DEFAULT ''")],
-        "shifts": [("difference_reason", "VARCHAR(255) DEFAULT ''"), ("reopened_by", "INTEGER"), ("reopened_at", "TIMESTAMP"), ("reopen_reason", "VARCHAR(255) DEFAULT ''")],
+        "sales": [("idempotency_key", "VARCHAR(120)"), ("wallet_fee", "FLOAT DEFAULT 0"), ("customer_name", "VARCHAR(140) DEFAULT ''"), ("customer_phone", "VARCHAR(40) DEFAULT ''"), ("customer_address", "VARCHAR(255) DEFAULT ''"), ("order_type", "VARCHAR(20) DEFAULT 'pickup'"), ("driver_id", "INTEGER"), ("driver_name", "VARCHAR(140) DEFAULT ''"), ("session_id", "INTEGER")],
+        "shifts": [("difference_reason", "VARCHAR(255) DEFAULT ''"), ("reopened_by", "INTEGER"), ("reopened_at", "TIMESTAMP"), ("reopen_reason", "VARCHAR(255) DEFAULT ''"), ("opened_session_id", "INTEGER"), ("closed_session_id", "INTEGER")],
+        "expenses": [("session_id", "INTEGER")],
+        "supplier_payments": [("session_id", "INTEGER")],
+        "stock_movements": [("session_id", "INTEGER")],
+        "audit_logs": [("session_id", "INTEGER")],
         "attendance": [("source", "VARCHAR(12) DEFAULT 'manual'"), ("session_id", "INTEGER")],
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
         "leaves": [("hours", "FLOAT")],
@@ -115,6 +122,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.add_middleware(SessionAttributionMiddleware)
 app.include_router(core.router, dependencies=[Depends(branch_scope)])
 app.include_router(operations.router, dependencies=[Depends(branch_scope)])
 app.include_router(admin.router, dependencies=[Depends(branch_scope)])
@@ -124,6 +132,13 @@ app.include_router(sessions_api.router, dependencies=[Depends(branch_scope)])
 app.include_router(leaves.router, dependencies=[Depends(branch_scope)])
 app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)])
 app.include_router(session_hours.router, dependencies=[Depends(branch_scope)])
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Every API error answers JSON. The traceback goes to the server log, never to the client."""
+    traceback.print_exc()
+    return JSONResponse(status_code=500, content={"detail": "Internal server error. Please try again."})
 
 
 @app.get("/api/health")
