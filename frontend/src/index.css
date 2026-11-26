@@ -11,6 +11,20 @@
   }
 }
 
+/* Visible keyboard focus on every interactive element (mouse clicks do not trigger it) */
+:focus-visible {
+  outline: 2px solid #0f766e;
+  outline-offset: 2px;
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline-offset: 0;
+}
+aside :focus-visible {
+  outline-color: #5eead4;
+}
+
 /* Custom sleek scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
