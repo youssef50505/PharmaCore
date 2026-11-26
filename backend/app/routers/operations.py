@@ -741,6 +741,21 @@ def receive_purchase_order(
             bn = rec.batch_number.strip()
             if not bn:
                 raise HTTPException(status_code=400, detail="Batch number cannot be empty.")
+            dup = (
+                db.query(MedicineBatch)
+                .filter(
+                    MedicineBatch.medicine_id == it.medicine_id,
+                    MedicineBatch.branch_id == po.branch_id,
+                    MedicineBatch.batch_number == bn,
+                    MedicineBatch.status == "active",
+                )
+                .first()
+            )
+            if dup:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Batch '{bn}' already exists for this medicine at this branch. Use the supplier's exact batch number or correct the existing batch.",
+                )
 
             med = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
             old_purchase_price = D(med.purchase_price) if med else Decimal("0")
