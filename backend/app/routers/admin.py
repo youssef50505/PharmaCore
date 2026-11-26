@@ -1005,6 +1005,7 @@ def export_report(
         if not can_see_profit(current_user):
             headers = headers[:5] + headers[6:]
             rows = [r[:5] + r[6:] for r in rows]
+            money_cols, text_cols = [4], [0, 1]  # without the Profit column the old index 5 would hit Status
     elif report_type == "inventory":
         q = db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch))
         if branch_id:
@@ -1024,6 +1025,10 @@ def export_report(
             for b in q.all()
             if b.quantity > 0
         ]
+        if not can_see_profit(current_user):
+            headers = headers[:5]
+            rows = [r[:5] for r in rows]
+            money_cols, text_cols = [], [2, 3]
     elif report_type == "low_stock":
         meds = db.query(Medicine).options(joinedload(Medicine.batches)).filter(Medicine.is_active == True).all()
         headers = ["Barcode", "Medicine", "Category", "Available Qty", "Min Stock", "Purchase Price"]
@@ -1037,6 +1042,10 @@ def export_report(
             )
             if avail <= m.min_stock:
                 rows.append([m.barcode, nm(m), m.category, str(avail), str(m.min_stock), f"{m.purchase_price:.2f}"])
+        if not can_see_profit(current_user):
+            headers = headers[:5]
+            rows = [r[:5] for r in rows]
+            money_cols, text_cols = [], [0]
     elif report_type == "expired":
         q = db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch)).filter(
             MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= today + timedelta(days=60)
@@ -1057,6 +1066,10 @@ def export_report(
             ]
             for b in q.order_by(MedicineBatch.expiry_date.asc()).all()
         ]
+        if not can_see_profit(current_user):
+            headers = headers[:6]
+            rows = [r[:6] for r in rows]
+            money_cols, text_cols = [], [2, 3]
     elif report_type == "financial":
         expenses = (
             db.query(Expense)
