@@ -12,6 +12,7 @@ function setup(settings: Record<string, string>) {
   const fn = vi.fn((url: string, init?: RequestInit) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
     if (url.includes('/api/settings')) return Promise.resolve(json(200, settings));
+    if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { members: [{ id: 7, is_responsible: true }] } }));
     if (url.includes('/api/sessions/lock')) return Promise.resolve(json(200, { status: 'locked' }));
     if (url.includes('/api/sessions/unlock')) return Promise.resolve(json(200, { access_token: 'new-tok' }));
     if (url.includes('/api/sessions/heartbeat')) return Promise.resolve(json(200, { status: 'ok' }));
@@ -63,5 +64,24 @@ describe('IdleLock', () => {
     }
     expect(screen.queryByTestId('lock-screen')).toBeNull();
     expect(fn.mock.calls.some((c) => String(c[0]).includes('/api/sessions/heartbeat'))).toBe(true);
+  });
+
+  it('reminds the person holding the drawer to hand it over', async () => {
+    setup({ shared_device_mode: 'true', session_idle_lock_minutes: '1' });
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
+    await flush();
+    expect(screen.getByTestId('drawer-reminder')).toBeTruthy();
+  });
+
+  it('shows the lock screen on a server 401 session_locked and keeps the token', async () => {
+    const fn = setup({ shared_device_mode: 'true', session_idle_lock_minutes: '30' });
+    await flush();
+    const { apiRequest } = await import('../api');
+    fn.mockImplementationOnce(() => Promise.resolve(json(401, { detail: 'session_locked' })));
+    await act(async () => { await apiRequest('/api/anything').catch(() => {}); });
+    await flush();
+    expect(screen.getByTestId('lock-screen')).toBeTruthy();
+    expect(localStorage.getItem('pharmacore_token')).toBe('tok');
   });
 });

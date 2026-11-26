@@ -24,6 +24,7 @@ export const IdleLock: React.FC = () => {
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [holdsDrawer, setHoldsDrawer] = useState(false);
 
   const lock = useCallback(async () => {
     const at = new Date(last.current).toISOString();
@@ -58,6 +59,26 @@ export const IdleLock: React.FC = () => {
       clearInterval(timer);
     };
   }, [cfg.on, cfg.idleMinutes, user, locked, lock]);
+
+  // the server says this session is locked (another tab, or the sweeper): show the lock screen, keep the app state
+  useEffect(() => {
+    if (!cfg.on) return;
+    const onLocked = () => setLocked(true);
+    window.addEventListener('pharmacore:session-locked', onLocked);
+    return () => window.removeEventListener('pharmacore:session-locked', onLocked);
+  }, [cfg.on]);
+
+  // someone who holds the drawer is reminded to hand it over before leaving
+  useEffect(() => {
+    if (!locked || !user) return;
+    let alive = true;
+    apiRequest<any>('/api/shifts/current')
+      .then((r) => alive && setHoldsDrawer(!!r?.shift?.members?.some((m: any) => m.is_responsible && m.id === user.id)))
+      .catch(() => alive && setHoldsDrawer(false));
+    return () => {
+      alive = false;
+    };
+  }, [locked, user]);
 
   useEffect(() => {
     if (cfg.on && !cfg.pinRequired) setMode('password');
@@ -109,6 +130,11 @@ export const IdleLock: React.FC = () => {
           <div className="text-sm font-bold text-slate-900">{lang === 'ar' ? user.full_name_ar : user.full_name_en}</div>
           <div className="text-[11px] text-teal-700">{t(`role_${user.role}`)}</div>
         </div>
+        {holdsDrawer && (
+          <div data-testid="drawer-reminder" className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-900 font-semibold">
+            {ar ? 'أنت المسؤول عن درج الكاش. لو هتمشي، سلّم الدرج لزميل من صفحة الشفت قبل ما تقفل.' : 'You hold the cash drawer. If you are leaving, hand it over from the Shift page first.'}
+          </div>
+        )}
         <input
           autoFocus
           type="password"
