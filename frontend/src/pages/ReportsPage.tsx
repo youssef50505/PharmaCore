@@ -70,10 +70,12 @@ export const ReportsPage: React.FC = () => {
           <div className="text-xs text-slate-500">Total Revenue</div>
           <div className="text-2xl font-extrabold text-slate-900 mt-1">{money(sum.total_sales)}</div>
         </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-200">
-          <div className="text-xs text-slate-500">Gross Profit</div>
-          <div className="text-2xl font-extrabold text-teal-700 mt-1">{money(sum.total_profit)}</div>
-        </div>
+        {sum.total_profit !== undefined && (
+          <div className="bg-white p-4 rounded-2xl border border-slate-200">
+            <div className="text-xs text-slate-500">Gross Profit</div>
+            <div className="text-2xl font-extrabold text-teal-700 mt-1">{money(sum.total_profit)}</div>
+          </div>
+        )}
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">Completed Invoices</div>
           <div className="text-2xl font-extrabold text-slate-900 mt-1">{sum.total_transactions || 0}</div>
@@ -102,7 +104,7 @@ export const ReportsPage: React.FC = () => {
 
       {/* Top Profit & Employee Performance */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-2xl border border-slate-200 p-5">
+        {sum.total_profit !== undefined && <div className="bg-white rounded-2xl border border-slate-200 p-5">
           <h3 className="font-bold text-slate-900 mb-3">{lang === 'ar' ? 'الأصناف الأعلى ربحية' : 'Highest-Profit Medicines'}</h3>
           <div className="space-y-2">
             {(data?.highest_profit || []).map((m: any) => (
@@ -115,7 +117,7 @@ export const ReportsPage: React.FC = () => {
               </div>
             ))}
           </div>
-        </div>
+        </div>}
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5">
           <h3 className="font-bold text-slate-900 mb-3">{lang === 'ar' ? 'أداء الموظفين في المبيعات' : 'Employee Sales Performance'}</h3>

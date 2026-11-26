@@ -1,12 +1,36 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Clock, UserCheck, X } from 'lucide-react';
+import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
+const SECTIONS: { id: string; roles: string[]; en: string; ar: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'mgmt', roles: ['admin', 'shift_manager'], en: 'Management', ar: 'الإدارة', icon: ShieldCheck },
+  { id: 'pharm', roles: ['pharmacist', 'assistant', 'inventory_manager'], en: 'Pharmacy team', ar: 'فريق الصيدلية', icon: Stethoscope },
+  { id: 'counter', roles: ['cashier'], en: 'Cashiers', ar: 'الكاشير', icon: ShoppingBag },
+  { id: 'delivery', roles: ['delivery'], en: 'Delivery', ar: 'الدليفري', icon: Bike },
+];
+
+const ROLE_HINT: Record<string, { en: string; ar: string }> = {
+  admin: { en: 'Sees everything, closes the shift and sees the expected cash first.', ar: 'يشوف كل حاجة ويقفل الشفت ويشوف المبلغ المتوقع قبل القفل.' },
+  shift_manager: { en: 'Sells, runs the shift, closes it. Does not see pharmacy profit or finance.', ar: 'بيبيع ويدير الشفت ويقفله. مبيشوفش ربح الصيدلية ولا الماليات.' },
+  pharmacist: { en: 'Sells, buys, can close the shift. No profit, no finance.', ar: 'بيبيع ويشتري ويقدر يقفل الشفت. مبيشوفش الربح ولا الماليات.' },
+  assistant: { en: 'Sells. Cannot close the shift. Purchases only if the owner allows it.', ar: 'بيبيع. مينفعش يقفل الشفت. المشتريات بس لو المدير سمح.' },
+  cashier: { en: 'Point of sale and customers only.', ar: 'نقطة البيع والعملاء بس.' },
+  delivery: { en: 'Sees only his own working hours.', ar: 'بيشوف ساعات شغله هو بس.' },
+  inventory_manager: { en: 'Stock, expiry, suppliers and reports. No profit.', ar: 'المخزون والصلاحيات والموردين والتقارير. مبيشوفش الربح.' },
+};
+
+const ROLE_ORDER = ['admin', 'shift_manager', 'pharmacist', 'assistant', 'cashier', 'delivery', 'inventory_manager'];
+const fmtTime = (v: string | null) => (v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-');
+const fmtHours = (h: number) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
+
 export const EmployeesPage: React.FC = () => {
   const { user, lang, t, pick, money, branches, notify } = useApp();
+  const ar = lang === 'ar';
+  const isAdmin = !!user?.permissions?.manage_staff;
   const [users, setUsers] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
+  const [settings, setSettings] = useState<Record<string, string>>({});
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({
     username: '',
@@ -22,16 +46,18 @@ export const EmployeesPage: React.FC = () => {
   });
 
   const load = async () => {
-    const [u, att] = await Promise.all([
+    const [u, att, st] = await Promise.all([
       apiRequest<any[]>('/api/users'),
       apiRequest<any[]>('/api/attendance'),
+      apiRequest<Record<string, string>>('/api/settings'),
     ]);
     setUsers(u);
     setAttendance(att);
+    setSettings(st);
   };
 
   useEffect(() => {
-    load();
+    load().catch((e) => notify(e.message, 'error'));
   }, []);
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -41,7 +67,7 @@ export const EmployeesPage: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ ...form, branch_id: Number(form.branch_id), salary: Number(form.salary) }),
       });
-      notify('Employee account created');
+      notify(ar ? 'تم إنشاء حساب الموظف' : 'Employee account created');
       setModalOpen(false);
       load();
     } catch (err: any) {
@@ -49,126 +75,148 @@ export const EmployeesPage: React.FC = () => {
     }
   };
 
-  const toggleActive = async (u: any) => {
+  const update = async (u: any, body: object, msg: string) => {
     try {
-      await apiRequest(`/api/users/${u.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ is_active: !u.is_active }),
-      });
-      notify(`Account ${u.username} ${u.is_active ? 'deactivated' : 'activated'}`);
+      await apiRequest(`/api/users/${u.id}`, { method: 'PUT', body: JSON.stringify(body) });
+      notify(msg);
       load();
     } catch (err: any) {
       notify(err.message, 'error');
     }
   };
 
+  const assistantBuys = (settings.assistant_can_purchase || 'false') === 'true';
+  const toggleAssistantBuys = async () => {
+    try {
+      await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: { assistant_can_purchase: assistantBuys ? 'false' : 'true' } }) });
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const roleSelect = (u: any) =>
+    isAdmin && u.id !== user?.id ? (
+      <select
+        value={u.role}
+        onChange={(e) => update(u, { role: e.target.value }, ar ? 'تم تغيير الوظيفة' : 'Role changed')}
+        className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs font-bold text-teal-800"
+      >
+        {ROLE_ORDER.map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
+      </select>
+    ) : (
+      <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 text-xs font-bold">{t(`role_${u.role}`)}</span>
+    );
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'فريق العمل والصلاحيات' : 'Employees & Role-Based Access'}</h3>
-          <p className="text-xs text-slate-500">{lang === 'ar' ? 'إدارة الحسابات والورديات وأداء المبيعات' : 'Manage staff accounts, shift schedules, and cashier performance'}</p>
+          <h3 className="font-bold text-slate-900">{ar ? 'فريق العمل والصلاحيات' : 'Employees & Role-Based Access'}</h3>
+          <p className="text-xs text-slate-500">{ar ? 'الموظفين مقسمين حسب الوظيفة، وكل وظيفة ليها صلاحيات محددة' : 'Staff grouped by role. Each role has its own limits.'}</p>
         </div>
-        {user?.role === 'admin' && (
-          <button
-            onClick={() => setModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
-          >
+        {isAdmin && (
+          <button onClick={() => setModalOpen(true)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
             <Plus className="w-4 h-4" />
-            {lang === 'ar' ? 'إضافة موظف' : 'Add Employee'}
+            {ar ? 'إضافة موظف' : 'Add Employee'}
           </button>
         )}
       </div>
 
-      {/* Staff Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
-            <tr>
-              <th className="px-4 py-3 text-start">Employee</th>
-              <th className="px-4 py-3 text-start">Role & Branch</th>
-              <th className="px-4 py-3 text-start">Shift Schedule</th>
-              <th className="px-4 py-3 text-end">Sales Performance</th>
-              {user?.role === 'admin' && <th className="px-4 py-3 text-end">Salary</th>}
-              <th className="px-4 py-3 text-center">Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {users.map((u) => (
-              <tr key={u.id} className="hover:bg-slate-50">
-                <td className="px-4 py-3">
-                  <div className="font-bold text-slate-900">{pick(u.full_name_en, u.full_name_ar)}</div>
-                  <div className="text-xs font-mono text-slate-400">@{u.username} • {u.phone}</div>
-                </td>
-                <td className="px-4 py-3">
-                  <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 text-xs font-bold">{t(`role_${u.role}`)}</span>
-                  <div className="text-[11px] text-slate-500 mt-0.5">{pick(u.branch_name_en, u.branch_name_ar)}</div>
-                </td>
-                <td className="px-4 py-3 text-xs text-slate-600">{u.shift_schedule}</td>
-                <td className="px-4 py-3 text-end text-xs">
-                  <div className="font-bold text-slate-900">{money(u.sales_total)}</div>
-                  <div className="text-slate-400">{u.sales_count} tx</div>
-                </td>
-                {user?.role === 'admin' && <td className="px-4 py-3 text-end text-xs font-semibold">{money(u.salary)}</td>}
-                <td className="px-4 py-3 text-center">
-                  <button
-                    disabled={user?.role !== 'admin' || u.id === user?.id}
-                    onClick={() => toggleActive(u)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer disabled:cursor-default ${
-                      u.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'
-                    }`}
-                  >
-                    {u.is_active ? 'Active' : 'Disabled'}
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {SECTIONS.map((sec) => {
+        const list = users.filter((u) => sec.roles.includes(u.role));
+        const Icon = sec.icon;
+        return (
+          <div key={sec.id} className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+            <div className="p-3 border-b border-slate-100 flex items-center gap-2 font-bold text-sm">
+              <Icon className="w-4 h-4 text-teal-700" />
+              {ar ? sec.ar : sec.en}
+              <span className="text-xs font-normal text-slate-400">({list.length})</span>
+            </div>
+            {list.length === 0 ? (
+              <div className="p-4 text-xs text-slate-400">{ar ? 'لا يوجد موظفين' : 'No employees yet'}</div>
+            ) : (
+              <table className="w-full text-sm">
+                <tbody className="divide-y divide-slate-100">
+                  {list.map((u) => (
+                    <tr key={u.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <div className="font-bold text-slate-900">{pick(u.full_name_en, u.full_name_ar)}</div>
+                        <div className="text-xs font-mono text-slate-400">@{u.username} • {u.phone}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        {roleSelect(u)}
+                        <div className="text-[11px] text-slate-500 mt-0.5">{pick(u.branch_name_en, u.branch_name_ar)}</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{u.shift_schedule}</td>
+                      {isAdmin && <td className="px-4 py-3 text-end text-xs font-semibold">{money(u.salary)}</td>}
+                      <td className="px-4 py-3 text-center">
+                        <button
+                          disabled={!isAdmin || u.id === user?.id}
+                          onClick={() => update(u, { is_active: !u.is_active }, u.is_active ? 'Deactivated' : 'Activated')}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer disabled:cursor-default ${u.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}
+                        >
+                          {u.is_active ? (ar ? 'شغال' : 'Active') : ar ? 'موقوف' : 'Disabled'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        );
+      })}
 
-      {/* Attendance */}
+      {isAdmin && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <div className="font-bold text-sm flex items-center gap-2"><Pill className="w-4 h-4 text-teal-700" />{ar ? 'صلاحيات الوظائف' : 'What each role can do'}</div>
+          <ul className="grid md:grid-cols-2 gap-x-6 gap-y-1.5 text-xs">
+            {ROLE_ORDER.map((r) => (
+              <li key={r}><span className="font-bold text-slate-800">{t(`role_${r}`)}:</span> <span className="text-slate-500">{ar ? ROLE_HINT[r].ar : ROLE_HINT[r].en}</span></li>
+            ))}
+          </ul>
+          <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer pt-1">
+            <input type="checkbox" checked={assistantBuys} onChange={toggleAssistantBuys} />
+            {ar ? 'اسمح لمساعد الصيدلي بالمشتريات' : 'Allow the pharmacist assistant to handle purchases'}
+          </label>
+        </div>
+      )}
+
       <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         <div className="p-4 border-b border-slate-100 flex items-center gap-2 font-bold text-sm">
           <Clock className="w-4 h-4 text-teal-700" />
-          {lang === 'ar' ? 'سجل الحضور والانصراف' : 'Employee Attendance & Shift Log'}
+          {ar ? 'الحضور والانصراف وساعات العمل' : 'Attendance & working hours'}
         </div>
         <table className="w-full text-sm">
-          <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
+          <thead className="bg-slate-50 text-xs text-slate-500">
             <tr>
-              <th className="px-4 py-2.5 text-start">Employee</th>
-              <th className="px-4 py-2.5 text-start">Branch</th>
-              <th className="px-4 py-2.5 text-start">Date</th>
-              <th className="px-4 py-2.5 text-start">Check In</th>
-              <th className="px-4 py-2.5 text-start">Check Out</th>
-              <th className="px-4 py-2.5 text-center">Status</th>
+              <th className="px-4 py-2.5 text-start">{ar ? 'الموظف' : 'Employee'}</th>
+              <th className="px-4 py-2.5 text-start">{ar ? 'اليوم' : 'Date'}</th>
+              <th className="px-4 py-2.5 text-start">{ar ? 'حضور' : 'In'}</th>
+              <th className="px-4 py-2.5 text-start">{ar ? 'انصراف' : 'Out'}</th>
+              <th className="px-4 py-2.5 text-end">{ar ? 'الساعات' : 'Hours'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-xs">
             {attendance.map((a) => (
               <tr key={a.id}>
-                <td className="px-4 py-2.5 font-semibold">{pick(a.user_name_en, a.user_name_ar)}</td>
-                <td className="px-4 py-2.5 text-slate-600">{a.branch_name_en}</td>
+                <td className="px-4 py-2.5 font-semibold">{pick(a.user_name_en, a.user_name_ar)} <span className="text-slate-400 font-normal">{t(`role_${a.role}`)}</span></td>
                 <td className="px-4 py-2.5">{a.work_date}</td>
-                <td className="px-4 py-2.5 font-mono">{a.check_in ? new Date(a.check_in).toLocaleTimeString() : '-'}</td>
-                <td className="px-4 py-2.5 font-mono">{a.check_out ? new Date(a.check_out).toLocaleTimeString() : 'Active'}</td>
-                <td className="px-4 py-2.5 text-center">
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold uppercase">
-                    <UserCheck className="w-3 h-3" /> {a.status}
-                  </span>
-                </td>
+                <td className="px-4 py-2.5 font-mono">{fmtTime(a.check_in)}</td>
+                <td className="px-4 py-2.5 font-mono">{a.open ? (ar ? 'شغال الآن' : 'Working now') : fmtTime(a.check_out)}</td>
+                <td className="px-4 py-2.5 text-end font-bold">{fmtHours(a.hours)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
 
-      {/* Add User Modal */}
       {modalOpen && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">Add Employee Account</h3>
+              <h3 className="font-bold">{ar ? 'إضافة موظف' : 'Add Employee'}</h3>
               <button onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleCreate} className="grid grid-cols-2 gap-3 text-sm">
@@ -176,21 +224,21 @@ export const EmployeesPage: React.FC = () => {
               <input required type="password" placeholder="Password *" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder="Full Name (EN) *" value={form.full_name_en} onChange={(e) => setForm({ ...form, full_name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder="الاسم بالكامل (AR) *" value={form.full_name_ar} onChange={(e) => setForm({ ...form, full_name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                <option value="admin">Administrator</option>
-                <option value="pharmacist">Pharmacist</option>
-                <option value="cashier">Cashier</option>
-                <option value="inventory_manager">Inventory Manager</option>
-              </select>
+              <div className="col-span-2">
+                <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  {ROLE_ORDER.map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
+                </select>
+                <p className="text-[11px] text-slate-500 mt-1">{ar ? ROLE_HINT[form.role].ar : ROLE_HINT[form.role].en}</p>
+              </div>
               <select value={form.branch_id} onChange={(e) => setForm({ ...form, branch_id: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
               <input type="number" placeholder="Monthly Salary (EGP)" value={form.salary} onChange={(e) => setForm({ ...form, salary: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Shift Schedule" value={form.shift_schedule} onChange={(e) => setForm({ ...form, shift_schedule: e.target.value })} className="col-span-2 px-3 py-2 rounded-xl border border-slate-200" />
+              <input placeholder="Shift Schedule" value={form.shift_schedule} onChange={(e) => setForm({ ...form, shift_schedule: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <div className="col-span-2 flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Create Account</button>
+                <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{ar ? 'إلغاء' : 'Cancel'}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{ar ? 'إنشاء الحساب' : 'Create Account'}</button>
               </div>
             </form>
           </div>

@@ -1,4 +1,15 @@
-export type Role = 'admin' | 'pharmacist' | 'cashier' | 'inventory_manager';
+export type Role = 'admin' | 'shift_manager' | 'pharmacist' | 'assistant' | 'cashier' | 'delivery' | 'inventory_manager';
+
+export interface Permissions {
+  pages: string[];
+  see_profit: boolean;
+  close_shift: boolean;
+  see_expected_cash: boolean;
+  manage_staff: boolean;
+  view_staff: boolean;
+  purchases: boolean;
+  finance: boolean;
+}
 
 export interface AuthUser {
   id: number;
@@ -10,6 +21,7 @@ export interface AuthUser {
   branch_name_en: string;
   branch_name_ar: string;
   email: string;
+  permissions?: Permissions;
 }
 
 export interface BranchItem {
@@ -146,6 +158,8 @@ export type PageId =
   | 'customers'
   | 'finance'
   | 'employees'
+  | 'shifts'
+  | 'hours'
   | 'reports'
   | 'notifications'
   | 'barcodes'

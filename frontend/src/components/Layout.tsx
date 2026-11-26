@@ -23,13 +23,12 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../api';
-import { PageId, Role } from '../types';
+import { PageId } from '../types';
 
 interface NavItem {
   id: PageId;
   icon: React.ComponentType<{ className?: string }>;
   labelKey: string;
-  roles?: Role[];
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -38,15 +37,16 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'medicines', icon: Pill, labelKey: 'nav_medicines' },
   { id: 'inventory', icon: Boxes, labelKey: 'nav_inventory' },
   { id: 'expirations', icon: CalendarClock, labelKey: 'nav_expirations' },
-  { id: 'suppliers', icon: Truck, labelKey: 'nav_suppliers', roles: ['admin', 'pharmacist', 'inventory_manager'] },
+  { id: 'suppliers', icon: Truck, labelKey: 'nav_suppliers' },
   { id: 'customers', icon: Users, labelKey: 'nav_customers' },
-  { id: 'finance', icon: Wallet, labelKey: 'nav_finance', roles: ['admin', 'pharmacist'] },
-  { id: 'employees', icon: UserCog, labelKey: 'nav_employees', roles: ['admin', 'pharmacist'] },
-  { id: 'reports', icon: BarChart3, labelKey: 'nav_reports', roles: ['admin', 'pharmacist', 'inventory_manager'] },
+  { id: 'finance', icon: Wallet, labelKey: 'nav_finance' },
+  { id: 'employees', icon: UserCog, labelKey: 'nav_employees' },
+  { id: 'reports', icon: BarChart3, labelKey: 'nav_reports' },
   { id: 'notifications', icon: Bell, labelKey: 'nav_notifications' },
   { id: 'barcodes', icon: QrCode, labelKey: 'nav_barcodes' },
   { id: 'branches', icon: Building2, labelKey: 'nav_branches' },
-  { id: 'security', icon: ShieldCheck, labelKey: 'nav_security', roles: ['admin'] },
+  { id: 'security', icon: ShieldCheck, labelKey: 'nav_security' },
+  { id: 'hours', icon: Clock, labelKey: 'nav_hours' },
   { id: 'settings', icon: Settings, labelKey: 'nav_settings' },
 ];
 
@@ -68,7 +68,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const allowedNav = NAV_ITEMS.filter((item) => !item.roles || (user && item.roles.includes(user.role)));
+  const allowedPages = user?.permissions?.pages;
+  const allowedNav = NAV_ITEMS.filter((item) => !allowedPages || allowedPages.includes(item.id));
 
   const handleAttendanceToggle = async () => {
     try {
@@ -189,7 +190,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
           <div className="flex items-center gap-2 sm:gap-3">
             {/* Branch Filter */}
-            {page !== 'pos' && (
+            {page !== 'pos' && (!allowedPages || allowedPages.includes('dashboard')) && (
             <select
               value={selectedBranchId ?? ''}
               onChange={(e) => setSelectedBranchId(e.target.value ? Number(e.target.value) : null)}
@@ -205,7 +206,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             )}
 
             {/* Quick POS Button */}
-            {page !== 'pos' && (
+            {page !== 'pos' && (!allowedPages || allowedPages.includes('pos')) && (
               <button
                 onClick={() => setPage('pos')}
                 className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition cursor-pointer"
@@ -225,7 +226,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </button>
 
             {/* Notifications Bell */}
-            <button
+            {(!allowedPages || allowedPages.includes('notifications')) && <button
               onClick={() => setPage('notifications')}
               className="relative p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
             >
@@ -235,7 +236,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   {unreadNotifications > 9 ? '9+' : unreadNotifications}
                 </span>
               )}
-            </button>
+            </button>}
 
             {/* Language / RTL Switch */}
             <button

@@ -118,6 +118,18 @@ def seed_database(db: Session):
     db.add_all(users)
     db.flush()
     u_admin, u_pharma, u_cashier, u_inv = users
+    db.add_all([
+        User(username="shift", full_name_en="Dr. Omar Fathy", full_name_ar="د. عمر فتحي", email="omar@pharmacore.eg",
+             phone="01001234505", password_hash=hash_password("shift123"), role="shift_manager",
+             branch_id=b_main.id, salary=15000.0, shift_schedule="Morning (09:00 - 17:00)"),
+        User(username="assistant", full_name_en="Nour Ali", full_name_ar="نور علي", email="nour@pharmacore.eg",
+             phone="01001234506", password_hash=hash_password("assist123"), role="assistant",
+             branch_id=b_main.id, salary=7500.0, shift_schedule="Evening (15:00 - 23:00)"),
+        User(username="delivery", full_name_en="Karim Samir", full_name_ar="كريم سمير", email="karim@pharmacore.eg",
+             phone="01001234507", password_hash=hash_password("deliver123"), role="delivery",
+             branch_id=b_main.id, salary=5000.0, shift_schedule="Evening (15:00 - 23:00)"),
+    ])
+    db.flush()
 
     # 3. Suppliers
     suppliers = [
