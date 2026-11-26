@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -35,7 +35,7 @@ from ..schemas import (
     SupplierUpdate,
 )
 from ..security import get_current_user, log_audit, require_roles
-from ..services import D, get_settings_dict, money_float, money_round, next_sequence_number
+from ..services import D, get_settings_dict, money_float, money_round, next_sequence_number, payment_terms_days
 
 router = APIRouter()
 
@@ -597,6 +597,140 @@ def supplier_statement(
             for p in pays
         ],
     }
+
+
+BUCKET_KEYS = ("current", "1-30", "31-60", "61-90", "90+")
+
+
+def _payables_aging(db: Session) -> list:
+    """Per-supplier payable buckets by due date (receipt date + payment terms).
+    On-account payments are allocated to the oldest open POs first (FIFO)."""
+    today = date.today()
+    out = []
+    for sup in db.query(Supplier).filter(Supplier.is_active == True).all():
+        bal = D(sup.balance_due)
+        if bal <= Decimal("0"):
+            continue
+        days = payment_terms_days(sup.payment_terms)
+        pos = (
+            db.query(PurchaseOrder)
+            .filter(PurchaseOrder.supplier_id == sup.id, PurchaseOrder.status.in_(["received", "partial"]))
+            .order_by(PurchaseOrder.order_date.asc())
+            .all()
+        )
+        buckets = {k: Decimal("0") for k in BUCKET_KEYS}
+        overdue_pos = []
+        max_overdue = 0
+        remaining = bal
+        for p in pos:
+            po_outstanding = max(D(p.total_amount) - D(p.paid_amount), Decimal("0"))
+            if po_outstanding <= Decimal("0") or remaining <= Decimal("0"):
+                continue
+            owed = min(po_outstanding, remaining)
+            remaining -= owed
+            base = p.received_date or p.order_date or today
+            due = base + timedelta(days=days)
+            od = (today - due).days
+            if od <= 0:
+                buckets["current"] += owed
+            elif od <= 30:
+                buckets["1-30"] += owed
+            elif od <= 60:
+                buckets["31-60"] += owed
+            elif od <= 90:
+                buckets["61-90"] += owed
+            else:
+                buckets["90+"] += owed
+            if od > 0:
+                max_overdue = max(max_overdue, od)
+                overdue_pos.append(
+                    {"po_number": p.po_number, "due_date": due.isoformat(), "days_overdue": od, "outstanding": money_float(owed)}
+                )
+        # balance not allocatable to a received/partial PO (e.g. goods not received yet) is not overdue
+        buckets["current"] += max(remaining, Decimal("0"))
+        entry = {
+            "supplier_id": sup.id,
+            "name_en": sup.name_en,
+            "name_ar": sup.name_ar,
+            "payment_terms": sup.payment_terms,
+            "balance_due": money_float(bal),
+            "buckets": {k: money_float(v) for k, v in buckets.items()},
+            "overdue_total": money_float(bal - buckets["current"]),
+            "max_days_overdue": max_overdue,
+            "overdue_pos": overdue_pos,
+        }
+        out.append(entry)
+    out.sort(key=lambda e: e["balance_due"], reverse=True)
+    return out
+
+
+@router.get("/api/purchases/payables-aging")
+def payables_aging(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    aging = _payables_aging(db)
+    overdue_suppliers = [e for e in aging if e["overdue_total"] > 0]
+    overdue_total = sum((D(e["overdue_total"]) for e in overdue_suppliers), Decimal("0"))
+    if overdue_suppliers:
+        day_start = datetime.combine(date.today(), time.min)
+        existing = (
+            db.query(Notification)
+            .filter(Notification.category == "payables_overdue", Notification.created_at >= day_start)
+            .first()
+        )
+        if not existing:
+            oldest = max(e["max_days_overdue"] for e in overdue_suppliers)
+            db.add(
+                Notification(
+                    title_en=f"Overdue supplier payables: {money_float(overdue_total):,.2f} EGP",
+                    title_ar=f"مستحقات موردين متأخرة: {money_float(overdue_total):,.2f} ج.م.",
+                    message_en=f"{len(overdue_suppliers)} supplier(s) past due; oldest is {oldest} day(s) overdue.",
+                    message_ar=f"{len(overdue_suppliers)} مورد(ين) تجاوزوا تاريخ الاستحقاق؛ أقدمها متأخر {oldest} يوم.",
+                    category="payables_overdue",
+                    severity="warning",
+                    branch_id=None,
+                )
+            )
+            db.commit()
+    return {
+        "as_of": date.today().isoformat(),
+        "overdue_total": money_float(overdue_total),
+        "suppliers": aging,
+    }
+
+
+@router.get("/api/suppliers/{supplier_id}/price-history")
+def supplier_price_history(
+    supplier_id: int,
+    medicine_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    q = (
+        db.query(PurchaseOrderItem, PurchaseOrder)
+        .join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id)
+        .options(joinedload(PurchaseOrderItem.medicine))
+        .filter(PurchaseOrder.supplier_id == supplier_id, PurchaseOrder.status != "cancelled")
+    )
+    if medicine_id:
+        q = q.filter(PurchaseOrderItem.medicine_id == medicine_id)
+    rows = q.order_by(PurchaseOrder.order_date.desc(), PurchaseOrder.id.desc()).limit(300).all()
+    return [
+        {
+            "medicine_id": it.medicine_id,
+            "medicine_name_en": it.medicine.name_en if it.medicine else "",
+            "medicine_name_ar": it.medicine.name_ar if it.medicine else "",
+            "unit_cost": money_float(D(it.unit_cost)),
+            "quantity_ordered": it.quantity_ordered,
+            "po_number": po.po_number,
+            "order_date": po.order_date.isoformat() if po.order_date else None,
+        }
+        for it, po in rows
+    ]
 
 
 @router.get("/api/purchases")

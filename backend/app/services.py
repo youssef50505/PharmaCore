@@ -1,9 +1,16 @@
 import io
+import re
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
 from sqlalchemy import update
 from sqlalchemy.orm import Session
+def payment_terms_days(terms: str) -> int:
+    """'Net 30' -> 30, 'Net 45' -> 45, 'Cash on Delivery' -> 0 (due on receipt)."""
+    m = re.search(r"(\d+)", terms or "")
+    return int(m.group(1)) if m else 0
+
+
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet

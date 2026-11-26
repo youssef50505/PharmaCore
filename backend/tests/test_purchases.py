@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, PurchaseOrder, Supplier, SupplierPayment  # noqa: E402
+from app.models import Medicine, MedicineBatch, Notification, PurchaseOrder, Supplier, SupplierPayment  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
 LOGINS = {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123"),
@@ -311,6 +311,68 @@ class PurchaseTests(unittest.TestCase):
         self.assertIn("already exists", r.json()["detail"])
         # a different batch number on the same medicine still works
         self.assertEqual(self.receive(po2, 3, batch="DUP-2").status_code, 200)
+
+    def test_15_payment_terms_parsing(self):
+        from app.services import payment_terms_days
+        self.assertEqual(payment_terms_days("Net 30"), 30)
+        self.assertEqual(payment_terms_days("Net 45"), 45)
+        self.assertEqual(payment_terms_days("Cash on Delivery"), 0)
+        self.assertEqual(payment_terms_days(""), 0)
+
+    def test_16_payables_aging_and_overdue_alert(self):
+        sid = self.mk_supplier()  # default payment_terms Net 30
+        po_id = self.mk_po(sid, qty=10, cost=20.0)
+        self.receive(po_id, 10, batch="BAGE")
+        r = self.call("admin", "GET", "/api/purchases/payables-aging")
+        self.assertEqual(r.status_code, 200, r.text)
+        entry = next(e for e in r.json()["suppliers"] if e["supplier_id"] == sid)
+        self.assertEqual(entry["buckets"]["current"], 200.0)
+        self.assertEqual(entry["overdue_total"], 0.0)
+        self.assertEqual(entry["overdue_pos"], [])
+        # not overdue: no alert
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.query(Notification).filter(Notification.category == "payables_overdue").count(), 0)
+            # push the receipt 40 days into the past: due date (Net 30) passed 10 days ago
+            po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+            po.order_date = date.today() - timedelta(days=40)
+            po.received_date = date.today() - timedelta(days=40)
+            db.commit()
+        finally:
+            db.close()
+        r = self.call("admin", "GET", "/api/purchases/payables-aging")
+        entry = next(e for e in r.json()["suppliers"] if e["supplier_id"] == sid)
+        self.assertEqual(entry["buckets"]["current"], 0.0)
+        self.assertEqual(entry["buckets"]["1-30"], 200.0)
+        self.assertEqual(entry["overdue_total"], 200.0)
+        self.assertEqual(entry["max_days_overdue"], 10)
+        self.assertEqual(entry["overdue_pos"][0]["po_number"], self.po(po_id)["po_number"])
+        self.assertEqual(r.json()["overdue_total"], entry["overdue_total"])
+        # alert created once, not on every poll
+        self.call("admin", "GET", "/api/purchases/payables-aging")
+        db = SessionLocal()
+        try:
+            n = db.query(Notification).filter(Notification.category == "payables_overdue").all()
+            self.assertEqual(len(n), 1)
+            self.assertIn("200.00", n[0].title_en)
+        finally:
+            db.close()
+        # pharmacist is not allowed
+        self.assertEqual(self.call("pharmacist", "GET", "/api/purchases/payables-aging").status_code, 403)
+
+    def test_17_supplier_price_history(self):
+        sid = self.mk_supplier()
+        self.mk_po(sid, qty=5, cost=10.0)
+        self.mk_po(sid, qty=5, cost=12.5)
+        r = self.call("pharmacist", "GET", f"/api/suppliers/{sid}/price-history")
+        self.assertEqual(r.status_code, 200, r.text)
+        rows = r.json()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([x["unit_cost"] for x in rows], [12.5, 10.0])  # newest PO first
+        self.assertEqual(rows[0]["medicine_id"], self.med_id)
+        r = self.call("admin", "GET", f"/api/suppliers/{sid}/price-history?medicine_id={self.med_id}")
+        self.assertEqual(len(r.json()), 2)
+        self.assertEqual(self.call("admin", "GET", "/api/suppliers/999999/price-history").status_code, 404)
 
 
 if __name__ == "__main__":
