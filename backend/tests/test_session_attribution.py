@@ -31,6 +31,12 @@ def token_with_sid(username, sid):
         u = db.query(User).filter(User.username == username).first()
         payload = jwt.decode(create_access_token(u), security.SECRET_KEY, algorithms=[security.ALGORITHM])
         uid = u.id
+        if sid:  # the session must really exist and be open now that tokens are enforced
+            from datetime import datetime
+            from app.models import WorkSession
+            if not db.get(WorkSession, sid):
+                db.add(WorkSession(id=sid, user_id=u.id, branch_id=u.branch_id, device_id="t", started_at=datetime.now(), last_activity_at=datetime.now(), status="open"))
+                db.commit()
     finally:
         db.close()
     payload["sid"] = sid

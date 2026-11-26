@@ -180,9 +180,12 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
         # Shared-device mode: the leaving person's hours stop and the arriving person's start, in this transaction.
         sessions.switch_session(db, current_user, target, "default", request=request)
     db.commit()
+    from ..sessions import device_id_of, get_active_session
+    sess = get_active_session(db, target.id, device_id_of(request))  # opened by the session hook when shared mode is on
     return {
-        "access_token": create_access_token(target),
+        "access_token": create_access_token(target, sess.id if sess else None),
         "token_type": "bearer",
+        "session": ({"id": sess.id, "started_at": sess.started_at.isoformat(), "device_id": sess.device_id} if sess else None),
         "user": _user_payload(db, target),
         "switched_from": {"id": current_user.id, "username": current_user.username},
     }
