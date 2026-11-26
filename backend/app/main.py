@@ -1,8 +1,10 @@
 import asyncio
 import os
+import traceback
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import inspect, text
 from starlette.concurrency import run_in_threadpool
 
@@ -123,6 +125,13 @@ app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)
 app.include_router(leaves.router, dependencies=[Depends(branch_scope)])
 app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)])
 app.include_router(session_hours.router, dependencies=[Depends(branch_scope)])
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Every API error answers JSON. The traceback goes to the server log, never to the client."""
+    traceback.print_exc()
+    return JSONResponse(status_code=500, content={"detail": "Internal server error. Please try again."})
 
 
 @app.get("/api/health")

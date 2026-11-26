@@ -28,6 +28,7 @@ from ..schemas import BatchCreate, LoginRequest, MedicineCreate, MedicineUpdate,
 from ..schemas import ChangePasswordRequest
 from ..alerts import visible_notifications
 from ..security import (
+    DUMMY_PASSWORD_HASH,
     check_login_rate_limit,
     clear_failed_logins,
     create_access_token,
