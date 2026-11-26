@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, RotateCcw, XCircle } from 'lucide-react';
+import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
 
 export const SuppliersPage: React.FC = () => {
   const { user, lang, pick, money, branches, selectedBranchId, notify } = useApp();
-  const [tab, setTab] = useState<'orders' | 'suppliers'>('orders');
+  const [tab, setTab] = useState<'orders' | 'suppliers' | 'aging'>('orders');
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
@@ -17,6 +17,7 @@ export const SuppliersPage: React.FC = () => {
   const [receivePO, setReceivePO] = useState<any>(null);
   const [editSupplierId, setEditSupplierId] = useState<number | null>(null);
   const [statement, setStatement] = useState<any>(null);
+  const [aging, setAging] = useState<any>(null);
   const canManage = user?.role === 'admin' || user?.role === 'inventory_manager';
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
@@ -30,14 +31,16 @@ export const SuppliersPage: React.FC = () => {
   const [receiveLines, setReceiveLines] = useState<any[]>([]);
 
   const load = async () => {
-    const [sups, pos, meds] = await Promise.all([
+    const [sups, pos, meds, agingData] = await Promise.all([
       apiRequest<any[]>('/api/suppliers?include_inactive=true'),
       apiRequest<any[]>(`/api/purchases${selectedBranchId ? `?branch_id=${selectedBranchId}` : ''}`),
       apiRequest<MedicineItem[]>('/api/medicines'),
+      canManage ? apiRequest<any>('/api/purchases/payables-aging').catch(() => null) : Promise.resolve(null),
     ]);
     setSuppliers(sups);
     setOrders(pos);
     setMedicines(meds);
+    if (agingData) setAging(agingData);
   };
 
   useEffect(() => {
@@ -94,7 +97,11 @@ export const SuppliersPage: React.FC = () => {
 
   const openStatement = async (sup: any) => {
     try {
-      setStatement(await apiRequest(`/api/suppliers/${sup.id}/statement`));
+      const [st, prices] = await Promise.all([
+        apiRequest<any>(`/api/suppliers/${sup.id}/statement`),
+        apiRequest<any[]>(`/api/suppliers/${sup.id}/price-history`),
+      ]);
+      setStatement({ ...st, price_history: prices.slice(0, 12) });
     } catch (err: any) { notify(err.message, 'error'); }
   };
 
@@ -200,6 +207,17 @@ export const SuppliersPage: React.FC = () => {
           >
             {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({suppliers.length})
           </button>
+          {canManage && (
+            <button
+              onClick={() => setTab('aging')}
+              className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'aging' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
+            >
+              {lang === 'ar' ? 'أعمار المديونية' : 'Payables Aging'}
+              {aging && aging.overdue_total > 0 && (
+                <span className="ms-1.5 px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px]">{money(aging.overdue_total)}</span>
+              )}
+            </button>
+          )}
         </div>
 
         <div className="flex gap-2">
@@ -276,6 +294,57 @@ export const SuppliersPage: React.FC = () => {
                   </div>
                 ))}
               </div>
+            </div>
+          ))}
+        </div>
+      ) : tab === 'aging' ? (
+        <div className="space-y-3">
+          {(!aging || aging.suppliers.length === 0) && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-400">
+              {lang === 'ar' ? 'لا توجد مديونيات مستحقة للموردين' : 'No outstanding supplier payables'}
+            </div>
+          )}
+          {aging?.suppliers.map((e: any) => (
+            <div key={e.supplier_id} className="bg-white rounded-2xl border border-slate-200 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                <div>
+                  <span className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</span>
+                  <span className="ms-2 text-xs text-slate-400">{e.payment_terms}</span>
+                </div>
+                <div className="text-end">
+                  <div className="text-sm font-extrabold text-slate-900">{money(e.balance_due)}</div>
+                  {e.overdue_total > 0 && (
+                    <div className="text-[11px] font-bold text-rose-600">
+                      {lang === 'ar' ? 'متأخر' : 'Overdue'}: {money(e.overdue_total)} ({e.max_days_overdue} {lang === 'ar' ? 'يوم' : 'days'})
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 mt-3 text-[11px] font-bold">
+                {[
+                  ['current', lang === 'ar' ? 'غير مستحق' : 'Current', 'bg-emerald-50 text-emerald-700'],
+                  ['1-30', '1-30', 'bg-amber-50 text-amber-700'],
+                  ['31-60', '31-60', 'bg-orange-50 text-orange-700'],
+                  ['61-90', '61-90', 'bg-rose-50 text-rose-700'],
+                  ['90+', '90+', 'bg-rose-100 text-rose-800'],
+                ].map(([k, label, cls]: any) => (
+                  <span key={k} className={`px-2.5 py-1.5 rounded-lg ${cls}`}>
+                    {label}: {money(e.buckets[k] || 0)}
+                  </span>
+                ))}
+              </div>
+              {e.overdue_pos.length > 0 && (
+                <div className="mt-3 space-y-1.5">
+                  {e.overdue_pos.map((p: any) => (
+                    <div key={p.po_number} className="flex flex-wrap justify-between gap-2 p-2.5 rounded-xl bg-rose-50/60 text-xs">
+                      <span className="font-mono font-bold text-teal-700">{p.po_number}</span>
+                      <span className="text-slate-500">{lang === 'ar' ? 'استحقاق' : 'Due'}: {p.due_date}</span>
+                      <span className="font-bold text-rose-600">{p.days_overdue} {lang === 'ar' ? 'يوم تأخير' : 'days overdue'}</span>
+                      <span className="font-bold">{money(p.outstanding)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -602,6 +671,21 @@ export const SuppliersPage: React.FC = () => {
                 <div className="text-xs text-slate-400">{lang === 'ar' ? 'لا توجد مدفوعات' : 'No payments yet'}</div>
               )}
             </div>
+            {statement.price_history && statement.price_history.length > 0 && (
+              <>
+                <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'سجل أسعار الشراء' : 'Purchase Price History'}</h4>
+                <div className="space-y-1.5">
+                  {statement.price_history.map((h: any, i: number) => (
+                    <div key={i} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
+                      <span className="font-semibold">{pick(h.medicine_name_en, h.medicine_name_ar)}</span>
+                      <span className="font-mono text-teal-700">{h.po_number}</span>
+                      <span className="text-slate-500">{h.order_date}</span>
+                      <span className="font-bold">{money(h.unit_cost)}</span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
