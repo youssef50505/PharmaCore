@@ -994,7 +994,7 @@ def export_report(
             ])
     elif report_type == "daily_profit":
         d_start, d_end = _period(30, date_from, date_to)
-        att_title = f"{d_start.isoformat()} / {d_end.isoformat()}"
+        att_title = f"{d_start.isoformat()} {'إلى' if ar else 'to'} {d_end.isoformat()}"
         q = db.query(Sale).filter(
             Sale.status == "completed",
             Sale.created_at >= datetime.combine(d_start, datetime.min.time()),
@@ -1196,15 +1196,17 @@ def export_report(
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     if ar:
         headers = [_AR_HEADERS.get(h, h) for h in headers]
-        title = f"فارما كور: {_AR_TITLES[report_type]}" + (f" {att_title}" if att_title else "")
+        title = f"فارما كور: {_AR_TITLES[report_type]}" + (f" {att_title}" if att_title and report_type == "attendance" else "")
         subtitle = f"تاريخ الإصدار: {stamp}"
+        if att_title and report_type != "attendance":
+            subtitle += f" | الفترة: {att_title}"
     else:
         title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
         if att_title and report_type == "attendance":
             title = f"PharmaCore Attendance — {att_title}"
-        elif att_title:
-            title = f"{title} ({att_title})"
         subtitle = f"Generated on {stamp}"
+        if att_title and report_type != "attendance":
+            subtitle += f" | Period: {att_title}"
 
     if fmt == "pdf":
         data = build_pdf_report(title, subtitle, headers, rows, lang=lang)
