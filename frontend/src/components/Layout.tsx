@@ -31,6 +31,7 @@ import { SwitchUserModal } from './SwitchUserModal';
 import { SetPinModal } from './SetPinModal';
 import { PageId } from '../types';
 import { IdleLock } from './IdleLock';
+import { PinNudge } from './PinNudge';
 import { WhoIsOn } from './WhoIsOn';
 import { NotificationBell } from './NotificationBell';
 
@@ -214,6 +215,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         )}
       </aside>
       <IdleLock />
+      <PinNudge />
       {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} />}
       {pinOpen && <SetPinModal onClose={() => setPinOpen(false)} />}
       {switchOpen && <SwitchUserModal onClose={() => setSwitchOpen(false)} />}
