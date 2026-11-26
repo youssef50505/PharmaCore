@@ -19,6 +19,7 @@ from ..models import (
     PurchaseOrder,
     Sale,
     SaleItem,
+    Shift,
     StockMovement,
     User,
 )
@@ -176,7 +177,13 @@ def dashboard_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    # Roles that work the counter get their own sales dashboard instead of the pharmacy-wide one.
+    if current_user.role in ("pharmacist", "assistant", "cashier"):
+        return _my_sales_dashboard(db, current_user, period)
     data = _dashboard_data(branch_id, period, db, current_user)
+    data["role_view"] = {"admin": "owner", "shift_manager": "shift", "delivery": "hours"}.get(current_user.role, "stock")
+    if current_user.role == "shift_manager":
+        data["shift_results"] = _shift_results(db, current_user)
     if not can_see_profit(current_user):
         # Only the owner sees profit, cost and stock value.
         for key in ("total_profit_today", "inventory_value_cost"):
@@ -184,6 +191,135 @@ def dashboard_summary(
         for row in data.get("sales_chart", []):
             row.pop("profit", None)
     return data
+
+
+def _sales_chart(sales_q, today: date, period: str, with_profit: bool = True) -> list:
+    """Revenue/transactions buckets for the chart. Profit rows only for the owner view."""
+    chart_data = []
+    if period == "daily":
+        for i in range(13, -1, -1):
+            d = today - timedelta(days=i)
+            d_start = datetime.combine(d, datetime.min.time())
+            d_end = datetime.combine(d + timedelta(days=1), datetime.min.time())
+            day_sales = sales_q.filter(Sale.created_at >= d_start, Sale.created_at < d_end).all()
+            row = {
+                "label": d.strftime("%b %d"),
+                "sales": money_float(sum((D(s.total_amount) for s in day_sales), Decimal("0"))),
+                "transactions": len(day_sales),
+            }
+            if with_profit:
+                row["profit"] = money_float(sum((D(s.total_amount) - D(s.total_cost) for s in day_sales), Decimal("0")))
+            chart_data.append(row)
+    elif period == "weekly":
+        for w in range(5, -1, -1):
+            end_d = today - timedelta(days=w * 7)
+            start_d = end_d - timedelta(days=6)
+            w_sales = sales_q.filter(
+                Sale.created_at >= datetime.combine(start_d, datetime.min.time()),
+                Sale.created_at < datetime.combine(end_d + timedelta(days=1), datetime.min.time()),
+            ).all()
+            row = {
+                "label": f"{start_d.strftime('%b %d')}",
+                "sales": money_float(sum((D(s.total_amount) for s in w_sales), Decimal("0"))),
+                "transactions": len(w_sales),
+            }
+            if with_profit:
+                row["profit"] = money_float(sum((D(s.total_amount) - D(s.total_cost) for s in w_sales), Decimal("0")))
+            chart_data.append(row)
+    else:
+        for m_offset in range(5, -1, -1):
+            ref = today.replace(day=1) - timedelta(days=m_offset * 30)
+            m_start = ref.replace(day=1)
+            next_m = (m_start + timedelta(days=32)).replace(day=1)
+            m_sales = sales_q.filter(
+                Sale.created_at >= datetime.combine(m_start, datetime.min.time()),
+                Sale.created_at < datetime.combine(next_m, datetime.min.time()),
+            ).all()
+            row = {
+                "label": m_start.strftime("%b %Y"),
+                "sales": money_float(sum((D(s.total_amount) for s in m_sales), Decimal("0"))),
+                "transactions": len(m_sales),
+            }
+            if with_profit:
+                row["profit"] = money_float(sum((D(s.total_amount) - D(s.total_cost) for s in m_sales), Decimal("0")))
+            chart_data.append(row)
+    return chart_data
+
+
+def _recent_transactions(sales_q, limit: int = 8) -> list:
+    recent_sales = (
+        sales_q.options(joinedload(Sale.cashier), joinedload(Sale.customer), joinedload(Sale.branch))
+        .order_by(Sale.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": s.id,
+            "invoice_number": s.invoice_number,
+            "branch_name_en": s.branch.name_en if s.branch else "",
+            "branch_name_ar": s.branch.name_ar if s.branch else "",
+            "customer_name": s.customer.name_en if s.customer else "Walk-in",
+            "customer_name_ar": s.customer.name_ar if s.customer else "عميل نقدي",
+            "cashier_name": s.cashier.full_name_en if s.cashier else "",
+            "total_amount": s.total_amount,
+            "payment_method": s.payment_method,
+            "status": s.status,
+            "created_at": s.created_at.isoformat(),
+        }
+        for s in recent_sales
+    ]
+
+
+def _shift_results(db: Session, current_user: User, limit: int = 7) -> list:
+    """Recent shifts of the shift manager's branch with their sales result.
+    Cash drawer figures (expected/counted/difference) stay owner-only on purpose."""
+    q = db.query(Shift).options(joinedload(Shift.opener)).order_by(Shift.opened_at.desc())
+    if current_user.branch_id:
+        q = q.filter(Shift.branch_id == current_user.branch_id)
+    out = []
+    for s in q.limit(limit).all():
+        end = s.closed_at or datetime.now()
+        sales = (
+            db.query(Sale)
+            .filter(
+                Sale.status == "completed",
+                Sale.branch_id == s.branch_id,
+                Sale.created_at >= s.opened_at,
+                Sale.created_at <= end,
+            )
+            .all()
+        )
+        out.append(
+            {
+                "id": s.id,
+                "status": s.status,
+                "opened_at": s.opened_at.isoformat() if s.opened_at else None,
+                "closed_at": s.closed_at.isoformat() if s.closed_at else None,
+                "opened_by_en": s.opener.full_name_en if s.opener else "",
+                "opened_by_ar": s.opener.full_name_ar if s.opener else "",
+                "sales_total": money_float(sum((D(x.total_amount) for x in sales), Decimal("0"))),
+                "transactions": len(sales),
+            }
+        )
+    return out
+
+
+def _my_sales_dashboard(db: Session, current_user: User, period: str) -> dict:
+    """Own-sales dashboard for the counter roles: only what this employee sold, never profit or cost."""
+    today = date.today()
+    today_start = datetime.combine(today, datetime.min.time())
+    sales_q = db.query(Sale).filter(Sale.status == "completed", Sale.cashier_id == current_user.id)
+    today_sales = sales_q.filter(Sale.created_at >= today_start).all()
+    return {
+        "role_view": "sales",
+        "kpis": {
+            "total_sales_today": money_float(sum((D(s.total_amount) for s in today_sales), Decimal("0"))),
+            "transactions_today": len(today_sales),
+        },
+        "sales_chart": _sales_chart(sales_q, today, period, with_profit=False),
+        "recent_transactions": _recent_transactions(sales_q),
+    }
 
 
 def _dashboard_data(branch_id, period, db, current_user):
@@ -228,54 +364,7 @@ def _dashboard_data(branch_id, period, db, current_user):
         po_q = po_q.filter(PurchaseOrder.branch_id == branch_id)
     pending_orders = po_q.count()
 
-    chart_data = []
-    if period == "daily":
-        for i in range(13, -1, -1):
-            d = today - timedelta(days=i)
-            d_start = datetime.combine(d, datetime.min.time())
-            d_end = datetime.combine(d + timedelta(days=1), datetime.min.time())
-            day_sales = sales_q.filter(Sale.created_at >= d_start, Sale.created_at < d_end).all()
-            chart_data.append(
-                {
-                    "label": d.strftime("%b %d"),
-                    "sales": money_float(sum((D(s.total_amount) for s in day_sales), Decimal("0"))),
-                    "profit": money_float(sum((D(s.total_amount) - D(s.total_cost) for s in day_sales), Decimal("0"))),
-                    "transactions": len(day_sales),
-                }
-            )
-    elif period == "weekly":
-        for w in range(5, -1, -1):
-            end_d = today - timedelta(days=w * 7)
-            start_d = end_d - timedelta(days=6)
-            w_sales = sales_q.filter(
-                Sale.created_at >= datetime.combine(start_d, datetime.min.time()),
-                Sale.created_at < datetime.combine(end_d + timedelta(days=1), datetime.min.time()),
-            ).all()
-            chart_data.append(
-                {
-                    "label": f"{start_d.strftime('%b %d')}",
-                    "sales": money_float(sum((D(s.total_amount) for s in w_sales), Decimal("0"))),
-                    "profit": money_float(sum((D(s.total_amount) - D(s.total_cost) for s in w_sales), Decimal("0"))),
-                    "transactions": len(w_sales),
-                }
-            )
-    else:
-        for m_offset in range(5, -1, -1):
-            ref = today.replace(day=1) - timedelta(days=m_offset * 30)
-            m_start = ref.replace(day=1)
-            next_m = (m_start + timedelta(days=32)).replace(day=1)
-            m_sales = sales_q.filter(
-                Sale.created_at >= datetime.combine(m_start, datetime.min.time()),
-                Sale.created_at < datetime.combine(next_m, datetime.min.time()),
-            ).all()
-            chart_data.append(
-                {
-                    "label": m_start.strftime("%b %Y"),
-                    "sales": money_float(sum((D(s.total_amount) for s in m_sales), Decimal("0"))),
-                    "profit": money_float(sum((D(s.total_amount) - D(s.total_cost) for s in m_sales), Decimal("0"))),
-                    "transactions": len(m_sales),
-                }
-            )
+    chart_data = _sales_chart(sales_q, today, period)
 
     best_q = (
         db.query(

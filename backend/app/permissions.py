@@ -34,11 +34,11 @@ ROLE_PAGES = {
                       "employees", "shifts", "hours", "reports", "notifications", "barcodes"],
     "pharmacist": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
                    "shifts", "hours", "reports", "notifications", "barcodes"],
-    "assistant": ["pos", "medicines", "customers", "shifts", "hours", "notifications", "barcodes"],
-    "cashier": ["pos", "customers", "shifts", "hours", "notifications"],
+    "assistant": ["dashboard", "pos", "medicines", "customers", "shifts", "hours", "notifications", "barcodes"],
+    "cashier": ["dashboard", "pos", "customers", "shifts", "hours", "notifications"],
     "inventory_manager": ["dashboard", "medicines", "inventory", "expirations", "suppliers", "customers",
                           "hours", "reports", "notifications", "barcodes"],
-    "delivery": ["hours"],
+    "delivery": ["dashboard", "hours"],
 }
 
 
