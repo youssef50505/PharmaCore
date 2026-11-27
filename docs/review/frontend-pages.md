@@ -19,13 +19,14 @@ Honest scope note: the middle and end of `POSPage.tsx`, the lower part of `Setti
 | BarcodeStudio | no load error handling; old barcode stayed visible for an invalid one; copies field became NaN when cleared; raw quantity and date | fixed #523 |
 | Medicines, Inventory, Customers, Expirations, POS return | submit guards, paged loader | fixed earlier (#422, #453, #455) |
 
+| EmployeesPage | update, resetPin, removeLeave and the two toggles unguarded; English fallback "load failed" in the Arabic UI (salary blank = 0 was checked: already handled) | fixed (Employees PR, see below) |
+
 ## Reviewed, left (reason)
 | File | Finding | Reason |
 |---|---|---|
 | POSPage | 1342-line monolith; pure money and unit helpers should move to `posMath.ts` with unit tests | too large for the time window; behavior-preserving refactor still to do |
 | POSPage | unit prices rounded per unit, so 3 strips can total 9.99 against a 10.00 box (1 piaster) | the server computes its own price; needs an owner decision |
 | POSPage | `notify()` called inside `setCart` updaters (double toast under StrictMode); settings refetched on every `receiptSale` change | not changed without POS tests |
-| EmployeesPage | update, resetPin, removeLeave and the two toggles unguarded; salary blank becomes 0; English fallback "load failed" in the Arabic UI | overlaps open PR #362, left to avoid conflicts |
 | DashboardPage | a failed refresh is silent while old data is shown | needs a UX decision |
 | SecurityBackupPage | audit detail drawer has no dialog semantics | note only |
 | SuppliersPage | batch number is pre-filled with a random value | kept: the field is required and editable; owner may want it blank too |

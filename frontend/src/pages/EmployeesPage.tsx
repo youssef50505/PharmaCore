@@ -60,13 +60,15 @@ export const EmployeesPage: React.FC = () => {
   const isAdmin = !!user?.permissions?.manage_staff;
   const resetPin = async (u: any) => {
     if (!window.confirm(ar ? `مسح الرقم السري لـ ${u.full_name_ar}؟ هيحتاج يعمل واحد جديد.` : `Clear the PIN of ${u.full_name_en}? They will need to set a new one.`)) return;
-    try {
-      await apiRequest(`/api/auth/pin/${u.id}`, { method: 'DELETE' });
-      notify(ar ? 'تم مسح الرقم السري' : 'PIN cleared');
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        await apiRequest(`/api/auth/pin/${u.id}`, { method: 'DELETE' });
+        notify(ar ? 'تم مسح الرقم السري' : 'PIN cleared');
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
   const [users, setUsers] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
@@ -106,7 +108,7 @@ export const EmployeesPage: React.FC = () => {
   const retry = () => { setErr(''); setTick((t) => t + 1); };
   useEffect(() => {
     setLoading(true);
-    load().then(() => setErr('')).catch((e: any) => setErr(e?.message || 'load failed')).finally(() => setLoading(false));
+    load().then(() => setErr('')).catch((e: any) => setErr(e?.message || (ar ? 'تعذر تحميل البيانات' : 'Could not load the data'))).finally(() => setLoading(false));
   }, [tick]);
 
   const handleCreate = (e: React.FormEvent) => {
@@ -127,13 +129,15 @@ export const EmployeesPage: React.FC = () => {
   };
 
   const update = async (u: any, body: object, msg: string) => {
-    try {
-      await apiRequest(`/api/users/${u.id}`, { method: 'PUT', body: JSON.stringify(body) });
-      notify(msg);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        await apiRequest(`/api/users/${u.id}`, { method: 'PUT', body: JSON.stringify(body) });
+        notify(msg);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   const assistantBuys = (settings.assistant_can_purchase || 'false') === 'true';
@@ -257,13 +261,15 @@ export const EmployeesPage: React.FC = () => {
   };
 
   const removeLeave = async (id: number) => {
-    try {
-      await apiRequest(`/api/leaves/${id}`, { method: 'DELETE' });
-      notify(ar ? 'تم مسح الإجازة' : 'Leave removed');
-      if (leaveUser) setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${leaveUser.id}`));
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        await apiRequest(`/api/leaves/${id}`, { method: 'DELETE' });
+        notify(ar ? 'تم مسح الإجازة' : 'Leave removed');
+        if (leaveUser) setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${leaveUser.id}`));
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   const openPermModal = (u: any) => {
@@ -330,22 +336,26 @@ export const EmployeesPage: React.FC = () => {
   };
   const autoCheckout = (settings.attendance_auto_checkout || 'false') === 'true';
   const toggleAutoCheckout = async () => {
-    try {
-      await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: { attendance_auto_checkout: autoCheckout ? 'false' : 'true' } }) });
-      notify(ar ? 'تم حفظ الإعداد' : 'Setting saved');
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: { attendance_auto_checkout: autoCheckout ? 'false' : 'true' } }) });
+        notify(ar ? 'تم حفظ الإعداد' : 'Setting saved');
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   const toggleAssistantBuys = async () => {
-    try {
-      await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: { assistant_can_purchase: assistantBuys ? 'false' : 'true' } }) });
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: { assistant_can_purchase: assistantBuys ? 'false' : 'true' } }) });
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   const roleSelect = (u: any) =>
