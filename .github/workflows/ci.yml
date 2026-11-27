@@ -96,6 +96,51 @@ jobs:
           test -f dist/main.js
           test -f dist/preload.js
           test -f scripts/ensure-electron.cjs
+  desktop-resilience:
+    # Real Electron (under xvfb) + real FastAPI engine: safe-upgrade drill on a downgraded copy of demo data,
+    # engine kill/restart, single instance, and clean quit. See desktop/e2e/.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run build
+        working-directory: desktop
+      - run: npm run ensure:electron
+        working-directory: desktop
+      - name: Safe-upgrade drill
+        working-directory: desktop
+        run: node e2e/upgrade-drill.mjs
+      - name: Resilience e2e (xvfb)
+        working-directory: desktop
+        env:
+          PHARMACORE_E2E_NO_SANDBOX: "1"
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgbm1 libasound2t64 libgtk-3-0t64 libnss3
+          xvfb-run -a node e2e/resilience.spec.mjs
+      - name: Full 20-screen Electron e2e (xvfb)
+        working-directory: desktop
+        env:
+          PHARMACORE_E2E_NO_SANDBOX: "1"
+        run: xvfb-run -a node e2e/desktop-app.spec.mjs
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30
