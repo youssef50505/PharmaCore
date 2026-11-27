@@ -124,7 +124,10 @@ test.describe('shared device mode', () => {
       expect(blocked.status).toBe(401);
       expect(JSON.stringify(blocked.body)).toContain('session_locked');
 
-      // unlock with the password (PIN mode is off in this deployment)
+      // unlock with the password: since #248 the lock screen opens in PIN mode for users
+      // who set a PIN, so switch to password first when the toggle is there
+      const usePassword = lockScreen.getByRole('button', { name: 'استخدم كلمة المرور' });
+      if (await usePassword.isVisible()) await usePassword.click();
       await lockScreen.getByLabel('كلمة المرور').fill('cash123');
       await lockScreen.getByRole('button', { name: 'فتح القفل' }).click();
       await expect(lockScreen).toBeHidden({ timeout: 15_000 });
