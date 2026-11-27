@@ -36,6 +36,7 @@ if (!app.requestSingleInstanceLock()) {
 
     const desktopLogger = new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'desktop') });
     const backendLogger = new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'backend') });
+    configStore.loadConfig((message) => desktopLogger.warn(message));
     desktopLogger.info(`Starting PharmaCore ERP Desktop v${appVersion} (packaged=${app.isPackaged})`);
 
     const updater = new DesktopUpdater();

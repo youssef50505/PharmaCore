@@ -247,6 +247,10 @@ Upgrading PharmaCore to a newer release never risks corrupting an existing pharm
 - Closing the window only hides it to the tray. If the engine falls into the error state while the window is hidden, a desktop notification says why; clicking it brings the window back. The tray menu also shows the reason on a second line.
 - **Restart Engine** from the tray or menu after a failed start reloads the app as soon as the engine is healthy (before, the window stayed on the splash screen).
 
+### Damaged Settings File
+
+`desktop-config.json` is written atomically and the previous good copy is kept as `desktop-config.json.bak`. If the file is ever unreadable, the desktop restores the settings from that copy (so a LAN counter does not silently become a local one with an empty database), renames the damaged file to `desktop-config.json.corrupt-<time>`, and logs what it did. With no earlier copy it uses defaults and logs that. The Backups folder list ignores snapshots that are still being written (`.partial`).
+
 ### Rotating Logs & Diagnostics
 
 - All Electron shell logs and FastAPI sidecar logs are written to `%APPDATA%\PharmaCore ERP\logs\` with automatic size-based rotation and bounded archive retention, guaranteeing log files never fill a 24/7 pharmacy PC's disk.
