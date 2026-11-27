@@ -608,3 +608,8 @@
 - الترحيلات `0006` و`0007` بتتخطى القيد لو موجود، لأن `0001_baseline` بيبني الـ schema من الموديلات، فقاعدة جديدة بتاخد القيود من الموديل وقاعدة قديمة بتاخدها من الترحيل.
 - `docs/database-erd.md` والصور اتجددوا من `scripts/erd.py`: 36 جدول، 80 FK، 5 أعمدة لسه من غير تعريف (أربعة منهم مش مفاتيح أصلاً، والخامس `idempotency_keys.user_id` من جدول `0005`).
 
+
+## #440 — متابعة الوثايق بعد دفعة الأداء والجاهزية
+- `docs/database-load-and-search.md`: قسم جديد بيقول إيه اللي اتحل (`/api/medicines` بقى بصفحات، فهارس `pg_trgm` في `0009`، `escape_like` و`normalize_query` في بحث الأدوية) وإيه اللي لسه مفتوح (`/api/customers` من غير صفحات ولسه استعلام لكل عميل، و`/api/reports/analytics` لسه كل الفترة).
+- `docs/api-overview.md`: `GET /api/medicines` بقى موثّق بـ `limit` (100، أقصى 500) و`offset` وهيدر `X-Total-Count`.
+- `.env.example` و`docs/env-vars.md`: `PHARMACORE_TZ`، `PHARMACORE_SLOW_MS`، `PHARMACORE_EXPORT_BURST` و`PHARMACORE_EXPORT_WINDOW_SEC` كانوا ناقصين واتضافوا.
