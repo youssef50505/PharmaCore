@@ -129,7 +129,7 @@ API: الـ header `Idempotency-Key` اختياري على POST للمدفوعا
 - الرجوع: `python -m alembic downgrade 0011_money_numeric` (القيم زي ما هي) أو `pg_restore` من النسخة.
 - اتجرب: SQLite وPostgreSQL 14 (ديمو، 43 عمود): الإجماليات متطابقة، الرجوع متطابق، الترقية تاني OK، ونسخة `pg_dump`/`pg_restore` متطابقة.
 
-## 0015 قفل الـ ALTER اليدوي (`0017_close_manual_alters`)
+## 0017 قفل الـ ALTER اليدوي (`0017_close_manual_alters`)
 
 بيعمل مرة واحدة كل اللي `main.py` كان بيعمله عند كل تشغيل: الأعمدة الناقصة (51 عمود في 13 جدول) بنفس أنواع الـ models (أعمدة الفلوس `NUMERIC` مش `FLOAT`)، الـ 12 index، الـ unique index لمفتاح الفاتورة ومكافأة الموظف، تحويل `24 Capsules` لعدد حبوب في الشريط (أول مرة بس، لما العمود يتضاف)، ودمج الأدوار القديمة (`cashier` وغيره) في `previous_role`.
 

@@ -25,7 +25,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.modules.finance.einvoice import build_sale_receipt  # noqa: E402
 from app.modules.finance.einvoice_config import load_config  # noqa: E402
 from app.core.errors import register_error_handlers  # noqa: E402
-from app.main import _apply_safe_sqlite_migrations  # noqa: E402
+from support import run_closing_migration  # noqa: E402
 from app.models import AuditLog, Branch, Customer, Medicine, Sale, SaleItem, SystemSetting, User  # noqa: E402
 from app.modules.auth.api import auth_api
 from app.modules.finance.api import einvoice_api
@@ -192,8 +192,8 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
             mig_db.dispose()
 
     def test_safe_sqlite_migrations_idempotent(self):
-        _apply_safe_sqlite_migrations()
-        _apply_safe_sqlite_migrations()
+        run_closing_migration(engine)
+        run_closing_migration(engine)
         insp = inspect(engine)
         self.assertIn("egs_tax_code", {c["name"] for c in insp.get_columns("medicines")})
         self.assertIn("eta_uuid", {c["name"] for c in insp.get_columns("sales")})

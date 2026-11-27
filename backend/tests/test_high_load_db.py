@@ -365,7 +365,7 @@ class HighLoadDbTests(unittest.TestCase):
         finally:
             own.dispose()
 
-        # Also verify _apply_safe_sqlite_migrations adds them idempotently
+        # Also verify the closing migration adds them idempotently
         run_closing_migration(engine)
         run_closing_migration(engine)
         insp_app = inspect(engine)
