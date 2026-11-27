@@ -13,6 +13,7 @@ from .errors import register_error_handlers
 from .requestctx import RequestContextMiddleware, current_request_id
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
+from .idempotency import IdempotencyMiddleware
 from .routers import admin, advances, attendance_report, core, leaves, operations, owner_kpi, quick_switch, rota, session_hours, sessions_api, setup, shifts
 from .routers import daily_closing, data_export as data_export_router, system_status as system_status_router
 from .routers import report_extras
@@ -51,6 +52,23 @@ async def _session_sweeper():
             await run_in_threadpool(run_sweep_once)
         except Exception:
             logger.exception("session sweep tick failed")  # never kills the loop
+
+
+def _ensure_bonus_unique_index():
+    """Existing databases made before the constraint: add the unique index, but never fail startup or
+    touch data. If duplicate (employee, month) bonus rows exist, log it and leave the index for the
+    migration, which aborts with a clear message (see docs/migrations.md)."""
+    insp = inspect(engine)
+    if "payroll_bonuses" not in insp.get_table_names():
+        return
+    if any(i["name"] == "uq_payroll_bonus_user_month" for i in insp.get_indexes("payroll_bonuses")):
+        return
+    with engine.begin() as conn:
+        dups = conn.execute(text("SELECT COUNT(*) FROM (SELECT 1 FROM payroll_bonuses GROUP BY user_id, month HAVING COUNT(*) > 1) d")).scalar()
+        if dups:
+            logger.error("payroll_bonuses has %s duplicate (user, month) groups: unique index NOT created. Fix them, then restart.", dups)
+            return
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_bonus_user_month ON payroll_bonuses (user_id, month)"))
 
 
 def _apply_safe_sqlite_migrations():
@@ -140,6 +158,7 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("Refusing to start (PHARMACORE_STRICT_CONFIG=1): " + " | ".join(problems))
     Base.metadata.create_all(bind=engine)
     _apply_safe_sqlite_migrations()
+    _ensure_bonus_unique_index()
     _merge_old_roles()
     db = SessionLocal()
     try:
@@ -192,6 +211,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.add_middleware(IdempotencyMiddleware)  # inside the attribution check: a stale screen is refused first
 app.add_middleware(SessionAttributionMiddleware)
 app.add_middleware(RequestContextMiddleware)
 
