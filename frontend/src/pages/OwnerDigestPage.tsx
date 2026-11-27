@@ -54,6 +54,7 @@ export const OwnerDigestPage: React.FC = () => {
             <button
               key={p}
               onClick={() => setPeriod(p)}
+              aria-pressed={period === p}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${period === p ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
             >
               {p === 'daily' ? (ar ? 'يومي' : 'Daily') : (ar ? 'أسبوعي' : 'Weekly')}
