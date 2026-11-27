@@ -1,5 +1,6 @@
 """Deployment files stay consistent: the API image's pg client matches the database image, the API runs as a
-non-root user with a healthcheck, and data, backups and the database each have a named volume."""
+non-root user with a healthcheck, data, backups and the database each have a named volume, and the CI workflow installs
+what each job runs and stays bounded."""
 import re
 import unittest
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DOCKERFILE = (ROOT / "backend" / "Dockerfile").read_text()
 COMPOSE = (ROOT / "docker-compose.yml").read_text()
+CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
 
 
 class DeployFiles(unittest.TestCase):
@@ -35,6 +37,32 @@ class DeployFiles(unittest.TestCase):
         self.assertEqual(COMPOSE.count("healthcheck:"), 2)
         self.assertIn("condition: service_healthy", COMPOSE)
         self.assertIn("service_healthy", COMPOSE.split("web:")[1].split("caddy:")[0])
+
+
+class CiWorkflow(unittest.TestCase):
+    """A job that runs pytest needs pytest installed, and no job may run unbounded."""
+
+    def jobs(self) -> dict[str, str]:
+        body = CI.split("\njobs:\n", 1)[1]
+        blocks = re.findall(r"(?m)^  ([a-z][\w-]*):\n(.*?)(?=^  [a-z][\w-]*:\n|\Z)", body, re.S)
+        self.assertTrue(blocks, "could not parse jobs out of ci.yml")
+        return {name: text for name, text in blocks}
+
+    def test_every_job_that_runs_pytest_installs_the_test_dependencies(self):
+        for name, job in self.jobs().items():
+            if "pytest" in job:
+                self.assertIn("requirements-dev.txt", job,
+                              f"CI job '{name}' runs pytest without installing backend/requirements-dev.txt")
+
+    def test_every_job_is_bounded_and_the_token_is_read_only(self):
+        self.assertRegex(CI, r"(?m)^permissions:\n\s+contents: read")
+        for name, job in self.jobs().items():
+            self.assertRegex(job, r"(?m)^    timeout-minutes: \d+", f"CI job '{name}' has no timeout-minutes")
+
+    def test_lint_runs_the_configured_ruff_rules(self):
+        # pyproject.toml selects the rules; a configured linter that never runs catches nothing.
+        self.assertRegex(CI, r"ruff==\d+\.\d+\.\d+")
+        self.assertIn("ruff check", CI)
 
 
 if __name__ == "__main__":
