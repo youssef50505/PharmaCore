@@ -16,7 +16,8 @@ interface OnNowItem {
 interface OnNowData { mode: boolean; count: number; on_now: OnNowItem[]; server_time: string }
 
 const fmtTime = (v: string, ar: boolean) => new Date(v).toLocaleTimeString(ar ? 'ar-EG' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
-const fmtMin = (m: number, ar: boolean) => `${Math.floor(m / 60)}${ar ? 'س' : 'h'} ${String(m % 60).padStart(2, '0')}${ar ? 'د' : 'm'}`;
+const toAr = (s: string) => s.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+const fmtMin = (m: number, ar: boolean) => { const v = `${Math.floor(m / 60)}${ar ? 'س' : 'h'} ${String(m % 60).padStart(2, '0')}${ar ? 'د' : 'm'}`; return ar ? toAr(v) : v; };
 
 /** Live "who is working now" list for the owner / shift manager. Refreshes every 30 seconds. */
 export const OnNowPanel: React.FC = () => {

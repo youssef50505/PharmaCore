@@ -20,9 +20,10 @@ const DAY_AR: Record<string, string> = { Saturday: 'السبت', Sunday: 'الأ
 const dayAr = (v: string) => (v || 'Friday').split(',').map((p) => DAY_AR[p.trim()] || p.trim()).join('، ');
 const fmtTime = (v: string | null, ar: boolean) =>
   v ? new Date(v).toLocaleTimeString(ar ? 'ar-EG' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '-';
+const toAr = (s: string) => s.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
 const fmtHours = (h: number, ar: boolean) =>
   ar
-    ? `${Math.floor(h)}س ${String(Math.round((h % 1) * 60)).padStart(2, '0')}د`
+    ? toAr(`${Math.floor(h)}س ${String(Math.round((h % 1) * 60)).padStart(2, '0')}د`)
     : `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
 const SCHEDULE_AR: [RegExp, string][] = [[/^Full Day/, 'دوام كامل'], [/^Morning/, 'صباحي'], [/^Evening/, 'مسائي']];
 const scheduleLabel = (v: string, ar: boolean) => {
