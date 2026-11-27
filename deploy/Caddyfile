@@ -1,5 +1,15 @@
 # Automatic HTTPS (Let's Encrypt). DOMAIN must point at this server (DNS A record) and ports 80/443 must be open.
 {$DOMAIN} {
   encode gzip
-  reverse_proxy web:80
+  # API traffic goes straight to the API: Caddy overwrites any X-Forwarded-For the client sent, so the API sees the
+  # real client address (audit log, PIN throttle). Through the web container it would see only that container.
+  handle /api/* {
+    request_body {
+      max_size 20MB
+    }
+    reverse_proxy api:8000
+  }
+  handle {
+    reverse_proxy web:80
+  }
 }

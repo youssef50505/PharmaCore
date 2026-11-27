@@ -43,14 +43,15 @@ class AuditGapTests(unittest.TestCase):
         return r.json()
 
     def test_role_change_audit_names_old_and_new_role(self):
-        r = self.c.put(f"/api/users/{self.cashier_id}", headers=self.h["admin"], json={"role": "inventory_manager"})
+        # the seeded cashier account is an assistant now (cashier role was merged into it)
+        r = self.c.put(f"/api/users/{self.cashier_id}", headers=self.h["admin"], json={"role": "pharmacist"})
         self.assertEqual(r.status_code, 200, r.text)
         logs = [l for l in self._logs(action="USER_UPDATED") if str(l.get("entity_id")) == str(self.cashier_id)]
         self.assertTrue(logs, "no USER_UPDATED audit row")
-        self.assertIn("cashier", logs[0]["details"])
-        self.assertIn("inventory_manager", logs[0]["details"])
+        self.assertIn("assistant", logs[0]["details"])
+        self.assertIn("pharmacist", logs[0]["details"])
         # put it back for the other tests
-        self.c.put(f"/api/users/{self.cashier_id}", headers=self.h["admin"], json={"role": "cashier"})
+        self.c.put(f"/api/users/{self.cashier_id}", headers=self.h["admin"], json={"role": "assistant"})
 
     def test_password_reset_is_a_distinct_audit_action(self):
         r = self.c.put(f"/api/users/{self.cashier_id}", headers=self.h["admin"], json={"password": "newpass123"})

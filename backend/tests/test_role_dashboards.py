@@ -58,18 +58,12 @@ class RoleDashboardTests(unittest.TestCase):
             self.assertIn(key, d["kpis"], key)
         self.assertIn("best_sellers", d)
 
-    def test_shift_manager_gets_shift_view(self):
+    def test_shift_manager_gets_sales_view_after_role_merge(self):
+        # the shift manager role was folded into pharmacist: he gets the pharmacist's own-sales view
         d = self.get("shift_manager", "/api/dashboard/summary").json()
-        self.assertEqual(d["role_view"], "shift")
+        self.assertEqual(d["role_view"], "sales")
         self.assertIn("total_sales_today", d["kpis"])
         self.assertNotIn("total_profit_today", d["kpis"])
-        self.assertIn("shift_results", d)
-        for row in d["shift_results"]:
-            self.assertIn("sales_total", row)
-            self.assertIn("transactions", row)
-            # drawer figures stay owner-only
-            self.assertNotIn("expected_cash", row)
-            self.assertNotIn("difference", row)
 
     def test_counter_roles_get_own_sales_only(self):
         for role in ("pharmacist", "assistant", "cashier"):

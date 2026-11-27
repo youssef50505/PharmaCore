@@ -66,6 +66,7 @@ from ..permissions import (
 )
 from ..settings_rules import audit_summary, validate_settings
 from ..alerts import MUTABLE_CATEGORIES, get_muted, scan_alerts, scan_if_due, set_muted, visible_notifications as _visible_notifications
+from ..search import escape_like, normalize_query
 from ..security import get_current_user, hash_password, in_own_branch, log_audit, require_capability, require_roles
 from ..services import (
     D,
@@ -1266,7 +1267,7 @@ def export_report(
         raise HTTPException(status_code=403, detail="Permission denied.")
     if report_type in ("financial", "daily_profit") and not can_see_profit(current_user):
         raise HTTPException(status_code=403, detail="This report is for the owner only.")
-    if report_type == "payables_aging" and not effective_roles(current_user) & {"admin", "inventory_manager"}:
+    if report_type == "payables_aging" and not effective_roles(current_user) & {"admin"}:  # owner-only: supplier money
         raise HTTPException(status_code=403, detail="Permission denied.")
     ar = lang == "ar"
     today = date.today()
@@ -2042,9 +2043,10 @@ def _audit_filtered_query(
         qry = qry.filter(AuditLog.session_id == session_id)
     if severity:
         qry = qry.filter(AuditLog.severity == severity)
+    q = normalize_query(q)
     if q:
-        like = f"%{q}%"
-        qry = qry.filter((AuditLog.details.ilike(like)) | (AuditLog.entity_id == q))
+        like = f"%{escape_like(q)}%"
+        qry = qry.filter((AuditLog.details.ilike(like, escape="\\")) | (AuditLog.entity_id == q))
     if date_from:
         qry = qry.filter(AuditLog.created_at >= datetime.combine(date_from, datetime.min.time()))
     if date_to:

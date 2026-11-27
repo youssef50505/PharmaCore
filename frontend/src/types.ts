@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'shift_manager' | 'pharmacist' | 'assistant' | 'delivery' | 'inventory_manager';
+export type Role = 'admin' | 'pharmacist' | 'assistant' | 'delivery';
 
 export interface Permissions {
   pages: string[];

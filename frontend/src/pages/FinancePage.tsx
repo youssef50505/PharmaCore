@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { matchesSearch } from '../searchText';
 import { Plus, FileDown } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { apiDownload, apiRequest } from '../api';
@@ -46,7 +47,7 @@ export const FinancePage: React.FC = () => {
   };
 
   const shownExpenses: any[] = (data?.expenses || []).filter((e: any) =>
-    (!fCat || e.category === fCat) && (!fText || String(e.description || '').toLowerCase().includes(fText.toLowerCase())));
+    (!fCat || e.category === fCat) && (!fText || matchesSearch(e.description, fText)));
   const shownTotal = shownExpenses.reduce((a: number, e: any) => a + Number(e.amount || 0), 0);
   const exportCsv = () => {
     const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;

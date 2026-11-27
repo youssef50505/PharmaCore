@@ -442,7 +442,7 @@ export const MedicinesPage: React.FC = () => {
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
-                          {['admin', 'inventory_manager'].includes(user!.role) && (
+                          {['admin', 'pharmacist', 'inventory_manager'].includes(user!.role) && (
                             <button
                               onClick={() => handleDeactivate(m)}
                               title={t('delete')}
