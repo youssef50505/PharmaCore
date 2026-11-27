@@ -81,6 +81,9 @@ for (const vp of VIEWPORTS) {
       await expect(page.locator('#main-content h2, #main-content h3').first()).toBeVisible({ timeout: 15_000 });
       await page.waitForTimeout(1500);
       await p.prepare?.(page);
+      // park the pointer: after the nav click it sits over whatever is under the menu item (on mobile the
+      // sign-out button of hours-payroll), and the hover colour then flips the pixels from run to run
+      await page.mouse.move(0, 0);
       await expect(page).toHaveScreenshot(`${p.id}-${vp.name}-ar.png`, {
         ...SHOT,
         mask: [page.locator('[role="status"]'), ...p.mask(page)],
