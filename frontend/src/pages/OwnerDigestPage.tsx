@@ -63,6 +63,7 @@ export const OwnerDigestPage: React.FC = () => {
             </button>
           ))}
         </div>
+        {branches.length > 1 && (
         <select
           value={branchId}
           onChange={(e) => setBranchId(e.target.value)}
@@ -74,6 +75,7 @@ export const OwnerDigestPage: React.FC = () => {
             <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>
           ))}
         </select>
+        )}
         <button
           onClick={() => window.print()}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"

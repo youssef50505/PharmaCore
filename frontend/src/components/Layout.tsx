@@ -261,7 +261,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           <div className="flex items-center gap-2 sm:gap-3">
             <WhoIsOn />
             {/* Branch Filter */}
-            {page !== 'pos' && (!allowedPages || allowedPages.includes('dashboard')) && (
+            {page !== 'pos' && (!allowedPages || allowedPages.includes('dashboard')) && branches.length > 1 && (
             <select
               aria-label={t('allBranches')}
               value={selectedBranchId ?? ''}

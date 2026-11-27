@@ -152,6 +152,7 @@ export const NotificationsPage: React.FC = () => {
               <option key={c} value={c}>{catLabel(c)}</option>
             ))}
           </select>
+          {branches.length > 1 && (
           <select
             value={branchId}
             onChange={(e) => setBranchId(e.target.value)}
@@ -163,6 +164,7 @@ export const NotificationsPage: React.FC = () => {
               <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>
             ))}
           </select>
+          )}
         </div>
         <button
           onClick={() => setShowMute((v) => !v)}
