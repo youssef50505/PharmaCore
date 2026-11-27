@@ -1,5 +1,6 @@
 import csv
 import io
+import math
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
@@ -26,7 +27,7 @@ from ..models import (
     User,
 )
 from ..permissions import can_see_profit, effective_roles, permissions_for
-from ..schemas import BatchCreate, LoginRequest, MedicineCreate, MedicineUpdate, SaleCreate
+from ..schemas import MAX_MONEY, BatchCreate, LoginRequest, MedicineCreate, MedicineUpdate, SaleCreate
 from ..schemas import ChangePasswordRequest
 from ..sessions import device_id_of, login_session, shared_mode_on
 from ..alerts import visible_notifications
@@ -598,6 +599,7 @@ def list_medicines(
 
 
 MAX_IMAGE_BYTES = 100 * 1024
+MAX_CSV_IMPORT_BYTES = 5 * 1024 * 1024
 
 
 @router.get("/api/medicines/{medicine_id}/image")
@@ -737,32 +739,55 @@ async def import_medicines_csv(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
 ):
-    raw_bytes = await file.read()
-    if len(raw_bytes) > 5 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="CSV file exceeds 5 MB limit.")
+    # Stream the upload with a hard cap so an oversized file is never held in memory in full.
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        chunk = await file.read(256 * 1024)
+        if not chunk:
+            break
+        size += len(chunk)
+        if size > MAX_CSV_IMPORT_BYTES:
+            raise HTTPException(status_code=400, detail="CSV file exceeds 5 MB limit.")
+        chunks.append(chunk)
     try:
-        raw = raw_bytes.decode("utf-8-sig")
+        raw = b"".join(chunks).decode("utf-8-sig")
     except UnicodeDecodeError:
         raise HTTPException(status_code=400, detail="CSV must be UTF-8 encoded.")
 
-    reader = csv.DictReader(io.StringIO(raw))
+    rows = list(csv.DictReader(io.StringIO(raw)))
+    # One batched lookup for every barcode in the file instead of one query per row.
+    wanted = {(r.get("barcode") or "").strip() for r in rows} - {""}
+    known: dict[str, Medicine] = {}
+    wanted_list = list(wanted)
+    for k in range(0, len(wanted_list), 500):
+        for m in db.query(Medicine).filter(Medicine.barcode.in_(wanted_list[k:k + 500])).all():
+            known[m.barcode] = m
+    seen_rows: dict[str, int] = {}
     created = 0
     updated = 0
-    for idx, row in enumerate(reader, start=2):
+    for idx, row in enumerate(rows, start=2):
         barcode = (row.get("barcode") or "").strip()
         name_en = (row.get("name_en") or "").strip()
         if not barcode or not name_en:
             continue
+        if barcode in seen_rows:
+            raise HTTPException(status_code=400, detail=f"Duplicate barcode {barcode} in CSV rows {seen_rows[barcode]} and {idx}.")
+        seen_rows[barcode] = idx
         try:
             p_price = float(row.get("purchase_price") or 0)
             s_price = float(row.get("selling_price") or 0)
             m_stock = int(row.get("min_stock") or 15)
         except ValueError:
             raise HTTPException(status_code=400, detail=f"Invalid numeric value in CSV row {idx}.")
+        if not (math.isfinite(p_price) and math.isfinite(s_price)):
+            raise HTTPException(status_code=400, detail=f"Invalid numeric value in CSV row {idx}.")
         if p_price < 0 or s_price < 0 or m_stock < 0:
             raise HTTPException(status_code=400, detail=f"Negative price or stock not allowed in CSV row {idx}.")
+        if p_price > MAX_MONEY or s_price > MAX_MONEY:
+            raise HTTPException(status_code=400, detail=f"Price is too large in CSV row {idx}.")
 
-        existing = db.query(Medicine).filter(Medicine.barcode == barcode).first()
+        existing = known.get(barcode)
         if existing:
             existing.name_en = name_en
             existing.name_ar = (row.get("name_ar") or existing.name_ar).strip()

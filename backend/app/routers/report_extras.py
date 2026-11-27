@@ -15,6 +15,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..guards import export_guard_dependency
 from ..models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, User
 from ..permissions import can_see_profit, effective_roles
 from ..security import get_current_user
@@ -139,7 +140,7 @@ def profit_loss_export(
     lang: str = Query(default="en", pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-):
+    _guard: None = Depends(export_guard_dependency)):
     d = profit_loss(month=month, branch_id=branch_id, db=db, current_user=current_user)
     ar = lang == "ar"
     t = (lambda en, a: a if ar else en)

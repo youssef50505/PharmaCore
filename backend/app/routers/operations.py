@@ -1222,7 +1222,14 @@ def record_supplier_payment(
             if amt > po_open:
                 raise HTTPException(status_code=400, detail=f"Payment exceeds what is still owed on {po.po_number} ({float(max(po_open, Decimal('0'))):.2f} EGP). Pay on account without a PO for the rest.")
 
+        pay_branch = payload.branch_id or current_user.branch_id
+        if pay_branch is None:
+            main_b = db.query(Branch).filter(Branch.is_main == True).first()
+            pay_branch = main_b.id if main_b else None
+        if pay_branch is not None and not db.query(Branch.id).filter(Branch.id == pay_branch).first():
+            raise HTTPException(status_code=404, detail="Branch not found.")
         pay = SupplierPayment(
+            branch_id=pay_branch,
             supplier_id=payload.supplier_id,
             purchase_order_id=payload.purchase_order_id,
             amount=money_float(amt),

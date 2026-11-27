@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Optional
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
@@ -104,7 +104,9 @@ def _figures(db: Session, shift: Shift) -> dict:
     supplier_cash = sum(
         (D(p.amount) for p in db.query(SupplierPayment).filter(
             SupplierPayment.payment_method == "cash", SupplierPayment.paid_at >= start,
-            SupplierPayment.paid_at <= end).all()),
+            SupplierPayment.paid_at <= end,
+            # rows written before the branch column existed (NULL) keep counting everywhere until backfilled
+            or_(SupplierPayment.branch_id == shift.branch_id, SupplierPayment.branch_id.is_(None))).all()),
         Decimal("0"),
     )
     expected = money_round(opening + cash_sales - refunds_cash - expenses_cash - supplier_cash)
@@ -636,6 +638,8 @@ def shift_cash_out_void(
             raise HTTPException(status_code=400, detail="This record does not belong to the open shift.")
         log_audit(db, "SHIFT_CASH_OUT_VOIDED", "expense", str(exp.id), f"Shift {shift.id}: {exp.description} {exp.amount:.2f} EGP",
                   user=current_user, severity="warning")
+        # an approved request must not keep pointing at a payment that no longer exists
+        db.query(CashOutRequest).filter(CashOutRequest.expense_id == exp.id).update({"expense_id": None})
         db.delete(exp)
         db.commit()
     return {"ok": True}

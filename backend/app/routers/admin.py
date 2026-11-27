@@ -18,12 +18,14 @@ from ..backups import (
     pg_dump_to, pg_restore_from, pg_tools_available,
 )
 from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
+from ..guards import export_guard_dependency
 from ..dedupe import pg_serialize, window_start
 from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
     Attendance,
     AuditLog,
     Branch,
+    CashOutRequest,
     Customer,
     Expense,
     Medicine,
@@ -58,6 +60,7 @@ from ..permissions import (
     CAPABILITIES,
     OVERRIDE_KEYS,
     ROLES,
+    can_see_expected_cash,
     can_see_profit,
     effective_roles,
     is_owner,
@@ -77,6 +80,7 @@ from ..services import (
     build_excel_report,
     build_pdf_report,
     money_float,
+    money_round,
     next_sequence_number,
     sanitize_csv_cell,
 )
@@ -242,6 +246,31 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
         raise HTTPException(status_code=400, detail="Expense date is in the future")
 
 
+def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exclude_id: Optional[int] = None) -> None:
+    """Staff with the finance capability follow the same cash-out approval limit as the shift drawer.
+
+    Cash above the limit (this person's cash expenses on that date plus this one) must go through the shift
+    cash-out request so the owner approves it. The owner, who sees the expected cash, is never limited.
+    """
+    from .shifts import _cash_out_threshold  # lazy: shifts imports this module's helpers elsewhere
+    if payload.payment_method != "cash" or payload.category == "supplier_payment" or can_see_expected_cash(user):
+        return
+    limit = _cash_out_threshold(db)
+    if limit <= 0:
+        return
+    day = payload.expense_date or date.today()
+    q = db.query(Expense).filter(Expense.recorded_by == user.id, Expense.payment_method == "cash",
+                                 Expense.category != "supplier_payment", Expense.expense_date == day)
+    if exclude_id:
+        q = q.filter(Expense.id != exclude_id)
+    already = sum((D(e.amount) for e in q.all()), Decimal("0"))
+    if already + money_round(D(payload.amount)) > limit:
+        raise HTTPException(
+            status_code=403,
+            detail=f"المصروف النقدي أعلى من حد الموافقة ({limit:.2f} جنيه). سجّله كطلب سحب من الدرج ليوافق عليه المالك. (Cash above the approval limit: send it as a shift cash-out request.)",
+        )
+
+
 @router.post("/api/finance/expenses")
 def create_expense(
     payload: ExpenseCreate,
@@ -261,6 +290,7 @@ def create_expense(
                .order_by(Expense.id.desc()).first())
         if dup:
             return {"id": dup.id, "amount": dup.amount}
+        _enforce_cash_threshold(db, payload, current_user)
         exp = Expense(
             branch_id=payload.branch_id,
             category=payload.category,
@@ -304,6 +334,7 @@ def _update_expense_locked(expense_id, payload, db, current_user, if_match):
     if not if_match_ok(if_match, expense_etag(exp)):
         raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
     _check_expense(db, payload, keep_branch_id=exp.branch_id)
+    _enforce_cash_threshold(db, payload, current_user, exclude_id=exp.id)
     before = f"{exp.category} {exp.amount:.2f} {exp.expense_date}"
     exp.branch_id = payload.branch_id
     exp.category = payload.category
@@ -335,6 +366,7 @@ def _delete_expense_locked(expense_id, db, current_user, if_match):
     if not if_match_ok(if_match, expense_etag(exp)):
         raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
     log_audit(db, "EXPENSE_DELETED", "expense", str(exp.id), f"{exp.category} {exp.amount:.2f} {exp.expense_date} {exp.description}", user=current_user)
+    db.query(CashOutRequest).filter(CashOutRequest.expense_id == exp.id).update({"expense_id": None})
     db.delete(exp)
     db.commit()
     return {"deleted": True}
@@ -1332,7 +1364,7 @@ def export_report(
     lang: str = Query(default="en", pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-):
+    _guard: None = Depends(export_guard_dependency)):
     if report_type == "notifications":
         pass  # the log is scoped per user (role, branch, muted types) by visible_notifications below
     elif report_type == "attendance":
@@ -2207,7 +2239,7 @@ def export_audit_logs(
     limit: int = Query(default=5000, ge=1, le=20000),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
-):
+    _guard: None = Depends(export_guard_dependency)):
     """Download the audit trail (same filters as the viewer) as CSV or Excel. Admin only."""
     logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None, session_id).limit(limit).all()
     ar = lang == "ar"
