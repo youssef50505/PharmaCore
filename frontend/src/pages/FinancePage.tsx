@@ -189,9 +189,6 @@ export const FinancePage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {!loading && !err && shownExpenses.length === 0 && (
-                <tr><td colSpan={99} className="px-4 py-8 text-center text-slate-400 text-xs">{lang === 'ar' ? 'مفيش مصروفات في الفترة دي' : 'No expenses in this period'}</td></tr>
-              )}
               {data.branches.map((b: any) => (
                 <tr key={b.branch_id}>
                   <td className="px-4 py-2.5 text-xs font-medium whitespace-nowrap">{pick(b.name_en, b.name_ar)}</td>
@@ -281,6 +278,9 @@ export const FinancePage: React.FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
+            {!loading && !err && shownExpenses.length === 0 && (
+              <tr><td colSpan={99} className="px-4 py-8 text-center text-slate-400 text-xs">{lang === 'ar' ? 'مفيش مصروفات في الفترة دي' : 'No expenses in this period'}</td></tr>
+            )}
             {shownExpenses.map((e: any) => (
               <tr key={e.id}>
                 <td className="px-4 py-2.5 text-xs text-slate-500 whitespace-nowrap">{e.expense_date}</td>
