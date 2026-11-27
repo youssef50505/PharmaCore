@@ -56,7 +56,9 @@ class AuthMatrixTests(unittest.TestCase):
 
     def routes(self):
         for path, ops in app.openapi()["paths"].items():
-            if not path.startswith("/api/"):
+            # /api/_test/ routes are added by other test modules when the whole suite shares one process;
+            # they are not part of the shipped app
+            if not path.startswith("/api/") or path.startswith("/api/_test/"):
                 continue
             for m in METHODS:
                 if m in ops:
