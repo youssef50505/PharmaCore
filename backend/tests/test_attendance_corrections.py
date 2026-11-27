@@ -16,6 +16,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, AuditLog, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class AttendanceCorrectionTests(unittest.TestCase):
@@ -29,7 +30,7 @@ class AttendanceCorrectionTests(unittest.TestCase):
             db.query(Attendance).delete()
             db.commit()
             u = db.query(User).filter(User.username == "cashier").first()
-            cls.day = date.today() - timedelta(days=1)
+            cls.day = clock.today() - timedelta(days=1)
             cls.row = Attendance(user_id=u.id, branch_id=u.branch_id, work_date=cls.day,
                                  check_in=datetime.combine(cls.day, time(9, 0)), check_out=None)
             db.add(cls.row)
@@ -74,7 +75,7 @@ class AttendanceCorrectionTests(unittest.TestCase):
         r = self.c.put(f"/api/attendance/{self.row_id}", json={"check_in": datetime.combine(self.day, time(9, 0)).isoformat(), "check_out": bad}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 400)
         # future refused
-        fut = (datetime.now() + timedelta(days=1)).isoformat()
+        fut = (clock.now() + timedelta(days=1)).isoformat()
         r = self.c.put(f"/api/attendance/{self.row_id}", json={"check_out": fut}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 400)
         # unknown record

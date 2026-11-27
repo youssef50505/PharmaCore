@@ -30,6 +30,7 @@ from app.main import app  # noqa: E402
 from app.models import AdvanceInstallment, Attendance, EmployeeAdvance, PayrollBonus, User  # noqa: E402
 from app.security import hash_password  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 # One dedicated employee per concern so the tests never lean on each other's attendance rows.
 EMPLOYEES = {
@@ -172,7 +173,7 @@ class PayrollEdgeCaseTests(unittest.TestCase):
     def test_05_default_month_is_the_current_month(self):
         r = self.c.get("/api/attendance/report", headers=self.h)
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["month"], date.today().strftime("%Y-%m"))
+        self.assertEqual(r.json()["month"], clock.today().strftime("%Y-%m"))
 
     # ------------------------------------------------------------- zero hours
 

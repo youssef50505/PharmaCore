@@ -16,6 +16,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, Leave, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class AttendanceExportTests(unittest.TestCase):
@@ -42,7 +43,7 @@ class AttendanceExportTests(unittest.TestCase):
         engine.dispose()
 
     def test_xlsx_and_pdf_export(self):
-        today = date.today()
+        today = clock.today()
         db = SessionLocal()
         try:
             u = db.query(User).filter(User.username == "cashier").first()

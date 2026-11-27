@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 from sqlalchemy.exc import IntegrityError
 
+from . import clock
 from .attribution import _claims, _int
 
 TTL = timedelta(hours=24)
@@ -35,7 +36,7 @@ def _begin(user_id: int, key: str, path: str, body_hash: str):
     """Returns ('new', id) | ('replay', row) | ('mismatch', None) | ('busy', None)."""
     from .database import SessionLocal, WRITE_LOCK
     from .models import IdempotencyKey
-    now = datetime.now()
+    now = clock.now()
     with WRITE_LOCK:
         db = SessionLocal()
         try:

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 LOGINS = {
     "admin": ("admin", "admin123"),
@@ -85,9 +86,9 @@ class RoleDashboardTests(unittest.TestCase):
         self.assertTrue(txs, "seed should contain sales for the cashier")
         self.assertTrue(all(t["cashier_name"] == mine for t in txs))
         # and his "today" numbers are consistent with a same-day sum
-        today_sum = sum(t["total_amount"] for t in txs if t["created_at"][:10] == __import__("datetime").date.today().isoformat() and t["status"] == "completed")
+        today_sum = sum(t["total_amount"] for t in txs if t["created_at"][:10] == __import__("app.clock", fromlist=["x"]).today().isoformat() and t["status"] == "completed")
         self.assertAlmostEqual(d["kpis"]["total_sales_today"], round(today_sum, 2), places=2)
-        self.assertEqual(d["kpis"]["transactions_today"], sum(1 for t in txs if t["created_at"][:10] == __import__("datetime").date.today().isoformat()))
+        self.assertEqual(d["kpis"]["transactions_today"], sum(1 for t in txs if t["created_at"][:10] == __import__("app.clock", fromlist=["x"]).today().isoformat()))
 
     def test_every_role_can_open_a_dashboard(self):
         for role in LOGINS:

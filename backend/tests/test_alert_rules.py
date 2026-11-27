@@ -17,6 +17,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Notification, Shift, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 LOGINS = {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123"), "pharmacist": ("pharmacist", "pharma123")}
 
@@ -62,7 +63,7 @@ class AlertRuleTests(unittest.TestCase):
         try:
             b = db.query(Branch).first()
             u = db.query(User).first()
-            sh = Shift(branch_id=b.id, opened_by=u.id, closed_by=u.id, closed_at=datetime.now(), status="closed",
+            sh = Shift(branch_id=b.id, opened_by=u.id, closed_by=u.id, closed_at=clock.now(), status="closed",
                        expected_cash=400.0, counted_cash=400.0 + diff, difference=diff, difference_reason=reason)
             db.add(sh)
             db.commit()

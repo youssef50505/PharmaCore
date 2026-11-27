@@ -21,6 +21,7 @@ from ..models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, U
 from ..permissions import can_see_profit, effective_roles
 from ..security import get_current_user
 from ..services import D, build_excel_report, build_pdf_report, money_float
+from .. import clock
 
 router = APIRouter()
 
@@ -35,7 +36,7 @@ def _month_bounds(month: Optional[str]) -> tuple[date, date, str]:
         if not 1 <= m <= 12:
             raise HTTPException(status_code=400, detail="month must look like 2026-11")
     else:
-        t = date.today()
+        t = clock.today()
         y, m = t.year, t.month
     return date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1]), f"{y:04d}-{m:02d}"
 
@@ -154,7 +155,7 @@ def profit_loss_export(
         [t("Info: refunds made this month (already taken out of revenue)", "معلومة: مرتجعات هذا الشهر (محسومة من الإيرادات)"), m(d["info"]["refunds_total"])],
     ]
     headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)")]
-    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
     title = f"فارما كور: الأرباح والخسائر {d['month']}" if ar else f"PharmaCore Profit and Loss {d['month']}"
     subtitle = f"تاريخ الإصدار: {stamp}" if ar else f"Generated on {stamp}"
     if fmt == "pdf":
@@ -179,7 +180,7 @@ def product_movement(
     if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
         raise HTTPException(status_code=400, detail="Branch not found.")
     show_cost = can_see_profit(current_user)
-    since = datetime.combine(date.today() - timedelta(days=days - 1), datetime.min.time())
+    since = datetime.combine(clock.today() - timedelta(days=days - 1), datetime.min.time())
 
     iq = (
         db.query(SaleItem.medicine_id, SaleItem.unit, func.sum(SaleItem.quantity), func.sum(SaleItem.line_total))
@@ -218,7 +219,7 @@ def product_movement(
         top.append(row)
 
     bq = db.query(MedicineBatch.medicine_id, func.sum(MedicineBatch.quantity), func.sum(MedicineBatch.quantity * MedicineBatch.purchase_price)).filter(
-        MedicineBatch.quantity > 0, MedicineBatch.status == "active", MedicineBatch.expiry_date > date.today())
+        MedicineBatch.quantity > 0, MedicineBatch.status == "active", MedicineBatch.expiry_date > clock.today())
     if branch_id:
         bq = bq.filter(MedicineBatch.branch_id == branch_id)
     stock = {mid: (int(q or 0), D(v or 0)) for mid, q, v in bq.group_by(MedicineBatch.medicine_id).all()}
@@ -231,7 +232,7 @@ def product_movement(
         if mid in meds and mid not in sold:
             ls = last_sale.get(mid)
             row = {**name(meds[mid]), "stock_boxes": qty, "last_sale": ls.date().isoformat() if ls else None,
-                   "days_since_last_sale": (date.today() - ls.date()).days if ls else None}
+                   "days_since_last_sale": (clock.today() - ls.date()).days if ls else None}
             if show_cost:
                 row["stock_cost_value"] = money_float(value)
             slow.append((value if show_cost else Decimal(qty), row))

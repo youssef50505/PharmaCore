@@ -12,7 +12,7 @@
 | `POST /api/auth/change-password` | تغيير كلمة السر | أي مستخدم |
 | `GET /api/auth/me` | بيانات المستخدم الحالي وصلاحياته | أي مستخدم |
 | `GET /api/dashboard/summary` | ملخص الـ dashboard (الربح للمالك بس) | أي مستخدم |
-| `GET /api/medicines` | قائمة الأدوية | أي مستخدم |
+| `GET /api/medicines` | قائمة الأدوية، صفحة واحدة: `limit` (افتراضي 100، أقصى 500) و`offset`، وعدد النتائج الكلي في هيدر `X-Total-Count` | أي مستخدم |
 | `POST /api/medicines` | إضافة دواء | admin, pharmacist, inventory_manager |
 | `PUT /api/medicines/{id}` | تعديل دواء | admin, pharmacist, inventory_manager |
 | `DELETE /api/medicines/{id}` | حذف دواء | admin, inventory_manager |

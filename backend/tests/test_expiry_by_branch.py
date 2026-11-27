@@ -17,6 +17,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import MedicineBatch  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class ExpiryByBranchTests(unittest.TestCase):
@@ -43,7 +44,7 @@ class ExpiryByBranchTests(unittest.TestCase):
         d = self.c.get("/api/reports/expiry-by-branch", headers=self.h["admin"]).json()
         db = SessionLocal()
         try:
-            today = date.today()
+            today = clock.today()
             exp = sum((Decimal(str(b.quantity)) * Decimal(str(b.purchase_price)) for b in db.query(MedicineBatch).filter(MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= today)), Decimal("0"))
             near = sum((Decimal(str(b.quantity)) * Decimal(str(b.purchase_price)) for b in db.query(MedicineBatch).filter(MedicineBatch.quantity > 0, MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= today + timedelta(days=d["near_expiry_days"]))), Decimal("0"))
         finally:

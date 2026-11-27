@@ -18,6 +18,7 @@ from app.main import app  # noqa: E402
 from app.models import Medicine, MedicineBatch, Shift, ShiftMember, SystemSetting  # noqa: E402
 from app.routers.admin import EXPENSE_CATEGORIES  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class ShiftSummaryTests(unittest.TestCase):
@@ -55,7 +56,7 @@ class ShiftSummaryTests(unittest.TestCase):
         try:
             b = (db.query(MedicineBatch).join(Medicine, Medicine.id == MedicineBatch.medicine_id)
                  .filter(MedicineBatch.branch_id == branch, MedicineBatch.status == "active", MedicineBatch.quantity > 5,
-                         MedicineBatch.expiry_date > date.today(), Medicine.requires_prescription == False).first())
+                         MedicineBatch.expiry_date > clock.today(), Medicine.requires_prescription == False).first())
             mid = b.medicine_id
             db.merge(SystemSetting(key="cash_out_approval_threshold", value="5"))
             db.commit()

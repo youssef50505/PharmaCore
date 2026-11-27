@@ -16,6 +16,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class SessionAttendanceGuardTests(unittest.TestCase):
@@ -26,7 +27,7 @@ class SessionAttendanceGuardTests(unittest.TestCase):
         db = SessionLocal()
         try:
             seed_database(db)
-            now = datetime.now()
+            now = clock.now()
             db.add(Attendance(user_id=2, branch_id=1, work_date=now.date(),
                               check_in=now - timedelta(hours=2), source="session", session_id=None))
             db.add(Attendance(user_id=2, branch_id=1, work_date=now.date(),
@@ -46,14 +47,14 @@ class SessionAttendanceGuardTests(unittest.TestCase):
 
     def test_session_row_refused_with_409(self):
         r = self.c.put(f"/api/attendance/{self.session_id}",
-                       json={"check_out": (datetime.now() - timedelta(hours=1)).isoformat()},
+                       json={"check_out": (clock.now() - timedelta(hours=1)).isoformat()},
                        headers=self.h)
         self.assertEqual(r.status_code, 409)
         self.assertIn("attendance_managed_by_sessions", r.json()["detail"])
 
     def test_manual_row_still_correctable(self):
         r = self.c.put(f"/api/attendance/{self.manual_id}",
-                       json={"check_out": (datetime.now() - timedelta(hours=4)).isoformat()},
+                       json={"check_out": (clock.now() - timedelta(hours=4)).isoformat()},
                        headers=self.h)
         self.assertEqual(r.status_code, 200)
 

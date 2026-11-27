@@ -26,6 +26,7 @@ from ..models import (
     Attendance,
     AuditLog,
     Branch,
+    CashOutRequest,
     Customer,
     Expense,
     Medicine,
@@ -60,6 +61,7 @@ from ..permissions import (
     CAPABILITIES,
     OVERRIDE_KEYS,
     ROLES,
+    can_see_expected_cash,
     can_see_profit,
     effective_roles,
     is_owner,
@@ -67,6 +69,7 @@ from ..permissions import (
     permissions_for,
     valid_role,
 )
+from .. import clock
 from ..settings_rules import audit_summary, validate_settings
 from ..alerts import MUTABLE_CATEGORIES, get_muted, scan_alerts, scan_if_due, set_muted, visible_notifications as _visible_notifications
 from ..search import escape_like, normalize_query
@@ -79,6 +82,7 @@ from ..services import (
     build_excel_report,
     build_pdf_report,
     money_float,
+    money_round,
     next_sequence_number,
     sanitize_csv_cell,
 )
@@ -97,7 +101,7 @@ SALES_EXPORT_CAP = 5000
 
 
 def _period(days: int, date_from: Optional[date], date_to: Optional[date]) -> tuple[date, date]:
-    end = date_to or date.today()
+    end = date_to or clock.today()
     start = date_from or (end - timedelta(days=days - 1))
     if start > end:
         raise HTTPException(status_code=400, detail="date_from must be before date_to")
@@ -246,8 +250,33 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
         raise HTTPException(status_code=404, detail="Branch not found")
     if not br.is_active and payload.branch_id != keep_branch_id:
         raise HTTPException(status_code=400, detail="هذا الفرع موقوف. مينفعش تتسجل عليه مصروفات جديدة. (Branch is deactivated.)")
-    if payload.expense_date and payload.expense_date > date.today() + timedelta(days=1):
+    if payload.expense_date and payload.expense_date > clock.today() + timedelta(days=1):
         raise HTTPException(status_code=400, detail="Expense date is in the future")
+
+
+def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exclude_id: Optional[int] = None) -> None:
+    """Staff with the finance capability follow the same cash-out approval limit as the shift drawer.
+
+    Cash above the limit (this person's cash expenses on that date plus this one) must go through the shift
+    cash-out request so the owner approves it. The owner, who sees the expected cash, is never limited.
+    """
+    from .shifts import _cash_out_threshold  # lazy: shifts imports this module's helpers elsewhere
+    if payload.payment_method != "cash" or payload.category == "supplier_payment" or can_see_expected_cash(user):
+        return
+    limit = _cash_out_threshold(db)
+    if limit <= 0:
+        return
+    day = payload.expense_date or date.today()
+    q = db.query(Expense).filter(Expense.recorded_by == user.id, Expense.payment_method == "cash",
+                                 Expense.category != "supplier_payment", Expense.expense_date == day)
+    if exclude_id:
+        q = q.filter(Expense.id != exclude_id)
+    already = sum((D(e.amount) for e in q.all()), Decimal("0"))
+    if already + money_round(D(payload.amount)) > limit:
+        raise HTTPException(
+            status_code=403,
+            detail=f"المصروف النقدي أعلى من حد الموافقة ({limit:.2f} جنيه). سجّله كطلب سحب من الدرج ليوافق عليه المالك. (Cash above the approval limit: send it as a shift cash-out request.)",
+        )
 
 
 @router.post("/api/finance/expenses")
@@ -264,18 +293,19 @@ def create_expense(
                .filter(Expense.branch_id == payload.branch_id, Expense.category == payload.category,
                        Expense.description == payload.description.strip(), Expense.amount == money_float(D(payload.amount)),
                        Expense.payment_method == payload.payment_method, Expense.reference_no == payload.reference_no,
-                       Expense.expense_date == (payload.expense_date or date.today()), Expense.recorded_by == current_user.id,
+                       Expense.expense_date == (payload.expense_date or clock.today()), Expense.recorded_by == current_user.id,
                        Expense.created_at >= window_start())
                .order_by(Expense.id.desc()).first())
         if dup:
             return {"id": dup.id, "amount": dup.amount}
+        _enforce_cash_threshold(db, payload, current_user)
         exp = Expense(
             branch_id=payload.branch_id,
             category=payload.category,
             description=payload.description.strip(),
             amount=money_float(D(payload.amount)),
             payment_method=payload.payment_method,
-            expense_date=payload.expense_date or date.today(),
+            expense_date=payload.expense_date or clock.today(),
             reference_no=payload.reference_no,
             recorded_by=current_user.id,
         )
@@ -312,6 +342,7 @@ def _update_expense_locked(expense_id, payload, db, current_user, if_match):
     if not if_match_ok(if_match, expense_etag(exp)):
         raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
     _check_expense(db, payload, keep_branch_id=exp.branch_id)
+    _enforce_cash_threshold(db, payload, current_user, exclude_id=exp.id)
     before = f"{exp.category} {exp.amount:.2f} {exp.expense_date}"
     exp.branch_id = payload.branch_id
     exp.category = payload.category
@@ -343,6 +374,7 @@ def _delete_expense_locked(expense_id, db, current_user, if_match):
     if not if_match_ok(if_match, expense_etag(exp)):
         raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
     log_audit(db, "EXPENSE_DELETED", "expense", str(exp.id), f"{exp.category} {exp.amount:.2f} {exp.expense_date} {exp.description}", user=current_user)
+    db.query(CashOutRequest).filter(CashOutRequest.expense_id == exp.id).update({"expense_id": None})
     db.delete(exp)
     db.commit()
     return {"deleted": True}
@@ -658,7 +690,7 @@ def _hours(a: Attendance) -> float:
     """Worked hours of one attendance record. An open record counts until now."""
     if not a.check_in:
         return 0.0
-    end = a.check_out or datetime.now()
+    end = a.check_out or clock.now()
     return round(max((end - a.check_in).total_seconds(), 0) / 3600, 2)
 
 
@@ -695,7 +727,7 @@ def sweep_auto_checkout(db: Session) -> int:
         grace_min = max(0, int(grace_row.value)) if grace_row else 120
     except ValueError:
         grace_min = 120
-    now = datetime.now()
+    now = clock.now()
     open_rows = (
         db.query(Attendance)
         .options(joinedload(Attendance.user))
@@ -767,7 +799,7 @@ def my_attendance(
     current_user: User = Depends(get_current_user),
 ):
     """My own hours for a month (default: this month). Every role can read this, nothing else."""
-    today = date.today()
+    today = clock.today()
     y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
     if not 1 <= m <= 12:
         raise HTTPException(status_code=400, detail="Invalid month.")
@@ -799,13 +831,13 @@ def toggle_my_attendance(
     from ..sessions import shared_mode_on
     if shared_mode_on(db):
         raise HTTPException(status_code=409, detail="attendance_managed_by_sessions")
-    today = date.today()
+    today = clock.today()
     rec = (
         db.query(Attendance)
         .filter(Attendance.user_id == current_user.id, Attendance.work_date == today)
         .first()
     )
-    now = datetime.now()
+    now = clock.now()
     if not rec:
         branch_id = current_user.branch_id
         if not branch_id:
@@ -864,7 +896,7 @@ def correct_attendance(
     new_out = _naive_utc(payload.check_out) if payload.check_out is not None else a.check_out
     if new_in is None:
         raise HTTPException(status_code=400, detail="A check-in time is required.")
-    now = datetime.now()
+    now = clock.now()
     if new_in > now or (new_out and new_out > now + timedelta(minutes=5)):
         raise HTTPException(status_code=400, detail="Attendance times cannot be in the future.")
     if new_out and new_out <= new_in:
@@ -1354,7 +1386,7 @@ def export_report(
     if report_type == "payables_aging" and not effective_roles(current_user) & {"admin"}:  # owner-only: supplier money
         raise HTTPException(status_code=403, detail="Permission denied.")
     ar = lang == "ar"
-    today = date.today()
+    today = clock.today()
 
     def nm(obj, en_attr="name_en", ar_attr="name_ar") -> str:
         if obj is None:
@@ -1667,7 +1699,7 @@ def export_report(
     if not rows:
         rows = [[val("No records found")] + [""] * (len(headers) - 1)]
 
-    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
     if ar:
         headers = [_AR_HEADERS.get(h, h) for h in headers]
         title = f"فارما كور: {_AR_TITLES[report_type]}" + (f" {att_title}" if att_title and report_type == "attendance" else "")
@@ -1802,7 +1834,7 @@ def list_branches(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    today = date.today()
+    today = clock.today()
     bq = db.query(Branch)
     if current_user.role != "admin" and current_user.branch_id:
         bq = bq.filter(Branch.id == current_user.branch_id)  # other branches' sales are not shown
@@ -1867,7 +1899,7 @@ def branch_overview(
     b = db.query(Branch).filter(Branch.id == branch_id).first()
     if not b:
         raise HTTPException(status_code=404, detail="الفرع غير موجود.")
-    today = date.today()
+    today = clock.today()
     today_start = datetime.combine(today, datetime.min.time())
     since = today_start - timedelta(days=29)
 
@@ -2380,7 +2412,7 @@ def restore_backup(
             if not pg_tools_available():
                 raise HTTPException(status_code=400, detail="pg_restore is not installed on this server.")
             with WRITE_LOCK:
-                ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                ts = clock.now().strftime("%Y%m%d_%H%M%S_%f")
                 safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}{DUMP_SUFFIX}"
                 db.close()
                 engine.dispose()
@@ -2394,7 +2426,7 @@ def restore_backup(
             if live_path is None:
                 raise HTTPException(status_code=400, detail="This is a SQLite backup; the server is running on PostgreSQL.")
             with WRITE_LOCK:
-                ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                ts = clock.now().strftime("%Y%m%d_%H%M%S_%f")
                 safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}.db"
                 if live_path.exists():
                     consistent_backup(live_path, safety_path)

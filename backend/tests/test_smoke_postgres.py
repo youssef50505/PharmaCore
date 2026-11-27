@@ -26,6 +26,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 @unittest.skipUnless(PG_URL, "set PHARMACORE_TEST_PG to a scratch postgres URL")
@@ -78,7 +79,7 @@ class PostgresSmoke(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
 
         # 4) payroll month report is computable for the admin
-        month = date.today().strftime("%Y-%m")
+        month = clock.today().strftime("%Y-%m")
         r = c.get(f"/api/attendance/report?month={month}", headers=h["admin"])
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn("employees", r.json())

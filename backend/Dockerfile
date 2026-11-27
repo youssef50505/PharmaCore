@@ -27,4 +27,7 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8000/api/health || exit 1
 # One worker by default. Raise WEB_CONCURRENCY only with PostgreSQL.
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY:-1} --proxy-headers --forwarded-allow-ips='*'"]
+# exec keeps uvicorn as PID 1: docker stop's SIGTERM reaches it directly and triggers the graceful
+# shutdown in app.main (background loops finish, pooled connections close). Without exec the shell
+# stays PID 1 and the signal never reaches uvicorn.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY:-1} --proxy-headers --forwarded-allow-ips='*'"]

@@ -16,6 +16,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, Leave, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class LeaveTests(unittest.TestCase):
@@ -50,7 +51,7 @@ class LeaveTests(unittest.TestCase):
 
     def test_crud_and_validation(self):
         uid = self._uid("cashier")
-        today = date.today()
+        today = clock.today()
         r = self.c.post("/api/leaves", json={"user_id": uid, "date_from": str(today), "date_to": str(today + timedelta(days=2)), "kind": "vacation", "note": "family"}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 200, r.text)
         lid = r.json()["id"]
@@ -75,7 +76,7 @@ class LeaveTests(unittest.TestCase):
 
     def test_permission_is_partial_day(self):
         uid = self._uid("assistant")
-        today = date.today()
+        today = clock.today()
         # permission needs hours and a single day
         r = self.c.post("/api/leaves", json={"user_id": uid, "date_from": str(today), "date_to": str(today), "kind": "permission"}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 400)
@@ -104,7 +105,7 @@ class LeaveTests(unittest.TestCase):
             db.close()
 
     def test_leave_day_is_not_absent(self):
-        today = date.today()
+        today = clock.today()
         y, m = (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
         uid = self._uid("cashier")
         db = SessionLocal()
