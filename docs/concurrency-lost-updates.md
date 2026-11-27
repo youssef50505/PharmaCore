@@ -33,6 +33,14 @@ have an `updated_at` column, so most tables have no version to compare against.
 - PostgreSQL: run on a real local PostgreSQL (pgserver) with `PHARMACORE_TEST_PG`. Both etag test files pass (11 tests). With the process lock
   removed on purpose, the simultaneous-save tests still pass, so the row lock (`FOR UPDATE`) alone gives one 200 and five 412.
 
+## Medicines, suppliers, customers (third step)
+- `PUT/DELETE /api/medicines/{id}` (DELETE = deactivate), `PUT /api/suppliers/{id}`, `PUT /api/customers/{id}` take `If-Match`; lists return `etag` per row.
+  Same helper, same rules (optional header, 412, check and write under WRITE_LOCK + FOR UPDATE). The PUT response carries the new `etag`.
+- Tags cover only the editable fields. Stock, batches and supplier balance are not in the medicine/supplier tag. The customer tag leaves out
+  `debt_balance` because sales and payments move it all day and would cause false conflicts (a test checks this). Debt edits stay last-write-wins, as before.
+- Purchase orders have no edit endpoint, so there is nothing to guard. `/api/medicines/{id}/image` is not guarded (no list tag for it).
+- PostgreSQL (pgserver): 7 tests pass, also with the process lock removed on purpose.
+
 ## Not done / next
-- Payroll bonus can use its `updated_at` directly. Teammate areas (medicines, customers, stock) are not touched.
-- `tests/test_system_status.py::test_migration_states` fails on current main in this sandbox too (migration list order); unrelated to this change.
+- Payroll bonus can use its `updated_at` directly. Customer debt edits and medicine image upload are still last-write-wins.
+- `tests/test_system_status.py::test_migration_states` can fail on main in some sandboxes (migration list order); it passed in the last full run.
