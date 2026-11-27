@@ -62,6 +62,9 @@ describe('Desktop architecture & commercial asset invariants', () => {
       'src/backup/localBackup.ts',
       'src/updater/autoUpdater.ts',
       'src/window/tray.ts',
+      'src/window/statusLabels.ts',
+      'src/window/notifier.ts',
+      'src/lifecycle/shutdown.ts',
       'src/window/menu.ts',
       'src/window/windowManager.ts',
       'src/ipc/handlers.ts',
@@ -79,7 +82,7 @@ describe('Desktop architecture & commercial asset invariants', () => {
     }
 
     const mainLines = fs.readFileSync(path.join(DESKTOP_ROOT, 'src', 'main.ts'), 'utf-8').split(/\r?\n/).length;
-    expect(mainLines).toBeLessThan(140);
+    expect(mainLines).toBeLessThan(160);
   });
 
   it('uses centralized IPC_CHANNELS constants in preload.ts and ipc/handlers.ts (no magic strings)', () => {

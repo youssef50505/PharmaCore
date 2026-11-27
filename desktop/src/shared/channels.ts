@@ -17,6 +17,12 @@ export const IPC_CHANNELS = {
   CHECK_FOR_UPDATES: 'pharmacore:check-for-updates',
   STATUS_CHANGED: 'pharmacore:status-changed',
   NAVIGATE: 'pharmacore:navigate',
+  GET_PRINTER_CALIBRATION: 'pharmacore:get-printer-calibration',
+  SAVE_PRINTER_CALIBRATION: 'pharmacore:save-printer-calibration',
+  PRINT_CALIBRATION_SLIP: 'pharmacore:print-calibration-slip',
+  SCANNER_SET_CAPTURE: 'pharmacore:scanner-set-capture',
+  SCANNER_DIAGNOSE: 'pharmacore:scanner-diagnose',
+  SCANNER_SCAN: 'pharmacore:scanner-scan',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
