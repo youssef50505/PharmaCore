@@ -62,6 +62,17 @@ def _isolate_module_state(request):
     # modules that imported BACKUP_DIR by name keep the pre-isolation value otherwise
     if hasattr(request.module, "BACKUP_DIR"):
         request.module.BACKUP_DIR = target
+    def _reset_export_guard():
+        # the export rate limit is per user id in process memory, and every module seeds user 1,
+        # so one-process runs used to hit 429 in later modules. Fresh budget per module.
+        try:
+            from app.guards import export_guard
+            export_guard.reset()
+        except Exception:
+            pass
+
     _clear_throttle()
+    _reset_export_guard()
     yield
     _clear_throttle()
+    _reset_export_guard()
