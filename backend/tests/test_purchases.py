@@ -360,7 +360,7 @@ class PurchaseTests(unittest.TestCase):
         try:
             n = db.query(Notification).filter(Notification.category == "payables_overdue").all()
             self.assertEqual(len(n), 1)
-            self.assertIn("200.00", n[0].title_en)
+            self.assertIn("200.00", n[0].message_en)
         finally:
             db.close()
         # pharmacist is not allowed
