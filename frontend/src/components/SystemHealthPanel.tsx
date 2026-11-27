@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Activity, Download, RefreshCw } from 'lucide-react';
 import { apiRequest, apiDownload } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatNum } from '../i18n';
 
 export interface SystemStatus {
   generated_at: string;
@@ -32,10 +33,10 @@ export function backupAgeText(hours: number | null, ar: boolean): string {
   if (hours < 1) return ar ? 'من أقل من ساعة' : 'less than an hour ago';
   if (hours < 48) {
     const h = Math.round(hours);
-    return ar ? `من ${h} ساعة` : `${h} h ago`;
+    return ar ? `من ${formatNum(h, 'ar')} ساعة` : `${h} h ago`;
   }
   const d = Math.round(hours / 24);
-  return ar ? `من ${d} يوم` : `${d} days ago`;
+  return ar ? `من ${formatNum(d, 'ar')} يوم` : `${d} days ago`;
 }
 
 export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: number }) {
@@ -80,7 +81,7 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
     {
       key: 'db',
       title: ar ? 'قاعدة البيانات' : 'Database',
-      value: data.database.size_mb === null ? '-' : `${data.database.size_mb.toFixed(2)} MB`,
+      value: data.database.size_mb === null ? '-' : `${formatNum(data.database.size_mb, lang, 2)} MB`,
       note: data.database.engine === 'postgresql' ? 'PostgreSQL' : 'SQLite',
       tone: 'neutral',
     },
@@ -89,7 +90,7 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
       title: ar ? 'آخر نسخة احتياطية' : 'Last backup',
       value: backupAgeText(data.last_backup.age_hours, ar),
       note: data.last_backup.count > 0
-        ? (ar ? `${data.last_backup.count} نسخة محفوظة` : `${data.last_backup.count} saved`)
+        ? (ar ? `${formatNum(data.last_backup.count, lang)} نسخة محفوظة` : `${formatNum(data.last_backup.count, lang)} saved`)
         : (ar ? 'اضغط "إنشاء نسخة احتياطية الآن"' : 'Use "Create Backup Snapshot Now"'),
       tone: backupTone(data.last_backup),
     },
@@ -115,7 +116,7 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
       value: mig.state === 'up_to_date'
         ? (ar ? 'محدّثة' : 'Up to date')
         : mig.state === 'pending'
-          ? (ar ? `${mig.pending.length} تحديث مستني` : `${mig.pending.length} pending`)
+          ? (ar ? `${formatNum(mig.pending.length, lang)} تحديث مستني` : `${formatNum(mig.pending.length, lang)} pending`)
           : (ar ? 'غير متتبّعة' : 'Not tracked'),
       note: mig.state === 'pending'
         ? (ar ? 'شغّل alembic upgrade head بعد نسخة احتياطية' : 'Run alembic upgrade head after a backup')
@@ -147,14 +148,14 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
           onClick={downloadDiagnostics}
           disabled={diagBusy}
           title={ar ? 'ملف واحد للدعم الفني: إصدارات، إعدادات من غير أسرار، آخر أخطاء. من غير أي بيانات عملاء أو مبيعات.' : 'One file for support: versions, config without secrets, recent errors. No customer or sales data.'}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-50"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-50"
         >
           <Download className="w-3.5 h-3.5" /> {ar ? 'تنزيل ملف التشخيص' : 'Download diagnostics'}
         </button>
         <button
           onClick={load}
           disabled={loading}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-50"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> {ar ? 'تحديث' : 'Refresh'}
         </button>

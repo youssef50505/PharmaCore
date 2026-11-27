@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FileDown } from 'lucide-react';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatPct } from '../i18n';
 
 const EXP_AR: Record<string, string> = { salaries: 'المرتبات', rent: 'الإيجار', utilities: 'المرافق', marketing: 'التسويق', maintenance: 'الصيانة', other: 'أخرى' };
 
@@ -32,7 +33,7 @@ export const ProfitLoss: React.FC = () => {
   };
   const change = (v: number | null | undefined) =>
     v === null || v === undefined ? <span className="text-slate-400 text-xs">{ar ? 'لا مقارنة' : 'no comparison'}</span> : (
-      <span className={`text-xs font-bold ${v >= 0 ? 'text-emerald-700' : 'text-rose-700'}`} dir="ltr">{v > 0 ? '+' : ''}{v}%</span>
+      <span className={`text-xs font-bold ${v >= 0 ? 'text-emerald-700' : 'text-rose-700'}`} dir="ltr">{formatPct(v, lang, true)}</span>
     );
   const line = (label: React.ReactNode, value: number, opts: { bold?: boolean; tone?: string; indent?: boolean; cmp?: React.ReactNode } = {}) => (
     <tr className={opts.bold ? 'bg-slate-50 font-bold' : ''}>
@@ -53,7 +54,7 @@ export const ProfitLoss: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2 print:hidden">
           <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
           {(['pdf', 'xlsx'] as const).map((f) => (
-            <button key={f} onClick={() => download(f)} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer">
+            <button key={f} onClick={() => download(f)} className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer">
               <FileDown className="w-4 h-4 text-teal-700" />
               {f === 'pdf' ? 'PDF' : 'Excel'}
             </button>
@@ -72,10 +73,10 @@ export const ProfitLoss: React.FC = () => {
           <tbody className="divide-y divide-slate-100">
             {line(`${ar ? 'الإيرادات' : 'Revenue'} (${d.invoices} ${ar ? 'فاتورة' : 'invoices'})`, d.revenue, { bold: true, tone: 'text-teal-700', cmp: change(p.revenue_change_pct) })}
             {line(ar ? 'تكلفة البضاعة المباعة' : 'Cost of goods sold', d.cogs, { indent: true })}
-            {line(`${ar ? 'إجمالي الربح' : 'Gross profit'} (${d.gross_margin_pct}%)`, d.gross_profit, { bold: true, cmp: change(p.gross_profit_change_pct) })}
+            {line(`${ar ? 'إجمالي الربح' : 'Gross profit'} (${formatPct(d.gross_margin_pct, lang)})`, d.gross_profit, { bold: true, cmp: change(p.gross_profit_change_pct) })}
             {d.expenses.map((e: any) => line(ar ? EXP_AR[e.category] || e.category : e.category, e.amount, { indent: true }))}
             {line(ar ? 'إجمالي المصروفات التشغيلية' : 'Total operating expenses', d.total_expenses, { bold: true, tone: 'text-amber-700' })}
-            {line(`${ar ? 'صافي الربح' : 'Net profit'} (${d.net_margin_pct}%)`, d.net_profit, { bold: true, tone: d.net_profit >= 0 ? 'text-emerald-700' : 'text-rose-700', cmp: change(p.net_profit_change_pct) })}
+            {line(`${ar ? 'صافي الربح' : 'Net profit'} (${formatPct(d.net_margin_pct, lang)})`, d.net_profit, { bold: true, tone: d.net_profit >= 0 ? 'text-emerald-700' : 'text-rose-700', cmp: change(p.net_profit_change_pct) })}
           </tbody>
         </table>
       </div>

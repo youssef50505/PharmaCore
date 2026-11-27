@@ -114,7 +114,7 @@ export const BranchesPage: React.FC = () => {
             </div>
             <div className="text-xs text-slate-500">{b.address} • {b.phone}</div>
             {user?.role === 'admin' && (
-              <button type="button" onClick={() => setDetail(b)} className="text-xs font-bold text-teal-700 hover:underline">
+              <button type="button" onClick={() => setDetail(b)} className="text-xs font-bold text-teal-700 hover:underline min-h-10 inline-flex items-center">
                 {lang === 'ar' ? 'تفاصيل وإدارة الفرع' : 'Branch details & settings'}
               </button>
             )}

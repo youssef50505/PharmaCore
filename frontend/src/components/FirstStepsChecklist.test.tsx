@@ -27,7 +27,7 @@ describe('FirstStepsChecklist', () => {
     mock({});
     render(<AppProvider><FirstStepsChecklist /></AppProvider>);
     await waitFor(() => expect(screen.getByTestId('first-steps')).toBeInTheDocument());
-    expect(screen.getByText(/فاضل 5 من 5/)).toBeInTheDocument();
+    expect(screen.getByText(/فاضل ٥ من ٥/)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('first-steps-dismiss'));
     expect(screen.queryByTestId('first-steps')).toBeNull();
     expect(localStorage.getItem('pharmacore_first_steps_dismissed')).toBe('1');
@@ -37,7 +37,7 @@ describe('FirstStepsChecklist', () => {
     localStorage.removeItem('pharmacore_first_steps_dismissed');
     mock({ meds: 3, users: 2, shifts: [{ status: 'open' }], rev: 50 });
     const { unmount } = render(<AppProvider><FirstStepsChecklist /></AppProvider>);
-    await waitFor(() => expect(screen.getByText(/فاضل 1 من 5/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/فاضل ١ من ٥/)).toBeInTheDocument());
     unmount();
     mock({ meds: 3, users: 2, shifts: [{ status: 'closed' }], rev: 50 });
     render(<AppProvider><FirstStepsChecklist /></AppProvider>);

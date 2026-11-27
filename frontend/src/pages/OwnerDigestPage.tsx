@@ -57,7 +57,7 @@ export const OwnerDigestPage: React.FC = () => {
               key={p}
               onClick={() => setPeriod(p)}
               aria-pressed={period === p}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${period === p ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
+              className={`px-3.5 py-1.5 min-h-10 rounded-lg text-xs font-bold cursor-pointer ${period === p ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
             >
               {p === 'daily' ? (ar ? 'يومي' : 'Daily') : (ar ? 'أسبوعي' : 'Weekly')}
             </button>
@@ -78,7 +78,7 @@ export const OwnerDigestPage: React.FC = () => {
         )}
         <button
           onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
         >
           <Printer className="w-4 h-4 text-teal-700" />
           {ar ? 'طباعة' : 'Print'}

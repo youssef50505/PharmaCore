@@ -119,7 +119,7 @@ export const FinancePage: React.FC = () => {
             <button
               key={d}
               onClick={() => { setDays(d); setDFrom(''); setDTo(''); }}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+              className={`px-3.5 py-1.5 min-h-10 rounded-lg text-xs font-bold cursor-pointer ${
                 days === d ? 'bg-teal-700 text-white' : 'text-slate-600'
               }`}
             >
@@ -134,7 +134,7 @@ export const FinancePage: React.FC = () => {
         </div>
         <button
           onClick={() => apiDownload('/api/reports/export?report_type=financial&fmt=pdf', 'financial_report.pdf')}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer"
         >
           <FileDown className="w-4 h-4" />
           {lang === 'ar' ? 'تصدير التقرير المالي PDF' : 'Financial PDF'}
@@ -276,7 +276,7 @@ export const FinancePage: React.FC = () => {
           </select>
           <input aria-label={tr('Search description', 'بحث في الوصف')} value={fText} onChange={(e) => setFText(e.target.value)} placeholder={tr('Search description', 'بحث في الوصف')} className="px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
           <span className="text-xs text-slate-500">{tr('Shown total', 'إجمالي المعروض')}: <b className="text-rose-600">{M(shownTotal)}</b></span>
-          <button onClick={exportCsv} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">CSV</button>
+          <button onClick={exportCsv} className="px-3 py-1.5 min-h-10 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">CSV</button>
         </div>
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
