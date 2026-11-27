@@ -1,12 +1,18 @@
 import { EventEmitter } from 'node:events';
 import type { BrowserWindow } from 'electron';
 import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   buildCashDrawerKickBytes,
   buildTestReceiptHtml,
   ESC_POS_DRAWER_KICK,
+  normalizeMargins,
   openCashDrawer,
+  printRawEscPos,
   printReceiptHtml,
+  receiptPrintableWidthMm,
   wrapReceiptHtml,
 } from '../src/hardware/printer';
 
@@ -122,5 +128,145 @@ describe('Commercial pharmacy thermal printing & cash drawer engine', () => {
     });
     expect(destroyed).toBe(true);
     expect(drawerKickedFor).toBe('XP-58');
+  });
+});
+
+describe('Receipt margin calibration and raw ESC/POS transport', () => {
+  it('applies calibrated gutters to the thermal page and keeps the content width inside the paper', () => {
+    const html = wrapReceiptHtml('<div>Receipt</div>', 80, {
+      leftMm: 2,
+      rightMm: 3,
+      topMm: 1.5,
+      bottomMm: 4,
+    });
+
+    expect(html).toContain('padding: 1.5mm 3mm 4mm 2mm;');
+    expect(html).toContain('width: 75mm;');
+    expect(html).toContain('@page { size: 80mm auto; margin: 0; }');
+  });
+
+  it('clamps margins to the supported range and never lets a slip collapse below 20mm', () => {
+    expect(normalizeMargins({ leftMm: -5, rightMm: 99, topMm: 2.46, bottomMm: Number.NaN })).toEqual({
+      leftMm: 0,
+      rightMm: 15,
+      topMm: 2.5,
+      bottomMm: 0,
+    });
+
+    expect(receiptPrintableWidthMm(80, { leftMm: 15, rightMm: 15 })).toBe(50);
+    expect(receiptPrintableWidthMm(58, { leftMm: 15, rightMm: 15 })).toBe(28);
+    expect(receiptPrintableWidthMm(58, { leftMm: 15, rightMm: 15, topMm: 0, bottomMm: 0 })).toBeGreaterThanOrEqual(20);
+  });
+
+  it('renders the receipt HTML with the calibrated margins when printing', async () => {
+    let loadedUrl = '';
+
+    class FakeBrowserWindow {
+      public webContents = Object.assign(new EventEmitter(), {
+        print: (_opts: Record<string, unknown>, cb: (ok: boolean, reason: string) => void) => cb(true, ''),
+      });
+
+      constructor(_opts: Record<string, unknown>) {}
+
+      async loadURL(url: string): Promise<void> {
+        loadedUrl = url;
+        setImmediate(() => this.webContents.emit('did-finish-load'));
+      }
+
+      isDestroyed(): boolean {
+        return false;
+      }
+
+      destroy(): void {}
+    }
+
+    const res = await printReceiptHtml(
+      '<div>Sale</div>',
+      { paperWidthMm: 58, margins: { leftMm: 2, rightMm: 2 } },
+      { printerName: 'XP-58', paperWidthMm: 58, autoOpenCashDrawer: false },
+      { BrowserWindowCtor: FakeBrowserWindow as unknown as typeof BrowserWindow }
+    );
+
+    expect(res).toEqual({ ok: true });
+    const decoded = decodeURIComponent(loadedUrl.replace('data:text/html;charset=utf-8,', ''));
+    expect(decoded).toContain('padding: 0mm 2mm 0mm 2mm;');
+    expect(decoded).toContain('width: 54mm;');
+  });
+
+  it('spools raw ESC/POS bytes through the Windows spooler with the document name', async () => {
+    const payload = Buffer.from([0x1b, 0x40, 0x41, 0x0a]);
+    let capturedEnv: NodeJS.ProcessEnv | undefined;
+    let invocations = 0;
+
+    const res = await printRawEscPos(
+      payload,
+      { deviceName: 'XP-80C', documentName: 'PharmaCore Calibration', copies: 2 },
+      {
+        platform: 'win32',
+        execFileFn: ((_file: string, _args: string[], opts: { env?: NodeJS.ProcessEnv }, cb: (e: Error | null, out: string, err: string) => void) => {
+          invocations += 1;
+          capturedEnv = opts.env;
+          cb(null, '', '');
+        }) as unknown as typeof import('node:child_process').execFile,
+      }
+    );
+
+    expect(res).toEqual({ ok: true });
+    expect(invocations).toBe(2);
+    expect(capturedEnv?.PHARMACORE_PRINTER_NAME).toBe('XP-80C');
+    expect(capturedEnv?.PHARMACORE_DOC_NAME).toBe('PharmaCore Calibration');
+    expect(Buffer.from(capturedEnv?.PHARMACORE_RAW_BYTES_B64 || '', 'base64')).toEqual(payload);
+  });
+
+  it('spools raw bytes to a Unix queue with lp -o raw and cleans up the temp file', async () => {
+    const payload = Buffer.from([0x1b, 0x40, 0x42, 0x0a]);
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pharmacore-raw-'));
+    let capturedArgs: string[] = [];
+    let fileBytes: Buffer | null = null;
+    let filePathSeen = '';
+
+    const res = await printRawEscPos(
+      payload,
+      { deviceName: 'XP-58' },
+      {
+        platform: 'linux',
+        tempDir,
+        execFileFn: ((file: string, args: string[], _opts: unknown, cb: (e: Error | null, out: string, err: string) => void) => {
+          expect(file).toBe('lp');
+          capturedArgs = args;
+          filePathSeen = args[args.length - 1];
+          fileBytes = fs.readFileSync(filePathSeen);
+          cb(null, 'request id is XP-58-42', '');
+        }) as unknown as typeof import('node:child_process').execFile,
+      }
+    );
+
+    expect(res).toEqual({ ok: true });
+    expect(capturedArgs.slice(0, 3)).toEqual(['-o', 'raw', '-d']);
+    expect(capturedArgs[3]).toBe('XP-58');
+    expect(fileBytes).toEqual(payload);
+    expect(fs.existsSync(filePathSeen)).toBe(false);
+    expect(fs.readdirSync(tempDir)).toEqual([]);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('rejects an empty raw payload and caps copies at ten', async () => {
+    const empty = await printRawEscPos(Buffer.alloc(0), {}, { platform: 'win32' });
+    expect(empty.ok).toBe(false);
+    expect(empty.error).toContain('Empty ESC/POS payload');
+
+    let invocations = 0;
+    await printRawEscPos(
+      Buffer.from([0x1b, 0x40]),
+      { copies: 50 },
+      {
+        platform: 'win32',
+        execFileFn: ((_f: string, _a: string[], _o: unknown, cb: (e: Error | null, out: string, err: string) => void) => {
+          invocations += 1;
+          cb(null, '', '');
+        }) as unknown as typeof import('node:child_process').execFile,
+      }
+    );
+    expect(invocations).toBe(10);
   });
 });
