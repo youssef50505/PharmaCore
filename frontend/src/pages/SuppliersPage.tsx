@@ -469,13 +469,13 @@ export const SuppliersPage: React.FC = () => {
               <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => { setSupModal(false); setEditSupplierId(null); }}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSaveSupplier} className="grid grid-cols-2 gap-3 text-sm">
-              <input required placeholder={lang === 'ar' ? 'الاسم بالإنجليزية *' : 'English Name *'} value={supForm.name_en} onChange={(e) => setSupForm({ ...supForm, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input required placeholder="الاسم بالعربية *" value={supForm.name_ar} onChange={(e) => setSupForm({ ...supForm, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder={lang === 'ar' ? 'جهة الاتصال' : 'Contact Person'} value={supForm.contact_person} onChange={(e) => setSupForm({ ...supForm, contact_person: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={supForm.phone} onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'Email'} value={supForm.email} onChange={(e) => setSupForm({ ...supForm, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder={lang === 'ar' ? 'شروط الدفع (مثال: صافي 30 يوم)' : 'Payment Terms (e.g. Net 30)'} value={supForm.payment_terms} onChange={(e) => setSupForm({ ...supForm, payment_terms: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder={lang === 'ar' ? 'العنوان' : 'Address'} value={supForm.address} onChange={(e) => setSupForm({ ...supForm, address: e.target.value })} className="col-span-2 px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'الاسم بالإنجليزية' : 'English Name'} required placeholder={lang === 'ar' ? 'الاسم بالإنجليزية *' : 'English Name *'} value={supForm.name_en} onChange={(e) => setSupForm({ ...supForm, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label="الاسم بالعربية" required placeholder="الاسم بالعربية *" value={supForm.name_ar} onChange={(e) => setSupForm({ ...supForm, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'جهة الاتصال' : 'Contact Person'} placeholder={lang === 'ar' ? 'جهة الاتصال' : 'Contact Person'} value={supForm.contact_person} onChange={(e) => setSupForm({ ...supForm, contact_person: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'التليفون' : 'Phone'} placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={supForm.phone} onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'البريد الإلكتروني' : 'Email'} placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'Email'} value={supForm.email} onChange={(e) => setSupForm({ ...supForm, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'شروط الدفع (مثال: صافي 30 يوم)' : 'Payment Terms (e.g. Net 30)'} placeholder={lang === 'ar' ? 'شروط الدفع (مثال: صافي 30 يوم)' : 'Payment Terms (e.g. Net 30)'} value={supForm.payment_terms} onChange={(e) => setSupForm({ ...supForm, payment_terms: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'العنوان' : 'Address'} placeholder={lang === 'ar' ? 'العنوان' : 'Address'} value={supForm.address} onChange={(e) => setSupForm({ ...supForm, address: e.target.value })} className="col-span-2 px-3 py-2 rounded-xl border border-slate-200" />
               <div className="col-span-2 flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => { setSupModal(false); setEditSupplierId(null); }} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'حفظ المورد' : 'Save Supplier'}</button>
@@ -495,18 +495,18 @@ export const SuppliersPage: React.FC = () => {
             </div>
             <form onSubmit={handleCreatePO} className="space-y-4 text-sm">
               <div className="grid grid-cols-2 gap-3">
-                <select required value={poForm.supplier_id} onChange={(e) => setPoForm({ ...poForm, supplier_id: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                <select aria-label={lang === 'ar' ? 'المورد' : 'Supplier'} required value={poForm.supplier_id} onChange={(e) => setPoForm({ ...poForm, supplier_id: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                   <option value="">-- Select Supplier --</option>
                   {suppliers.map((s) => <option key={s.id} value={s.id}>{pick(s.name_en, s.name_ar)}</option>)}
                 </select>
-                <select value={poForm.branch_id} onChange={(e) => setPoForm({ ...poForm, branch_id: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                <select aria-label={lang === 'ar' ? 'الفرع' : 'Branch'} value={poForm.branch_id} onChange={(e) => setPoForm({ ...poForm, branch_id: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                   {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
                 </select>
               </div>
               <div className="space-y-2">
                 {poForm.items.map((item, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                    <select
+                    <select aria-label={lang === 'ar' ? 'الدواء' : 'Medicine'}
                       required
                       value={item.medicine_id}
                       onChange={(e) => {
@@ -520,7 +520,7 @@ export const SuppliersPage: React.FC = () => {
                       <option value="">-- Medicine --</option>
                       {medicines.map((m) => <option key={m.id} value={m.id}>{pick(m.name_en, m.name_ar)}</option>)}
                     </select>
-                    <input
+                    <input aria-label={lang === 'ar' ? 'الكمية' : 'Quantity'}
                       type="number"
                       min={1}
                       value={item.quantity_ordered}
@@ -532,7 +532,7 @@ export const SuppliersPage: React.FC = () => {
                       placeholder={lang === 'ar' ? 'الكمية' : 'Qty'}
                       className="col-span-3 px-2.5 py-2 rounded-xl border border-slate-200 text-xs"
                     />
-                    <input
+                    <input aria-label={lang === 'ar' ? 'التكلفة' : 'Unit cost'}
                       type="number"
                       step="0.01"
                       value={item.unit_cost}
@@ -554,7 +554,7 @@ export const SuppliersPage: React.FC = () => {
                   {lang === 'ar' ? '+ إضافة صنف آخر' : '+ Add another item'}
                 </button>
               </div>
-              <input placeholder={lang === 'ar' ? 'ملاحظات الأمر' : 'Order Notes'} value={poForm.notes} onChange={(e) => setPoForm({ ...poForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'ملاحظات الأمر' : 'Order Notes'} placeholder={lang === 'ar' ? 'ملاحظات الأمر' : 'Order Notes'} value={poForm.notes} onChange={(e) => setPoForm({ ...poForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setPoModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'إنشاء الأمر' : 'Create Order'}</button>
@@ -576,7 +576,7 @@ export const SuppliersPage: React.FC = () => {
               {receiveLines.map((l, idx) => (
                 <div key={l.item_id} className="grid grid-cols-12 gap-2 items-center p-3 rounded-xl bg-slate-50">
                   <div className="col-span-4 font-bold">{l.name}</div>
-                  <input
+                  <input aria-label={lang === 'ar' ? 'الكمية المستلمة' : 'Quantity received'}
                     type="number"
                     min={1}
                     value={l.quantity_received}
@@ -587,7 +587,7 @@ export const SuppliersPage: React.FC = () => {
                     }}
                     className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white"
                   />
-                  <input
+                  <input aria-label={lang === 'ar' ? 'رقم التشغيلة' : 'Batch number'}
                     required
                     value={l.batch_number}
                     onChange={(e) => {
@@ -598,7 +598,7 @@ export const SuppliersPage: React.FC = () => {
                     placeholder={lang === 'ar' ? 'رقم التشغيلة' : 'Batch #'}
                     className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-mono"
                   />
-                  <input
+                  <input aria-label={lang === 'ar' ? 'تاريخ الانتهاء' : 'Expiry date'}
                     type="date"
                     required
                     value={l.expiry_date}
@@ -631,18 +631,18 @@ export const SuppliersPage: React.FC = () => {
             <form onSubmit={handlePaySupplier} className="space-y-3 text-sm">
               <div>
                 <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'المبلغ (ج.م)' : 'Amount (EGP)'}</label>
-                <input type="number" step="0.01" required value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <input aria-label={lang === 'ar' ? 'المبلغ' : 'Amount'} type="number" step="0.01" required value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'طريقة الدفع' : 'Payment Method'}</label>
-                <select value={payForm.payment_method} onChange={(e) => setPayForm({ ...payForm, payment_method: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                <select aria-label={lang === 'ar' ? 'طريقة الدفع' : 'Payment method'} value={payForm.payment_method} onChange={(e) => setPayForm({ ...payForm, payment_method: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
                   <option value="bank_transfer">{lang === 'ar' ? 'تحويل بنكي' : 'Bank Transfer'}</option>
                   <option value="cash">{lang === 'ar' ? 'نقدي' : 'Cash'}</option>
                   <option value="cheque">{lang === 'ar' ? 'شيك' : 'Cheque'}</option>
                   <option value="instapay">{lang === 'ar' ? 'إنستاباي' : 'InstaPay'}</option>
                 </select>
               </div>
-              <input placeholder={lang === 'ar' ? 'الرقم المرجعي' : 'Reference Number'} value={payForm.reference_no} onChange={(e) => setPayForm({ ...payForm, reference_no: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'الرقم المرجعي' : 'Reference Number'} placeholder={lang === 'ar' ? 'الرقم المرجعي' : 'Reference Number'} value={payForm.reference_no} onChange={(e) => setPayForm({ ...payForm, reference_no: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setPaySupplier(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'تأكيد الدفع' : 'Confirm Payment'}</button>
@@ -708,7 +708,7 @@ export const SuppliersPage: React.FC = () => {
                 <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'مرتجع للمورد (إشعار دائن)' : 'Return to Supplier (Credit Note)'}</h4>
                 {statement.batches && statement.batches.length > 0 ? (
                   <form onSubmit={handleReturn} className="grid grid-cols-12 gap-2 text-xs">
-                    <select required value={returnForm.batch_id} onChange={(e) => setReturnForm({ ...returnForm, batch_id: e.target.value })} className="col-span-12 sm:col-span-5 px-2.5 py-2 rounded-xl border border-slate-200 bg-white">
+                    <select aria-label={lang === 'ar' ? 'التشغيلة' : 'Batch'} required value={returnForm.batch_id} onChange={(e) => setReturnForm({ ...returnForm, batch_id: e.target.value })} className="col-span-12 sm:col-span-5 px-2.5 py-2 rounded-xl border border-slate-200 bg-white">
                       <option value="">{lang === 'ar' ? '-- اختر التشغيلة --' : '-- Select batch --'}</option>
                       {statement.batches.map((b: any) => (
                         <option key={b.batch_id} value={b.batch_id}>
@@ -716,8 +716,8 @@ export const SuppliersPage: React.FC = () => {
                         </option>
                       ))}
                     </select>
-                    <input type="number" min={1} required value={returnForm.quantity} onChange={(e) => setReturnForm({ ...returnForm, quantity: Number(e.target.value) })} className="col-span-4 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200" />
-                    <input required placeholder={lang === 'ar' ? 'السبب' : 'Reason'} value={returnForm.reason} onChange={(e) => setReturnForm({ ...returnForm, reason: e.target.value })} className="col-span-8 sm:col-span-3 px-2.5 py-2 rounded-xl border border-slate-200" />
+                    <input aria-label={lang === 'ar' ? 'الكمية' : 'Quantity'} type="number" min={1} required value={returnForm.quantity} onChange={(e) => setReturnForm({ ...returnForm, quantity: Number(e.target.value) })} className="col-span-4 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200" />
+                    <input aria-label={lang === 'ar' ? 'السبب' : 'Reason'} required placeholder={lang === 'ar' ? 'السبب' : 'Reason'} value={returnForm.reason} onChange={(e) => setReturnForm({ ...returnForm, reason: e.target.value })} className="col-span-8 sm:col-span-3 px-2.5 py-2 rounded-xl border border-slate-200" />
                     <button type="submit" className="col-span-12 sm:col-span-2 px-3 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer">{lang === 'ar' ? 'مرتجع' : 'Return'}</button>
                   </form>
                 ) : (

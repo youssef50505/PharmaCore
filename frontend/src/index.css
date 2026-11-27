@@ -41,20 +41,29 @@ aside :focus-visible {
   background: #94a3b8;
 }
 
-/* Print styling for receipts and barcode labels */
+/* Print styling for receipts, slips and barcode labels: keep only the print area,
+   in normal flow so long content paginates instead of clipping to one page. */
 @media print {
-  body * {
-    visibility: hidden;
-  }
-  .print-area,
-  .print-area * {
-    visibility: visible;
+  body *:not(:has(.print-area)):not(.print-area):not(.print-area *) {
+    display: none !important;
   }
   .print-area {
-    position: absolute;
-    inset: 0;
     width: 100%;
+    margin: 0;
     background: white;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .print-area > * {
+    break-inside: avoid;
+  }
+  /* Receipts/slips can sit inside fixed/scrollable containers (e.g. modals);
+     flatten their ancestors so print paginates instead of clipping. */
+  body *:has(.print-area) {
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
   }
 }
 

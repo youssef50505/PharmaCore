@@ -60,9 +60,9 @@ class RolesTests(unittest.TestCase):
         self.assertTrue(self.me["admin"]["permissions"]["see_profit"])
         for r in ("shift_manager", "pharmacist", "assistant", "cashier", "delivery"):
             self.assertFalse(self.me[r]["permissions"]["see_profit"], r)
-        self.assertTrue(self.me["shift_manager"]["permissions"]["close_shift"])
-        self.assertTrue(self.me["pharmacist"]["permissions"]["close_shift"])
-        self.assertFalse(self.me["assistant"]["permissions"]["close_shift"])
+        # Owner's rule: any role that works a shift can close it.
+        for r in ("shift_manager", "pharmacist", "assistant", "cashier", "delivery"):
+            self.assertTrue(self.me[r]["permissions"]["close_shift"], r)
 
     def test_dashboard_hides_profit_for_everyone_but_admin(self):
         adm = self.get("admin", "/api/dashboard/summary").json()

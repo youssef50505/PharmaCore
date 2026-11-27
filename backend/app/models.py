@@ -487,6 +487,14 @@ class AuditLog(Base):
     created_at = Column(DateTime, default=local_now, index=True)
 
 
+class LoginThrottle(Base):
+    __tablename__ = "login_throttle"
+
+    key = Column(String(190), primary_key=True)
+    failures = Column(Integer, default=0)
+    last_failure = Column(Float, default=0.0)
+
+
 class SystemSetting(Base):
     __tablename__ = "system_settings"
 

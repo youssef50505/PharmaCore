@@ -84,6 +84,15 @@ export const IdleLock: React.FC = () => {
     if (cfg.on && !cfg.pinRequired) setMode('password');
   }, [cfg.on, cfg.pinRequired]);
 
+  // someone else switched in (from the lock screen or elsewhere): the lock belongs to the
+  // previous person's session, so drop it for the new person
+  const userId = user?.id;
+  useEffect(() => {
+    setLocked(false);
+    setSecret('');
+    setErr('');
+  }, [userId]);
+
   if (!cfg.on || !user || !locked) return null;
 
   const unlock = async (e: React.FormEvent) => {
