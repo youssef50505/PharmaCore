@@ -67,9 +67,9 @@ export const HoursPage: React.FC = () => {
           <h3 className="font-bold text-slate-900 flex items-center gap-2"><Clock className="w-5 h-5 text-teal-700" />{ar ? 'ساعات عملي' : 'My Hours'}</h3>
           <p className="text-xs text-slate-500">{user ? `${user.username} • ${t(`role_${user.role}`)}` : ''}</p>
         </div>
-<div className="flex items-center gap-2">
+<div className="flex items-center flex-wrap gap-2 max-w-full">
           {user?.role === 'admin' && <PayslipButton month={month} />}
-                  <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => setMonth(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+                  <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => setMonth(e.target.value)} className="min-w-0 max-w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </div>
       </div>
 
