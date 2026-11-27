@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { DesktopControlPanel } from '@/modules/platform/components/DesktopControlPanel';
@@ -70,6 +70,45 @@ function createDesktopMock(overrides: Partial<DesktopBridge> = {}): DesktopBridg
       releaseUrl: 'https://releases.pharmacore.local/v2.1.0',
       notes: 'Thermal printer reliability fixes',
     })),
+    getPrinterCalibration: vi.fn(async () => ({
+      paperWidthMm: 80 as const,
+      margins: { leftMm: 0, rightMm: 0, topMm: 0, bottomMm: 0 },
+      horizontalOffsetDots: 0,
+      arabicCodePage: 31,
+      rawMode: false,
+    })),
+    savePrinterCalibration: vi.fn(async (partial) => ({
+      paperWidthMm: 80 as const,
+      margins: { leftMm: 0, rightMm: 0, topMm: 0, bottomMm: 0, ...(partial.margins || {}) },
+      horizontalOffsetDots: partial.horizontalOffsetDots ?? 0,
+      arabicCodePage: partial.arabicCodePage ?? 31,
+      rawMode: partial.rawMode ?? false,
+      updatedAt: '2026-11-27T10:00:00.000Z',
+    })),
+    printCalibrationSlip: vi.fn(async () => ({ ok: true })),
+    setScannerCapture: vi.fn(async () => ({ ok: true })),
+    diagnoseScanner: vi.fn(async () => ({
+      keystrokes: 30,
+      durationMs: 120,
+      averageGapMs: 4,
+      maxGapMs: 9,
+      charsPerSecond: 241,
+      looksLikeScanner: true,
+      verdict: 'Scanner detected: 30 keystrokes at ~241 chars/s, GS1 payload parsed.',
+      raw: '01062210340300141727033110B1',
+      scan: {
+        isGs1: true,
+        gtin: '06221034030014',
+        ean13: '6221034030014',
+        expiryDate: '2027-03-31',
+        batchNumber: 'B1',
+        serialNumber: '',
+        isExpired: false,
+        checkDigitValid: true,
+        warnings: [],
+      },
+    })),
+    onScannerScan: vi.fn(() => () => {}),
     onStatusChange: vi.fn(() => () => {}),
     onNavigate: vi.fn(() => () => {}),
     ...overrides,
@@ -170,4 +209,79 @@ describe('DesktopControlPanel', () => {
     await waitFor(() => expect(bridge.getLogs).toHaveBeenCalledWith('desktop', 120));
     expect(await screen.findByText(/Electron shell ready/)).toBeInTheDocument();
   }, 15_000);
+});
+
+describe('DesktopControlPanel printer calibration and scanner diagnostics', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
+    delete window.pharmacoreDesktop;
+  });
+
+  afterEach(() => {
+    delete window.pharmacoreDesktop;
+    vi.restoreAllMocks();
+  });
+
+  it('saves measured gutters, prints the calibration slip, and renders a captured GS1 scan', async () => {
+    const mock = createDesktopMock();
+    let scanCallback: ((payload: unknown) => void) | null = null;
+    mock.onScannerScan = vi.fn((cb: (payload: unknown) => void) => {
+      scanCallback = cb;
+      return () => {};
+    }) as unknown as DesktopBridge['onScannerScan'];
+    window.pharmacoreDesktop = mock;
+
+    const user = userEvent.setup();
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+
+    await waitFor(() => expect(mock.getPrinterCalibration).toHaveBeenCalled());
+
+    const left = await screen.findByLabelText('Left margin (mm)');
+    await user.clear(left);
+    await user.type(left, '3');
+    await user.click(screen.getByRole('button', { name: /Save calibration/i }));
+
+    await waitFor(() => expect(mock.savePrinterCalibration).toHaveBeenCalled());
+    expect(vi.mocked(mock.savePrinterCalibration).mock.calls[0][0].margins?.leftMm).toBe(3);
+
+    await user.click(screen.getByRole('button', { name: /Print calibration slip/i }));
+    await waitFor(() =>
+      expect(mock.printCalibrationSlip).toHaveBeenCalledWith({ deviceName: 'XP-80C', paperWidthMm: 80 })
+    );
+
+    await user.click(screen.getByRole('button', { name: /Start scanner capture/i }));
+    await waitFor(() => expect(mock.setScannerCapture).toHaveBeenCalledWith(true));
+    expect(screen.getByRole('button', { name: /Stop scanner capture/i })).toBeInTheDocument();
+
+    await act(async () => {
+      scanCallback?.({
+        raw: '01062210340300141727033110B1',
+        durationMs: 120,
+        keystrokes: 30,
+        samples: [{ key: '0', at: 1000 }],
+        scan: {
+          isGs1: true,
+          gtin: '06221034030014',
+          ean13: '6221034030014',
+          expiryDate: '2027-03-31',
+          batchNumber: 'B1',
+          serialNumber: '',
+          isExpired: false,
+          checkDigitValid: true,
+          warnings: [],
+        },
+      });
+    });
+
+    const reading = await screen.findByTestId('scanner-reading');
+    expect(reading).toHaveTextContent('06221034030014');
+    expect(reading).toHaveTextContent('2027-03-31');
+    expect(reading).toHaveTextContent('B1');
+    expect(reading).toHaveTextContent('GS1 payload parsed');
+  });
 });
