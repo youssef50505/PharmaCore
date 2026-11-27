@@ -40,7 +40,7 @@ _DEFAULT_BACKUPS.mkdir(parents=True, exist_ok=True)
 @pytest.fixture(scope="module", autouse=True)
 def _isolate_module_state(request):
     import app.database as db_mod
-    import app.routers.admin as admin_mod
+    import app.routers.backup_api as backup_api_mod
     from app.models import LoginThrottle
 
     def _clear_throttle():
@@ -58,7 +58,7 @@ def _isolate_module_state(request):
     target = getattr(request.module, "TEST_BACKUP_DIR", _DEFAULT_BACKUPS)
     Path(target).mkdir(parents=True, exist_ok=True)
     db_mod.BACKUP_DIR = target
-    admin_mod.BACKUP_DIR = target
+    backup_api_mod.BACKUP_DIR = target
     # modules that imported BACKUP_DIR by name keep the pre-isolation value otherwise
     if hasattr(request.module, "BACKUP_DIR"):
         request.module.BACKUP_DIR = target

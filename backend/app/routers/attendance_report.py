@@ -24,6 +24,7 @@ from ..schemas import PayrollBonusIn
 from ..security import get_current_user, log_audit, require_roles
 from ..session_hours import _union_seconds
 from .. import clock
+from .attendance import sweep_auto_checkout
 
 router = APIRouter()
 DEFAULT_WEEKLY_OFF = {4}  # Python weekday(): Friday
@@ -291,8 +292,6 @@ def attendance_report(
 ):
     if not has_role(current_user, "admin", "shift_manager"):
         raise HTTPException(status_code=403, detail="Not allowed.")
-    from .admin import sweep_auto_checkout  # local import: admin must not import this module back
-
     sweep_auto_checkout(db)
     return build_report(db, current_user, month, branch_id, grace)
 
