@@ -495,6 +495,22 @@ class LoginThrottle(Base):
     last_failure = Column(Float, default=0.0)
 
 
+class PayrollBonus(Base):
+    """Manual monthly bonus the owner adds after reviewing an employee's month. Optional, never automatic."""
+    __tablename__ = "payroll_bonuses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    month = Column(String(7), nullable=False, index=True)  # "2026-11"
+    amount = Column(Float, nullable=False, default=0.0)
+    note = Column(String(255), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+    updated_at = Column(DateTime, default=local_now, onupdate=local_now)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
 class SystemSetting(Base):
     __tablename__ = "system_settings"
 
