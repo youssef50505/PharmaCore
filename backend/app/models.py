@@ -14,6 +14,7 @@ from sqlalchemy import (
     event,
     text,
 )
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import relationship
 from .database import Base
 from . import db_constraints
@@ -724,3 +725,15 @@ def _rota_constraint_ddl(target, connection, **kw):
 
 
 event.listen(RotaEntry.__table__, "after_create", _rota_constraint_ddl)
+
+
+def _trgm_search_ddl(target, connection, **kw):
+    """Fresh PostgreSQL installs get the search indexes once both tables exist (existing ones use migration 0006)."""
+    if connection.dialect.name == "postgresql":
+        from . import search_indexes
+        names = set(sa_inspect(connection).get_table_names())
+        if set(search_indexes.TRGM_COLUMNS) <= names:
+            search_indexes.create_all(connection)
+
+
+event.listen(Base.metadata, "after_create", _trgm_search_ddl)
