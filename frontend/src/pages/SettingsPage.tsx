@@ -104,7 +104,7 @@ export const SettingsPage: React.FC = () => {
     const sure = window.confirm(lang === 'ar'
       ? 'هيمسح كل البيانات الحالية ويرجّع بيانات العرض التجريبي. متأكد؟'
       : 'This wipes all current data and restores the demo dataset. Sure?');
-    if (!sure) return;
+    if (!sure || resettingDemo) return;
     setResettingDemo(true);
     try {
       await apiRequest('/api/admin/reset-demo-data', { method: 'POST' });
@@ -122,17 +122,21 @@ export const SettingsPage: React.FC = () => {
   const [drvPhone, setDrvPhone] = useState('');
   const loadDrivers = () => apiRequest<any[]>('/api/drivers', { signal: mountSignal }).then(setDrivers).catch(() => {});
   useEffect(() => { loadDrivers(); }, []);
-  const addDriver = async (e: React.FormEvent) => {
+  const addDriver = (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      await apiRequest('/api/drivers', { method: 'POST', body: JSON.stringify({ name: drvName, phone: drvPhone }) });
-      setDrvName(''); setDrvPhone(''); loadDrivers();
-    } catch (err: any) { notify(err.message, 'error'); }
+    const name = drvName.trim();
+    if (!name) return;
+    return guard(async () => {
+      try {
+        await apiRequest('/api/drivers', { method: 'POST', body: JSON.stringify({ name, phone: drvPhone.trim() }) });
+        setDrvName(''); setDrvPhone(''); loadDrivers();
+      } catch (err: any) { notify(err.message, 'error'); }
+    });
   };
-  const toggleDriver = async (d: any) => {
+  const toggleDriver = (d: any) => guard(async () => {
     try { await apiRequest(`/api/drivers/${d.id}`, { method: 'PUT', body: JSON.stringify({ is_active: !d.is_active }) }); loadDrivers(); }
     catch (err: any) { notify(err.message, 'error'); }
-  };
+  });
 
   const setField = (k: string, v: string) => setSettings((prev) => ({ ...prev, [k]: v }));
 
