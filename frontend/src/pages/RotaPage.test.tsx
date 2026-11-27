@@ -25,7 +25,7 @@ describe('Rota', () => {
       if (url.includes('/api/rota/mine')) return Promise.resolve(json(200, { entries: [slot(1, 5)] }));
       if (url.includes('/api/rota') && init?.method === 'POST') return postStatus === 409 ? Promise.resolve(json(409, { detail: 'Overlaps another slot: Monday 09:00-13:00.' })) : Promise.resolve(json(200, slot(3, 5)));
       if (url.includes('/api/rota')) return Promise.resolve(json(200, { entries: [slot(1, 5), slot(2, 4, [{ code: 'day_off', message_ar: 'هذا اليوم هو إجازته الأسبوعية', message_en: 'Weekly day off' }])] }));
-      if (url.includes('/api/users')) return Promise.resolve(json(200, [{ id: 5, full_name_en: 'Mona', full_name_ar: 'منى', is_active: true }]));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, [{ id: 5, full_name_en: 'Mona', full_name_ar: 'منى', is_active: true }, { id: 6, full_name_en: 'Sara', full_name_ar: 'سارة', is_active: true }]));
       return Promise.resolve(json(200, []));
     }));
   });
@@ -51,6 +51,19 @@ describe('Rota', () => {
     await user.selectOptions(screen.getByLabelText('الموظف'), '5');
     await user.click(screen.getByRole('button', { name: 'إضافة موعد' }));
     expect(await screen.findByText('الموعد بيتعارض مع موعد تاني لنفس الموظف')).toBeInTheDocument();
+  });
+
+  it('copies a schedule to another employee and syncs the weekly off', async () => {
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    const user = userEvent.setup();
+    render(<AppProvider><RotaPage /></AppProvider>);
+    await screen.findAllByTestId('rota-slot');
+    await user.selectOptions(screen.getByLabelText('نسخ جدول منى إلى'), '6');
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/api/rota/copy'))).toBe(true));
+    expect(JSON.parse(String(calls.find((c) => c.url.includes('/api/rota/copy'))!.init!.body))).toEqual({ from_user_id: 5, to_user_id: 6, replace: true });
+    await user.click(screen.getByRole('button', { name: 'الإجازة = الأيام الفاضية' }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/api/rota/sync-weekly-off'))).toBe(true));
+    expect(JSON.parse(String(calls.find((c) => c.url.includes('sync-weekly-off'))!.init!.body))).toEqual({ user_id: 5, direction: 'rota_to_off' });
   });
 
   it('employee view lists own days and hides itself when there are no slots', async () => {

@@ -85,3 +85,36 @@ describe('ShiftsPage close summary', () => {
     await waitFor(() => expect(screen.getByTestId('close-summary').textContent).toMatch(/Mona/));
   });
 });
+
+describe('ShiftsPage drawer by person', () => {
+  const mk = (role: string, withTable: boolean) => {
+    const shift: any = {
+      id: 4, status: 'open', opened_at: new Date().toISOString(), opened_by: { en: 'A', ar: 'أ' }, branch_name_en: 'Main', branch_name_ar: 'ر',
+      can_close: true, members: [], handovers: [], opening_cash: 100, expected_cash: undefined,
+      figures: { sales_total: 50, invoices: 1, by_method: [], expected_cash: 140, cash_sales: 50, cash_refunds: 0, cash_expenses: 10, cash_supplier_payments: 0 },
+    };
+    if (withTable) shift.by_person = [{ user_id: 5, name: { en: 'Sara', ar: 'سارة' }, session_ids: [12], cash_sales: 50, cash_refunds: 0, cash_expenses: 10, cash_supplier_payments: 0, net: 40 }];
+    const user = { id: 1, username: role, full_name_en: 'T', full_name_ar: 'ت', role, branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true, see_expected_cash: role === 'admin' } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift, can_open: true }));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+  };
+
+  it('shows the owner who moved cash, with session numbers', async () => {
+    mk('admin', true);
+    await waitFor(() => expect(screen.getByTestId('drawer-by-person')).toBeTruthy());
+    expect(screen.getByTestId('drawer-by-person').textContent).toMatch(/Sara|سارة/);
+    expect(screen.getByTestId('drawer-by-person').textContent).toContain('#12');
+  });
+
+  it('shows nothing of the kind to a shift manager', async () => {
+    mk('shift_manager', false);
+    await waitFor(() => expect(screen.getByText(/Shift sales|مبيعات الشفت/)).toBeTruthy());
+    expect(screen.queryByTestId('drawer-by-person')).toBeNull();
+  });
+});

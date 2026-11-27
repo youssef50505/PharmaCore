@@ -120,6 +120,45 @@ class RotaTests(unittest.TestCase):
         rows = self.c.get(f"/api/rota?user_id={self.pharm}", headers=self.h["admin"]).json()["entries"]
         self.assertTrue(all(any(w["code"] == "week_hours" for w in e["warnings"]) for e in rows))
 
+    def test_copy_employee_and_day(self):
+        self.add(self.cashier, 5, "09:00", "17:00")
+        self.add(self.cashier, 6, "09:00", "17:00")
+        r = self.c.post("/api/rota/copy", json={"from_user_id": self.cashier, "to_user_id": self.pharm}, headers=self.h["admin"])
+        self.assertEqual(r.json(), {"copied": 2})
+        again = self.c.post("/api/rota/copy", json={"from_user_id": self.cashier, "to_user_id": self.pharm}, headers=self.h["admin"])
+        self.assertEqual(again.status_code, 409)
+        ok = self.c.post("/api/rota/copy", json={"from_user_id": self.cashier, "to_user_id": self.pharm, "replace": True}, headers=self.h["admin"])
+        self.assertEqual(ok.json(), {"copied": 2})
+        rows = self.c.get(f"/api/rota?user_id={self.pharm}", headers=self.h["admin"]).json()["entries"]
+        self.assertEqual(len(rows), 2)
+        d = self.c.post("/api/rota/copy", json={"from_user_id": self.cashier, "from_weekday": 5, "to_weekdays": [0, 1, 2]}, headers=self.h["admin"])
+        self.assertEqual(d.json(), {"copied": 3})
+        mine = self.c.get(f"/api/rota?user_id={self.cashier}", headers=self.h["admin"]).json()["entries"]
+        self.assertEqual(sorted(e["weekday"] for e in mine), [0, 1, 2, 5, 6])
+        self.assertEqual(self.c.post("/api/rota/copy", json={"from_user_id": self.cashier, "to_user_id": self.pharm}, headers=self.h["cashier"]).status_code, 403)
+        self.assertEqual(self.c.post("/api/rota/copy", json={"from_user_id": self.cashier, "to_user_id": self.cashier}, headers=self.h["admin"]).status_code, 422)
+        self.assertEqual(self.c.post("/api/rota/copy", json={"from_user_id": self.cashier, "from_weekday": 3, "to_weekdays": [4]}, headers=self.h["admin"]).status_code, 422)
+
+    def test_sync_weekly_off_both_ways(self):
+        for d in (5, 6, 0, 1, 2):
+            self.add(self.cashier, d, "09:00", "17:00")
+        self.add(self.cashier, 4, "10:00", "14:00")  # Friday, the weekly off
+        db = SessionLocal()
+        db.query(User).filter(User.id == self.cashier).first().weekly_off = "Friday"
+        db.commit()
+        db.close()
+        r = self.c.post("/api/rota/sync-weekly-off", json={"user_id": self.cashier, "direction": "off_to_rota"}, headers=self.h["admin"])
+        self.assertEqual(r.json()["removed"], 1)
+        r = self.c.post("/api/rota/sync-weekly-off", json={"user_id": self.cashier, "direction": "rota_to_off"}, headers=self.h["admin"])
+        self.assertEqual(r.json()["weekly_off"], "Thursday,Friday")
+        db = SessionLocal()
+        self.assertEqual(db.query(User).filter(User.id == self.cashier).first().weekly_off, "Thursday,Friday")
+        db.close()
+        # no slots at all: refuse to invent a day off
+        self.assertEqual(self.c.post("/api/rota/sync-weekly-off", json={"user_id": self.pharm, "direction": "rota_to_off"}, headers=self.h["admin"]).status_code, 422)
+        self.assertEqual(self.c.post("/api/rota/sync-weekly-off", json={"user_id": self.cashier, "direction": "off_to_rota"}, headers=self.h["cashier"]).status_code, 403)
+        self.assertEqual(self.c.post("/api/rota/sync-weekly-off", json={"user_id": self.cashier, "direction": "x"}, headers=self.h["admin"]).status_code, 422)
+
     def test_audit_log(self):
         a = self.add(self.cashier, 5, "10:00", "12:00")
         self.c.put(f"/api/rota/{a['id']}", json={"note": "x"}, headers=self.h["admin"])
