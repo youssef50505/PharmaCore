@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 # pg_dump / pg_restore must be the SAME major version as the database image in docker-compose.yml (postgres:16):
