@@ -87,7 +87,9 @@ describe('Rota', () => {
     const user = userEvent.setup();
     render(<AppProvider><PayslipButton month="2026-03" /></AppProvider>);
     await user.click(await screen.findByRole('button', { name: /قسائم المرتب/ }));
-    await waitFor(() => expect(calls.some((c) => c.url.includes('/api/payroll/payslips?month=2026-03&lang=ar'))).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/api/payroll/payslips?month=2026-03&lang=ar&fmt=pdf'))).toBe(true));
+    await user.click(screen.getByRole('button', { name: /كشف المرتبات/ }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('fmt=xlsx'))).toBe(true));
   });
 
   it('employee view lists own days and hides itself when there are no slots', async () => {

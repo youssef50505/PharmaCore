@@ -324,10 +324,11 @@ def payslips(
     month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
     user_id: Optional[int] = Query(default=None),
     lang: str = Query(default="ar", pattern="^(ar|en)$"),
+    fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    """Owner only: A4 payslip PDF, one page per employee (or just `user_id`). Read only."""
+    """Owner only: A4 payslip PDF, one page per employee (or just `user_id`); fmt=xlsx gives the payroll sheet. Read only."""
     from fastapi.responses import Response
     from ..payslip import build_payslips_pdf
     from ..services import get_settings_dict
@@ -336,6 +337,11 @@ def payslips(
     emps = [e for e in rep["employees"] if not user_id or e["user_id"] == user_id]
     if user_id and not emps:
         raise HTTPException(status_code=404, detail="Employee not found.")
+    if fmt == "xlsx":
+        from ..payslip import build_payslips_xlsx
+        return Response(content=build_payslips_xlsx(emps, rep["month"], lang),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="payroll-{rep["month"]}.xlsx"'})
     pdf = build_payslips_pdf(emps, rep["month"], get_settings_dict(db), lang)
     name = f"payslip-{rep['month']}" + (f"-{user_id}" if user_id else "") + ".pdf"
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
