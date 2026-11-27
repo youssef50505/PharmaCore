@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { DialogBox } from '../components/DialogBox';
-import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil } from 'lucide-react';
+import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil, IdCard } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
@@ -116,6 +116,40 @@ export const EmployeesPage: React.FC = () => {
 
   const assistantBuys = (settings.assistant_can_purchase || 'false') === 'true';
 
+  const [empUser, setEmpUser] = useState<any>(null);
+  const [empForm, setEmpForm] = useState({ hire_date: '', termination_date: '', contract_type: '', contract_end_date: '', contract_notes: '' });
+  const CONTRACT_TYPES = [
+    { id: '', en: 'Not set', ar: 'غير محدد' },
+    { id: 'permanent', en: 'Permanent', ar: 'دائم' },
+    { id: 'fixed_term', en: 'Fixed term', ar: 'محدد المدة' },
+    { id: 'probation', en: 'Probation', ar: 'تحت التجربة' },
+    { id: 'part_time', en: 'Part time', ar: 'دوام جزئي' },
+  ];
+  const openEmpModal = (u: any) => {
+    setEmpUser(u);
+    setEmpForm({ hire_date: u.hire_date || '', termination_date: u.termination_date || '', contract_type: u.contract_type || '', contract_end_date: u.contract_end_date || '', contract_notes: u.contract_notes || '' });
+  };
+  const saveEmp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!empUser) return;
+    try {
+      await apiRequest(`/api/users/${empUser.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          hire_date: empForm.hire_date || null,
+          termination_date: empForm.termination_date || null,
+          contract_type: empForm.contract_type,
+          contract_end_date: empForm.contract_end_date || null,
+          contract_notes: empForm.contract_notes,
+        }),
+      });
+      notify(ar ? 'تم حفظ بيانات التعيين والعقد' : 'Employment details saved');
+      setEmpUser(null);
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
   const [leaveUser, setLeaveUser] = useState<any>(null);
   const [leaves, setLeaves] = useState<any[]>([]);
   const today = new Date().toISOString().slice(0, 10);
@@ -380,6 +414,16 @@ export const EmployeesPage: React.FC = () => {
                           >
                             {u.is_active ? (ar ? 'شغال' : 'Active') : ar ? 'موقوف' : 'Disabled'}
                           </button>
+                          {user?.role === 'admin' && (
+                            <button
+                              onClick={() => openEmpModal(u)}
+                              title={ar ? 'التعيين والعقد' : 'Employment & contract'}
+                              aria-label={`${ar ? 'التعيين والعقد' : 'Employment & contract'} ${u.username}`}
+                              className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
+                            >
+                              <IdCard className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {isAdmin && u.id !== user?.id && (
                             <button
                               onClick={() => openLeaveModal(u)}
@@ -501,6 +545,39 @@ export const EmployeesPage: React.FC = () => {
         </div>
       )}
 
+      {empUser && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <DialogBox onClose={() => setEmpUser(null)} labelledBy="emp-dlg-3" className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
+            <div className="flex justify-between items-center mb-3">
+              <h3 id="emp-dlg-3" className="font-bold flex items-center gap-2">
+                <IdCard className="w-4 h-4 text-teal-700" />
+                {ar ? 'التعيين والعقد' : 'Employment & contract'} — {pick(empUser.full_name_en, empUser.full_name_ar)}
+              </h3>
+              <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setEmpUser(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={saveEmp} className="grid grid-cols-2 gap-3 text-sm">
+              <label className="text-xs text-slate-600">{ar ? 'تاريخ التعيين' : 'Hire date'}
+                <input type="date" value={empForm.hire_date} onChange={(e) => setEmpForm({ ...empForm, hire_date: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </label>
+              <label className="text-xs text-slate-600">{ar ? 'تاريخ إنهاء الخدمة' : 'Termination date'}
+                <input type="date" value={empForm.termination_date} onChange={(e) => setEmpForm({ ...empForm, termination_date: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </label>
+              <label className="text-xs text-slate-600">{ar ? 'نوع العقد' : 'Contract type'}
+                <select value={empForm.contract_type} onChange={(e) => setEmpForm({ ...empForm, contract_type: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  {CONTRACT_TYPES.map((c) => <option key={c.id} value={c.id}>{ar ? c.ar : c.en}</option>)}
+                </select>
+              </label>
+              <label className="text-xs text-slate-600">{ar ? 'تاريخ انتهاء العقد' : 'Contract end date'}
+                <input type="date" value={empForm.contract_end_date} onChange={(e) => setEmpForm({ ...empForm, contract_end_date: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </label>
+              <label className="col-span-2 text-xs text-slate-600">{ar ? 'ملاحظات العقد' : 'Contract notes'}
+                <input maxLength={500} value={empForm.contract_notes} onChange={(e) => setEmpForm({ ...empForm, contract_notes: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </label>
+              <button type="submit" className="col-span-2 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'حفظ' : 'Save'}</button>
+            </form>
+          </DialogBox>
+        </div>
+      )}
       {leaveUser && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <DialogBox onClose={() => setLeaveUser(null)} labelledBy="emp-dlg-2" className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
