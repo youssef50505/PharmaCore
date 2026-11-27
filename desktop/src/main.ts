@@ -11,7 +11,7 @@ import { RotatingFileLogger, resolveLogFilePath } from './logging/logger';
 import { LoopbackServer } from './server/loopback';
 import { ServerMonitor } from './server/serverMonitor';
 import { SidecarManager } from './sidecar/manager';
-import { DesktopUpdater } from './updater/autoUpdater';
+import { DEFAULT_UPDATE_FEED_URL, DesktopUpdater } from './updater/autoUpdater';
 import { setupApplicationMenu } from './window/menu';
 import { TrayManager } from './window/tray';
 import { WindowManager } from './window/windowManager';
@@ -42,7 +42,7 @@ if (!app.requestSingleInstanceLock()) {
     configStore.loadConfig((message) => desktopLogger.warn(message));
     desktopLogger.info(`Starting PharmaCore ERP Desktop v${appVersion} (packaged=${app.isPackaged})`);
 
-    const updater = new DesktopUpdater();
+    const updater = new DesktopUpdater({ defaultFeedUrl: DEFAULT_UPDATE_FEED_URL });
     sidecar = new SidecarManager({
       isPackaged: app.isPackaged,
       resourcesPath: process.resourcesPath,

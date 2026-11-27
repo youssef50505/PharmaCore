@@ -21,7 +21,7 @@ or ship the installer unsigned?
 Why it matters: unsigned `PharmaCore-ERP-Setup-*.exe` shows the blue "Windows protected your PC" SmartScreen
 warning, which reads as a virus warning to a pharmacist.
 Default if unanswered: ship unsigned, publish the SHA-256 checksum from the release workflow, and put the
-"More info -> Run anyway" step in the install guide.
+"More info -> Run anyway" step in the install guide. Options and costs: [desktop-release.md](operations/desktop-release.md).
 
 ### 3. Default theme palette (لون الواجهة الافتراضي)
 
@@ -40,6 +40,24 @@ Why it matters: the integration cannot be tested or enabled without the pharmacy
 code path stays untested until someone supplies them.
 Default if unanswered: build behind a settings flag, off by default, and enable it per pharmacy once the
 credentials arrive.
+
+### 5. Where installed apps get updates (مكان تحديثات التطبيق)
+
+Question: make the repository public, or publish release files to a separate public "releases only" repository?
+Why it matters: this repository is private, and GitHub does not serve release files of a private repository
+to anyone who is not signed in. The installed app checks `releases/latest/download/latest.yml`, so every
+pharmacy gets "update server unreachable" until the feed is public. Releases marked pre-release (`-rc1`) are
+also skipped by `releases/latest`, so the first candidate is installed by hand anyway.
+Default if unanswered: no automatic update notice. Send each new installer to the pharmacies directly from the
+GitHub Release (download it as the owner and share it).
+
+### 6. Silent in-place updates (التحديث التلقائي الصامت)
+
+Question: after the update feed is public and the installer is signed, do you want the app to download and
+install updates by itself (electron-updater), or keep "update available, click to download"?
+Why it matters: silent updates on a pharmacy PC mean a bad release reaches every shop at once, and it works
+best with a signed installer.
+Default if unanswered: keep the current notice-and-download behaviour.
 
 ## Answered / not a decision
 
