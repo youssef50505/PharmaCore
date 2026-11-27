@@ -13,8 +13,7 @@ Keys are scoped to the signed-in user. Sales keep their own older idempotency_ke
 import hashlib
 import json
 import re
-from datetime import datetime, timedelta
-from typing import Optional
+from datetime import timedelta
 
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
