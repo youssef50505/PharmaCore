@@ -41,6 +41,8 @@ def _load_secret_key() -> str:
 
 SECRET_KEY = _load_secret_key()
 ALGORITHM = "HS256"
+# PyJWT only checks exp when the claim is present, so require it (and sub) explicitly.
+REQUIRED_CLAIMS = {"require": ["exp", "sub"]}
 ACCESS_TOKEN_EXPIRE_HOURS = 12
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -233,7 +235,7 @@ def create_access_token(user: User, sid: Optional[int] = None) -> str:
 
 def decode_token(token: str) -> dict:
     try:
-        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM], options=REQUIRED_CLAIMS)
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired. Please sign in again.")
     except jwt.InvalidTokenError:
@@ -394,7 +396,7 @@ async def branch_scope(request: Request, db: Session = Depends(get_db)):
     if not auth.lower().startswith("bearer "):
         return
     def _lookup():
-        payload = jwt.decode(auth[7:].strip(), SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(auth[7:].strip(), SECRET_KEY, algorithms=[ALGORITHM], options=REQUIRED_CLAIMS)
         user = db.query(User).filter(User.id == int(payload.get("sub", 0)), User.is_active == True).first()
         return (user.role, user.branch_id) if user else None
 
