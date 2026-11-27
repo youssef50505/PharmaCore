@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from pydantic import BaseModel
 
+from ..monthcheck import check_year_month
 from ..backups import (
     BACKUP_SUFFIXES, DUMP_SUFFIX, backup_kind, consistent_backup, create_backup_file,
     encrypt_backup, inspect_backup, list_backup_files, live_sqlite_path, materialize_backup,
@@ -802,8 +803,7 @@ def my_attendance(
     """My own hours for a month (default: this month). Every role can read this, nothing else."""
     today = clock.today()
     y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
-    if not 1 <= m <= 12:
-        raise HTTPException(status_code=400, detail="Invalid month.")
+    check_year_month(y, m)
     start = date(y, m, 1)
     end = date(y + (m == 12), (m % 12) + 1, 1)
     rows = (
