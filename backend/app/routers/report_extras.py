@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..monthcheck import check_year_month
 from ..accounting import sale_effects, totals
 from ..database import get_db
 from ..guards import export_guard_dependency
@@ -33,7 +34,9 @@ def _month_bounds(month: Optional[str]) -> tuple[date, date, str]:
         if not re.fullmatch(r"\d{4}-\d{2}", month):
             raise HTTPException(status_code=400, detail="month must look like 2026-11")
         y, m = int(month[:4]), int(month[5:])
-        if not 1 <= m <= 12:
+        try:
+            check_year_month(y, m)
+        except HTTPException:
             raise HTTPException(status_code=400, detail="month must look like 2026-11")
     else:
         t = clock.today()
