@@ -22,3 +22,8 @@ python -m alembic revision -m "add x to y"   # revision جديد (بتكتبه �
 5. الـ baseline مفيهوش downgrade. الرجوع بنسخة احتياطية.
 
 الاختبار: `backend/tests/test_migrations.py` (رأس واحد، والترقية بتعمل كل الجداول).
+
+## 0003 قفل شهر الرواتب (`payroll_month_locks`)
+
+جدول جديد بس، مفيش بيانات موجودة بتتغير. الرجوع: `python -m alembic downgrade 0002_widen_users_weekly_off` بيمسح الجدول (الأقفال بتروح والمكافآت ترجع تتعدل). اتجرب على Postgres جديدة وعلى نسخة فيها بيانات (7 مستخدمين قبل وبعد الترقية والرجوع).
+API (للمالك بس): `POST /api/payroll/lock` (شهر خلص بس، وإلا 409 `month_not_finished`)، `POST /api/payroll/unlock` (سبب مكتوب إجباري)، `GET /api/payroll/locks`. تعديل مكافأة في شهر مقفول بيرجع 409 `payroll_month_locked`. الفتح والقفل في سجل التدقيق.
