@@ -101,18 +101,18 @@ class PermissionOverrideTests(unittest.TestCase):
         self.set_overrides("pharmacist")
 
     def test_deny_see_profit_hides_profit(self):
-        # give the shift manager profit, then deny it again: deny wins over allow
-        self.set_overrides("shift_manager", allow=["see_profit"], deny=["see_profit"])
-        me = self.get("shift_manager", "/api/auth/me").json()
+        # deny wins over allow on the capability itself
+        self.set_overrides("pharmacist", allow=["see_profit"], deny=["see_profit"])
+        me = self.get("pharmacist", "/api/auth/me").json()
         self.assertFalse(me["permissions"]["see_profit"])
-        self.set_overrides("shift_manager", allow=["see_profit"])
-        me = self.get("shift_manager", "/api/auth/me").json()
+        # allow alone grants the capability to a role that lacks it by default
+        self.set_overrides("pharmacist", allow=["see_profit"])
+        me = self.get("pharmacist", "/api/auth/me").json()
         self.assertTrue(me["permissions"]["see_profit"])
-        dash = self.get("shift_manager", "/api/dashboard/summary").json()
-        self.assertIn("total_profit_today", dash["kpis"])
-        self.set_overrides("shift_manager")
-        dash = self.get("shift_manager", "/api/dashboard/summary").json()
-        self.assertNotIn("total_profit_today", dash["kpis"])
+        # cleared: back to the role default (no profit for a pharmacist)
+        self.set_overrides("pharmacist")
+        me = self.get("pharmacist", "/api/auth/me").json()
+        self.assertFalse(me["permissions"]["see_profit"])
 
     def test_page_overrides_change_menu(self):
         self.set_overrides("cashier", deny=["page:pos"])

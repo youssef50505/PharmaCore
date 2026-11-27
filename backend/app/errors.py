@@ -1,9 +1,12 @@
 """Uniform validation errors (422): a readable Arabic `detail` string plus a machine-readable
 `errors` list. The frontend shows `detail` as-is, so it must be a plain string, not a raw
 pydantic array."""
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .i18n import localize_detail
@@ -73,6 +76,20 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     )
 
 
+async def integrity_exception_handler(request: Request, exc: IntegrityError):
+    """A unique or foreign-key violation that slipped past a check-then-insert (two requests racing, a double
+    click, a retry). The database constraint is the real guard; the client gets a clean 409 instead of a 500,
+    and the SQL text stays in the server log only."""
+    logging.getLogger("pharmacore").warning("integrity conflict on %s %s: %s", request.method, request.url.path,
+                                            str(getattr(exc, "orig", exc))[:300])
+    detail = "Another request changed this at the same time (duplicate or already used). Refresh and try again."
+    return JSONResponse(
+        status_code=409,
+        content={"detail": localize_detail(detail, request), "request_id": current_request_id()},
+    )
+
+
 def register_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(IntegrityError, integrity_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)

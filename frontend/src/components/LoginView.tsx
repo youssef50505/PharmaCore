@@ -8,7 +8,6 @@ const DEMO_ROLES = [
   { labelEn: 'Admin', labelAr: 'مدير النظام', user: 'admin', pass: 'admin123', descEn: 'Full access', descAr: 'صلاحيات كاملة' },
   { labelEn: 'Pharmacist', labelAr: 'صيدلي', user: 'pharmacist', pass: 'pharma123', descEn: 'POS, Meds, Finance', descAr: 'بيع، أدوية، تقارير' },
   { labelEn: 'Assistant', labelAr: 'مساعد', user: 'cashier', pass: 'cash123', descEn: 'POS & Customers', descAr: 'نقطة البيع والعملاء' },
-  { labelEn: 'Inventory', labelAr: 'المخزون', user: 'inventory', pass: 'inv123', descEn: 'Stock, PO & FEFO', descAr: 'المخزون والمشتريات' },
 ];
 
 /** Server and network errors in plain Arabic when the screen is Arabic; English text passes through untouched. */
