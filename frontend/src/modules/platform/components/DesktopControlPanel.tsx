@@ -25,7 +25,10 @@ import {
   DesktopConfig,
   DesktopEngineStatus,
   DesktopLanServer,
+  DesktopPrinterCalibration,
   DesktopPrinterInfo,
+  DesktopScannerDiagnostics,
+  DesktopScannerScanEvent,
   DesktopUpdateInfo,
   getDesktopBridge,
 } from '@/shared/lib/desktop';
@@ -89,6 +92,14 @@ export const DesktopControlPanel: React.FC = () => {
   const [refreshingPrinters, setRefreshingPrinters] = useState(false);
   const [testingPrint, setTestingPrint] = useState(false);
   const [openingDrawer, setOpeningDrawer] = useState(false);
+  const [calibration, setCalibration] = useState<DesktopPrinterCalibration | null>(null);
+  const [savingCalibration, setSavingCalibration] = useState(false);
+  const [printingCalibration, setPrintingCalibration] = useState(false);
+  const [scannerCapturing, setScannerCapturing] = useState(false);
+  const [scannerReading, setScannerReading] = useState<{
+    event: DesktopScannerScanEvent;
+    diagnostics: DesktopScannerDiagnostics | null;
+  } | null>(null);
 
   const [probingLan, setProbingLan] = useState(false);
   const [lanProbe, setLanProbe] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -112,12 +123,22 @@ export const DesktopControlPanel: React.FC = () => {
     bridge.getStatus?.().then((s) => { if (active) setStatus(s); }).catch(() => {});
     bridge.listPrinters().then((p) => { if (active) setPrinters(p); }).catch(() => {});
     bridge.listLocalBackups?.().then((b) => { if (active) setBackups(b); }).catch(() => {});
+    bridge.getPrinterCalibration?.().then((c) => { if (active) setCalibration(c); }).catch(() => {});
     const unsub = bridge.onStatusChange?.((next) => {
       if (active) setStatus(next);
+    });
+    const unsubScan = bridge.onScannerScan?.((payload) => {
+      if (!active) return;
+      setScannerReading({ event: payload, diagnostics: null });
+      bridge
+        .diagnoseScanner?.(payload.samples || [])
+        .then((diagnostics) => { if (active) setScannerReading({ event: payload, diagnostics }); })
+        .catch(() => {});
     });
     return () => {
       active = false;
       unsub?.();
+      unsubScan?.();
     };
   }, [bridge]);
 
@@ -171,6 +192,7 @@ export const DesktopControlPanel: React.FC = () => {
       const saved = await bridge.saveConfig(cfg);
       setCfg(saved);
       bridge.getStatus?.().then(setStatus).catch(() => {});
+      bridge.getPrinterCalibration?.().then(setCalibration).catch(() => {});
       notify(L('تم حفظ إعدادات تطبيق الديسكتوب بنجاح', 'Desktop settings saved'));
     } catch (err: any) {
       notify(err?.message || L('تعذر حفظ إعدادات الديسكتوب', 'Error saving desktop config'), 'error');
@@ -255,6 +277,60 @@ export const DesktopControlPanel: React.FC = () => {
       notify(err?.message || L('تعذرت طباعة الإيصال التجريبي', 'Test receipt print failed'), 'error');
     } finally {
       setTestingPrint(false);
+    }
+  };
+
+  const handleSaveCalibration = async () => {
+    if (!bridge || !calibration) return;
+    setSavingCalibration(true);
+    try {
+      const saved = await bridge.savePrinterCalibration(calibration);
+      setCalibration(saved);
+      notify(L('تم حفظ معايرة الطابعة', 'Printer calibration saved'));
+    } catch (err: any) {
+      notify(err?.message || L('تعذر حفظ المعايرة', 'Failed to save calibration'), 'error');
+    } finally {
+      setSavingCalibration(false);
+    }
+  };
+
+  const handlePrintCalibrationSlip = async () => {
+    if (!bridge || !cfg) return;
+    setPrintingCalibration(true);
+    try {
+      const res = await bridge.printCalibrationSlip({
+        deviceName: cfg.printerName || undefined,
+        paperWidthMm: cfg.paperWidthMm,
+      });
+      if (res.ok) {
+        notify(L('تم إرسال ورقة المعايرة للطابعة', 'Calibration slip sent to the printer'));
+      } else {
+        notify(res.error || L('تعذر طباعة ورقة المعايرة', 'Failed to print the calibration slip'), 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || L('تعذر طباعة ورقة المعايرة', 'Failed to print the calibration slip'), 'error');
+    } finally {
+      setPrintingCalibration(false);
+    }
+  };
+
+  const handleToggleScannerCapture = async () => {
+    if (!bridge) return;
+    const next = !scannerCapturing;
+    try {
+      const res = await bridge.setScannerCapture(next);
+      if (res.ok) {
+        setScannerCapturing(next);
+        notify(
+          next
+            ? L('بدأ التقاط الباركود — امسح عبوة الآن', 'Scanner capture started — scan a pack now')
+            : L('تم إيقاف التقاط الباركود', 'Scanner capture stopped')
+        );
+      } else {
+        notify(res.error || L('تعذر تشغيل التقاط الباركود', 'Failed to start scanner capture'), 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || L('تعذر تشغيل التقاط الباركود', 'Failed to start scanner capture'), 'error');
     }
   };
 
@@ -702,6 +778,186 @@ export const DesktopControlPanel: React.FC = () => {
                   ? L('جاري الحفظ...', 'Saving...')
                   : L('حفظ إعدادات الديسكتوب', 'Save Desktop Settings')}
               </button>
+            </div>
+          </div>
+
+
+          {/* 3b. Printer calibration & scanner diagnostics */}
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-slate-800 text-sm">
+                <Printer className="w-4 h-4 text-teal-700" />
+                {L('معايرة الطابعة والماسح', 'Printer Calibration & Scanner')}
+              </div>
+              {calibration?.rawMode ? (
+                <span className="text-[11px] font-bold px-2 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200">
+                  {L('مسار ESC/POS مباشر', 'Raw ESC/POS path')}
+                </span>
+              ) : null}
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {(
+                [
+                  ['leftMm', L('الهامش الأيسر (مم)', 'Left margin (mm)')],
+                  ['rightMm', L('الهامش الأيمن (مم)', 'Right margin (mm)')],
+                  ['topMm', L('الهامش الأعلى (مم)', 'Top margin (mm)')],
+                  ['bottomMm', L('الهامش الأسفل (مم)', 'Bottom margin (mm)')],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="block">
+                  <span className="font-semibold text-slate-700 block mb-1">{label}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={15}
+                    step={0.5}
+                    aria-label={label}
+                    value={calibration ? calibration.margins[key] : 0}
+                    onChange={(e) => {
+                      if (!calibration) return;
+                      setCalibration({
+                        ...calibration,
+                        margins: { ...calibration.margins, [key]: Number(e.target.value) },
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
+                  />
+                </label>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="block">
+                <span className="font-semibold text-slate-700 block mb-1">
+                  {L('إزاحة أفقية (نقاط)', 'Horizontal offset (dots)')}
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={64}
+                  aria-label={L('إزاحة أفقية (نقاط)', 'Horizontal offset (dots)')}
+                  value={calibration?.horizontalOffsetDots ?? 0}
+                  onChange={(e) => {
+                    if (!calibration) return;
+                    setCalibration({ ...calibration, horizontalOffsetDots: Number(e.target.value) });
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
+                />
+              </label>
+
+              <label className="block">
+                <span className="font-semibold text-slate-700 block mb-1">
+                  {L('صفحة الحروف العربية', 'Arabic code page')}
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={255}
+                  aria-label={L('صفحة الحروف العربية', 'Arabic code page')}
+                  value={calibration?.arabicCodePage ?? 31}
+                  onChange={(e) => {
+                    if (!calibration) return;
+                    setCalibration({ ...calibration, arabicCodePage: Number(e.target.value) });
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white border border-slate-200/80 cursor-pointer">
+                <span className="text-[11px] font-semibold text-slate-700">
+                  {L('طباعة ESC/POS مباشرة', 'Raw ESC/POS printing')}
+                </span>
+                <input
+                  type="checkbox"
+                  aria-label={L('طباعة ESC/POS مباشرة', 'Raw ESC/POS printing')}
+                  className="w-4 h-4 accent-teal-700 shrink-0"
+                  checked={Boolean(calibration?.rawMode)}
+                  onChange={(e) => {
+                    if (!calibration) return;
+                    setCalibration({ ...calibration, rawMode: e.target.checked });
+                  }}
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePrintCalibrationSlip}
+                disabled={printingCalibration}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer disabled:opacity-60"
+              >
+                <Printer className="w-3.5 h-3.5 text-teal-700" />
+                {printingCalibration
+                  ? L('جاري الطباعة...', 'Printing...')
+                  : L('طباعة ورقة المعايرة', 'Print calibration slip')}
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveCalibration}
+                disabled={savingCalibration || !calibration}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold cursor-pointer disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {savingCalibration
+                  ? L('جاري الحفظ...', 'Saving...')
+                  : L('حفظ المعايرة', 'Save calibration')}
+              </button>
+              <span className="text-[11px] text-slate-500">
+                {L(
+                  'اقيس الفراغ يمين ويسار الورقة بعد طباعة الورقة التجريبية وأدخل القيمة هنا',
+                  'Measure the blank bands on a printed slip, then enter them here'
+                )}
+              </span>
+            </div>
+
+            <div className="border-t border-slate-200/80 pt-3 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleToggleScannerCapture}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-bold cursor-pointer ${
+                    scannerCapturing
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                      : 'border border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  {scannerCapturing
+                    ? L('إيقاف التقاط الباركود', 'Stop scanner capture')
+                    : L('بدء التقاط الباركود', 'Start scanner capture')}
+                </button>
+                <span className="text-[11px] text-slate-500">
+                  {L(
+                    'يقرأ باركود GS1 ثنائي الأبعاد حتى لو كان المؤشر خارج خانة البحث',
+                    'Captures a GS1 2D scan even when the search field is not focused'
+                  )}
+                </span>
+              </div>
+
+              {scannerReading ? (
+                <div className="p-3 rounded-xl bg-white border border-slate-200/80 text-[11px] space-y-1" data-testid="scanner-reading">
+                  <div className="font-mono break-all" dir="ltr">{scannerReading.event.raw}</div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                    <span>{L('الباركود', 'GTIN')}: <b dir="ltr">{scannerReading.event.scan.gtin || scannerReading.event.scan.ean13 || '—'}</b></span>
+                    <span>{L('الصلاحية', 'Expiry')}: <b dir="ltr">{scannerReading.event.scan.expiryDate || '—'}</b></span>
+                    <span>{L('التشغيلة', 'Batch')}: <b dir="ltr">{scannerReading.event.scan.batchNumber || '—'}</b></span>
+                    <span>{L('السيريال', 'Serial')}: <b dir="ltr">{scannerReading.event.scan.serialNumber || '—'}</b></span>
+                  </div>
+                  {scannerReading.diagnostics ? (
+                    <div className="text-slate-600">{scannerReading.diagnostics.verdict}</div>
+                  ) : null}
+                  {scannerReading.event.scan.isExpired ? (
+                    <div className="flex items-center gap-1 text-rose-700 font-bold">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      {L('العبوة منتهية الصلاحية', 'Pack is expired')}
+                    </div>
+                  ) : null}
+                  {scannerReading.event.scan.warnings.length > 0 ? (
+                    <div className="text-amber-700">{scannerReading.event.scan.warnings.join(' · ')}</div>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </div>
 

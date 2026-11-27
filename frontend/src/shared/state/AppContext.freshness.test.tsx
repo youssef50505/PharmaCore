@@ -29,8 +29,10 @@ const Who = () => {
 };
 
 // waitFor returns as soon as the condition holds; the ceiling only matters on a loaded machine
-// (the full suite runs ~40 jsdom workers), where the default 1s was too tight.
-const WAIT = 4000; // below the 5s test timeout
+// (the full suite runs ~40 jsdom workers), where 4s still timed out on the CI runner.
+// Passing tests are unaffected: these are ceilings, not delays.
+const WAIT = 15_000;
+vi.setConfig({ testTimeout: 30_000 });
 
 describe('signed out in another tab', () => {
   afterEach(() => localStorage.clear());
@@ -39,8 +41,12 @@ describe('signed out in another tab', () => {
     localStorage.setItem('pharmacore_token', 'tok');
     render(<AppProvider><Who /></AppProvider>);
     await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('admin'), { timeout: WAIT });
-    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'pharmacore_token', newValue: null })); });
-    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('signed-out'), { timeout: WAIT });
+    // the storage listener is attached by a passive effect that can lag the first render on a loaded runner:
+    // re-send the (idempotent) event until it has been heard
+    await waitFor(() => {
+      act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'pharmacore_token', newValue: null })); });
+      expect(screen.getByTestId('who')).toHaveTextContent('signed-out');
+    }, { timeout: WAIT });
   });
 });
 

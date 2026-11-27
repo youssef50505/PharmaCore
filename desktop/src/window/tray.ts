@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { Menu, Tray, nativeImage, shell } from 'electron';
 import { DesktopEngineStatus, UserDataDirs } from '../shared/types';
+import { formatErrorDetail, formatStatusLabel } from './statusLabels';
 
 export interface TrayManagerOptions {
   iconPath: string;
@@ -9,23 +10,6 @@ export interface TrayManagerOptions {
   onNavigatePos: () => void;
   onRestartEngine: () => void;
   onQuit: () => void;
-}
-
-function formatStatusLabel(status: DesktopEngineStatus): string {
-  switch (status.state) {
-    case 'running':
-      return `المحرك يعمل / Engine: Running (PID ${status.pid ?? '-'})`;
-    case 'lan':
-      return `وضع الشبكة / Mode: LAN (${status.apiUrl})`;
-    case 'starting':
-      return 'جاري التشغيل / Engine: Starting...';
-    case 'restarting':
-      return `إعادة تشغيل / Engine: Restarting (#${status.restarts})`;
-    case 'error':
-      return 'خطأ في المحرك / Engine: Error';
-    default:
-      return 'متوقف / Engine: Stopped';
-  }
 }
 
 export class TrayManager {
@@ -92,6 +76,9 @@ export class TrayManager {
         label: formatStatusLabel(this.lastStatus),
         enabled: false,
       },
+      ...(formatErrorDetail(this.lastStatus)
+        ? [{ label: formatErrorDetail(this.lastStatus) as string, enabled: false }]
+        : []),
       {
         label: 'إعادة تشغيل المحرك / Restart Engine',
         click: () => this.opts.onRestartEngine(),
