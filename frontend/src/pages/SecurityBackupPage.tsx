@@ -4,6 +4,7 @@ import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { formatNum } from '../i18n';
 import SystemHealthPanel from '../components/SystemHealthPanel';
+import { FirstDayChecklist } from '../components/FirstDayChecklist';
 
 const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   LOGIN_SUCCESS: { en: 'Login', ar: 'تسجيل دخول' },
@@ -189,20 +190,22 @@ export const SecurityBackupPage: React.FC = () => {
             onClick={exportAll}
             disabled={exporting}
             data-testid="export-all"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-10 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-bold cursor-pointer disabled:opacity-50"
           >
             <Archive className="w-4 h-4" />
             {exporting ? (lang === 'ar' ? 'جارٍ التجهيز...' : 'Preparing...') : (lang === 'ar' ? 'تصدير كل البيانات (ZIP)' : 'Export all data (ZIP)')}
           </button>
           <button
             onClick={createBackup}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
           >
             <DatabaseBackup className="w-4 h-4" />
             {lang === 'ar' ? 'إنشاء نسخة احتياطية الآن' : 'Create Backup Snapshot Now'}
           </button>
         </div>
       </div>
+
+      <FirstDayChecklist refreshKey={backups.length} />
 
       <SystemHealthPanel refreshKey={backups.length} />
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDate, formatPct } from './i18n';
+import { formatDate, formatDayMonth, formatPct } from './i18n';
 
 describe('formatPct', () => {
   it('keeps the minus on the left and one digit style per language', () => {
@@ -52,5 +52,16 @@ describe('formatPct withSign', () => {
     });
     it('defaults to no plus', () => {
         expect(formatPct(7.6, 'en')).toBe('7.6%');
+    });
+});
+
+describe('formatDayMonth', () => {
+    it('uses Arabic-Indic digits in the Arabic UI and omits the year', () => {
+        const out = formatDayMonth('2026-11-27', 'ar');
+        expect(out).toContain('٢٧');
+        expect(out).not.toMatch(/2026|٢٠٢٦/);
+    });
+    it('uses Western digits in the English UI', () => {
+        expect(formatDayMonth('2026-11-27', 'en')).toContain('27');
     });
 });

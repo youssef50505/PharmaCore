@@ -95,7 +95,7 @@ export const RotaPage: React.FC = () => {
         <label className="text-xs text-slate-500">{ar ? 'إلى' : 'To'}
           <input aria-label={ar ? 'إلى' : 'To'} type="time" value={form.end_time} onChange={(e) => setForm({ ...form, end_time: e.target.value })} className={inp} />
         </label>
-        <button disabled={busy || !valid} onClick={add} className="px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">{ar ? 'إضافة موعد' : 'Add slot'}</button>
+        <button disabled={busy || !valid} onClick={add} className="px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">{ar ? 'إضافة موعد' : 'Add slot'}</button>
         <div className="sm:col-span-6 text-[11px] text-slate-400">{ar ? 'لو وقت النهاية أقل من البداية يبقى الموعد بيعدي منتصف الليل.' : 'An end time earlier than the start means the shift runs past midnight.'}</div>
       </div>
 

@@ -340,7 +340,7 @@ export const EmployeesPage: React.FC = () => {
         aria-label={`${ar ? 'وظيفة' : 'Role for'} ${u.full_name_en}`}
         value={u.role}
         onChange={(e) => update(u, { role: e.target.value }, ar ? 'تم تغيير الوظيفة' : 'Role changed')}
-        className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs font-bold text-teal-800"
+        className="px-2 py-1 min-h-10 rounded-lg border border-slate-200 bg-white text-xs font-bold text-teal-800"
       >
         {ROLE_ORDER.map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
       </select>
@@ -403,7 +403,7 @@ export const EmployeesPage: React.FC = () => {
                           onChange={(e) => update(u, { weekly_off: e.target.value }, ar ? 'تم تحديث الإجازة' : 'Day off updated')}
                           title={ar ? 'الإجازة الأسبوعية' : 'Weekly day off'}
                           aria-label={`${ar ? 'الإجازة الأسبوعية' : 'Weekly day off'} ${u.username}`}
-                          className="mt-0.5 px-1.5 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] disabled:opacity-70"
+                          className="mt-0.5 px-1.5 py-0.5 min-h-10 rounded-lg border border-slate-200 bg-white text-[11px] disabled:opacity-70"
                         >
                           {WEEK_DAYS.map((d) => <option key={d.en} value={d.en}>{ar ? `الإجازة: ${d.ar}` : `Off: ${d.en}`}</option>)}
                         </select>
@@ -444,7 +444,7 @@ export const EmployeesPage: React.FC = () => {
                           <button
                             disabled={!isAdmin || u.id === user?.id}
                             onClick={() => update(u, { is_active: !u.is_active }, u.is_active ? 'Deactivated' : 'Activated')}
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer disabled:cursor-default ${u.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}
+                            className={`px-2.5 py-1 min-h-10 rounded-full text-[11px] font-bold cursor-pointer disabled:cursor-default ${u.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}
                           >
                             {u.is_active ? (ar ? 'شغال' : 'Active') : ar ? 'موقوف' : 'Disabled'}
                           </button>
@@ -453,7 +453,7 @@ export const EmployeesPage: React.FC = () => {
                               onClick={() => openEmpModal(u)}
                               title={ar ? 'التعيين والعقد' : 'Employment & contract'}
                               aria-label={`${ar ? 'التعيين والعقد' : 'Employment & contract'} ${u.username}`}
-                              className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
+                              className="p-1.5 min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
                             >
                               <IdCard className="w-3.5 h-3.5" />
                             </button>
@@ -463,7 +463,7 @@ export const EmployeesPage: React.FC = () => {
                               onClick={() => openLeaveModal(u)}
                               title={ar ? 'الإجازات' : 'Leave'}
                               aria-label={`${ar ? 'الإجازات' : 'Leave'} ${u.username}`}
-                              className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
+                              className="p-1.5 min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
                             >
                               <CalendarOff className="w-3.5 h-3.5" />
                             </button>
@@ -473,7 +473,7 @@ export const EmployeesPage: React.FC = () => {
                               onClick={() => resetPin(u)}
                               title={ar ? 'مسح الرقم السري (PIN)' : 'Clear PIN'}
                               aria-label={`${ar ? 'مسح الرقم السري' : 'Clear PIN'} ${u.username}`}
-                              className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-300 cursor-pointer"
+                              className="p-1.5 min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-300 cursor-pointer"
                             >
                               <Hash className="w-3.5 h-3.5" />
                             </button>
@@ -483,7 +483,7 @@ export const EmployeesPage: React.FC = () => {
                               onClick={() => openPermModal(u)}
                               title={t('customPermissions')}
                               aria-label={`${t('customPermissions')} ${u.username}`}
-                              className={`p-1.5 rounded-lg border cursor-pointer ${(u.perm_allow?.length || u.perm_deny?.length) ? 'border-teal-300 bg-teal-50 text-teal-700' : 'border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300'}`}
+                              className={`p-1.5 min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border cursor-pointer ${(u.perm_allow?.length || u.perm_deny?.length) ? 'border-teal-300 bg-teal-50 text-teal-700' : 'border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300'}`}
                             >
                               <KeyRound className="w-3.5 h-3.5" />
                             </button>
@@ -546,7 +546,7 @@ export const EmployeesPage: React.FC = () => {
                 <td className="px-4 py-2.5 text-end font-bold whitespace-nowrap">{fmtHours(a.hours)}</td>
                 {isAdmin && (
                   <td className="px-4 py-2.5 text-end">
-                    <button onClick={() => openAttEdit(a)} title={ar ? 'تصحيح المواعيد' : 'Correct times'} className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer">
+                    <button onClick={() => openAttEdit(a)} title={ar ? 'تصحيح المواعيد' : 'Correct times'} className="p-1.5 min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer">
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
                   </td>
@@ -671,7 +671,7 @@ export const EmployeesPage: React.FC = () => {
                     {l.kind === 'permission' && l.hours && <span className="ms-1 text-slate-500">({l.hours}{ar ? ' ساعة' : 'h'})</span>}
                     {l.note && <div className="text-slate-400 mt-0.5">{l.note}</div>}
                   </div>
-                  <button onClick={() => removeLeave(l.id)} title={ar ? 'مسح' : 'Remove'} className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                  <button onClick={() => removeLeave(l.id)} title={ar ? 'مسح' : 'Remove'} className="p-1.5 min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
                 </div>
               ))}
               {leaves.length === 0 && <div className="py-4 text-center text-xs text-slate-400">{ar ? 'مفيش إجازات مسجلة' : 'No leave recorded'}</div>}

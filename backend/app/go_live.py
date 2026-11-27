@@ -102,3 +102,61 @@ def summarize(items: list[dict]) -> dict:
     fails = sum(1 for i in items if i["status"] == "FAIL")
     skips = sum(1 for i in items if i["status"] == "SKIP")
     return {"ok": fails == 0, "failed": fails, "not_run": skips, "passed": len(items) - fails - skips}
+
+
+# ---- owner-facing first-day checklist (same data as the go-live script, plus staff and branches) ----
+
+OWNER_DEFAULTS = sorted(WEAK_VALUES | {"admin", "admin1234", "123456"})
+
+
+def _step(key, ar, en, ok, detail_ar, detail_en, fix_ar, fix_en, page=None):
+    return {"key": key, "label_ar": ar, "label_en": en, "status": "PASS" if ok else "FAIL",
+            "detail_ar": detail_ar, "detail_en": detail_en, "fix_ar": "" if ok else fix_ar, "fix_en": "" if ok else fix_en,
+            "page": None if ok else page}
+
+
+def first_day_checklist(db: Session, env: dict) -> dict:
+    """Six things a new owner must do before opening to staff. Read-only. A step is FAIL until done."""
+    from .models import AuditLog, Branch
+    from .backups import list_backup_files
+
+    admins = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).all()
+    weak = []
+    for u in admins:
+        for pw in OWNER_DEFAULTS:
+            try:
+                if verify_password(pw, u.password_hash):
+                    weak.append(u.username)
+                    break
+            except Exception:
+                break
+    key = (env.get("PHARMACORE_SECRET_KEY") or "").strip()
+    key_ok = len(key) >= 32 and key.lower() not in WEAK_VALUES
+    backups = list_backup_files()
+    dry = db.query(AuditLog).filter(AuditLog.action == "BACKUP_DRY_RUN").count()
+    branches = db.query(Branch).count()
+    staff = db.query(User).filter(User.is_active.is_(True), User.role != "admin").count()
+    steps = [
+        _step("owner_password", "غيّرت كلمة سر المالك", "Owner password changed", not weak,
+              "كلمة سر المالك مش من الكلمات المعروفة", "Owner password is not a known default",
+              "كلمة سر المالك لسه من الكلمات المعروفة (" + ", ".join(weak) + "). غيّرها من الموظفين.",
+              "The owner password is still a known default (" + ", ".join(weak) + "). Change it under Employees.", "employees"),
+        _step("secret_key", "مفتاح التشفير متظبط على السيرفر", "Server secret key is set", key_ok,
+              "PHARMACORE_SECRET_KEY مظبوط (٣٢ حرف أو أكتر)", "PHARMACORE_SECRET_KEY is set (32+ characters)",
+              "اطلب من اللي مشغّل السيرفر يظبط PHARMACORE_SECRET_KEY بقيمة عشوائية طويلة.",
+              "Ask whoever runs the server to set PHARMACORE_SECRET_KEY to a long random value."),
+        _step("backup_made", "عملت نسخة احتياطية", "A backup has been made", bool(backups),
+              f"{len(backups)} نسخة محفوظة", f"{len(backups)} backup(s) saved",
+              "اضغط «إنشاء نسخة احتياطية الآن» في الصفحة دي.", "Press “Create Backup Snapshot Now” on this page.", "security"),
+        _step("restore_tested", "جرّبت إن النسخة بتتفتح (فحص قبل الاسترجاع)", "A backup was checked (restore dry run)", dry > 0,
+              "اتعمل فحص لنسخة احتياطية", "A backup dry run was done",
+              "من قايمة النسخ اضغط «فحص» على نسخة. ده بيتأكد إنها سليمة من غير ما يغيّر بياناتك.",
+              "In the backup list press the check button on a backup. It verifies the file without changing your data.", "security"),
+        _step("branches", "الفروع مضافة", "Branches added", branches >= 1,
+              f"{branches} فرع", f"{branches} branch(es)", "ضيف فرع من «إدارة الفروع».", "Add a branch under Branches.", "branches"),
+        _step("staff", "الموظفين مضافين بأدوارهم", "Staff created with roles", staff >= 1,
+              f"{staff} موظف شغال", f"{staff} active staff", "ضيف الموظفين من «الموظفون والورديات» وادّي كل واحد دوره.",
+              "Add your staff under Employees and give each one a role.", "employees"),
+    ]
+    done = sum(1 for s in steps if s["status"] == "PASS")
+    return {"steps": steps, "done": done, "total": len(steps), "all_done": done == len(steps)}

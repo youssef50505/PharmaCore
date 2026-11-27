@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FileDown, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatNum } from '../i18n';
 
 const todayIso = () => {
   const d = new Date();
@@ -50,7 +51,7 @@ export const DailyClosing: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2">
           <input type="date" aria-label={ar ? 'اليوم' : 'Day'} value={day} onChange={(e) => e.target.value && setDay(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
           {(['pdf', 'xlsx'] as const).map((f) => (
-            <button key={f} onClick={() => download(f)} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer">
+            <button key={f} onClick={() => download(f)} className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer">
               <FileDown className="w-4 h-4 text-teal-700" />
               {f === 'pdf' ? 'PDF' : 'Excel'}
             </button>
@@ -115,7 +116,7 @@ export const DailyClosing: React.FC = () => {
         </div>
         <ul className="space-y-1 text-xs">
           <li>{ar ? 'المتوقع في الشيفتات المقفولة' : 'Expected in closed shifts'}: {money(r.expected_cash)} | {ar ? 'المعدود' : 'Counted'}: {money(r.counted_cash)} | {ar ? 'الفرق' : 'Variance'}: {money(r.variance)}</li>
-          {r.open_shifts > 0 && <li>{ar ? `فيه ${r.open_shifts} شيفت لسه مفتوح، مش داخل في المطابقة` : `${r.open_shifts} shift(s) still open, not part of the check`}</li>}
+          {r.open_shifts > 0 && <li>{ar ? `فيه ${formatNum(r.open_shifts, lang)} شيفت لسه مفتوح، مش داخل في المطابقة` : `${formatNum(r.open_shifts, lang)} shift(s) still open, not part of the check`}</li>}
           {r.cash_sales_outside_shifts > 0 && <li>{ar ? 'مبيعات كاش خارج أي شيفت' : 'Cash sales outside any shift'}: {money(r.cash_sales_outside_shifts)}</li>}
           {r.cash_expenses_outside_shifts > 0 && <li>{ar ? 'مصروفات كاش خارج أي شيفت' : 'Cash expenses outside any shift'}: {money(r.cash_expenses_outside_shifts)}</li>}
           {d.shifts.length === 0 && <li>{ar ? 'مفيش شيفت اتفتح في اليوم ده' : 'No shift was opened on this day'}</li>}
