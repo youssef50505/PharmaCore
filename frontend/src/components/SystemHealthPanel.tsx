@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, RefreshCw } from 'lucide-react';
-import { apiRequest } from '../api';
+import { Activity, Download, RefreshCw } from 'lucide-react';
+import { apiRequest, apiDownload } from '../api';
 import { useApp } from '../context/AppContext';
 
 export interface SystemStatus {
@@ -44,6 +44,8 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
   const [data, setData] = useState<SystemStatus | null>(null);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagFailed, setDiagFailed] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -54,6 +56,18 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
       setFailed(true);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const downloadDiagnostics = async () => {
+    setDiagBusy(true);
+    setDiagFailed(false);
+    try {
+      await apiDownload('/api/admin/diagnostics', 'pharmacore-diagnostics.json');
+    } catch {
+      setDiagFailed(true);
+    } finally {
+      setDiagBusy(false);
     }
   };
 
@@ -126,6 +140,17 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
           <Activity className="w-4 h-4 text-teal-700" />
           {ar ? 'صحة النظام' : 'System Health'}
         </h4>
+        <div className="flex items-center gap-2">
+        <button
+          type="button"
+          data-testid="diagnostics-download"
+          onClick={downloadDiagnostics}
+          disabled={diagBusy}
+          title={ar ? 'ملف واحد للدعم الفني: إصدارات، إعدادات من غير أسرار، آخر أخطاء. من غير أي بيانات عملاء أو مبيعات.' : 'One file for support: versions, config without secrets, recent errors. No customer or sales data.'}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-50"
+        >
+          <Download className="w-3.5 h-3.5" /> {ar ? 'تنزيل ملف التشخيص' : 'Download diagnostics'}
+        </button>
         <button
           onClick={load}
           disabled={loading}
@@ -133,7 +158,9 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> {ar ? 'تحديث' : 'Refresh'}
         </button>
+        </div>
       </div>
+      {diagFailed && <p role="alert" className="text-xs text-rose-700 mb-2">{ar ? 'ماقدرناش ننزل ملف التشخيص. جرّب تاني.' : 'Could not download the diagnostics file. Try again.'}</p>}
       {failed && !data && (
         <p className="text-xs text-rose-700">{ar ? 'ماقدرناش نجيب حالة النظام. جرّب تاني.' : 'Could not load system status. Try again.'}</p>
       )}
