@@ -15,6 +15,13 @@ Scope: `frontend/src/api.ts` (shared fetch), `useSubmitGuard`, non-teammate page
 | `apiDownload` had English errors, no network handling, ignored 401 | tests | Arabic errors, 401 signs out like `apiRequest` |
 | Gateway 502/503/504 on a read failed at once | test | one retry after 600ms, reads only |
 
+## Round 2 (audit of the remaining owned pages)
+
+- Branches stock transfer: double click sent 2 transfers (Playwright, delayed route: 2 POSTs before, 1 after; screenshots attached to the PR). Guard added to Branches (add branch, transfer), Employees (create, salary, edit, leave, attendance correction, permissions) and Security (create backup).
+- Hours page: changing the month or leaving the screen now cancels the older requests (`HoursPage.cancel.test.tsx` failed before the fix).
+- Already guarded and left alone: Finance (`saving` state), Shifts, Advances, Rota.
+- Not changed yet: effect cleanup on Notifications, Settings, Finance, Shifts, Rota, Advances (same pattern, lower risk: no fast-changing filter that races). Teammate pages: see `docs/teammate-handoff.md`.
+
 ## Decisions and why
 
 - Timeouts use our own `AbortController` plus a timer, merged with the caller's signal. `AbortSignal.timeout()` is simpler, but a caller signal would need `AbortSignal.any`, which is newer than our browser baseline, and we need to tell timeout from caller abort. (MDN: AbortSignal.timeout, AbortSignal.any)
@@ -34,3 +41,13 @@ Scope: `frontend/src/api.ts` (shared fetch), `useSubmitGuard`, non-teammate page
 ## Local gate note
 
 `tests/test_system_status.py::test_migration_states` fails on plain `origin/main` too (migration list now includes 0002), not related to this change.
+
+## Round 3: effect cleanup (stale responses)
+
+Problem: pages started fetches in effects and never cancelled them. Leaving a screen, or changing a filter quickly, let an old response land after a newer one (stale data) or set state on an unmounted screen.
+
+Decision: `useAbortSignal()` returns `next()`, which aborts the previous request and aborts on unmount. `useMountSignal()` covers one-time lookups. Applied to Notifications, Settings, Finance (and its DailyClosing panel), Shifts, Rota and Advances. AbortError is ignored, not shown to the user. Test: `PagesCancel.test.tsx` fails if a page leaves an un-aborted request after unmount.
+
+Left alone: AppContext's global unread-count refresh (shared app state, outside this change).
+
+Sources: react.dev "Synchronizing with Effects" (fetching, cleanup, ignore stale results); MDN AbortController.

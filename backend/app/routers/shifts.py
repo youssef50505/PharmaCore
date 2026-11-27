@@ -449,6 +449,7 @@ def reopen_shift(
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
             raise HTTPException(status_code=404, detail="Shift not found.")
+        pg_serialize(db, f"shift-open:{shift.branch_id}")  # same key as open_shift: a reopen races an open of the same branch
         if shift.status != "closed":
             raise HTTPException(status_code=400, detail="This shift is not closed.")
         if db.query(Shift.id).filter(Shift.branch_id == shift.branch_id, Shift.status == "open").first():
@@ -565,7 +566,23 @@ def shift_cash_out(
         pg_serialize(db, f"cashout:{shift.id}")
         limit = _cash_out_threshold(db)
         since = window_start()
-        if limit > 0 and not can_see_expected_cash(current_user) and amount > limit:
+        dup_exp = (db.query(Expense)
+                   .filter(Expense.branch_id == shift.branch_id, Expense.category == payload.category, Expense.description == payload.description.strip(),
+                           Expense.amount == money_float(amount), Expense.reference_no == payload.reference_no.strip(),
+                           Expense.recorded_by == current_user.id, Expense.payment_method == "cash", Expense.created_at >= since).first())
+        if dup_exp:  # double-click or retry: report the cash-out the first request recorded
+            return {"id": dup_exp.id, "amount": dup_exp.amount, "cash_outs": _cash_outs(db, shift), "requests": _requests_out(db, shift, current_user)}
+        # The limit counts what this person already took out in this shift (paid or waiting), so a big payout
+        # cannot be split into small ones. Voided cash-outs and cancelled or rejected requests no longer count.
+        already = Decimal("0")
+        if limit > 0 and not can_see_expected_cash(current_user):
+            already = sum((D(e.amount) for e in db.query(Expense).filter(
+                Expense.branch_id == shift.branch_id, Expense.recorded_by == current_user.id, Expense.payment_method == "cash",
+                Expense.category != "supplier_payment", Expense.created_at >= shift.opened_at).all()), Decimal("0"))
+            already += sum((D(r.amount) for r in db.query(CashOutRequest).filter(
+                CashOutRequest.shift_id == shift.id, CashOutRequest.requested_by == current_user.id,
+                CashOutRequest.status == "pending").all()), Decimal("0"))
+        if limit > 0 and not can_see_expected_cash(current_user) and already + amount > limit:
             dup_req = (db.query(CashOutRequest)
                        .filter(CashOutRequest.shift_id == shift.id, CashOutRequest.requested_by == current_user.id, CashOutRequest.status == "pending",
                                CashOutRequest.category == payload.category, CashOutRequest.description == payload.description.strip(),
@@ -586,12 +603,6 @@ def shift_cash_out(
             db.commit()
             return {"pending": True, "request_id": req.id, "amount": req.amount, "threshold": money_float(limit),
                     "cash_outs": _cash_outs(db, shift), "requests": _requests_out(db, shift, current_user)}
-        dup_exp = (db.query(Expense)
-                   .filter(Expense.branch_id == shift.branch_id, Expense.category == payload.category, Expense.description == payload.description.strip(),
-                           Expense.amount == money_float(amount), Expense.reference_no == payload.reference_no.strip(),
-                           Expense.recorded_by == current_user.id, Expense.payment_method == "cash", Expense.created_at >= since).first())
-        if dup_exp:  # double-click or retry: report the cash-out the first request recorded
-            return {"id": dup_exp.id, "amount": dup_exp.amount, "cash_outs": _cash_outs(db, shift), "requests": _requests_out(db, shift, current_user)}
         exp = Expense(branch_id=shift.branch_id, category=payload.category, description=payload.description.strip(),
                       amount=money_float(amount), payment_method="cash", reference_no=payload.reference_no.strip(),
                       recorded_by=current_user.id, session_id=current_session_id(), created_at=datetime.now())

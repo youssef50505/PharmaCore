@@ -47,19 +47,23 @@ export const HoursPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   const retry = () => { setErr(''); setTick((t) => t + 1); };
-  const load = async () => {
+  const load = async (signal?: AbortSignal) => {
     try {
       setErr('');
-      setData(await apiRequest<HoursData>(`/api/attendance/me?month=${month}`));
+      setData(await apiRequest<HoursData>(`/api/attendance/me?month=${month}`, { signal }));
     } catch (e: any) {
-      setErr(e?.message || 'load failed');
+      if (e?.name === 'AbortError') return;
+      setErr(e?.message || 'تعذر تحميل البيانات');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
   useEffect(() => {
-    load();
-    if (canReport) apiRequest<any>(`/api/attendance/report?month=${month}`).then(setReport).catch(() => setReport(null));
+    // changing the month or leaving the screen cancels the older requests, so a late answer cannot show the wrong month
+    const ctl = new AbortController();
+    load(ctl.signal);
+    if (canReport) apiRequest<any>(`/api/attendance/report?month=${month}`, { signal: ctl.signal }).then(setReport).catch((e) => { if (e?.name !== 'AbortError') setReport(null); });
+    return () => ctl.abort();
   }, [month, canReport, tick]);
 
   const toggle = async () => {

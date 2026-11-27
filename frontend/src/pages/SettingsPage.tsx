@@ -3,6 +3,7 @@ import { Save, Languages, ShieldCheck, Check, X } from 'lucide-react';
 import { apiRequest } from '../api';
 import { shrinkImage } from '../components/MedImage';
 import { useApp } from '../context/AppContext';
+import { useAbortSignal, useMountSignal } from '../useAbortSignal';
 import { translate } from '../i18n';
 
 const SHARED_DEVICE_TOGGLES = [
@@ -25,11 +26,12 @@ const ALERT_RULES = [
 
 export const SettingsPage: React.FC = () => {
   const { user, lang, toggleLang, notify } = useApp();
+  const mountSignal = useMountSignal();
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    apiRequest<Record<string, string>>('/api/settings').then(setSettings);
+    apiRequest<Record<string, string>>('/api/settings', { signal: mountSignal }).then(setSettings).catch((e) => { if (e?.name !== 'AbortError') notify(e?.message || 'تعذر تحميل الإعدادات', 'error'); });
   }, []);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -82,14 +84,14 @@ export const SettingsPage: React.FC = () => {
 
   const [matrix, setMatrix] = useState<any>(null);
   useEffect(() => {
-    if (user?.role === 'admin') apiRequest('/api/security/role-matrix').then(setMatrix).catch(() => setMatrix(null));
+    if (user?.role === 'admin') apiRequest('/api/security/role-matrix', { signal: mountSignal }).then(setMatrix).catch((e) => { if (e?.name !== 'AbortError') setMatrix(null); });
   }, [user?.role]);
 
   // Demo deployments only: restore the demo dataset. The server also refuses when demo mode is off.
   const [demoMode, setDemoMode] = useState(false);
   const [resettingDemo, setResettingDemo] = useState(false);
   useEffect(() => {
-    if (user?.role === 'admin') apiRequest<{ demo_mode: boolean }>('/api/setup/state').then((s) => setDemoMode(!!s.demo_mode)).catch(() => {});
+    if (user?.role === 'admin') apiRequest<{ demo_mode: boolean }>('/api/setup/state', { signal: mountSignal }).then((s) => setDemoMode(!!s.demo_mode)).catch(() => {});
   }, [user?.role]);
   const resetDemo = async () => {
     const sure = window.confirm(lang === 'ar'
@@ -111,7 +113,7 @@ export const SettingsPage: React.FC = () => {
   const [drivers, setDrivers] = useState<any[]>([]);
   const [drvName, setDrvName] = useState('');
   const [drvPhone, setDrvPhone] = useState('');
-  const loadDrivers = () => apiRequest<any[]>('/api/drivers').then(setDrivers).catch(() => {});
+  const loadDrivers = () => apiRequest<any[]>('/api/drivers', { signal: mountSignal }).then(setDrivers).catch(() => {});
   useEffect(() => { loadDrivers(); }, []);
   const addDriver = async (e: React.FormEvent) => {
     e.preventDefault();

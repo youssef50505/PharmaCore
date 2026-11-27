@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Building2, ArrowLeftRight, Plus, X } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { useSubmitGuard } from '../useSubmitGuard';
 import { formatNum } from '../i18n';
 import { BranchItem, MedicineItem } from '../types';
 import { Skeleton } from '../components/Skeleton';
@@ -10,6 +11,7 @@ import { BranchOwnerPanel } from '../components/BranchOwnerPanel';
 
 export const BranchesPage: React.FC = () => {
   const { user, lang, pick, money, branches, refreshGlobal, notify } = useApp();
+  const guard = useSubmitGuard();
   const [transfers, setTransfers] = useState<any[]>([]);
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -49,36 +51,40 @@ export const BranchesPage: React.FC = () => {
     load();
   }, []);
 
-  const handleAddBranch = async (e: React.FormEvent) => {
+  const handleAddBranch = (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      await apiRequest('/api/branches', { method: 'POST', body: JSON.stringify(branchForm) });
-      notify(lang === 'ar' ? 'تم إنشاء الفرع' : 'Branch created');
-      setBranchModal(false);
-      await refreshGlobal();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        await apiRequest('/api/branches', { method: 'POST', body: JSON.stringify(branchForm) });
+        notify(lang === 'ar' ? 'تم إنشاء الفرع' : 'Branch created');
+        setBranchModal(false);
+        await refreshGlobal();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
-  const handleTransfer = async (e: React.FormEvent) => {
+  const handleTransfer = (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      const res = await apiRequest<{ transfer_number: string }>('/api/branches/transfers', {
-        method: 'POST',
-        body: JSON.stringify({
-          from_branch_id: Number(trForm.from_branch_id),
-          to_branch_id: Number(trForm.to_branch_id),
-          medicine_id: Number(trForm.medicine_id),
-          quantity: Number(trForm.quantity),
-          notes: trForm.notes,
-        }),
-      });
-      notify(lang === 'ar' ? `تم تنفيذ التحويل: ${res.transfer_number}` : `Stock transfer completed: ${res.transfer_number}`);
-      await Promise.all([load(), refreshGlobal()]);
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        const res = await apiRequest<{ transfer_number: string }>('/api/branches/transfers', {
+          method: 'POST',
+          body: JSON.stringify({
+            from_branch_id: Number(trForm.from_branch_id),
+            to_branch_id: Number(trForm.to_branch_id),
+            medicine_id: Number(trForm.medicine_id),
+            quantity: Number(trForm.quantity),
+            notes: trForm.notes,
+          }),
+        });
+        notify(lang === 'ar' ? `تم تنفيذ التحويل: ${res.transfer_number}` : `Stock transfer completed: ${res.transfer_number}`);
+        await Promise.all([load(), refreshGlobal()]);
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   return (

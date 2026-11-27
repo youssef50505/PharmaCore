@@ -11,9 +11,12 @@ from sqlalchemy import (
     ForeignKey,
     CheckConstraint,
     Index,
+    event,
+    text,
 )
 from sqlalchemy.orm import relationship
 from .database import Base
+from . import db_constraints
 
 
 def local_now() -> datetime:
@@ -531,6 +534,9 @@ class PayrollBonus(Base):
 
     user = relationship("User", foreign_keys=[user_id])
 
+    # one bonus row per employee and month: a race between two first saves cannot make a second row
+    __table_args__ = (Index("uq_payroll_bonus_user_month", "user_id", "month", unique=True),)
+
 
 class PayrollMonthLock(Base):
     """A payroll month the owner closed. While a row exists, the month's bonuses cannot change.
@@ -541,6 +547,26 @@ class PayrollMonthLock(Base):
     locked_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     locked_at = Column(DateTime, default=local_now)
     note = Column(String(255), default="")
+
+
+class IdempotencyKey(Base):
+    """A money-moving POST that already ran, so a double submit or a retry replays the stored answer
+    instead of recording the payment twice. Scoped per user; rows expire (expires_at)."""
+    __tablename__ = "idempotency_keys"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False)
+    key = Column(String(120), nullable=False)
+    method = Column(String(8), default="POST")
+    path = Column(String(200), nullable=False)
+    body_hash = Column(String(64), nullable=False)
+    status_code = Column(Integer, nullable=True)  # null while the first request is still running
+    response_body = Column(Text, nullable=True)
+    content_type = Column(String(80), default="application/json")
+    created_at = Column(DateTime, default=local_now)
+    expires_at = Column(DateTime, nullable=False, index=True)
+
+    __table_args__ = (Index("uq_idempotency_user_key", "user_id", "key", unique=True),)
 
 
 class SystemSetting(Base):
@@ -554,6 +580,11 @@ class SystemSetting(Base):
 class Shift(Base):
     """A work shift with its cash drawer. One open shift per branch at a time."""
     __tablename__ = "shifts"
+    __table_args__ = (
+        # At most one open shift per branch, enforced by the database (the app checks and locks first).
+        Index(db_constraints.SHIFT_INDEX, "branch_id", unique=True,
+              postgresql_where=text("status = 'open'"), sqlite_where=text("status = 'open'")),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
@@ -683,3 +714,12 @@ class CashOutRequest(Base):
     created_at = Column(DateTime, default=local_now)
 
     requester = relationship("User", foreign_keys=[requested_by])
+
+
+def _rota_constraint_ddl(target, connection, **kw):
+    """Fresh PostgreSQL 14+ installs get the no-overlap constraint at table creation (existing ones use the migration)."""
+    if db_constraints.pg_supports_rota_constraint(connection):
+        connection.exec_driver_sql(db_constraints.ROTA_ADD_SQL)
+
+
+event.listen(RotaEntry.__table__, "after_create", _rota_constraint_ddl)

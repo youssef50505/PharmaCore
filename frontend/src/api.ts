@@ -37,6 +37,14 @@ function rememberEtags(path: string, data: any) {
   }
 }
 
+const IDEMPOTENT_PATHS = /^\/api\/(suppliers\/payments|purchases|purchases\/\d+\/receive|advances|advances\/settle|finance\/expenses|shifts\/\d+\/cash-out)$/;
+
+export function newIdempotencyKey(): string {
+  const c: any = globalThis.crypto;
+  if (c?.randomUUID) return c.randomUUID();
+  return `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 export async function apiRequest<T = any>(
   path: string,
   options: RequestInit = {}
@@ -57,6 +65,13 @@ export async function apiRequest<T = any>(
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
     if (activeUserId != null) headers['X-Active-User-Id'] = String(activeUserId);
+  }
+
+  // Money-moving writes carry one Idempotency-Key per submit, so if the same request is ever sent again
+  // (double click, a retry after a dropped connection) the server replays the first answer instead of
+  // recording it twice. Callers that retry must reuse the headers (same key); a caller may also pass its own key.
+  if ((options.method || 'GET').toUpperCase() === 'POST' && IDEMPOTENT_PATHS.test(path) && !headers['Idempotency-Key']) {
+    headers['Idempotency-Key'] = newIdempotencyKey();
   }
 
   // A request that never answers must not hang the screen forever: give up after a while.

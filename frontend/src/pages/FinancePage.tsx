@@ -4,6 +4,7 @@ import { Plus, FileDown } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { useAbortSignal, useMountSignal } from '../useAbortSignal';
 import { formatPct } from '../i18n';
 import { DailyClosing } from '../components/DailyClosing';
 import { LoadError } from '../components/LoadError';
@@ -11,6 +12,7 @@ import { SkeletonList } from '../components/Skeleton';
 
 export const FinancePage: React.FC = () => {
   const { lang, pick, money, branches, selectedBranchId, notify } = useApp();
+  const nextSignal = useAbortSignal();
   const [days, setDays] = useState(30);
   const [dFrom, setDFrom] = useState('');
   const [dTo, setDTo] = useState('');
@@ -34,15 +36,17 @@ export const FinancePage: React.FC = () => {
     const qs = new URLSearchParams({ days: String(days) });
     if (dFrom && dTo) { qs.set('date_from', dFrom); qs.set('date_to', dTo); }
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+    const signal = nextSignal();
     try {
       setLoading(true);
       setErr('');
-      const res = await apiRequest(`/api/finance/summary?${qs.toString()}`);
+      const res = await apiRequest(`/api/finance/summary?${qs.toString()}`, { signal });
       setData(res);
     } catch (e: any) {
-      setErr(e?.message || 'load failed');
+      if (e?.name === 'AbortError') return;
+      setErr(e?.message || 'تعذر تحميل البيانات');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   };
 
