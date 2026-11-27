@@ -21,3 +21,15 @@ Items in other lanes. Nothing here was changed in code.
 
 ## 5. Stale error text when opening a shift
 - `backend/app/routers/shifts.py:253` says only the owner, shift manager or pharmacist opens a shift, but `close_shift`/open is allowed for every working role since #120 (`backend/app/permissions.py:75`). The message is only reached when an owner override denies it, so say "you do not have permission to open a shift" instead.
+
+## 6. Who refunded is only in the audit log (POS-core, low priority)
+- Found in the sale attribution check (read-only, nothing changed). `POST /api/sales/{id}/refund` (`backend/app/routers/core.py:1369`) flips `Sale.status` with a Core `UPDATE`. The Sale row keeps the seller's `cashier_id` and `session_id` (correct), but nothing on the row says who refunded, when, or under which session. That lives in the `SALE_REFUNDED` audit row (stamped with the refunder's session) and in the `refund` stock movements.
+- Everything that reports refunds per person (`by_person` in drawer figures) already reads the audit row, so numbers are right. If a report ever needs the refund on the invoice itself, add nullable `refunded_by`, `refunded_at`, `refunded_session_id` to `Sale` and set them in the same transaction. This touches the Sale model and the refund endpoint, so it belongs to the POS owner.
+
+## 7. No invoice edit path exists
+- Sales are never edited after creation: the only change to a sale is the refund above. So there is nothing to attribute for "edited invoices". If an edit endpoint is added later, it must call `log_audit` with the active user (attribution stamps `session_id` on audit rows automatically) and must not change `cashier_id` or `session_id`.
+
+## 8. Models with `created_by` but no `session_id`
+- `PurchaseOrder`, `SupplierCreditNote`, `StockTransfer`, `EmployeeAdvance`, `PayrollBonus`, `Leave`, `RotaEntry` record the user but not the session. Each of them writes an audit row (`PO_CREATED`, `SUPPLIER_RETURN`, `STOCK_TRANSFER`, `ADVANCE_CREATED`, `PAYROLL_BONUS_SET`, ...) and their stock movements are stamped, so the session can be found through the audit log today. Adding a column is only worth it if an owner report needs it on the row itself.
+- The audit filter group `money` covers `EXPENSE_`, `SUPPLIER_PAYMENT`, `PO_` only, so `SUPPLIER_RETURN`, `ADVANCE_` and `PAYROLL_BONUS` do not show under it (they show under "All activity"). Small change in `backend/app/routers/admin.py` `AUDIT_GROUPS` if the owner wants them there.
+
