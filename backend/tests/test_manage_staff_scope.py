@@ -123,7 +123,7 @@ class BranchRequirementTests(unittest.TestCase):
         try:
             seed_database(db)
             db.add(User(username="lost", password_hash=__import__("app.security", fromlist=["hash_password"]).hash_password("lost12345"),
-                        full_name_en="Lost", full_name_ar="Lost", role="cashier", branch_id=None))
+                        full_name_en="Lost", full_name_ar="Lost", role="assistant", branch_id=None))
             db.commit()
         finally:
             db.close()

@@ -496,7 +496,7 @@ export const SuppliersPage: React.FC = () => {
             <form onSubmit={handleCreatePO} className="space-y-4 text-sm">
               <div className="grid grid-cols-2 gap-3">
                 <select aria-label={lang === 'ar' ? 'المورد' : 'Supplier'} required value={poForm.supplier_id} onChange={(e) => setPoForm({ ...poForm, supplier_id: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                  <option value="">-- Select Supplier --</option>
+                  <option value="">{lang === 'ar' ? '-- اختر المورد --' : '-- Select Supplier --'}</option>
                   {suppliers.map((s) => <option key={s.id} value={s.id}>{pick(s.name_en, s.name_ar)}</option>)}
                 </select>
                 <select aria-label={lang === 'ar' ? 'الفرع' : 'Branch'} value={poForm.branch_id} onChange={(e) => setPoForm({ ...poForm, branch_id: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
@@ -517,7 +517,7 @@ export const SuppliersPage: React.FC = () => {
                       }}
                       className="col-span-6 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
                     >
-                      <option value="">-- Medicine --</option>
+                      <option value="">{lang === 'ar' ? '-- الدواء --' : '-- Medicine --'}</option>
                       {medicines.map((m) => <option key={m.id} value={m.id}>{pick(m.name_en, m.name_ar)}</option>)}
                     </select>
                     <input aria-label={lang === 'ar' ? 'الكمية' : 'Quantity'}
