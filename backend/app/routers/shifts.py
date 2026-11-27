@@ -304,6 +304,9 @@ def open_shift(
         raise HTTPException(status_code=403, detail="Only the owner, shift manager or pharmacist opens a shift.")
     bid = _branch_for(current_user, payload.branch_id, db)
     with WRITE_LOCK:
+        # WRITE_LOCK only covers one process; on PostgreSQL with several workers two opens could both pass the
+        # "no open shift" check, so serialize per branch with a transaction-scoped advisory lock too.
+        pg_serialize(db, f"shift-open:{bid}")
         if db.query(Shift.id).filter(Shift.branch_id == bid, Shift.status == "open").first():
             raise HTTPException(status_code=400, detail="This branch already has an open shift.")
         member_ids = list(dict.fromkeys([current_user.id] + list(payload.member_ids)))
