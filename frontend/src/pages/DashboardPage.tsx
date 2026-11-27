@@ -74,9 +74,12 @@ export const DashboardPage: React.FC = () => {
     );
   }
 
-  if (err && !data) {
-    return <LoadError onRetry={() => { setErr(''); setTick((t) => t + 1); }} />;
+  const retry = () => { setErr(''); setTick((t) => t + 1); };
+  if (err && !data && !hoursData) {
+    return <LoadError onRetry={retry} />;
   }
+  // A refresh failed while older numbers are on screen: say so, so they are not mistaken for the new period's.
+  const refreshError = err ? <LoadError onRetry={retry} /> : null;
 
   const kpis = data?.kpis || {};
   const pmLabel = (pm: string) => {
@@ -97,6 +100,7 @@ export const DashboardPage: React.FC = () => {
     const h = hoursData || {};
     return (
       <div className="space-y-6">
+        {refreshError}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white rounded-2xl border border-slate-200 p-5">
             <div className="text-xs font-semibold text-slate-500 mb-2">{t('myHoursThisMonth')}</div>
@@ -314,6 +318,7 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {refreshError}
       {role === 'admin' && <FirstStepsChecklist />}
       {role === 'admin' && <OwnerKpiPanel />}
       {/* KPI Row 1 */}

@@ -30,7 +30,7 @@ Honest scope note: the middle and end of `POSPage.tsx`, the lower part of `Setti
 | POSPage | 1342-line monolith | partly done: pure money and unit maths (totals, wallet fee, line discount split) moved to `posMath.ts` with 13 unit tests, no behavior change, dead `remaining = 0` removed (this PR). The component itself (about 1300 lines of state, handlers and JSX) is still one file; splitting it needs more POS component tests first |
 | POSPage | unit prices rounded per unit, so 3 strips can total 9.99 against a 10.00 box (1 piaster) | the server computes its own price; needs an owner decision |
 | POSPage | `notify()` called inside `setCart` updaters (double toast, development StrictMode only); settings refetched on every `receiptSale` change | not changed without POS tests |
-| DashboardPage | a failed refresh is silent while old data is shown | needs a UX decision |
+| DashboardPage | a failed refresh was silent while old data was shown | fixed: inline retry alert above the old data (this PR) |
 | SecurityBackupPage | audit detail drawer has no dialog semantics | note only |
 | SuppliersPage | batch number is pre-filled with a random value | kept: the field is required and editable; owner may want it blank too |
 | components/SessionHoursPanel | duplicate `fmtHours` with the same rounding bug | outside this slice (components) |
