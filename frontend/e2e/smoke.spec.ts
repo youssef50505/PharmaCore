@@ -12,14 +12,14 @@ test('login as admin shows the full menu', async ({ page }) => {
   }
 });
 
-test('login as cashier shows only the cashier menu', async ({ page }) => {
+test('login as cashier shows the merged assistant menu', async ({ page }) => {
   await login(page, 'cashier', 'cash123');
 
-  // the cashier now gets his own-sales dashboard on top of the counter pages
-  for (const label of ['Dashboard', 'Point of Sale (POS)', 'Customers & Patients', 'My Hours', 'Shift & Cash Drawer', 'Notifications & Alerts']) {
+  // the cashier role merged into assistant: counter pages plus medicines and barcodes
+  for (const label of ['Dashboard', 'Point of Sale (POS)', 'Medicines', 'Customers & Patients', 'My Hours', 'Shift & Cash Drawer', 'Notifications & Alerts', 'Barcode & QR Studio']) {
     await expect(navItem(page, label)).toBeVisible();
   }
-  for (const label of ['Medicines', 'Suppliers & Purchasing', 'Financial Management', 'Settings']) {
+  for (const label of ['Suppliers & Purchasing', 'Financial Management', 'Settings']) {
     await expect(navItem(page, label)).toHaveCount(0);
   }
 });
