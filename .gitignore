@@ -29,3 +29,20 @@ frontend/playwright-report/
 
 # QA sweep output
 frontend/qa-shots/
+
+# Env files (keep the example)
+.env.*
+!.env.example
+
+# Python tooling
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# TypeScript incremental build cache (see docs/repo-review.md, still tracked today)
+*.tsbuildinfo
+
+# Local runtime data
+backend/data/
+backend/backups/
+coverage/
