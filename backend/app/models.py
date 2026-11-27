@@ -416,7 +416,7 @@ class SaleItem(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     sale_id = Column(Integer, ForeignKey("sales.id"), nullable=False, index=True)
-    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False, index=True)
     batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=True)
     medicine_name_en = Column(String(160), nullable=False)
     medicine_name_ar = Column(String(160), default="")
