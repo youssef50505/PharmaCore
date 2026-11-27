@@ -50,6 +50,8 @@ class SystemStatusTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        app.router.routes[:] = [r for r in app.router.routes if getattr(r, "path", None) != "/api/_test_boom"]
+        app.openapi_schema = None  # the matrix test walks every route of the shared app
         engine.dispose()
 
     def status(self):
