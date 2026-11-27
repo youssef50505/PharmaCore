@@ -2,14 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { Building2, ArrowLeftRight, Plus, X } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
-import { MedicineItem } from '../types';
+import { BranchItem, MedicineItem } from '../types';
 import { DialogBox } from '../components/DialogBox';
+import { BranchOwnerPanel } from '../components/BranchOwnerPanel';
 
 export const BranchesPage: React.FC = () => {
   const { user, lang, pick, money, branches, refreshGlobal, notify } = useApp();
   const [transfers, setTransfers] = useState<any[]>([]);
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
   const [branchModal, setBranchModal] = useState(false);
+  const [detail, setDetail] = useState<BranchItem | null>(null);
   const [branchForm, setBranchForm] = useState({ name_en: '', name_ar: '', code: '', address: '', phone: '', manager_name: '' });
   const [trForm, setTrForm] = useState({
     from_branch_id: branches[0]?.id || 1,
@@ -99,6 +101,11 @@ export const BranchesPage: React.FC = () => {
               {b.is_main && <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 text-[10px] font-bold">{lang === 'ar' ? 'الرئيسي' : 'HQ'}</span>}
             </div>
             <div className="text-xs text-slate-500">{b.address} • {b.phone}</div>
+            {user?.role === 'admin' && (
+              <button type="button" onClick={() => setDetail(b)} className="text-xs font-bold text-teal-700 hover:underline">
+                {lang === 'ar' ? 'تفاصيل وإدارة الفرع' : 'Branch details & settings'}
+              </button>
+            )}
             <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-100 text-xs">
               <div className="p-2.5 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'المبيعات' : 'Sales'}</div>
@@ -177,6 +184,8 @@ export const BranchesPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {detail && <BranchOwnerPanel branch={branches.find((x) => x.id === detail.id) || detail} onClose={() => setDetail(null)} onChanged={refreshGlobal} />}
 
       {/* Add Branch Modal */}
       {branchModal && (
