@@ -531,13 +531,8 @@ def update_user(
         return _update_user_locked(user_id, payload, db, current_user, if_match)
 
 
-def _update_user_locked(user_id, payload, db, current_user, if_match):
-    u = db.query(User).filter(User.id == user_id).with_for_update().first()
-    if not u:
-        raise HTTPException(status_code=404, detail="User not found.")
-    if not if_match_ok(if_match, user_etag(u)):
-        raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
-    data = payload.model_dump(exclude_unset=True)
+def _check_user_edit_allowed(db: Session, u: User, data: dict, current_user: User) -> None:
+    """Role, branch and ownership rules for editing another account; raises HTTPException."""
     if "role" in data and not valid_role(data["role"]):
         raise HTTPException(status_code=400, detail="Unknown role.")
     if "branch_id" in data and data["branch_id"] is None and not is_owner(data.get("role", u.role)):
@@ -565,6 +560,10 @@ def _update_user_locked(user_id, payload, db, current_user, if_match):
             raise HTTPException(status_code=400, detail="At least one active admin is required.")
     if u.id == current_user.id and (data.get("role", u.role) != u.role or data.get("is_active") is False):
         raise HTTPException(status_code=400, detail="You cannot change your own role or deactivate yourself.")
+
+
+def _check_employment_edit(u: User, data: dict, current_user: User) -> None:
+    """Hire/contract fields and overtime terms are owner-only; contract dates must be in order."""
     employment = {k: data[k] for k in EMPLOYMENT_FIELDS if k in data}
     if employment:
         if not is_owner(current_user):
@@ -578,21 +577,11 @@ def _update_user_locked(user_id, payload, db, current_user, if_match):
             raise HTTPException(status_code=400, detail="تاريخ انتهاء العقد لا يمكن أن يسبق تاريخ التعيين.")
     if not is_owner(current_user) and any(data.get(k) is not None for k in ("overtime_limit_hours", "overtime_multiplier")):
         raise HTTPException(status_code=403, detail="فقط المالك يقدر يغيّر شروط الأوفرتايم.")
-    pwd = data.pop("password", None)
-    if pwd:
-        u.password_hash = hash_password(pwd)
-        u.token_version = int(u.token_version or 0) + 1  # an admin reset ends the user's earlier sessions too
-        u.pin_hash = ""  # and the quick-switch PIN: the person sets a new one
-        u.pin_set_at = None
-        log_audit(db, "PASSWORD_RESET", "user", str(u.id),
-                  f"{current_user.username} reset the password for {u.username}; all sessions and the PIN were ended.",
-                  user=current_user, severity="warning")
+
+
+def _audit_user_changes(db: Session, u: User, data: dict, current_user: User, salary_reason: str) -> list[str]:
+    """Write the pay/privilege audit rows for this edit (before the values change) and return the change list."""
     watched = ("role", "branch_id", "is_active", "salary") + EMPLOYMENT_FIELDS
-    salary_reason = (data.pop("salary_reason", None) or "").strip()
-    if "salary" in data and data["salary"] is not None and not is_owner(current_user):
-        raise HTTPException(status_code=403, detail="فقط المالك يقدر يغيّر المرتب.")
-    if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
-        db.add(SalaryHistory(user_id=u.id, old_salary=u.salary, new_salary=money_float(D(data["salary"])), reason=salary_reason, changed_by=current_user.id))
     changes = [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
     # Pay and privilege changes get their own audit entries (warning level) so they can be found
     # and filtered without reading every USER_UPDATED line.
@@ -613,6 +602,33 @@ def _update_user_locked(user_id, payload, db, current_user, if_match):
         log_audit(db, "USER_BRANCH_CHANGED", "user", str(u.id),
                   f"{current_user.username} moved {u.username}: branch {u.branch_id} -> {data['branch_id']}",
                   user=current_user, severity="warning")
+    return changes
+
+
+def _update_user_locked(user_id, payload, db, current_user, if_match):
+    u = db.query(User).filter(User.id == user_id).with_for_update().first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if not if_match_ok(if_match, user_etag(u)):
+        raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
+    data = payload.model_dump(exclude_unset=True)
+    _check_user_edit_allowed(db, u, data, current_user)
+    _check_employment_edit(u, data, current_user)
+    pwd = data.pop("password", None)
+    if pwd:
+        u.password_hash = hash_password(pwd)
+        u.token_version = int(u.token_version or 0) + 1  # an admin reset ends the user's earlier sessions too
+        u.pin_hash = ""  # and the quick-switch PIN: the person sets a new one
+        u.pin_set_at = None
+        log_audit(db, "PASSWORD_RESET", "user", str(u.id),
+                  f"{current_user.username} reset the password for {u.username}; all sessions and the PIN were ended.",
+                  user=current_user, severity="warning")
+    salary_reason = (data.pop("salary_reason", None) or "").strip()
+    if "salary" in data and data["salary"] is not None and not is_owner(current_user):
+        raise HTTPException(status_code=403, detail="فقط المالك يقدر يغيّر المرتب.")
+    if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
+        db.add(SalaryHistory(user_id=u.id, old_salary=u.salary, new_salary=money_float(D(data["salary"])), reason=salary_reason, changed_by=current_user.id))
+    changes = _audit_user_changes(db, u, data, current_user, salary_reason)
     if data.get("is_active") is False and u.is_active:
         # Deactivation ends every earlier token for good, so reactivating later cannot revive one.
         u.token_version = int(u.token_version or 0) + 1
@@ -2047,49 +2063,70 @@ def restore_backup(
     plain_source, is_temp = materialize_backup(source)  # already validated above, cannot raise
     try:
         if kind == DUMP_SUFFIX:
-            if live_path is not None:
-                raise HTTPException(status_code=400, detail="This is a PostgreSQL backup; the server is running on SQLite.")
-            if not pg_tools_available():
-                raise HTTPException(status_code=400, detail="pg_restore is not installed on this server.")
-            with WRITE_LOCK:
-                ts = clock.now().strftime("%Y%m%d_%H%M%S_%f")
-                safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}{DUMP_SUFFIX}"
-                db.close()
-                engine.dispose()
-                try:
-                    pg_dump_to(safety_path)
-                    safety_path = encrypt_backup(safety_path)
-                    pg_restore_from(plain_source)
-                except RuntimeError as exc:
-                    raise HTTPException(status_code=500, detail=str(exc))
+            safety_path = _restore_postgres(db, plain_source, live_path)
         else:
-            if live_path is None:
-                raise HTTPException(status_code=400, detail="This is a SQLite backup; the server is running on PostgreSQL.")
-            with WRITE_LOCK:
-                ts = clock.now().strftime("%Y%m%d_%H%M%S_%f")
-                safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}.db"
-                if live_path.exists():
-                    consistent_backup(live_path, safety_path)
-                    safety_path = encrypt_backup(safety_path)
-
-                db.close()
-                engine.dispose()
-                # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
-                for sidecar in (Path(f"{live_path}-wal"), Path(f"{live_path}-shm")):
-                    if sidecar.exists():
-                        try:
-                            sidecar.unlink()
-                        except OSError:
-                            pass
-                consistent_backup(plain_source, live_path)
+            safety_path = _restore_sqlite(db, plain_source, live_path)
     finally:
         if is_temp:
             try:
                 plain_source.unlink()
             except OSError:
                 pass
+    _record_restore(safe_name, safety_path, current_user)
+    return {
+        "status": "restored",
+        "filename": safe_name,
+        "safety_backup": safety_path.name,
+    }
 
-    # The restore replaced the database, so the audit entry is written into the restored one.
+
+def _safety_stamp() -> str:
+    return clock.now().strftime("%Y%m%d_%H%M%S_%f")
+
+
+def _restore_postgres(db: Session, plain_source: Path, live_path) -> Path:
+    """Replace a PostgreSQL database from a dump; returns the encrypted pre-restore safety copy."""
+    if live_path is not None:
+        raise HTTPException(status_code=400, detail="This is a PostgreSQL backup; the server is running on SQLite.")
+    if not pg_tools_available():
+        raise HTTPException(status_code=400, detail="pg_restore is not installed on this server.")
+    with WRITE_LOCK:
+        safety_path = BACKUP_DIR / f"pre_restore_safety_{_safety_stamp()}{DUMP_SUFFIX}"
+        db.close()
+        engine.dispose()
+        try:
+            pg_dump_to(safety_path)
+            safety_path = encrypt_backup(safety_path)
+            pg_restore_from(plain_source)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+    return safety_path
+
+
+def _restore_sqlite(db: Session, plain_source: Path, live_path) -> Path:
+    """Replace the SQLite file from a snapshot; returns the pre-restore safety copy."""
+    if live_path is None:
+        raise HTTPException(status_code=400, detail="This is a SQLite backup; the server is running on PostgreSQL.")
+    with WRITE_LOCK:
+        safety_path = BACKUP_DIR / f"pre_restore_safety_{_safety_stamp()}.db"
+        if live_path.exists():
+            consistent_backup(live_path, safety_path)
+            safety_path = encrypt_backup(safety_path)
+        db.close()
+        engine.dispose()
+        # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
+        for sidecar in (Path(f"{live_path}-wal"), Path(f"{live_path}-shm")):
+            if sidecar.exists():
+                try:
+                    sidecar.unlink()
+                except OSError:
+                    pass
+        consistent_backup(plain_source, live_path)
+    return safety_path
+
+
+def _record_restore(safe_name: str, safety_path: Path, current_user: User) -> None:
+    """End every earlier session and write the audit entry into the restored database."""
     fresh = SessionLocal()
     try:
         # Tokens signed before the restore may point at accounts the backup changed or removed.
@@ -2112,11 +2149,6 @@ def restore_backup(
         fresh.commit()
     finally:
         fresh.close()
-    return {
-        "status": "restored",
-        "filename": safe_name,
-        "safety_backup": safety_path.name,
-    }
 
 
 # =========================
