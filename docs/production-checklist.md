@@ -19,6 +19,8 @@ Without `PHARMACORE_SECRET_KEY` the server makes a random key and keeps it in th
 (`.secret_key`, mode 600). That is fine for one server, but it is lost on a read-only host and not shared
 between hosts, so set the variable in production.
 
+Run `python backend/scripts/go_live_check.py` for a PASS/FAIL report of this list and more (docs/go-live-readiness.md).
+
 ## Review notes (Nov 2026)
 
 * `pip-audit` (resolved environment, 3.11): no known vulnerabilities. `npm audit --omit=dev`: 0 vulnerabilities.
