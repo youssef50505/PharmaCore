@@ -438,6 +438,43 @@ class SaleItem(Base):
     sale = relationship("Sale", back_populates="items")
     medicine = relationship("Medicine")
     batch = relationship("MedicineBatch")
+    return_items = relationship("SaleReturnItem", back_populates="sale_item")
+
+
+class SaleReturn(Base):
+    """A return on an invoice. It can cover only some of the items or only some of the quantity."""
+    __tablename__ = "sale_returns"
+
+    id = Column(Integer, primary_key=True, index=True)
+    sale_id = Column(Integer, ForeignKey("sales.id"), nullable=True, index=True)  # empty for a stand-alone return invoice
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    refund_method = Column(String(40), default="cash")  # how the money went back (same as the sale payment)
+    refund_amount = Column(Float, default=0.0)
+    reason = Column(String(255), default="")
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    sale = relationship("Sale")
+    user = relationship("User")
+    items = relationship("SaleReturnItem", back_populates="sale_return", cascade="all, delete-orphan")
+
+
+class SaleReturnItem(Base):
+    __tablename__ = "sale_return_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    return_id = Column(Integer, ForeignKey("sale_returns.id"), nullable=False, index=True)
+    sale_item_id = Column(Integer, ForeignKey("sale_items.id"), nullable=True, index=True)  # empty when not tied to an invoice
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=True)
+    batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=True)
+    unit = Column(String(10), default="box")
+    unit_price = Column(Float, default=0.0)
+    quantity = Column(Integer, nullable=False)  # box or tablet, see unit
+    amount = Column(Float, default=0.0)
+
+    sale_return = relationship("SaleReturn", back_populates="items")
+    sale_item = relationship("SaleItem", back_populates="return_items")
+    medicine = relationship("Medicine")
 
 
 class Expense(Base):

@@ -36,6 +36,7 @@ from ..models import (
     SalaryHistory,
     Sale,
     SaleItem,
+    SaleReturn,
     StockMovement,
     StockTransfer,
     Supplier,
@@ -950,6 +951,32 @@ def employee_sales_report(
         elif s.status == "refunded":
             r["refunds_count"] += 1
             r["refunds_total"] += D(s.total_amount)
+
+    # partial returns on invoices that are still open count as refunds too
+    open_ids = {s.id: s.cashier_id for s in sales if s.status == "completed"}
+    if open_ids:
+        for ret in db.query(SaleReturn).filter(SaleReturn.sale_id.in_(list(open_ids))).all():
+            r = rows[open_ids[ret.sale_id]]
+            r["refunds_count"] += 1
+            r["refunds_total"] += D(ret.refund_amount)
+
+    # return invoices without an old sale count for the employee who made them
+    loose = db.query(SaleReturn).filter(
+        SaleReturn.sale_id.is_(None),
+        SaleReturn.created_at >= datetime.combine(start, datetime.min.time()),
+        SaleReturn.created_at < datetime.combine(end + timedelta(days=1), datetime.min.time()),
+    )
+    if branch_id:
+        loose = loose.filter(SaleReturn.branch_id == branch_id)
+    if user_id:
+        loose = loose.filter(SaleReturn.user_id == user_id)
+    for ret in loose.all():
+        r = rows.setdefault(
+            ret.user_id,
+            {"transactions": 0, "total": Decimal("0"), "discounts": Decimal("0"), "refunds_count": 0, "refunds_total": Decimal("0")},
+        )
+        r["refunds_count"] += 1
+        r["refunds_total"] += D(ret.refund_amount)
 
     users = {u.id: u for u in db.query(User).options(joinedload(User.branch)).filter(User.id.in_(rows.keys())).all()} if rows else {}
     employees = []
@@ -2140,7 +2167,7 @@ def create_stock_transfer(
 # =========================
 AUDIT_GROUPS = {
     "sales": ("SALE_",),
-    "refunds": ("SALE_REFUNDED",),
+    "refunds": ("SALE_REFUNDED", "SALE_RETURN"),
     "shifts": ("SHIFT_",),
     "prices": ("MEDICINE_PRICE",),
     "staff": ("USER_", "PASSWORD_", "LOGIN_"),
