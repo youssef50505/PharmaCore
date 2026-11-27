@@ -102,18 +102,17 @@ describe('Layout role menus', () => {
     expect(within(nav).getByText('Settings')).toBeInTheDocument();
   });
 
-  it('restricts a cashier to POS, customers and hours', async () => {
+  it('restricts an assistant to POS and hours', async () => {
     mockSessionFetch(
       makeUser({
-        role: 'cashier',
-        permissions: { ...FULL_PERMS, see_profit: false, manage_staff: false, view_staff: false, pages: ['pos', 'customers', 'hours'] },
+        role: 'assistant',
+        permissions: { ...FULL_PERMS, see_profit: false, manage_staff: false, view_staff: false, pages: ['pos', 'hours'] },
       })
     );
     renderLayout();
 
     const nav = screen.getByRole('navigation');
     await within(nav).findByText('Point of Sale (POS)');
-    expect(within(nav).getByText('Customers & Patients')).toBeInTheDocument();
     expect(within(nav).getByText('My Hours')).toBeInTheDocument();
 
     for (const label of ['Dashboard', 'Medicines', 'Suppliers & Purchasing', 'Financial Management', 'Employees & Shifts', 'Settings']) {
@@ -137,3 +136,4 @@ describe('Layout role menus', () => {
     }
   });
 });
+

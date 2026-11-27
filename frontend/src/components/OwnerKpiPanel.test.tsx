@@ -28,6 +28,10 @@ describe('OwnerKpiPanel', () => {
     render(<AppProvider><OwnerKpiPanel /></AppProvider>);
     await waitFor(() => expect(screen.getByTestId('owner-kpi')).toBeInTheDocument());
     const box = screen.getByTestId('owner-kpi');
+    const printSpy = vi.fn(); vi.stubGlobal('print', printSpy);
+    screen.getByTestId('kpi-print').click();
+    expect(printSpy).toHaveBeenCalled();
+    expect(box.className).toContain('print-area');
     expect(box).toHaveTextContent('+100%');
     expect(box).toHaveTextContent(/منى|Mona/);
     expect(box).toHaveTextContent('87.5%');

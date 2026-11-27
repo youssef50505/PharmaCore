@@ -13,6 +13,7 @@ from .errors import register_error_handlers
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
 from .routers import admin, advances, attendance_report, core, leaves, operations, owner_kpi, quick_switch, rota, session_hours, sessions_api, setup, shifts
+from .routers import daily_closing
 from .security import branch_scope
 from .config_checks import deployment_warnings
 from .seed import _demo_enabled, seed_database
@@ -93,10 +94,19 @@ def _apply_safe_sqlite_migrations():
                     conn.execute(text("UPDATE medicines SET tablets_per_strip = :n, strips_per_box = 1 WHERE id = :i"), {"n": int(mt.group(1)), "i": rid})
 
 
+def _merge_cashier_into_assistant():
+    """The cashier role was merged into assistant: move old cashier accounts over."""
+    if "users" not in set(inspect(engine).get_table_names()):
+        return
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE users SET role = 'assistant' WHERE role = 'cashier'"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     _apply_safe_sqlite_migrations()
+    _merge_cashier_into_assistant()
     db = SessionLocal()
     try:
         seed_database(db)
@@ -144,6 +154,7 @@ app.include_router(core.router, dependencies=[Depends(branch_scope)])
 app.include_router(operations.router, dependencies=[Depends(branch_scope)])
 app.include_router(admin.router, dependencies=[Depends(branch_scope)])
 app.include_router(shifts.router, dependencies=[Depends(branch_scope)])
+app.include_router(daily_closing.router, dependencies=[Depends(branch_scope)])
 app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)])
 app.include_router(sessions_api.router, dependencies=[Depends(branch_scope)])
 app.include_router(leaves.router, dependencies=[Depends(branch_scope)])
@@ -183,4 +194,5 @@ def health():
             content={"status": "degraded", "database": "unreachable", "system": "PharmaCore v1.0.1"},
         )
     return {"status": "ok", "database": "ok", "system": "PharmaCore v1.0.1", "mode": "pharmacy-management-v1"}
+
 
