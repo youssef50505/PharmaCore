@@ -17,6 +17,7 @@ from ..backups import (
     encrypt_backup, inspect_backup, list_backup_files, live_sqlite_path, materialize_backup,
     pg_dump_to, pg_restore_from, pg_tools_available,
 )
+from ..accounting import sale_effects, totals as acct_totals
 from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from ..guards import export_guard_dependency
 from ..dedupe import pg_serialize, window_start
@@ -35,6 +36,7 @@ from ..models import (
     SalaryHistory,
     Sale,
     SaleItem,
+    SaleReturn,
     StockMovement,
     StockTransfer,
     Supplier,
@@ -121,29 +123,27 @@ def finance_summary(
     start, end = _period(days, date_from, date_to)
     since = datetime.combine(start, datetime.min.time())
     until = datetime.combine(end + timedelta(days=1), datetime.min.time())
-    sales_q = db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= since, Sale.created_at < until)
     exp_q = db.query(Expense).filter(Expense.expense_date >= start, Expense.expense_date <= end, Expense.category != "supplier_payment")
     pay_q = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= since, SupplierPayment.paid_at < until)
     if branch_id:
-        sales_q = sales_q.filter(Sale.branch_id == branch_id)
         exp_q = exp_q.filter(Expense.branch_id == branch_id)
         pay_q = pay_q.join(PurchaseOrder, SupplierPayment.purchase_order_id == PurchaseOrder.id).filter(
             PurchaseOrder.branch_id == branch_id
         )
 
-    sales = sales_q.all()
     expenses = exp_q.order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
+    effects = sale_effects(db, since, until, branch_id)  # revenue net of tax, refunds on the refund day (accounting.py)
+    t = acct_totals(effects)
 
-    revenue = sum((D(s.total_amount) for s in sales), Decimal("0"))
-    cogs = sum((D(s.total_cost) for s in sales), Decimal("0"))
+    revenue = t["revenue"]
+    tax_collected = t["tax"]
+    cogs = t["cogs"]
     gross_profit = revenue - cogs
     operating_expenses = sum((D(e.amount) for e in expenses), Decimal("0"))
     salaries_recorded = sum((D(e.amount) for e in expenses if e.category == "salaries"), Decimal("0"))
     supplier_payments_out = sum((D(p.amount) for p in pay_q.all()), Decimal("0"))
-    # Accrual view: goods cost is already in COGS when sold, so supplier payments are NOT subtracted again.
-    net_profit = gross_profit - operating_expenses
-    # Cash view: what actually left or entered the pharmacy in the period.
-    cash_in = sum((D(s.total_amount) for s in sales if s.payment_method != "credit"), Decimal("0"))
+    # Cash view: what actually came in (tax included, refunds paid back) and went out in the period.
+    cash_in = sum((r["sign"] * r["total"] for r in effects if r["payment_method"] != "credit"), Decimal("0"))
     cash_net = cash_in - operating_expenses - supplier_payments_out
 
     users_q = db.query(User).filter(User.is_active == True)  # noqa: E712
@@ -153,20 +153,24 @@ def finance_summary(
     period_days = (end - start).days + 1
     payroll_estimate = (payroll_monthly * Decimal(period_days) / Decimal("30")).quantize(Decimal("0.01"))
     payroll_unrecorded = max(payroll_estimate - salaries_recorded, Decimal("0"))
+    # Accrual view: goods cost is already in COGS when sold, so supplier payments are NOT subtracted again.
+    # Payroll: recorded salaries are in operating expenses; the part not yet recorded is deducted as a labelled estimate.
+    net_before_estimate = gross_profit - operating_expenses
+    net_profit = net_before_estimate - payroll_unrecorded
 
     payment_breakdown: dict[str, Decimal] = {}
-    for s in sales:
-        payment_breakdown[s.payment_method] = payment_breakdown.get(s.payment_method, Decimal("0")) + D(s.total_amount)
+    for r in effects:
+        payment_breakdown[r["payment_method"]] = payment_breakdown.get(r["payment_method"], Decimal("0")) + r["sign"] * r["total"]
 
     expense_breakdown: dict[str, Decimal] = {}
     for e in expenses:
         expense_breakdown[e.category] = expense_breakdown.get(e.category, Decimal("0")) + D(e.amount)
 
     by_branch: dict[int, dict] = {}
-    for s in sales:
-        row = by_branch.setdefault(s.branch_id, {"revenue": Decimal("0"), "cogs": Decimal("0"), "expenses": Decimal("0")})
-        row["revenue"] += D(s.total_amount)
-        row["cogs"] += D(s.total_cost)
+    for r in effects:
+        row = by_branch.setdefault(r["branch_id"], {"revenue": Decimal("0"), "cogs": Decimal("0"), "expenses": Decimal("0")})
+        row["revenue"] += r["sign"] * (r["total"] - r["tax"])
+        row["cogs"] += r["sign"] * r["cost"]
     for e in expenses:
         row = by_branch.setdefault(e.branch_id, {"revenue": Decimal("0"), "cogs": Decimal("0"), "expenses": Decimal("0")})
         row["expenses"] += D(e.amount)
@@ -203,7 +207,11 @@ def finance_summary(
             "net_margin_pct": round(float(net_profit / revenue * Decimal("100")), 1) if revenue > Decimal("0") else 0.0,
             "payroll_estimate_for_period": money_float(payroll_estimate),
             "payroll_not_recorded": money_float(payroll_unrecorded),
-            "net_profit_after_unrecorded_payroll": money_float(net_profit - payroll_unrecorded),
+            "net_profit_after_unrecorded_payroll": money_float(net_profit),
+            "net_profit_before_estimated_payroll": money_float(net_before_estimate),
+            "payroll_estimated": payroll_unrecorded > 0,
+            "tax_collected": money_float(tax_collected),
+            "refunds_total": money_float(t["refund_total"] - t["refund_tax"]),
             "cash_net": money_float(cash_net),
             "supplier_debts": money_float(supplier_debts),
             "customer_debts": money_float(customer_debts),
@@ -943,6 +951,32 @@ def employee_sales_report(
         elif s.status == "refunded":
             r["refunds_count"] += 1
             r["refunds_total"] += D(s.total_amount)
+
+    # partial returns on invoices that are still open count as refunds too
+    open_ids = {s.id: s.cashier_id for s in sales if s.status == "completed"}
+    if open_ids:
+        for ret in db.query(SaleReturn).filter(SaleReturn.sale_id.in_(list(open_ids))).all():
+            r = rows[open_ids[ret.sale_id]]
+            r["refunds_count"] += 1
+            r["refunds_total"] += D(ret.refund_amount)
+
+    # return invoices without an old sale count for the employee who made them
+    loose = db.query(SaleReturn).filter(
+        SaleReturn.sale_id.is_(None),
+        SaleReturn.created_at >= datetime.combine(start, datetime.min.time()),
+        SaleReturn.created_at < datetime.combine(end + timedelta(days=1), datetime.min.time()),
+    )
+    if branch_id:
+        loose = loose.filter(SaleReturn.branch_id == branch_id)
+    if user_id:
+        loose = loose.filter(SaleReturn.user_id == user_id)
+    for ret in loose.all():
+        r = rows.setdefault(
+            ret.user_id,
+            {"transactions": 0, "total": Decimal("0"), "discounts": Decimal("0"), "refunds_count": 0, "refunds_total": Decimal("0")},
+        )
+        r["refunds_count"] += 1
+        r["refunds_total"] += D(ret.refund_amount)
 
     users = {u.id: u for u in db.query(User).options(joinedload(User.branch)).filter(User.id.in_(rows.keys())).all()} if rows else {}
     employees = []
@@ -2133,7 +2167,7 @@ def create_stock_transfer(
 # =========================
 AUDIT_GROUPS = {
     "sales": ("SALE_",),
-    "refunds": ("SALE_REFUNDED",),
+    "refunds": ("SALE_REFUNDED", "SALE_RETURN"),
     "shifts": ("SHIFT_",),
     "prices": ("MEDICINE_PRICE",),
     "staff": ("USER_", "PASSWORD_", "LOGIN_"),

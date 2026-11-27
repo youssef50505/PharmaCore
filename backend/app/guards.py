@@ -22,6 +22,7 @@ from collections import deque
 
 from fastapi import Depends, HTTPException
 
+from .config_checks import env_float, env_int
 from .models import User
 from .security import get_current_user
 
@@ -61,8 +62,8 @@ class ExpensiveOpGuard:
 # one shared instance: every export endpoint competes for the same server resources
 export_guard = ExpensiveOpGuard(
     "exports",
-    burst=int(os.getenv("PHARMACORE_EXPORT_BURST", "10")),
-    window_sec=float(os.getenv("PHARMACORE_EXPORT_WINDOW_SEC", "60")),
+    burst=env_int("PHARMACORE_EXPORT_BURST", 10, minimum=1),
+    window_sec=env_float("PHARMACORE_EXPORT_WINDOW_SEC", 60, minimum=1),
 )
 
 

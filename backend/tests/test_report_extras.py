@@ -68,20 +68,22 @@ class ReportExtrasTests(unittest.TestCase):
 
     def test_profit_and_loss_numbers(self):
         d = self.pl().json()
-        self.assertEqual((d["revenue"], d["cogs"], d["gross_profit"]), (150.30, 90.15, 60.15))
+        self.assertEqual((d["revenue"], d["cogs"], d["gross_profit"]), (140.20, 90.15, 50.05))  # revenue is net of tax (10.10)
         self.assertEqual(d["total_expenses"], 60.40)  # supplier payment is not an operating expense
-        self.assertEqual(d["net_profit"], -0.25)
-        self.assertEqual(d["gross_margin_pct"], 40.0)
+        self.assertEqual(d["info"]["net_profit_before_estimated_payroll"], -10.35)
+        self.assertEqual(d["net_profit"], round(-10.35 - d["info"]["payroll_estimate_deducted"], 2))  # unrecorded payroll is deducted
+        self.assertTrue(d["info"]["payroll_estimated"])
+        self.assertEqual(d["gross_margin_pct"], 35.7)
         self.assertEqual(d["info"]["refunded_total"], 999.0)
-        self.assertEqual(d["info"]["tax_included_in_revenue"], 10.10)
+        self.assertEqual(d["info"]["tax_collected"], 10.10)
         self.assertEqual({e["category"]: e["amount"] for e in d["expenses"]}, {"rent": 30.30, "utilities": 10.10, "salaries": 20.0})
         self.assertEqual(d["previous"]["month"], "2020-01")
         self.assertEqual(d["previous"]["revenue"], 80.0)
-        self.assertEqual(d["previous"]["revenue_change_pct"], 87.9)
+        self.assertEqual(d["previous"]["revenue_change_pct"], 75.2)
 
     def test_empty_month_and_bad_input(self):
         d = self.pl(month="2019-05").json()
-        self.assertEqual((d["revenue"], d["net_profit"], d["gross_margin_pct"], d["previous"]["revenue_change_pct"]), (0, 0, 0.0, None))
+        self.assertEqual((d["revenue"], d["net_profit"], d["gross_margin_pct"], d["previous"]["revenue_change_pct"]), (0, -d["info"]["payroll_estimate_deducted"], 0.0, None))
         self.assertEqual(self.pl(month="2020-13").status_code, 400)
         self.assertEqual(self.pl(month="nope").status_code, 400)
         self.assertEqual(self.pl(extra="&branch_id=999").status_code, 400)
@@ -96,7 +98,7 @@ class ReportExtrasTests(unittest.TestCase):
         ws = load_workbook(io.BytesIO(x.content)).active
         self.assertTrue(ws.sheet_view.rightToLeft)
         self.assertEqual(ws["A1"].value, "البند")
-        self.assertEqual(ws["B2"].value, 150.3)
+        self.assertEqual(ws["B2"].value, 140.2)
 
     def test_product_movement(self):
         d = self.c.get("/api/reports/product-movement?days=7&limit=50", headers=self.h["admin"]).json()

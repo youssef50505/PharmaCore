@@ -230,9 +230,9 @@ Also in my lane, not fixed (low risk): POST /api/notifications/scan can be run b
 
 # Money columns still FLOAT (medicines, stock, POS, customers lanes)
 
-`0010_money_numeric` converted the employee/finance money columns to NUMERIC. These stay `Float` because they belong to other lanes. Owner approved Float to Numeric for all money (so this is wanted, only the owner of these tables should do it).
+`0011_money_numeric` converted the employee/finance money columns to NUMERIC. These stay `Float` because they belong to other lanes. Owner approved Float to Numeric for all money (so this is wanted, only the owner of these tables should do it).
 
-How to convert them: in `backend/app/models.py` change `Column(Float, ...)` to `Column(Money, ...)` (2 decimals) or `Column(Price, ...)` (4 decimals, per-unit price or cost); add the `(table, column, scale)` rows to a new revision modelled on `migrations/versions/0010_money_numeric.py`; rehearse with `scripts/money_totals.py` before and after (totals must match), on SQLite and PostgreSQL, with a backup first. `asdecimal=False` keeps Python floats, so routers and the API do not change.
+How to convert them: in `backend/app/models.py` change `Column(Float, ...)` to `Column(Money, ...)` (2 decimals) or `Column(Price, ...)` (4 decimals, per-unit price or cost); add the `(table, column, scale)` rows to a new revision modelled on `migrations/versions/0011_money_numeric.py`; rehearse with `scripts/money_totals.py` before and after (totals must match), on SQLite and PostgreSQL, with a backup first. `asdecimal=False` keeps Python floats, so routers and the API do not change.
 
 | Table | Columns | Suggested type |
 |---|---|---|
@@ -244,11 +244,14 @@ How to convert them: in `backend/app/models.py` change `Column(Float, ...)` to `
 | sales | wallet_fee, subtotal, discount_amount, tax_amount, total_amount, total_cost, amount_paid, change_amount | Money (14,2) |
 | sale_items | unit_price, unit_cost | Price (14,4) |
 | sale_items | discount_amount, line_total | Money (14,2) |
+| sale_returns | refund_amount | Money (14,2) |
+| sale_return_items | unit_price | Price (14,4) |
+| sale_return_items | amount | Money (14,2) |
 
 Note for the migration: `PRAGMA foreign_keys=OFF` for SQLite table rebuilds is already handled in `migrations/env.py`, and `env.py` now commits (before, the version row was not saved).
 
-## N+1 in the customer list (customers area, traced 27 Nov)
+## N+1 in the customer list (customers area, traced 27 Nov) — FIXED
 - `GET /api/customers` (`app/routers/operations.py`, the loop that serializes each customer) runs `SELECT count(sales.id), coalesce(sum(sales.total_amount), 0.0) WHERE customer_id = ?` once per returned customer. Statement count grows with the number of rows, not with a page size.
 - Measured: one customer returned = 1 aggregate statement; 20,005 customers with no search term = the request never finished in 110 s on PostgreSQL 16.2 (see `docs/database-load-and-search.md`).
-- Fix belongs to the customers owner: one `GROUP BY customer_id` aggregate for the whole page, then map by id. I did not touch it.
+- FIXED (perf/customers-list PR): one grouped query per 500 customers, optional `limit` (1-1000) and `offset`, stable order (name, id). Without `limit` the whole list still returns, so the POS picker (which filters client side) is unchanged. Measured on PG 16.2 with perf_seed.sql plus 5,000 customers: before did not finish in 60 s (killed), after 0.4 s and 14 statements for all 5,005 rows, 4 statements for a page.
 - Correction for whoever reads the first version of `docs/database-load-and-search.md`: the "68 duplicate aggregate statements on `/api/sales`" line was a measurement artifact (an earlier load test still had requests in flight in the same log window). A clean trace shows `/api/sales` has no such loop. The doc is corrected in the same PR that added this note.

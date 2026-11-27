@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
 from ..dedupe import pg_serialize, window_start
-from ..models import AuditLog, Branch, CashOutRequest, Expense, Sale, Shift, ShiftHandover, ShiftMember, SupplierPayment, User
+from ..models import AuditLog, Branch, CashOutRequest, Expense, Sale, SaleReturn, Shift, ShiftHandover, ShiftMember, SupplierPayment, User
 from ..permissions import can_close_shift, can_manage_drawer, can_see_expected_cash, can_see_shift_figures
 from ..schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
 from ..security import get_current_user, log_audit
@@ -95,6 +95,17 @@ def _figures(db: Session, shift: Shift) -> dict:
                                          Sale.payment_method == "cash").all()
         refunds_cash = sum((D(s.total_amount) for s in refunded), Decimal("0"))
 
+    # returns made in this shift (partial or full): money goes back the way the sale was paid
+    returns = db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id,
+                                          SaleReturn.created_at >= start, SaleReturn.created_at <= end).all()
+    returns_total = sum((D(r.refund_amount) for r in returns), Decimal("0"))
+    refunds_cash += sum((D(r.refund_amount) for r in returns if r.refund_method == "cash"), Decimal("0"))
+    # the sales total of this shift is net of returns on its own invoices that are still open
+    shift_sale_ids = {s.id for s in sales if s.status == "completed"}
+    for r in returns:
+        if r.sale_id is None or r.sale_id in shift_sale_ids:
+            by_method[r.refund_method] = by_method.get(r.refund_method, Decimal("0")) - D(r.refund_amount)
+
     expenses_cash = sum(
         (D(e.amount) for e in db.query(Expense).filter(
             Expense.branch_id == shift.branch_id, Expense.payment_method == "cash",
@@ -117,6 +128,7 @@ def _figures(db: Session, shift: Shift) -> dict:
         "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(by_method.items())],
         "cash_sales": money_float(cash_sales),
         "cash_refunds": money_float(refunds_cash),
+        "returns_total": money_float(returns_total),
         "cash_expenses": money_float(expenses_cash),
         "cash_supplier_payments": money_float(supplier_cash),
         "expected_cash": money_float(expected),

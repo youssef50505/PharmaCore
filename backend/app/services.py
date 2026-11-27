@@ -77,6 +77,16 @@ def get_settings_dict(db: Session) -> dict[str, str]:
     return {r.key: r.value for r in rows}
 
 
+MEDICINE_EDITABLE = ("name_en", "name_ar", "brand_name", "active_ingredient", "barcode", "category", "manufacturer", "dosage_form",
+                     "strength", "package_size", "purchase_price", "selling_price", "min_stock", "storage_requirements", "image_url",
+                     "requires_prescription", "strips_per_box", "tablets_per_strip", "is_active")
+
+
+def medicine_etag(med: Medicine) -> str:
+    from .concurrency import make_etag
+    return make_etag(med, MEDICINE_EDITABLE)
+
+
 def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
     today = date.today()
     all_batches = med.batches or []
@@ -102,6 +112,7 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
 
     return {
         "id": med.id,
+        "etag": medicine_etag(med),
         "name_en": med.name_en,
         "name_ar": med.name_ar,
         "brand_name": med.brand_name,

@@ -17,7 +17,7 @@ python -m alembic revision -m "add x to y"   # revision جديد (بتكتبه �
 
 1. عدّل الـ model، وبعدين اكتب revision فيه `op.add_column` / `op.alter_column` (على SQLite الـ batch mode شغال تلقائيا).
 2. كل revision لازم يتجرب على قاعدة فاضية وعلى نسخة من قاعدة قديمة. خد نسخة احتياطية قبل ما تطبقه على بيانات حقيقية.
-3. تحويل أعمدة الفلوس من Float إلى Numeric اتوافق عليه من المالك واتنفذ في `0010_money_numeric` (شوف تحت).
+3. تحويل أعمدة الفلوس من Float إلى Numeric اتوافق عليه من المالك واتنفذ في `0011_money_numeric` (شوف تحت).
 4. لحد ما نحول التشغيل لـ `alembic upgrade head` عند الإقلاع، الكود القديم في `main.py` بيفضل شغال. أي عمود جديد يتضاف في الاتنين لحد ساعتها.
 5. الـ baseline مفيهوش downgrade. الرجوع بنسخة احتياطية.
 
@@ -106,17 +106,17 @@ API: الـ header `Idempotency-Key` اختياري على POST للمدفوعا
 الرجوع: `python -m alembic downgrade 0008_cash_out_expense_fk` بيمسح الفهارس بس (الـ extension بيفضل). بناء الفهارس على جداول كبيرة ياخد وقت وبيقفل الكتابة على الجدول لحظتها: خد نسخة احتياطية واعمل الترقية وقت هادي.
 
 
-## 0010_money_numeric: الفلوس Float إلى Numeric
+## 0011_money_numeric: الفلوس Float إلى Numeric
 
 - 21 عمود فلوس في جداول المرتبات والمالية فقط (`users.salary`، `salary_history`، `shifts`، `shift_handovers`، `employee_advances`، `advance_installments`، `payroll_bonuses`، `expenses`، `cash_out_requests`، `suppliers`، `purchase_orders`، `supplier_payments`، `supplier_credit_notes`): كلها `NUMERIC(14,2)`. جداول الأدوية والمخزون والبيع والعملاء لسه Float (فريق تاني، شوف [teammate-handoff.md](teammate-handoff.md)). الأعمدة اللي مش فلوس (`leaves.hours`, `overtime_*`, `login_throttle.last_failure`) فضلت Float.
 - في الموديلات `Money` و`Price` بـ `asdecimal=False`: الكود وشكل الـ API زي ما هما (أرقام float)، والتخزين والتجميع في SQL بقى دقيق.
 - الـ revision بيقرّب القيم لدقة العمود قبل التحويل (فقط ضوضاء زي `12.299999999999999` بتبقى `12.3`)، ويرفض التشغيل لو في قيمة أكبر من المسموح.
 
 **قبل التطبيق على بيانات حقيقية (بالترتيب):**
-1. نسخة احتياطية: PostgreSQL `pg_dump -Fc "$DB" > before-0010.dump`، أو من صفحة النسخ الاحتياطي.
+1. نسخة احتياطية: PostgreSQL `pg_dump -Fc "$DB" > before-0011.dump`، أو من صفحة النسخ الاحتياطي.
 2. جرّبه على نسخة: `pg_restore` في قاعدة مؤقتة، وبعدين `python scripts/money_totals.py > before.json` و`python -m alembic upgrade head` و`python scripts/money_totals.py > after.json` و`diff before.json after.json` (لازم يطلع فاضي).
-3. التطبيق: `python -m alembic upgrade head` (على قاعدة اتعملت قبل Alembic: `stamp 0009_pg_trgm_search_indexes` الأول).
+3. التطبيق: `python -m alembic upgrade head` (على قاعدة اتعملت قبل Alembic: `stamp 0010_revoked_tokens` الأول).
 
-**الرجوع (Rollback):** `python -m alembic downgrade 0009_pg_trgm_search_indexes` بيرجّع الأعمدة Float والقيم زي ما هي (التقريب مش بيرجع، وده مقبول لأنه ضوضاء). ولو في شك: `pg_restore` من نسخة الخطوة 1.
+**الرجوع (Rollback):** `python -m alembic downgrade 0010_revoked_tokens` بيرجّع الأعمدة Float والقيم زي ما هي (التقريب مش بيرجع، وده مقبول لأنه ضوضاء). ولو في شك: `pg_restore` من نسخة الخطوة 1.
 
 اتجرب: SQLite وPostgreSQL (seed ديمو): الإجماليات قبل وبعد متطابقة، والـ downgrade متطابق مع الأصل، وقاعدة PostgreSQL فاضية بتتبني من الصفر على `head`.
