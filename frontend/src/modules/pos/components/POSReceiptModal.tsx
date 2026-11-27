@@ -1,0 +1,210 @@
+import React, { useState } from 'react';
+import { Printer, FileDown, X } from 'lucide-react';
+import { useApp } from '@/shared/state/AppContext';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { na } from '@/shared/i18n/na';
+import { SaleRecord } from '@/shared/types';
+import { getDesktopBridge } from '@/shared/lib/desktop';
+
+const RECEIPT_PAY_LABELS: Record<string, { ar: string; en: string }> = {
+  cash: { ar: 'نقدي', en: 'Cash' },
+  card: { ar: 'فيزا', en: 'Card' },
+  instapay: { ar: 'إنستاباي', en: 'InstaPay' },
+  wallet: { ar: 'محفظة', en: 'Wallet' },
+  credit: { ar: 'آجل', en: 'Credit' },
+};
+
+export interface POSReceiptModalProps {
+  sale: SaleRecord | null;
+  shop: Record<string, string>;
+  onClose: () => void;
+  onPrint?: (copies: number) => void;
+  qrSlot?: React.ReactNode;
+  extraActions?: React.ReactNode;
+}
+
+export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
+  sale,
+  shop,
+  onClose,
+  onPrint,
+  qrSlot,
+  extraActions,
+}) => {
+  const { lang, t, pick, money, notify } = useApp();
+  const [copies, setCopies] = useState(1);
+
+  if (!sale) return null;
+
+  const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+  const payInfo = RECEIPT_PAY_LABELS[sale.payment_method];
+  const payLabel = payInfo ? L(payInfo.ar, payInfo.en) : sale.payment_method;
+
+  const triggerPrint = async () => {
+    if (onPrint) {
+      onPrint(copies);
+      return;
+    }
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      try {
+        const cfg = await bridge.getConfig();
+        if (cfg.silentPrint) {
+          const res = await bridge.printSilent({ deviceName: cfg.printerName || undefined, copies });
+          if (res.ok) return;
+          notify(res.error || L('تعذرت الطباعة الصامتة، جاري فتح نافذة الطباعة', 'Silent print failed, opening dialog'), 'info');
+        }
+      } catch {
+        // fall back to window.print()
+      }
+    }
+    window.print();
+  };
+
+  return (
+    <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+      <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="font-bold text-slate-900">{L('إيصال البيع', 'Sales Receipt')}</h3>
+          <button type="button" onClick={onClose} className="p-1 rounded-lg hover:bg-slate-100 cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div className="print-area">
+          {Array.from({ length: copies }).map((_, ci) => (
+            <div
+              key={ci}
+              className={`p-4 rounded-2xl border border-dashed border-slate-300 space-y-3 text-xs ${
+                ci === 0 ? '' : 'hidden print:block'
+              }`}
+              style={ci < copies - 1 ? { breakAfter: 'page' } : undefined}
+            >
+              <div className="text-center border-b border-dashed border-slate-300 pb-3">
+                {shop.pharmacy_logo && (
+                  <img src={shop.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />
+                )}
+                <div className="font-extrabold text-base text-slate-900">
+                  {shop.pharmacy_name_en || 'PharmaCore Pharmacy'}
+                  {shop.pharmacy_name_ar ? ` • ${shop.pharmacy_name_ar}` : ' • صيدلية فارما كور'}
+                </div>
+                <div className="text-slate-500 mt-0.5">{pick(sale.branch_name_en, sale.branch_name_ar)}</div>
+                <div className="font-mono font-bold text-teal-700 mt-1">{sale.invoice_number}</div>
+                <div className="text-[11px] text-slate-400">{formatDate(sale.created_at, lang, true)}</div>
+              </div>
+              <div className="text-center text-[11px] font-bold border-b border-dashed border-slate-300 pb-2" dir="auto">
+                {sale.order_type === 'delivery'
+                  ? `${L('نوع الطلب: توصيل', 'Order type: Delivery')}${
+                      sale.driver_name ? ` • ${L('السائق', 'Driver')}: ${sale.driver_name}` : ''
+                    }`
+                  : L('نوع الطلب: استلام من الصيدلية', 'Order type: Pickup')}
+              </div>
+              <div className="space-y-0.5 text-[11px] border-b border-dashed border-slate-300 pb-2" dir="auto">
+                <div>
+                  <b>{L('كود العميل', 'Customer code')}:</b> {na(sale.customer_code)}
+                </div>
+                <div>
+                  <b>{L('العميل', 'Customer')}:</b> {na(sale.customer_name)}
+                </div>
+                <div>
+                  <b>{L('التليفون', 'Phone')}:</b> <span dir="ltr">{na(sale.customer_phone)}</span>
+                </div>
+                <div>
+                  <b>{L('العنوان', 'Address')}:</b> {na(sale.customer_address)}
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                {sale.items.map((it) => (
+                  <div key={it.id} className="flex justify-between gap-2">
+                    <div>
+                      <div className="font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
+                      <div className="text-[10px] text-slate-400">
+                        {formatNum(it.quantity, lang)}{' '}
+                        {it.unit === 'tablet' ? L('قرص', 'tablets') : it.unit === 'strip' ? L('شريط', 'strips') : '×'}{' '}
+                        {money(it.unit_price)} ({L('تشغيلة', 'Batch')}: {it.batch_number})
+                      </div>
+                    </div>
+                    <div className="font-bold">{money(it.line_total)}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
+                <div className="flex justify-between">
+                  <span>{t('subtotal')}</span>
+                  <span>{money(sale.subtotal)}</span>
+                </div>
+                {sale.discount_amount > 0 && (
+                  <div className="flex justify-between text-emerald-700">
+                    <span>{t('discount')}</span>
+                    <span>-{money(sale.discount_amount)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-sm font-extrabold pt-1">
+                  <span>{t('total')}</span>
+                  <span>{money(sale.total_amount)}</span>
+                </div>
+                {(sale.wallet_fee || 0) > 0 && (
+                  <div className="flex justify-between text-amber-700">
+                    <span>{L('رسوم المحفظة', 'Wallet fee')}</span>
+                    <span>+{money(sale.wallet_fee)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-slate-500">
+                  <span>
+                    {L('المدفوع', 'Paid')} ({payLabel})
+                  </span>
+                  <span>{money(sale.amount_paid)}</span>
+                </div>
+                <div className="flex justify-between text-slate-500">
+                  <span>{t('changeDue')}</span>
+                  <span>{money(sale.change_amount)}</span>
+                </div>
+              </div>
+              {qrSlot && <div className="pt-2 border-t border-dashed border-slate-200 flex justify-center">{qrSlot}</div>}
+              <div className="text-center text-[10px] text-slate-400 pt-2 border-t border-dashed border-slate-200">
+                {L(
+                  'نتمنى لكم دوام الصحة والعافية!',
+                  'Wishing you good health! Keep medicines out of reach of children.'
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 mt-4">
+          <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 shrink-0">
+            {L('عدد النسخ', 'Copies')}
+            <input
+              type="number"
+              min={1}
+              max={10}
+              value={copies}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setCopies(Math.min(10, Math.max(1, Math.floor(Number(e.target.value) || 1))))}
+              className="w-14 text-center py-1.5 rounded-lg border border-slate-300 font-bold"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={triggerPrint}
+            className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Printer className="w-4 h-4" />
+            {t('print')}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              notify(L('اختر "حفظ كـ PDF" من نافذة الطباعة', 'Choose "Save as PDF" in the print window'), 'info' as any);
+              triggerPrint();
+            }}
+            className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <FileDown className="w-4 h-4" />
+            {t('exportPdf')}
+          </button>
+          {extraActions}
+        </div>
+      </div>
+    </div>
+  );
+};

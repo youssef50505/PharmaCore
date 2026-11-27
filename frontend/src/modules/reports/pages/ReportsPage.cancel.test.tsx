@@ -1,0 +1,62 @@
+import React from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, waitFor } from '@testing-library/react';
+import { AppProvider } from '@/shared/state/AppContext';
+import { ReportsPage } from '@/modules/reports/pages/ReportsPage';
+import { json } from '@/test/helpers';
+
+vi.mock('@/modules/finance/components/ProfitLoss', () => ({ ProfitLoss: () => null }));
+vi.mock('@/modules/inventory/components/ProductMovement', () => ({ ProductMovement: () => null }));
+
+const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
+
+describe('ReportsPage request cancellation', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'ar');
+    localStorage.setItem('pharmacore_token', 'tok');
+  });
+
+  it('aborts the analytics request when the screen is left, so a late answer cannot overwrite newer data', async () => {
+    const signals: Record<string, AbortSignal | undefined> = {};
+    vi.stubGlobal('fetch', vi.fn((url: string, o?: RequestInit) => {
+      if (url.includes('/api/reports/analytics')) {
+        signals.analytics = o?.signal as AbortSignal;
+        return new Promise(() => {}); // never answers
+      }
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      return Promise.resolve(json(200, []));
+    }));
+    const { unmount } = render(<AppProvider><ReportsPage /></AppProvider>);
+    await waitFor(() => expect(signals.analytics).toBeTruthy());
+    expect(signals.analytics!.aborted).toBe(false);
+    unmount();
+    expect(signals.analytics!.aborted).toBe(true);
+  });
+
+  it('aborts branch comparison and expiry-by-branch (and employee sales when shown) when the screen is left', async () => {
+    const signals: Record<string, AbortSignal | undefined> = {};
+    vi.stubGlobal('fetch', vi.fn((url: string, o?: RequestInit) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      for (const k of ['branch-comparison', 'employee-sales', 'expiry-by-branch']) {
+        if (url.includes(k)) { signals[k] = o?.signal as AbortSignal; return new Promise(() => {}); }
+      }
+      return Promise.resolve(json(200, []));
+    }));
+    const { unmount } = render(<AppProvider><ReportsPage /></AppProvider>);
+    await waitFor(() => expect(signals['branch-comparison'] && signals['expiry-by-branch']).toBeTruthy());
+    unmount();
+    for (const sig of Object.values(signals)) expect(sig!.aborted).toBe(true);
+  });
+
+  it('shows the period change in Arabic digits', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/reports/analytics')) return Promise.resolve(json(200, { summary: { total_sales: 10 }, change_pct: { total_sales: 12.5 }, daily: [] }));
+      return Promise.resolve(json(200, []));
+    }));
+    const { findByText } = render(<AppProvider><ReportsPage /></AppProvider>);
+    expect(await findByText(/١٢٫٥٪/, undefined, { timeout: 5000 })).toBeInTheDocument();
+  });
+});

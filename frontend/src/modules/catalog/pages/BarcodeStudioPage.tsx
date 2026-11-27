@@ -1,0 +1,192 @@
+import React, { useEffect, useRef, useState } from 'react';
+import JsBarcode from 'jsbarcode';
+import QRCode from 'qrcode';
+import { ScanBarcode, Printer, ShoppingCart, Search } from 'lucide-react';
+import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { useApp } from '@/shared/state/AppContext';
+import { MedicineItem } from '@/shared/types';
+
+export const BarcodeStudioPage: React.FC = () => {
+  const { lang, pick, money, notify, setPage, setPosQuickBarcode } = useApp();
+  const [medicines, setMedicines] = useState<MedicineItem[]>([]);
+  const [scanInput, setScanInput] = useState('');
+  const [selected, setSelected] = useState<MedicineItem | null>(null);
+  const [labelCopies, setLabelCopies] = useState(6);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const barcodeSvgRef = useRef<SVGSVGElement>(null);
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    fetchAllMedicines<MedicineItem>('', { signal: ctl.signal })
+      .then((list) => {
+        setMedicines(list);
+        if (list.length > 0) setSelected(list[0]);
+      })
+      .catch((e: any) => { if (e?.name !== 'AbortError') notify(e?.message || 'Could not load medicines', 'error'); });
+    return () => ctl.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!selected) return;
+    if (barcodeSvgRef.current) {
+      try {
+        JsBarcode(barcodeSvgRef.current, selected.barcode, {
+          format: 'CODE128',
+          width: 1.8,
+          height: 54,
+          displayValue: true,
+          fontSize: 13,
+          margin: 6,
+        });
+      } catch {
+        // invalid barcode format: clear the old drawing so the previous medicine's barcode is not shown for this one
+        barcodeSvgRef.current.replaceChildren();
+      }
+    }
+    const payload = JSON.stringify({
+      id: selected.id,
+      barcode: selected.barcode,
+      name: selected.name_en,
+      price_egp: selected.selling_price,
+      batch: selected.nearest_batch_number,
+      exp: selected.nearest_expiry,
+    });
+    QRCode.toDataURL(payload, { width: 150, margin: 1 }).then(setQrDataUrl).catch(() => setQrDataUrl(''));
+  }, [selected]);
+
+  const handleLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!scanInput.trim()) return;
+    try {
+      const med = await apiRequest<MedicineItem>(`/api/medicines/barcode/${encodeURIComponent(scanInput.trim())}`);
+      setSelected(med);
+      notify(lang === 'ar' ? `تم العثور على: ${pick(med.name_en, med.name_ar)}` : `Matched: ${med.name_en}`);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Scanner Lookup Bar */}
+      <form onSubmit={handleLookup} className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap gap-3 items-center">
+        <div className="relative flex-1 min-w-[240px]">
+          <ScanBarcode className="w-5 h-5 text-teal-700 absolute start-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            value={scanInput}
+            onChange={(e) => setScanInput(e.target.value)}
+            placeholder={lang === 'ar' ? 'امسح أو اكتب الباركود (مثال: 6221001000014) واضغط Enter...' : 'Scan or enter barcode (e.g. 6221001000014) and press Enter...'}
+            className="w-full ps-11 pe-4 py-2.5 rounded-xl border border-slate-200 font-mono text-sm outline-none focus:border-teal-600"
+          />
+        </div>
+        <button type="submit" className="px-4 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+          <Search className="w-4 h-4" />
+          {lang === 'ar' ? 'بحث بالباركود' : 'Lookup Barcode'}
+        </button>
+        <select
+          aria-label={lang === 'ar' ? 'اختر الدواء' : 'Select medicine'}
+          value={selected?.id ?? ''}
+          onChange={(e) => setSelected(medicines.find((m) => m.id === Number(e.target.value)) || null)}
+          className="px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+        >
+          {medicines.map((m) => (
+            <option key={m.id} value={m.id}>
+              {pick(m.name_en, m.name_ar)} ({m.barcode})
+            </option>
+          ))}
+        </select>
+      </form>
+
+      {selected && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Live Barcode + QR Card */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-900">{pick(selected.name_en, selected.name_ar)}</h3>
+                <p className="text-xs text-slate-500">{selected.active_ingredient} • {selected.strength} • {selected.dosage_form}</p>
+              </div>
+              <button
+                onClick={() => {
+                  setPosQuickBarcode(selected.barcode);
+                  setPage('pos');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer"
+              >
+                <ShoppingCart className="w-4 h-4" />
+                {lang === 'ar' ? 'إضافة للكاشير' : 'Send to POS'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center p-4 rounded-2xl bg-slate-50 border border-slate-200">
+              <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200">
+                <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'باركود CODE-128' : 'CODE-128 BARCODE'}</div>
+                <svg ref={barcodeSvgRef} />
+              </div>
+              <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200">
+                <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'رمز QR الداخلي' : 'INTERNAL QR CODE'}</div>
+                {qrDataUrl && <img src={qrDataUrl} alt="Medicine QR" className="w-32 h-32" />}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 text-center text-xs">
+              <div className="p-3 rounded-xl bg-slate-50">
+                <div className="text-slate-400">{lang === 'ar' ? 'السعر' : 'Price'}</div>
+                <div className="font-extrabold text-teal-700 mt-0.5">{money(selected.selling_price)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50">
+                <div className="text-slate-400">{lang === 'ar' ? 'المتاح' : 'Available'}</div>
+                <div className="font-extrabold text-slate-900 mt-0.5">{formatNum(selected.available_quantity, lang)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50">
+                <div className="text-slate-400">{lang === 'ar' ? 'أقرب صلاحية (FEFO)' : 'FEFO Expiry'}</div>
+                <div className="font-extrabold text-slate-900 mt-0.5">{formatDate(selected.nearest_expiry, lang)}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Printable Sticker Sheet */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'طباعة ملصقات الباركود' : 'Printable Barcode Label Sheet'}</h3>
+              <div className="flex items-center gap-2">
+                <input
+                  aria-label={lang === 'ar' ? 'عدد الملصقات' : 'Label copies'}
+                  type="number"
+                  min={1}
+                  max={24}
+                  value={labelCopies}
+                  onChange={(e) => setLabelCopies(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
+                  className="w-16 px-2 py-1.5 rounded-lg border border-slate-200 text-xs text-center"
+                />
+                <button
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  {lang === 'ar' ? 'طباعة الملصقات' : 'Print Labels'}
+                </button>
+              </div>
+            </div>
+
+            <div className="print-area grid grid-cols-2 sm:grid-cols-3 gap-2.5 p-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50/50">
+              {Array.from({ length: labelCopies }).map((_, i) => (
+                <div key={i} className="bg-white p-2.5 rounded-xl border border-slate-300 text-center space-y-1">
+                  <div className="text-[11px] font-bold text-slate-900 truncate">{pick(selected.name_en, selected.name_ar)}</div>
+                  <div className="font-mono text-[10px] tracking-widest bg-slate-900 text-white py-1 rounded">
+                    {selected.barcode}
+                  </div>
+                  <div className="flex justify-between text-[10px] font-bold text-slate-700 pt-0.5">
+                    <span>{money(selected.selling_price)}</span>
+                    <span>{lang === 'ar' ? 'الصلاحية' : 'Exp'}: {selected.nearest_expiry?.slice(2, 7) || '-'}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

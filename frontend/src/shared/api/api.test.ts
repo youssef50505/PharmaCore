@@ -1,0 +1,175 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiRequest, fetchAllMedicines, setActiveUserId, getStoredToken, setStoredToken } from '@/shared/api/api';
+
+// these tests assert the Arabic client messages: the shared test setup pins English
+beforeEach(() => localStorage.setItem('pharmacore_lang', 'ar'));
+
+function jsonResponse(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+describe('token storage', () => {
+  it('stores, reads and clears the token', () => {
+    expect(getStoredToken()).toBeNull();
+    setStoredToken('abc123');
+    expect(getStoredToken()).toBe('abc123');
+    setStoredToken(null);
+    expect(getStoredToken()).toBeNull();
+  });
+});
+
+describe('apiRequest', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  it('sends the bearer token and JSON headers', async () => {
+    setStoredToken('tok-1');
+    (fetch as any).mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+
+    const out = await apiRequest('/api/things', { method: 'POST', body: JSON.stringify({ a: 1 }) });
+
+    expect(out).toEqual({ ok: true });
+    const [url, opts] = (fetch as any).mock.calls[0];
+    expect(url).toBe('/api/things');
+    expect(opts.headers['Authorization']).toBe('Bearer tok-1');
+    expect(opts.headers['Content-Type']).toBe('application/json');
+  });
+
+  it('sends X-Active-User-Id and announces a user mismatch (409 active_user_mismatch)', async () => {
+    setStoredToken('tok-2');
+    setActiveUserId(7);
+    const listener = vi.fn();
+    window.addEventListener('pharmacore:user-mismatch', listener);
+    (fetch as any).mockResolvedValueOnce(jsonResponse(409, { detail: 'active_user_mismatch' }));
+    await expect(apiRequest('/api/sales', { method: 'POST', body: '{}' })).rejects.toThrow('active_user_mismatch');
+    const [, opts] = (fetch as any).mock.calls[0];
+    expect(opts.headers['X-Active-User-Id']).toBe('7');
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.removeEventListener('pharmacore:user-mismatch', listener);
+    setActiveUserId(null);
+  });
+
+  it('omits the Authorization header when logged out', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(200, []));
+    await apiRequest('/api/public');
+    const [, opts] = (fetch as any).mock.calls[0];
+    expect(opts.headers['Authorization']).toBeUndefined();
+  });
+
+  it('clears the token and emits pharmacore:unauthorized on 401', async () => {
+    setStoredToken('expired');
+    const listener = vi.fn();
+    window.addEventListener('pharmacore:unauthorized', listener);
+    (fetch as any).mockResolvedValueOnce(jsonResponse(401, { detail: 'Invalid authentication' }));
+
+    await expect(apiRequest('/api/auth/me')).rejects.toThrow('Invalid authentication');
+
+    expect(getStoredToken()).toBeNull();
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.removeEventListener('pharmacore:unauthorized', listener);
+  });
+
+  it('throws the server detail string on errors', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(400, { detail: 'Not enough stock' }));
+    await expect(apiRequest('/api/sales')).rejects.toThrow('Not enough stock');
+  });
+
+  it('turns a validation-list detail into readable text', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(422, { detail: [{ loc: ['qty'], msg: 'required' }] }));
+    await expect(apiRequest('/api/sales')).rejects.toThrow('required');
+  });
+
+  it('falls back to an Arabic status message when the body is not JSON', async () => {
+    (fetch as any).mockResolvedValueOnce(
+      new Response('oops', { status: 500, headers: { 'content-type': 'text/plain' } })
+    );
+    await expect(apiRequest('/api/boom')).rejects.toThrow('السيرفر مش متاح');
+  });
+});
+
+describe('stale 401 after a user switch', () => {
+  it('ignores a 401 that answers a token which was replaced meanwhile', async () => {
+    setStoredToken('old-token');
+    const unauthorized = vi.fn();
+    window.addEventListener('pharmacore:unauthorized', unauthorized);
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      setStoredToken('new-token'); // the person switched while the request was in flight
+      return jsonResponse(401, { detail: 'session_closed' });
+    }));
+    await expect(apiRequest('/api/sessions/current')).rejects.toThrow();
+    expect(getStoredToken()).toBe('new-token');
+    expect(unauthorized).not.toHaveBeenCalled();
+    window.removeEventListener('pharmacore:unauthorized', unauthorized);
+  });
+
+  it('still logs out on a 401 for the current token', async () => {
+    setStoredToken('same');
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(401, { detail: 'Invalid authentication token.' })));
+    await expect(apiRequest('/api/x')).rejects.toThrow();
+    expect(getStoredToken()).toBeNull();
+  });
+
+  it('shows an Arabic message when the network is down', async () => {
+    (fetch as any).mockRejectedValueOnce(new TypeError('fetch failed'));
+    await expect(apiRequest('/api/x')).rejects.toThrow('مشكلة في الاتصال بالسيرفر');
+  });
+
+  it('falls back to an Arabic message on a 500 without detail', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(500, {}));
+    await expect(apiRequest('/api/x')).rejects.toThrow('السيرفر مش متاح');
+  });
+
+  it('keeps the server detail when it exists', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(400, { detail: 'الكمية غير كافية' }));
+    await expect(apiRequest('/api/x')).rejects.toThrow('الكمية غير كافية');
+  });
+
+  it('adds one Idempotency-Key to money-moving POSTs only, and keeps a caller-supplied key', async () => {
+    (fetch as any).mockImplementation(async () => jsonResponse(200, { ok: true }));
+    await apiRequest('/api/finance/expenses', { method: 'POST', body: '{}' });
+    await apiRequest('/api/finance/expenses', { method: 'POST', body: '{}' });
+    await apiRequest('/api/shifts/5/cash-out', { method: 'POST', body: '{}', headers: { 'Idempotency-Key': 'mine' } });
+    await apiRequest('/api/medicines', { method: 'POST', body: '{}' });
+    await apiRequest('/api/purchases', { method: 'GET' });
+    const keys = (fetch as any).mock.calls.map((c: any[]) => c[1].headers['Idempotency-Key']);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBeTruthy();
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(keys[2]).toBe('mine');
+    expect(keys[3]).toBeUndefined();
+    expect(keys[4]).toBeUndefined();
+  });
+});
+
+describe('paged medicines', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  it('exposes X-Total-Count through the meta argument', async () => {
+    (fetch as any).mockResolvedValueOnce(
+      new Response('[]', { status: 200, headers: { 'content-type': 'application/json', 'X-Total-Count': '1234' } })
+    );
+    const meta: { total?: number } = {};
+    await apiRequest('/api/medicines?limit=100', {}, meta);
+    expect(meta.total).toBe(1234);
+  });
+
+  it('fetchAllMedicines reads every page until a short one', async () => {
+    const full = Array.from({ length: 500 }, (_, i) => ({ id: i }));
+    (fetch as any)
+      .mockResolvedValueOnce(jsonResponse(200, full))
+      .mockResolvedValueOnce(jsonResponse(200, [{ id: 500 }]));
+    const all = await fetchAllMedicines('branch_id=2');
+    expect(all).toHaveLength(501);
+    const urls = (fetch as any).mock.calls.map((c: any[]) => String(c[0]));
+    expect(urls[0]).toContain('branch_id=2');
+    expect(urls[0]).toContain('limit=500');
+    expect(urls[0]).toContain('offset=0');
+    expect(urls[1]).toContain('offset=500');
+  });
+});

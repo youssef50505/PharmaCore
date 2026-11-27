@@ -1,0 +1,53 @@
+import React from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { AppProvider } from '@/shared/state/AppContext';
+import { DailyClosing } from '@/modules/shifts/components/DailyClosing';
+
+const user = (role: string) => ({ id: 1, username: role, full_name_en: 'U', full_name_ar: 'م', role, branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' });
+const CLOSING = {
+  day: '2026-11-27', branch_id: null,
+  sales: { invoices: 4, gross: 200.1, by_method: [{ method: 'cash', amount: 150.1 }, { method: 'card', amount: 50 }] },
+  returns: { count: 1, total: 20, cash: 20 },
+  expenses: { count: 2, total: 15, cash: 10, supplier_payments_total: 0, supplier_payments_cash: 0 },
+  net_sales: 180.1,
+  shifts: [{ id: 7, branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', status: 'closed', opened_at: '2026-11-27T09:00:00', closed_at: '2026-11-27T17:00:00',
+    opened_by: { en: 'Owner', ar: 'المدير' }, closed_by: { en: 'Owner', ar: 'المدير' }, opening_cash: 200, expected_cash: 290.1, counted_cash: 285.1, difference: -5, reason: 'عملة صغيرة' }],
+  reconciliation: { closed_shifts: 1, open_shifts: 0, expected_cash: 290.1, counted_cash: 285.1, variance: -5, net_cash_recorded: 90.1, cash_sales_outside_shifts: 30, cash_expenses_outside_shifts: 0, balanced: false },
+};
+const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+
+function setup(role: string) {
+  const urls: string[] = [];
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    urls.push(url);
+    if (url.includes('/api/auth/me')) return Promise.resolve(json(user(role)));
+    if (url.includes('/api/finance/daily-closing')) return Promise.resolve(json(CLOSING));
+    return Promise.resolve(json([]));
+  }));
+  render(<AppProvider><DailyClosing /></AppProvider>);
+  return urls;
+}
+
+describe('DailyClosing', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+  });
+
+  it('shows the shift variance, its reason and the outside-shift cash warning to the owner', async () => {
+    setup('admin');
+    expect(await screen.findByText('الإغلاق اليومي', { selector: 'h3' })).toBeInTheDocument();
+    expect(screen.getByText('عملة صغيرة')).toBeInTheDocument();
+    expect(screen.getByText('المطابقة محتاجة مراجعة')).toBeInTheDocument();
+    expect(screen.getByText(/مبيعات كاش خارج أي شيفت/)).toBeInTheDocument();
+  });
+
+  it('renders nothing and never calls the endpoint for a non-owner', async () => {
+    const urls = setup('pharmacist');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText('الإغلاق اليومي', { selector: 'h3' })).toBeNull();
+    expect(urls.some((u) => u.includes('daily-closing'))).toBe(false);
+  });
+});
