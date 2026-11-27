@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, FileSpreadsheet, X } from 'lucide-react';
+import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, FileSpreadsheet, X, Archive } from 'lucide-react';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import SystemHealthPanel from '../components/SystemHealthPanel';
@@ -29,6 +29,7 @@ const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   BRANCH_CREATED: { en: 'Branch created', ar: 'إنشاء فرع' },
   SETTINGS_UPDATED: { en: 'Settings updated', ar: 'تعديل إعدادات' },
   DATABASE_BACKUP: { en: 'Backup created', ar: 'نسخة احتياطية' },
+  DATA_EXPORTED: { en: 'Full data export', ar: 'تصدير كل البيانات' },
   DATABASE_RESTORED: { en: 'Backup restored', ar: 'استعادة نسخة' },
   STOCK_TRANSFER: { en: 'Stock transfer', ar: 'تحويل مخزون' },
   SYSTEM_INITIALIZED: { en: 'System initialized', ar: 'تهيئة النظام' },
@@ -118,6 +119,20 @@ export const SecurityBackupPage: React.FC = () => {
     }
   };
 
+  const [exporting, setExporting] = useState(false);
+  const exportAll = async () => {
+    setExporting(true);
+    try {
+      await apiDownload('/api/admin/export/full', 'pharmacore_export.zip');
+      notify(lang === 'ar' ? 'تم تحميل ملف التصدير (ZIP). الملف فيه بيانات الصيدلية كاملة، احفظه في مكان آمن.' : 'Export downloaded (ZIP). It holds all pharmacy data, keep it somewhere safe.');
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const restoreBackup = async (filename: string) => {
     if (!window.confirm(lang === 'ar'
       ? `استعادة من ${filename}؟ هيتبدل كل قاعدة البيانات الحالية (بيتحفظ نسخة أمان).`
@@ -160,13 +175,24 @@ export const SecurityBackupPage: React.FC = () => {
             </p>
           </div>
         </div>
-        <button
-          onClick={createBackup}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
-        >
-          <DatabaseBackup className="w-4 h-4" />
-          {lang === 'ar' ? 'إنشاء نسخة احتياطية الآن' : 'Create Backup Snapshot Now'}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={exportAll}
+            disabled={exporting}
+            data-testid="export-all"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            <Archive className="w-4 h-4" />
+            {exporting ? (lang === 'ar' ? 'جارٍ التجهيز...' : 'Preparing...') : (lang === 'ar' ? 'تصدير كل البيانات (ZIP)' : 'Export all data (ZIP)')}
+          </button>
+          <button
+            onClick={createBackup}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+          >
+            <DatabaseBackup className="w-4 h-4" />
+            {lang === 'ar' ? 'إنشاء نسخة احتياطية الآن' : 'Create Backup Snapshot Now'}
+          </button>
+        </div>
       </div>
 
       <SystemHealthPanel refreshKey={backups.length} />

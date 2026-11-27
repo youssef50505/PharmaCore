@@ -14,7 +14,7 @@ from .requestctx import RequestContextMiddleware, current_request_id
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
 from .routers import admin, advances, attendance_report, core, leaves, operations, owner_kpi, quick_switch, rota, session_hours, sessions_api, setup, shifts
-from .routers import daily_closing, system_status as system_status_router
+from .routers import daily_closing, data_export as data_export_router, system_status as system_status_router
 from .routers import report_extras
 from .security import branch_scope
 from .config_checks import deployment_warnings
@@ -190,6 +190,7 @@ app.include_router(core.router, dependencies=[Depends(branch_scope)])
 app.include_router(operations.router, dependencies=[Depends(branch_scope)])
 app.include_router(admin.router, dependencies=[Depends(branch_scope)])
 app.include_router(system_status_router.router, dependencies=[Depends(branch_scope)])
+app.include_router(data_export_router.router, dependencies=[Depends(branch_scope)])
 app.include_router(shifts.router, dependencies=[Depends(branch_scope)])
 app.include_router(daily_closing.router, dependencies=[Depends(branch_scope)])
 app.include_router(report_extras.router, dependencies=[Depends(branch_scope)])
