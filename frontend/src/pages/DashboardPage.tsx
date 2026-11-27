@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { formatDate, formatNum } from '../i18n';
+import { formatHoursMin, formatTime } from '../dateFormat';
 import {
   TrendingUp,
   DollarSign,
@@ -90,8 +91,6 @@ export const DashboardPage: React.FC = () => {
     return map[pm] || pm;
   };
 
-  const fmtClock = (v: string | null) => (v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-');
-  const fmtHours = (h: number) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
 
   // Delivery dashboard: his own working hours.
   if (role === 'delivery') {
@@ -101,11 +100,11 @@ export const DashboardPage: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white rounded-2xl border border-slate-200 p-5">
             <div className="text-xs font-semibold text-slate-500 mb-2">{t('myHoursThisMonth')}</div>
-            <div className="text-2xl font-extrabold text-slate-900">{fmtHours(h.total_hours || 0)}</div>
+            <div className="text-2xl font-extrabold text-slate-900">{formatHoursMin(h.total_hours, lang)}</div>
           </div>
           <div className="bg-white rounded-2xl border border-slate-200 p-5">
             <div className="text-xs font-semibold text-slate-500 mb-2">{t('daysWorked')}</div>
-            <div className="text-2xl font-extrabold text-slate-900">{h.days_worked || 0}</div>
+            <div className="text-2xl font-extrabold text-slate-900">{formatNum(h.days_worked, lang)}</div>
           </div>
           <div className={`rounded-2xl border p-5 ${h.checked_in_now ? 'border-emerald-200 bg-emerald-50/70' : 'border-slate-200 bg-white'}`}>
             <div className="text-xs font-semibold text-slate-500 mb-2">{t('myAttendance')}</div>
@@ -134,10 +133,10 @@ export const DashboardPage: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {(h.records || []).map((r: any) => (
                   <tr key={r.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 text-xs font-medium text-slate-700">{r.work_date}</td>
-                    <td className="px-4 py-3 font-mono text-xs">{fmtClock(r.check_in)}</td>
-                    <td className="px-4 py-3 font-mono text-xs">{r.open ? t('checkedInNow') : fmtClock(r.check_out)}</td>
-                    <td className="px-4 py-3 text-end font-bold">{fmtHours(r.hours || 0)}</td>
+                    <td className="px-4 py-3 text-xs font-medium text-slate-700">{formatDate(r.work_date, lang)}</td>
+                    <td className="px-4 py-3 font-mono text-xs">{formatTime(r.check_in, lang)}</td>
+                    <td className="px-4 py-3 font-mono text-xs">{r.open ? t('checkedInNow') : formatTime(r.check_out, lang)}</td>
+                    <td className="px-4 py-3 text-end font-bold">{formatHoursMin(r.hours, lang)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -166,7 +165,7 @@ export const DashboardPage: React.FC = () => {
               <span className="text-xs font-semibold text-slate-500">{t('myTransactionsToday')}</span>
               <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-sky-50 text-sky-700"><Receipt className="w-4 h-4" /></div>
             </div>
-            <div className="text-2xl font-extrabold text-slate-900">{kpis.transactions_today || 0}</div>
+            <div className="text-2xl font-extrabold text-slate-900">{formatNum(kpis.transactions_today, lang)}</div>
           </button>
         </div>
 
@@ -266,7 +265,7 @@ export const DashboardPage: React.FC = () => {
         }]),
     {
       label: t('transactionsToday'),
-      value: String(kpis.transactions_today || 0),
+      value: formatNum(kpis.transactions_today, lang),
       icon: Receipt,
       accent: 'bg-sky-50 text-sky-700',
       onClick: () => setPage('pos'),
@@ -283,21 +282,21 @@ export const DashboardPage: React.FC = () => {
   const alertCards = [
     {
       label: t('lowStockAlerts'),
-      value: kpis.low_stock_count || 0,
+      value: formatNum(kpis.low_stock_count, lang),
       icon: AlertTriangle,
       tone: 'border-amber-200 bg-amber-50/70 text-amber-800',
       onClick: () => setPage('inventory'),
     },
     {
       label: t('expiredNearExpiry'),
-      value: `${kpis.expired_batches_count || 0} / ${kpis.near_expiry_batches_count || 0}`,
+      value: `${formatNum(kpis.expired_batches_count, lang)} / ${formatNum(kpis.near_expiry_batches_count, lang)}`,
       icon: CalendarX2,
       tone: 'border-rose-200 bg-rose-50/70 text-rose-800',
       onClick: () => setPage('expirations'),
     },
     {
       label: t('pendingOrders'),
-      value: kpis.pending_orders || 0,
+      value: formatNum(kpis.pending_orders, lang),
       icon: ClipboardList,
       tone: 'border-blue-200 bg-blue-50/70 text-blue-800',
       onClick: () => setPage('suppliers'),
@@ -396,7 +395,7 @@ export const DashboardPage: React.FC = () => {
                         {s.status === 'open' ? t('openNow') : t('closedState')}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{s.transactions}</td>
+                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{formatNum(s.transactions, lang)}</td>
                     <td className="px-4 py-3 text-end font-bold text-slate-900">{money(s.sales_total)}</td>
                   </tr>
                 ))}

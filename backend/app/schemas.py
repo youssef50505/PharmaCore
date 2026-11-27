@@ -69,6 +69,8 @@ class MedicineCreate(_Base):
     expiry_date: Optional[date] = None
     branch_id: Optional[int] = None
 
+    _trim = field_validator("name_en", "name_ar", "barcode", mode="after")(_strip_required)
+
 
 class MedicineUpdate(_Base):
     name_en: Optional[str] = None
@@ -91,6 +93,11 @@ class MedicineUpdate(_Base):
     tablets_per_strip: Optional[int] = Field(default=None, ge=1, le=1000)
     is_active: Optional[bool] = None
 
+    @field_validator("name_en", "name_ar", "barcode", mode="after")
+    @classmethod
+    def _trim_present(cls, v):
+        return _strip_required(cls, v) if v is not None else v
+
 
 class BatchCreate(_Base):
     medicine_id: int
@@ -102,6 +109,8 @@ class BatchCreate(_Base):
     quantity: int = Field(gt=0)
     purchase_price: float = Field(ge=0)
     selling_price: Optional[float] = Field(default=None, ge=0)
+
+    _trim = field_validator("batch_number", mode="after")(_strip_required)
 
 
 class SaleItemIn(_Base):

@@ -32,7 +32,10 @@ SKIP_STRINGS = {
     "session_row_use_sessions_correct",
     "muted must be a list of: ",
 }
-COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py", "admin.py"]
+COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
+                   # admin.py was split into these; together they are the old admin.py surface
+                   "users.py", "backup_api.py", "settings_api.py", "audit.py", "branches.py", "finance_api.py",
+                   "notifications.py", "attendance.py", "reports.py"]
 
 
 def _has_arabic(s: str) -> bool:

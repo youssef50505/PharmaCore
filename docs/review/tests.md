@@ -22,9 +22,15 @@ Slice: all of `backend/tests`, frontend unit tests (`frontend/src/**/*.test.*`) 
 | 7 | `ReturnInvoice` (money out of the drawer, 213 lines) had no unit test | `ReturnInvoice.test.tsx`: payload, batch choice, double-click guard, price lock by role, quantity floor, error keeps lines |
 | 8 | `night-features.spec.ts` computed the rota weekday from the test machine's timezone, the backend uses Cairo | weekday via `Intl` with `Africa/Cairo` |
 | 9 | 27 test files repeated the same 4-line login loop | `tests/support.py::login_headers` (fails loudly on a refused login) |
+| 10 | Five assertions accepted either of two statuses ("400 = already done by an earlier test", `(200, 403)`, `(200, 409)`, `(401, 403, 422)` on a role gate), which could hide order dependence or a missing gate | each now asserts the one real status; `_ensure_local_user` checks first instead of tolerating a 400 |
+| 11 | `conftest.py` defined its throttle/export-guard helpers inside the fixture | moved to module level, same behavior |
+| 12 | e2e `shared-cashier-flow` slept 400 ms for a debounced search, then clicked the first result | waits for the result to be visible (passes, 19 s) |
+| 13 | Order dependence | all 172 backend files also pass with the tests run in reverse order, one file per process |
 
 ## Left, with reason
 
+- `POSPage.tsx` (1341 lines, money path) has no unit test, only e2e. It is the POS owner's file; pulling the cart math into a tested module is the safe first step.
+- Many setup writes in tests (`self.c.put('/api/settings', ...)`) are not asserted; a failed setup shows up as a confusing later failure.
 - 100+ more backend files still repeat the login loop in other shapes, and 135 repeat the isolated-database header. The database path must be chosen at import time, so a shared base class would change import order in every file; not worth the risk in one pass.
 - Vitest files use 50-200 ms `setTimeout` waits for 'nothing happened' assertions (DailyClosing, FirstDayChecklist, WhoIsOn, ProfitLoss, PagesCancel, MedicinesPage.guard...). They only assert absence, so a slow run can only make them pass, never fail.
 - e2e `waitForTimeout` (9 places, 300 ms to 2.5 s) are settle delays after navigation; replacing each with an event wait needs a browser run per spec.
