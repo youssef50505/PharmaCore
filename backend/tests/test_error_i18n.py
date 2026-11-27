@@ -84,12 +84,12 @@ class ErrorI18nTests(unittest.TestCase):
         # with a reason it closes
         r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 50, "difference_reason": "test reason"}, headers=h)
         self.assertEqual(r.status_code, 200, r.text)
-        # closing again -> already closed, in Arabic
-        r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 50, "difference_reason": "test reason"}, headers=h)
+        # closing again with a different count -> already closed, in Arabic (an identical repeat is the #325 double-submit replay)
+        r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 51, "difference_reason": "test reason"}, headers=h)
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.json()["detail"], "الشفت ده مقفول بالفعل.")
         # and in English without the header
-        r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 50, "difference_reason": "test reason"}, headers=self.h["shift_manager"])
+        r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 51, "difference_reason": "test reason"}, headers=self.h["shift_manager"])
         self.assertEqual(r.json()["detail"], "This shift is already closed.")
 
     def test_fstring_detail_translated(self):
