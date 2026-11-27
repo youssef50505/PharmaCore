@@ -36,7 +36,7 @@ describe('ProfitLoss', () => {
     setup('admin');
     expect(await screen.findByText('الأرباح والخسائر الشهرية', { selector: 'h3' })).toBeInTheDocument();
     expect(screen.getByText('الإيجار')).toBeInTheDocument();
-    expect(screen.getByText('+87.9%')).toBeInTheDocument();
+    expect(screen.getByText(/\+٨٧٫٩٪/)).toBeInTheDocument();
     expect(screen.getByText(/مرتبات تقديرية لسه ما اتسجلتش/)).toBeInTheDocument();
   });
 

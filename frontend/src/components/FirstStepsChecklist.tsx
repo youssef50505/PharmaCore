@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from '../api';
+import { formatNum } from '../i18n';
 import { useApp } from '../context/AppContext';
 
 const KEY = 'pharmacore_first_steps_dismissed';
@@ -44,7 +45,7 @@ export const FirstStepsChecklist: React.FC = () => {
     <section data-testid="first-steps" className="bg-white rounded-2xl border border-teal-200 p-4 print:hidden">
       <div className="flex items-center justify-between mb-3">
         <h2 className="font-bold text-teal-800 text-sm">
-          {ar ? 'ابدأ من هنا' : 'Start here'} <span className="text-xs font-normal text-slate-500">• {ar ? `فاضل ${left} من ${steps.length}` : `${left} of ${steps.length} left`}</span>
+          {ar ? 'ابدأ من هنا' : 'Start here'} <span className="text-xs font-normal text-slate-500">• {ar ? `فاضل ${formatNum(left, lang)} من ${formatNum(steps.length, lang)}` : `${left} of ${steps.length} left`}</span>
         </h2>
         <button type="button" data-testid="first-steps-dismiss" onClick={dismiss} className="text-xs text-slate-500 hover:text-slate-800">{ar ? 'إخفاء' : 'Hide'}</button>
       </div>
