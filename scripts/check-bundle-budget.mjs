@@ -9,7 +9,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Budgets in KB of gzipped JS. Set after route-based code-splitting landed
-// (entry 95 KB, heaviest chunk 109 KB recharts, total 349 KB) with ~15% headroom.
+// (entry 93 KB, heaviest chunk 97.5 KB recharts, total 341 KB) with ~15% headroom.
 const ENTRY_MAX_KB = 110;
 const CHUNK_MAX_KB = 130;
 const TOTAL_MAX_KB = 400;

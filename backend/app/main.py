@@ -208,6 +208,10 @@ allowed_origins_env = os.getenv(
 )
 allowed_origins = [o.strip() for o in allowed_origins_env.split(",") if o.strip()]
 
+app.add_middleware(IdempotencyMiddleware)  # inside the attribution check: a stale screen is refused first
+app.add_middleware(SessionAttributionMiddleware)
+# CORS wraps the two middlewares above: their early answers (409 active_user_mismatch, 422/409 idempotency)
+# must carry the CORS headers too, or a cross-origin browser cannot read them.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -217,8 +221,6 @@ app.add_middleware(
     expose_headers=["X-Total-Count"],
 )
 
-app.add_middleware(IdempotencyMiddleware)  # inside the attribution check: a stale screen is refused first
-app.add_middleware(SessionAttributionMiddleware)
 app.add_middleware(RequestContextMiddleware)
 
 

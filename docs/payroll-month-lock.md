@@ -11,7 +11,7 @@ Status: proposal. The lock/snapshot part changes stored payroll data and waits f
 `net_pay = total_pay + bonus_amount - advance_deduction`. The report gets `net_pay` for the owner. `pay_after_advances` stays as is (no bonus) so nothing existing changes.
 
 ## Payslip (read only, ships first)
-- `GET /api/payroll/payslip?user_id=&month=` returns one A4 PDF. `GET /api/payroll/payslips?month=` returns one PDF with a page per employee. Owner only.
+- `GET /api/payroll/payslips?month=` returns one A4 PDF with a page per employee (`user_id=` narrows it to one). Owner only. The route is `payslips` (plural); there is no singular `/api/payroll/payslip`.
 - Arabic RTL by default (`lang=en` available). Contents: pharmacy name, month, employee name, role, schedule, days, hours, regular hours and pay, overtime hours and pay, bonus (with note), each advance installment as its own deduction line, late/early/absent counts, net pay, and two signature lines.
 - Numbers come from the report for open months and from the frozen snapshot for locked months. A locked month shows "locked on <date> by <owner>".
 
