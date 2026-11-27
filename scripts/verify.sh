@@ -67,7 +67,7 @@ if [ "$SKIP_E2E" = 0 ]; then
   gate "e2e smoke + Arabic flow (Playwright)" e2e.log bash -c '
     cd "'"$ROOT"'/frontend"
     rm -f "'"$E2E_DB"'"
-    CI=true E2E_DATABASE_URL="sqlite:///'"$E2E_DB"'" npx playwright test e2e/smoke.spec.ts e2e/arabic.spec.ts
+    CI=true E2E_DATABASE_URL="sqlite:///'"$E2E_DB"'" npx playwright test e2e/smoke.spec.ts e2e/arabic.spec.ts e2e/a11y.spec.ts
     rc=$?; rm -f "'"$E2E_DB"'"; exit $rc'
   E2E_DB2=$(mktemp -u /tmp/verify-e2e-visual-XXXXXX.db)
   gate "e2e visual regression (Playwright)" visual.log bash -c '
