@@ -3,9 +3,8 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { BranchesPage } from './BranchesPage';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 const branches = [
   { id: 1, name_en: 'Main', name_ar: 'الرئيسي', code: 'BR-1', address: '', phone: '', manager_name: '', is_main: true, total_sales: 0, active_stock_units: 0 },

@@ -48,7 +48,9 @@ test.describe('night features regression', () => {
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     const users = await (await request.get('/api/users', { headers: auth })).json();
     const cashier = (users as { id: number; username: string }[]).find((u) => u.username === 'cashier')!;
-    const pyWeekday = (new Date().getDay() + 6) % 7; // JS Sun=0 -> Python Mon=0
+    // weekday in the pharmacy's timezone (the backend clock), not the test machine's: Python Mon=0
+    const cairoDay = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'Africa/Cairo' }).format(new Date());
+    const pyWeekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(cairoDay);
     const slot = await (await request.post('/api/rota', { headers: auth, data: { user_id: cashier.id, weekday: pyWeekday, start_time: '09:00', end_time: '17:00' } })).json();
 
     // reload so the compare panel refetches with the new slot
