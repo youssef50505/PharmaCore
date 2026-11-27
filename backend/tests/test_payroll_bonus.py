@@ -31,6 +31,28 @@ class PayrollBonusTests(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
+    def test_0_month_lock(self):
+        h = self.h["admin"]
+        cur = date.today().strftime("%Y-%m")
+        self.assertEqual(self.c.post("/api/payroll/lock", json={"month": cur}, headers=h).status_code, 409)  # not finished
+        self.assertEqual(self.c.post("/api/payroll/lock", json={"month": "2025-13"}, headers=h).status_code, 422)
+        self.assertEqual(self.c.post("/api/payroll/lock", json={"month": "2025-10"}, headers=self.h["shift"]).status_code, 403)
+        self.assertEqual(self.c.put("/api/payroll/bonus", json={"user_id": self.uid, "month": "2025-10", "amount": 100}, headers=h).status_code, 200)
+        self.assertEqual(self.c.post("/api/payroll/lock", json={"month": "2025-10", "note": "closed"}, headers=h).status_code, 200)
+        self.assertEqual(self.c.post("/api/payroll/lock", json={"month": "2025-10"}, headers=h).status_code, 409)
+        r = self.c.put("/api/payroll/bonus", json={"user_id": self.uid, "month": "2025-10", "amount": 999}, headers=h)
+        self.assertEqual((r.status_code, r.json()["detail"]), (409, "payroll_month_locked"))
+        self.assertEqual(self.c.get("/api/payroll/locks", headers=h).json()[0]["month"], "2025-10")
+        self.assertEqual(self.c.post("/api/payroll/unlock", json={"month": "2025-10"}, headers=h).status_code, 422)  # reason needed
+        self.assertEqual(self.c.post("/api/payroll/unlock", json={"month": "2025-10", "note": "typo"}, headers=h).status_code, 200)
+        self.assertEqual(self.c.put("/api/payroll/bonus", json={"user_id": self.uid, "month": "2025-10", "amount": 120}, headers=h).status_code, 200)
+        db = SessionLocal()
+        try:
+            acts = {a.action for a in db.query(AuditLog).all()}
+        finally:
+            db.close()
+        self.assertTrue({"PAYROLL_MONTH_LOCKED", "PAYROLL_MONTH_UNLOCKED"} <= acts)
+
     def test_1_set_and_report(self):
         month = date.today().strftime("%Y-%m")
         r = self.c.put("/api/payroll/bonus", json={"user_id": self.uid, "month": month, "amount": 500, "note": "مبيعات ممتازة"}, headers=self.h["admin"])

@@ -26,6 +26,7 @@ export const FinancePage: React.FC = () => {
 
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [tick, setTick] = useState(0);
   const retry = () => { setErr(''); setTick((t) => t + 1); };
   const load = async () => {
@@ -73,6 +74,16 @@ export const FinancePage: React.FC = () => {
 
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    if (!expForm.description.trim()) {
+      notify(tr('Write a description for the expense.', 'اكتب وصف للمصروف.'), 'error');
+      return;
+    }
+    if (!Number.isFinite(expForm.amount) || Math.round(expForm.amount * 100) < 1) {
+      notify(tr('Enter an amount of 0.01 or more.', 'اكتب مبلغ صحيح (0.01 أو أكتر).'), 'error');
+      return;
+    }
+    setSaving(true);
     try {
       await apiRequest('/api/finance/expenses', {
         method: 'POST',
@@ -83,6 +94,8 @@ export const FinancePage: React.FC = () => {
       load();
     } catch (err: any) {
       notify(err.message, 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -239,14 +252,14 @@ export const FinancePage: React.FC = () => {
             </select>
             <input maxLength={255} required aria-label={tr('Description', 'الوصف')} placeholder={tr('Description *', 'الوصف *')} value={expForm.description} onChange={(e) => setExpForm({ ...expForm, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
             <div className="grid grid-cols-2 gap-2">
-              <input max={100000000} inputMode="decimal" required aria-label={tr('Amount', 'المبلغ')} type="number" step="0.01" min={1} value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input max={100000000} inputMode="decimal" required aria-label={tr('Amount', 'المبلغ')} type="number" step="0.01" min={0.01} value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <select aria-label={tr('Payment method', 'طريقة الدفع')} value={expForm.payment_method} onChange={(e) => setExpForm({ ...expForm, payment_method: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 <option value="cash">{tr('Cash', 'كاش')}</option>
                 <option value="bank_transfer">{tr('Bank Transfer', 'تحويل بنكي')}</option>
                 <option value="instapay">InstaPay</option>
               </select>
             </div>
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+            <button type="submit" disabled={saving} className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer">
               {lang === 'ar' ? 'حفظ المصروف' : 'Save Expense'}
             </button>
           </form>
@@ -259,7 +272,7 @@ export const FinancePage: React.FC = () => {
           <span className="font-bold me-auto">{lang === 'ar' ? 'سجل المصروفات' : 'Expenses Ledger'}</span>
           <select aria-label="category filter" value={fCat} onChange={(e) => setFCat(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs">
             <option value="">{tr('All categories', 'كل البنود')}</option>
-            {['rent', 'utilities', 'salaries', 'maintenance', 'marketing', 'other'].map((c) => <option key={c} value={c}>{lab(catLabel, c)}</option>)}
+            {['rent', 'utilities', 'salaries', 'maintenance', 'marketing', 'other', 'purchase', 'backup'].map((c) => <option key={c} value={c}>{lab(catLabel, c)}</option>)}
           </select>
           <input aria-label={tr('Search description', 'بحث في الوصف')} value={fText} onChange={(e) => setFText(e.target.value)} placeholder={tr('Search description', 'بحث في الوصف')} className="px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
           <span className="text-xs text-slate-500">{tr('Shown total', 'إجمالي المعروض')}: <b className="text-rose-600">{M(shownTotal)}</b></span>
@@ -279,7 +292,14 @@ export const FinancePage: React.FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {!loading && !err && shownExpenses.length === 0 && (
-              <tr><td colSpan={99} className="px-4 py-8 text-center text-slate-400 text-xs">{lang === 'ar' ? 'مفيش مصروفات في الفترة دي' : 'No expenses in this period'}</td></tr>
+              <tr><td colSpan={99} className="px-4 py-8 text-center text-slate-400 text-xs">
+                {fCat || fText ? (
+                  <>
+                    <div>{tr('No expenses match this filter', 'مفيش مصروفات مطابقة للفلتر ده')}</div>
+                    <button type="button" onClick={() => { setFCat(''); setFText(''); }} className="mt-2 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">{tr('Clear filter', 'مسح الفلتر')}</button>
+                  </>
+                ) : (data?.expenses?.length ? tr('No expenses in this period', 'مفيش مصروفات في الفترة دي') : tr('No expenses recorded yet. Add the first one from the form above.', 'لسه مفيش مصروفات في الفترة دي. سجّل أول مصروف من النموذج.'))}
+              </td></tr>
             )}
             {shownExpenses.map((e: any) => (
               <tr key={e.id}>
