@@ -25,3 +25,9 @@ Line-by-line review. Status: reviewed / findings / fixed (PR) or left (reason). 
 | `routers/shifts.py` (drawer figures, by person, handover, cash-out, requests) | reviewed | (1) Owner per-person breakdown ignored cash returns and counted other branches' supplier cash, so the per-person net did not add up to the drawer figures. (2) The shift cash-out void endpoint could delete any expense of the branch made during the shift, including bank or card ones. Imports tidied. `shift_cash_out` is long but each step is one rule (dedupe, limit, request, expense); splitting is left as a later cleanup. | fixed: PR "Shift by-person totals and cash-out void". Tests added to `tests/test_drawer_by_person.py` |
 
 Not changed on purpose (payroll data semantics, owner decision): a locked month's report is still recomputed live from current salary and attendance, and advance installments are not covered by the month lock.
+
+## Refactor: routers/admin.py split (behaviour unchanged)
+
+`routers/admin.py` was one file with independent sections. It is now one module per responsibility:
+finance_api.py, users.py, attendance.py, reports.py, notifications.py, branches.py, audit.py, backup_api.py, settings_api.py.
+OpenAPI JSON and the route list are byte-identical before and after. Other review docs that mention admin.py refer to these modules.

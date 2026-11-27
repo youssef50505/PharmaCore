@@ -22,3 +22,10 @@ Fixes are in small PRs with the test first. "Left" items have a reason.
 | backend/scripts/import_export_zip.py | yes | A row-count mismatch was reported after the data was already committed. The database then had users, so a retry was refused. | Fixed in the import PR (counts checked inside the transaction, rolled back). Test: `test_review_import_atomic.py` |
 
 Known environment note: `test_data_export`, `test_diagnostics`, `test_migrations` need alembic, which is missing in the review sandbox. They fail the same way on main.
+
+## Refactors (behavior unchanged, existing tests kept)
+
+- `routers/admin.py` `restore_backup` (about 100 lines) split into `_restore_postgres`, `_restore_sqlite` and `_record_restore`; the route now only validates, picks the kind and returns.
+- `routers/admin.py` `_update_user_locked` split: `_check_user_edit_allowed` (role, branch, owner, last-admin, self rules), `_check_employment_edit` (owner-only dates) and `_audit_user_changes` (pay and privilege audit rows). Order of checks and audit rows is unchanged.
+- Removed unused imports in `permissions`, `backups`, `integrity`, `guards`, `idempotency`, `quick_switch`, `sessions_api`, `setup`, `routers/data_export`.
+- Left: `routers/admin.py` still holds finance, reports, notifications and branches next to users and backups. Splitting it into modules means touching teammate areas, so it is proposed, not done: `users.py`, `backup_api.py`, `settings_api.py` can move out of it without shared state.

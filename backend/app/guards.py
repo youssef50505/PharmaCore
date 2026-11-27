@@ -15,14 +15,13 @@ covers unauthenticated abuse, so a generous burst limit plus strict serializatio
 right balance for a single-process deployment. The server is single-process (the backup
 scheduler and sweepers already assume that); on multi-worker deploys this still bounds
 each worker."""
-import os
 import threading
 import time
 from collections import deque
 
 from fastapi import Depends, HTTPException
 
-from .config_checks import env_float, env_int
+from .envvars import env_float, env_int
 from .models import User
 from .security import get_current_user
 

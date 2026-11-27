@@ -15,7 +15,7 @@ from typing import Optional
 import jwt
 from sqlalchemy import event
 
-from .models import AuditLog, Expense, Sale, Shift, StockMovement, SupplierPayment
+from .models import AuditLog, Expense, Sale, StockMovement, SupplierPayment
 
 _session_id: ContextVar[Optional[int]] = ContextVar("pharmacore_session_id", default=None)
 

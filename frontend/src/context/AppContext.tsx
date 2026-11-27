@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiRequest, getStoredToken, setActiveUserId, setStoredToken } from '../api';
+import { apiRequest, clearEtags, getStoredToken, setActiveUserId, setStoredToken } from '../api';
 import { formatEGP, Lang, pickLang, translate } from '../i18n';
 import { AuthUser, BranchItem, PageId } from '../types';
 import { restoreDrafts, stashDrafts } from '../userDrafts';
@@ -47,7 +47,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   // Arabic-first product: a brand-new browser starts in Arabic; the toggle persists per browser.
-  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') as Lang) || 'ar');
+  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar'));
   const [page, setPage] = useState<PageId>('dashboard');
   const [branches, setBranches] = useState<BranchItem[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
@@ -171,6 +171,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       restoreDrafts(u.id);
       setUser(u);
       setPage(firstPage(u));
+      setSelectedBranchId(null);
+      clearEtags();
       refreshGlobal();
     },
     [refreshGlobal]
@@ -191,6 +193,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setUser(res.user);
       setPage(firstPage(res.user));
       setSelectedBranchId(null);
+      clearEtags();
       refreshGlobal();
     },
     [refreshGlobal]
@@ -206,6 +209,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setStoredToken(null);
     setUser(null);
     setPage('dashboard');
+    setSelectedBranchId(null);
+    clearEtags();
   }, []);
 
   const t = useCallback((k: string) => translate(lang, k), [lang]);

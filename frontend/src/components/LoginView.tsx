@@ -23,7 +23,8 @@ export function loginErrorText(msg: string, ar: boolean): string {
   return m || 'فشل تسجيل الدخول.';
 }
 
-export const LoginView: React.FC<{ demoMode?: boolean }> = ({ demoMode = true }) => {
+// demoMode is required and has no default: callers must pass the server's explicit decision.
+export const LoginView: React.FC<{ demoMode: boolean }> = ({ demoMode }) => {
   const { lang, toggleLang, t, loginSuccess, notify } = useApp();
   // A real pharmacy (demo data off) gets a blank form and no demo tiles: the seeded
   // admin/admin123 exists only in demo mode, so prefilling it there just misleads.

@@ -18,7 +18,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import AuditLog, Expense, Medicine, MedicineBatch, Sale, StockMovement, User  # noqa: E402
 from app.security import create_access_token  # noqa: E402
-from app.routers.admin import EXPENSE_CATEGORIES  # noqa: E402
+from app.routers.finance_api import EXPENSE_CATEGORIES  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 from app import clock
 
