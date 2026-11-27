@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from pydantic import BaseModel
 
-from ..backups import consistent_backup, create_backup_file, list_backup_files, live_sqlite_path
+from ..backups import consistent_backup, create_backup_file, inspect_backup, list_backup_files, live_sqlite_path
 from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
     Attendance,
@@ -2010,6 +2010,30 @@ class RestoreConfirm(BaseModel):
     confirm: str = ""
 
 
+@router.post("/api/security/restore/{filename}/dry-run")
+def restore_dry_run(
+    filename: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Inspect a snapshot the way a restore would, without touching the live database."""
+    safe_name = Path(filename).name
+    source = BACKUP_DIR / safe_name
+    if not source.exists() or source.suffix != ".db":
+        raise HTTPException(status_code=404, detail="Backup file not found.")
+    try:
+        report = inspect_backup(source)
+    except ValueError as exc:
+        log_audit(db, "BACKUP_DRY_RUN_FAILED", "system", safe_name, str(exc), user=current_user, severity="warning")
+        db.commit()
+        raise HTTPException(status_code=400, detail=str(exc))
+    log_audit(db, "BACKUP_DRY_RUN", "system", safe_name,
+              f"{current_user.username} verified {safe_name}: {len(report['tables'])} tables, {report['counts'].get('users', 0)} users",
+              user=current_user)
+    db.commit()
+    return {"filename": safe_name, **report}
+
+
 @router.post("/api/security/restore/{filename}")
 def restore_backup(
     filename: str,
@@ -2027,18 +2051,11 @@ def restore_backup(
     if not source.exists() or source.suffix != ".db":
         raise HTTPException(status_code=404, detail="Backup file not found.")
 
-    # Verify SQLite file header & schema integrity before overwriting live database
-    with open(source, "rb") as fh:
-        header = fh.read(16)
-    if header != b"SQLite format 3\x00":
-        raise HTTPException(status_code=400, detail="Backup file is corrupted or not a valid SQLite database.")
-    check_conn = sqlite3.connect(str(source))
+    # Deep-check the file before overwriting the live database (header, integrity, core tables)
     try:
-        tables = {r[0] for r in check_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "users" not in tables or "medicines" not in tables:
-            raise HTTPException(status_code=400, detail="Backup file is incomplete (missing core pharmacy tables).")
-    finally:
-        check_conn.close()
+        inspect_backup(source)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     live_path = live_sqlite_path()
     if live_path is None:
