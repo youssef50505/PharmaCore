@@ -118,7 +118,7 @@ export const HoursPage: React.FC = () => {
               </tr>
             ))}
             {data && data.records.length === 0 && (
-              <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-400">{ar ? 'مفيش تسجيلات الشهر ده' : 'No records this month'}</td></tr>
+              <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-500">{ar ? 'مفيش تسجيلات الشهر ده' : 'No records this month'}</td></tr>
             )}
           </tbody>
         </table>
@@ -153,7 +153,7 @@ export const HoursPage: React.FC = () => {
                 <tr key={e.user_id} title={e.absent_days.join(', ')}>
                   <td className="px-4 py-2 font-semibold">
                     {ar ? e.name_ar : e.name_en}
-                    <div className="text-[10px] font-normal text-slate-400">{ar ? `الإجازة: ${dayAr(e.weekly_off)}` : `Off: ${e.weekly_off}`}</div>
+                    <div className="text-[10px] font-normal text-slate-500">{ar ? `الإجازة: ${dayAr(e.weekly_off)}` : `Off: ${e.weekly_off}`}</div>
                   </td>
                   <td className="px-4 py-2 text-slate-500">{e.schedule_known ? scheduleLabel(e.schedule, ar) : (ar ? 'غير محدد' : 'not set')}</td>
                   <td className="px-4 py-2 text-end">
@@ -201,7 +201,7 @@ export const HoursPage: React.FC = () => {
                     </td>
                   )}
                   {e.advance_deduction !== undefined && (
-                    <td className={`px-4 py-2 text-end whitespace-nowrap ${e.advance_deduction ? 'text-rose-700 font-semibold' : 'text-slate-400'}`} title={e.advance_outstanding ? `${ar ? 'المتبقي' : 'Outstanding'}: ${e.advance_outstanding}` : ''}>
+                    <td className={`px-4 py-2 text-end whitespace-nowrap ${e.advance_deduction ? 'text-rose-700 font-semibold' : 'text-slate-500'}`} title={e.advance_outstanding ? `${ar ? 'المتبقي' : 'Outstanding'}: ${e.advance_outstanding}` : ''}>
                       {e.advance_deduction ? `-${formatNum(e.advance_deduction, lang)}` : '-'}
                       {e.advance_outstanding > 0 && <div className="text-[10px] font-normal text-slate-500">{ar ? 'متبقي' : 'left'} {formatNum(e.advance_outstanding, lang)}</div>}
                     </td>
