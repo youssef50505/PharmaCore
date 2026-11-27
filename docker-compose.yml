@@ -1,0 +1,68 @@
+# PharmaCore production-style stack: PostgreSQL + API + web (nginx), optional HTTPS with Caddy.
+#
+#   cp .env.example .env     # then fill POSTGRES_PASSWORD, PHARMACORE_SECRET_KEY, PHARMACORE_ADMIN_PASSWORD
+#   docker compose up -d --build                      # http://localhost:8080
+#   docker compose --profile https up -d --build      # https://$DOMAIN (set DOMAIN in .env)
+#
+# Not verified in CI yet (no Docker runner). See docs/deployment-docker.md.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pharmacore
+      POSTGRES_USER: pharmacore
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pharmacore -d pharmacore"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://pharmacore:${POSTGRES_PASSWORD}@db:5432/pharmacore
+      PHARMACORE_SECRET_KEY: ${PHARMACORE_SECRET_KEY:?set PHARMACORE_SECRET_KEY in .env}
+      PHARMACORE_DEMO_DATA: ${PHARMACORE_DEMO_DATA:-0}
+      PHARMACORE_ADMIN_PASSWORD: ${PHARMACORE_ADMIN_PASSWORD:-}
+      PHARMACORE_CORS_ORIGINS: ${PHARMACORE_CORS_ORIGINS:-http://localhost:8080}
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
+    volumes:
+      - backups:/srv/backend/backups
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-8080}:80"
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      - web
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env to use the https profile}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  backups:
+  caddy_data:
+  caddy_config:

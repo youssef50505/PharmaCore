@@ -33,6 +33,19 @@ npm run dev
 على Windows ممكن دبل كليك على `start.bat`.
 أول تشغيل بيعمل بيانات تجريبية وحسابات تجربة (الجدول تحت). للتشغيل الحقيقي شوف "الإعدادات".
 
+## Documentation
+Detailed guides live in [`docs/`](docs/):
+- [Architecture](docs/architecture.md)
+- [Architecture gaps review (Arabic)](docs/architecture-gaps.md)
+- [Roles & Permissions matrix](docs/roles-and-permissions.md)
+- [Shifts & cash drawer rules](docs/shifts-and-drawer.md)
+- [Shared device mode (Arabic user guide)](docs/shared-device-mode.md)
+- [Security & production settings](docs/security-production.md)
+- [API overview](docs/api-overview.md)
+- [Local setup & git flow](docs/setup-local.md)
+- [Vercel deployment (blocked deploys note)](docs/deployment-vercel.md)
+- [Changelog](docs/changelog.md)
+
 ## Quick start (English)
 
 Requirements: Python 3.11+, Node.js 20+ (CI uses Node 22).
@@ -129,6 +142,7 @@ Short version: branch from `main`, open a small pull request, keep CI green, nev
 - [Architecture](docs/architecture.md), [API overview](docs/api-overview.md)
 - [Roles and permissions](docs/roles-and-permissions.md), [Shifts and drawer](docs/shifts-and-drawer.md)
 - [Shared device mode](docs/shared-device-mode.md), [Session attribution](docs/session-attribution.md)
+- [Production readiness checklist](docs/production-readiness.md), [Docker deployment (PostgreSQL + HTTPS)](docs/deployment-docker.md)
 - [Security and production](docs/security-production.md), [Vercel deployment](docs/deployment-vercel.md)
 - [Local setup and git flow](docs/setup-local.md), [Changelog](docs/changelog.md)
 - [Repo review and findings](docs/repo-review.md)
