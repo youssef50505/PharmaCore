@@ -16,6 +16,8 @@ import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
 import { MedImage, shrinkImage } from '../components/MedImage';
+import { useSubmitGuard } from '../useSubmitGuard';
+import { useAbortSignal } from '../useAbortSignal';
 
 const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
 const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel', 'Cream', 'Drops', 'Solution', 'Suppository'];
@@ -27,6 +29,8 @@ export const MedicinesPage: React.FC = () => {
   const [category, setCategory] = useState('All');
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [loading, setLoading] = useState(true);
+  const guard = useSubmitGuard();
+  const nextSignal = useAbortSignal();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<MedicineItem | null>(null);
@@ -71,6 +75,7 @@ export const MedicinesPage: React.FC = () => {
   });
 
   const load = async () => {
+    const signal = nextSignal();
     setLoading(true);
     try {
       const qs = new URLSearchParams();
@@ -78,12 +83,14 @@ export const MedicinesPage: React.FC = () => {
       if (category !== 'All') qs.set('category', category);
       if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
       if (lowStockOnly) qs.set('low_stock_only', 'true');
-      const data = await apiRequest<MedicineItem[]>(`/api/medicines?${qs.toString()}`);
+      const data = await apiRequest<MedicineItem[]>(`/api/medicines?${qs.toString()}`, { signal });
+      if (signal.aborted) return;
       setMedicines(data);
     } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted) return;
       notify(err.message, 'error');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   };
 
@@ -147,8 +154,9 @@ export const MedicinesPage: React.FC = () => {
     setModalOpen(true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    return guard(async () => {
     try {
       let savedId: number | null = null;
       if (editing) {
@@ -207,11 +215,13 @@ export const MedicinesPage: React.FC = () => {
     } catch (err: any) {
       notify(err.message, 'error');
     }
+    });
   };
 
-  const handleAddBatch = async (e: React.FormEvent) => {
+  const handleAddBatch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!batchMed) return;
+    return guard(async () => {
     try {
       await apiRequest('/api/medicines/batches', {
         method: 'POST',
@@ -230,16 +240,22 @@ export const MedicinesPage: React.FC = () => {
     } catch (err: any) {
       notify(err.message, 'error');
     }
+    });
   };
 
   const openHistory = async (m: MedicineItem) => {
     setHistoryMed(m);
-    const rows = await apiRequest<any[]>(`/api/medicines/${m.id}/history`);
-    setHistoryRows(rows);
+    try {
+      const rows = await apiRequest<any[]>(`/api/medicines/${m.id}/history`);
+      setHistoryRows(rows);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
   };
 
-  const handleDeactivate = async (m: MedicineItem) => {
+  const handleDeactivate = (m: MedicineItem) => {
     if (!confirm(lang === 'ar' ? `هل تريد إيقاف ${m.name_ar}؟` : `Deactivate ${m.name_en}?`)) return;
+    return guard(async () => {
     try {
       await apiRequest(`/api/medicines/${m.id}`, { method: 'DELETE' });
       notify(lang === 'ar' ? 'تم إيقاف الصنف' : 'Medicine deactivated', 'info');
@@ -247,13 +263,16 @@ export const MedicinesPage: React.FC = () => {
     } catch (err: any) {
       notify(err.message, 'error');
     }
+    });
   };
 
   const handleCsvImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
+    const input = e.target;
     const fd = new FormData();
     fd.append('file', f);
+    await guard(async () => {
     try {
       const res = await apiRequest<{ created: number; updated: number }>('/api/medicines/import/csv', {
         method: 'POST',
@@ -264,8 +283,9 @@ export const MedicinesPage: React.FC = () => {
     } catch (err: any) {
       notify(err.message, 'error');
     } finally {
-      e.target.value = '';
+      input.value = '';
     }
+    });
   };
 
   return (
@@ -513,11 +533,12 @@ export const MedicinesPage: React.FC = () => {
                 {(photoData || editing?.image_url) && (
                   <button
                     type="button"
-                    onClick={async () => {
+                    onClick={() => {
                       if (photoData) {
                         setPhotoData(null);
                         return;
                       }
+                      return guard(async () => {
                       try {
                         await apiRequest(`/api/medicines/${editing!.id}/image`, { method: 'DELETE' });
                         setEditing({ ...editing!, image_url: '' } as any);
@@ -526,6 +547,7 @@ export const MedicinesPage: React.FC = () => {
                       } catch (err: any) {
                         notify(err.message, 'error');
                       }
+                      });
                     }}
                     className="px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200 text-xs font-bold cursor-pointer"
                   >
