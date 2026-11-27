@@ -33,6 +33,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
+      - run: npx tsc --noEmit
+        working-directory: frontend
       - run: npm run build
         working-directory: frontend
   frontend-tests:
@@ -92,6 +94,13 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -r backend/requirements.txt
+      - name: Create scratch database for the test suite
+        run: PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -c "CREATE DATABASE pharmacore_suite"
+      - name: Full backend suite on PostgreSQL (PHARMACORE_TEST_PG)
+        working-directory: backend
+        env:
+          PHARMACORE_TEST_PG: postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite
+        run: python -m pytest tests -q
       - name: Start the API on PostgreSQL and run the smoke script
         working-directory: backend
         env:

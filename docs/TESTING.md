@@ -2,6 +2,31 @@
 
 While GitHub Actions is unavailable (billing), these are the local gates a PR must pass before merging. Run them on the PR branch after merging current `main` into it.
 
+## One command: scripts/verify.sh
+
+```bash
+./scripts/verify.sh
+```
+
+runs every gate below and prints a PASS/FAIL summary at the end (exit code 0 only when everything passed):
+
+1. backend pytest on sqlite, one file per process
+2. backend full suite on PostgreSQL, only when `PHARMACORE_TEST_PG` is set (see below)
+3. frontend `tsc --noEmit`, `vitest run`, `npm run build`
+4. smoke e2e (`e2e/smoke.spec.ts`, fresh throwaway sqlite db, `CI=true`)
+
+Useful options:
+
+```bash
+./scripts/verify.sh --skip-e2e            # skip the Playwright gate
+PHARMACORE_TEST_PG=postgresql+psycopg2://postgres@localhost:55432/pharmacore_suite \
+  ./scripts/verify.sh                     # also run the full suite on Postgres
+```
+
+Per-gate logs land in a `verify-logs.*` directory under /tmp, printed at the end on failure. Paste the summary block into the PR before merging.
+
+The sections below describe each gate in detail and how to run it by hand.
+
 ## Backend (pytest)
 
 Each test file owns its own throwaway SQLite database, so run one file per process. Running the whole directory in one process can cross-contaminate files.
