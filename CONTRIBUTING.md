@@ -12,6 +12,12 @@
 6. Money: money columns are `Numeric` (`Money`/`Price` in `app/models.py`) and money maths goes through the `Decimal` helpers in `app/services.py`. A schema change on money columns needs owner approval first.
 7. Permissions: add rules in `app/permissions.py` only, never inline `if role == ...` in a router.
 8. Every user-visible string needs Arabic and English. Check the Arabic page in a real browser (RTL, digits, signs).
+9. Version: one number for the whole product. `backend/app/main.py` (`version=`), `frontend/package.json` and
+   `desktop/package.json` move together, and `backend/tests/test_version_consistency.py` fails if they drift.
+   The current version is 2.0.0.
+10. `main` is protected on `youssef50505/PharmaCore`: a pull request is required, force pushes and deletions are
+    blocked, and the checks `backend`, `frontend`, `frontend-tests` and `desktop` must pass. `postgres-smoke` and
+    `e2e` run on every push but are not required yet.
 
 ## Branch names
 

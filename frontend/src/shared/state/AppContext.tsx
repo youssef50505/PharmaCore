@@ -3,6 +3,7 @@ import { apiRequest, clearEtags, getStoredToken, setActiveUserId, setStoredToken
 import { formatEGP, Lang, pickLang, translate } from '@/shared/i18n/i18n';
 import { AuthUser, BranchItem, PageId } from '@/shared/types';
 import { restoreDrafts, stashDrafts } from '@/shared/lib/userDrafts';
+import { clearPageHash, pageFromHash, writePageHash } from '@/shared/lib/routeHash';
 
 interface Toast {
   id: number;
@@ -46,6 +47,15 @@ const firstPage = (u: AuthUser | null): PageId => {
   return (pages[0] as PageId) || 'hours';
 };
 
+// A deep link (#/pos) wins over the default landing page, but only for a page this person may open:
+// pasting someone else's link must not skip the permission check the sidebar enforces.
+const landingPage = (u: AuthUser | null): PageId => {
+  const linked = pageFromHash(typeof window === 'undefined' ? '' : window.location.hash);
+  const pages = u?.permissions?.pages;
+  if (linked && (!pages || pages.includes(linked))) return linked;
+  return firstPage(u);
+};
+
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -55,7 +65,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar'));
   // Light-first default for visual baseline compatibility; persists per browser.
   const [theme, setThemeState] = useState<ThemeMode>(() => (localStorage.getItem('pharmacore_theme') === 'dark' ? 'dark' : 'light'));
-  const [page, setPage] = useState<PageId>('dashboard');
+  // Deep links: the page lives in the URL hash, so a refresh (or a desktop reload) keeps the screen
+  // the person was on instead of dropping them back on the dashboard.
+  const [page, setPageState] = useState<PageId>(() =>
+    (typeof window === 'undefined' ? null : pageFromHash(window.location.hash)) ?? 'dashboard'
+  );
   const [branches, setBranches] = useState<BranchItem[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
@@ -102,6 +116,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     document.documentElement.style.colorScheme = theme;
   }, [theme]);
 
+  const setPage = useCallback((next: PageId) => {
+    setPageState(next);
+    writePageHash(next);
+  }, []);
+
+  // Back/forward and a hand-edited hash change the page without going through setPage.
+  const userForHash = React.useRef<AuthUser | null>(null);
+  userForHash.current = user;
+  useEffect(() => {
+    const onHashChange = () => {
+      const linked = pageFromHash(window.location.hash);
+      if (!linked) return;
+      const pages = userForHash.current?.permissions?.pages;
+      // A link to a page this person may not open leaves them where they are rather than blanking the screen.
+      if (pages && !pages.includes(linked)) return;
+      setPageState(linked);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   const refreshGlobal = useCallback(async () => {
     if (!getStoredToken()) return;
     try {
@@ -126,7 +161,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const me = await apiRequest<AuthUser>('/api/auth/me');
         setUser(me);
-        setPage(firstPage(me));
+        const landing = landingPage(me);
+        setPageState(landing);
+        writePageHash(landing, 'replace');
         await refreshGlobal();
       } catch {
         setStoredToken(null);
@@ -149,7 +186,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const me = await apiRequest<AuthUser>('/api/auth/me');
         setActiveUserId(me.id);
         setUser(me);
-        setPage(firstPage(me));
+        const landing = landingPage(me);
+        setPageState(landing);
+        writePageHash(landing, 'replace');
         notify(translate(localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar', 'user_changed_notice'), 'error');
       } catch {
         setUser(null);
@@ -195,7 +234,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setStoredToken(token);
       restoreDrafts(u.id);
       setUser(u);
-      setPage(firstPage(u));
+      const landing = landingPage(u);
+      setPageState(landing);
+      writePageHash(landing, 'replace');
       setSelectedBranchId(null);
       clearEtags();
       refreshGlobal();
@@ -216,7 +257,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setStoredToken(res.access_token);
       restoreDrafts(res.user.id);
       setUser(res.user);
-      setPage(firstPage(res.user));
+      const landing = landingPage(res.user);
+      setPageState(landing);
+      writePageHash(landing, 'replace');
       setSelectedBranchId(null);
       clearEtags();
       refreshGlobal();
@@ -233,7 +276,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     setStoredToken(null);
     setUser(null);
-    setPage('dashboard');
+    setPageState('dashboard');
+    clearPageHash();
     setSelectedBranchId(null);
     clearEtags();
   }, []);

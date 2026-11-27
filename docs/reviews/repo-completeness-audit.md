@@ -51,7 +51,7 @@
 ## إزاي تعيد الفحص
 
 ```bash
-git clone https://github.com/kerolosmichelle/PharmaCore.git /tmp/fresh && cd /tmp/fresh
+git clone https://github.com/youssef50505/PharmaCore.git /tmp/fresh && cd /tmp/fresh
 python3.11 -m venv backend/.venv && backend/.venv/bin/pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 cd frontend && npm ci && npm run build && cd ..
 cd backend

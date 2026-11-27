@@ -1,181 +1,399 @@
-"""Egypt ETA E-Receipt v1.2 payload builder & ZATCA Phase-1 TLV QR encoder."""
+"""Build ETA Retail Receipt v1.2 documents from sales and returns.
+
+Pure functions: no database writes, no network. The caller supplies the POS chain value
+(`previous_uuid`) and the config. Rules followed:
+  - Document structure:  https://sdk.invoicing.eta.gov.eg/documents/retail-receipt-v1-2/
+  - Return structure:    https://sdk.invoicing.eta.gov.eg/documents/retail-return-receipt-v1-2/
+  - Calculations:        https://sdk.invoicing.eta.gov.eg/main-calculations/
+  - UUID and QR content: https://sdk.invoicing.eta.gov.eg/receiptissuancefaq/
+"""
 from __future__ import annotations
 
-import base64
-import hashlib
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, Iterable, Optional
 
 from app.core import clock
-from app.models import Sale
+from app.modules.finance import einvoice_codes as codes
+from app.modules.finance.einvoice_config import EtaConfig
+from app.modules.finance.einvoice_serialization import receipt_uuid
 from app.shared.services import D, money_round
 
-_PAYMENT_METHOD_MAP = {
-    "cash": "C",
-    "card": "V",
-    "instapay": "T",
-    "wallet": "M",
-    "credit": "O",
-}
+ZERO = Decimal("0")
+_PLACES5 = Decimal("0.00001")
 
 
-def _tlv_entry(tag: int, value: str) -> bytes:
-    raw = (value or "").encode("utf-8")[:255]
-    return bytes([tag, len(raw)]) + raw
+class ReceiptBuildError(ValueError):
+    """The sale cannot become a valid receipt yet. `problems` lists what to fix."""
+
+    def __init__(self, problems: list[str]):
+        super().__init__("; ".join(problems))
+        self.problems = problems
 
 
-def _format_tlv_amount(val: Any) -> str:
-    if isinstance(val, str):
-        return val.strip()
-    return f"{money_round(D(val)):.2f}"
+@dataclass
+class LineBase:
+    """One receipt line before it becomes ETA item data (all money Decimal, in EGP)."""
+
+    internal_code: str
+    description: str
+    item_type: str
+    item_code: str
+    unit_type: str
+    quantity: Decimal
+    unit_price: Decimal
+    pre_net: Decimal  # value after the line discount, before the invoice-level discount
+    net: Decimal  # taxable base: pre_net minus this line's share of the invoice discount
+    tax: Decimal  # VAT amount on this line
 
 
-def encode_zatca_tlv(
-    seller_name: str,
-    tax_number: str,
-    timestamp_iso: str,
-    total_with_tax: Any,
-    tax_amount: Any,
-) -> str:
-    """Encode the 5 standard ZATCA TLV fields into a Base64 QR payload string."""
-    tlv = b"".join(
-        [
-            _tlv_entry(1, str(seller_name or "")),
-            _tlv_entry(2, str(tax_number or "")),
-            _tlv_entry(3, str(timestamp_iso or "")),
-            _tlv_entry(4, _format_tlv_amount(total_with_tax)),
-            _tlv_entry(5, _format_tlv_amount(tax_amount)),
-        ]
-    )
-    return base64.b64encode(tlv).decode("ascii")
+def utc_iso(local_naive: datetime) -> str:
+    """The app stores naive Cairo wall time. ETA wants UTC."""
+    aware = local_naive.replace(tzinfo=clock.APP_TZ)
+    return aware.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def is_eta_configured(settings: dict[str, str]) -> bool:
-    """True when tax registration and ETA OAuth client credentials are configured."""
-    tax_id = (settings.get("tax_number") or settings.get("eta_rin") or "").strip()
-    client_id = (settings.get("eta_client_id") or "").strip()
-    client_secret = (settings.get("eta_client_secret") or "").strip()
-    return bool(tax_id and client_id and client_secret)
+    """Back-compat helper: tax number plus ETA client credentials are present."""
+    from app.modules.finance.einvoice_config import load_config
+
+    cfg = load_config(settings)
+    return bool(cfg.rin and cfg.client_id and cfg.client_secret and cfg.preshared_key)
 
 
-def build_eta_ereceipt_payload(sale: Sale, settings: dict[str, str]) -> dict[str, Any]:
-    """Build canonical ETA E-Receipt v1.2 JSON plus deterministic SHA-256 UUID and ZATCA TLV QR."""
-    issued_at = sale.created_at or clock.now()
-    date_iso = issued_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+def qr_content(cfg: EtaConfig, uuid: str, issued_iso_utc: str, total: Decimal) -> str:
+    """Text for the QR code printed on the receipt: a link to the receipt in the ETA portal.
 
-    seller_name = (
-        settings.get("pharmacy_name_ar")
-        or settings.get("pharmacy_name_en")
-        or "PharmaCore Pharmacy"
-    ).strip()
-    tax_number = (settings.get("tax_number") or settings.get("eta_rin") or "").strip()
-    currency = (settings.get("currency") or "EGP").strip() or "EGP"
+    Format from the ETA FAQ: {portal}/receipts/search/{UUID}/share/{date time UTC}#Total:{total},IssuerRIN:{rin}
+    The FAQ example writes the time to the minute and the total with 3 decimals; both are copied here.
+    """
+    stamp = issued_iso_utc[:16] + "Z"
+    return f"{cfg.urls['portal']}/receipts/search/{uuid}/share/{stamp}#Total:{money_round(total):.3f},IssuerRIN:{cfg.rin}"
 
-    total_dec = money_round(D(sale.total_amount))
-    tax_dec = money_round(D(sale.tax_amount))
-    net_dec = money_round(max(Decimal("0"), total_dec - tax_dec))
-    invoice_disc_dec = money_round(D(sale.discount_amount))
-    subtotal_dec = money_round(D(sale.subtotal))
 
-    seed_str = (
-        f"pharmacore:{sale.id}:{sale.invoice_number}:{sale.branch_id}:"
-        f"{date_iso}:{total_dec:.2f}"
-    )
-    receipt_uuid = hashlib.sha256(seed_str.encode("utf-8")).hexdigest()
+def _item_identity(med: Any, medicine_id: Any, rin: str) -> tuple[str, str, Optional[str]]:
+    """(item_type, item_code, problem). EGS needs the code registered with ETA, GS1 needs the GTIN."""
+    egs = (getattr(med, "egs_tax_code", "") or "").strip()
+    barcode = (getattr(med, "barcode", "") or "").strip()
+    if egs.upper().startswith("EG-"):
+        return "EGS", egs, None
+    if barcode.isdigit() and len(barcode) in (8, 12, 13, 14):
+        return "GS1", barcode, None
+    name = getattr(med, "name_en", "") or str(medicine_id)
+    return "", "", f"medicine '{name}' has no ETA item code (EGS code or GTIN barcode)"
 
-    qr_tlv = encode_zatca_tlv(
-        seller_name=seller_name,
-        tax_number=tax_number,
-        timestamp_iso=date_iso,
-        total_with_tax=total_dec,
-        tax_amount=tax_dec,
-    )
 
-    branch_code = getattr(sale.branch, "code", None) or str(sale.branch_id)
-    branch_street = getattr(sale.branch, "address", "") or ""
-    buyer_name = (
-        (sale.customer_name or "").strip()
-        or (
-            ((sale.customer.name_ar or sale.customer.name_en) if sale.customer else "")
-        ).strip()
-        or "Walk-in Customer"
-    )
-    buyer_phone = (
-        (sale.customer_phone or "").strip()
-        or ((sale.customer.phone if sale.customer else "") or "").strip()
-    )
+def _allocate(total: Decimal, weights: list[Decimal]) -> list[Decimal]:
+    """Split `total` (2 decimals) in proportion to weights; the last line takes the rounding remainder."""
+    weight_sum = sum(weights, ZERO)
+    if total == ZERO or weight_sum == ZERO:
+        return [ZERO for _ in weights]
+    parts: list[Decimal] = []
+    given = ZERO
+    for i, w in enumerate(weights):
+        if i == len(weights) - 1:
+            share = money_round(total - given)
+        else:
+            share = money_round(total * w / weight_sum)
+        parts.append(share)
+        given += share
+    return parts
 
-    item_data = []
-    for it in sale.items or []:
-        med = getattr(it, "medicine", None)
-        egs_code = (getattr(med, "egs_tax_code", "") or "").strip()
-        barcode = (getattr(med, "barcode", "") or "").strip()
-        item_type = "EGS" if egs_code.startswith("EG-") else "GS1"
-        item_code = egs_code or barcode or str(it.medicine_id)
-        line_total_dec = money_round(D(it.line_total))
-        line_disc_dec = money_round(D(it.discount_amount))
-        item_entry: dict[str, Any] = {
-            "internalCode": str(it.medicine_id),
-            "description": it.medicine_name_ar or it.medicine_name_en,
-            "itemType": item_type,
-            "itemCode": item_code,
-            "unitType": "EA",
-            "quantity": float(it.quantity),
-            "unitPrice": float(D(it.unit_price)),
-            "netSale": float(line_total_dec),
-            "totalSale": float(money_round(line_total_dec + line_disc_dec)),
-            "total": float(line_total_dec),
-            "commercialDiscountData": (
-                [{"amount": float(line_disc_dec), "description": "Line Discount"}]
-                if line_disc_dec > 0
-                else []
-            ),
-            "taxableItems": [],
-        }
-        item_data.append(item_entry)
 
-    return {
-        "header": {
-            "dateTimeIssued": date_iso,
-            "receiptNumber": sale.invoice_number,
-            "uuid": receipt_uuid,
-            "previousUUID": "",
-            "currency": currency,
-            "exchangeRate": 0,
-        },
-        "documentType": {
-            "receiptType": "SR" if sale.status == "refunded" else "S",
-            "typeVersion": "1.2",
-        },
-        "seller": {
-            "rin": tax_number,
-            "companyTradeName": seller_name,
-            "branchCode": branch_code,
-            "branchAddress": {
-                "country": "EG",
-                "governate": "",
-                "regionCity": "",
-                "street": branch_street,
-                "buildingNumber": "",
-            },
-            "deviceSerialNumber": (settings.get("eta_pos_serial") or f"POS-{sale.branch_id}").strip(),
-            "activityCode": (settings.get("eta_activity_code") or "4772").strip(),
-        },
-        "buyer": {
-            "type": "P",
-            "id": "",
-            "name": buyer_name,
-            "mobileNumber": buyer_phone,
-        },
-        "itemData": item_data,
-        "totalSales": float(money_round(subtotal_dec + invoice_disc_dec)),
-        "netAmount": float(net_dec),
-        "taxTotals": (
-            [{"taxType": "T1", "amount": float(tax_dec)}]
-            if tax_dec > 0
-            else []
-        ),
-        "totalAmount": float(total_dec),
-        "paymentMethod": _PAYMENT_METHOD_MAP.get((sale.payment_method or "cash").lower(), "C"),
-        "qr_tlv": qr_tlv,
+def _line_to_item(line: LineBase, rate: Decimal) -> dict[str, Any]:
+    qty = line.quantity
+    unit_price = line.unit_price.quantize(_PLACES5)
+    total_sale = (qty * unit_price).quantize(_PLACES5)
+    commercial = total_sale - line.pre_net
+    if commercial < ZERO:
+        # Rounding of the unit price made the gross smaller than the line value. Price the line exactly.
+        unit_price = (line.pre_net / qty).quantize(_PLACES5)
+        total_sale = (qty * unit_price).quantize(_PLACES5)
+        commercial = max(ZERO, total_sale - line.pre_net)
+    addl = line.pre_net - line.net
+    net_sale = total_sale - commercial - addl
+    item: dict[str, Any] = {
+        "internalCode": line.internal_code[:50],
+        "description": line.description[:500],
+        "itemType": line.item_type,
+        "itemCode": line.item_code,
+        "unitType": line.unit_type,
+        "quantity": qty,
+        "unitPrice": unit_price,
+        "netSale": net_sale,
+        "totalSale": total_sale,
+        "total": net_sale + line.tax,
     }
+    if commercial > ZERO:
+        item["commercialDiscountData"] = [{"amount": commercial, "description": "Line discount"}]
+    if addl > ZERO:
+        item["additionalCommercialDiscount"] = {"amount": addl, "description": "Invoice discount"}
+    if line.tax > ZERO:
+        item["taxableItems"] = [
+            {"taxType": codes.TAX_TYPE_VAT, "amount": line.tax, "subType": codes.TAX_SUBTYPE_GENERAL, "rate": rate}
+        ]
+    return item
+
+
+def _assemble(
+    *,
+    cfg: EtaConfig,
+    lines: list[LineBase],
+    rate: Decimal,
+    issued_at: datetime,
+    receipt_number: str,
+    previous_uuid: str,
+    receipt_type: str,
+    payment_method: str,
+    delivery_mode: str,
+    buyer_name: str,
+    buyer_phone: str,
+    reference_uuid: str = "",
+    reference_old_uuid: str = "",
+    currency: str = "EGP",
+) -> dict[str, Any]:
+    items = [_line_to_item(line, rate) for line in lines]
+    total_sales = sum((i["totalSale"] for i in items), ZERO)
+    commercial = sum((a["amount"] for i in items for a in i.get("commercialDiscountData", [])), ZERO)
+    commercial += sum((i["additionalCommercialDiscount"]["amount"] for i in items if "additionalCommercialDiscount" in i), ZERO)
+    net_amount = sum((i["netSale"] for i in items), ZERO)
+    total_amount = sum((i["total"] for i in items), ZERO)
+    tax_total = sum((t["amount"] for i in items for t in i.get("taxableItems", [])), ZERO)
+
+    header: dict[str, Any] = {
+        "dateTimeIssued": utc_iso(issued_at),
+        "receiptNumber": receipt_number[:50],
+        "uuid": "",
+        "previousUUID": previous_uuid,
+    }
+    if reference_uuid:
+        header["referenceUUID"] = reference_uuid
+    if reference_old_uuid:
+        header["referenceOldUUID"] = reference_old_uuid
+    header["currency"] = currency
+    header["orderdeliveryMode"] = delivery_mode
+
+    buyer: dict[str, Any] = {"type": codes.BUYER_TYPE_PERSON}
+    if buyer_name:
+        buyer["name"] = buyer_name[:100]
+    if buyer_phone:
+        buyer["mobileNumber"] = buyer_phone[:30]
+
+    address: dict[str, Any] = {
+        "country": "EG",
+        "governate": cfg.governorate,
+        "regionCity": cfg.region_city,
+        "street": cfg.street[:200],
+        "buildingNumber": cfg.building_number,
+    }
+    if cfg.postal_code:
+        address["postalCode"] = cfg.postal_code
+
+    doc: dict[str, Any] = {
+        "header": header,
+        "documentType": {"receiptType": receipt_type, "typeVersion": codes.TYPE_VERSION},
+        "seller": {
+            "rin": cfg.rin,
+            "companyTradeName": "",  # filled by the caller-facing wrapper below
+            "branchCode": cfg.branch_code,
+            "branchAddress": address,
+            "deviceSerialNumber": cfg.pos_serial,
+            "activityCode": cfg.activity_code,
+        },
+        "buyer": buyer,
+        "itemData": items,
+        "totalSales": total_sales,
+    }
+    if commercial > ZERO:
+        doc["totalCommercialDiscount"] = commercial
+    doc["netAmount"] = net_amount
+    doc["totalAmount"] = total_amount
+    if tax_total > ZERO:
+        doc["taxTotals"] = [{"taxType": codes.TAX_TYPE_VAT, "amount": tax_total}]
+    doc["paymentMethod"] = payment_method
+    return doc
+
+
+def _finish(doc: dict[str, Any], seller_name: str) -> dict[str, Any]:
+    doc["seller"]["companyTradeName"] = seller_name[:200]
+    doc["header"]["uuid"] = receipt_uuid(doc)
+    return doc
+
+
+def _seller_name(settings: dict[str, str]) -> str:
+    return (settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en") or "").strip()
+
+
+def _buyer_from_sale(sale: Any) -> tuple[str, str]:
+    cust = getattr(sale, "customer", None)
+    name = (sale.customer_name or "").strip() or (((cust.name_ar or cust.name_en) if cust else "") or "").strip()
+    phone = (sale.customer_phone or "").strip() or (((cust.phone if cust else "") or "")).strip()
+    return name, phone
+
+
+def _check_common(cfg: EtaConfig, settings: dict[str, str], problems: list[str]) -> None:
+    problems.extend(f"missing setting: {m}" for m in cfg.missing_for_building())
+    if not _seller_name(settings):
+        problems.append("missing setting: pharmacy_name_ar or pharmacy_name_en")
+
+
+def build_sale_receipt(
+    sale: Any,
+    cfg: EtaConfig,
+    settings: dict[str, str],
+    previous_uuid: str,
+    reference_old_uuid: str = "",
+) -> dict[str, Any]:
+    """Receipt document for a completed sale. Raises ReceiptBuildError when data is missing or inconsistent."""
+    problems: list[str] = []
+    _check_common(cfg, settings, problems)
+    sale_items = list(sale.items or [])
+    if not sale_items:
+        problems.append("sale has no items")
+    if len(sale_items) > codes.MAX_LINES_PER_RECEIPT:
+        problems.append(f"more than {codes.MAX_LINES_PER_RECEIPT} lines")
+
+    pre_nets: list[Decimal] = []
+    partial: list[dict[str, Any]] = []
+    for it in sale_items:
+        med = getattr(it, "medicine", None)
+        item_type, item_code, problem = _item_identity(med, it.medicine_id, cfg.rin)
+        if problem and problem not in problems:
+            problems.append(problem)
+        qty = D(it.quantity)
+        if qty <= ZERO:
+            problems.append(f"invalid quantity on item {it.id}")
+            continue
+        pre_net = money_round(D(it.line_total))
+        pre_nets.append(pre_net)
+        partial.append(
+            {
+                "internal_code": str(it.medicine_id),
+                "description": (it.medicine_name_ar or it.medicine_name_en or "").strip() or "Medicine",
+                "item_type": item_type,
+                "item_code": item_code,
+                "unit_type": codes.unit_type_code(it.unit),
+                "quantity": qty,
+                "unit_price": D(it.unit_price),
+                "pre_net": pre_net,
+            }
+        )
+    if problems:
+        raise ReceiptBuildError(problems)
+
+    invoice_discount = money_round(D(sale.discount_amount))
+    tax_amount = money_round(D(sale.tax_amount))
+    discount_parts = _allocate(invoice_discount, pre_nets)
+    nets = [p["pre_net"] - d for p, d in zip(partial, discount_parts)]
+    tax_parts = _allocate(tax_amount, nets)
+    taxable = sum(nets, ZERO)
+    rate = (tax_amount * Decimal(100) / taxable).quantize(Decimal("0.01")) if tax_amount > ZERO and taxable > ZERO else ZERO
+
+    lines = [LineBase(net=n, tax=t, **p) for p, n, t in zip(partial, nets, tax_parts)]
+    total_dec = money_round(D(sale.total_amount))
+    computed_total = sum((n + t for n, t in zip(nets, tax_parts)), ZERO)
+    if abs(computed_total - total_dec) > Decimal("0.05"):
+        raise ReceiptBuildError([f"lines add up to {computed_total} but the sale total is {total_dec}"])
+    if total_dec >= codes.BUYER_ID_REQUIRED_FROM_EGP:
+        raise ReceiptBuildError(["buyer national ID is required from EGP 150000 and the sale has no buyer ID field"])
+
+    issued_at = sale.created_at or clock.now()
+    name, phone = _buyer_from_sale(sale)
+    doc = _assemble(
+        cfg=cfg,
+        lines=lines,
+        rate=rate,
+        issued_at=issued_at,
+        receipt_number=sale.invoice_number,
+        previous_uuid=previous_uuid,
+        receipt_type=cfg.sale_receipt_type,
+        payment_method=codes.payment_method_code(sale.payment_method),
+        delivery_mode=codes.DELIVERY_MODE_OWN_DRIVER if (sale.order_type or "") == "delivery" else codes.DELIVERY_MODE_COUNTER,
+        buyer_name=name,
+        buyer_phone=phone,
+        reference_old_uuid=reference_old_uuid,
+    )
+    return _finish(doc, _seller_name(settings))
+
+
+def build_return_receipt(
+    sale_return: Any,
+    sale: Any,
+    cfg: EtaConfig,
+    settings: dict[str, str],
+    previous_uuid: str,
+    reference_uuid: str,
+    reference_old_uuid: str = "",
+    return_items: Optional[Iterable[Any]] = None,
+) -> dict[str, Any]:
+    """Return receipt for a partial or full return. `reference_uuid` is the UUID of the sale receipt.
+
+    Each returned line carries the amount the customer got back (tax included); the tax share is taken
+    out using the sale's effective VAT rate.
+    """
+    problems: list[str] = []
+    _check_common(cfg, settings, problems)
+    if not reference_uuid:
+        problems.append("the original sale has no ETA receipt to reference")
+    rows = list(return_items if return_items is not None else sale_return.items or [])
+    if not rows:
+        problems.append("return has no items")
+
+    taxable = money_round(D(sale.subtotal) - D(sale.discount_amount))
+    tax_amount = money_round(D(sale.tax_amount))
+    rate = (tax_amount * Decimal(100) / taxable).quantize(Decimal("0.01")) if tax_amount > ZERO and taxable > ZERO else ZERO
+
+    lines: list[LineBase] = []
+    for r in rows:
+        med = getattr(r, "medicine", None)
+        item_type, item_code, problem = _item_identity(med, r.medicine_id, cfg.rin)
+        if problem and problem not in problems:
+            problems.append(problem)
+        qty = D(r.quantity)
+        gross = money_round(D(r.amount))
+        if qty <= ZERO:
+            problems.append(f"invalid quantity on return item {r.id}")
+            continue
+        net = money_round(gross * Decimal(100) / (Decimal(100) + rate)) if rate > ZERO else gross
+        tax = gross - net
+        sale_item = getattr(r, "sale_item", None)
+        name = ""
+        if sale_item is not None:
+            name = (sale_item.medicine_name_ar or sale_item.medicine_name_en or "").strip()
+        if not name and med is not None:
+            name = (med.name_ar or med.name_en or "").strip()
+        lines.append(
+            LineBase(
+                internal_code=str(r.medicine_id),
+                description=name or "Medicine",
+                item_type=item_type,
+                item_code=item_code,
+                unit_type=codes.unit_type_code(r.unit),
+                quantity=qty,
+                unit_price=D(r.unit_price),
+                pre_net=net,
+                net=net,
+                tax=tax,
+            )
+        )
+    if problems:
+        raise ReceiptBuildError(problems)
+
+    name, phone = _buyer_from_sale(sale)
+    doc = _assemble(
+        cfg=cfg,
+        lines=lines,
+        rate=rate,
+        issued_at=sale_return.created_at or clock.now(),
+        receipt_number=f"RET-{sale_return.id}",
+        previous_uuid=previous_uuid,
+        receipt_type=cfg.return_receipt_type,
+        payment_method=codes.payment_method_code(sale_return.refund_method),
+        delivery_mode=codes.DELIVERY_MODE_COUNTER,
+        buyer_name=name,
+        buyer_phone=phone,
+        reference_uuid=reference_uuid,
+        reference_old_uuid=reference_old_uuid,
+    )
+    return _finish(doc, _seller_name(settings))

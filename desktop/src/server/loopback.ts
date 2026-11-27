@@ -3,6 +3,8 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { URL } from 'node:url';
+import { parseServerUrl } from './serverUrl';
+import type { ServerSnapshot } from './serverMonitor';
 
 export const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -31,7 +33,25 @@ export interface LoopbackServerOptions {
   preferredPort?: number;
   host?: string;
   onError?: (err: Error) => void;
+  /** LAN failover: the proxy fails fast while the server is known to be down and reports what live traffic sees. */
+  monitor?: ProxyMonitor;
+  /** How long the LAN server may take to start answering a proxied request. */
+  proxyTimeoutMs?: number;
+  /** Delay before the one automatic retry of a read that failed before any answer (tests shorten it). */
+  retryDelayMs?: number;
 }
+
+export interface ProxyMonitor {
+  snapshot(): ServerSnapshot;
+  reportFailure(detail: string): void;
+  reportSuccess(): void;
+}
+
+export const SERVER_STATE_PATH = '/_pharmacore/server-state';
+const RETRYABLE_METHODS = new Set(['GET', 'HEAD']);
+// the connection never got established: nothing can have been recorded by the server
+const NEVER_SENT_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN']);
+const HOP_BY_HOP = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
 
 function isProxyRoute(reqUrl: string): boolean {
   const pathname = reqUrl.split('?')[0];
@@ -45,18 +65,36 @@ function isProxyRoute(reqUrl: string): boolean {
   );
 }
 
-function writeProxyError(res: http.ServerResponse, target: string, reason: string): void {
+interface ProxyFailure {
+  status: 502 | 503 | 504;
+  target: string;
+  reason: string;
+  /** code the terminal UI reacts to */
+  code: 'server_unreachable' | 'server_offline' | 'server_timeout';
+  /** false = the request never reached the server, true = it may have been processed before the link broke */
+  maybeRecorded: boolean;
+  retryAfterSeconds?: number;
+}
+
+function writeProxyError(res: http.ServerResponse, f: ProxyFailure): void {
   if (res.headersSent) {
     res.end();
     return;
   }
-  res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+  const headers: Record<string, string> = { 'Content-Type': 'application/json; charset=utf-8' };
+  if (f.retryAfterSeconds) headers['Retry-After'] = String(f.retryAfterSeconds);
+  res.writeHead(f.status, headers);
+  const warnAr = f.maybeRecorded ? ' لو كانت عملية حفظ (بيع مثلا)، اتأكد إنها اتسجلت قبل ما تكررها.' : '';
+  const warnEn = f.maybeRecorded ? ' If this was a save (a sale for example), check that it was recorded before repeating it.' : '';
   res.end(
     JSON.stringify({
-      detail: `تعذر الاتصال بخادم فارما كور (${target}) / PharmaCore backend unreachable: ${reason}`,
-      error_ar: 'تعذر الاتصال بخادم فارما كور — تحقق من تشغيل المحرك أو إعدادات الشبكة',
-      error_en: `PharmaCore backend unreachable (${target}): ${reason}`,
-      target,
+      code: f.code,
+      detail: `تعذر الاتصال بخادم فارما كور (${f.target}) / PharmaCore backend unreachable: ${f.reason}`,
+      error_ar: `تعذر الاتصال بخادم فارما كور — تحقق من تشغيل الخادم والشبكة.${warnAr}`,
+      error_en: `PharmaCore backend unreachable (${f.target}): ${f.reason}.${warnEn}`,
+      target: f.target,
+      maybe_recorded: f.maybeRecorded,
+      retry_after: f.retryAfterSeconds ?? null,
     })
   );
 }
@@ -85,6 +123,12 @@ export class LoopbackServer {
   private readonly preferredPort: number;
   private readonly host: string;
   private readonly onError?: (err: Error) => void;
+  private readonly monitor?: ProxyMonitor;
+  private readonly proxyTimeoutMs: number;
+  private readonly retryDelayMs: number;
+  // Keep-alive towards the LAN server: one TCP/handshake per terminal instead of one per request.
+  private readonly agent = new http.Agent({ keepAlive: true, maxSockets: 64 });
+  private readonly httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 64 });
   private server: http.Server | null = null;
   private boundPort = 0;
 
@@ -94,6 +138,9 @@ export class LoopbackServer {
     this.preferredPort = options.preferredPort ?? 18421;
     this.host = options.host ?? '127.0.0.1';
     this.onError = options.onError;
+    this.monitor = options.monitor;
+    this.proxyTimeoutMs = Math.max(1000, options.proxyTimeoutMs ?? 60000);
+    this.retryDelayMs = Math.max(0, options.retryDelayMs ?? 300);
   }
 
   get port(): number {
@@ -137,6 +184,8 @@ export class LoopbackServer {
 
   async stop(): Promise<void> {
     const srv = this.server;
+    this.agent.destroy();
+    this.httpsAgent.destroy();
     this.server = null;
     this.boundPort = 0;
     if (!srv) return;
@@ -148,6 +197,11 @@ export class LoopbackServer {
   private handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
     const reqUrl = req.url || '/';
 
+    if (reqUrl.split('?')[0] === SERVER_STATE_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
+      this.writeServerState(res);
+      return;
+    }
+
     if (isProxyRoute(reqUrl)) {
       this.proxyToBackend(req, res, reqUrl);
       return;
@@ -156,36 +210,93 @@ export class LoopbackServer {
     this.serveStaticSpa(reqUrl, res);
   }
 
+  private writeServerState(res: http.ServerResponse): void {
+    const snap = this.monitor?.snapshot();
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(snap ?? { state: 'unknown', detail: 'no monitor', target: this.getApiTarget() }));
+  }
+
   private proxyToBackend(req: http.IncomingMessage, res: http.ServerResponse, reqUrl: string): void {
     const targetBase = this.getApiTarget();
+    const parsed = parseServerUrl(targetBase);
     let target: URL;
     try {
-      target = new URL(reqUrl, targetBase);
+      if (!parsed.ok) throw new Error(parsed.reason);
+      target = new URL(reqUrl, parsed.origin);
     } catch {
-      writeProxyError(res, targetBase, 'Invalid backend server URL configured');
+      writeProxyError(res, { status: 502, target: targetBase, reason: 'Invalid backend server URL configured', code: 'server_unreachable', maybeRecorded: false });
       return;
     }
 
-    const client = target.protocol === 'https:' ? https : http;
-    const headers: http.OutgoingHttpHeaders = {
-      ...req.headers,
-      host: target.host,
-    };
+    // The server is known to be down: answer at once instead of making the cashier wait for a timeout.
+    // /api/health still goes through, so the screen's own health check can see the server come back.
+    const pathname = reqUrl.split('?')[0];
+    const snap = this.monitor?.snapshot();
+    if (snap?.state === 'offline' && pathname !== '/api/health') {
+      writeProxyError(res, { status: 503, target: targetBase, reason: snap.detail || 'server offline', code: 'server_offline', maybeRecorded: false, retryAfterSeconds: 3 });
+      return;
+    }
 
+    const retryable = RETRYABLE_METHODS.has((req.method ?? 'GET').toUpperCase());
+    this.forward(req, res, target, targetBase, retryable, true);
+  }
+
+  private forward(req: http.IncomingMessage, res: http.ServerResponse, target: URL, targetBase: string, retryable: boolean, firstAttempt: boolean): void {
+    const isHttps = target.protocol === 'https:';
+    const client = isHttps ? https : http;
+    const headers: http.OutgoingHttpHeaders = { ...req.headers, host: target.host };
+    for (const h of HOP_BY_HOP) delete headers[h];
+
+    let answered = false;
     const proxyReq = client.request(
       target,
-      { method: req.method, headers },
+      { method: req.method, headers, agent: isHttps ? this.httpsAgent : this.agent },
       (proxyRes) => {
+        answered = true;
+        this.monitor?.reportSuccess();
         res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+        proxyRes.on('error', () => res.destroy());
         proxyRes.pipe(res);
       }
     );
 
-    proxyReq.on('error', (err) => {
-      writeProxyError(res, targetBase, err.message);
+    // the terminal closed the page or gave up: stop working for it
+    res.on('close', () => {
+      if (!res.writableEnded) proxyReq.destroy();
     });
 
-    req.pipe(proxyReq);
+    proxyReq.setTimeout(this.proxyTimeoutMs, () => {
+      proxyReq.destroy(Object.assign(new Error('server did not answer in time'), { code: 'ETIMEDOUT' }));
+    });
+
+    proxyReq.on('error', (err: NodeJS.ErrnoException) => {
+      if (answered) {
+        res.destroy();
+        return;
+      }
+      const code = err.code ?? '';
+      if (retryable && firstAttempt && !res.destroyed) {
+        // a read can safely run twice (RFC 9110 9.2.2): one more try covers a keep-alive socket the server already closed
+        setTimeout(() => {
+          if (!res.destroyed) this.forward(req, res, target, targetBase, retryable, false);
+        }, this.retryDelayMs);
+        return;
+      }
+      this.monitor?.reportFailure(err.message);
+      const timedOut = code === 'ETIMEDOUT';
+      writeProxyError(res, {
+        status: timedOut ? 504 : 502,
+        target: targetBase,
+        reason: err.message,
+        code: timedOut ? 'server_timeout' : 'server_unreachable',
+        // refused / unreachable: the request never left this PC. Anything else (reset, timeout) may have reached the server.
+        maybeRecorded: !retryable && !NEVER_SENT_CODES.has(code),
+      });
+    });
+
+    // a retried read has no body to replay (the first attempt consumed the request stream)
+    if (retryable) proxyReq.end();
+    else req.pipe(proxyReq);
   }
 
   private serveStaticSpa(reqUrl: string, res: http.ServerResponse): void {

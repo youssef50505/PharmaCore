@@ -31,3 +31,9 @@ describe('formatHoursMin', () => {
     expect(formatHoursMin(-2, 'en')).toBe('0h 00m');
   });
 });
+
+describe('formatHoursMin edge cases', () => {
+  it('never shows 60 minutes', () => expect(formatHoursMin(1.999, 'en')).toBe('2h 00m'));
+  it('uses Arabic digits in Arabic', () => expect(formatHoursMin(2.5, 'ar')).toBe('٢س ٣٠د'));
+  it('handles bad input', () => { expect(formatHoursMin(NaN, 'en')).toBe('0h 00m'); expect(formatHoursMin(-1, 'en')).toBe('0h 00m'); });
+});
