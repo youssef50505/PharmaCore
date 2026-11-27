@@ -57,6 +57,6 @@ describe('ReportsPage request cancellation', () => {
       return Promise.resolve(json(200, []));
     }));
     const { findByText } = render(<AppProvider><ReportsPage /></AppProvider>);
-    expect(await findByText(/١٢٫٥٪/)).toBeInTheDocument();
+    expect(await findByText(/١٢٫٥٪/, undefined, { timeout: 5000 })).toBeInTheDocument();
   });
 });

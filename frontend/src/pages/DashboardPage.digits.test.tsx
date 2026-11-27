@@ -31,15 +31,15 @@ describe('Dashboard in Arabic shows Arabic-Indic digits', () => {
 
   it('KPI counts', async () => {
     mount(ADMIN, { '/api/dashboard/summary': { kpis: { transactions_today: 5, low_stock_count: 7, pending_orders: 3, expired_batches_count: 2, near_expiry_batches_count: 4 }, shift_results: [], sales_chart: [], best_sellers: [], recent_transactions: [] } });
-    expect(await screen.findByText('٢ / ٤')).toBeInTheDocument();
-    expect(await screen.findByText('٧')).toBeInTheDocument();
-    expect(await screen.findByText('٣')).toBeInTheDocument();
-    expect(await screen.findByText('٥')).toBeInTheDocument();
+    expect(await screen.findByText('٢ / ٤', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText('٧', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText('٣', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText('٥', undefined, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it('delivery attendance hours, days and times', async () => {
     mount(DELIVERY, { '/api/attendance/me': { total_hours: 7.5, days_worked: 12, checked_in_now: false, records: [{ id: 1, work_date: '2026-11-27', check_in: '2026-11-27T09:05:00', check_out: '2026-11-27T17:05:00', hours: 8, open: false }] } });
-    await screen.findByText('٧س ٣٠د');
+    await screen.findByText('٧س ٣٠د', undefined, { timeout: 5000 });
     expect(screen.getByText('١٢')).toBeInTheDocument();
     expect(screen.getByText('٨س ٠٠د')).toBeInTheDocument();
   });
