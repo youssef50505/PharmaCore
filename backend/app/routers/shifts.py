@@ -15,6 +15,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
+from ..dedupe import pg_serialize, window_start
 from ..models import AuditLog, Branch, CashOutRequest, Expense, Sale, Shift, ShiftHandover, ShiftMember, SupplierPayment, User
 from ..permissions import can_close_shift, can_manage_drawer, can_see_expected_cash, can_see_shift_figures
 from ..schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
@@ -348,6 +349,10 @@ def close_shift(
         if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
             raise HTTPException(status_code=403, detail="This shift belongs to another branch.")
         if shift.status != "open":
+            # The same closer sending the same count again within seconds is a double-click: show the slip again.
+            if (shift.closed_by == current_user.id and shift.closed_at and shift.closed_at >= window_start()
+                    and abs(float(shift.counted_cash or 0) - float(payload.counted_cash)) < 0.005):
+                return _closed_view(db, shift, current_user, [])
             raise HTTPException(status_code=400, detail="This shift is already closed.")
         shift.closed_at = datetime.now()
         fig = _figures(db, shift)
@@ -385,6 +390,11 @@ def close_shift(
                   user=current_user, severity="warning" if abs(shift.difference) >= 0.01 else "info")
         db.commit()
     db.refresh(shift)
+    return _closed_view(db, shift, current_user, ended, fig)
+
+
+def _closed_view(db, shift, current_user, ended, fig=None):
+    fig = fig or _figures(db, shift)
     out = _out(db, shift, current_user)
     owner = can_see_expected_cash(current_user)
     slip = _slip(db, shift, fig, _name(current_user), owner)
@@ -546,8 +556,18 @@ def shift_cash_out(
             raise HTTPException(status_code=403, detail="This shift belongs to another branch.")
         if shift.status != "open":
             raise HTTPException(status_code=400, detail="This shift is already closed.")
+        pg_serialize(db, f"cashout:{shift.id}")
         limit = _cash_out_threshold(db)
+        since = window_start()
         if limit > 0 and not can_see_expected_cash(current_user) and D(payload.amount) > limit:
+            dup_req = (db.query(CashOutRequest)
+                       .filter(CashOutRequest.shift_id == shift.id, CashOutRequest.requested_by == current_user.id, CashOutRequest.status == "pending",
+                               CashOutRequest.category == payload.category, CashOutRequest.description == payload.description.strip(),
+                               CashOutRequest.amount == money_float(D(payload.amount)), CashOutRequest.reference_no == payload.reference_no.strip(),
+                               CashOutRequest.created_at >= since).first())
+            if dup_req:
+                return {"pending": True, "request_id": dup_req.id, "amount": dup_req.amount, "threshold": money_float(limit),
+                        "cash_outs": _cash_outs(db, shift), "requests": _requests_out(db, shift, current_user)}
             req = CashOutRequest(shift_id=shift.id, branch_id=shift.branch_id, category=payload.category,
                                  description=payload.description.strip(), amount=money_float(D(payload.amount)),
                                  reference_no=payload.reference_no.strip(), requested_by=current_user.id,
@@ -560,6 +580,12 @@ def shift_cash_out(
             db.commit()
             return {"pending": True, "request_id": req.id, "amount": req.amount, "threshold": money_float(limit),
                     "cash_outs": _cash_outs(db, shift), "requests": _requests_out(db, shift, current_user)}
+        dup_exp = (db.query(Expense)
+                   .filter(Expense.branch_id == shift.branch_id, Expense.category == payload.category, Expense.description == payload.description.strip(),
+                           Expense.amount == money_float(D(payload.amount)), Expense.reference_no == payload.reference_no.strip(),
+                           Expense.recorded_by == current_user.id, Expense.payment_method == "cash", Expense.created_at >= since).first())
+        if dup_exp:  # double-click or retry: report the cash-out the first request recorded
+            return {"id": dup_exp.id, "amount": dup_exp.amount, "cash_outs": _cash_outs(db, shift), "requests": _requests_out(db, shift, current_user)}
         exp = Expense(branch_id=shift.branch_id, category=payload.category, description=payload.description.strip(),
                       amount=money_float(D(payload.amount)), payment_method="cash", reference_no=payload.reference_no.strip(),
                       recorded_by=current_user.id, session_id=current_session_id(), created_at=datetime.now())

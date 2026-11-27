@@ -16,6 +16,7 @@ from ..backups import (
     encrypt_backup, inspect_backup, list_backup_files, live_sqlite_path, materialize_backup,
     pg_dump_to, pg_restore_from, pg_tools_available,
 )
+from ..dedupe import pg_serialize, window_start
 from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
     Attendance,
@@ -237,21 +238,33 @@ def create_expense(
     current_user: User = Depends(require_capability("finance")),
 ):
     _check_expense(db, payload)
-    exp = Expense(
-        branch_id=payload.branch_id,
-        category=payload.category,
-        description=payload.description.strip(),
-        amount=money_float(D(payload.amount)),
-        payment_method=payload.payment_method,
-        expense_date=payload.expense_date or date.today(),
-        reference_no=payload.reference_no,
-        recorded_by=current_user.id,
-    )
-    db.add(exp)
-    db.flush()
-    log_audit(db, "EXPENSE_RECORDED", "expense", str(exp.id), f"{exp.category}: {exp.amount:.2f} EGP", user=current_user)
-    db.commit()
-    return {"id": exp.id, "amount": exp.amount}
+    with WRITE_LOCK:
+        pg_serialize(db, f"expense:{current_user.id}:{payload.branch_id}")
+        # A double-click or a retry within a few seconds returns the expense the first request made.
+        dup = (db.query(Expense)
+               .filter(Expense.branch_id == payload.branch_id, Expense.category == payload.category,
+                       Expense.description == payload.description.strip(), Expense.amount == money_float(D(payload.amount)),
+                       Expense.payment_method == payload.payment_method, Expense.reference_no == payload.reference_no,
+                       Expense.expense_date == (payload.expense_date or date.today()), Expense.recorded_by == current_user.id,
+                       Expense.created_at >= window_start())
+               .order_by(Expense.id.desc()).first())
+        if dup:
+            return {"id": dup.id, "amount": dup.amount}
+        exp = Expense(
+            branch_id=payload.branch_id,
+            category=payload.category,
+            description=payload.description.strip(),
+            amount=money_float(D(payload.amount)),
+            payment_method=payload.payment_method,
+            expense_date=payload.expense_date or date.today(),
+            reference_no=payload.reference_no,
+            recorded_by=current_user.id,
+        )
+        db.add(exp)
+        db.flush()
+        log_audit(db, "EXPENSE_RECORDED", "expense", str(exp.id), f"{exp.category}: {exp.amount:.2f} EGP", user=current_user)
+        db.commit()
+        return {"id": exp.id, "amount": exp.amount}
 
 
 @router.put("/api/finance/expenses/{expense_id}")
