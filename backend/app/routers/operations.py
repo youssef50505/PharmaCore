@@ -57,6 +57,12 @@ def require_page(page: str):
     return checker
 
 
+def _require_own_branch(user: User, branch_id) -> None:
+    """Objects found by id carry their own branch; the router-level branch guard cannot see it."""
+    if not in_own_branch(user, branch_id):
+        raise HTTPException(status_code=403, detail="Permission denied. This belongs to another branch.")
+
+
 # =========================
 # 5. INVENTORY MANAGEMENT
 # =========================
@@ -188,6 +194,9 @@ def adjust_inventory(
             )
         if not batch:
             raise HTTPException(status_code=404, detail="Matching batch not found in this branch.")
+        _require_own_branch(current_user, batch.branch_id)
+        if batch.medicine_id != payload.medicine_id or batch.branch_id != payload.branch_id:
+            raise HTTPException(status_code=400, detail="This batch does not belong to that medicine and branch.")
 
         if payload.movement_type == "adjustment_in":
             if batch.status in ("expired", "disposed", "returned") or batch.expiry_date <= today:
@@ -256,13 +265,14 @@ def apply_stocktake(
 ):
     results = []
     with WRITE_LOCK:
-        for item in items:
-            batch = db.query(MedicineBatch).filter(MedicineBatch.id == item.batch_id).first()
-            if not batch:
-                continue
-            if not in_own_branch(current_user, batch.branch_id):
-                db.rollback()  # all or nothing: nothing from this request is applied
+        found = {b.id: b for b in db.query(MedicineBatch).filter(MedicineBatch.id.in_({i.batch_id for i in items})).all()}
+        for item in items:  # check everything first so a bad row does not leave a half-applied count
+            if item.batch_id not in found:
+                raise HTTPException(status_code=404, detail=f"Batch #{item.batch_id} not found.")
+            if not in_own_branch(current_user, found[item.batch_id].branch_id):
                 raise HTTPException(status_code=403, detail="You can only count stock in your own branch.")
+        for item in items:
+            batch = found[item.batch_id]
             diff = item.physical_quantity - batch.quantity
             if diff == 0:
                 continue
@@ -1016,6 +1026,7 @@ def receive_purchase_order(
         po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == po_id).with_for_update(of=PurchaseOrder).first()
         if not po:
             raise HTTPException(status_code=404, detail="Purchase order not found.")
+        _require_own_branch(current_user, po.branch_id)
         if po.status in ("received", "cancelled"):
             raise HTTPException(status_code=400, detail=f"Cannot receive purchase order with status '{po.status}'.")
 
@@ -1166,6 +1177,7 @@ def cancel_purchase_order(
         po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).with_for_update().first()
         if not po:
             raise HTTPException(status_code=404, detail="Purchase order not found.")
+        _require_own_branch(current_user, po.branch_id)
         if po.status == "cancelled":
             raise HTTPException(status_code=400, detail="Purchase order is already cancelled.")
         if D(po.paid_amount) > Decimal("0"):
