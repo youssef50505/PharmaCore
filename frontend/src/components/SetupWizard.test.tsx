@@ -3,9 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { SetupWizard } from './SetupWizard';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 function setup() {
   localStorage.setItem('pharmacore_lang', 'ar');

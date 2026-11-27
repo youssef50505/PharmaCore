@@ -8,8 +8,8 @@ import { FinancePage } from './FinancePage';
 import { ShiftsPage } from './ShiftsPage';
 import { RotaPage } from './RotaPage';
 import { AdvancesPage } from './AdvancesPage';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const ADMIN = {
   id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1,
   branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c',

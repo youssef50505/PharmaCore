@@ -3,9 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { OwnerKpiPanel } from './OwnerKpiPanel';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const USER = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المالك', role: 'admin', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'ر', email: '', permissions: {} };
 const KPI = {
   today: { revenue: 400, invoices: 3, avg_ticket: 133.33 }, yesterday: { revenue: 200, invoices: 1, avg_ticket: 200 }, last_week: { revenue: 80, invoices: 1, avg_ticket: 80 },

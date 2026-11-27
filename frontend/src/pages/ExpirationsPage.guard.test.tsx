@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { ExpirationsPage } from './ExpirationsPage';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
 const BATCH = { id: 3, medicine_id: 5, batch_number: 'B1', quantity: 4, expiry_date: '2026-01-01', days_to_expiry: -300, medicine_name_en: 'Panadol', medicine_name_ar: 'بنادول', name_en: 'Panadol', name_ar: 'بنادول', value: 10, supplier_name: 'S' };
 
