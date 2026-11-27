@@ -3,7 +3,7 @@
 Each check returns the ids of rows that look wrong. `severity` is "error" for data that is certainly inconsistent
 (orphans, impossible times, installments that do not add up) and "warning" for data that may be legitimate
 but deserves a look (an open shift left for more than a day, a user on a deactivated branch)."""
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.orm import Session

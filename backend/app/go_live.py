@@ -3,7 +3,6 @@
 Each check returns {key, label, status, detail}. status is PASS, FAIL or SKIP (SKIP = not run here, with the
 command that runs it). Nothing is written to the database or the disk. The teammate-area gaps are read from
 docs/teammate-handoff.md so the list never goes stale."""
-import os
 import re
 import time
 from pathlib import Path

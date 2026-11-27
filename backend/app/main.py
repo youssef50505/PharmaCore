@@ -18,7 +18,8 @@ from .routers import admin, advances, attendance_report, core, leaves, operation
 from .routers import daily_closing, data_export as data_export_router, system_status as system_status_router
 from .routers import report_extras, returns
 from .security import branch_scope
-from .config_checks import blocking_config_errors, deployment_warnings, env_int, strict_enabled
+from .config_checks import blocking_config_errors, deployment_warnings, strict_enabled
+from .envvars import env_int
 from .logging_setup import configure_logging
 from .system_status import record_server_error
 from .seed import _demo_enabled, seed_database
