@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from app.modules.platform.backups import run_scheduled_backup_if_due
 from app.core.errors import AUTH_ERROR_RESPONSES, register_error_handlers
 from app.core.requestctx import RequestContextMiddleware, current_request_id
+from app.core.concurrency import bootstrap_lock
 from app.core.database import IS_SQLITE, Base, SessionLocal, engine
 from app.core.attribution import SessionAttributionMiddleware
 from app.core.idempotency import IdempotencyMiddleware
@@ -162,20 +163,21 @@ async def lifespan(app: FastAPI):
         for p_ in problems:
             logger.error("CONFIG ERROR: %s", p_)
         raise RuntimeError("Refusing to start (PHARMACORE_STRICT_CONFIG=1): " + " | ".join(problems))
-    Base.metadata.create_all(bind=engine)
-    _apply_safe_sqlite_migrations()
-    _ensure_bonus_unique_index()
-    _merge_old_roles()
-    try:
-        from app.modules.platform.backups import cleanup_stale_temp_files
-        cleanup_stale_temp_files()
-    except Exception:
-        logger.warning("could not clean old backup temp files", exc_info=True)
-    db = SessionLocal()
-    try:
-        seed_database(db)
-    finally:
-        db.close()
+    with bootstrap_lock(engine):  # N uvicorn workers boot at once: take turns (LAN multi-POS server)
+        Base.metadata.create_all(bind=engine)
+        _apply_safe_sqlite_migrations()
+        _ensure_bonus_unique_index()
+        _merge_old_roles()
+        try:
+            from app.modules.platform.backups import cleanup_stale_temp_files
+            cleanup_stale_temp_files()
+        except Exception:
+            logger.warning("could not clean old backup temp files", exc_info=True)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+        finally:
+            db.close()
     logger.info(
         "PharmaCore starting: db=%s demo_data=%s cors_origins=%d backup_scheduler=%s",
         "sqlite" if IS_SQLITE else "postgresql",

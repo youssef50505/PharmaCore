@@ -7,6 +7,8 @@ manager who may not see a field (salary) cannot guess it by hashing candidates a
 import hashlib
 import hmac
 import json
+import logging
+import time
 from contextlib import contextmanager
 from typing import Iterable, Optional
 
@@ -56,3 +58,43 @@ def advisory_write_lock(db, namespace_key: int):
         return
     with WRITE_LOCK:
         yield
+
+
+# Fixed key for the one-time boot work (create tables, seed). Distinct from the per-feature keys passed to advisory_write_lock.
+BOOTSTRAP_LOCK_KEY = 0x50484152  # "PHAR"
+logger = logging.getLogger("pharmacore")
+
+
+@contextmanager
+def bootstrap_lock(engine, key: int = BOOTSTRAP_LOCK_KEY, timeout_seconds: float = 120.0):
+    """Let only one worker run the boot work (create_all, migrations helpers, seed) at a time.
+
+    With `uvicorn --workers N` every worker runs the lifespan at once. On a fresh PostgreSQL database
+    that makes CREATE TABLE collide (`pg_type_typname_nsp_index` duplicate key) and all but one worker
+    crash. A session-level advisory lock on its own connection makes the workers take turns; the later
+    ones find the work done (every step is idempotent). The lock is tied to the connection, so a worker
+    that dies releases it. SQLite and a single process need nothing: no-op.
+    """
+    if engine.dialect.name != "postgresql":
+        yield
+        return
+    conn = engine.connect()
+    try:
+        conn.exec_driver_sql("SET lock_timeout = 0")
+        deadline = time.monotonic() + timeout_seconds
+        while not conn.exec_driver_sql("SELECT pg_try_advisory_lock(%s)", (int(key),)).scalar():
+            conn.rollback()  # do not sit in an open transaction while waiting
+            if time.monotonic() > deadline:
+                raise RuntimeError("Another PharmaCore worker has held the startup lock for too long; check the database server.")
+            time.sleep(0.2)
+        conn.commit()
+        try:
+            yield
+        finally:
+            try:
+                conn.exec_driver_sql("SELECT pg_advisory_unlock(%s)", (int(key),))
+                conn.commit()
+            except Exception:
+                logger.warning("could not release the startup advisory lock; it is freed when the connection closes", exc_info=True)
+    finally:
+        conn.close()
