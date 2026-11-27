@@ -157,5 +157,19 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "system": "PharmaCore v1.0.1", "mode": "pharmacy-management-v1"}
+    """Liveness + a real database check, so a broken DB cannot hide behind a static 200."""
+    from sqlalchemy import text
+
+    try:
+        db = SessionLocal()
+        try:
+            db.execute(text("SELECT 1"))
+        finally:
+            db.close()
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "degraded", "database": "unreachable", "system": "PharmaCore v1.0.1"},
+        )
+    return {"status": "ok", "database": "ok", "system": "PharmaCore v1.0.1", "mode": "pharmacy-management-v1"}
 
