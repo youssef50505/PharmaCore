@@ -142,6 +142,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveUserId(user ? user.id : null);
   }, [user]);
 
+  // Keep the bell badge and branch figures fresh: poll once a minute while the tab is visible, and
+  // refetch the moment the tab gets focus or becomes visible again (a cashier leaves the tab open all day).
+  const signedIn = !!user;
+  useEffect(() => {
+    if (!signedIn) return;
+    const tick = () => { if (!document.hidden) refreshGlobal(); };
+    const onVisible = () => { if (!document.hidden) refreshGlobal(); };
+    const id = window.setInterval(tick, 60_000);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    // signed out in another tab: this tab must not keep showing a session that is gone
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'pharmacore_token' && !e.newValue) window.dispatchEvent(new Event('pharmacore:unauthorized'));
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [signedIn, refreshGlobal]);
+
   const loginSuccess = useCallback(
     (token: string, u: AuthUser) => {
       setStoredToken(token);
