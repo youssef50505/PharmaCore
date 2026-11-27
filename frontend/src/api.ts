@@ -35,7 +35,9 @@ export async function apiRequest<T = any>(
     headers,
   });
 
-  if (res.status === 401) {
+  if (res.status === 401 && token !== getStoredToken()) {
+    // the answer belongs to a token that was replaced meanwhile (user switch or unlock): ignore it
+  } else if (res.status === 401) {
     let code = '';
     try {
       code = String((await res.clone().json())?.detail || '');

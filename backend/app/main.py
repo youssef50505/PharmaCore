@@ -1,6 +1,6 @@
 import asyncio
+import logging
 import os
-import traceback
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,11 +11,17 @@ from starlette.concurrency import run_in_threadpool
 from .backups import run_scheduled_backup_if_due
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
-from .routers import admin, advances, attendance_report, core, leaves, operations, quick_switch, session_hours, sessions_api, shifts
+from .routers import admin, advances, attendance_report, core, leaves, operations, quick_switch, rota, session_hours, sessions_api, shifts
 from .security import branch_scope
 from .seed import seed_database
 
 BACKUP_SCHEDULER_TICK_SECONDS = 900
+
+logging.basicConfig(
+    level=os.getenv("PHARMACORE_LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+logger = logging.getLogger("pharmacore")
 
 
 async def _backup_scheduler():
@@ -26,7 +32,7 @@ async def _backup_scheduler():
         try:
             await run_in_threadpool(run_scheduled_backup_if_due)
         except Exception:
-            pass  # a failed tick never kills the scheduler
+            logger.exception("scheduled backup tick failed")  # a failed tick never kills the scheduler
 
 
 def _apply_safe_sqlite_migrations():
@@ -94,6 +100,13 @@ async def lifespan(app: FastAPI):
         seed_database(db)
     finally:
         db.close()
+    logger.info(
+        "PharmaCore starting: db=%s demo_data=%s cors_origins=%d backup_scheduler=%s",
+        "sqlite" if IS_SQLITE else "postgresql",
+        os.getenv("PHARMACORE_DEMO_DATA", "1"),
+        len(allowed_origins),
+        "on" if IS_SQLITE else "off",
+    )
     scheduler = asyncio.create_task(_backup_scheduler()) if IS_SQLITE else None
     try:
         yield
@@ -131,6 +144,7 @@ app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)
 app.include_router(sessions_api.router, dependencies=[Depends(branch_scope)])
 app.include_router(leaves.router, dependencies=[Depends(branch_scope)])
 app.include_router(advances.router, dependencies=[Depends(branch_scope)])
+app.include_router(rota.router, dependencies=[Depends(branch_scope)])
 app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)])
 app.include_router(session_hours.router, dependencies=[Depends(branch_scope)])
 
@@ -138,7 +152,7 @@ app.include_router(session_hours.router, dependencies=[Depends(branch_scope)])
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Every API error answers JSON. The traceback goes to the server log, never to the client."""
-    traceback.print_exc()
+    logger.exception("unhandled error on %s %s", request.method, request.url.path)
     return JSONResponse(status_code=500, content={"detail": "Internal server error. Please try again."})
 
 

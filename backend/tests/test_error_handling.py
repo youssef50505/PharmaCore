@@ -36,7 +36,10 @@ class ErrorHandlingTests(unittest.TestCase):
 
     def test_unhandled_exception_returns_json_500(self):
         class _Req:
-            pass
+            method = "GET"
+
+            class url:
+                path = "/api/x"
 
         resp = asyncio.run(unhandled_exception_handler(_Req(), Exception("boom")))
         self.assertEqual(resp.status_code, 500)
