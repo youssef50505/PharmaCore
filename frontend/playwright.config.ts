@@ -12,6 +12,16 @@ export default defineConfig({
     baseURL: 'http://localhost:5173',
     headless: true,
   },
+  // Keep the baseline file names as they are (the default template would add the project name
+  // and orphan every committed image).
+  snapshotPathTemplate: '{testDir}/{testFileDir}/{testFileName}-snapshots/{arg}{-snapshotSuffix}{ext}',
+  // Two projects so CI can run the screenshots first, against the demo database before the
+  // other specs have sold, refunded and corrected things: the visual baselines are the page as
+  // seeded, so running them last compared them against a database no baseline was made from.
+  projects: [
+    { name: 'visual', testMatch: /visual\.spec\.ts/ },
+    { name: 'e2e', testIgnore: /visual\.spec\.ts/ },
+  ],
   webServer: [
     {
       command: 'python3 -m uvicorn app.main:app --host 127.0.0.1 --port 8000',
