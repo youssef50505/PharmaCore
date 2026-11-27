@@ -58,18 +58,16 @@ export const EmployeesPage: React.FC = () => {
   const guard = useSubmitGuard();
   const ar = lang === 'ar';
   const isAdmin = !!user?.permissions?.manage_staff;
-  const resetPin = async (u: any) => {
+  const resetPin = (u: any) => guard(async () => {
     if (!window.confirm(ar ? `مسح الرقم السري لـ ${u.full_name_ar}؟ هيحتاج يعمل واحد جديد.` : `Clear the PIN of ${u.full_name_en}? They will need to set a new one.`)) return;
-    return guard(async () => {
-      try {
-        await apiRequest(`/api/auth/pin/${u.id}`, { method: 'DELETE' });
-        notify(ar ? 'تم مسح الرقم السري' : 'PIN cleared');
-        load();
-      } catch (err: any) {
-        notify(err.message, 'error');
-      }
-    });
-  };
+    try {
+      await apiRequest(`/api/auth/pin/${u.id}`, { method: 'DELETE' });
+      notify(ar ? 'تم مسح الرقم السري' : 'PIN cleared');
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  });
   const [users, setUsers] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -128,7 +126,7 @@ export const EmployeesPage: React.FC = () => {
     });
   };
 
-  const update = async (u: any, body: object, msg: string) => {
+  const update = (u: any, body: object, msg: string) => {
     return guard(async () => {
       try {
         await apiRequest(`/api/users/${u.id}`, { method: 'PUT', body: JSON.stringify(body) });
