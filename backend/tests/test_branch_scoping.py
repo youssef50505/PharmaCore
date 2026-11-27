@@ -20,6 +20,7 @@ from app.main import app  # noqa: E402
 from app.models import (Attendance, CashOutRequest, Expense, Leave, SalaryHistory, Shift, User,  # noqa: E402
                         WorkSession)
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 def login(c, user, pw):
@@ -45,7 +46,7 @@ class BranchScopingTests(unittest.TestCase):
                       role="pharmacist", branch_id=2, salary=5000.0, is_active=True)
             db.add(b2)
             db.flush()
-            now = datetime.now()
+            now = clock.now()
             sh_open = Shift(branch_id=2, opened_by=b2.id, opening_cash=100.0, status="open")
             sh_closed = Shift(branch_id=2, opened_by=b2.id, opening_cash=50.0, status="closed", closed_by=b2.id,
                               closed_at=now, expected_cash=50.0, counted_cash=50.0, difference=0.0)
@@ -53,8 +54,8 @@ class BranchScopingTests(unittest.TestCase):
             db.flush()
             co = CashOutRequest(shift_id=sh_open.id, branch_id=2, category="Misc", description="b2 cash out", amount=900.0,
                                 requested_by=b2.id, status="pending")
-            lv = Leave(user_id=b2.id, branch_id=2, date_from=date.today(), date_to=date.today(), kind="vacation")
-            at = Attendance(user_id=b2.id, branch_id=2, work_date=date.today(), check_in=now, status="present")
+            lv = Leave(user_id=b2.id, branch_id=2, date_from=clock.today(), date_to=clock.today(), kind="vacation")
+            at = Attendance(user_id=b2.id, branch_id=2, work_date=clock.today(), check_in=now, status="present")
             ex = Expense(branch_id=2, category="Rent", description="b2 rent", amount=1234.0, recorded_by=b2.id)
             ws = WorkSession(user_id=b2.id, branch_id=2, status="closed", ended_at=now, counted_end=now)
             db.add_all([co, lv, at, ex, ws])
@@ -111,7 +112,7 @@ class BranchScopingTests(unittest.TestCase):
         self.denied("PUT", f"/api/users/{i['b2']}", {"full_name_en": "Hacked"})
         self.denied("PUT", f"/api/users/{i['b2']}/permissions", {"allow": ["finance"], "deny": []})
         self.denied("DELETE", f"/api/auth/pin/{i['b2']}")
-        self.denied("POST", f"/api/sessions/{i['session']}/correct", {"ended_at": datetime.now().isoformat(), "reason": "cross branch correction attempt"})
+        self.denied("POST", f"/api/sessions/{i['session']}/correct", {"ended_at": clock.now().isoformat(), "reason": "cross branch correction attempt"})
 
     def test_lists_never_show_other_branch_rows(self):
         i = self.ids

@@ -17,10 +17,11 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine, MedicineBatch, Notification, PurchaseOrder, Supplier, SupplierPayment  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 LOGINS = {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123"),
           "assistant": ("assistant", "assist123"), "cashier": ("cashier", "cash123")}
-EXPIRY = (date.today() + timedelta(days=365)).isoformat()
+EXPIRY = (clock.today() + timedelta(days=365)).isoformat()
 
 
 class PurchaseTests(unittest.TestCase):
@@ -119,7 +120,7 @@ class PurchaseTests(unittest.TestCase):
         sid = self.mk_supplier()
         po_id = self.mk_po(sid, qty=5, cost=10.0)
         self.assertEqual(self.receive(po_id, 6).status_code, 400)          # over-receive
-        self.assertEqual(self.receive(po_id, 5, expiry=date.today().isoformat()).status_code, 400)  # expired
+        self.assertEqual(self.receive(po_id, 5, expiry=clock.today().isoformat()).status_code, 400)  # expired
         self.assertEqual(self.receive(po_id, 5, batch="   ").status_code, 400)                      # blank batch
         self.assertEqual(self.po(po_id)["status"], "pending")              # nothing received
         self.assertEqual(self.supplier(sid)["balance_due"], 0.0)
@@ -343,8 +344,8 @@ class PurchaseTests(unittest.TestCase):
             self.assertEqual(db.query(Notification).filter(Notification.category == "payables_overdue").count(), 0)
             # push the receipt 40 days into the past: due date (Net 30) passed 10 days ago
             po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
-            po.order_date = date.today() - timedelta(days=40)
-            po.received_date = date.today() - timedelta(days=40)
+            po.order_date = clock.today() - timedelta(days=40)
+            po.received_date = clock.today() - timedelta(days=40)
             db.commit()
         finally:
             db.close()

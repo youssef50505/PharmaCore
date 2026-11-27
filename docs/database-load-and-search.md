@@ -213,7 +213,24 @@ search is ~5 ms of scan per request (linear in rows), the catalogue endpoint ret
 response, and the per-request statement overhead (2.1) dominates everything else. The first number
 that becomes a user-visible problem is the unbounded catalogue response, not the search itself.
 
-## 9. Sources
+## 9. Status after the follow-up work (27 November 2026)
+
+Recommendations 1 and 3 from section 7 shipped in `#439`, and two other lanes shipped their own
+load work in the same day (`#433`, `#436`):
+
+| Item | Status |
+| --- | --- |
+| `/api/medicines` pagination | **Done.** `limit` (default 100, max 500) and `offset`, `X-Total-Count` header, stable ordering by name then id. The whole-catalogue response from section 2 can no longer happen. |
+| Search indexes | **Done.** `0009_pg_trgm_search_indexes` adds GIN trigram indexes; the same `ILIKE` code now runs on an index scan instead of the 50 ms seq scan measured in section 3. |
+| Search escaping / Arabic digits | **Done.** The medicines search now uses `escape_like` and `normalize_query`, so `%` and `_` are literal and Arabic-Indic digits match ASCII ones. |
+| `/api/customers` pagination | **Still open.** The endpoint takes no `limit`/`offset` and still runs one aggregate query per returned customer (section 2.1), so the 20,005-customer case from section 2 still never finishes. Logged for the customers owner in `docs/teammate-handoff.md`. |
+| Analytics default window | **Still open.** `/api/reports/analytics` without dates still covers all time; `#439` made it load 3 columns instead of whole `Sale` rows (3.54 s to 1.60 s in `docs/performance-review.md`). |
+| `WEB_CONCURRENCY` / `WRITE_LOCK` | **Documented, not changed.** `docs/deployment-docker.md` and `#436` cover the deployment shape; the per-process lock caveat in section 5 still stands. |
+
+The numbers in `docs/performance-review.md` were measured with the same seed script and a different
+harness (in-process `TestClient`, so no network); where the two documents disagree, that one is newer.
+
+## 10. Sources
 
 - Code: `backend/app/database.py` (pool, `WRITE_LOCK`), `backend/app/search.py` (`escape_like`,
   `normalize_query`), `backend/app/routers/core.py` (`/api/medicines`, `/api/sales`),

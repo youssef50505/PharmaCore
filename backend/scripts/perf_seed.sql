@@ -19,4 +19,8 @@ FROM generate_series(1,:sales) g;
 INSERT INTO sale_items (sale_id,medicine_id,medicine_name_en,medicine_name_ar,batch_number,quantity,unit,unit_price,unit_cost,discount_amount,line_total)
 SELECT s.id, 1+((s.id*37+k*1009)%:meds), 'Perf Med', 'دواء', '', 1+(s.id%3), 'box', 25+(s.id%60), 15+(s.id%40), 0, (25+(s.id%60))*(1+(s.id%3))
 FROM sales s CROSS JOIN generate_series(1,2) k WHERE s.invoice_number LIKE 'PERF-%';
+-- 50k customers (name_ar/name_en/phone/address) so the customer search can be measured too
+INSERT INTO customers (name_en,name_ar,phone,email,address,allergies,chronic_conditions,notes,loyalty_points,debt_balance,is_active,created_at)
+SELECT 'Perf Customer '||g, 'عميل '||g||' '||(ARRAY['أحمد','محمد','إيمان','فاطمة','مصطفى'])[1+g%5], '01'||lpad(g::text,9,'0'), '', 'شارع '||(g%900)||' الإسماعيلية', '', '', '', 0, 0, true, now()
+FROM generate_series(1,50000) g;
 ANALYZE;

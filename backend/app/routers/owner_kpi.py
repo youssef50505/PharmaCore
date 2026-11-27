@@ -10,6 +10,7 @@ from ..database import get_db
 from ..models import CashOutRequest, Medicine, MedicineBatch, Sale, Shift, User
 from ..services import get_settings_dict
 from ..security import require_roles
+from .. import clock
 
 router = APIRouter()
 
@@ -34,7 +35,7 @@ def owner_kpi(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    today0 = datetime.combine(datetime.now().date(), time.min)
+    today0 = datetime.combine(clock.now().date(), time.min)
     today, yest, week = (_day(db, today0 - timedelta(days=n), branch_id) for n in (0, 1, 7))
 
     sq = db.query(Sale.payment_method, func.coalesce(func.sum(Sale.total_amount), 0.0)).filter(
@@ -150,7 +151,7 @@ def owner_digest(
     """Read-only daily/weekly digest for the owner: sales, drawer variance, low stock,
     expiring soon, pending approvals. Drives the digest page/print view."""
     days = 1 if period == "daily" else 7
-    today0 = datetime.combine(datetime.now().date(), time.min)
+    today0 = datetime.combine(clock.now().date(), time.min)
     start = today0 - timedelta(days=days - 1)
     end = today0 + timedelta(days=1)
     today = today0.date()

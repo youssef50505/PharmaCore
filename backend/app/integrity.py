@@ -12,6 +12,7 @@ from .models import (
     AdvanceInstallment, Attendance, Branch, CashOutRequest, Customer, EmployeeAdvance, Expense, Leave, MedicineBatch,
     Medicine, PayrollBonus, SalaryHistory, Shift, ShiftMember, Supplier, User, WorkSession,
 )
+from . import clock
 
 SAMPLE = 10
 EPS = 0.01
@@ -51,8 +52,8 @@ def _two_open_shifts(db: Session) -> list[int]:
 
 
 def run_checks(db: Session) -> list[dict]:
-    day_ago = datetime.now() - timedelta(days=1)
-    three_days = datetime.now() - timedelta(days=3)
+    day_ago = clock.now() - timedelta(days=1)
+    three_days = clock.now() - timedelta(days=3)
     bad_sum, bad_count, no_sched = _advance_sums(db)
     checks = [
         # key, severity, English, Arabic, ids
@@ -67,7 +68,7 @@ def run_checks(db: Session) -> list[dict]:
          _ids(db, Shift.id, Shift.status == "closed", Shift.closed_at.is_(None))),
         ("shifts_open_with_close_time", "error", "Open shifts that have a closing time", "شفتات مفتوحة ليها وقت قفل",
          _ids(db, Shift.id, Shift.status == "open", Shift.closed_at.isnot(None))),
-        ("shifts_in_future", "error", "Shifts that opened in the future", "شفتات بدأت في المستقبل", _ids(db, Shift.id, Shift.opened_at > datetime.now() + timedelta(hours=1))),
+        ("shifts_in_future", "error", "Shifts that opened in the future", "شفتات بدأت في المستقبل", _ids(db, Shift.id, Shift.opened_at > clock.now() + timedelta(hours=1))),
         ("shifts_open_over_a_day", "warning", "Shifts open for more than 24 hours", "شفتات مفتوحة من أكتر من 24 ساعة", _ids(db, Shift.id, Shift.status == "open", Shift.opened_at < day_ago)),
         ("branches_with_two_open_shifts", "error", "Branches with two open shifts at once", "فروع فيها شفتين مفتوحين", _two_open_shifts(db)),
         ("shifts_negative_cash", "error", "Shifts with negative opening or counted cash", "شفتات بنقدية بالسالب",
@@ -109,7 +110,7 @@ def build_report(db: Session) -> dict:
     results = run_checks(db)
     problems = [r for r in results if r["count"]]
     return {
-        "checked_at": datetime.now().isoformat(timespec="seconds"),
+        "checked_at": clock.now().isoformat(timespec="seconds"),
         "read_only": True,
         "checks_run": len(results),
         "checks_with_findings": len(problems),

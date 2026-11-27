@@ -12,6 +12,7 @@ from ..go_live import first_day_checklist
 from ..security import log_audit, require_roles
 from ..integrity import build_report
 from ..system_status import build_status
+from .. import clock
 
 router = APIRouter()
 
@@ -40,7 +41,7 @@ def diagnostics_bundle(request: Request, db: Session = Depends(get_db), current_
     bundle = build_bundle(db, request.app.version, origins)
     log_audit(db, "DIAGNOSTICS_DOWNLOADED", "system", details="diagnostics bundle downloaded", user=current_user)
     db.commit()
-    name = f"pharmacore-diagnostics-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+    name = f"pharmacore-diagnostics-{clock.now().strftime('%Y%m%d-%H%M%S')}.json"
     return Response(content=json.dumps(bundle, ensure_ascii=False, indent=2), media_type="application/json",
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 

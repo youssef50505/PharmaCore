@@ -8,6 +8,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from .models import Attendance, User
+from . import clock
 
 
 def _span(a: Attendance, today: date, now: datetime) -> Optional[tuple[datetime, datetime]]:
@@ -46,7 +47,7 @@ def _h(sec: float) -> float:
 def daily_hours(db: Session, users: list[User], first: date, last: date, now: Optional[datetime] = None) -> list[dict]:
     """One row per user per day. `hours` is the union of all rows that day, so a manual check-in that overlaps
     a session is not counted twice; `overlap_hours` shows how much was double-booked."""
-    now = now or datetime.now()
+    now = now or clock.now()
     today = now.date()
     by_id = {u.id: u for u in users}
     recs = db.query(Attendance).filter(Attendance.work_date >= first, Attendance.work_date <= last,

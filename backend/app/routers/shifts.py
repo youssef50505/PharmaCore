@@ -23,6 +23,7 @@ from ..security import get_current_user, log_audit
 from ..sessions import close_session, shared_mode_on
 from ..models import SystemSetting, WorkSession
 from ..services import D, money_float, money_round
+from .. import clock
 
 router = APIRouter()
 
@@ -63,7 +64,7 @@ def _segment(db: Session, shift: Shift):
 
 
 def _window(shift: Shift, start=None):
-    return (start or shift.opened_at), (shift.closed_at or datetime.now())
+    return (start or shift.opened_at), (shift.closed_at or clock.now())
 
 
 def _figures(db: Session, shift: Shift) -> dict:
@@ -177,7 +178,7 @@ def _handover_out(h: ShiftHandover, owner: bool) -> dict:
 
 
 def _cash_outs(db: Session, shift: Shift) -> list:
-    end = shift.closed_at or datetime.now()
+    end = shift.closed_at or clock.now()
     rows = (
         db.query(Expense)
         .filter(Expense.branch_id == shift.branch_id, Expense.payment_method == "cash",
@@ -327,7 +328,7 @@ def open_shift(
         if busy:
             who = db.query(User).filter(User.id == busy[0].user_id).first()
             raise HTTPException(status_code=400, detail=f"{who.username} is already in an open shift.")
-        shift = Shift(branch_id=bid, opened_by=current_user.id, opened_session_id=current_session_id(), opened_at=datetime.now(),
+        shift = Shift(branch_id=bid, opened_by=current_user.id, opened_session_id=current_session_id(), opened_at=clock.now(),
                       opening_cash=money_float(D(payload.opening_cash)), status="open")
         shift.members = [ShiftMember(user_id=u.id, is_responsible=(u.id == current_user.id)) for u in staff]
         db.add(shift)
@@ -359,7 +360,7 @@ def close_shift(
                     and abs(float(shift.counted_cash or 0) - float(payload.counted_cash)) < 0.005):
                 return _closed_view(db, shift, current_user, [])
             raise HTTPException(status_code=400, detail="This shift is already closed.")
-        shift.closed_at = datetime.now()
+        shift.closed_at = clock.now()
         fig = _figures(db, shift)
         counted = D(payload.counted_cash)
         expected = D(fig["expected_cash"])
@@ -378,7 +379,7 @@ def close_shift(
         shift.notes = payload.notes.strip()
         for pend in db.query(CashOutRequest).filter(CashOutRequest.shift_id == shift.id, CashOutRequest.status == "pending").all():
             pend.status = "expired"
-            pend.decided_at = datetime.now()
+            pend.decided_at = clock.now()
             log_audit(db, "SHIFT_CASH_OUT_REQUEST_EXPIRED", "cash_out_request", str(pend.id),
                       f"Shift {shift.id} closed while {pend.amount:.2f} EGP ({pend.description}) was still waiting. It was not counted as paid out.",
                       user=current_user, severity="warning")
@@ -468,7 +469,7 @@ def reopen_shift(
         shift.closed_by = None
         shift.expected_cash = shift.counted_cash = shift.difference = None
         shift.reopened_by = current_user.id
-        shift.reopened_at = datetime.now()
+        shift.reopened_at = clock.now()
         shift.reopen_reason = payload.reason.strip()
         log_audit(db, "SHIFT_REOPENED", "shift", str(shift.id), f"Reason: {shift.reopen_reason}. Was: {before}",
                   user=current_user, severity="warning")
@@ -520,7 +521,7 @@ def handover_shift(
         who = current_user.id
         row = ShiftHandover(shift_id=shift.id, from_user_id=who, to_user_id=nxt.id,
                             counted_cash=money_float(counted), expected_cash=money_float(expected),
-                            difference=diff, reason=reason, notes=payload.notes.strip(), created_at=datetime.now())
+                            difference=diff, reason=reason, notes=payload.notes.strip(), created_at=clock.now())
         db.add(row)
         for m in shift.members:
             m.is_responsible = False
@@ -596,7 +597,7 @@ def shift_cash_out(
             req = CashOutRequest(shift_id=shift.id, branch_id=shift.branch_id, category=payload.category,
                                  description=payload.description.strip(), amount=money_float(amount),
                                  reference_no=payload.reference_no.strip(), requested_by=current_user.id,
-                                 session_id=current_session_id(), created_at=datetime.now())
+                                 session_id=current_session_id(), created_at=clock.now())
             db.add(req)
             db.flush()
             log_audit(db, "SHIFT_CASH_OUT_REQUESTED", "cash_out_request", str(req.id),
@@ -607,7 +608,7 @@ def shift_cash_out(
                     "cash_outs": _cash_outs(db, shift), "requests": _requests_out(db, shift, current_user)}
         exp = Expense(branch_id=shift.branch_id, category=payload.category, description=payload.description.strip(),
                       amount=money_float(amount), payment_method="cash", reference_no=payload.reference_no.strip(),
-                      recorded_by=current_user.id, session_id=current_session_id(), created_at=datetime.now())
+                      recorded_by=current_user.id, session_id=current_session_id(), created_at=clock.now())
         db.add(exp)
         db.flush()
         log_audit(db, "SHIFT_CASH_OUT", "expense", str(exp.id),
@@ -684,10 +685,10 @@ def approve_cash_out(request_id: int, payload: Optional[CashOutDecision] = None,
             raise HTTPException(status_code=400, detail="The shift is closed, the request can not be approved.")
         exp = Expense(branch_id=req.branch_id, category=req.category, description=req.description, amount=req.amount,
                       payment_method="cash", reference_no=req.reference_no or "", recorded_by=req.requested_by,
-                      session_id=req.session_id, created_at=datetime.now())
+                      session_id=req.session_id, created_at=clock.now())
         db.add(exp)
         db.flush()
-        req.status, req.decided_by, req.decided_at, req.expense_id = "approved", current_user.id, datetime.now(), exp.id
+        req.status, req.decided_by, req.decided_at, req.expense_id = "approved", current_user.id, clock.now(), exp.id
         req.decision_note = (payload.note if payload else "").strip()
         log_audit(db, "SHIFT_CASH_OUT_APPROVED", "cash_out_request", str(req.id),
                   f"Shift {shift.id}: owner approved {req.amount:.2f} EGP ({req.description}), expense {exp.id}.", user=current_user)
@@ -704,7 +705,7 @@ def reject_cash_out(request_id: int, payload: CashOutReject, db: Session = Depen
         req = _load_request(db, request_id)
         if req.status != "pending":
             raise HTTPException(status_code=400, detail="This request was already decided.")
-        req.status, req.decided_by, req.decided_at, req.decision_note = "rejected", current_user.id, datetime.now(), payload.note.strip()
+        req.status, req.decided_by, req.decided_at, req.decision_note = "rejected", current_user.id, clock.now(), payload.note.strip()
         log_audit(db, "SHIFT_CASH_OUT_REJECTED", "cash_out_request", str(req.id),
                   f"Owner rejected {req.amount:.2f} EGP ({req.description}): {req.decision_note}", user=current_user, severity="warning")
         db.commit()
@@ -720,7 +721,7 @@ def cancel_cash_out_request(request_id: int, db: Session = Depends(get_db), curr
             raise HTTPException(status_code=403, detail="Only the person who asked or the owner can cancel it.")
         if req.status != "pending":
             raise HTTPException(status_code=400, detail="This request was already decided.")
-        req.status, req.decided_by, req.decided_at = "cancelled", current_user.id, datetime.now()
+        req.status, req.decided_by, req.decided_at = "cancelled", current_user.id, clock.now()
         log_audit(db, "SHIFT_CASH_OUT_REQUEST_CANCELLED", "cash_out_request", str(req.id),
                   f"{req.amount:.2f} EGP ({req.description}) request cancelled.", user=current_user)
         db.commit()

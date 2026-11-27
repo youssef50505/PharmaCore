@@ -14,6 +14,7 @@ from . import database as _dbm
 from .backups import list_backup_files
 from .logging_setup import log_format_name
 from .models import AuditLog
+from . import clock
 
 logger = logging.getLogger("pharmacore")
 
@@ -27,7 +28,7 @@ def record_server_error(method: str, path: str, request_id: str, exc: BaseExcept
     try:
         db = _dbm.SessionLocal()
         try:
-            since = datetime.now() - timedelta(hours=1)
+            since = clock.now() - timedelta(hours=1)
             recent = db.query(func.count(AuditLog.id)).filter(
                 AuditLog.action == SERVER_ERROR_ACTION, AuditLog.created_at >= since).scalar() or 0
             if recent >= MAX_ERROR_ROWS_PER_HOUR:
@@ -72,13 +73,13 @@ def _last_backup() -> dict:
     return {
         "filename": newest.name,
         "created_at": made.isoformat(timespec="seconds"),
-        "age_hours": round((datetime.now() - made).total_seconds() / 3600, 1),
+        "age_hours": round((clock.now() - made).total_seconds() / 3600, 1),
         "count": len(files),
     }
 
 
 def _errors(db: Session) -> dict:
-    since = datetime.now() - timedelta(hours=24)
+    since = clock.now() - timedelta(hours=24)
     base = db.query(func.count(AuditLog.id)).filter(AuditLog.created_at >= since)
     return {
         "server_errors_24h": int(base.filter(AuditLog.action == SERVER_ERROR_ACTION).scalar() or 0),
@@ -119,7 +120,7 @@ def migration_state() -> dict:
 
 def build_status(db: Session) -> dict:
     return {
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "generated_at": clock.now().isoformat(timespec="seconds"),
         "database": _database(),
         "last_backup": _last_backup(),
         "errors": _errors(db),

@@ -18,6 +18,7 @@ from app.guards import export_guard  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 from app.services import build_excel_report, build_pdf_report, shape_ar  # noqa: E402
+from app import clock
 
 
 class ExportTests(unittest.TestCase):
@@ -103,7 +104,7 @@ class ExportTests(unittest.TestCase):
 
     def test_daily_profit_export_matches_analytics(self):
         from datetime import date, timedelta
-        t = date.today()
+        t = clock.today()
         qs = f"date_from={t - timedelta(days=13)}&date_to={t}"
         an = self.get("admin", f"/api/reports/analytics?{qs}").json()
         r = self.get("admin", f"/api/reports/export?report_type=daily_profit&fmt=xlsx&lang=ar&{qs}")
