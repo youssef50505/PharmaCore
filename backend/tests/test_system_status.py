@@ -67,7 +67,7 @@ class SystemStatusTests(unittest.TestCase):
         d = self.status()
         for key in ("database", "last_backup", "errors", "migrations", "log_format", "generated_at"):
             self.assertIn(key, d)
-        self.assertEqual(d["database"]["engine"], "sqlite")
+        self.assertEqual(d["database"]["engine"], engine.dialect.name)
         self.assertGreater(d["database"]["size_mb"], 0)
 
     def test_last_backup_age(self):
