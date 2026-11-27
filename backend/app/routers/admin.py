@@ -51,6 +51,7 @@ from ..schemas import (
     UserUpdate,
 )
 from ..permissions import (
+    PAGE_PREFIX,
     ALL_PAGES,
     CAPABILITIES,
     OVERRIDE_KEYS,
@@ -454,6 +455,8 @@ def update_user(
     data = payload.model_dump(exclude_unset=True)
     if "role" in data and not valid_role(data["role"]):
         raise HTTPException(status_code=400, detail="Unknown role.")
+    if "branch_id" in data and data["branch_id"] is None and not is_owner(data.get("role", u.role)):
+        raise HTTPException(status_code=400, detail="يجب أن يكون لكل حساب غير المالك فرع. (A non-owner account must keep a branch.)")
     if data.get("branch_id") is not None:
         br = db.query(Branch).filter(Branch.id == data["branch_id"]).first()
         if not br:
@@ -555,6 +558,13 @@ def update_user_permissions(
         other_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != u.id).count()
         if other_admins == 0:
             raise HTTPException(status_code=400, detail="The only active admin must keep staff management.")
+    if not is_owner(current_user):
+        # Nobody hands out more than he holds himself (a branch manager must not grant finance or profit access).
+        mine = permissions_for(current_user)
+        for key in allow:
+            held = (key[len(PAGE_PREFIX):] in mine["pages"]) if key.startswith(PAGE_PREFIX) else bool(mine.get(key))
+            if not held:
+                raise HTTPException(status_code=403, detail="تقدر تمنح فقط صلاحيات عندك أنت. (You can only grant permissions you hold.)")
     old_perms = f"allow={_safe_json_list(u.perm_allow)} deny={_safe_json_list(u.perm_deny)}"
     u.perm_allow = json.dumps(allow)
     u.perm_deny = json.dumps(deny)
