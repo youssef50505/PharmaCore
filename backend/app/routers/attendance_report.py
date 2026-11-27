@@ -7,6 +7,7 @@ A check-in left open on a past day is capped at the scheduled shift end (or 12 h
 in unclosed_days, instead of silently counting hours until now.
 """
 import calendar
+import math
 import re
 from datetime import date, datetime, time, timedelta
 from typing import Optional
@@ -59,21 +60,26 @@ OT_DAY_KEY = "overtime_multiplier_day"             # default daytime overtime mu
 OT_NIGHT_KEY = "overtime_multiplier_night"         # default night-time overtime multiplier
 
 
-def _setting_float(db, key, default):
+def _setting_float(db, key, default, lo=None, hi=None):
+    """A stored number, or the default when it is missing, not a finite number, or outside [lo, hi].
+    Pay settings are free text in the database, so a bad value must never turn into NaN or negative pay."""
     row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
     try:
-        return float(row.value) if row is not None and row.value != "" else default
+        v = float(row.value) if row is not None and row.value != "" else default
     except ValueError:
         return default
+    if not math.isfinite(v) or (lo is not None and v < lo) or (hi is not None and v > hi):
+        return default
+    return v
 
 
 def _pay_block(db, u: User, hours: float) -> dict:
     """Pay for the month: hourly = salary / divisor; hours past the employee's own
     overtime limit are paid at his multiplier (or the day/night default)."""
-    divisor = _setting_float(db, PAYROLL_DIVISOR_KEY, 208.0) or 208.0
+    divisor = _setting_float(db, PAYROLL_DIVISOR_KEY, 208.0, lo=1, hi=744)
     sched = parse_schedule(u.shift_schedule)
     night = bool(sched and sched[0].hour >= 12)  # shifts starting at noon or later count as night
-    default_mult = _setting_float(db, OT_NIGHT_KEY if night else OT_DAY_KEY, 1.7 if night else 1.35)
+    default_mult = _setting_float(db, OT_NIGHT_KEY if night else OT_DAY_KEY, 1.7 if night else 1.35, lo=1, hi=10)
     mult = u.overtime_multiplier if u.overtime_multiplier else default_mult
     hourly = (u.salary or 0.0) / divisor
     limit = u.overtime_limit_hours
@@ -98,7 +104,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     """The attendance report computation, shared by the API endpoint and the payroll export."""
     today = clock.today()
     y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
-    if not 1 <= m <= 12:
+    if not 1 <= m <= 12 or not 2000 <= y <= 2100:
         raise HTTPException(status_code=400, detail="Invalid month.")
     first, last = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
     now = clock.now()
