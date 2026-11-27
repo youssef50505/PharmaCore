@@ -20,7 +20,21 @@ from app.seed import seed_database  # noqa: E402
 KEY = "unit-test-backup-passphrase"
 
 
+
+class _FreshAdmin:
+    """Admin auth headers from a new login on every access: a restore ends all earlier sessions."""
+
+    def __get__(self, obj, owner):
+        from app import security as _sec
+        _sec.clear_failed_logins("login:admin")
+        r = owner.client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        assert r.status_code == 200, r.text
+        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
 class BackupEncryptionTests(unittest.TestCase):
+    admin = _FreshAdmin()
+
     @classmethod
     def setUpClass(cls):
         Base.metadata.drop_all(bind=engine)
@@ -31,9 +45,6 @@ class BackupEncryptionTests(unittest.TestCase):
         finally:
             db.close()
         cls.client = TestClient(app)
-        r = cls.client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
-        assert r.status_code == 200, r.text
-        cls.admin = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
     @classmethod
     def tearDownClass(cls):

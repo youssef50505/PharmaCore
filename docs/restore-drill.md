@@ -18,7 +18,7 @@ A backup that was never restored is not a backup. Use a **copy of the system, ne
 5. Restore:
    `docker compose exec -T db pg_restore -U pharmacore -d pharmacore --clean --if-exists < drill.dump`
 6. Restart the API: `docker compose restart api`. Watch the log for startup warnings.
-7. Log in as owner and compare every number from step 1. The deliberate change from step 4 must be gone.
+7. Every earlier session ends on restore, so sign in again. Log in as owner and compare every number from step 1. The deliberate change from step 4 must be gone.
 8. Log in as cashier and shift roles to confirm users and permissions came back.
 9. Write down: date, backup size, restore time, who did it, pass or fail.
 

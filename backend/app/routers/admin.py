@@ -2212,12 +2212,20 @@ def restore_backup(
     # The restore replaced the database, so the audit entry is written into the restored one.
     fresh = SessionLocal()
     try:
+        # Tokens signed before the restore may point at accounts the backup changed or removed.
+        # Bumping every token_version ends all earlier sessions (the owner signs in again).
+        ended = "all earlier sessions ended"
+        try:
+            fresh.execute(User.__table__.update().values(token_version=User.__table__.c.token_version + 1))
+        except Exception:
+            fresh.rollback()  # a very old backup without the column: its tokens cannot match anyway
+            ended = "sessions could not be ended automatically (old backup schema)"
         log_audit(
             fresh,
             "DATABASE_RESTORED",
             "system",
             safe_name,
-            f"{current_user.username} restored backup {safe_name}; previous database kept as {safety_path.name}",
+            f"{current_user.username} restored backup {safe_name}; previous database kept as {safety_path.name}; {ended}",
             username=current_user.username,
             severity="critical",
         )
