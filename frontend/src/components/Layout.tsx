@@ -25,6 +25,8 @@ import {
   Hash,
   FileText,
   CircleHelp,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../api';
@@ -72,6 +74,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     user,
     lang,
     toggleLang,
+    theme,
+    toggleTheme,
     t,
     pick,
     page,
@@ -321,6 +325,27 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
             {/* Notifications Bell */}
             {(!allowedPages || allowedPages.includes('notifications')) && <NotificationBell />}
+
+            {/* Theme Toggle */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              data-testid="theme-toggle"
+              title={
+                theme === 'dark'
+                  ? (lang === 'ar' ? 'الوضع النهاري' : 'Light mode')
+                  : (lang === 'ar' ? 'الوضع الليلي' : 'Dark mode')
+              }
+              aria-label={
+                theme === 'dark'
+                  ? (lang === 'ar' ? 'الوضع النهاري' : 'Light mode')
+                  : (lang === 'ar' ? 'الوضع الليلي' : 'Dark mode')
+              }
+              aria-pressed={theme === 'dark'}
+              className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
+            </button>
 
             {/* Language / RTL Switch */}
             <button

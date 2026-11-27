@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Pill, Languages, Lock, User as UserIcon, ArrowRight, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { ShieldCheck, Pill, Languages, Lock, User as UserIcon, ArrowRight, Eye, EyeOff, Loader2, Sun, Moon } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { AuthUser } from '../types';
@@ -25,7 +25,7 @@ export function loginErrorText(msg: string, ar: boolean): string {
 
 // demoMode is required and has no default: callers must pass the server's explicit decision.
 export const LoginView: React.FC<{ demoMode: boolean }> = ({ demoMode }) => {
-  const { lang, toggleLang, t, loginSuccess, notify } = useApp();
+  const { lang, toggleLang, theme, toggleTheme, t, loginSuccess, notify } = useApp();
   // A real pharmacy (demo data off) gets a blank form and no demo tiles: the seeded
   // admin/admin123 exists only in demo mode, so prefilling it there just misleads.
   const [username, setUsername] = useState(demoMode ? 'admin' : '');
@@ -118,14 +118,36 @@ export const LoginView: React.FC<{ demoMode: boolean }> = ({ demoMode }) => {
       <div className="order-1 lg:order-2 lg:w-1/2 bg-slate-50 flex items-center justify-center p-6 sm:p-12">
         <div className="w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-200/70 p-8">
           <div className="mb-6">
-            <button
-              type="button"
-              onClick={toggleLang}
-              className="lg:hidden mb-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
-            >
-              <Languages className="w-3.5 h-3.5" />
-              {lang === 'en' ? 'العربية (RTL)' : 'English (LTR)'}
-            </button>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <button
+                type="button"
+                onClick={toggleLang}
+                className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                <Languages className="w-3.5 h-3.5" />
+                {lang === 'en' ? 'العربية (RTL)' : 'English (LTR)'}
+              </button>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                data-testid="login-theme-toggle"
+                title={
+                  theme === 'dark'
+                    ? (lang === 'ar' ? 'الوضع النهاري' : 'Light mode')
+                    : (lang === 'ar' ? 'الوضع الليلي' : 'Dark mode')
+                }
+                aria-label={
+                  theme === 'dark'
+                    ? (lang === 'ar' ? 'الوضع النهاري' : 'Light mode')
+                    : (lang === 'ar' ? 'الوضع الليلي' : 'Dark mode')
+                }
+                aria-pressed={theme === 'dark'}
+                className="ms-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
+              >
+                {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-teal-700" />}
+                <span>{theme === 'dark' ? (lang === 'ar' ? 'الوضع النهاري' : 'Light mode') : (lang === 'ar' ? 'الوضع الليلي' : 'Dark mode')}</span>
+              </button>
+            </div>
             <h2 className="text-2xl font-bold text-slate-900">{t('loginTitle')}</h2>
             <p className="text-sm text-slate-500 mt-1">{t('loginSubtitle')}</p>
           </div>

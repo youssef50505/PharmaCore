@@ -10,12 +10,17 @@ interface Toast {
   type: 'success' | 'error' | 'info';
 }
 
+export type ThemeMode = 'light' | 'dark';
+
 interface AppContextValue {
   user: AuthUser | null;
   authLoading: boolean;
   lang: Lang;
   setLang: (l: Lang) => void;
   toggleLang: () => void;
+  theme: ThemeMode;
+  setTheme: (t: ThemeMode) => void;
+  toggleTheme: () => void;
   t: (key: string) => string;
   pick: (en?: string | null, ar?: string | null) => string;
   money: (val?: number | null) => string;
@@ -48,6 +53,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authLoading, setAuthLoading] = useState(true);
   // Arabic-first product: a brand-new browser starts in Arabic; the toggle persists per browser.
   const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar'));
+  // Light-first default for visual baseline compatibility; persists per browser.
+  const [theme, setThemeState] = useState<ThemeMode>(() => (localStorage.getItem('pharmacore_theme') === 'dark' ? 'dark' : 'light'));
   const [page, setPage] = useState<PageId>('dashboard');
   const [branches, setBranches] = useState<BranchItem[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
@@ -76,6 +83,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   }, [lang]);
+
+  const setTheme = useCallback((next: ThemeMode) => {
+    setThemeState(next);
+    localStorage.setItem('pharmacore_theme', next);
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setThemeState((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('pharmacore_theme', next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    document.documentElement.style.colorScheme = theme;
+  }, [theme]);
 
   const refreshGlobal = useCallback(async () => {
     if (!getStoredToken()) return;
@@ -225,6 +250,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lang,
         setLang,
         toggleLang,
+        theme,
+        setTheme,
+        toggleTheme,
         t,
         pick,
         money,
