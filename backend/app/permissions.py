@@ -29,7 +29,7 @@ SETTING_ASSISTANT_PURCHASES = "assistant_can_purchase"
 # Pages each role may open (the frontend menu is built from this list).
 ROLE_PAGES = {
     "admin": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers", "finance",
-              "employees", "shifts", "hours", "advances", "reports", "notifications", "barcodes", "branches", "security", "settings"],
+              "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes", "branches", "security", "settings"],
     "shift_manager": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
                       "employees", "shifts", "hours", "reports", "notifications", "barcodes"],
     "pharmacist": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
@@ -69,7 +69,21 @@ def can_see_profit(user_or_role) -> bool:
 
 
 def can_close_shift(user_or_role) -> bool:
-    return _apply(user_or_role, "close_shift", role_of(user_or_role) in ("admin", "shift_manager", "pharmacist"))
+    # Any role that works a shift may close it (owner's rule); the owner can still
+    # deny specific employees through their permission overrides.
+    return _apply(user_or_role, "close_shift", True)
+
+
+def can_manage_drawer(user_or_role) -> bool:
+    """Drawer money operations (cash-outs) and switch-screen sensitivity stay with the
+    roles that managed the drawer before close_shift was widened to every working role."""
+    return _apply(user_or_role, "manage_drawer", role_of(user_or_role) in ("admin", "shift_manager", "pharmacist"))
+
+
+def can_see_shift_figures(user_or_role) -> bool:
+    """Shift sales figures stay with the roles that managed the drawer before; the wider
+    close permission does not widen what a closer sees."""
+    return _apply(user_or_role, "see_shift_figures", role_of(user_or_role) in ("admin", "shift_manager", "pharmacist"))
 
 
 def can_see_expected_cash(user_or_role) -> bool:
@@ -100,6 +114,7 @@ def permissions_for(user_or_role, settings: Optional[dict] = None) -> dict:
     caps = {
         "see_profit": can_see_profit(user_or_role),
         "close_shift": can_close_shift(user_or_role),
+        "manage_drawer": can_manage_drawer(user_or_role),
         "see_expected_cash": can_see_expected_cash(user_or_role),
         "manage_staff": _apply(user_or_role, "manage_staff", role == "admin"),
         "view_staff": _apply(user_or_role, "view_staff", role in ("admin", "shift_manager")),

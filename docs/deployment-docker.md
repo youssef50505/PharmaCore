@@ -1,0 +1,59 @@
+# النشر بـ Docker (PostgreSQL + HTTPS)
+
+الهدف: تشغيل PharmaCore على سيرفر أو جهاز في الصيدلية بأمر واحد، بقاعدة PostgreSQL مش SQLite.
+
+> **حالة التحقق:** الـ API اتجرب فعلا على PostgreSQL 14 (تسجيل دخول، مبيعات، مرتجع، شفت، مصروفات، مالية). ملفات Docker نفسها لسه ما اتبنتش في CI ولا اتجربت على Docker حقيقي (مفيش Docker runner). جربها على جهاز فيه Docker قبل أول عميل.
+
+## الخطوات
+
+```bash
+git clone https://github.com/kerolosmichelle/PharmaCore.git && cd PharmaCore
+cp .env.example .env
+```
+
+افتح `.env` وفعّل وعبّي على الأقل:
+
+```
+POSTGRES_PASSWORD=كلمة-سر-قوية-بدون-رموز-خاصة   # حروف وأرقام بس لأنها بتدخل في رابط الاتصال
+PHARMACORE_SECRET_KEY=نص-عشوائي-طويل            # python -c "import secrets;print(secrets.token_urlsafe(48))"
+PHARMACORE_ADMIN_PASSWORD=كلمة-سر-المالك
+```
+
+```bash
+docker compose up -d --build        # http://localhost:8080
+docker compose logs api | head -30  # لو سبت PHARMACORE_ADMIN_PASSWORD فاضي، كلمة سر المالك العشوائية بتتطبع هنا مرة واحدة
+```
+
+الافتراضي `PHARMACORE_DEMO_DATA=0`: فرع واحد وحساب مالك `admin` من غير بيانات تجريبية. للتجربة حط `PHARMACORE_DEMO_DATA=1`.
+
+## HTTPS
+
+1. وجّه دومين (سجل A) للسيرفر وافتح البورتات 80 و443.
+2. في `.env`: `DOMAIN=pharmacy.example.com` و `PHARMACORE_CORS_ORIGINS=https://pharmacy.example.com`.
+3. `docker compose --profile https up -d --build`. Caddy بيجيب شهادة Let's Encrypt لوحده ويجددها.
+
+## البيانات والنسخ الاحتياطي
+
+- قاعدة البيانات في volume اسمه `pgdata`، والنسخ في `backups`. ما تمسحش الـ volumes.
+- **تنبيه:** زرار "نسخ احتياطي" جوه التطبيق بيشتغل مع SQLite بس حاليا. على PostgreSQL استخدم لحد ما يتصلح (docs/production-readiness.md بند P0-3):
+
+```bash
+docker compose exec -T db pg_dump -U pharmacore -Fc pharmacore > backup_$(date +%F).dump
+# استرجاع
+docker compose exec -T db pg_restore -U pharmacore -d pharmacore --clean --if-exists < backup_2026-11-27.dump
+```
+
+جدولها يوميا بـ cron على السيرفر، وانسخ الملف خارج السيرفر.
+
+## تحديث نسخة جديدة
+
+```bash
+git pull && docker compose up -d --build
+```
+
+التعديلات على الجداول بتتطبق تلقائيا عند التشغيل (لحد ما نضيف Alembic، شوف P0-4).
+
+## ملاحظات
+
+- الـ API بيشتغل worker واحد افتراضيا (`WEB_CONCURRENCY=1`). زوّدها بس مع PostgreSQL.
+- الـ healthcheck: `GET /api/health` بيرجع 200 لو قاعدة البيانات شغالة و503 لو لا.

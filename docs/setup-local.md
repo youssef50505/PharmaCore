@@ -37,6 +37,8 @@ npm run dev
 
 أول تشغيل بينشئ قاعدة البيانات ويزرع بيانات تجريبية تلقائيا. عشان تبدأ من غير بيانات تجريبية شوف `docs/security-production.md`.
 
+لو `PHARMACORE_DEMO_DATA=0` (إنتاج) ومفيش `PHARMACORE_ADMIN_PASSWORD`: القاعدة بتفضل فاضية وأول ما تفتح التطبيق هيقابلك **معالج الإعداد الأول** — اسم الصيدلية والفرع، حساب المالك، العملة والضريبة وساعات العمل. بيشتغل مرة واحدة وبعدين بيتقفل (409).
+
 ## حسابات التجربة (Demo mode)
 
 موجودة بس لما `PHARMACORE_DEMO_DATA` مش `0`:
@@ -55,9 +57,12 @@ npm run dev
 
 ```bash
 cd backend
-pip install pytest httpx
-python -m pytest tests/ -q
+pip install -r requirements-dev.txt
+# كل ملف اختبار في process لوحده (زي الـ CI)، لأن كل ملف بيجهز قاعدة بيانات مؤقتة قبل ما يستورد التطبيق
+for f in tests/test_*.py; do python -m pytest "$f" -q || break; done
 ```
+
+الواجهة: `cd frontend && npm run build && npm run test`.
 
 ## طريقة الشغل بـ Git (الأساسيات)
 

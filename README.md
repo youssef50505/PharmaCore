@@ -1,41 +1,42 @@
-# PharmaCore — Complete Pharmacy Management System (v1.0)
+# PharmaCore
 
-Full-stack bilingual (**Arabic RTL / English LTR**, **EGP** currency) Pharmacy Management System built with **FastAPI + SQLAlchemy (SQLite / PostgreSQL-ready)** and **React + TypeScript + Tailwind CSS**.
+نظام إدارة صيدلية كامل، بالعربي (RTL) والإنجليزي، بالجنيه المصري.
+A full pharmacy management system, bilingual (Arabic RTL / English LTR), priced in EGP.
 
-## Modules Included (v1.0 — Core Pharmacy Suite)
-1. **Dashboard** — Today's Sales, Gross Profit, Transactions, Stock Valuation, Low-Stock & Expiry Alerts, Daily/Weekly/Monthly Sales Charts, Best-Selling Medicines, Recent Transactions.
-2. **Medicine Management** — Full bilingual medicine profiles (AR/EN name, active ingredient, barcode, category, dosage form, strength, buy/sell price, margin, Rx flag, storage), Batch tracking, CSV Import/Export, Movement History.
-3. **Point of Sale (POS)** — Barcode scanner support, automatic **FEFO (First Expired, First Out)** batch allocation, strict expired-batch blocking, discounts with role caps, loyalty points redemption, Cash/Card/InstaPay/Wallet/Credit payments, printable bilingual receipts & PDF download, authorized refunds.
-4. **Inventory Management** — Live valuation (Cost vs Retail vs Margin), Stock Adjustments / Damage write-offs, Physical Stocktake with variance calculation, Automatic Reorder Suggestions, Movement Ledger.
-5. **Expiration Date Management (FEFO)** — Expired (blocked), Critical (≤30d), Warning (31–90d), Safe (>90d) buckets, Dispose & Return-to-Supplier workflows, PDF report.
-6. **Suppliers & Purchasing** — Supplier directory & payables, Purchase Orders, Receive PO into FEFO batches, Supplier Payments.
-7. **Customer & Patient Management** — Profiles, loyalty points, refill reminders, role-protected clinical notes (allergies & chronic conditions), purchase history.
-8. **Financial Management** — P&L summary (Revenue, COGS, Gross Profit, Operating Expenses, Net Profit), Payment method breakdown, Expense recording, Supplier & Customer debts.
-9. **Employees & Shifts** — RBAC (`admin` owner, `shift_manager`, `pharmacist`, `assistant`, `cashier`, `delivery`, `inventory_manager`), staff management, attendance check-in/out, cash-drawer shifts with blind close, cashier sales performance.
-10. **Reports & Analytics** — Most/Least sold, Highest-profit, Category breakdown, Employee performance, one-click **PDF** and **Excel (`.xlsx`)** exports.
-11. **Notifications & Alerts** — Low-stock, expiry, purchase orders, failed logins, backup reminders.
-12. **Barcode & QR Code Studio** — Barcode lookup, live Code128 & QR generation, printable multi-label sticker sheet.
-13. **Multi-Branch Management** — Branch performance comparison & FEFO inter-branch stock transfers.
-14. **Security, Backup & Settings** — PBKDF2-SHA256 hashing, JWT auth, Audit Trail, one-click DB snapshot Backup/Download/Restore, Pharmacy Settings.
+**Stack:** FastAPI + SQLAlchemy (SQLite by default, PostgreSQL via `DATABASE_URL`) and React 19 + TypeScript + Vite + Tailwind 4.
 
-> **v2 Roadmap:** Cleanly structured to integrate the **Roshtaty AI Prescription Reader** (Gemini Vision Arabic/English handwriting recognition) in v2.
+| Dashboard | POS |
+| :--- | :--- |
+| ![Dashboard](docs/screenshots/dashboard.png) | ![POS](docs/screenshots/pos.png) |
+| **Finance** | **Shift and cash drawer** |
+| ![Finance](docs/screenshots/finance.png) | ![Shifts](docs/screenshots/shifts.png) |
 
-## Quick Start
-Double-click `start.bat` on Windows, or run manually in two terminals:
+## تشغيل سريع (عربي)
 
-```powershell
-# Terminal 1 — Backend API (http://127.0.0.1:8000)
+المطلوب: Python 3.11+ و Node.js 20+ (الـ CI بيستخدم Node 22).
+
+```bash
+git clone https://github.com/kerolosmichelle/PharmaCore.git
+cd PharmaCore
+
+# الترمينال الأول: الـ API على http://127.0.0.1:8000
 cd backend
+pip install -r requirements.txt
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
-# Terminal 2 — Frontend UI (http://localhost:5173)
+# الترمينال التاني: الواجهة على http://localhost:5173
 cd frontend
-npm.cmd run dev
+npm ci
+npm run dev
 ```
+
+على Windows ممكن دبل كليك على `start.bat`.
+أول تشغيل بيعمل بيانات تجريبية وحسابات تجربة (الجدول تحت). للتشغيل الحقيقي شوف "الإعدادات".
 
 ## Documentation
 Detailed guides live in [`docs/`](docs/):
 - [Architecture](docs/architecture.md)
+- [Architecture gaps review (Arabic)](docs/architecture-gaps.md)
 - [Roles & Permissions matrix](docs/roles-and-permissions.md)
 - [Shifts & cash drawer rules](docs/shifts-and-drawer.md)
 - [Shared device mode (Arabic user guide)](docs/shared-device-mode.md)
@@ -45,24 +46,103 @@ Detailed guides live in [`docs/`](docs/):
 - [Vercel deployment (blocked deploys note)](docs/deployment-vercel.md)
 - [Changelog](docs/changelog.md)
 
-## Demo Accounts
-Demo mode only (`PHARMACORE_DEMO_DATA` not `0`):
+## Quick start (English)
+
+Requirements: Python 3.11+, Node.js 20+ (CI uses Node 22).
+
+```bash
+git clone https://github.com/kerolosmichelle/PharmaCore.git
+cd PharmaCore
+
+# Terminal 1: API on http://127.0.0.1:8000 (interactive docs at /docs)
+cd backend && pip install -r requirements.txt
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+
+# Terminal 2: UI on http://localhost:5173
+cd frontend && npm ci && npm run dev
+```
+
+The first start seeds demo data and demo accounts. For a real pharmacy see Configuration.
+
+## Demo accounts
+
+Only exist while `PHARMACORE_DEMO_DATA` is not `0`.
 
 | Role | Username | Password |
 | :--- | :--- | :--- |
 | Owner (admin) | `admin` | `admin123` |
-| Shift Manager | `shift` | `shift123` |
+| Shift manager | `shift` | `shift123` |
 | Pharmacist | `pharmacist` | `pharma123` |
 | Assistant | `assistant` | `assist123` |
 | Cashier | `cashier` | `cash123` |
-| Inventory Manager | `inventory` | `inv123` |
+| Inventory manager | `inventory` | `inv123` |
 | Delivery | `delivery` | `deliver123` |
 
-## Production start (no demo data, no known passwords)
-Set these before the first start:
-- `PHARMACORE_SECRET_KEY` a long random string (if missing, a random key is created once in `backend/data/.secret_key`)
-- `PHARMACORE_DEMO_DATA=0` creates one branch and one `admin` account, no sample data
-- `PHARMACORE_ADMIN_PASSWORD` the owner password (if missing, a random one is printed once in the server log)
-- `DATABASE_URL` a PostgreSQL URL for hosted use (SQLite on a serverless host is erased on restart)
+## Configuration
 
-The demo accounts above exist only when `PHARMACORE_DEMO_DATA` is not `0`.
+`.env.example` lists them. The backend does not read a `.env` file by itself, so export the values in the shell (or your host's settings) that starts it. All of them are optional for local development.
+
+| Variable | What it does |
+| :--- | :--- |
+| `PHARMACORE_DEMO_DATA` | `0` creates one branch and one `admin` account with no sample data. Default: demo data on. |
+| `PHARMACORE_ADMIN_PASSWORD` | Owner password when demo data is off. If empty, a random one is printed once in the server log. |
+| `PHARMACORE_SECRET_KEY` | JWT signing key, a long random string. If empty, a random key is created once in `backend/data/.secret_key`. |
+| `DATABASE_URL` | PostgreSQL URL for hosted use. SQLite on a serverless host is erased on restart. |
+| `PHARMACORE_CORS_ORIGINS` | Comma separated list of allowed browser origins. Default: the local Vite ports. |
+
+Production checklist: [docs/security-production.md](docs/security-production.md).
+
+## Architecture in one minute
+
+```
+frontend/ (React SPA)  --REST /api/* + JWT-->  backend/app (FastAPI)  -->  SQLAlchemy  -->  SQLite / PostgreSQL
+```
+
+- `backend/app/main.py` creates the app, CORS, routers and the automatic schema upgrades.
+- `backend/app/routers/` holds the endpoints: `core.py` (login, dashboard, medicines, POS), `operations.py` (inventory, suppliers, purchases, customers), `admin.py` (finance, staff, reports, branches, backup, settings), `shifts.py`, `attendance_report.py`.
+- `permissions.py` is the single place where role rules live. `security.py` has JWT, password hashing and the audit log helper.
+- `frontend/src/pages/` has one file per screen; `i18n.ts` holds the Arabic and English helpers; `api.ts` wraps every request.
+- Money is handled with `Decimal` in the finance and shift logic; amounts that were stored as floats are being migrated (owner approval needed).
+
+More detail: [docs/architecture.md](docs/architecture.md).
+
+## Features
+
+Dashboard, medicines with batches and CSV import/export, POS with FEFO batch allocation and bilingual receipts, inventory and stocktake, expiry management, suppliers and purchase orders, customers and loyalty, finance (P&L, expenses), employees with attendance and shifts (blind cash count, drawer payments, closing slip), reports with PDF and Excel export, notifications, barcode and QR studio, multi-branch transfers, security (audit log, backup and restore), settings, light and dark themes.
+
+## Roles
+
+Owner (`admin`), shift manager, pharmacist, assistant, cashier, inventory manager, delivery. Finance and profit are owner-only. The full matrix is in [docs/roles-and-permissions.md](docs/roles-and-permissions.md).
+
+## Tests
+
+Backend: each test file creates its own temporary database, so run them **one file per process** (this is what CI does):
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+for f in tests/test_*.py; do python -m pytest "$f" -q || break; done
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm run build        # type check + production build
+npm run test         # vitest
+npm run test:e2e     # playwright (needs the API and UI running, see frontend/playwright.config.ts)
+```
+
+## Contributing
+
+Short version: branch from `main`, open a small pull request, keep CI green, never push to `main`. Details in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Documentation
+
+- [Architecture](docs/architecture.md), [API overview](docs/api-overview.md)
+- [Roles and permissions](docs/roles-and-permissions.md), [Shifts and drawer](docs/shifts-and-drawer.md)
+- [Shared device mode](docs/shared-device-mode.md), [Session attribution](docs/session-attribution.md)
+- [Production readiness checklist](docs/production-readiness.md), [Docker deployment (PostgreSQL + HTTPS)](docs/deployment-docker.md), [Migrations (Alembic)](docs/migrations.md)
+- [Security and production](docs/security-production.md), [Vercel deployment](docs/deployment-vercel.md)
+- [Local setup and git flow](docs/setup-local.md), [Changelog](docs/changelog.md)
+- [Repo review and findings](docs/repo-review.md)

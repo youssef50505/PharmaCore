@@ -6,12 +6,12 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from pydantic import BaseModel
 
-from ..backups import consistent_backup, create_backup_file, list_backup_files, live_sqlite_path
+from ..backups import consistent_backup, create_backup_file, inspect_backup, list_backup_files, live_sqlite_path
 from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
     Attendance,
@@ -23,6 +23,7 @@ from ..models import (
     MedicineBatch,
     Notification,
     PurchaseOrder,
+    SalaryHistory,
     Sale,
     SaleItem,
     StockMovement,
@@ -35,6 +36,7 @@ from ..models import (
 from ..schemas import (
     AttendanceCorrection,
     BranchCreate,
+    BranchUpdate,
     ExpenseCreate,
     PermissionOverridesUpdate,
     SettingsUpdate,
@@ -286,6 +288,22 @@ def delete_expense(
 # =========================
 # 10. EMPLOYEES, USERS & ATTENDANCE
 # =========================
+EMPLOYMENT_FIELDS = ("hire_date", "termination_date", "contract_type", "contract_end_date", "contract_notes")
+
+
+def employment_view(u: User, viewer: User) -> dict:
+    """Hire/termination dates and contract terms are owner-only; everyone else gets empty values."""
+    if not is_owner(viewer):
+        return {"hire_date": None, "termination_date": None, "contract_type": "", "contract_end_date": None, "contract_notes": ""}
+    return {
+        "hire_date": u.hire_date.isoformat() if u.hire_date else None,
+        "termination_date": u.termination_date.isoformat() if u.termination_date else None,
+        "contract_type": u.contract_type or "",
+        "contract_end_date": u.contract_end_date.isoformat() if u.contract_end_date else None,
+        "contract_notes": u.contract_notes or "",
+    }
+
+
 @router.get("/api/users")
 def list_users(
     db: Session = Depends(get_db),
@@ -320,6 +338,7 @@ def list_users(
                 "overtime_limit_hours": u.overtime_limit_hours if current_user.role == "admin" else None,
                 "overtime_multiplier": u.overtime_multiplier if current_user.role == "admin" else None,
                 "is_active": u.is_active,
+                **employment_view(u, current_user),
                 # Flags a non-admin account without a branch so the owner can fix it from the staff page.
                 "needs_branch": u.branch_id is None and not is_owner(u),
                 "perm_allow": sorted(parse_override_list(u.perm_allow)),
@@ -371,9 +390,30 @@ def create_user(
     )
     db.add(u)
     db.flush()
+    if u.salary:
+        db.add(SalaryHistory(user_id=u.id, old_salary=None, new_salary=u.salary, reason="Starting salary", changed_by=current_user.id))
     log_audit(db, "USER_CREATED", "user", str(u.id), f"Created user {u.username} ({u.role})", user=current_user)
     db.commit()
     return {"id": u.id, "username": u.username}
+
+
+@router.get("/api/users/{user_id}/salary-history")
+def salary_history(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_capability("manage_staff")),
+):
+    if not is_owner(current_user):
+        raise HTTPException(status_code=403, detail="فقط المالك يقدر يشوف تاريخ المرتبات.")
+    if not db.query(User.id).filter(User.id == user_id).first():
+        raise HTTPException(status_code=404, detail="User not found.")
+    rows = db.query(SalaryHistory).filter(SalaryHistory.user_id == user_id).order_by(SalaryHistory.id.desc()).all()
+    names = {x.id: x.username for x in db.query(User).filter(User.id.in_({r.changed_by for r in rows if r.changed_by})).all()} if rows else {}
+    return [
+        {"id": r.id, "old_salary": r.old_salary, "new_salary": r.new_salary, "reason": r.reason or "",
+         "changed_by": names.get(r.changed_by, ""), "changed_at": r.changed_at.isoformat() if r.changed_at else None}
+        for r in rows
+    ]
 
 
 @router.put("/api/users/{user_id}")
@@ -408,15 +448,37 @@ def update_user(
             raise HTTPException(status_code=400, detail="At least one active admin is required.")
     if u.id == current_user.id and (data.get("role", u.role) != u.role or data.get("is_active") is False):
         raise HTTPException(status_code=400, detail="You cannot change your own role or deactivate yourself.")
+    employment = {k: data[k] for k in EMPLOYMENT_FIELDS if k in data}
+    if employment:
+        if not is_owner(current_user):
+            raise HTTPException(status_code=403, detail="فقط المالك يقدر يعدل بيانات التعيين والعقد.")
+        hire = employment.get("hire_date", u.hire_date)
+        end = employment.get("termination_date", u.termination_date)
+        if hire and end and end < hire:
+            raise HTTPException(status_code=400, detail="تاريخ إنهاء الخدمة لا يمكن أن يسبق تاريخ التعيين.")
+        cend = employment.get("contract_end_date", u.contract_end_date)
+        if hire and cend and cend < hire:
+            raise HTTPException(status_code=400, detail="تاريخ انتهاء العقد لا يمكن أن يسبق تاريخ التعيين.")
     pwd = data.pop("password", None)
     if pwd:
         u.password_hash = hash_password(pwd)
         u.token_version = int(u.token_version or 0) + 1  # an admin reset ends the user's earlier sessions too
         u.pin_hash = ""  # and the quick-switch PIN: the person sets a new one
         u.pin_set_at = None
+        log_audit(db, "PASSWORD_RESET", "user", str(u.id),
+                  f"{current_user.username} reset the password for {u.username}; all sessions and the PIN were ended.",
+                  user=current_user, severity="warning")
+    watched = ("role", "branch_id", "is_active", "salary") + EMPLOYMENT_FIELDS
+    salary_reason = (data.pop("salary_reason", None) or "").strip()
+    if "salary" in data and data["salary"] is not None and not is_owner(current_user):
+        raise HTTPException(status_code=403, detail="فقط المالك يقدر يغيّر المرتب.")
+    if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
+        db.add(SalaryHistory(user_id=u.id, old_salary=u.salary, new_salary=money_float(D(data["salary"])), reason=salary_reason, changed_by=current_user.id))
+    changes = [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
     for k, v in data.items():
         setattr(u, k, v)
-    log_audit(db, "USER_UPDATED", "user", str(u.id), f"Updated user {u.username}", user=current_user)
+    detail = f"Updated user {u.username}" + (": " + "; ".join(changes) if changes else f": {', '.join(sorted(data)) or 'no field changes'}")
+    log_audit(db, "USER_UPDATED", "user", str(u.id), detail, user=current_user)
     db.commit()
     return {"id": u.id, "username": u.username, "is_active": u.is_active}
 
@@ -632,6 +694,8 @@ def toggle_my_attendance(
     else:
         rec.check_out = None
         action = "reopened"
+    log_audit(db, f"ATTENDANCE_{action.upper()}", "user", str(current_user.id),
+              f"{current_user.username} {action} at {now:%H:%M}", user=current_user)
     db.commit()
     return {"action": action, "timestamp": now.isoformat()}
 
@@ -976,7 +1040,7 @@ _AR_TITLES = {
     "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
     "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
 }
-_AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام"}
+_AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام", "backup": "النسخ الاحتياطي", "purchase": "المشتريات"}
 _AR_SEVERITY = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
 _AR_VALUES = {
     "cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
@@ -1582,26 +1646,63 @@ def create_branch(
     return {"id": b.id, "code": b.code}
 
 
+@router.patch("/api/branches/{branch_id}")
+def update_branch(
+    branch_id: int,
+    payload: BranchUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    b = db.query(Branch).filter(Branch.id == branch_id).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="الفرع غير موجود.")
+    data = payload.model_dump(exclude_unset=True)
+    if data.get("code") is not None:
+        data["code"] = data["code"].strip()
+        if db.query(Branch).filter(Branch.code == data["code"], Branch.id != b.id).first():
+            raise HTTPException(status_code=400, detail="كود الفرع مستخدم بالفعل.")
+    if data.get("is_active") is False and b.is_active:
+        if b.is_main:
+            raise HTTPException(status_code=400, detail="لا يمكن إيقاف الفرع الرئيسي.")
+        staff = db.query(User).filter(User.branch_id == b.id, User.is_active == True).count()
+        if staff:
+            raise HTTPException(status_code=400, detail=f"لا يمكن إيقاف فرع به {staff} موظف نشط. انقل الموظفين لفرع آخر أولاً.")
+        units = (
+            db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+            .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active", MedicineBatch.quantity > 0)
+            .scalar()
+        )
+        if units:
+            raise HTTPException(status_code=400, detail=f"لا يمكن إيقاف فرع به مخزون ({int(units)} وحدة). حوّل المخزون لفرع آخر أولاً.")
+    changed = {k: v for k, v in data.items() if v is not None and getattr(b, k) != v}
+    for k, v in changed.items():
+        setattr(b, k, v)
+    if changed:
+        log_audit(db, "BRANCH_UPDATED", "branch", str(b.id), f"Updated branch {b.name_en}: {', '.join(sorted(changed))}", user=current_user)
+    db.commit()
+    return {"id": b.id, "code": b.code, "is_active": b.is_active, "changed": sorted(changed)}
+
+
 @router.get("/api/branches/transfers")
 def list_transfers(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    rows = (
-        db.query(StockTransfer)
-        .options(
-            joinedload(StockTransfer.from_branch),
-            joinedload(StockTransfer.to_branch),
-            joinedload(StockTransfer.medicine),
-            joinedload(StockTransfer.creator),
-        )
-        .order_by(StockTransfer.created_at.desc())
-        .limit(40)
-        .all()
+    tq = db.query(StockTransfer).options(
+        joinedload(StockTransfer.from_branch),
+        joinedload(StockTransfer.to_branch),
+        joinedload(StockTransfer.medicine),
+        joinedload(StockTransfer.creator),
     )
+    if current_user.role != "admin" and current_user.branch_id:
+        # staff see only the transfers that touch their own branch
+        tq = tq.filter(or_(StockTransfer.from_branch_id == current_user.branch_id, StockTransfer.to_branch_id == current_user.branch_id))
+    rows = tq.order_by(StockTransfer.created_at.desc()).limit(40).all()
     return [
         {
             "id": t.id,
+            "from_branch_id": t.from_branch_id,
+            "to_branch_id": t.to_branch_id,
             "transfer_number": t.transfer_number,
             "from_branch_en": t.from_branch.name_en if t.from_branch else "",
             "from_branch_ar": t.from_branch.name_ar if t.from_branch else "",
@@ -1724,6 +1825,7 @@ AUDIT_GROUPS = {
     "sessions": ("SESSION_",),
     "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "PO_"),
     "drivers": ("DRIVER_",),
+    "attendance": ("ATTENDANCE_",),
 }
 
 
@@ -1908,6 +2010,30 @@ class RestoreConfirm(BaseModel):
     confirm: str = ""
 
 
+@router.post("/api/security/restore/{filename}/dry-run")
+def restore_dry_run(
+    filename: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Inspect a snapshot the way a restore would, without touching the live database."""
+    safe_name = Path(filename).name
+    source = BACKUP_DIR / safe_name
+    if not source.exists() or source.suffix != ".db":
+        raise HTTPException(status_code=404, detail="Backup file not found.")
+    try:
+        report = inspect_backup(source)
+    except ValueError as exc:
+        log_audit(db, "BACKUP_DRY_RUN_FAILED", "system", safe_name, str(exc), user=current_user, severity="warning")
+        db.commit()
+        raise HTTPException(status_code=400, detail=str(exc))
+    log_audit(db, "BACKUP_DRY_RUN", "system", safe_name,
+              f"{current_user.username} verified {safe_name}: {len(report['tables'])} tables, {report['counts'].get('users', 0)} users",
+              user=current_user)
+    db.commit()
+    return {"filename": safe_name, **report}
+
+
 @router.post("/api/security/restore/{filename}")
 def restore_backup(
     filename: str,
@@ -1925,18 +2051,11 @@ def restore_backup(
     if not source.exists() or source.suffix != ".db":
         raise HTTPException(status_code=404, detail="Backup file not found.")
 
-    # Verify SQLite file header & schema integrity before overwriting live database
-    with open(source, "rb") as fh:
-        header = fh.read(16)
-    if header != b"SQLite format 3\x00":
-        raise HTTPException(status_code=400, detail="Backup file is corrupted or not a valid SQLite database.")
-    check_conn = sqlite3.connect(str(source))
+    # Deep-check the file before overwriting the live database (header, integrity, core tables)
     try:
-        tables = {r[0] for r in check_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "users" not in tables or "medicines" not in tables:
-            raise HTTPException(status_code=400, detail="Backup file is incomplete (missing core pharmacy tables).")
-    finally:
-        check_conn.close()
+        inspect_backup(source)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     live_path = live_sqlite_path()
     if live_path is None:
