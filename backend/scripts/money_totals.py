@@ -11,7 +11,7 @@ from sqlalchemy import inspect, text  # noqa: E402
 from app.database import engine  # noqa: E402
 import importlib.util  # noqa: E402
 
-spec = importlib.util.spec_from_file_location("m", Path(__file__).resolve().parent.parent / "migrations/versions/0007_money_numeric.py")
+spec = importlib.util.spec_from_file_location("m", Path(__file__).resolve().parent.parent / "migrations/versions/0010_money_numeric.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 

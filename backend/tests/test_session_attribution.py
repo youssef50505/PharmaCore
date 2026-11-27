@@ -20,6 +20,7 @@ from app.models import AuditLog, Expense, Medicine, MedicineBatch, Sale, StockMo
 from app.security import create_access_token  # noqa: E402
 from app.routers.admin import EXPENSE_CATEGORIES  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 def token_with_sid(username, sid):
@@ -35,7 +36,7 @@ def token_with_sid(username, sid):
             from datetime import datetime
             from app.models import WorkSession
             if not db.get(WorkSession, sid):
-                db.add(WorkSession(id=sid, user_id=u.id, branch_id=u.branch_id, device_id="t", started_at=datetime.now(), last_activity_at=datetime.now(), status="open"))
+                db.add(WorkSession(id=sid, user_id=u.id, branch_id=u.branch_id, device_id="t", started_at=clock.now(), last_activity_at=clock.now(), status="open"))
                 db.commit()
     finally:
         db.close()
@@ -64,7 +65,7 @@ class AttributionTests(unittest.TestCase):
         try:
             b = (db.query(MedicineBatch).join(Medicine, Medicine.id == MedicineBatch.medicine_id)
                  .filter(MedicineBatch.branch_id == branch, MedicineBatch.status == "active", MedicineBatch.quantity > 5,
-                         MedicineBatch.expiry_date > date.today(), Medicine.requires_prescription == False).first())
+                         MedicineBatch.expiry_date > clock.today(), Medicine.requires_prescription == False).first())
             mid = b.medicine_id
         finally:
             db.close()

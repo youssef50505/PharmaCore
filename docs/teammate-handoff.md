@@ -97,6 +97,17 @@ The router-level `branch_scope` guard only checks a `branch_id` in the query str
 ## 21. Not probed (no branch-2 data in the demo seed to test against)
 - `POST /api/purchases/{po_id}/receive` and `/cancel`, `PUT /api/medicines/{id}` (medicines are global by design), `/api/suppliers/*` (global), customers (global). Worth a look when the POS/stock lane next touches them: purchase orders carry a `branch_id`, so receive/cancel should use the same check.
 
+# Timezone change (Africa/Cairo): lines left for the teammate areas
+
+The new `app/clock.py` (`clock.now()`, `clock.today()`, zone from `PHARMACORE_TZ`, default Africa/Cairo) replaced `datetime.now()` / `date.today()` everywhere except the teammate areas below. On a UTC server these still use the server date, which is wrong between 00:00 and 02:00 Cairo time (03:00 in summer). Please switch them to `clock.today()` / `clock.now()` in your own PRs:
+
+## 22. Medicines, stock, POS, expirations still on `date.today()` / `datetime.now()`
+- `routers/core.py`: `set_medicine_image` (image cache-buster), `create_medicine` (default expiry, batch status, batch number, manufacture date), `add_medicine_batch` (expired vs active), `create_sale` (`INV-<year>` number, non-expired batch filter).
+- `routers/operations.py`: `inventory_overview`, `adjust_inventory`, `list_expirations`, `handle_expired_batch`, `return_to_supplier`.
+- `routers/admin.py`: `expiry_by_branch`, `create_stock_transfer`.
+- `services.py`: `serialize_medicine`, `allocate_fefo_batches`, `allocate_fefo_tablets`, `atomic_deduct_batch` (batch expiry comparisons).
+- The model defaults (`created_at`, `order_date`, ...) already go through `clock`, so rows written by these areas get Cairo timestamps; only the date comparisons above are affected.
+- Frontend: `MedicinesPage.tsx` and `SuppliersPage.tsx` build default expiry dates from `new Date().toISOString()` (UTC date). Use `localIsoDate()` from `src/localDate.ts`.
 ## Authorization findings in teammate areas (auth bug hunt, read-only, not fixed)
 
 Probe: every route called with each role (admin, shift_manager, pharmacist, assistant, delivery, inventory_manager). The `delivery` role has pages only dashboard and hours, but these endpoints answer 200 for it (they only check "logged in"):
@@ -171,12 +182,12 @@ From the API contract audit (frontend calls vs backend endpoints). The wildcard-
 ## B. Measured response size for the unpaginated medicines list
 - 20 demo medicines = 29.9 KB per `/api/medicines` call (~1.5 KB per medicine with batches joined). At 5,000 medicines that is ~7.5 MB on every MedicinesPage/POS load.
 
-## Search in medicines, customers and POS (found in the search review, nothing changed)
+## Search in medicines, customers and POS (found in the search review; the server-side items below are fixed in the pagination + pg_trgm PR)
 Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backend/app/search.py` (`normalize_query`, `escape_like`) and `frontend/src/searchText.ts` (`matchesSearch`).
-- `GET /api/medicines` (`core.py:559`, `list_medicines`) and `GET /api/customers` (`operations.py:1219`): `search` goes into `ILIKE '%...%'` unescaped, so `%` and `_` typed by a person are wildcards ("50%" matches everything starting with 50). Use `escape_like(normalize_query(search))` with `escape="\\"`.
-- Same endpoints: no Arabic-Indic digit handling, so a barcode or phone typed as ٠١٠١٢٣ finds nothing. `normalize_query` fixes the query side. Phone numbers stored with spaces or `+20` also do not match a plain digit query.
+- ✅ FIXED (escape). `GET /api/medicines` and `GET /api/customers`: `search` went into `ILIKE '%...%'` unescaped, so `%` and `_` typed by a person are wildcards ("50%" matches everything starting with 50). Use `escape_like(normalize_query(search))` with `escape="\\"`.
+- ✅ FIXED (digits, via `normalize_query`; still open: phone numbers stored with spaces or `+20`). Same endpoints: there was no Arabic-Indic digit handling, so a barcode or phone typed as ٠١٠١٢٣ finds nothing. `normalize_query` fixes the query side. Phone numbers stored with spaces or `+20` also do not match a plain digit query.
 - Same endpoints: no Arabic letter folding, so "ايبوبروفين" does not find "إيبوبروفين". Needs either a normalized search column (migration) or client-side matching with `matchesSearch`.
-- `list_medicines` returns every match with all batches joined and no limit. Fine for a small catalogue, slow for a large one: add a `limit` and paging, or a lighter list shape for the search dropdown.
+- ✅ FIXED. `list_medicines` now pages: `limit` (default 100, max 500) and `offset`, ordered by name then id, total in the `X-Total-Count` header. Medicines page has "عرض المزيد"; POS, branches, suppliers and barcode pages read all pages through `fetchAllMedicines` (`frontend/src/api.ts`). pg_trgm indexes: migration 0009, see `docs/performance-review.md`.
 - `POSPage.tsx:316` (`filteredMeds`) and `:333` (`custMatches`): client-side `toLowerCase().includes()` on the full list, so the same Arabic folding gap applies, and `m.barcode.includes(q)` does not accept Arabic-Indic digits. Replace with `matchesSearch(...)` per field. A stale-response race does not exist there (filter is local), but the medicine and customer lists are only as fresh as the last load.
 - `CustomersPage.tsx` / `MedicinesPage.tsx` `search` state: not checked for stale responses when it triggers a server call. If it does, use the same load-counter pattern as `SecurityBackupPage.tsx` (`loadSeq`).
 
@@ -199,7 +210,8 @@ Shared fix already on main: `apiRequest` times out, passes caller aborts through
 - `new Date().toISOString().slice(0, 10)` (or `.slice(0, 7)`) gives the UTC day. In Egypt (UTC+2, UTC+3 in summer time) it returns yesterday between 00:00 and 02:00/03:00, and the previous month on the 1st. Use `localIsoDate()` / `localIsoMonth()` from `frontend/src/localDate.ts`. FIXED on the Reports, Advances, Employees, Hours, Medicines and Suppliers pages (guarded by `localDate.test.ts`).
 - Analytics `most_sold` / `least_sold` / category `units` add `SaleItem.quantity` across units, so a tablet sale counts like a whole box. Ranking is skewed toward loose-tablet products. Needs a decision on the unit shown (boxes plus loose tablets, as the product movement card does).
 
-## Medicines CSV import: 500 errors and bad values (data-transfer bug hunt, read-only, not fixed)
+## Medicines CSV import: 500 errors and bad values (FIXED, owner opened this area)
+Fixed in `import_medicines_csv`: duplicate barcodes in the file give a 400 naming both rows, non-finite or huge prices give a 400 with the row, existing barcodes are looked up in batches of 500, and the upload is read in 256 KB chunks with a hard 5 MB cap. Tests: `backend/tests/test_medicines_csv_import.py`. The list below is the original finding.
 `POST /api/medicines/import/csv` in `backend/app/routers/core.py` (`import_medicines_csv`). Reproduced on a fresh sqlite DB with the owner token:
 - Same barcode twice in one file: the lookup `db.query(Medicine).filter(barcode == ...)` does not see the first row (the session has autoflush off), so both rows are added and the commit raises `IntegrityError`. The client gets an unhandled 500 and nothing is imported. Fix: remember barcodes already seen in the file (dict barcode -> Medicine) and update that object, or `db.flush()` after each add.
 - `purchase_price` = `nan`: `float("nan")` passes the `< 0` check, then the commit fails with a NOT NULL `IntegrityError` (500). Fix: reject with `math.isfinite`.
@@ -218,9 +230,9 @@ Also in my lane, not fixed (low risk): POST /api/notifications/scan can be run b
 
 # Money columns still FLOAT (medicines, stock, POS, customers lanes)
 
-`0007_money_numeric` converted the employee/finance money columns to NUMERIC. These stay `Float` because they belong to other lanes. Owner approved Float to Numeric for all money (so this is wanted, only the owner of these tables should do it).
+`0010_money_numeric` converted the employee/finance money columns to NUMERIC. These stay `Float` because they belong to other lanes. Owner approved Float to Numeric for all money (so this is wanted, only the owner of these tables should do it).
 
-How to convert them: in `backend/app/models.py` change `Column(Float, ...)` to `Column(Money, ...)` (2 decimals) or `Column(Price, ...)` (4 decimals, per-unit price or cost); add the `(table, column, scale)` rows to a new revision modelled on `migrations/versions/0007_money_numeric.py`; rehearse with `scripts/money_totals.py` before and after (totals must match), on SQLite and PostgreSQL, with a backup first. `asdecimal=False` keeps Python floats, so routers and the API do not change.
+How to convert them: in `backend/app/models.py` change `Column(Float, ...)` to `Column(Money, ...)` (2 decimals) or `Column(Price, ...)` (4 decimals, per-unit price or cost); add the `(table, column, scale)` rows to a new revision modelled on `migrations/versions/0010_money_numeric.py`; rehearse with `scripts/money_totals.py` before and after (totals must match), on SQLite and PostgreSQL, with a backup first. `asdecimal=False` keeps Python floats, so routers and the API do not change.
 
 | Table | Columns | Suggested type |
 |---|---|---|

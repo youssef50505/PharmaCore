@@ -10,12 +10,13 @@ from datetime import datetime, timedelta
 from sqlalchemy import text
 
 from .database import IS_SQLITE
+from . import clock
 
 DUP_WINDOW_SECONDS = 10
 
 
 def window_start() -> datetime:
-    return datetime.now() - timedelta(seconds=DUP_WINDOW_SECONDS)
+    return clock.now() - timedelta(seconds=DUP_WINDOW_SECONDS)
 
 
 def pg_serialize(db, key: str) -> None:

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest, setActiveUserId, getStoredToken, setStoredToken } from './api';
+import { apiRequest, fetchAllMedicines, setActiveUserId, getStoredToken, setStoredToken } from './api';
 
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -139,5 +139,34 @@ describe('stale 401 after a user switch', () => {
     expect(keys[2]).toBe('mine');
     expect(keys[3]).toBeUndefined();
     expect(keys[4]).toBeUndefined();
+  });
+});
+
+describe('paged medicines', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  it('exposes X-Total-Count through the meta argument', async () => {
+    (fetch as any).mockResolvedValueOnce(
+      new Response('[]', { status: 200, headers: { 'content-type': 'application/json', 'X-Total-Count': '1234' } })
+    );
+    const meta: { total?: number } = {};
+    await apiRequest('/api/medicines?limit=100', {}, meta);
+    expect(meta.total).toBe(1234);
+  });
+
+  it('fetchAllMedicines reads every page until a short one', async () => {
+    const full = Array.from({ length: 500 }, (_, i) => ({ id: i }));
+    (fetch as any)
+      .mockResolvedValueOnce(jsonResponse(200, full))
+      .mockResolvedValueOnce(jsonResponse(200, [{ id: 500 }]));
+    const all = await fetchAllMedicines('branch_id=2');
+    expect(all).toHaveLength(501);
+    const urls = (fetch as any).mock.calls.map((c: any[]) => String(c[0]));
+    expect(urls[0]).toContain('branch_id=2');
+    expect(urls[0]).toContain('limit=500');
+    expect(urls[0]).toContain('offset=0');
+    expect(urls[1]).toContain('offset=500');
   });
 });

@@ -18,6 +18,7 @@ from app.main import app  # noqa: E402
 from app.models import AuditLog, Expense, Medicine, MedicineBatch, Sale, SystemSetting, User  # noqa: E402
 from app.routers.admin import EXPENSE_CATEGORIES  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class LockedWriteTests(unittest.TestCase):
@@ -48,7 +49,7 @@ class LockedWriteTests(unittest.TestCase):
         try:
             b = (db.query(MedicineBatch).join(Medicine, Medicine.id == MedicineBatch.medicine_id)
                  .filter(MedicineBatch.branch_id == branch, MedicineBatch.status == "active", MedicineBatch.quantity > 5,
-                         MedicineBatch.expiry_date > date.today(), Medicine.requires_prescription == False).first())
+                         MedicineBatch.expiry_date > clock.today(), Medicine.requires_prescription == False).first())
             mid = b.medicine_id
         finally:
             db.close()

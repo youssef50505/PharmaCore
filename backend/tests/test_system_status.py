@@ -22,6 +22,7 @@ from app.main import app  # noqa: E402
 from app.models import AuditLog  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 from app.system_status import migration_state, record_server_error  # noqa: E402
+from app import clock
 
 
 def login(c, user, pw):
@@ -86,7 +87,7 @@ class SystemStatusTests(unittest.TestCase):
         db = SessionLocal()
         try:
             db.add(AuditLog(username="system", action="SERVER_ERROR", severity="error",
-                            details="old", created_at=datetime.now() - timedelta(hours=30)))
+                            details="old", created_at=clock.now() - timedelta(hours=30)))
             db.commit()
         finally:
             db.close()

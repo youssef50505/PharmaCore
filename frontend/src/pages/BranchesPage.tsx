@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Building2, ArrowLeftRight, Plus, X } from 'lucide-react';
-import { apiRequest } from '../api';
+import { apiRequest, fetchAllMedicines } from '../api';
 import { useApp } from '../context/AppContext';
 import { useSubmitGuard } from '../useSubmitGuard';
 import { formatNum } from '../i18n';
@@ -34,7 +34,7 @@ export const BranchesPage: React.FC = () => {
     try {
       const [tr, meds] = await Promise.all([
         apiRequest<any[]>('/api/branches/transfers'),
-        apiRequest<MedicineItem[]>('/api/medicines'),
+        fetchAllMedicines<MedicineItem>(),
       ]);
       setTransfers(tr);
       setMedicines(meds);

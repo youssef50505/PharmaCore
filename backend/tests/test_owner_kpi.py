@@ -16,6 +16,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Sale, SaleItem, Shift, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 def sale(db, n, user, when, total, method="cash", status="completed"):
@@ -36,7 +37,7 @@ class OwnerKpiTests(unittest.TestCase):
             cash = db.query(User).filter(User.username == "cashier").first()
             ph = db.query(User).filter(User.username == "pharmacist").first()
             cls.cash_id = cash.id
-            now = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+            now = clock.now().replace(hour=12, minute=0, second=0, microsecond=0)
             sale(db, 1, cash, now, 100, "cash")
             sale(db, 2, cash, now, 50, "card")
             sale(db, 3, ph, now, 250, "cash")

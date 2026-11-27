@@ -47,7 +47,9 @@ export function newIdempotencyKey(): string {
 
 export async function apiRequest<T = any>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  // optional out-parameter: filled with the X-Total-Count header of paginated lists
+  meta?: { total?: number }
 ): Promise<T> {
   const token = getStoredToken();
   const headers: Record<string, string> = {
@@ -168,6 +170,11 @@ export async function apiRequest<T = any>(
     window.dispatchEvent(new Event('pharmacore:sessions-changed'));
   }
 
+  if (meta) {
+    const total = Number(res.headers.get('X-Total-Count'));
+    if (res.headers.get('X-Total-Count') != null && Number.isFinite(total)) meta.total = total;
+  }
+
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {
     try {
@@ -182,6 +189,26 @@ export async function apiRequest<T = any>(
     }
   }
   return (await res.text()) as unknown as T;
+}
+
+export const MEDICINES_PAGE_SIZE = 100;
+const MEDICINES_MAX_PAGE = 500;
+
+/**
+ * Every medicine, for screens that need the whole catalogue (POS, pickers). The list endpoint is paged,
+ * so this reads it page by page (500 at a time) until a short page comes back.
+ */
+export async function fetchAllMedicines<T = any>(query = '', options: RequestInit = {}): Promise<T[]> {
+  const all: T[] = [];
+  for (let offset = 0; ; offset += MEDICINES_MAX_PAGE) {
+    const qs = new URLSearchParams(query);
+    qs.set('limit', String(MEDICINES_MAX_PAGE));
+    qs.set('offset', String(offset));
+    const page = await apiRequest<T[]>(`/api/medicines?${qs.toString()}`, options);
+    all.push(...page);
+    if (!Array.isArray(page) || page.length < MEDICINES_MAX_PAGE) break;
+  }
+  return all;
 }
 
 export async function apiDownload(path: string, fallbackFilename: string) {

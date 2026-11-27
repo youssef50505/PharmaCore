@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError
 
 from app.database import Base, SessionLocal, engine
+from app import clock  # noqa: E402
 from app.main import app
 from app.models import Branch, Expense, IdempotencyKey, PayrollBonus, User
 from app.seed import seed_database
@@ -82,7 +83,7 @@ class IdempotencyTests(unittest.TestCase):
         db = SessionLocal()
         try:
             row = db.query(IdempotencyKey).filter(IdempotencyKey.key == "k-old").first()
-            row.expires_at = datetime.now() - timedelta(hours=1)
+            row.expires_at = clock.now() - timedelta(hours=1)
             db.commit()
         finally:
             db.close()

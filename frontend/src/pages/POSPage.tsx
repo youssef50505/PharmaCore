@@ -15,7 +15,7 @@ import {
   Loader2,
   Keyboard,
 } from 'lucide-react';
-import { apiDownload, apiRequest } from '../api';
+import { apiDownload, apiRequest, fetchAllMedicines } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem, SaleRecord } from '../types';
 import { MedImage } from '../components/MedImage';
@@ -205,7 +205,7 @@ export const POSPage: React.FC = () => {
 
   const loadData = async () => {
     const [meds, custs, sales] = await Promise.all([
-      apiRequest<MedicineItem[]>(`/api/medicines?branch_id=${activeBranchId}`),
+      fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`),
       apiRequest<any[]>('/api/customers'),
       apiRequest<SaleRecord[]>(`/api/sales?branch_id=${activeBranchId}&limit=40`),
     ]);

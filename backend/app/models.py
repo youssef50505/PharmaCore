@@ -15,8 +15,10 @@ from sqlalchemy import (
     event,
     text,
 )
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import relationship
 from .database import Base
+from . import clock
 from . import db_constraints
 
 
@@ -28,7 +30,7 @@ Price = Numeric(14, 4, asdecimal=False)
 
 
 def local_now() -> datetime:
-    return datetime.now()
+    return clock.now()
 
 
 class SequenceCounter(Base):
@@ -139,7 +141,7 @@ class Attendance(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
-    work_date = Column(Date, default=date.today)
+    work_date = Column(Date, default=clock.today)
     check_in = Column(DateTime, nullable=True)
     check_out = Column(DateTime, nullable=True)
     shift_name = Column(String(60), default="Morning")
@@ -271,7 +273,7 @@ class StockMovement(Base):
     reference_id = Column(Integer, nullable=True)
     reason = Column(String(255), default="")
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    session_id = Column(Integer, nullable=True, index=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
     created_at = Column(DateTime, default=local_now, index=True)
 
     medicine = relationship("Medicine")
@@ -290,7 +292,7 @@ class PurchaseOrder(Base):
     status = Column(String(30), default="pending")  # pending, partial, received, cancelled
     total_amount = Column(Money, default=0.0)
     paid_amount = Column(Money, default=0.0)
-    order_date = Column(Date, default=date.today)
+    order_date = Column(Date, default=clock.today)
     expected_date = Column(Date, nullable=True)
     received_date = Column(Date, nullable=True)
     notes = Column(Text, default="")
@@ -331,7 +333,8 @@ class SupplierPayment(Base):
     reference_no = Column(String(80), default="")
     notes = Column(String(255), default="")
     paid_by = Column(Integer, ForeignKey("users.id"), nullable=True)
-    session_id = Column(Integer, nullable=True, index=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True, index=True)  # drawer the cash came from
     paid_at = Column(DateTime, default=local_now)
 
     supplier = relationship("Supplier")
@@ -396,7 +399,7 @@ class Sale(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
     cashier_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    session_id = Column(Integer, nullable=True, index=True)  # work session (shared device) that made the sale
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)  # work session (shared device) that made the sale
     subtotal = Column(Float, nullable=False, default=0.0)
     discount_amount = Column(Float, default=0.0)
     tax_amount = Column(Float, default=0.0)
@@ -413,7 +416,7 @@ class Sale(Base):
     customer_phone = Column(String(40), default="")
     customer_address = Column(String(255), default="")
     order_type = Column(String(20), default="pickup")
-    driver_id = Column(Integer, nullable=True)
+    driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="RESTRICT"), nullable=True)
     driver_name = Column(String(140), default="")
     created_at = Column(DateTime, default=local_now, index=True)
 
@@ -454,10 +457,10 @@ class Expense(Base):
     description = Column(String(255), nullable=False)
     amount = Column(Money, nullable=False)
     payment_method = Column(String(40), default="cash")
-    expense_date = Column(Date, default=date.today, index=True)
+    expense_date = Column(Date, default=clock.today, index=True)
     reference_no = Column(String(80), default="")
     recorded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
-    session_id = Column(Integer, nullable=True, index=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
     created_at = Column(DateTime, default=local_now)
 
     branch = relationship("Branch")
@@ -507,8 +510,8 @@ class AuditLog(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    session_id = Column(Integer, nullable=True, index=True)
-    branch_id = Column(Integer, nullable=True)  # the acting user's branch when it happened
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id", ondelete="RESTRICT"), nullable=True)  # the acting user's branch when it happened
     username = Column(String(60), default="system")
     action = Column(String(80), nullable=False, index=True)
     entity_type = Column(String(60), default="")
@@ -610,8 +613,8 @@ class Shift(Base):
     reopened_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     reopened_at = Column(DateTime, nullable=True)
     reopen_reason = Column(String(255), default="")
-    opened_session_id = Column(Integer, nullable=True)
-    closed_session_id = Column(Integer, nullable=True)
+    opened_session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True)
+    closed_session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True)
 
     branch = relationship("Branch")
     opener = relationship("User", foreign_keys=[opened_by])
@@ -713,12 +716,12 @@ class CashOutRequest(Base):
     amount = Column(Money, nullable=False)
     reference_no = Column(String(80), default="")
     requested_by = Column(Integer, ForeignKey("users.id"), nullable=False)
-    session_id = Column(Integer, nullable=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True)
     status = Column(String(20), default="pending", index=True)  # pending, approved, rejected, cancelled, expired
     decided_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     decided_at = Column(DateTime, nullable=True)
     decision_note = Column(String(255), default="")
-    expense_id = Column(Integer, nullable=True)
+    expense_id = Column(Integer, ForeignKey("expenses.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=local_now)
 
     requester = relationship("User", foreign_keys=[requested_by])
@@ -731,3 +734,15 @@ def _rota_constraint_ddl(target, connection, **kw):
 
 
 event.listen(RotaEntry.__table__, "after_create", _rota_constraint_ddl)
+
+
+def _trgm_search_ddl(target, connection, **kw):
+    """Fresh PostgreSQL installs get the search indexes once both tables exist (existing ones use migration 0006)."""
+    if connection.dialect.name == "postgresql":
+        from . import search_indexes
+        names = set(sa_inspect(connection).get_table_names())
+        if set(search_indexes.TRGM_COLUMNS) <= names:
+            search_indexes.create_all(connection)
+
+
+event.listen(Base.metadata, "after_create", _trgm_search_ddl)

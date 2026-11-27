@@ -7,6 +7,7 @@ from app.database import Base, SessionLocal, engine
 from app.main import app
 from app.models import AuditLog, PayrollBonus, User
 from app.seed import seed_database
+from app import clock
 
 
 class PayrollBonusTests(unittest.TestCase):
@@ -33,7 +34,7 @@ class PayrollBonusTests(unittest.TestCase):
 
     def test_0_month_lock(self):
         h = self.h["admin"]
-        cur = date.today().strftime("%Y-%m")
+        cur = clock.today().strftime("%Y-%m")
         self.assertEqual(self.c.post("/api/payroll/lock", json={"month": cur}, headers=h).status_code, 409)  # not finished
         self.assertEqual(self.c.post("/api/payroll/lock", json={"month": "2025-13"}, headers=h).status_code, 422)
         self.assertEqual(self.c.post("/api/payroll/lock", json={"month": "2025-10"}, headers=self.h["shift"]).status_code, 403)
@@ -54,7 +55,7 @@ class PayrollBonusTests(unittest.TestCase):
         self.assertTrue({"PAYROLL_MONTH_LOCKED", "PAYROLL_MONTH_UNLOCKED"} <= acts)
 
     def test_1_set_and_report(self):
-        month = date.today().strftime("%Y-%m")
+        month = clock.today().strftime("%Y-%m")
         r = self.c.put("/api/payroll/bonus", json={"user_id": self.uid, "month": month, "amount": 500, "note": "مبيعات ممتازة"}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 200, r.text)
         rep = self.c.get(f"/api/attendance/report?month={month}", headers=self.h["admin"]).json()
@@ -69,7 +70,7 @@ class PayrollBonusTests(unittest.TestCase):
             db.close()
 
     def test_2_update_same_month(self):
-        month = date.today().strftime("%Y-%m")
+        month = clock.today().strftime("%Y-%m")
         r = self.c.put("/api/payroll/bonus", json={"user_id": self.uid, "month": month, "amount": 750, "note": "زيادة"}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 200, r.text)
         db = SessionLocal()
@@ -81,7 +82,7 @@ class PayrollBonusTests(unittest.TestCase):
             db.close()
 
     def test_3_owner_only_and_hidden_from_others(self):
-        month = date.today().strftime("%Y-%m")
+        month = clock.today().strftime("%Y-%m")
         r = self.c.put("/api/payroll/bonus", json={"user_id": self.uid, "month": month, "amount": 100}, headers=self.h["shift"])
         self.assertEqual(r.status_code, 403)
         rep = self.c.get(f"/api/attendance/report?month={month}", headers=self.h["shift"]).json()
@@ -89,7 +90,7 @@ class PayrollBonusTests(unittest.TestCase):
         self.assertNotIn("month_sales", rep["employees"][0])
 
     def test_4_validation(self):
-        month = date.today().strftime("%Y-%m")
+        month = clock.today().strftime("%Y-%m")
         self.assertEqual(self.c.put("/api/payroll/bonus", json={"user_id": 999999, "month": month, "amount": 100}, headers=self.h["admin"]).status_code, 404)
         self.assertEqual(self.c.put("/api/payroll/bonus", json={"user_id": self.uid, "month": month, "amount": -50}, headers=self.h["admin"]).status_code, 422)
 

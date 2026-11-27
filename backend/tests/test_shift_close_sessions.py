@@ -11,6 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from sqlalchemy import text  # noqa: E402
+
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Shift, ShiftHandover, ShiftMember, SystemSetting, WorkSession  # noqa: E402
@@ -35,6 +37,9 @@ class ShiftCloseSessions(unittest.TestCase):
 
     def run_case(self, mode):
         db = SessionLocal()
+        for _t in ("audit_logs", "sales", "expenses", "supplier_payments", "stock_movements", "cash_out_requests"):
+            db.execute(text(f"UPDATE {_t} SET session_id = NULL"))
+        db.execute(text("UPDATE shifts SET opened_session_id = NULL, closed_session_id = NULL"))
         db.query(WorkSession).delete(); db.query(ShiftHandover).delete(); db.query(ShiftMember).delete(); db.query(Shift).delete()
         db.merge(SystemSetting(key="shared_device_mode", value=mode))
         db.commit(); db.close()

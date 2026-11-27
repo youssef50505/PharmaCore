@@ -15,10 +15,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import sessions as S  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, SystemSetting, User, WorkSession  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 DEV = "counter-1"
 
@@ -43,6 +46,10 @@ class DayFlowTests(unittest.TestCase):
         S.reset_sweep_throttle()
         db = SessionLocal()
         db.query(Attendance).delete()
+        # New in 0006: audit/history rows point at the session, so clear the pointers first.
+        for _t in ("audit_logs", "sales", "expenses", "supplier_payments", "stock_movements", "cash_out_requests"):
+            db.execute(text(f"UPDATE {_t} SET session_id = NULL"))
+        db.execute(text("UPDATE shifts SET opened_session_id = NULL, closed_session_id = NULL"))
         db.query(WorkSession).delete()
         db.merge(SystemSetting(key="shared_device_mode", value="true"))
         db.merge(SystemSetting(key="session_idle_lock_minutes", value="10"))
@@ -86,7 +93,7 @@ class DayFlowTests(unittest.TestCase):
         self.assertIn(self.c.get("/api/auth/me", headers=self.hdr(tok_c)).status_code, (401, 403))
         self.assertEqual(self.c.get("/api/auth/me", headers=self.hdr(tok_p)).status_code, 200)
         # 3. the pharmacist locks (last activity 4 min ago): counting stops there
-        r = self.c.post("/api/sessions/lock", json={"last_activity_at": (datetime.now() - timedelta(minutes=4)).isoformat()}, headers=self.hdr(tok_p))
+        r = self.c.post("/api/sessions/lock", json={"last_activity_at": (clock.now() - timedelta(minutes=4)).isoformat()}, headers=self.hdr(tok_p))
         self.assertEqual(r.json()["status"], "locked")
         self.assertEqual(self.open_count("pharmacist"), 0)
         # nobody else can unlock it
@@ -100,8 +107,8 @@ class DayFlowTests(unittest.TestCase):
         # 5. the pharmacist walks away: idle sweep closes it at last activity + grace, flagged idle_timeout
         db = SessionLocal()
         s = db.query(WorkSession).filter(WorkSession.user_id == self.ids["pharmacist"], WorkSession.status == "open").first()
-        s.started_at = datetime.now() - timedelta(minutes=40)
-        s.last_activity_at = datetime.now() - timedelta(minutes=30)
+        s.started_at = clock.now() - timedelta(minutes=40)
+        s.last_activity_at = clock.now() - timedelta(minutes=30)
         db.commit()
         db.close()
         r = self.c.get("/api/auth/me", headers=self.hdr(tok_p2))

@@ -1,6 +1,7 @@
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import List, Optional
+from ..search import escape_like, normalize_query
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, update
 from sqlalchemy.orm import Session, joinedload
@@ -38,6 +39,7 @@ from ..schemas import (
 )
 from ..security import get_current_user, log_audit, require_roles
 from ..services import D, get_settings_dict, money_float, money_round, next_sequence_number, payment_terms_days
+from .. import clock
 
 router = APIRouter()
 
@@ -735,7 +737,7 @@ def _po_received_value(po) -> Decimal:
 def _payables_aging(db: Session) -> list:
     """Per-supplier payable buckets by due date (receipt date + payment terms).
     On-account payments are allocated to the oldest open POs first (FIFO)."""
-    today = date.today()
+    today = clock.today()
     out = []
     for sup in db.query(Supplier).filter(Supplier.is_active == True).all():
         bal = D(sup.balance_due)
@@ -810,7 +812,7 @@ def payables_aging(
             _payables(db)
             db.commit()
     return {
-        "as_of": date.today().isoformat(),
+        "as_of": clock.today().isoformat(),
         "overdue_total": money_float(overdue_total),
         "suppliers": aging,
     }
@@ -914,7 +916,7 @@ def create_purchase_order(
         raise HTTPException(status_code=400, detail="Purchase order must contain at least one item.")
     with WRITE_LOCK:
         seq_val = next_sequence_number(db, "po", start_at=102)
-        po_number = f"PO-{date.today().year}-{seq_val:04d}"
+        po_number = f"PO-{clock.today().year}-{seq_val:04d}"
         total = money_float(sum((D(i.quantity_ordered) * D(i.unit_cost) for i in payload.items), Decimal("0")))
 
         po = PurchaseOrder(
@@ -924,8 +926,8 @@ def create_purchase_order(
             status="pending",
             total_amount=total,
             paid_amount=0.0,
-            order_date=date.today(),
-            expected_date=payload.expected_date or (date.today() + timedelta(days=3)),
+            order_date=clock.today(),
+            expected_date=payload.expected_date or (clock.today() + timedelta(days=3)),
             notes=payload.notes,
             created_by=current_user.id,
             items=[
@@ -962,7 +964,7 @@ def receive_purchase_order(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_purchase_access),
 ):
-    today = date.today()
+    today = clock.today()
     if not payload.items:
         raise HTTPException(status_code=400, detail="Nothing to receive: add at least one item.")
     with WRITE_LOCK:
@@ -1197,7 +1199,14 @@ def record_supplier_payment(
             if amt > po_open:
                 raise HTTPException(status_code=400, detail=f"Payment exceeds what is still owed on {po.po_number} ({float(max(po_open, Decimal('0'))):.2f} EGP). Pay on account without a PO for the rest.")
 
+        pay_branch = payload.branch_id or current_user.branch_id
+        if pay_branch is None:
+            main_b = db.query(Branch).filter(Branch.is_main == True).first()
+            pay_branch = main_b.id if main_b else None
+        if pay_branch is not None and not db.query(Branch.id).filter(Branch.id == pay_branch).first():
+            raise HTTPException(status_code=404, detail="Branch not found.")
         pay = SupplierPayment(
+            branch_id=pay_branch,
             supplier_id=payload.supplier_id,
             purchase_order_id=payload.purchase_order_id,
             amount=money_float(amt),
@@ -1226,12 +1235,13 @@ def list_customers(
     current_user: User = Depends(get_current_user),
 ):
     q = db.query(Customer).filter(Customer.is_active == True)
-    if search.strip():
-        like = f"%{search.strip()}%"
+    term = normalize_query(search)
+    if term:
+        like = f"%{escape_like(term)}%"
         import re as _re
-        conds = [Customer.name_en.ilike(like), Customer.name_ar.ilike(like), Customer.phone.ilike(like), Customer.address.ilike(like)]
+        conds = [c.ilike(like, escape="\\") for c in (Customer.name_en, Customer.name_ar, Customer.phone, Customer.address)]
         # Customer code = sequential number (the id: 1, 2, 3...): searching "7" finds customer #7 exactly
-        m_code = _re.match(r"^\s*#?0*(\d+)\s*$", search.strip(), _re.I)
+        m_code = _re.match(r"^\s*#?0*(\d+)\s*$", term, _re.I)
         if m_code:
             conds.append(Customer.id == int(m_code.group(1)))
         q = q.filter(or_(*conds))

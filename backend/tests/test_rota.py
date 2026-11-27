@@ -16,6 +16,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, AuditLog, Leave, RotaEntry, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 def _xlsx_text(data: bytes) -> bytes:
@@ -106,7 +107,7 @@ class RotaTests(unittest.TestCase):
         db = SessionLocal()
         u = db.query(User).filter(User.id == self.cashier).first()
         u.weekly_off = "Friday"
-        monday = date.today() - timedelta(days=date.today().weekday())
+        monday = clock.today() - timedelta(days=clock.today().weekday())
         db.add(Leave(user_id=self.cashier, branch_id=u.branch_id or 1, date_from=monday + timedelta(days=2), date_to=monday + timedelta(days=2), kind="vacation"))
         db.commit()
         db.close()
