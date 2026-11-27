@@ -58,11 +58,11 @@ class ManageStaffScopeTests(unittest.TestCase):
         other = self.me["inventory"]["branch_id"]  # Maadi branch, not the shift manager's
         self.assertNotEqual(other, self.me["shift"]["branch_id"])
         body = {"username": "far_user", "password": "secret99", "full_name_en": "F", "full_name_ar": "F",
-                "role": "cashier", "branch_id": other}
+                "role": "assistant", "branch_id": other}
         self.assertEqual(self.send("shift", "POST", "/api/users", body).status_code, 403)
 
     def test_shift_manager_create_defaults_to_own_branch(self):
-        body = {"username": "branch_default_user", "password": "secret99", "full_name_en": "B", "full_name_ar": "B", "role": "cashier"}
+        body = {"username": "branch_default_user", "password": "secret99", "full_name_en": "B", "full_name_ar": "B", "role": "assistant"}
         r = self.send("shift", "POST", "/api/users", body)
         self.assertEqual(r.status_code, 200, r.text)
         users = self.send("admin", "GET", "/api/users").json()
@@ -74,7 +74,7 @@ class ManageStaffScopeTests(unittest.TestCase):
             return db.query(User).filter(User.username == username).first().id
 
     def _ensure_local_user(self):
-        body = {"username": "local_user", "password": "secret99", "full_name_en": "L", "full_name_ar": "L", "role": "cashier"}
+        body = {"username": "local_user", "password": "secret99", "full_name_en": "L", "full_name_ar": "L", "role": "assistant"}
         r = self.send("shift", "POST", "/api/users", body)
         self.assertIn(r.status_code, (200, 400), r.text)  # 400 = already created by an earlier test
         return self._user_id("local_user")
@@ -123,7 +123,7 @@ class BranchRequirementTests(unittest.TestCase):
         try:
             seed_database(db)
             db.add(User(username="lost", password_hash=__import__("app.security", fromlist=["hash_password"]).hash_password("lost12345"),
-                        full_name_en="Lost", full_name_ar="Lost", role="cashier", branch_id=None))
+                        full_name_en="Lost", full_name_ar="Lost", role="assistant", branch_id=None))
             db.commit()
         finally:
             db.close()
@@ -140,7 +140,7 @@ class BranchRequirementTests(unittest.TestCase):
         engine.dispose()
 
     def test_admin_creating_non_admin_without_branch_gets_arabic_400(self):
-        body = {"username": "nobranch1", "password": "secret99", "full_name_en": "N", "full_name_ar": "N", "role": "cashier"}
+        body = {"username": "nobranch1", "password": "secret99", "full_name_en": "N", "full_name_ar": "N", "role": "assistant"}
         r = self.client.post("/api/users", json=body, headers=self.admin)
         self.assertEqual(r.status_code, 400, r.text)
         self.assertIn("فرع", r.json()["detail"])
@@ -167,6 +167,6 @@ class BranchRequirementTests(unittest.TestCase):
         self.assertFalse(admin_row.get("needs_branch"), admin_row)
 
     def test_create_password_min_length_is_8(self):
-        body = {"username": "shortpw", "password": "short12", "full_name_en": "S", "full_name_ar": "S", "role": "cashier", "branch_id": 1}
+        body = {"username": "shortpw", "password": "short12", "full_name_en": "S", "full_name_ar": "S", "role": "assistant", "branch_id": 1}
         r = self.client.post("/api/users", json=body, headers=self.admin)
         self.assertEqual(r.status_code, 422, r.text)

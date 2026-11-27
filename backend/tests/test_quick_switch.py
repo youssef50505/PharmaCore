@@ -74,7 +74,7 @@ class QuickSwitchTests(unittest.TestCase):
     def test_switch_with_pin_returns_login_shape_and_audits(self):
         self.set_pin("cashier", "4821")
         h, admin = self.login("admin")
-        cashier_id = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["role"] == "cashier")
+        cashier_id = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["full_name_en"] == "Omar Khaled")
         calls = []
         spy = lambda db, a, b, req: calls.append((a.username, b.username))  # noqa: E731
         session_hooks.register_switch(spy)
@@ -169,7 +169,7 @@ class QuickSwitchTests(unittest.TestCase):
         self.assertTrue(rows)
         for row in rows:
             self.assertEqual(set(row), {"id", "full_name_en", "full_name_ar", "role", "has_pin", "needs_credential", "pin_only"})
-        self.assertTrue(next(x for x in rows if x["role"] == "cashier")["has_pin"])
+        self.assertTrue(next(x for x in rows if x["full_name_en"] == "Omar Khaled")["has_pin"])
         self.assertEqual(self.client.get("/api/auth/switch-roster").status_code, 401)
 
     def set_setting(self, value):
@@ -322,7 +322,7 @@ class QuickSwitchTests(unittest.TestCase):
             dev = {"X-Device-Id": "pc-race"}
             r = self.client.post("/api/auth/login", json={"username": "admin", "password": PW["admin"]}, headers=dev)
             h = {"Authorization": f"Bearer {r.json()['access_token']}", **dev}
-            cid = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["role"] == "cashier")
+            cid = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["full_name_en"] == "Omar Khaled")
             codes = []
 
             def go():
@@ -351,7 +351,7 @@ class QuickSwitchTests(unittest.TestCase):
     def test_owner_can_reset_pin_others_cannot(self):
         self.set_pin("cashier", "4821")
         h, _ = self.login("admin")
-        cid = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["role"] == "cashier")
+        cid = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["full_name_en"] == "Omar Khaled")
         hc, _ = self.login("cashier")
         self.assertEqual(self.client.delete(f"/api/auth/pin/{cid}", headers=hc).status_code, 403)
         self.assertEqual(self.client.delete(f"/api/auth/pin/{cid}", headers=h).status_code, 200)
