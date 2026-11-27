@@ -12,6 +12,7 @@ from app.modules.platform.backups import run_scheduled_backup_if_due
 from app.core.errors import AUTH_ERROR_RESPONSES, register_error_handlers
 from app.core.requestctx import RequestContextMiddleware, current_request_id
 from app.core.database import IS_SQLITE, Base, SessionLocal, engine
+from app.core.db_availability import RETRY_AFTER_SECONDS, UNAVAILABLE_BODY, is_database_unavailable
 from app.core.attribution import SessionAttributionMiddleware
 from app.core.idempotency import IdempotencyMiddleware
 from app.api.router_registry import register_routers
@@ -248,6 +249,13 @@ register_error_handlers(app)
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Every API error answers JSON. The traceback goes to the server log, never to the client."""
+    if is_database_unavailable(exc):
+        logger.error("database unavailable on %s %s rid=%s: %s", request.method, request.url.path, current_request_id(), type(exc).__name__)
+        return JSONResponse(
+            status_code=503,
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+            content={**UNAVAILABLE_BODY, "request_id": current_request_id()},
+        )
     logger.exception("unhandled error on %s %s rid=%s", request.method, request.url.path, current_request_id())
     record_server_error(request.method, request.url.path, current_request_id(), exc)
     return JSONResponse(
