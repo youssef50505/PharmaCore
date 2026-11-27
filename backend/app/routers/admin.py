@@ -1898,6 +1898,7 @@ AUDIT_GROUPS = {
     "prices": ("MEDICINE_PRICE",),
     "staff": ("USER_", "PASSWORD_", "LOGIN_"),
     "sessions": ("SESSION_",),
+    "cashouts": ("SHIFT_CASH_OUT",),
     "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "PO_"),
     "drivers": ("DRIVER_",),
     "attendance": ("ATTENDANCE_",),
@@ -1991,18 +1992,19 @@ def export_audit_logs(
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
     branch_id: Optional[int] = Query(default=None),
+    session_id: Optional[int] = Query(default=None),
     limit: int = Query(default=5000, ge=1, le=20000),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
     """Download the audit trail (same filters as the viewer) as CSV or Excel. Admin only."""
-    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None).limit(limit).all()
+    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None, session_id).limit(limit).all()
     ar = lang == "ar"
     sev_labels = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
     headers = (
-        ["التاريخ", "المستخدم", "الإجراء", "النوع", "العنصر", "الخطورة", "التفاصيل", "IP"]
+        ["التاريخ", "المستخدم", "الإجراء", "النوع", "العنصر", "الخطورة", "التفاصيل", "IP", "الجلسة"]
         if ar
-        else ["Date", "User", "Action", "Entity Type", "Entity ID", "Severity", "Details", "IP"]
+        else ["Date", "User", "Action", "Entity Type", "Entity ID", "Severity", "Details", "IP", "Session"]
     )
     rows = [
         [
@@ -2014,6 +2016,7 @@ def export_audit_logs(
             (sev_labels.get(l.severity, l.severity) if ar else l.severity),
             l.details,
             l.ip_address,
+            l.session_id if l.session_id is not None else "",
         ]
         for l in logs
     ]

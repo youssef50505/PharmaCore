@@ -230,6 +230,7 @@ export const SecurityBackupPage: React.FC = () => {
             <option value="prices">{lang === 'ar' ? 'تغيير الأسعار' : 'Price changes'}</option>
             <option value="staff">{lang === 'ar' ? 'الموظفين والدخول' : 'Staff and logins'}</option>
             <option value="sessions">{lang === 'ar' ? 'جلسات الجهاز (دخول/تبديل/قفل)' : 'Device sessions (login/switch/lock)'}</option>
+            <option value="cashouts">{lang === 'ar' ? 'مصروفات الدرج وموافقات المالك' : 'Drawer cash-outs and approvals'}</option>
             <option value="money">{lang === 'ar' ? 'المصروفات والموردين' : 'Money'}</option>
           </select>
           <select value={fAction} onChange={(e) => setFAction(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white max-w-[150px]">
