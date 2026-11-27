@@ -663,7 +663,7 @@ def set_medicine_image(
         row.data_url = data_url
     else:
         db.add(MedicineImage(medicine_id=medicine_id, data_url=data_url))
-    med.image_url = f"/api/medicines/{medicine_id}/image?v={int(datetime.now().timestamp())}"
+    med.image_url = f"/api/medicines/{medicine_id}/image?v={int(clock.now().timestamp())}"
     log_audit(db, "MEDICINE_IMAGE_SET", "medicine", str(medicine_id), "Box photo updated", user=current_user)
     db.commit()
     return {"image_url": med.image_url}
@@ -884,13 +884,13 @@ def create_medicine(
         if not branch_id:
             main_b = db.query(Branch).first()
             branch_id = main_b.id if main_b else 1
-        exp = payload.expiry_date or (date.today() + timedelta(days=365))
-        batch_status = "expired" if exp <= date.today() else "active"
+        exp = payload.expiry_date or (clock.today() + timedelta(days=365))
+        batch_status = "expired" if exp <= clock.today() else "active"
         batch = MedicineBatch(
             medicine_id=med.id,
             branch_id=branch_id,
-            batch_number=payload.batch_number or f"B{datetime.now().strftime('%y%m%d')}-{med.id}",
-            manufacture_date=payload.manufacture_date or date.today(),
+            batch_number=payload.batch_number or f"B{clock.now().strftime('%y%m%d')}-{med.id}",
+            manufacture_date=payload.manufacture_date or clock.today(),
             expiry_date=exp,
             quantity=payload.initial_quantity,
             initial_quantity=payload.initial_quantity,
@@ -1000,7 +1000,7 @@ def add_medicine_batch(
         initial_quantity=payload.quantity,
         purchase_price=money_float(D(payload.purchase_price)),
         selling_price=money_float(D(payload.selling_price)) if payload.selling_price is not None else med.selling_price,
-        status="expired" if payload.expiry_date <= date.today() else "active",
+        status="expired" if payload.expiry_date <= clock.today() else "active",
     )
     db.add(batch)
     db.flush()
@@ -1206,7 +1206,7 @@ def create_sale(
         change_amount = max(Decimal("0"), money_round(paid_dec - amount_due))
 
         seq_val = next_sequence_number(db, "invoice", start_at=1060)
-        invoice_number = f"INV-{date.today().year}-{seq_val}"
+        invoice_number = f"INV-{clock.today().year}-{seq_val}"
 
         order_type = "delivery" if (payload.order_type or "").lower() == "delivery" else "pickup"
         driver = None
@@ -1354,7 +1354,7 @@ def create_sale(
                     MedicineBatch.medicine_id == med.id,
                     MedicineBatch.branch_id == payload.branch_id,
                     MedicineBatch.status == "active",
-                    MedicineBatch.expiry_date > date.today(),
+                    MedicineBatch.expiry_date > clock.today(),
                 )
                 .scalar()
             )

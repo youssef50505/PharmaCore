@@ -101,12 +101,8 @@ The router-level `branch_scope` guard only checks a `branch_id` in the query str
 
 The new `app/clock.py` (`clock.now()`, `clock.today()`, zone from `PHARMACORE_TZ`, default Africa/Cairo) replaced `datetime.now()` / `date.today()` everywhere except the teammate areas below. On a UTC server these still use the server date, which is wrong between 00:00 and 02:00 Cairo time (03:00 in summer). Please switch them to `clock.today()` / `clock.now()` in your own PRs:
 
-## 22. Medicines, stock, POS, expirations still on `date.today()` / `datetime.now()`
-- `routers/core.py`: `set_medicine_image` (image cache-buster), `create_medicine` (default expiry, batch status, batch number, manufacture date), `add_medicine_batch` (expired vs active), `create_sale` (`INV-<year>` number, non-expired batch filter).
-- `routers/operations.py`: `inventory_overview`, `adjust_inventory`, `list_expirations`, `handle_expired_batch`, `return_to_supplier`.
-- `routers/admin.py`: `expiry_by_branch`, `create_stock_transfer`.
-- `services.py`: `serialize_medicine`, `allocate_fefo_batches`, `allocate_fefo_tablets`, `atomic_deduct_batch` (batch expiry comparisons).
-- The model defaults (`created_at`, `order_date`, ...) already go through `clock`, so rows written by these areas get Cairo timestamps; only the date comparisons above are affected.
+## 22. Medicines, stock, POS, expirations: backend lines DONE
+All the backend `date.today()` / `datetime.now()` calls listed here (core.py, operations.py, admin.py, services.py, returns.py) now use `clock.today()` / `clock.now()`. `test_clock_year_rollover.py` proves INV-/CN-/TR- numbers take the Cairo year at 23:30 UTC on 31 Dec. Only `security.py` keeps `datetime.now(timezone.utc)` on purpose (token expiry).
 - Frontend: `MedicinesPage.tsx` and `SuppliersPage.tsx` build default expiry dates from `new Date().toISOString()` (UTC date). Use `localIsoDate()` from `src/localDate.ts`.
 ## Authorization findings in teammate areas (auth bug hunt, read-only, not fixed)
 
