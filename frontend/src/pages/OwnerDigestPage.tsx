@@ -4,6 +4,7 @@ import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { formatEGP } from '../i18n';
 import { SkeletonList } from '../components/Skeleton';
+import { LoadError } from '../components/LoadError';
 
 interface Digest {
   period: string;
@@ -26,6 +27,7 @@ export const OwnerDigestPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const ar = lang === 'ar';
 
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     setLoading(true);
     const qs = `?period=${period}${branchId ? `&branch_id=${branchId}` : ''}`;
@@ -33,7 +35,7 @@ export const OwnerDigestPage: React.FC = () => {
       .then(setData)
       .catch(() => setData(null))
       .finally(() => setLoading(false));
-  }, [period, branchId]);
+  }, [period, branchId, tick]);
 
   const Stat = ({ icon: Icon, title, value, sub, tone }: { icon: any; title: string; value: string; sub?: string; tone?: string }) => (
     <div className={`rounded-2xl border p-4 ${tone || 'border-slate-200 bg-white'}`}>
@@ -84,9 +86,7 @@ export const OwnerDigestPage: React.FC = () => {
       {loading && <SkeletonList label={ar ? 'جاري تحميل الملخص' : 'Loading digest'} />}
 
       {!loading && !data && (
-        <div role="alert" className="bg-rose-50 rounded-2xl border border-rose-200 p-8 text-center text-rose-800 text-sm font-bold">
-          {ar ? 'تعذر تحميل الملخص. جرّب تاني.' : 'Could not load the digest. Try again.'}
-        </div>
+        <LoadError onRetry={() => setTick((t) => t + 1)} label={ar ? 'تعذر تحميل الملخص. جرّب تاني.' : 'Could not load the digest. Try again.'} />
       )}
 
       {!loading && data && (

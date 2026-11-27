@@ -5,6 +5,8 @@ import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { formatPct } from '../i18n';
 import { DailyClosing } from '../components/DailyClosing';
+import { LoadError } from '../components/LoadError';
+import { SkeletonList } from '../components/Skeleton';
 
 export const FinancePage: React.FC = () => {
   const { lang, pick, money, branches, selectedBranchId, notify } = useApp();
@@ -22,12 +24,24 @@ export const FinancePage: React.FC = () => {
     payment_method: 'cash',
   });
 
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  const retry = () => { setErr(''); setTick((t) => t + 1); };
   const load = async () => {
     const qs = new URLSearchParams({ days: String(days) });
     if (dFrom && dTo) { qs.set('date_from', dFrom); qs.set('date_to', dTo); }
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
-    const res = await apiRequest(`/api/finance/summary?${qs.toString()}`);
-    setData(res);
+    try {
+      setLoading(true);
+      setErr('');
+      const res = await apiRequest(`/api/finance/summary?${qs.toString()}`);
+      setData(res);
+    } catch (e: any) {
+      setErr(e?.message || 'load failed');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const shownExpenses: any[] = (data?.expenses || []).filter((e: any) =>
@@ -44,7 +58,7 @@ export const FinancePage: React.FC = () => {
 
   useEffect(() => {
     load();
-  }, [days, selectedBranchId, dFrom, dTo]);
+  }, [days, selectedBranchId, dFrom, dTo, tick]);
 
   const handleDelete = async (id: number) => {
     if (!window.confirm(lang === 'ar' ? 'حذف المصروف؟' : 'Delete this expense?')) return;
@@ -84,6 +98,8 @@ export const FinancePage: React.FC = () => {
   return (
     <div className="space-y-6">
       <DailyClosing />
+      {err && <LoadError onRetry={retry} />}
+      {!err && loading && !data && <SkeletonList label={ar ? 'جاري تحميل المالية' : 'Loading finance'} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
           {[7, 30, 90, 365].map((d) => (
@@ -173,6 +189,9 @@ export const FinancePage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {!loading && !err && shownExpenses.length === 0 && (
+                <tr><td colSpan={99} className="px-4 py-8 text-center text-slate-400 text-xs">{lang === 'ar' ? 'مفيش مصروفات في الفترة دي' : 'No expenses in this period'}</td></tr>
+              )}
               {data.branches.map((b: any) => (
                 <tr key={b.branch_id}>
                   <td className="px-4 py-2.5 text-xs font-medium whitespace-nowrap">{pick(b.name_en, b.name_ar)}</td>

@@ -4,6 +4,8 @@ import { Clock, LogIn, LogOut } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { OnNowPanel } from '../components/OnNowPanel';
+import { LoadError } from '../components/LoadError';
+import { SkeletonList } from '../components/Skeleton';
 import { PayslipButton } from '../components/PayslipButton';
 import { RotaCompare } from '../components/RotaCompare';
 import { MyRota } from '../components/MyRota';
@@ -41,17 +43,24 @@ export const HoursPage: React.FC = () => {
   const [report, setReport] = useState<any>(null);
   const canReport = !!user?.permissions?.view_staff;
 
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  const retry = () => { setErr(''); setTick((t) => t + 1); };
   const load = async () => {
     try {
+      setErr('');
       setData(await apiRequest<HoursData>(`/api/attendance/me?month=${month}`));
     } catch (e: any) {
-      notify(e.message, 'error');
+      setErr(e?.message || 'load failed');
+    } finally {
+      setLoading(false);
     }
   };
   useEffect(() => {
     load();
     if (canReport) apiRequest<any>(`/api/attendance/report?month=${month}`).then(setReport).catch(() => setReport(null));
-  }, [month, canReport]);
+  }, [month, canReport, tick]);
 
   const toggle = async () => {
     try {
@@ -64,6 +73,8 @@ export const HoursPage: React.FC = () => {
 
   return (
     <div className="space-y-5 max-w-5xl">
+      {err && <LoadError onRetry={retry} />}
+      {!err && loading && !data && <SkeletonList label={ar ? 'جاري تحميل ساعاتك' : 'Loading your hours'} />}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h3 className="font-bold text-slate-900 flex items-center gap-2"><Clock className="w-5 h-5 text-teal-700" />{ar ? 'ساعات عملي' : 'My Hours'}</h3>

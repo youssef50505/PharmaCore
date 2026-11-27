@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Wallet, PlayCircle, Lock, Repeat, Printer, ReceiptText } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { LoadError } from '../components/LoadError';
+import { SkeletonList } from '../components/Skeleton';
 
 const methodLabel: Record<string, { en: string; ar: string }> = {
   cash: { en: 'Cash', ar: 'كاش' },
@@ -40,18 +42,25 @@ export const ShiftsPage: React.FC = () => {
   const [rejectNote, setRejectNote] = useState<Record<number, string>>({});
 
   const qs = isOwner && selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  const retry = () => { setErr(''); setTick((t) => t + 1); };
   const load = async () => {
     try {
+      setErr('');
       const [c, h] = await Promise.all([apiRequest<any>(`/api/shifts/current${qs}`), apiRequest<any[]>(`/api/shifts${qs}`)]);
       setCur(c);
       setHistory(h);
     } catch (e: any) {
-      notify(e.message, 'error');
+      setErr(e?.message || 'load failed');
+    } finally {
+      setLoading(false);
     }
   };
   useEffect(() => {
     load();
-  }, [selectedBranchId]);
+  }, [selectedBranchId, tick]);
   useEffect(() => {
     // only roles that may list staff ask for the list (the others would get 403)
     if (!user?.permissions?.view_staff || !user?.permissions?.close_shift) return;
@@ -102,6 +111,8 @@ export const ShiftsPage: React.FC = () => {
         <h3 className="font-bold text-slate-900 flex items-center gap-2"><Wallet className="w-5 h-5 text-teal-700" />{ar ? 'الشفت والدرج' : 'Shift & Cash Drawer'}</h3>
         <p className="text-xs text-slate-500">{ar ? 'افتح الشفت، وفي آخره عدّ الدرج واقفل' : 'Open the shift, count the drawer at the end and close it'}</p>
       </div>
+      {err && <LoadError onRetry={retry} />}
+      {!err && loading && !cur && <SkeletonList label={ar ? 'جاري تحميل الشفت' : 'Loading shift'} />}
 
       {summary && <div data-testid="close-summary" className="rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-semibold p-4">{summary}</div>}
 

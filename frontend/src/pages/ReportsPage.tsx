@@ -4,6 +4,8 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGri
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { ProfitLoss } from '../components/ProfitLoss';
+import { LoadError } from '../components/LoadError';
+import { SkeletonList } from '../components/Skeleton';
 import { ProductMovement } from '../components/ProductMovement';
 
 const REPORT_EXPORTS = [
@@ -21,6 +23,10 @@ const REPORT_EXPORTS = [
 export const ReportsPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify, t } = useApp();
   const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  const retry = () => { setErr(''); setTick((t) => t + 1); };
   const [anFrom, setAnFrom] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 29);
@@ -41,8 +47,12 @@ export const ReportsPage: React.FC = () => {
     if (!anFrom || !anTo || anFrom > anTo) return;
     const qs = new URLSearchParams({ date_from: anFrom, date_to: anTo });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
-    apiRequest(`/api/reports/analytics?${qs.toString()}`).then(setData).catch((e) => notify(e.message, 'error'));
-  }, [selectedBranchId, anFrom, anTo]);
+    setLoading(true);
+    apiRequest(`/api/reports/analytics?${qs.toString()}`)
+      .then((d) => { setData(d); setErr(''); })
+      .catch((e: any) => setErr(e?.message || 'load failed'))
+      .finally(() => setLoading(false));
+  }, [selectedBranchId, anFrom, anTo, tick]);
 
   useEffect(() => {
     if (!isOwner || !anFrom || !anTo || anFrom > anTo) return;
@@ -167,6 +177,8 @@ export const ReportsPage: React.FC = () => {
       {/* Period filter */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
+          {err && <LoadError onRetry={retry} />}
+          {!err && loading && !data && <SkeletonList label={lang === 'ar' ? 'جاري تحميل التحليلات' : 'Loading analytics'} />}
           <h3 className="font-bold text-slate-900 text-sm">{lang === 'ar' ? 'تحليلات المبيعات' : 'Sales Analytics'}</h3>
           {data?.previous_period && (
             <p className="text-[11px] text-slate-500">

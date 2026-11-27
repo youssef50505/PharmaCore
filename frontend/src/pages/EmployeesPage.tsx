@@ -1,6 +1,8 @@
 import { formatNum } from '../i18n';
 import React, { useEffect, useState } from 'react';
 import { DialogBox } from '../components/DialogBox';
+import { LoadError } from '../components/LoadError';
+import { SkeletonList } from '../components/Skeleton';
 import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil, IdCard } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
@@ -84,9 +86,14 @@ export const EmployeesPage: React.FC = () => {
     setSettings(st);
   };
 
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  const retry = () => { setErr(''); setTick((t) => t + 1); };
   useEffect(() => {
-    load().catch((e) => notify(e.message, 'error'));
-  }, []);
+    setLoading(true);
+    load().then(() => setErr('')).catch((e: any) => setErr(e?.message || 'load failed')).finally(() => setLoading(false));
+  }, [tick]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -343,6 +350,8 @@ export const EmployeesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {err && <LoadError onRetry={retry} />}
+      {!err && loading && <SkeletonList label={ar ? 'جاري تحميل فريق العمل' : 'Loading staff'} />}
       <div className="flex items-center justify-between">
         <div>
           <h3 className="font-bold text-slate-900">{ar ? 'فريق العمل والصلاحيات' : 'Employees & Role-Based Access'}</h3>

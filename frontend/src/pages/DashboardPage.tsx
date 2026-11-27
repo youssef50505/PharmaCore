@@ -23,6 +23,7 @@ import {
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { OwnerKpiPanel } from '../components/OwnerKpiPanel';
+import { LoadError } from '../components/LoadError';
 import { FirstStepsChecklist } from '../components/FirstStepsChecklist';
 
 export const DashboardPage: React.FC = () => {
@@ -32,11 +33,14 @@ export const DashboardPage: React.FC = () => {
   const [data, setData] = useState<any>(null);
   const [hoursData, setHoursData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let active = true;
     const load = async () => {
       setLoading(true);
+      setErr('');
       try {
         if (role === 'delivery') {
           const res = await apiRequest('/api/attendance/me');
@@ -47,6 +51,8 @@ export const DashboardPage: React.FC = () => {
           const res = await apiRequest(`/api/dashboard/summary?${qs.toString()}`);
           if (active) setData(res);
         }
+      } catch (e: any) {
+        if (active) setErr(e?.message || 'load failed');
       } finally {
         if (active) setLoading(false);
       }
@@ -55,7 +61,7 @@ export const DashboardPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [period, selectedBranchId, role]);
+  }, [period, selectedBranchId, role, tick]);
 
   if (loading && !data) {
     return (
@@ -65,6 +71,10 @@ export const DashboardPage: React.FC = () => {
         ))}
       </div>
     );
+  }
+
+  if (err && !data) {
+    return <LoadError onRetry={() => { setErr(''); setTick((t) => t + 1); }} />;
   }
 
   const kpis = data?.kpis || {};
