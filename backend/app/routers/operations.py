@@ -1,10 +1,11 @@
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import func, or_, update
 from sqlalchemy.orm import Session, joinedload
 
+from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from ..database import WRITE_LOCK, get_db
 from ..models import (
     Branch,
@@ -396,6 +397,25 @@ def require_purchase_access(
     return current_user
 
 
+_SUPPLIER_EDITABLE = ("name_en", "name_ar", "contact_person", "phone", "email", "address", "tax_id", "payment_terms")
+# debt_balance is left out of the customer tag: sales and payments move it all day and would raise false conflicts.
+_CUSTOMER_EDITABLE = ("name_en", "name_ar", "phone", "email", "address", "allergies", "chronic_conditions", "notes", "next_refill_date")
+
+
+def supplier_etag(s) -> str:
+    return make_etag(s, _SUPPLIER_EDITABLE)
+
+
+def customer_etag(c) -> str:
+    return make_etag(c, _CUSTOMER_EDITABLE)
+
+
+def _row_with_etag(obj, etag: str) -> dict:
+    row = {col.name: getattr(obj, col.name) for col in obj.__table__.columns}
+    row["etag"] = etag
+    return row
+
+
 @router.get("/api/suppliers")
 def list_suppliers(
     include_inactive: bool = Query(default=False),
@@ -417,6 +437,7 @@ def list_suppliers(
         out.append(
             {
                 "id": s.id,
+                "etag": supplier_etag(s),
                 "name_en": s.name_en,
                 "name_ar": s.name_ar,
                 "contact_person": s.contact_person,
@@ -455,18 +476,22 @@ def update_supplier(
     payload: SupplierUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    if_match: Optional[str] = Header(default=None),
 ):
-    sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
-    if not sup:
-        raise HTTPException(status_code=404, detail="Supplier not found.")
-    changes = payload.model_dump(exclude_unset=True)
-    for k, v in changes.items():
-        setattr(sup, k, v)
-    if changes:
-        log_audit(db, "SUPPLIER_UPDATED", "supplier", str(sup.id), f"Updated {', '.join(sorted(changes))}", user=current_user)
-    db.commit()
-    db.refresh(sup)
-    return sup
+    with WRITE_LOCK:
+        sup = db.query(Supplier).filter(Supplier.id == supplier_id).with_for_update().first()
+        if not sup:
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+        if not if_match_ok(if_match, supplier_etag(sup)):
+            raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
+        changes = payload.model_dump(exclude_unset=True)
+        for k, v in changes.items():
+            setattr(sup, k, v)
+        if changes:
+            log_audit(db, "SUPPLIER_UPDATED", "supplier", str(sup.id), f"Updated {', '.join(sorted(changes))}", user=current_user)
+        db.commit()
+        db.refresh(sup)
+        return _row_with_etag(sup, supplier_etag(sup))
 
 
 @router.post("/api/suppliers/{supplier_id}/deactivate")
@@ -1248,6 +1273,7 @@ def list_customers(
         out.append(
             {
                 "id": c.id,
+                "etag": customer_etag(c),
                 "code": str(c.id),
                 "name_en": c.name_en,
                 "name_ar": c.name_ar,
@@ -1290,10 +1316,18 @@ def update_customer(
     payload: CustomerUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    if_match: Optional[str] = Header(default=None),
 ):
-    cust = db.query(Customer).filter(Customer.id == customer_id).first()
+    with WRITE_LOCK:
+        return _update_customer_locked(customer_id, payload, db, current_user, if_match)
+
+
+def _update_customer_locked(customer_id, payload, db, current_user, if_match):
+    cust = db.query(Customer).filter(Customer.id == customer_id).with_for_update().first()
     if not cust:
         raise HTTPException(status_code=404, detail="Customer not found.")
+    if not if_match_ok(if_match, customer_etag(cust)):
+        raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
     data = payload.model_dump(exclude_unset=True)
     if not has_role(current_user, "admin", "pharmacist"):
         if "debt_balance" in data:
@@ -1306,7 +1340,7 @@ def update_customer(
     log_audit(db, "CUSTOMER_UPDATED", "customer", str(cust.id), f"Updated fields: {', '.join(data.keys())}", user=current_user)
     db.commit()
     db.refresh(cust)
-    return cust
+    return _row_with_etag(cust, customer_etag(cust))
 
 
 @router.get("/api/customers/{customer_id}/purchases")

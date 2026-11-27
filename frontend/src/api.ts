@@ -26,6 +26,9 @@ export function clearEtags() {
 const ETAG_SOURCES: { list: RegExp; rows: (d: any) => any; item: (id: number | string) => string }[] = [
   { list: /^\/api\/users$/, rows: (d) => d, item: (id) => `/api/users/${id}` },
   { list: /^\/api\/branches$/, rows: (d) => d, item: (id) => `/api/branches/${id}` },
+  { list: /^\/api\/medicines$/, rows: (d) => d, item: (id) => `/api/medicines/${id}` },
+  { list: /^\/api\/suppliers$/, rows: (d) => d, item: (id) => `/api/suppliers/${id}` },
+  { list: /^\/api\/customers$/, rows: (d) => d, item: (id) => `/api/customers/${id}` },
   { list: /^\/api\/finance\/summary$/, rows: (d) => d?.expenses, item: (id) => `/api/finance/expenses/${id}` },
 ];
 function rememberEtags(path: string, data: any) {
