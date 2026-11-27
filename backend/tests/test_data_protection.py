@@ -139,7 +139,7 @@ class DataProtectionTests(unittest.TestCase):
             self.assertEqual(self.c.get(f"/api/users/{uid}/salary-history", headers=h).status_code in (401, 403), True, user)
             self.assertIn(self.c.get("/api/payroll/payslips?month=2026-11", headers=h).status_code, (401, 403), user)
             self.assertIn(self.c.get("/api/advances", headers=h).status_code, (401, 403), user)
-            self.assertIn(self.c.put("/api/payroll/bonus", headers=h, json={"user_id": uid, "month": "2026-11", "amount": 1}).status_code, (401, 403, 422), user)
+            self.assertIn(self.c.put("/api/payroll/bonus", headers=h, json={"user_id": uid, "month": "2026-11", "amount": 1}).status_code, (401, 403), user)
             r = self.c.put(f"/api/users/{uid}", headers=h, json={"salary": 1})
             self.assertIn(r.status_code, (401, 403), f"{user} edited a salary: {r.status_code} {r.text}")
 

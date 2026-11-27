@@ -142,7 +142,7 @@ class AttributionTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         tok2, _ = token_with_sid("pharmacist", 507)
         r2 = self.c.post(f"/api/shifts/{r.json()['id']}/close", json={"counted_cash": 100, "difference_reason": "x"}, headers={"Authorization": f"Bearer {tok2}"})
-        self.assertIn(r2.status_code, (200, 409), r2.text)
+        self.assertEqual(r2.status_code, 200, r2.text)
         from app.models import Shift
         db = SessionLocal()
         try:

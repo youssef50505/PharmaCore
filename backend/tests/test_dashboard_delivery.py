@@ -47,7 +47,7 @@ class DeliveryDashboardTests(unittest.TestCase):
     def test_delivery_cannot_open_another_branch_dashboard(self):
         # branch isolation stays enforced for delivery too
         r = self.client.get("/api/dashboard/summary?branch_id=9999", headers=self.tok)
-        self.assertIn(r.status_code, (200, 403), r.text)
+        self.assertEqual(r.status_code, 403, r.text)
 
 
 if __name__ == "__main__":

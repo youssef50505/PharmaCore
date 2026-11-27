@@ -75,8 +75,11 @@ class ManageStaffScopeTests(unittest.TestCase):
 
     def _ensure_local_user(self):
         body = {"username": "local_user", "password": "secret99", "full_name_en": "L", "full_name_ar": "L", "role": "assistant"}
-        r = self.send("shift", "POST", "/api/users", body)
-        self.assertIn(r.status_code, (200, 400), r.text)  # 400 = already created by an earlier test
+        with SessionLocal() as db:
+            exists = db.query(User).filter(User.username == "local_user").first() is not None
+        if not exists:  # several tests share this user
+            r = self.send("shift", "POST", "/api/users", body)
+            self.assertEqual(r.status_code, 200, r.text)
         return self._user_id("local_user")
 
     def test_shift_manager_cannot_edit_another_branchs_user(self):

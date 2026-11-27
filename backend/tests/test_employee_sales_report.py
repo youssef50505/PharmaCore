@@ -98,7 +98,7 @@ class EmployeeSalesReportTests(unittest.TestCase):
         self.assertIsNotNone(target, "seed has a completed sale by the cashier")
         sale_id = target["id"]
         r = self.send("admin", "POST", f"/api/sales/{sale_id}/refund")
-        self.assertIn(r.status_code, (200, 400))  # 400 only if already refunded by an earlier run
+        self.assertEqual(r.status_code, 200, r.text)  # fresh database per file: the seed sale is not refunded yet
         d = self.get("admin", f"/api/reports/employee-sales?user_id={uid}").json()
         self.assertEqual(len(d["employees"]), 1)
         row = d["employees"][0]
