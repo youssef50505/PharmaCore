@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlalchemy import inspect, text  # noqa: E402
 
 from app.core.database import Base, engine  # noqa: E402
-from app.main import _apply_safe_sqlite_migrations  # noqa: E402
+from support import run_closing_migration  # noqa: E402
 
 EXPECTED = {
     "sales": {"ix_sales_cashier_id", "ix_sales_status"},
@@ -49,8 +49,8 @@ class IndexTests(unittest.TestCase):
                     conn.execute(text(f"DROP INDEX IF EXISTS {name}"))
         for table, names in EXPECTED.items():
             self.assertFalse(names & self._indexes(table), f"{table} still had indexes after the drop")
-        _apply_safe_sqlite_migrations()
-        _apply_safe_sqlite_migrations()  # second run must not fail
+        run_closing_migration(engine)
+        run_closing_migration(engine)  # second run must not fail
         for table, names in EXPECTED.items():
             self.assertTrue(names <= self._indexes(table), f"{table}: migration did not add {names - self._indexes(table)}")
 

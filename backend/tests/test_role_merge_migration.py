@@ -6,7 +6,8 @@ from sqlalchemy import text
 from fastapi.testclient import TestClient
 
 from app.core.database import Base, SessionLocal, engine
-from app.main import _merge_old_roles, app  # noqa: F401  (app import loads models)
+from app.main import app  # noqa: F401  (app import loads models)
+from support import run_closing_migration
 from app.models import User
 from app.core.permissions import ROLES, MERGED_ROLES
 from app.modules.platform.seed import seed_database
@@ -60,21 +61,21 @@ class RoleMergeMigrationTests(unittest.TestCase):
         self._mk("mergetest_shift", "shift_manager")
         self._mk("mergetest_inv", "inventory_manager")
         self._mk("mergetest_cash", "cashier")
-        _merge_old_roles()
+        run_closing_migration(engine)
         self.assertEqual(self._get("mergetest_shift"), ("pharmacist", "shift_manager"))
         self.assertEqual(self._get("mergetest_inv"), ("pharmacist", "inventory_manager"))
         self.assertEqual(self._get("mergetest_cash"), ("assistant", "cashier"))
 
     def test_4_merge_is_reversible_with_documented_sql(self):
         self._mk("mergetest_rev", "inventory_manager")
-        _merge_old_roles()
+        run_closing_migration(engine)
         self.assertEqual(self._get("mergetest_rev"), ("pharmacist", "inventory_manager"))
         with engine.begin() as conn:
             conn.execute(text("UPDATE users SET role = previous_role, previous_role = NULL"
                               " WHERE previous_role IN ('cashier', 'shift_manager', 'inventory_manager')"))
         self.assertEqual(self._get("mergetest_rev"), ("inventory_manager", None))
         # restore the merged state so later tests in this process see the migrated world
-        _merge_old_roles()
+        run_closing_migration(engine)
         self.assertEqual(self._get("mergetest_rev"), ("pharmacist", "inventory_manager"))
 
     def test_0_api_rejects_retired_roles(self):
@@ -92,8 +93,8 @@ class RoleMergeMigrationTests(unittest.TestCase):
 
     def test_5_merge_is_idempotent(self):
         self._mk("mergetest_idem", "shift_manager")
-        _merge_old_roles()
-        _merge_old_roles()
+        run_closing_migration(engine)
+        run_closing_migration(engine)
         self.assertEqual(self._get("mergetest_idem"), ("pharmacist", "shift_manager"))
 
 

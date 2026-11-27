@@ -35,7 +35,8 @@ from app.core.database import (
     engine,
     set_sqlite_pragma,
 )
-from app.main import _apply_safe_sqlite_migrations, app  # noqa: E402
+from app.main import app  # noqa: E402
+from support import run_closing_migration  # noqa: E402
 from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
@@ -365,8 +366,8 @@ class HighLoadDbTests(unittest.TestCase):
             own.dispose()
 
         # Also verify _apply_safe_sqlite_migrations adds them idempotently
-        _apply_safe_sqlite_migrations()
-        _apply_safe_sqlite_migrations()
+        run_closing_migration(engine)
+        run_closing_migration(engine)
         insp_app = inspect(engine)
         for table, idx_names in {
             "purchase_order_items": {"ix_po_items_po_id"},
