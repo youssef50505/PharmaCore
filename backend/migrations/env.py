@@ -35,9 +35,15 @@ def run_migrations_online() -> None:
             connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
         context.configure(connection=connection, target_metadata=target_metadata,
                           render_as_batch=IS_SQLITE, compare_type=True)
-        with context.begin_transaction():
-            context.run_migrations()
-        connection.commit()  # SQLAlchemy 2 autobegins: without this the version row is rolled back on close
+        try:
+            with context.begin_transaction():
+                context.run_migrations()
+            connection.commit()  # SQLAlchemy 2 autobegins: without this the version row is rolled back on close
+        finally:
+            if IS_SQLITE:
+                # the connection goes back to the pool: it must not keep foreign keys off for the app
+                connection.rollback()
+                connection.exec_driver_sql("PRAGMA foreign_keys=ON")
 
 
 if context.is_offline_mode():
