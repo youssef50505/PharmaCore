@@ -38,7 +38,7 @@ from ..schemas import (
     SupplierReturnIn,
     SupplierUpdate,
 )
-from ..security import get_current_user, log_audit, require_roles
+from ..security import get_current_user, in_own_branch, log_audit, require_roles
 from ..services import D, get_settings_dict, money_float, money_round, next_sequence_number, payment_terms_days
 from .. import clock
 
@@ -245,6 +245,9 @@ def apply_stocktake(
             batch = db.query(MedicineBatch).filter(MedicineBatch.id == item.batch_id).first()
             if not batch:
                 continue
+            if not in_own_branch(current_user, batch.branch_id):
+                db.rollback()  # all or nothing: nothing from this request is applied
+                raise HTTPException(status_code=403, detail="You can only count stock in your own branch.")
             diff = item.physical_quantity - batch.quantity
             if diff == 0:
                 continue
@@ -344,6 +347,8 @@ def handle_expired_batch(
         batch = db.query(MedicineBatch).filter(MedicineBatch.id == batch_id).first()
         if not batch:
             raise HTTPException(status_code=404, detail="Batch not found.")
+        if not in_own_branch(current_user, batch.branch_id):
+            raise HTTPException(status_code=404, detail="Batch not found.")  # another branch's stock is not visible to staff
         qty = batch.quantity
         if qty <= 0:
             raise HTTPException(status_code=400, detail="Batch already has zero stock.")

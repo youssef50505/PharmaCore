@@ -22,6 +22,7 @@ from app.i18n import EXACT, translate_detail  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Shift, ShiftMember  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from support import login_headers  # noqa: E402
 
 AR = {"Accept-Language": "ar"}
 
@@ -52,10 +53,7 @@ class ErrorI18nTests(unittest.TestCase):
         finally:
             db.close()
         cls.c = TestClient(app)
-        cls.h = {}
-        for role, (u, p) in {"admin": ("admin", "admin123"), "shift_manager": ("shift", "shift123")}.items():
-            r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
-            cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        cls.h = login_headers(cls.c, {"admin": ("admin", "admin123"), "shift_manager": ("shift", "shift123")})
 
     def test_english_is_the_default(self):
         r = self.c.post("/api/shifts/999999/handover", json={"to_user_id": 1, "counted_cash": 0}, headers=self.h["admin"])
