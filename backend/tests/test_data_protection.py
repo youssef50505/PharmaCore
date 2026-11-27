@@ -96,7 +96,7 @@ class DataProtectionTests(unittest.TestCase):
         uid = self._uid("inventory")
         n_salary = len(self._audit("USER_SALARY_CHANGED"))
         n_role = len(self._audit("USER_ROLE_CHANGED"))
-        r = self.c.put(f"/api/users/{uid}", headers=h, json={"salary": 7777.13, "role": "inventory_manager"})
+        r = self.c.put(f"/api/users/{uid}", headers=h, json={"salary": 7777.13, "role": "pharmacist"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(len(self._audit("USER_SALARY_CHANGED")), n_salary)
         self.assertEqual(len(self._audit("USER_ROLE_CHANGED")), n_role)
