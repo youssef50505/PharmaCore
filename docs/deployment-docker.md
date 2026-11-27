@@ -22,6 +22,8 @@ PHARMACORE_ADMIN_PASSWORD=كلمة-سر-المالك
 ```bash
 docker compose up -d --build        # http://localhost:8080
 docker compose logs api | head -30  # لو سبت PHARMACORE_ADMIN_PASSWORD فاضي، كلمة سر المالك العشوائية بتتطبع هنا مرة واحدة
+./deploy/smoke.sh http://localhost:8080   # تحقق سريع: health + واجهة + دخول admin — لازم يطبع SMOKE-OK
+# وبعدها كمّل docs/first-run-checklist.md قبل أول يوم شغل
 ```
 
 الافتراضي `PHARMACORE_DEMO_DATA=0`: فرع واحد وحساب مالك `admin` من غير بيانات تجريبية. للتجربة حط `PHARMACORE_DEMO_DATA=1`.
@@ -35,7 +37,8 @@ docker compose logs api | head -30  # لو سبت PHARMACORE_ADMIN_PASSWORD فا
 ## البيانات والنسخ الاحتياطي
 
 - قاعدة البيانات في volume اسمه `pgdata`، والنسخ في `backups`. ما تمسحش الـ volumes.
-- **تنبيه:** زرار "نسخ احتياطي" جوه التطبيق بيشتغل مع SQLite بس حاليا. على PostgreSQL استخدم لحد ما يتصلح (docs/production-readiness.md بند P0-3):
+- زرار «نسخ احتياطي» جوه التطبيق بيشتغل على الاتنين: SQLite (نسخة من الملف) وPostgreSQL (`pg_dump` بصيغة custom — متغطى باختبار `tests/test_backup_postgres.py` واختبار الدخان `tests/test_smoke_postgres.py`). صورة الـ API فيها `postgresql-client` فالأدوات موجودة جوه الكونتينر.
+- وبرضه خد نسخة خارجية دورية من القاعدة نفسها:
 
 ```bash
 docker compose exec -T db pg_dump -U pharmacore -Fc pharmacore > backup_$(date +%F).dump
