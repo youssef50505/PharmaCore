@@ -146,3 +146,4 @@ Short version: branch from `main`, open a small pull request, keep CI green, nev
 - [Security and production](docs/security-production.md), [Vercel deployment](docs/deployment-vercel.md)
 - [Local setup and git flow](docs/setup-local.md), [Changelog](docs/changelog.md)
 - [Repo review and findings](docs/repo-review.md)
+- [Repo completeness audit (fresh-clone check)](docs/repo-completeness-audit.md)

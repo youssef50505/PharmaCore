@@ -10,7 +10,7 @@ from ..database import WRITE_LOCK, get_db
 from ..models import User, WorkSession
 from ..permissions import permissions_for
 from ..security import (
-    check_login_rate_limit, clear_failed_logins, create_access_token, decode_token, get_current_user,
+    check_login_rate_limit, check_login_throttles, clear_failed_logins, clear_login_throttles, login_keys, record_failed_logins, create_access_token, decode_token, get_current_user,
     log_audit, record_failed_login,
 )
 from ..services import get_settings_dict
@@ -119,14 +119,14 @@ def unlock(payload: UnlockIn, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=403, detail="Only the person who locked it can unlock it. Use switch user.")
     if int(tok.get("tv") or 0) != int(user.token_version or 0):
         raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
-    key = f"login:{user.username.lower()}"
-    check_login_rate_limit(key)
+    keys = login_keys(user.username, request)
+    check_login_throttles(keys)
     if not verify_session_credential(db, user, payload.password, payload.pin):
-        record_failed_login(key)
+        record_failed_logins(keys)
         log_audit(db, "LOGIN_FAILED", "user", str(user.id), f"Failed unlock for {user.username}.", user=user, severity="warning", request=request)
         db.commit()
         raise HTTPException(status_code=401, detail="Invalid credentials.")
-    clear_failed_logins(key)
+    clear_login_throttles(keys)
     with WRITE_LOCK:
         s = open_session(db, user, device_id_of(request), "unlock", request=request)
         db.commit()

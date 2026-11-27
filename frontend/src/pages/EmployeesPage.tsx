@@ -357,7 +357,7 @@ export const EmployeesPage: React.FC = () => {
         {ROLE_ORDER.map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
       </select>
     ) : (
-      <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 text-xs font-bold">{t(`role_${u.role}`)}</span>
+      <span className="inline-block whitespace-nowrap px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 text-xs font-bold">{t(`role_${u.role}`)}</span>
     );
 
   return (
