@@ -51,6 +51,11 @@ class MedicinesPaginationTests(unittest.TestCase):
                             category="General", manufacturer="M", dosage_form="Cream", strength="1", package_size="1", purchase_price=5,
                             selling_price=8, min_stock=15, storage_requirements="", image_url="", requires_prescription=False,
                             strips_per_box=1, tablets_per_strip=1, is_active=True))
+            for twin in range(2):  # same name twice: only the id tie-breaker orders them
+                db.add(Medicine(name_en="Twin Tablet", name_ar="توأم", brand_name="", active_ingredient="x", barcode=f"TWIN{twin}",
+                                category="General", manufacturer="M", dosage_form="Tab", strength="1", package_size="1", purchase_price=5,
+                                selling_price=8, min_stock=15, storage_requirements="", image_url="", requires_prescription=False,
+                                strips_per_box=1, tablets_per_strip=1, is_active=True))
             db.commit()
             cls.total = db.query(Medicine).filter(Medicine.is_active == True).count()  # noqa: E712
         finally:
@@ -87,8 +92,25 @@ class MedicinesPaginationTests(unittest.TestCase):
         self.assertEqual(len(set(seen)), self.total)
 
     def test_order_is_by_name_then_id(self):
-        keys = [(m["name_en"], m["id"]) for m in self.get(limit=500).json()]
-        self.assertEqual(keys, sorted(keys))
+        # The database sorts names by its own collation (PostgreSQL en_US ignores punctuation, so
+        # 'Cataflam' comes before 'C-Retard'; SQLite and Python compare code points). The contract is
+        # "name, then id", so compare with the database's own ORDER BY, never with Python's sorted().
+        with SessionLocal() as db:
+            expected = [i for (i,) in db.query(Medicine.id).filter(Medicine.is_active == True)  # noqa: E712
+                        .order_by(Medicine.name_en.asc(), Medicine.id.asc()).all()]
+        got = self.get(limit=500).json()
+        self.assertEqual([m["id"] for m in got][:len(expected)], expected[:500])
+
+    def test_same_name_is_ordered_by_id_on_every_page(self):
+        twins = [m["id"] for m in self.get(search="Twin Tablet").json() if m["name_en"] == "Twin Tablet"]
+        self.assertEqual(len(twins), 2)
+        self.assertEqual(twins, sorted(twins))
+        # and the tie-breaker keeps them apart across a page boundary: page size 1 returns each exactly once
+        seen = []
+        for off in range(self.total):
+            page = self.get(limit=1, offset=off).json()
+            seen += [m["id"] for m in page]
+        self.assertEqual(len(seen), len(set(seen)))
 
     def test_limit_bounds(self):
         self.assertEqual(self.c.get("/api/medicines?limit=0", headers=self.h).status_code, 422)

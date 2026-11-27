@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: |
             backend/requirements.txt
@@ -76,7 +76,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements.txt
       # The Playwright config starts the API itself (python -m uvicorn), so the runtime requirements must be here.
@@ -90,8 +90,16 @@ jobs:
         working-directory: frontend
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
-      - run: npx playwright test
+      # The visual baselines are the pages as seeded. Run the screenshots first, on a fresh demo
+      # database, so the specs that sell, refund and correct things cannot change what they show.
+      - name: Visual screenshots (fresh demo database)
         working-directory: frontend
+        run: |
+          rm -f /tmp/pharmacore-e2e.db
+          npx playwright test --project=visual
+      - name: End-to-end specs
+        working-directory: frontend
+        run: npx playwright test --project=e2e
       - name: Playwright report (only when a test failed)
         if: failure()
         uses: actions/upload-artifact@v4
@@ -120,7 +128,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: |
             backend/requirements.txt

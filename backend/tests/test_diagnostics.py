@@ -65,7 +65,7 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertIn(key, b)
         self.assertEqual(b["versions"]["app"], app.version)
         self.assertIn("fastapi", b["versions"]["packages"])
-        self.assertEqual(b["database"]["dialect"], "sqlite")
+        self.assertEqual(b["database"]["dialect"], engine.dialect.name)
         self.assertEqual(b["recent_server_errors"][0]["request_id"], "rid-test-1")
         self.assertGreater(b["integrity"]["checks_run"], 25)
         self.assertGreaterEqual(b["counts"]["users"], 1)
