@@ -1,0 +1,40 @@
+# Review checklist: frontend pages slice
+
+Slice: `frontend/src/pages/*` (20 pages, 8651 lines).
+Status values: reviewed / fixed (PR) / left (reason). "Clean" means read in full, no finding.
+Honest scope note: the middle and end of `POSPage.tsx`, the lower part of `SettingsPage.tsx` and the modals of `EmployeesPage.tsx` and `SuppliersPage.tsx` were read for the findings below, not yet line by line. They are marked "partial".
+
+## Fixed
+| File | Finding | Status |
+|---|---|---|
+| Customers, Inventory, Medicines, Dashboard, POS | bare `toLocale*String()` and raw percent text (Western digits in the Arabic UI) | fixed #460 (guard test `noRawLocale.test.ts`) |
+| Dashboard, Employees, Hours | three copies of hours/time formatting; "1h 60m" rounding bug; English letters and Western digits in Arabic; raw KPI counts and dates | fixed #504 (shared `formatHoursMin`) |
+| Reports | percent change and day ticks in Western digits; three requests with no abort | fixed #504 |
+| Suppliers | "Receive" pre-filled an invented expiry (today + 450 days), which could stamp a false expiry on real stock | fixed (PR for branch review/pages-integrity) |
+| Settings | shared-device and alert-rule saves fell back to defaults for missing keys, so a failed settings load followed by a save overwrote real values | fixed (same PR) |
+| SecurityBackup | restore unguarded (double click); list load and downloads had no error handling | fixed (same PR) |
+| Branches | transfer form defaulted to branch ids 1 and 2 even when they do not exist; forms not reset after success; raw quantity | fixed (same PR) |
+| Finance | CSV export did not neutralise formulas; PDF export dropped `lang` and `branch_id` and had no catch; expense branch default had the same ids problem; save used a flag not a guard | fixed (same PR, `csvCell.ts`) |
+| OwnerDigest | no abort: a slow older answer could overwrite a newer period or branch | fixed (same PR) |
+| BarcodeStudio | no load error handling; old barcode stayed visible for an invalid one; copies field became NaN when cleared; raw quantity and date | fixed (same PR) |
+| Medicines, Inventory, Customers, Expirations, POS return | submit guards, paged loader | fixed earlier (#422, #453, #455) |
+
+## Reviewed, left (reason)
+| File | Finding | Reason |
+|---|---|---|
+| POSPage | 1342-line monolith; pure money and unit helpers should move to `posMath.ts` with unit tests | too large for the time window; behavior-preserving refactor still to do |
+| POSPage | unit prices rounded per unit, so 3 strips can total 9.99 against a 10.00 box (1 piaster) | the server computes its own price; needs an owner decision |
+| POSPage | `notify()` called inside `setCart` updaters (double toast under StrictMode); settings refetched on every `receiptSale` change | not changed without POS tests |
+| EmployeesPage | update, resetPin, removeLeave and the two toggles unguarded; salary blank becomes 0; English fallback "load failed" in the Arabic UI | overlaps open PR #362, left to avoid conflicts |
+| DashboardPage | a failed refresh is silent while old data is shown | needs a UX decision |
+| SecurityBackupPage | audit detail drawer has no dialog semantics | note only |
+| SuppliersPage | batch number is pre-filled with a random value | kept: the field is required and editable; owner may want it blank too |
+| components/SessionHoursPanel | duplicate `fmtHours` with the same rounding bug | outside this slice (components) |
+
+## Reviewed, clean or fixed earlier
+AdvancesPage, RotaPage, NotificationsPage, HoursPage (after #504), ShiftsPage, ExpirationsPage, InventoryPage, CustomersPage, MedicinesPage (render code partial).
+
+## Refactors (behavior unchanged)
+- `formatHoursMin` and `csvCell` are shared helpers, removing four local copies.
+- Suppliers and Branches use small `update…` helpers instead of mutating state objects in place.
+- Settings, SecurityBackup and Finance use `useSubmitGuard`.
