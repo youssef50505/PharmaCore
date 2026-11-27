@@ -12,10 +12,10 @@ from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload
 
-from .models import Branch, Medicine, MedicineBatch, Notification, Shift, SystemSetting, User
-from .permissions import effective_roles
-from .services import D, get_settings_dict, money_float
-from . import clock
+from app.models import Branch, Medicine, MedicineBatch, Notification, Shift, SystemSetting, User
+from app.core.permissions import effective_roles
+from app.shared.services import D, get_settings_dict, money_float
+from app.core import clock
 
 RULE_KEYS = {
     "low_stock": "alert_low_stock",
@@ -174,7 +174,7 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
 
 
 def _payables(db: Session) -> int:
-    from .routers.operations import _payables_aging  # local import: avoids a router import cycle
+    from app.api.operations import _payables_aging  # local import: avoids a router import cycle
 
     aging = _payables_aging(db)
     total = sum((D(a["overdue_total"]) for a in aging), Decimal("0"))

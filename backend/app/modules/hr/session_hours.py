@@ -7,8 +7,8 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from .models import Attendance, User
-from . import clock
+from app.models import Attendance, User
+from app.core import clock
 
 
 def _span(a: Attendance, today: date, now: datetime) -> Optional[tuple[datetime, datetime]]:

@@ -5,12 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
-from ..database import get_db
-from ..guards import export_guard_dependency
-from ..models import AuditLog, User
-from ..search import escape_like, normalize_query
-from ..security import log_audit, require_roles
-from ..services import build_excel_report, sanitize_csv_cell
+from app.core.database import get_db
+from app.core.guards import export_guard_dependency
+from app.models import AuditLog, User
+from app.shared.search import escape_like, normalize_query
+from app.core.security import log_audit, require_roles
+from app.shared.services import build_excel_report, sanitize_csv_cell
 
 router = APIRouter()
 

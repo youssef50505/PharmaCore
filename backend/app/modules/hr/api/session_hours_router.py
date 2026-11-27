@@ -6,14 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
-from ..monthcheck import check_year_month
-from ..database import get_db
-from ..models import Attendance, User, WorkSession
-from ..permissions import has_role
-from ..security import get_current_user, log_audit, require_capability
-from ..session_hours import daily_hours
-from .. import sessions as S
-from .. import clock
+from app.core.monthcheck import check_year_month
+from app.core.database import get_db
+from app.models import Attendance, User, WorkSession
+from app.core.permissions import has_role
+from app.core.security import get_current_user, log_audit, require_capability
+from app.modules.hr.session_hours import daily_hours
+from app.modules.auth import sessions as S
+from app.core import clock
 
 router = APIRouter()
 

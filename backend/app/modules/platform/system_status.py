@@ -10,11 +10,11 @@ from typing import Optional
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
-from . import database as _dbm
-from .backups import list_backup_files
-from .logging_setup import log_format_name
-from .models import AuditLog
-from . import clock
+from app.core import database as _dbm
+from app.modules.platform.backups import list_backup_files
+from app.core.logging_setup import log_format_name
+from app.models import AuditLog
+from app.core import clock
 
 logger = logging.getLogger("pharmacore")
 
@@ -94,7 +94,7 @@ def migration_state() -> dict:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
-    root = Path(__file__).resolve().parent.parent
+    root = Path(__file__).resolve().parents[3]
     cfg = Config()
     cfg.set_main_option("script_location", str(root / "migrations"))
     script = ScriptDirectory.from_config(cfg)

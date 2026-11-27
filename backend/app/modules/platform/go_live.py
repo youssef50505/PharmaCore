@@ -10,14 +10,14 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from .backups import _scheduled_settings, list_backup_files
-from .config_checks import WEAK_VALUES, blocking_config_errors, strict_enabled
-from .integrity import build_report
-from .models import User
-from .security import verify_password
-from .seed import _demo_enabled
+from app.modules.platform.backups import _scheduled_settings, list_backup_files
+from app.core.config_checks import WEAK_VALUES, blocking_config_errors, strict_enabled
+from app.modules.platform.integrity import build_report
+from app.models import User
+from app.core.security import verify_password
+from app.modules.platform.seed import _demo_enabled
 
-DOCS = Path(__file__).resolve().parent.parent.parent / "docs"
+DOCS = Path(__file__).resolve().parents[4] / "docs"
 # The owner-side default and the demo passwords that must not exist on a live system.
 KNOWN_BAD_PASSWORDS = sorted(WEAK_VALUES | {"admin", "admin1234", "123456"})
 
@@ -119,8 +119,8 @@ def _step(key, ar, en, ok, detail_ar, detail_en, fix_ar, fix_en, page=None):
 
 def first_day_checklist(db: Session, env: dict) -> dict:
     """Six things a new owner must do before opening to staff. Read-only. A step is FAIL until done."""
-    from .models import AuditLog, Branch
-    from .backups import list_backup_files
+    from app.models import AuditLog, Branch
+    from app.modules.platform.backups import list_backup_files
 
     admins = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).all()
     weak = _on_known_password(admins)

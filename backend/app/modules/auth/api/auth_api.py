@@ -4,12 +4,12 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from .. import clock
-from ..database import WRITE_LOCK, get_db
-from ..models import Notification, User
-from ..permissions import permissions_for
-from ..schemas import ChangePasswordRequest, LoginRequest
-from ..security import (
+from app.core import clock
+from app.core.database import WRITE_LOCK, get_db
+from app.models import Notification, User
+from app.core.permissions import permissions_for
+from app.schemas import ChangePasswordRequest, LoginRequest
+from app.core.security import (
     DUMMY_PASSWORD_HASH,
     check_login_rate_limit,
     check_login_throttles,
@@ -25,8 +25,8 @@ from ..security import (
     record_failed_logins,
     verify_password,
 )
-from ..services import get_settings_dict
-from ..sessions import device_id_of, login_session, shared_mode_on
+from app.shared.services import get_settings_dict
+from app.modules.auth.sessions import device_id_of, login_session, shared_mode_on
 
 router = APIRouter()
 
@@ -35,7 +35,7 @@ FAILED_LOGIN_NOTE_CAP = 20  # per window, across all usernames, so spraying name
 
 
 def _verify_password(password: str, stored_hash: str) -> bool:
-    """Delegate through core.verify_password if tests monkeypatch app.routers.core.verify_password."""
+    """Delegate through core.verify_password if tests monkeypatch app.api.core.verify_password."""
     core_mod = sys.modules.get(f"{__package__}.core")
     fn = getattr(core_mod, "verify_password", verify_password) if core_mod is not None else verify_password
     return fn(password, stored_hash)

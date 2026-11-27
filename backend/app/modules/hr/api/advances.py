@@ -7,12 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
-from ..database import WRITE_LOCK, get_db
-from ..dedupe import pg_serialize
-from .. import dedupe as _dd
-from ..models import AdvanceInstallment, EmployeeAdvance, User
-from ..security import log_audit, require_roles
-from ..services import D, money_float, money_round
+from app.core.database import WRITE_LOCK, get_db
+from app.shared.dedupe import pg_serialize
+from app.shared import dedupe as _dd
+from app.models import AdvanceInstallment, EmployeeAdvance, User
+from app.core.security import log_audit, require_roles
+from app.shared.services import D, money_float, money_round
 
 router = APIRouter()
 owner_only = require_roles(["admin"])

@@ -13,8 +13,8 @@ from typing import Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .models import Medicine, Sale, SaleItem, SaleReturn, StockMovement
-from .services import D
+from app.models import Medicine, Sale, SaleItem, SaleReturn, StockMovement
+from app.shared.services import D
 
 ZERO = Decimal("0")
 

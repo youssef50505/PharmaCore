@@ -16,10 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-import app.database as _dbm  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+import app.core.database as _dbm  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 
@@ -27,7 +27,7 @@ class _FreshAdmin:
     """Admin auth headers from a new login on every access: a restore ends all earlier sessions."""
 
     def __get__(self, obj, owner):
-        from app import security as _sec
+        from app.core import security as _sec
         _sec.clear_failed_logins("login:admin")
         r = owner.client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
         assert r.status_code == 200, r.text
@@ -126,7 +126,7 @@ class BackupTests(unittest.TestCase):
             self._cleanup(bad.name)
 
     def test_scheduled_backup_creates_and_prunes(self):
-        from app.backups import run_scheduled_backup_if_due
+        from app.modules.platform.backups import run_scheduled_backup_if_due
 
         before = set(self._list())
         # disabled by default -> nothing happens

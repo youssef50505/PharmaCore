@@ -14,15 +14,15 @@ from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..monthcheck import check_year_month
-from ..accounting import pct_change, sale_effects, totals
-from ..database import get_db
-from ..guards import export_guard_dependency
-from ..models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, User
-from ..permissions import can_see_profit, effective_roles
-from ..security import get_current_user
-from ..services import D, build_excel_report, build_pdf_report, money_float
-from .. import clock
+from app.core.monthcheck import check_year_month
+from app.modules.finance.accounting import pct_change, sale_effects, totals
+from app.core.database import get_db
+from app.core.guards import export_guard_dependency
+from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, User
+from app.core.permissions import can_see_profit, effective_roles
+from app.core.security import get_current_user
+from app.shared.services import D, build_excel_report, build_pdf_report, money_float
+from app.core import clock
 
 router = APIRouter()
 

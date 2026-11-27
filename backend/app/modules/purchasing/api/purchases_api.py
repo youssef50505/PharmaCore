@@ -5,9 +5,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 
-from .. import clock
-from ..database import WRITE_LOCK, get_db
-from ..models import (
+from app.core import clock
+from app.core.database import WRITE_LOCK, get_db
+from app.models import (
     Medicine,
     MedicineBatch,
     Notification,
@@ -17,11 +17,18 @@ from ..models import (
     Supplier,
     User,
 )
-from ..permissions import can_purchase, has_role
-from ..schemas import PurchaseOrderCreate, ReceivePORequest
-from ..security import get_current_user, log_audit, require_roles
-from ..services import D, get_settings_dict, money_float, money_round, next_sequence_number, payment_terms_days
-from .inventory_api import _require_own_branch, require_page
+from app.core.permissions import can_purchase, has_role
+from app.schemas import PurchaseOrderCreate, ReceivePORequest
+from app.core.security import get_current_user, log_audit, require_roles
+from app.shared.services import (
+    D,
+    get_settings_dict,
+    money_float,
+    money_round,
+    next_sequence_number,
+    payment_terms_days,
+)
+from app.modules.inventory.api.inventory_api import _require_own_branch, require_page
 
 router = APIRouter()
 
@@ -116,7 +123,7 @@ def payables_aging(
     overdue_total = sum((D(e["overdue_total"]) for e in overdue_suppliers), Decimal("0"))
     if overdue_suppliers:
         # one shared overdue notification (same one the background scan keeps fresh), and only when the owner left the rule on
-        from ..alerts import _payables, rule_enabled
+        from app.modules.platform.alerts import _payables, rule_enabled
         if rule_enabled(get_settings_dict(db), "payables"):
             _payables(db)
             db.commit()

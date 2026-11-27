@@ -5,10 +5,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from .. import clock
-from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
-from ..database import WRITE_LOCK, get_db
-from ..models import (
+from app.core import clock
+from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
+from app.core.database import WRITE_LOCK, get_db
+from app.models import (
     Branch,
     Medicine,
     MedicineBatch,
@@ -20,12 +20,12 @@ from ..models import (
     SupplierPayment,
     User,
 )
-from ..permissions import has_role
-from ..schemas import SupplierCreate, SupplierPaymentIn, SupplierReturnIn, SupplierUpdate
-from ..security import log_audit, require_roles
-from ..services import D, money_float, money_round, next_sequence_number
-from .inventory_api import require_page
-from .purchases_api import _po_received_value
+from app.core.permissions import has_role
+from app.schemas import SupplierCreate, SupplierPaymentIn, SupplierReturnIn, SupplierUpdate
+from app.core.security import log_audit, require_roles
+from app.shared.services import D, money_float, money_round, next_sequence_number
+from app.modules.inventory.api.inventory_api import require_page
+from app.modules.purchasing.api.purchases_api import _po_received_value
 
 router = APIRouter()
 

@@ -5,13 +5,19 @@ from fastapi import APIRouter, Depends, HTTPException, Header, Query
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
-from .. import clock
-from ..concurrency import if_match_ok, make_etag
-from ..database import WRITE_LOCK, get_db
-from ..models import Branch, Medicine, MedicineBatch, Sale, StockMovement, StockTransfer, User, WorkSession
-from ..schemas import BranchCreate, BranchUpdate, StockTransferCreate
-from ..security import get_current_user, log_audit, require_roles
-from ..services import D, allocate_fefo_batches, atomic_deduct_batch, money_float, next_sequence_number
+from app.core import clock
+from app.core.concurrency import if_match_ok, make_etag
+from app.core.database import WRITE_LOCK, get_db
+from app.models import Branch, Medicine, MedicineBatch, Sale, StockMovement, StockTransfer, User, WorkSession
+from app.schemas import BranchCreate, BranchUpdate, StockTransferCreate
+from app.core.security import get_current_user, log_audit, require_roles
+from app.shared.services import (
+    D,
+    allocate_fefo_batches,
+    atomic_deduct_batch,
+    money_float,
+    next_sequence_number,
+)
 
 router = APIRouter()
 

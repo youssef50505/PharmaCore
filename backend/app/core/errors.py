@@ -9,8 +9,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .i18n import localize_detail
-from .requestctx import current_request_id
+from app.core.i18n import localize_detail
+from app.core.requestctx import current_request_id
 
 _MESSAGES = {
     "missing": "هذا الحقل مطلوب",

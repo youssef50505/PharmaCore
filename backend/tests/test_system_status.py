@@ -15,14 +15,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
-from app import security as sec  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
-from app.logging_setup import JsonFormatter  # noqa: E402
+from app.core import security as sec  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.logging_setup import JsonFormatter  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import AuditLog  # noqa: E402
-from app.seed import seed_database  # noqa: E402
-from app.system_status import migration_state, record_server_error  # noqa: E402
-from app import clock
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.modules.platform.system_status import migration_state, record_server_error  # noqa: E402
+from app.core import clock
 
 
 def login(c, user, pw):
@@ -96,7 +96,7 @@ class SystemStatusTests(unittest.TestCase):
         self.assertEqual(self.status()["errors"]["server_errors_24h"], before + 1)
 
     def test_error_rows_are_capped_per_hour(self):
-        from app import system_status as ss
+        from app.modules.platform import system_status as ss
         db = SessionLocal()
         try:
             n0 = db.query(AuditLog).filter(AuditLog.action == "SERVER_ERROR").count()

@@ -15,11 +15,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy.exc import IntegrityError  # noqa: E402
 
-from app import security as sec  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core import security as sec  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Shift, User  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 def login(c, u, p):
@@ -127,7 +127,7 @@ class ShiftOpenAcrossWorkersTests(unittest.TestCase):
             db.commit()
         finally:
             db.close()
-        with mock.patch("app.routers.shifts.WRITE_LOCK", contextlib.nullcontext()):
+        with mock.patch("app.modules.pos.api.shifts.WRITE_LOCK", contextlib.nullcontext()):
             res = burst(lambda: self.c.post("/api/shifts/open", headers=self.h, json={"opening_cash": 50}), n=12)
         codes = sorted(r.status_code for r in res)
         self.assertNotIn(500, codes, codes)

@@ -9,8 +9,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_thr_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 't.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import security  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core import security  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import LoginThrottle  # noqa: E402
 
 

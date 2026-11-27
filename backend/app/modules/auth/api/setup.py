@@ -13,11 +13,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import seed as seed_mod
-from ..database import WRITE_LOCK, Base, get_db
-from ..models import Branch, SystemSetting, User
-from ..security import hash_password, log_audit, require_roles
-from ..settings_rules import validate_settings
+from app.modules.platform import seed as seed_mod
+from app.core.database import WRITE_LOCK, Base, get_db
+from app.models import Branch, SystemSetting, User
+from app.core.security import hash_password, log_audit, require_roles
+from app.modules.platform.settings_rules import validate_settings
 
 router = APIRouter()
 

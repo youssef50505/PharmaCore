@@ -6,17 +6,26 @@ from fastapi import APIRouter, Depends, HTTPException, Header, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .. import clock
-from ..accounting import sale_effects, totals as acct_totals
-from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
-from ..database import WRITE_LOCK, get_db
-from ..dedupe import pg_serialize, window_start
-from ..models import Branch, CashOutRequest, Customer, Expense, PurchaseOrder, Supplier, SupplierPayment, User
-from ..permissions import can_see_expected_cash
-from ..report_export import report_period
-from ..schemas import ExpenseCreate
-from ..security import in_own_branch, log_audit, require_capability
-from ..services import D, money_float, money_round
+from app.core import clock
+from app.modules.finance.accounting import sale_effects, totals as acct_totals
+from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
+from app.core.database import WRITE_LOCK, get_db
+from app.shared.dedupe import pg_serialize, window_start
+from app.models import (
+    Branch,
+    CashOutRequest,
+    Customer,
+    Expense,
+    PurchaseOrder,
+    Supplier,
+    SupplierPayment,
+    User,
+)
+from app.core.permissions import can_see_expected_cash
+from app.modules.analytics.report_export import report_period
+from app.schemas import ExpenseCreate
+from app.core.security import in_own_branch, log_audit, require_capability
+from app.shared.services import D, money_float, money_round
 
 router = APIRouter()
 
@@ -175,7 +184,7 @@ def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exc
     Cash above the limit (this person's cash expenses on that date plus this one) must go through the shift
     cash-out request so the owner approves it. The owner, who sees the expected cash, is never limited.
     """
-    from .shifts import _cash_out_threshold  # lazy: shifts imports this module's helpers elsewhere
+    from app.modules.pos.api.shifts import _cash_out_threshold  # lazy: shifts imports this module's helpers elsewhere
     if payload.payment_method != "cash" or payload.category == "supplier_payment" or can_see_expected_cash(user):
         return
     limit = _cash_out_threshold(db)

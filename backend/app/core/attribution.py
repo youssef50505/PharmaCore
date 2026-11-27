@@ -15,7 +15,7 @@ from typing import Optional
 import jwt
 from sqlalchemy import event
 
-from .models import AuditLog, Expense, Sale, StockMovement, SupplierPayment
+from app.models import AuditLog, Expense, Sale, StockMovement, SupplierPayment
 
 _session_id: ContextVar[Optional[int]] = ContextVar("pharmacore_session_id", default=None)
 
@@ -32,7 +32,7 @@ def _claims(headers) -> dict:
     auth = headers.get(b"authorization", b"").decode("latin-1")
     if not auth.lower().startswith("bearer "):
         return {}
-    from .security import ALGORITHM, SECRET_KEY
+    from app.core.security import ALGORITHM, SECRET_KEY
     try:
         return jwt.decode(auth[7:].strip(), SECRET_KEY, algorithms=[ALGORITHM], options={"require": ["exp", "sub"]})
     except jwt.PyJWTError:
@@ -47,9 +47,9 @@ def _int(v) -> Optional[int]:
 
 
 def _audit_mismatch(claims: dict, header_user: int, path: str, method: str) -> None:
-    from .database import SessionLocal
-    from .models import User
-    from .security import log_audit
+    from app.core.database import SessionLocal
+    from app.models import User
+    from app.core.security import log_audit
     db = SessionLocal()
     try:
         user = db.query(User).filter(User.id == _int(claims.get("sub"))).first()

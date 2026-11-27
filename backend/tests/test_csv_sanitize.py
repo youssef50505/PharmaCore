@@ -9,7 +9,7 @@ from pathlib import Path
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{Path(tempfile.mkdtemp()) / 't.db'}")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.services import sanitize_csv_cell  # noqa: E402
+from app.shared.services import sanitize_csv_cell  # noqa: E402
 
 
 class SanitizeCsvCellTests(unittest.TestCase):

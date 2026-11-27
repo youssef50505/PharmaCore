@@ -14,10 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import services  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.shared import services  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import allowed_origins, app  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 def _med(expiry):
@@ -33,7 +33,7 @@ class ClockTests(unittest.TestCase):
     def test_serialize_medicine_uses_pharmacy_today_not_server_date(self):
         # the pharmacy calendar says 2099-01-01; a batch that expired on 2098-12-31 is not sellable there,
         # whatever the server process thinks the date is
-        with mock.patch("app.clock.today", return_value=date(2099, 1, 1)):
+        with mock.patch("app.core.clock.today", return_value=date(2099, 1, 1)):
             out = services.serialize_medicine(_med(date(2098, 12, 31)))
         self.assertEqual(out["available_quantity"], 0)
         self.assertEqual(out["expired_quantity"], 5)

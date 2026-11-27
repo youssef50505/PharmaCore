@@ -5,13 +5,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from .. import clock
-from ..clinical import check_cart_safety, normalize_ingredient, normalize_strength, split_ingredients
-from ..database import get_db
-from ..gs1 import parse_gs1_barcode
-from ..models import Branch, Customer, Medicine, MedicineBatch, User
-from ..permissions import can_see_cost, is_owner
-from ..security import require_roles
+from app.core import clock
+from app.modules.catalog.clinical import (
+    check_cart_safety,
+    normalize_ingredient,
+    normalize_strength,
+    split_ingredients,
+)
+from app.core.database import get_db
+from app.modules.catalog.gs1 import parse_gs1_barcode
+from app.models import Branch, Customer, Medicine, MedicineBatch, User
+from app.core.permissions import can_see_cost, is_owner
+from app.core.security import require_roles
 
 router = APIRouter()
 

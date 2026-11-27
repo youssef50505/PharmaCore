@@ -18,8 +18,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 from sqlalchemy.exc import IntegrityError
 
-from . import clock
-from .attribution import _claims, _int
+from app.core import clock
+from app.core.attribution import _claims, _int
 
 TTL = timedelta(hours=24)
 STALE_RUNNING = timedelta(minutes=5)
@@ -32,8 +32,8 @@ PATHS = re.compile(
 
 def _begin(user_id: int, key: str, path: str, body_hash: str):
     """Returns ('new', id) | ('replay', row) | ('mismatch', None) | ('busy', None)."""
-    from .database import SessionLocal, WRITE_LOCK
-    from .models import IdempotencyKey
+    from app.core.database import SessionLocal, WRITE_LOCK
+    from app.models import IdempotencyKey
     now = clock.now()
     with WRITE_LOCK:
         db = SessionLocal()
@@ -64,8 +64,8 @@ def _begin(user_id: int, key: str, path: str, body_hash: str):
 
 
 def _finish(row_id: int, status: int, body: str, content_type: str) -> None:
-    from .database import SessionLocal, WRITE_LOCK
-    from .models import IdempotencyKey
+    from app.core.database import SessionLocal, WRITE_LOCK
+    from app.models import IdempotencyKey
     with WRITE_LOCK:
         db = SessionLocal()
         try:

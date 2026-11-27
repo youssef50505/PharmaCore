@@ -25,11 +25,11 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from . import database as _db
-from .database import IS_SQLITE, SessionLocal, engine
-from .pg_restore_errors import restore_errors, restore_failure
-from .security import log_audit
-from . import clock
+from app.core import database as _db
+from app.core.database import IS_SQLITE, SessionLocal, engine
+from app.modules.platform.pg_restore_errors import restore_errors, restore_failure
+from app.core.security import log_audit
+from app.core import clock
 
 logger = logging.getLogger(__name__)
 
@@ -330,7 +330,7 @@ def prune_backups(keep_last: int) -> list[str]:
 
 
 def _scheduled_settings(db: Session) -> tuple[bool, float, int]:
-    from .services import get_settings_dict
+    from app.shared.services import get_settings_dict
 
     s = get_settings_dict(db)
     enabled = str(s.get("backup_auto_enabled", "false")).strip().lower() in _TRUE

@@ -7,12 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from ..database import get_db
-from ..einvoice import build_eta_ereceipt_payload, is_eta_configured
-from ..models import Sale, SaleItem, User
-from ..permissions import is_owner
-from ..security import in_own_branch, require_roles
-from ..services import get_settings_dict
+from app.core.database import get_db
+from app.modules.finance.einvoice import build_eta_ereceipt_payload, is_eta_configured
+from app.models import Sale, SaleItem, User
+from app.core.permissions import is_owner
+from app.core.security import in_own_branch, require_roles
+from app.shared.services import get_settings_dict
 
 router = APIRouter()
 

@@ -6,15 +6,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload
 
-from .. import clock
-from ..accounting import pct_change
-from ..database import get_db
-from ..guards import export_guard_dependency
-from ..models import Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SystemSetting, User
-from ..permissions import can_see_profit, effective_roles, permissions_for
-from ..report_export import ExportRequest, build_sheet, excel_title, finish_sheet, report_period
-from ..security import get_current_user, in_own_branch, require_capability, require_roles
-from ..services import D, build_excel_report, build_pdf_report, money_float
+from app.core import clock
+from app.modules.finance.accounting import pct_change
+from app.core.database import get_db
+from app.core.guards import export_guard_dependency
+from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SystemSetting, User
+from app.core.permissions import can_see_profit, effective_roles, permissions_for
+from app.modules.analytics.report_export import (
+    ExportRequest,
+    build_sheet,
+    excel_title,
+    finish_sheet,
+    report_period,
+)
+from app.core.security import get_current_user, in_own_branch, require_capability, require_roles
+from app.shared.services import D, build_excel_report, build_pdf_report, money_float
 
 router = APIRouter()
 

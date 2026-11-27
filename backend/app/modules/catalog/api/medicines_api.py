@@ -8,23 +8,15 @@ from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Resp
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from .. import clock
-from ..concurrency import PRECONDITION_DETAIL, if_match_ok
-from ..database import WRITE_LOCK, get_db
-from ..models import (
-    Branch,
-    Medicine,
-    MedicineBatch,
-    MedicineImage,
-    StockMovement,
-    Supplier,
-    User,
-)
-from ..permissions import can_see_cost
-from ..schemas import MAX_MONEY, BatchCreate, MedicineCreate, MedicineUpdate
-from ..search import escape_like, normalize_query
-from ..security import get_current_user, log_audit, require_roles
-from ..services import (
+from app.core import clock
+from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok
+from app.core.database import WRITE_LOCK, get_db
+from app.models import Branch, Medicine, MedicineBatch, MedicineImage, StockMovement, Supplier, User
+from app.core.permissions import can_see_cost
+from app.schemas import MAX_MONEY, BatchCreate, MedicineCreate, MedicineUpdate
+from app.shared.search import escape_like, normalize_query
+from app.core.security import get_current_user, log_audit, require_roles
+from app.shared.services import (
     D,
     medicine_etag,
     money_float,

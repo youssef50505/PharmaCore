@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta
 import os
 import random
 from sqlalchemy.orm import Session
-from .models import (
+from app.models import (
     Attendance,
     AuditLog,
     Branch,
@@ -22,8 +22,8 @@ from .models import (
     SystemSetting,
     User,
 )
-from .security import hash_password
-from . import clock
+from app.core.security import hash_password
+from app.core import clock
 
 
 def _demo_enabled() -> bool:

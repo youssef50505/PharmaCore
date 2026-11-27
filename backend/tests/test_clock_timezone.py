@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app import clock
+from app.core import clock
 
 
 def _cairo_now():

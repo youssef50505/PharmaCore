@@ -18,10 +18,10 @@ from sqlalchemy import create_engine, inspect, text  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.exc import IntegrityError  # noqa: E402
 
-from app import db_constraints as dc  # noqa: E402
-from app.database import Base  # noqa: E402
+from app.core import db_constraints as dc  # noqa: E402
+from app.core.database import Base  # noqa: E402
 from app import models  # noqa: E402,F401
-from app.routers.rota import _overlaps, _span  # noqa: E402
+from app.modules.hr.api.rota import _overlaps, _span  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parent.parent
 PREV = "0003_payroll_month_locks"

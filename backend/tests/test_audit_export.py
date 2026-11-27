@@ -11,10 +11,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine, User  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
 
 
@@ -62,7 +62,7 @@ class AuditViewerTests(unittest.TestCase):
         self.assertEqual(empty, [])
 
     def test_export_has_session_column_and_cashout_group(self):
-        from app.security import log_audit
+        from app.core.security import log_audit
         db = SessionLocal()
         try:
             u = db.query(User).filter(User.username == "pharmacist").first()

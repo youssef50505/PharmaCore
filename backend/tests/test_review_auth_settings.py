@@ -12,9 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 class ReviewTests(unittest.TestCase):
@@ -52,7 +52,7 @@ class ReviewTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "posix permissions")
     def test_new_backup_file_is_private(self):
-        from app.backups import create_backup_file
+        from app.modules.platform.backups import create_backup_file
         p = create_backup_file()
         try:
             self.assertEqual(stat.S_IMODE(p.stat().st_mode) & 0o077, 0, oct(p.stat().st_mode))

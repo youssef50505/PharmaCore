@@ -5,10 +5,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session, joinedload
 
-from .. import clock
-from .. import seed as seed_mod
-from ..database import WRITE_LOCK, get_db
-from ..models import (
+from app.core import clock
+from app.modules.platform import seed as seed_mod
+from app.core.database import WRITE_LOCK, get_db
+from app.models import (
     Branch,
     Customer,
     Driver,
@@ -21,10 +21,10 @@ from ..models import (
     StockMovement,
     User,
 )
-from ..permissions import effective_roles
-from ..schemas import SaleCreate
-from ..security import get_current_user, in_own_branch, log_audit, require_roles
-from ..services import (
+from app.core.permissions import effective_roles
+from app.schemas import SaleCreate
+from app.core.security import get_current_user, in_own_branch, log_audit, require_roles
+from app.shared.services import (
     D,
     allocate_fefo_batches,
     allocate_fefo_tablets,

@@ -1,11 +1,11 @@
 import os
 import threading
 from pathlib import Path
-from .envvars import env_int
+from app.core.envvars import env_int
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = Path(os.getenv("PHARMACORE_DATA_DIR") or (BASE_DIR / "data"))
 BACKUP_DIR = Path(os.getenv("PHARMACORE_BACKUP_DIR") or (BASE_DIR / "backups"))
 for _d in (DATA_DIR, BACKUP_DIR):

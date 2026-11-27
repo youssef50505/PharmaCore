@@ -8,11 +8,26 @@ from datetime import timedelta
 from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.orm import Session
 
-from .models import (
-    AdvanceInstallment, Attendance, Branch, CashOutRequest, Customer, EmployeeAdvance, Expense, Leave, MedicineBatch,
-    Medicine, PayrollBonus, SalaryHistory, Shift, ShiftMember, Supplier, User, WorkSession,
+from app.models import (
+    AdvanceInstallment,
+    Attendance,
+    Branch,
+    CashOutRequest,
+    Customer,
+    EmployeeAdvance,
+    Expense,
+    Leave,
+    MedicineBatch,
+    Medicine,
+    PayrollBonus,
+    SalaryHistory,
+    Shift,
+    ShiftMember,
+    Supplier,
+    User,
+    WorkSession,
 )
-from . import clock
+from app.core import clock
 
 SAMPLE = 10
 EPS = 0.01

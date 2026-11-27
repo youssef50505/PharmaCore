@@ -5,11 +5,11 @@ from sqlalchemy import text
 
 from fastapi.testclient import TestClient
 
-from app.database import Base, SessionLocal, engine
+from app.core.database import Base, SessionLocal, engine
 from app.main import _merge_old_roles, app  # noqa: F401  (app import loads models)
 from app.models import User
-from app.permissions import ROLES, MERGED_ROLES
-from app.seed import seed_database
+from app.core.permissions import ROLES, MERGED_ROLES
+from app.modules.platform.seed import seed_database
 
 
 class RoleMergeMigrationTests(unittest.TestCase):

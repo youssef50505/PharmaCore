@@ -1,9 +1,9 @@
 """Safe database upgrade: back up first, then run the Alembic migrations, and say plainly what happened.
 
-    python -m app.safe_upgrade            # back up, then upgrade to the newest revision
-    python -m app.safe_upgrade --check    # only report where the database stands (changes nothing)
+    python -m app.modules.platform.safe_upgrade            # back up, then upgrade to the newest revision
+    python -m app.modules.platform.safe_upgrade --check    # only report where the database stands (changes nothing)
 
-Docker:  docker compose run --rm api python -m app.safe_upgrade     (run it before `docker compose up -d` on every update)
+Docker:  docker compose run --rm api python -m app.modules.platform.safe_upgrade     (run it before `docker compose up -d` on every update)
 
 Exit code 0: up to date, or upgraded. 1: the backup failed, or a migration stopped. In both cases the
 database was not changed by this command (PostgreSQL runs the whole upgrade in one transaction; on SQLite use the
@@ -16,11 +16,11 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import inspect
 
-from . import database as _dbm
-from .backups import create_backup_file
-from .system_status import migration_state
+from app.core import database as _dbm
+from app.modules.platform.backups import create_backup_file
+from app.modules.platform.system_status import migration_state
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[3]
 BASELINE = "0001_baseline"
 
 

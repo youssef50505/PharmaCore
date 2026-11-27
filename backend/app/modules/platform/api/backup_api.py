@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
-from .. import clock
-from ..backups import (
+from app.core import clock
+from app.modules.platform.backups import (
     DUMP_SUFFIX,
     backup_kind,
     consistent_backup,
@@ -21,9 +21,9 @@ from ..backups import (
     pg_restore_from,
     pg_tools_available,
 )
-from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
-from ..models import User
-from ..security import log_audit, require_roles
+from app.core.database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
+from app.models import User
+from app.core.security import log_audit, require_roles
 
 router = APIRouter()
 

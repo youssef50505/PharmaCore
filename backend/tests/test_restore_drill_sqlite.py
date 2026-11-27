@@ -19,10 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-import app.database as _dbm  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+import app.core.database as _dbm  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 class RestoreDrillSqlite(unittest.TestCase):
@@ -42,7 +42,7 @@ class RestoreDrillSqlite(unittest.TestCase):
         engine.dispose()
 
     def _login(self, username, password):
-        from app import security as _sec
+        from app.core import security as _sec
         _sec.clear_failed_logins(f"login:{username}")
         r = self.client.post("/api/auth/login", json={"username": username, "password": password})
         self.assertEqual(r.status_code, 200, r.text)

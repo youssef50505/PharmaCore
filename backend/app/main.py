@@ -8,21 +8,18 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import inspect, text
 from starlette.concurrency import run_in_threadpool
 
-from .backups import run_scheduled_backup_if_due
-from .errors import AUTH_ERROR_RESPONSES, register_error_handlers
-from .requestctx import RequestContextMiddleware, current_request_id
-from .database import IS_SQLITE, Base, SessionLocal, engine
-from .attribution import SessionAttributionMiddleware
-from .idempotency import IdempotencyMiddleware
-from .routers import advances, attendance, attendance_report, audit, backup_api, branches, core, finance_api, leaves, notifications, reports, settings_api, users, operations, owner_kpi, quick_switch, rota, session_hours, sessions_api, setup, shifts
-from .routers import daily_closing, data_export as data_export_router, system_status as system_status_router
-from .routers import report_extras, returns, clinical_api, shortages, einvoice_api
-from .security import branch_scope
-from .config_checks import blocking_config_errors, deployment_warnings, strict_enabled
-from .envvars import env_int
-from .logging_setup import configure_logging
-from .system_status import record_server_error
-from .seed import _demo_enabled, seed_database
+from app.modules.platform.backups import run_scheduled_backup_if_due
+from app.core.errors import AUTH_ERROR_RESPONSES, register_error_handlers
+from app.core.requestctx import RequestContextMiddleware, current_request_id
+from app.core.database import IS_SQLITE, Base, SessionLocal, engine
+from app.core.attribution import SessionAttributionMiddleware
+from app.core.idempotency import IdempotencyMiddleware
+from app.api.router_registry import register_routers
+from app.core.config_checks import blocking_config_errors, deployment_warnings, strict_enabled
+from app.core.envvars import env_int
+from app.core.logging_setup import configure_logging
+from app.modules.platform.system_status import record_server_error
+from app.modules.platform.seed import _demo_enabled, seed_database
 
 BACKUP_SCHEDULER_TICK_SECONDS = 900
 
@@ -31,7 +28,7 @@ logger = logging.getLogger("pharmacore")
 
 
 async def _backup_scheduler():
-    """Periodic tick for scheduled backups. The due-check itself lives in app.backups
+    """Periodic tick for scheduled backups. The due-check itself lives in app.modules.platform.backups
     so tests can call it directly; this loop only wakes it up."""
     while True:
         await asyncio.sleep(BACKUP_SCHEDULER_TICK_SECONDS)
@@ -46,7 +43,7 @@ SESSION_SWEEP_SECONDS = env_int("PHARMACORE_SESSION_SWEEP_SECONDS", 60, minimum=
 
 async def _session_sweeper():
     """Closes idle and forgotten work sessions on a timer (shared-device mode only does work)."""
-    from .sessions import run_sweep_once
+    from app.modules.auth.sessions import run_sweep_once
     while True:
         await asyncio.sleep(SESSION_SWEEP_SECONDS)
         try:
@@ -145,7 +142,7 @@ def _merge_old_roles():
     """
     if "users" not in set(inspect(engine).get_table_names()):
         return
-    from .permissions import MERGED_ROLES
+    from app.core.permissions import MERGED_ROLES
     cols = {c["name"] for c in inspect(engine).get_columns("users")}
     with engine.begin() as conn:
         for old, new in MERGED_ROLES.items():
@@ -170,7 +167,7 @@ async def lifespan(app: FastAPI):
     _ensure_bonus_unique_index()
     _merge_old_roles()
     try:
-        from .backups import cleanup_stale_temp_files
+        from app.modules.platform.backups import cleanup_stale_temp_files
         cleanup_stale_temp_files()
     except Exception:
         logger.warning("could not clean old backup temp files", exc_info=True)
@@ -242,36 +239,7 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "same-origin")
     return response
 
-app.include_router(core.router, dependencies=[Depends(branch_scope)])
-app.include_router(operations.router, dependencies=[Depends(branch_scope)])
-app.include_router(finance_api.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(users.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(attendance.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(reports.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(notifications.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(branches.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(audit.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(backup_api.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(settings_api.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(system_status_router.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(data_export_router.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(returns.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(shifts.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(daily_closing.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(report_extras.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(sessions_api.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(leaves.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(advances.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(rota.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(session_hours.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(owner_kpi.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(clinical_api.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(shortages.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-app.include_router(einvoice_api.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
-# Public first-run wizard + demo reset: no auth, no branch scope (there is no user yet).
-app.include_router(setup.router)
+register_routers(app)
 
 
 register_error_handlers(app)

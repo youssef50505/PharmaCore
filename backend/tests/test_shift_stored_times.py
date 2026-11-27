@@ -15,7 +15,7 @@ import pytest  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 
 from app import models  # noqa: E402,F401
-from app.database import Base  # noqa: E402
+from app.core.database import Base  # noqa: E402
 
 # Own throwaway SQLite database, whatever DATABASE_URL / PHARMACORE_TEST_PG point at.
 engine = create_engine(f"sqlite:///{(TMP / 'own.db').as_posix()}", future=True)

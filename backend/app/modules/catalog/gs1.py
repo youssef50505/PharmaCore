@@ -11,7 +11,7 @@ import re
 from datetime import date
 from typing import Optional
 
-from . import clock
+from app.core import clock
 
 _FNC1 = "\x1d"
 _AIM_PREFIX_RE = re.compile(r"^(?:\]d[0-9]|\]C1|\]c1)")

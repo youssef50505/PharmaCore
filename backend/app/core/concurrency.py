@@ -12,8 +12,8 @@ from typing import Iterable, Optional
 
 from sqlalchemy import text
 
-from .database import IS_SQLITE, WRITE_LOCK
-from .security import SECRET_KEY
+from app.core.database import IS_SQLITE, WRITE_LOCK
+from app.core.security import SECRET_KEY
 
 PRECONDITION_DETAIL = "السجل اتعدّل من شخص تاني بعد ما فتحته. حدّث الصفحة وجرّب تاني."
 

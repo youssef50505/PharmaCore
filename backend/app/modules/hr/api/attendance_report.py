@@ -16,15 +16,24 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from pydantic import BaseModel, Field
-from ..monthcheck import check_year_month
-from ..database import WRITE_LOCK, get_db
-from ..permissions import has_role
-from ..models import Attendance, Leave, PayrollBonus, PayrollMonthLock, Sale, SystemSetting, User, WorkSession
-from ..schemas import PayrollBonusIn
-from ..security import get_current_user, log_audit, require_roles
-from ..session_hours import _union_seconds
-from .. import clock
-from .attendance import sweep_auto_checkout
+from app.core.monthcheck import check_year_month
+from app.core.database import WRITE_LOCK, get_db
+from app.core.permissions import has_role
+from app.models import (
+    Attendance,
+    Leave,
+    PayrollBonus,
+    PayrollMonthLock,
+    Sale,
+    SystemSetting,
+    User,
+    WorkSession,
+)
+from app.schemas import PayrollBonusIn
+from app.core.security import get_current_user, log_audit, require_roles
+from app.modules.hr.session_hours import _union_seconds
+from app.core import clock
+from app.modules.hr.api.attendance import sweep_auto_checkout
 
 router = APIRouter()
 DEFAULT_WEEKLY_OFF = {4}  # Python weekday(): Friday
@@ -261,7 +270,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             **(_extras(u.id) if current_user.role == "admin" else {}),
         })
     if current_user.role == "admin" and out:
-        from .advances import month_deductions  # owner only: advances are never shown to a shift manager
+        from app.modules.hr.api.advances import month_deductions  # owner only: advances are never shown to a shift manager
         ded = month_deductions(db, [e["user_id"] for e in out], f"{y:04d}-{m:02d}")
         for e in out:
             d = ded[e["user_id"]]
@@ -271,7 +280,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             if "total_pay" in e:
                 e["pay_after_advances"] = round(e["total_pay"] - float(d["deduction"]), 2)
                 e["net_pay"] = round(e["total_pay"] + float(e.get("bonus_amount", 0)) - float(d["deduction"]), 2)
-        from .rota import compare_rows  # owner only: scheduled-vs-actual from the weekly rota
+        from app.modules.hr.api.rota import compare_rows  # owner only: scheduled-vs-actual from the weekly rota
         rota = {r["user_id"]: r for r in compare_rows(db, f"{y:04d}-{m:02d}", grace)["employees"]}
         for e in out:
             r = rota.get(e["user_id"])
@@ -390,15 +399,15 @@ def payslips(
 ):
     """Owner only: A4 payslip PDF, one page per employee (or just `user_id`); fmt=xlsx gives the payroll sheet. Read only."""
     from fastapi.responses import Response
-    from ..payslip import build_payslips_pdf
-    from ..services import get_settings_dict
+    from app.modules.hr.payslip import build_payslips_pdf
+    from app.shared.services import get_settings_dict
 
     rep = build_report(db, current_user, month, None, 10)
     emps = [e for e in rep["employees"] if not user_id or e["user_id"] == user_id]
     if user_id and not emps:
         raise HTTPException(status_code=404, detail="Employee not found.")
     if fmt == "xlsx":
-        from ..payslip import build_payslips_xlsx
+        from app.modules.hr.payslip import build_payslips_xlsx
         return Response(content=build_payslips_xlsx(emps, rep["month"], lang),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f'attachment; filename="payroll-{rep["month"]}.xlsx"'})

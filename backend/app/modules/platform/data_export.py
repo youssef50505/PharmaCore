@@ -15,10 +15,10 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from . import database as _dbm
-from .database import Base
-from . import models  # noqa: F401  (registers every table)
-from . import clock
+from app.core import database as _dbm
+from app.core.database import Base
+from app import models  # noqa: F401  (registers every table)
+from app.core import clock
 
 FORMAT_VERSION = 1
 # Columns that are blanked in the export. The loader puts an unusable value back, so people sign in via reset.
@@ -60,7 +60,7 @@ def _cell(value):
 
 def build_export_zip() -> tuple[Path, dict]:
     """Write the export to a temp file and return (path, manifest). The caller deletes the file."""
-    from .system_status import migration_state
+    from app.modules.platform.system_status import migration_state
 
     tmp = tempfile.NamedTemporaryFile(prefix="pharmacore_export_", suffix=".zip", delete=False)
     tmp.close()

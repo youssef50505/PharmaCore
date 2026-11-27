@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from ..alerts import (
+from app.modules.platform.alerts import (
     MUTABLE_CATEGORIES,
     get_muted,
     scan_alerts,
@@ -11,9 +11,9 @@ from ..alerts import (
     set_muted,
     visible_notifications as _visible_notifications,
 )
-from ..database import get_db
-from ..models import Notification, User
-from ..security import get_current_user, require_roles
+from app.core.database import get_db
+from app.models import Notification, User
+from app.core.security import get_current_user, require_roles
 
 router = APIRouter()
 

@@ -1,4 +1,4 @@
-"""PostgreSQL backup path: pg_dump/pg_restore integration in app.backups (subprocess mocked),
+"""PostgreSQL backup path: pg_dump/pg_restore integration in app.modules.platform.backups (subprocess mocked),
 plus an opt-in real end-to-end test when PHARMACORE_TEST_PG points at a scratch database."""
 import os
 import subprocess
@@ -12,9 +12,9 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_pg_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'pg.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import backups  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform import backups  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 TOC = """;
 ; Archive created at 2026-11-27

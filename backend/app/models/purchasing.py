@@ -1,0 +1,121 @@
+from datetime import datetime
+from sqlalchemy import (
+    Column,
+    Integer,
+    String,
+    Float,
+    Numeric,
+    Boolean,
+    Date,
+    DateTime,
+    Text,
+    ForeignKey,
+    CheckConstraint,
+    Index,
+    event,
+    text,
+)
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.orm import relationship
+from app.core.database import Base
+from app.core import clock
+from app.core import db_constraints
+from app.models.base import Money, Price, local_now
+
+
+class Supplier(Base):
+    __tablename__ = "suppliers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name_en = Column(String(150), nullable=False)
+    name_ar = Column(String(150), nullable=False)
+    contact_person = Column(String(120), default="")
+    phone = Column(String(40), default="")
+    email = Column(String(120), default="")
+    address = Column(String(255), default="")
+    tax_id = Column(String(60), default="")
+    payment_terms = Column(String(80), default="Net 30")
+    balance_due = Column(Money, default=0.0)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=local_now)
+
+
+class PurchaseOrder(Base):
+    __tablename__ = "purchase_orders"
+
+    id = Column(Integer, primary_key=True, index=True)
+    po_number = Column(String(60), unique=True, nullable=False, index=True)
+    supplier_id = Column(Integer, ForeignKey("suppliers.id"), nullable=False)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
+    status = Column(String(30), default="pending")  # pending, partial, received, cancelled
+    total_amount = Column(Money, default=0.0)
+    paid_amount = Column(Money, default=0.0)
+    order_date = Column(Date, default=clock.today)
+    expected_date = Column(Date, nullable=True)
+    received_date = Column(Date, nullable=True)
+    notes = Column(Text, default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+
+    supplier = relationship("Supplier")
+    branch = relationship("Branch")
+    creator = relationship("User")
+    items = relationship("PurchaseOrderItem", back_populates="purchase_order", cascade="all, delete-orphan")
+
+
+class PurchaseOrderItem(Base):
+    __tablename__ = "purchase_order_items"
+    __table_args__ = (
+        Index("ix_po_items_po_id", "purchase_order_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    purchase_order_id = Column(Integer, ForeignKey("purchase_orders.id"), nullable=False)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False)
+    quantity_ordered = Column(Integer, nullable=False)
+    quantity_received = Column(Integer, default=0)
+    unit_cost = Column(Price, nullable=False)
+    batch_number = Column(String(80), default="")
+    manufacture_date = Column(Date, nullable=True)
+    expiry_date = Column(Date, nullable=True)
+
+    purchase_order = relationship("PurchaseOrder", back_populates="items")
+    medicine = relationship("Medicine")
+
+
+class SupplierPayment(Base):
+    __tablename__ = "supplier_payments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    supplier_id = Column(Integer, ForeignKey("suppliers.id"), nullable=False)
+    purchase_order_id = Column(Integer, ForeignKey("purchase_orders.id"), nullable=True)
+    amount = Column(Money, nullable=False)
+    payment_method = Column(String(40), default="bank_transfer")
+    reference_no = Column(String(80), default="")
+    notes = Column(String(255), default="")
+    paid_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True, index=True)  # drawer the cash came from
+    paid_at = Column(DateTime, default=local_now)
+
+    supplier = relationship("Supplier")
+
+
+class SupplierCreditNote(Base):
+    """Credit note for stock returned to a supplier. Reduces what we owe; any excess stays as unapplied credit."""
+    __tablename__ = "supplier_credit_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    credit_number = Column(String(40), unique=True, nullable=False, index=True)
+    supplier_id = Column(Integer, ForeignKey("suppliers.id"), nullable=False)
+    batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=True)
+    purchase_order_id = Column(Integer, ForeignKey("purchase_orders.id"), nullable=True)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=True)
+    quantity = Column(Integer, default=0)
+    amount = Column(Money, nullable=False)
+    applied_amount = Column(Money, default=0.0)
+    reason = Column(String(255), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+
+    supplier = relationship("Supplier")

@@ -1,0 +1,109 @@
+"""Domain-split SQLAlchemy models package.
+
+Re-exports ``Base``, column types, helpers, and all ORM models so callers can
+continue importing either ``from app.models import User`` or directly from a
+domain submodule (e.g. ``from app.models.sales_pos import Sale``).
+"""
+from app.core.database import Base
+from app.models.base import Money, Price, local_now
+from app.models.org_users import Branch, SequenceCounter, User
+from app.models.catalog_inventory import (
+    Medicine,
+    MedicineBatch,
+    MedicineImage,
+    ShortageRequest,
+    StockMovement,
+    StockTransfer,
+)
+from app.models.purchasing import (
+    PurchaseOrder,
+    PurchaseOrderItem,
+    Supplier,
+    SupplierCreditNote,
+    SupplierPayment,
+)
+from app.models.sales_pos import (
+    Customer,
+    Driver,
+    Sale,
+    SaleItem,
+    SaleReturn,
+    SaleReturnItem,
+)
+from app.models.finance_shifts import (
+    CashOutRequest,
+    Expense,
+    Shift,
+    ShiftHandover,
+    ShiftMember,
+)
+from app.models.hr_payroll import (
+    AdvanceInstallment,
+    Attendance,
+    EmployeeAdvance,
+    Leave,
+    PayrollBonus,
+    PayrollMonthLock,
+    RotaEntry,
+    SalaryHistory,
+    WorkSession,
+    _rota_constraint_ddl,
+)
+from app.models.system_audit import (
+    AuditLog,
+    IdempotencyKey,
+    LoginThrottle,
+    Notification,
+    RevokedToken,
+    SystemSetting,
+    _trgm_search_ddl,
+)
+
+__all__ = [
+    "Base",
+    "Money",
+    "Price",
+    "local_now",
+    "SequenceCounter",
+    "Branch",
+    "User",
+    "Medicine",
+    "MedicineImage",
+    "MedicineBatch",
+    "StockMovement",
+    "StockTransfer",
+    "ShortageRequest",
+    "Supplier",
+    "PurchaseOrder",
+    "PurchaseOrderItem",
+    "SupplierPayment",
+    "SupplierCreditNote",
+    "Driver",
+    "Customer",
+    "Sale",
+    "SaleItem",
+    "SaleReturn",
+    "SaleReturnItem",
+    "Expense",
+    "Shift",
+    "ShiftMember",
+    "ShiftHandover",
+    "CashOutRequest",
+    "SalaryHistory",
+    "Leave",
+    "Attendance",
+    "WorkSession",
+    "PayrollBonus",
+    "PayrollMonthLock",
+    "EmployeeAdvance",
+    "AdvanceInstallment",
+    "RotaEntry",
+    "_rota_constraint_ddl",
+    "Notification",
+    "AuditLog",
+    "LoginThrottle",
+    "RevokedToken",
+    "IdempotencyKey",
+    "SystemSetting",
+    "_trgm_search_ddl",
+]

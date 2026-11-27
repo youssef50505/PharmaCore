@@ -7,7 +7,7 @@ from app import schemas  # noqa: E402
 BIG = schemas.MAX_MONEY + 1
 FIELDS = [
     (name, field) for name, cls in vars(schemas).items()
-    if isinstance(cls, type) and issubclass(cls, schemas.BaseModel) and cls.__module__ == schemas.__name__
+    if isinstance(cls, type) and issubclass(cls, schemas.BaseModel) and cls.__module__.startswith(schemas.__name__)
     for field, info in cls.model_fields.items()
     if any(k in field for k in ("price", "cost", "amount", "debt_balance"))
     for name in [cls.__name__]

@@ -14,7 +14,7 @@ from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from sqlalchemy import inspect, text  # noqa: E402
 
-from app.database import engine  # noqa: E402
+from app.core.database import engine  # noqa: E402
 
 
 def cfg() -> Config:

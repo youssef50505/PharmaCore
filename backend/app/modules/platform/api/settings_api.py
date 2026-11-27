@@ -3,13 +3,13 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from ..database import get_db
-from ..models import SystemSetting, User
-from ..permissions import ALL_PAGES, CAPABILITIES, ROLES, permissions_for
-from ..schemas import SettingsUpdate
-from ..security import get_current_user, log_audit, require_roles
-from ..services import get_settings_dict
-from ..settings_rules import audit_summary, validate_settings
+from app.core.database import get_db
+from app.models import SystemSetting, User
+from app.core.permissions import ALL_PAGES, CAPABILITIES, ROLES, permissions_for
+from app.schemas import SettingsUpdate
+from app.core.security import get_current_user, log_audit, require_roles
+from app.shared.services import get_settings_dict
+from app.modules.platform.settings_rules import audit_summary, validate_settings
 
 router = APIRouter()
 

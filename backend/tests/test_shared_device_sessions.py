@@ -21,12 +21,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-import app.security as sec  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+import app.core.security as sec  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, AuditLog, Branch, SystemSetting, User  # noqa: E402
-from app.seed import seed_database  # noqa: E402
-from app import clock
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.core import clock
 
 USERS = {
     "admin": ("admin", "admin123"),
@@ -39,7 +39,7 @@ USERS = {
 
 
 def _sessions_mod():
-    import app.sessions as s  # noqa: E402
+    import app.modules.auth.sessions as s  # noqa: E402
 
     return s
 
@@ -335,7 +335,7 @@ class SharedDeviceFlowTests(unittest.TestCase):
         _, h = self.login("assistant")
         last_activity = clock.now() - timedelta(minutes=30)
         sid = self.backdate_session("assistant", started_at=clock.now() - timedelta(minutes=45), last_activity_at=last_activity)
-        from app.sessions import run_sweep_once
+        from app.modules.auth.sessions import run_sweep_once
         self.assertGreaterEqual(run_sweep_once(), 1)
         WorkSession = _work_session_cls()
         db = SessionLocal()

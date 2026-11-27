@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-from .models import Customer, Medicine
+from app.models import Customer, Medicine
 
 # Pure salt/hydration words that never act as standalone clinical entities.
 _PURE_SALT_WORDS = frozenset({

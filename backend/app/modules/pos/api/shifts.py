@@ -12,19 +12,35 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
-from ..attribution import current_session_id
-from ..database import WRITE_LOCK, get_db
-from ..dedupe import pg_serialize, window_start
-from ..models import (
-    AuditLog, Branch, CashOutRequest, Expense, Sale, SaleReturn, Shift, ShiftHandover, ShiftMember, SupplierPayment, SystemSetting, User,
+from app.core.attribution import current_session_id
+from app.core.database import WRITE_LOCK, get_db
+from app.shared.dedupe import pg_serialize, window_start
+from app.models import (
+    AuditLog,
+    Branch,
+    CashOutRequest,
+    Expense,
+    Sale,
+    SaleReturn,
+    Shift,
+    ShiftHandover,
+    ShiftMember,
+    SupplierPayment,
+    SystemSetting,
+    User,
     WorkSession,
 )
-from ..permissions import can_close_shift, can_manage_drawer, can_see_expected_cash, can_see_shift_figures
-from ..schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
-from ..security import get_current_user, log_audit
-from ..sessions import close_session, shared_mode_on
-from ..services import D, money_float, money_round
-from .. import clock
+from app.core.permissions import (
+    can_close_shift,
+    can_manage_drawer,
+    can_see_expected_cash,
+    can_see_shift_figures,
+)
+from app.schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
+from app.core.security import get_current_user, log_audit
+from app.modules.auth.sessions import close_session, shared_mode_on
+from app.shared.services import D, money_float, money_round
+from app.core import clock
 
 router = APIRouter()
 

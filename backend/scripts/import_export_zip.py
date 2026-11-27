@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy import func, select, text  # noqa: E402
 
-from app.database import Base, IS_SQLITE, engine  # noqa: E402
+from app.core.database import Base, IS_SQLITE, engine  # noqa: E402
 from app import models  # noqa: E402,F401
 
 UNUSABLE_HASH = "!no-password-set"
@@ -136,7 +136,7 @@ def _load(zf, manifest, redacted, loaded, args) -> None:
             # Checked before commit: a mismatch must not leave a half-filled database that blocks a retry.
             raise ImportMismatch(bad)
         if args.admin_password:
-            from app.security import hash_password
+            from app.core.security import hash_password
             conn.execute(models.User.__table__.update().where(models.User.__table__.c.username == "admin")
                          .values(password_hash=hash_password(args.admin_password)))
     if IS_SQLITE:

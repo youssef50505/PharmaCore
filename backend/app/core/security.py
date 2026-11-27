@@ -12,9 +12,9 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from .database import DATA_DIR, SessionLocal, get_db
-from .models import AuditLog, LoginThrottle, RevokedToken, User
-from .permissions import effective_roles, is_owner, permissions_for
+from app.core.database import DATA_DIR, SessionLocal, get_db
+from app.models import AuditLog, LoginThrottle, RevokedToken, User
+from app.core.permissions import effective_roles, is_owner, permissions_for
 
 def _load_secret_key() -> str:
     """JWT secret: from the environment, else a random key created once and kept next to the database.
@@ -320,7 +320,7 @@ def _user_from_token(
     if int(payload.get("tv") or 0) != int(user.token_version or 0):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired. Please sign in again.")
     if enforce_session_state and payload.get("sid"):
-        from .sessions import enforce_session
+        from app.modules.auth.sessions import enforce_session
         enforce_session(db, int(payload["sid"]))
     return user
 

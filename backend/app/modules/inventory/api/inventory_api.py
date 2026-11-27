@@ -6,20 +6,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import and_, func, update
 from sqlalchemy.orm import Session, joinedload
 
-from .. import clock
-from ..database import WRITE_LOCK, get_db
-from ..models import (
-    Expense,
-    Medicine,
-    MedicineBatch,
-    StockMovement,
-    Supplier,
-    User,
-)
-from ..permissions import can_see_profit, permissions_for
-from ..schemas import StockAdjustmentIn, StocktakeItemIn
-from ..security import get_current_user, in_own_branch, log_audit, require_roles
-from ..services import D, get_settings_dict, money_float, money_round
+from app.core import clock
+from app.core.database import WRITE_LOCK, get_db
+from app.models import Expense, Medicine, MedicineBatch, StockMovement, Supplier, User
+from app.core.permissions import can_see_profit, permissions_for
+from app.schemas import StockAdjustmentIn, StocktakeItemIn
+from app.core.security import get_current_user, in_own_branch, log_audit, require_roles
+from app.shared.services import D, get_settings_dict, money_float, money_round
 
 router = APIRouter()
 

@@ -9,13 +9,22 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import update
 from sqlalchemy.orm import Session, joinedload
 
-from .. import clock
-from ..database import WRITE_LOCK, get_db
-from ..models import Customer, Medicine, MedicineBatch, Sale, SaleReturn, SaleReturnItem, StockMovement, User
-from ..permissions import has_role
-from ..schemas import ReturnInvoiceCreate, SaleReturnCreate
-from ..security import in_own_branch, log_audit, require_roles
-from ..services import D, money_float, money_round, restore_tablets, tablets_per_box
+from app.core import clock
+from app.core.database import WRITE_LOCK, get_db
+from app.models import (
+    Customer,
+    Medicine,
+    MedicineBatch,
+    Sale,
+    SaleReturn,
+    SaleReturnItem,
+    StockMovement,
+    User,
+)
+from app.core.permissions import has_role
+from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
+from app.core.security import in_own_branch, log_audit, require_roles
+from app.shared.services import D, money_float, money_round, restore_tablets, tablets_per_box
 
 router = APIRouter()
 

@@ -11,7 +11,7 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_atomic_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'atomic.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import backups  # noqa: E402
+from app.modules.platform import backups  # noqa: E402
 
 
 def make_db(path, value):

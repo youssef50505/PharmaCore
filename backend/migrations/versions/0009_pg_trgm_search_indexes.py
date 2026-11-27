@@ -11,7 +11,7 @@ Note: build time grows with table size; take a backup first (docs/migrations.md)
 """
 from alembic import op
 
-from app import search_indexes
+from app.shared import search_indexes
 
 revision = "0009_pg_trgm_search_indexes"
 down_revision = "0008_cash_out_expense_fk"

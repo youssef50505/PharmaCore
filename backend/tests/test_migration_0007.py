@@ -14,7 +14,7 @@ from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from sqlalchemy import create_engine, inspect, text  # noqa: E402
 
-from app.database import Base  # noqa: E402
+from app.core.database import Base  # noqa: E402
 from app import models  # noqa: E402,F401
 
 PREV = "0006_register_missing_fks"

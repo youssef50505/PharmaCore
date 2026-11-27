@@ -6,11 +6,11 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..database import get_db
-from ..models import CashOutRequest, Medicine, MedicineBatch, Sale, Shift, User
-from ..services import get_settings_dict
-from ..security import require_roles
-from .. import clock
+from app.core.database import get_db
+from app.models import CashOutRequest, Medicine, MedicineBatch, Sale, Shift, User
+from app.shared.services import get_settings_dict
+from app.core.security import require_roles
+from app.core import clock
 
 router = APIRouter()
 

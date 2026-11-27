@@ -1,4 +1,4 @@
-"""Expiry checks use the pharmacy's clock (app.clock.today), not the server's date.today().
+"""Expiry checks use the pharmacy's clock (app.core.clock.today), not the server's date.today().
 On a UTC server the two differ for two hours after Cairo midnight."""
 import os
 import sys
@@ -12,10 +12,11 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_clk_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'clk.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import clock, services  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core import clock
+from app.shared import services  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import MedicineBatch  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 class ExpiryUsesAppClock(unittest.TestCase):

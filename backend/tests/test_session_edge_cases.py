@@ -11,11 +11,11 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_sessedge_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'sessedge.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402,F401
 from app.models import Attendance, SystemSetting, User, WorkSession  # noqa: E402
-from app.seed import seed_database  # noqa: E402
-from app import sessions as S  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.modules.auth import sessions as S  # noqa: E402
 
 
 class SessionEdgeCaseTests(unittest.TestCase):

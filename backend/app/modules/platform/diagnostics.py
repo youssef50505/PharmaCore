@@ -12,11 +12,11 @@ from importlib import metadata
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from . import database as _dbm
-from .integrity import build_report
-from .models import AuditLog, Branch, User
-from .system_status import SERVER_ERROR_ACTION, build_status
-from . import clock
+from app.core import database as _dbm
+from app.modules.platform.integrity import build_report
+from app.models import AuditLog, Branch, User
+from app.modules.platform.system_status import SERVER_ERROR_ACTION, build_status
+from app.core import clock
 
 # Shown with their value: none of these can hold a secret.
 PLAIN_FLAGS = (

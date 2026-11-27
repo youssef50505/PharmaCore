@@ -5,13 +5,20 @@ from fastapi import APIRouter, Depends, HTTPException, Header, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
-from ..database import WRITE_LOCK, get_db
-from ..models import Branch, SalaryHistory, Sale, User
-from ..permissions import OVERRIDE_KEYS, PAGE_PREFIX, is_owner, parse_override_list, permissions_for, valid_role
-from ..schemas import PermissionOverridesUpdate, UserCreate, UserUpdate
-from ..security import hash_password, log_audit, require_capability
-from ..services import D, money_float
+from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
+from app.core.database import WRITE_LOCK, get_db
+from app.models import Branch, SalaryHistory, Sale, User
+from app.core.permissions import (
+    OVERRIDE_KEYS,
+    PAGE_PREFIX,
+    is_owner,
+    parse_override_list,
+    permissions_for,
+    valid_role,
+)
+from app.schemas import PermissionOverridesUpdate, UserCreate, UserUpdate
+from app.core.security import hash_password, log_audit, require_capability
+from app.shared.services import D, money_float
 
 router = APIRouter()
 

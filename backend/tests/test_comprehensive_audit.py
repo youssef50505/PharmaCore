@@ -31,9 +31,9 @@ from fastapi import FastAPI
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-import app.database as db_mod
-import app.routers.backup_api as backup_router_mod
-from app.database import Base, SessionLocal, engine
+import app.core.database as db_mod
+import app.modules.platform.api.backup_api as backup_router_mod
+from app.core.database import Base, SessionLocal, engine
 from app.models import (
     AuditLog,
     Branch,
@@ -50,9 +50,9 @@ from app.models import (
     Supplier,
     User,
 )
-from app.seed import seed_database
+from app.modules.platform.seed import seed_database
 from app.main import app
-from app import clock
+from app.core import clock
 
 # Redirect backup paths strictly to temp directory so production backups are never touched
 db_mod.DB_PATH = TEST_DB_PATH

@@ -8,8 +8,8 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from . import clock
-from .models import Attendance, AuditLog, SystemSetting, User, WorkSession
+from app.core import clock
+from app.models import Attendance, AuditLog, SystemSetting, User, WorkSession
 
 DEFAULTS = {
     "shared_device_mode": "false",
@@ -70,7 +70,7 @@ def open_session(db: Session, user: User, device_id: str = "default", reason: st
         close_session(db, prev, "logout", at=now, actor=user, request=request)
     branch_id = user.branch_id
     if not branch_id:
-        from .models import Branch
+        from app.models import Branch
         branch_id = db.query(Branch.id).first()[0]
     s = WorkSession(user_id=user.id, branch_id=branch_id, device_id=device_id or "default", started_at=now,
                     last_activity_at=now, status="open", start_reason=reason)
@@ -176,7 +176,7 @@ def run_sweep_once() -> int:
     """Timer entry point: sweep with its own DB session, so idle and forgotten sessions close
     (and show in on-now and the review list) even when nobody calls the API. Safe to run next
     to the lazy sweep: close_session ignores sessions that are already closed."""
-    from .database import SessionLocal, WRITE_LOCK
+    from app.core.database import SessionLocal, WRITE_LOCK
     db = SessionLocal()
     try:
         with WRITE_LOCK:
@@ -230,7 +230,7 @@ def sessions_minutes(db: Session, user_id: int, start: date, end: date, now: Opt
 
 def session_for_request(request, db: Session) -> Optional[WorkSession]:
     """The WorkSession of the bearer token (its `sid` claim), or None when absent/mode off."""
-    from .security import decode_token
+    from app.core.security import decode_token
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("bearer "):
         return None
@@ -278,7 +278,7 @@ def reset_sweep_throttle() -> None:
 
 def verify_session_credential(db: Session, user: User, password: Optional[str] = None, pin: Optional[str] = None) -> bool:
     """Password or PIN (lane B stores PIN hashes with the same PBKDF2 as passwords)."""
-    from .security import verify_password
+    from app.core.security import verify_password
     if pin:
         return bool(getattr(user, "pin_hash", None)) and verify_password(pin, user.pin_hash)
     return bool(password) and verify_password(password, user.password_hash)
@@ -311,7 +311,7 @@ def _hook_switch(db, from_user, to_user, request) -> None:
 
 
 def _register() -> None:
-    from . import session_hooks
+    from app.modules.auth import session_hooks
     if _hook_switch not in session_hooks._switch:
         session_hooks.register_switch(_hook_switch)
 

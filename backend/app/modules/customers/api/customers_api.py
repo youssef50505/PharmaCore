@@ -5,15 +5,15 @@ from pydantic import BaseModel as _BM
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
-from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
-from ..database import WRITE_LOCK, get_db
-from ..models import Customer, Driver, Sale, User
-from ..permissions import has_role
-from ..schemas import CustomerCreate, CustomerUpdate
-from ..search import escape_like, normalize_query
-from ..security import get_current_user, log_audit
-from ..services import D, money_float
-from .suppliers_api import _row_with_etag
+from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
+from app.core.database import WRITE_LOCK, get_db
+from app.models import Customer, Driver, Sale, User
+from app.core.permissions import has_role
+from app.schemas import CustomerCreate, CustomerUpdate
+from app.shared.search import escape_like, normalize_query
+from app.core.security import get_current_user, log_audit
+from app.shared.services import D, money_float
+from app.modules.purchasing.api.suppliers_api import _row_with_etag
 
 router = APIRouter()
 

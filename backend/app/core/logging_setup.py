@@ -5,7 +5,7 @@ import logging
 import os
 from datetime import datetime, timezone
 
-from .requestctx import current_request_id
+from app.core.requestctx import current_request_id
 
 TEXT_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 

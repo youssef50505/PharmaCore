@@ -13,14 +13,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi import Depends, FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import clock  # noqa: E402
-from app.clinical import check_cart_safety, normalize_ingredient, normalize_strength, split_ingredients  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
-from app.gs1 import parse_gs1_barcode  # noqa: E402
+from app.core import clock  # noqa: E402
+from app.modules.catalog.clinical import (
+    check_cart_safety,
+    normalize_ingredient,
+    normalize_strength,
+    split_ingredients,
+)  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.modules.catalog.gs1 import parse_gs1_barcode  # noqa: E402
 from app.models import Branch, Customer, Medicine, MedicineBatch, User  # noqa: E402
-from app.routers import clinical_api  # noqa: E402
-from app.security import branch_scope, create_access_token  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.catalog.api import clinical_api  # noqa: E402
+from app.core.security import branch_scope, create_access_token  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 def _build_test_app() -> FastAPI:

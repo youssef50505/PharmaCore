@@ -1,6 +1,6 @@
 """Local update flow (one install per pharmacy, Windows or Linux): scripts/update.sh and
 scripts/update.bat must exist, do the same steps in the same order, and put the database
-backup+migration (app.safe_upgrade) after the code pull and before the "restart" reminder.
+backup+migration (app.modules.platform.safe_upgrade) after the code pull and before the "restart" reminder.
 
 The scripts are the operator-facing half of "safe upgrade with automatic backup before
 migration": safe_upgrade itself is tested in test_safe_upgrade.py; these tests pin that the
@@ -26,7 +26,7 @@ class LocalUpdateScripts(unittest.TestCase):
             pull = text.find("git pull")
             deps_py = text.find("requirements.txt")
             deps_js = text.find("npm")
-            migrate = text.find("-m app.safe_upgrade")
+            migrate = text.find("-m app.modules.platform.safe_upgrade")
             for label, pos in (("git pull", pull), ("pip requirements", deps_py),
                                ("npm deps", deps_js), ("safe_upgrade command", migrate)):
                 self.assertGreaterEqual(pos, 0, f"{name}: missing step {label}")

@@ -19,7 +19,7 @@ pushd frontend && npm ci && popd
 if ERRORLEVEL 1 goto :fail
 
 echo ==^> Backing up the database and applying migrations (safe_upgrade)
-pushd backend && python -m app.safe_upgrade && popd
+pushd backend && python -m app.modules.platform.safe_upgrade && popd
 if ERRORLEVEL 1 goto :fail
 
 echo.

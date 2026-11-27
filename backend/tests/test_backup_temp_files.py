@@ -13,11 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-import app.database as _dbm  # noqa: E402
-from app import backups  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+import app.core.database as _dbm  # noqa: E402
+from app.modules.platform import backups  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 KEY = "unit-test-backup-passphrase"
 
@@ -52,7 +52,7 @@ class BackupTempFileTests(unittest.TestCase):
             p.unlink()
 
     def _admin(self):
-        from app import security as sec
+        from app.core import security as sec
         sec.clear_failed_logins("login:admin")
         r = self.client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
         self.assertEqual(r.status_code, 200, r.text)

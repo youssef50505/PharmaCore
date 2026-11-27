@@ -12,11 +12,11 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from . import clock
-from .alerts import visible_notifications
-from .models import Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, Supplier, User
-from .permissions import can_see_profit
-from .services import D, money_float
+from app.core import clock
+from app.modules.platform.alerts import visible_notifications
+from app.models import Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, Supplier, User
+from app.core.permissions import can_see_profit
+from app.shared.services import D, money_float
 
 SALES_EXPORT_CAP = 5000
 
@@ -145,7 +145,7 @@ def _rota_cells(e: dict) -> list[str]:
 
 
 def _attendance_sheet(req: ExportRequest) -> Sheet:
-    from .routers.attendance_report import build_report
+    from app.modules.hr.api.attendance_report import build_report
     rep = build_report(req.db, req.user, req.month, req.branch_id, grace=10)
     emps = rep["employees"]
     with_rota = bool(emps) and "rota_difference" in emps[0]  # owner only
@@ -237,7 +237,7 @@ def _daily_profit_sheet(req: ExportRequest) -> Sheet:
 
 
 def _payables_aging_sheet(req: ExportRequest) -> Sheet:
-    from .routers.operations import _payables_aging
+    from app.api.operations import _payables_aging
     aging = _payables_aging(req.db)
     buckets = ("current", "1-30", "31-60", "61-90", "90+")
     rows = [

@@ -1,7 +1,9 @@
 from fastapi import APIRouter
 
-from . import customers_api, inventory_api, purchases_api, suppliers_api
-from .customers_api import (
+from app.modules.customers.api import customers_api
+from app.modules.inventory.api import inventory_api
+from app.modules.purchasing.api import purchases_api, suppliers_api
+from app.modules.customers.api.customers_api import (
     _CUSTOMER_EDITABLE,
     _DriverIn,
     _driver_out,
@@ -15,7 +17,7 @@ from .customers_api import (
     update_customer,
     update_driver,
 )
-from .inventory_api import (
+from app.modules.inventory.api.inventory_api import (
     _batch_sell_price,
     _movement_row,
     _overview_batch_row,
@@ -30,7 +32,7 @@ from .inventory_api import (
     list_expirations,
     require_page,
 )
-from .purchases_api import (
+from app.modules.purchasing.api.purchases_api import (
     BUCKET_KEYS,
     _payables_aging,
     _po_received_value,
@@ -41,7 +43,7 @@ from .purchases_api import (
     receive_purchase_order,
     require_purchase_access,
 )
-from .suppliers_api import (
+from app.modules.purchasing.api.suppliers_api import (
     _SUPPLIER_EDITABLE,
     _row_with_etag,
     create_supplier,

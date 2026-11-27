@@ -5,14 +5,14 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from ..database import get_db
-from ..models import User
-from ..diagnostics import build_bundle
-from ..go_live import first_day_checklist
-from ..security import log_audit, require_roles
-from ..integrity import build_report
-from ..system_status import build_status
-from .. import clock
+from app.core.database import get_db
+from app.models import User
+from app.modules.platform.diagnostics import build_bundle
+from app.modules.platform.go_live import first_day_checklist
+from app.core.security import log_audit, require_roles
+from app.modules.platform.integrity import build_report
+from app.modules.platform.system_status import build_status
+from app.core import clock
 
 router = APIRouter()
 

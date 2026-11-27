@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import clock  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core import clock  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
     Branch,
@@ -23,8 +23,8 @@ from app.models import (  # noqa: E402
     Sale,
     SequenceCounter,
 )
-from app.routers import core, operations  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.api import core, operations  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 EXPECTED_PATHS = [
@@ -281,7 +281,7 @@ class NonDemoFirstInvoiceTests(unittest.TestCase):
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
         from app.models import User
-        from app.routers.pos_sales_api import create_sale
+        from app.modules.pos.api.pos_sales_api import create_sale
         from app.schemas import SaleCreate, SaleItemIn
 
         db_path = (TMP / "nondemo.db").as_posix()

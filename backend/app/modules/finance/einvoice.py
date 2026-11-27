@@ -6,9 +6,9 @@ import hashlib
 from decimal import Decimal
 from typing import Any
 
-from . import clock
-from .models import Sale
-from .services import D, money_round
+from app.core import clock
+from app.models import Sale
+from app.shared.services import D, money_round
 
 _PAYMENT_METHOD_MAP = {
     "cash": "C",

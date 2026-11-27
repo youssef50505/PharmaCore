@@ -20,7 +20,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 os.environ.setdefault("DATABASE_URL", "sqlite:///" + os.path.join("/tmp", "erd-build.db"))
 
-from app.database import Base  # noqa: E402
+from app.core.database import Base  # noqa: E402
 import app.models  # noqa: F401,E402
 
 AREAS = [

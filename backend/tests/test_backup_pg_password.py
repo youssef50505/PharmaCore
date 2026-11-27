@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy.engine import make_url  # noqa: E402
 
-from app import backups  # noqa: E402
+from app.modules.platform import backups  # noqa: E402
 
 SECRET = "s3cr3t/pa:ss@word"
 

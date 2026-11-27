@@ -7,7 +7,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from .services import _escape, _register_fonts, shape_ar
+from app.shared.services import _escape, _register_fonts, shape_ar
 
 ROLE_AR = {"admin": "المدير", "pharmacist": "صيدلي", "assistant": "مساعد", "shift_manager": "مدير وردية", "inventory_manager": "مدير مخزون",
            "delivery": "مندوب توصيل", "cashier": "كاشير"}
@@ -103,7 +103,7 @@ def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, st
 
 def build_payslips_xlsx(employees: list[dict], month: str, lang: str = "ar") -> bytes:
     """One row per employee with every pay component as a number, plus a total row. Read only."""
-    from .services import build_excel_report
+    from app.shared.services import build_excel_report
     ar = lang == "ar"
     headers = (["الموظف", "الوظيفة", "أيام العمل", "الساعات", "المرتب الأساسي", "سعر الساعة", "أجر الساعات العادية", "ساعات إضافي", "أجر الإضافي",
                 "المكافأة", "خصم السلف", "صافي المرتب", "تأخير (مرات)", "خروج بدري (مرات)", "غياب (أيام)"] if ar else

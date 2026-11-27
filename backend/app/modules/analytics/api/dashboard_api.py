@@ -6,10 +6,10 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import and_, case, false, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from .. import clock
-from ..alerts import visible_notifications
-from ..database import get_db
-from ..models import (
+from app.core import clock
+from app.modules.platform.alerts import visible_notifications
+from app.core.database import get_db
+from app.models import (
     Medicine,
     MedicineBatch,
     Notification,
@@ -20,9 +20,9 @@ from ..models import (
     ShiftMember,
     User,
 )
-from ..permissions import can_see_profit
-from ..security import get_current_user
-from ..services import D, money_float, serialize_medicine
+from app.core.permissions import can_see_profit
+from app.core.security import get_current_user
+from app.shared.services import D, money_float, serialize_medicine
 
 router = APIRouter()
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.config_checks import blocking_config_errors, deployment_warnings, strict_enabled  # noqa: E402
+from app.core.config_checks import blocking_config_errors, deployment_warnings, strict_enabled  # noqa: E402
 
 
 class ConfigChecks(unittest.TestCase):

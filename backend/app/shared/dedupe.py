@@ -9,8 +9,8 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import text
 
-from .database import IS_SQLITE
-from . import clock
+from app.core.database import IS_SQLITE
+from app.core import clock
 
 DUP_WINDOW_SECONDS = 10
 

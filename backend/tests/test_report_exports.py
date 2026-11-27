@@ -13,12 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 from openpyxl import load_workbook  # noqa: E402
 
-from app.database import Base, SessionLocal, engine  # noqa: E402
-from app.guards import export_guard  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.guards import export_guard  # noqa: E402
 from app.main import app  # noqa: E402
-from app.seed import seed_database  # noqa: E402
-from app.services import build_excel_report, build_pdf_report, shape_ar  # noqa: E402
-from app import clock
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.shared.services import build_excel_report, build_pdf_report, shape_ar  # noqa: E402
+from app.core import clock
 
 
 class ExportTests(unittest.TestCase):

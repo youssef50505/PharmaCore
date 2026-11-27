@@ -14,11 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import clock  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core import clock  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Medicine, MedicineBatch, Supplier  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 FIXED_UTC = datetime(2026, 12, 31, 23, 30, tzinfo=timezone.utc)  # 01:30 on 1 Jan 2027 in Cairo
 

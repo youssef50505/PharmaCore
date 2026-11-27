@@ -10,13 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
-from ..monthcheck import check_year_month
-from ..database import WRITE_LOCK, get_db
-from ..dedupe import pg_serialize
-from ..models import Attendance, Leave, RotaEntry, User
-from ..session_hours import _union_seconds
-from ..security import get_current_user, log_audit, require_roles
-from .. import clock
+from app.core.monthcheck import check_year_month
+from app.core.database import WRITE_LOCK, get_db
+from app.shared.dedupe import pg_serialize
+from app.models import Attendance, Leave, RotaEntry, User
+from app.modules.hr.session_hours import _union_seconds
+from app.core.security import get_current_user, log_audit, require_roles
+from app.core import clock
 
 router = APIRouter()
 owner_only = require_roles(["admin"])

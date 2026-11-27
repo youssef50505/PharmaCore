@@ -11,13 +11,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
-from .. import clock
-from ..attribution import current_session_id
-from ..database import get_db
-from ..models import Branch, Customer, Medicine, Sale, ShortageRequest, User
-from ..permissions import has_role, is_owner
-from ..search import escape_like, normalize_digits, normalize_query
-from ..security import in_own_branch, log_audit, require_roles
+from app.core import clock
+from app.core.attribution import current_session_id
+from app.core.database import get_db
+from app.models import Branch, Customer, Medicine, Sale, ShortageRequest, User
+from app.core.permissions import has_role, is_owner
+from app.shared.search import escape_like, normalize_digits, normalize_query
+from app.core.security import in_own_branch, log_audit, require_roles
 
 router = APIRouter()
 

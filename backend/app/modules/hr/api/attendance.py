@@ -5,12 +5,12 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 
-from .. import clock
-from ..database import get_db
-from ..models import Attendance, Branch, Notification, SystemSetting, User
-from ..monthcheck import check_year_month
-from ..schemas import AttendanceCorrection
-from ..security import get_current_user, log_audit, require_capability
+from app.core import clock
+from app.core.database import get_db
+from app.models import Attendance, Branch, Notification, SystemSetting, User
+from app.core.monthcheck import check_year_month
+from app.schemas import AttendanceCorrection
+from app.core.security import get_current_user, log_audit, require_capability
 
 router = APIRouter()
 
@@ -156,7 +156,7 @@ def toggle_my_attendance(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    from ..sessions import shared_mode_on
+    from app.modules.auth.sessions import shared_mode_on
     if shared_mode_on(db):
         raise HTTPException(status_code=409, detail="attendance_managed_by_sessions")
     today = clock.today()

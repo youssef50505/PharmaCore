@@ -6,19 +6,34 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
-from ..database import WRITE_LOCK, get_db
-from ..models import User, WorkSession
-from ..permissions import permissions_for
-from ..security import (
-    check_login_throttles, is_token_revoked, revoke_token, clear_login_throttles, login_keys, record_failed_logins, create_access_token, decode_token, get_current_user,
+from app.core.database import WRITE_LOCK, get_db
+from app.models import User, WorkSession
+from app.core.permissions import permissions_for
+from app.core.security import (
+    check_login_throttles,
+    is_token_revoked,
+    revoke_token,
+    clear_login_throttles,
+    login_keys,
+    record_failed_logins,
+    create_access_token,
+    decode_token,
+    get_current_user,
     log_audit,
 )
-from ..services import get_settings_dict
-from ..sessions import (
-    close_session, device_id_of, open_session, session_row, session_settings, shared_mode_on,
-    sweep, touch, verify_session_credential,
+from app.shared.services import get_settings_dict
+from app.modules.auth.sessions import (
+    close_session,
+    device_id_of,
+    open_session,
+    session_row,
+    session_settings,
+    shared_mode_on,
+    sweep,
+    touch,
+    verify_session_credential,
 )
-from .. import clock
+from app.core import clock
 
 router = APIRouter()
 MANAGER_ROLES = ("admin", "shift_manager")
@@ -39,7 +54,7 @@ def _naive(v: datetime) -> datetime:
 
 
 def _my_session(db: Session, request: Request, user: User) -> Optional[WorkSession]:
-    from ..sessions import session_for_request
+    from app.modules.auth.sessions import session_for_request
     s = session_for_request(request, db)
     if s is not None and s.user_id != user.id:
         return None

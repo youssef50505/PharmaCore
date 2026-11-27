@@ -14,7 +14,7 @@ from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from sqlalchemy import Float, Numeric, create_engine, text  # noqa: E402
 
-from app.database import Base, engine  # noqa: E402
+from app.core.database import Base, engine  # noqa: E402
 from app import models  # noqa: E402,F401
 import importlib.util  # noqa: E402
 

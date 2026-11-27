@@ -1,7 +1,10 @@
 from fastapi import APIRouter
 
-from . import auth_api, dashboard_api, medicines_api, pos_sales_api
-from .auth_api import (
+from app.modules.auth.api import auth_api
+from app.modules.analytics.api import dashboard_api
+from app.modules.catalog.api import medicines_api
+from app.modules.pos.api import pos_sales_api
+from app.modules.auth.api.auth_api import (
     FAILED_LOGIN_NOTE_CAP,
     FAILED_LOGIN_NOTE_WINDOW,
     _notify_failed_login,
@@ -10,7 +13,7 @@ from .auth_api import (
     login,
     verify_password,
 )
-from .dashboard_api import (
+from app.modules.analytics.api.dashboard_api import (
     _dashboard_data,
     _my_sales_dashboard,
     _my_shift_dashboard,
@@ -20,7 +23,7 @@ from .dashboard_api import (
     _shift_results,
     dashboard_summary,
 )
-from .medicines_api import (
+from app.modules.catalog.api.medicines_api import (
     MAX_CSV_IMPORT_BYTES,
     MAX_IMAGE_BYTES,
     MEDICINES_DEFAULT_LIMIT,
@@ -41,7 +44,7 @@ from .medicines_api import (
     set_medicine_image,
     update_medicine,
 )
-from .pos_sales_api import (
+from app.modules.pos.api.pos_sales_api import (
     SALE_PAYMENT_METHODS,
     _serialize_sale,
     create_sale,

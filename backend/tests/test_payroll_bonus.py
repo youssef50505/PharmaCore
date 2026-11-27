@@ -3,11 +3,11 @@ from datetime import date
 
 from fastapi.testclient import TestClient
 
-from app.database import Base, SessionLocal, engine
+from app.core.database import Base, SessionLocal, engine
 from app.main import app
 from app.models import AuditLog, PayrollBonus, User
-from app.seed import seed_database
-from app import clock
+from app.modules.platform.seed import seed_database
+from app.core import clock
 from support import login_headers  # noqa: E402
 
 

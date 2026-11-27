@@ -20,7 +20,7 @@ echo "==> Updating frontend dependencies"
 (cd frontend && npm ci)
 
 echo "==> Backing up the database and applying migrations (safe_upgrade)"
-(cd backend && "$PY" -m app.safe_upgrade)
+(cd backend && "$PY" -m app.modules.platform.safe_upgrade)
 
 echo ""
 echo "Update finished. Restart the app to run the new version (close the app windows and start it again)."

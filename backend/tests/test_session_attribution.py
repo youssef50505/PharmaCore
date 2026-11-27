@@ -14,19 +14,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import AuditLog, Expense, Medicine, MedicineBatch, Sale, StockMovement, User  # noqa: E402
-from app.security import create_access_token  # noqa: E402
-from app.routers.finance_api import EXPENSE_CATEGORIES  # noqa: E402
-from app.seed import seed_database  # noqa: E402
-from app import clock
+from app.core.security import create_access_token  # noqa: E402
+from app.modules.finance.api.finance_api import EXPENSE_CATEGORIES  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.core import clock
 
 
 def token_with_sid(username, sid):
     """Same token the login makes, plus the session claim lane A adds."""
     import jwt
-    from app import security
+    from app.core import security
     db = SessionLocal()
     try:
         u = db.query(User).filter(User.username == username).first()
@@ -111,7 +111,7 @@ class AttributionTests(unittest.TestCase):
     def test_old_token_without_sid_still_works(self):
         tok, _ = token_with_sid("cashier", None)
         import jwt
-        from app import security
+        from app.core import security
         p = jwt.decode(tok, security.SECRET_KEY, algorithms=[security.ALGORITHM])
         p.pop("sid", None)
         t = jwt.encode(p, security.SECRET_KEY, algorithm=security.ALGORITHM)

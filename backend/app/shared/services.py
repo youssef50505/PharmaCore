@@ -17,9 +17,9 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
-from . import clock
-from .database import IS_SQLITE
-from .models import Medicine, MedicineBatch, Sale, SequenceCounter, SystemSetting
+from app.core import clock
+from app.core.database import IS_SQLITE
+from app.models import Medicine, MedicineBatch, Sale, SequenceCounter, SystemSetting
 
 TWOPLACES = Decimal("0.01")
 
@@ -83,7 +83,7 @@ MEDICINE_EDITABLE = ("name_en", "name_ar", "brand_name", "active_ingredient", "b
 
 
 def medicine_etag(med: Medicine) -> str:
-    from .concurrency import make_etag
+    from app.core.concurrency import make_etag
     return make_etag(med, MEDICINE_EDITABLE)
 
 

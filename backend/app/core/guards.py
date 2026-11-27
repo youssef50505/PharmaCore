@@ -21,9 +21,9 @@ from collections import deque
 
 from fastapi import Depends, HTTPException
 
-from .envvars import env_float, env_int
-from .models import User
-from .security import get_current_user
+from app.core.envvars import env_float, env_int
+from app.models import User
+from app.core.security import get_current_user
 
 
 class ExpensiveOpGuard:

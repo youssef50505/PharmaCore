@@ -5,11 +5,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import session_hooks
-from ..database import WRITE_LOCK, get_db
-from ..models import Notification, User
-from ..permissions import is_owner, permissions_for
-from ..security import (
+from app.modules.auth import session_hooks
+from app.core.database import WRITE_LOCK, get_db
+from app.models import Notification, User
+from app.core.permissions import is_owner, permissions_for
+from app.core.security import (
     LOGIN_FREE_TRIES,
     failed_login_count,
     check_login_rate_limit,
@@ -22,8 +22,8 @@ from ..security import (
     record_failed_login,
     verify_password,
 )
-from ..services import get_settings_dict
-from .. import clock
+from app.shared.services import get_settings_dict
+from app.core import clock
 
 router = APIRouter()
 
@@ -200,7 +200,7 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
         # Shared-device mode: sessions._hook_switch (registered in session_hooks) closes the leaving person's
         # session and opens the next one, on the X-Device-Id device, in this transaction. Do not call it twice.
         db.commit()
-        from ..sessions import device_id_of, get_active_session
+        from app.modules.auth.sessions import device_id_of, get_active_session
         sess = get_active_session(db, target.id, device_id_of(request))  # opened by the session hook when shared mode is on
     return {
         "access_token": create_access_token(target, sess.id if sess else None),
