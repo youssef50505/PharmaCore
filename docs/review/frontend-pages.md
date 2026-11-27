@@ -18,11 +18,13 @@ Honest scope note: the middle and end of `POSPage.tsx`, the lower part of `Setti
 | OwnerDigest | no abort: a slow older answer could overwrite a newer period or branch | fixed #523 |
 | BarcodeStudio | no load error handling; old barcode stayed visible for an invalid one; copies field became NaN when cleared; raw quantity and date | fixed #523 |
 | POS | `loadData` had no error handling (unhandled rejection; after a sale a failed reload would look like the sale failed) and a slow answer for a previous branch could replace the current branch's stock | fixed (POS load PR) |
+| Settings (drivers, demo reset) | add/toggle driver unguarded (double Enter added the driver twice); a name of only spaces was accepted; demo reset re-entrant | fixed (Settings drivers PR) |
 | Medicines, Inventory, Customers, Expirations, POS return | submit guards, paged loader | fixed earlier (#422, #453, #455) |
 
 | EmployeesPage | update, resetPin, removeLeave and the two toggles unguarded; English fallback "load failed" in the Arabic UI (salary blank = 0 was checked: already handled) | fixed #524 |
 
 ## Reviewed, left (reason)
+| SettingsPage | the delivery-drivers card is Arabic-only static text (no English strings) | needs owner-approved wording; left |
 | File | Finding | Reason |
 |---|---|---|
 | POSPage | 1342-line monolith | partly done: pure money and unit maths (totals, wallet fee, line discount split) moved to `posMath.ts` with 13 unit tests, no behavior change, dead `remaining = 0` removed (this PR). The component itself (about 1300 lines of state, handlers and JSX) is still one file; splitting it needs more POS component tests first |
