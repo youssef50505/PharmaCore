@@ -5,6 +5,9 @@ export default defineConfig({
   timeout: 60_000,
   retries: process.env.CI ? 1 : 0,
   workers: 1,
+  // CI uploads playwright-report on failure; without the html reporter there is nothing to upload
+  // and a failed visual test leaves no expected/actual/diff images behind.
+  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: 'http://localhost:5173',
     headless: true,
