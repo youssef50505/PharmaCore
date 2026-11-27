@@ -34,12 +34,18 @@ export const BranchOwnerPanel: React.FC<{ branch: BranchItem; onClose: () => voi
 
   const patch = async (body: object, okMsg: string) => {
     try {
-      await apiRequest(`/api/branches/${branch.id}`, { method: 'PATCH', body: JSON.stringify(body) });
+      // If-Match: the version of the branch this screen shows; the server refuses if someone else saved first
+      await apiRequest(`/api/branches/${branch.id}`, {
+        method: 'PATCH',
+        headers: branch.etag ? { 'If-Match': branch.etag } : undefined,
+        body: JSON.stringify(body),
+      });
       notify(okMsg);
       onChanged();
       load();
     } catch (err: any) {
       notify(err.message, 'error');
+      onChanged(); // pick up whatever the other person saved, so the next save starts from the current version
     }
   };
 

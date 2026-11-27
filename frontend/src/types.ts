@@ -34,6 +34,7 @@ export interface BranchItem {
   manager_name: string;
   is_main: boolean;
   is_active: boolean;
+  etag?: string;
   total_sales: number;
   total_transactions: number;
   active_stock_units: number;
