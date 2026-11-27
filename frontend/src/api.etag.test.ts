@@ -69,4 +69,15 @@ describe('If-Match from the version the screen last loaded', () => {
     await expect(apiRequest('/api/users/5', { method: 'PUT', body: '{}' })).rejects.toThrow();
     expect(sent(2)).toBe('"aaa"');
   });
+
+  it.each([
+    ['medicines', '/api/medicines'],
+    ['suppliers', '/api/suppliers'],
+    ['customers', '/api/customers'],
+  ])('learns %s tags from the list and sends them on PUT', async (_n, base) => {
+    stub({ [`GET ${base}`]: () => json(200, [{ id: 3, etag: '"t3"' }]) });
+    await apiRequest(base);
+    await apiRequest(`${base}/3`, { method: 'PUT', body: '{}' });
+    expect(sent(1)).toBe('"t3"');
+  });
 });

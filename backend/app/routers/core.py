@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Requ
 from sqlalchemy import and_, case, false, func, or_, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from ..concurrency import PRECONDITION_DETAIL, if_match_ok
 from ..database import WRITE_LOCK, get_db
 from ..models import (
     Branch,
@@ -51,6 +52,7 @@ from ..security import (
     verify_password,
 )
 from ..services import (
+    medicine_etag,
     D,
     allocate_fefo_batches,
     allocate_fefo_tablets,
@@ -923,10 +925,18 @@ def update_medicine(
     payload: MedicineUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+    if_match: Optional[str] = Header(default=None),
 ):
-    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    with WRITE_LOCK:  # tag check and write are one step (row lock on PostgreSQL, process lock on SQLite)
+        return _update_medicine_locked(medicine_id, payload, db, current_user, if_match)
+
+
+def _update_medicine_locked(medicine_id, payload, db, current_user, if_match):
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).with_for_update().first()
     if not med:
         raise HTTPException(status_code=404, detail="Medicine not found.")
+    if not if_match_ok(if_match, medicine_etag(med)):
+        raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
 
     update_data = payload.model_dump(exclude_unset=True)
     if "barcode" in update_data:
@@ -954,13 +964,17 @@ def deactivate_medicine(
     medicine_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    if_match: Optional[str] = Header(default=None),
 ):
-    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
-    if not med:
-        raise HTTPException(status_code=404, detail="Medicine not found.")
-    med.is_active = False
-    log_audit(db, "MEDICINE_DEACTIVATED", "medicine", str(med.id), f"Deactivated {med.name_en}", user=current_user)
-    db.commit()
+    with WRITE_LOCK:
+        med = db.query(Medicine).filter(Medicine.id == medicine_id).with_for_update().first()
+        if not med:
+            raise HTTPException(status_code=404, detail="Medicine not found.")
+        if not if_match_ok(if_match, medicine_etag(med)):
+            raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
+        med.is_active = False
+        log_audit(db, "MEDICINE_DEACTIVATED", "medicine", str(med.id), f"Deactivated {med.name_en}", user=current_user)
+        db.commit()
     return {"status": "deactivated", "id": medicine_id}
 
 
