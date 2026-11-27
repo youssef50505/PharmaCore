@@ -228,27 +228,9 @@ Fixed in `import_medicines_csv`: duplicate barcodes in the file give a 400 namin
 Also in my lane, not fixed (low risk): POST /api/notifications/scan can be run by any logged-in user.
 
 
-# Money columns still FLOAT (medicines, stock, POS, customers lanes)
+# Money columns: all NUMERIC now
 
-`0011_money_numeric` converted the employee/finance money columns to NUMERIC. These stay `Float` because they belong to other lanes. Owner approved Float to Numeric for all money (so this is wanted, only the owner of these tables should do it).
-
-How to convert them: in `backend/app/models.py` change `Column(Float, ...)` to `Column(Money, ...)` (2 decimals) or `Column(Price, ...)` (4 decimals, per-unit price or cost); add the `(table, column, scale)` rows to a new revision modelled on `migrations/versions/0011_money_numeric.py`; rehearse with `scripts/money_totals.py` before and after (totals must match), on SQLite and PostgreSQL, with a backup first. `asdecimal=False` keeps Python floats, so routers and the API do not change.
-
-| Table | Columns | Suggested type |
-|---|---|---|
-| medicines | purchase_price, selling_price | Price (14,4) |
-| medicine_batches | purchase_price, selling_price | Price (14,4) |
-| stock_movements | unit_cost | Price (14,4) |
-| purchase_order_items | unit_cost | Price (14,4) |
-| customers | debt_balance | Money (14,2) |
-| sales | wallet_fee, subtotal, discount_amount, tax_amount, total_amount, total_cost, amount_paid, change_amount | Money (14,2) |
-| sale_items | unit_price, unit_cost | Price (14,4) |
-| sale_items | discount_amount, line_total | Money (14,2) |
-| sale_returns | refund_amount | Money (14,2) |
-| sale_return_items | unit_price | Price (14,4) |
-| sale_return_items | amount | Money (14,2) |
-
-Note for the migration: `PRAGMA foreign_keys=OFF` for SQLite table rebuilds is already handled in `migrations/env.py`, and `env.py` now commits (before, the version row was not saved).
+`0011_money_numeric` (employees, finance) and `0012_money_numeric_rest` (medicines, batches, stock movements, purchase items, customers, sales, sale items, sale returns) converted every money column. Nothing money-related is `Float` any more. New money columns: use `Money` (2 decimals) for totals or `Price` (4 decimals) for per-unit prices and costs from `app/models.py`, and add them to a new revision. Raw SQL (`text(...)`) over these columns returns `Decimal` on PostgreSQL, so wrap with `float()` in Python or use the ORM columns (they stay floats).
 
 ## N+1 in the customer list (customers area, traced 27 Nov) — FIXED
 - `GET /api/customers` (`app/routers/operations.py`, the loop that serializes each customer) runs `SELECT count(sales.id), coalesce(sum(sales.total_amount), 0.0) WHERE customer_id = ?` once per returned customer. Statement count grows with the number of rows, not with a page size.

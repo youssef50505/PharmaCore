@@ -120,3 +120,11 @@ API: الـ header `Idempotency-Key` اختياري على POST للمدفوعا
 **الرجوع (Rollback):** `python -m alembic downgrade 0010_revoked_tokens` بيرجّع الأعمدة Float والقيم زي ما هي (التقريب مش بيرجع، وده مقبول لأنه ضوضاء). ولو في شك: `pg_restore` من نسخة الخطوة 1.
 
 اتجرب: SQLite وPostgreSQL (seed ديمو): الإجماليات قبل وبعد متطابقة، والـ downgrade متطابق مع الأصل، وقاعدة PostgreSQL فاضية بتتبني من الصفر على `head`.
+
+## 0012_money_numeric_rest: باقي أعمدة الفلوس إلى Numeric
+
+- 22 عمود: `medicines` و`medicine_batches` (سعر الشراء والبيع)، `stock_movements.unit_cost`، `purchase_order_items.unit_cost`، `customers.debt_balance`، `sales` (8 أعمدة)، `sale_items` (4)، `sale_returns.refund_amount`، `sale_return_items` (2). الإجماليات `NUMERIC(14,2)` وأسعار الوحدة والتكلفة `NUMERIC(14,4)`. بعد 0011 و0012 مفيش عمود فلوس Float.
+- نفس طريقة 0011: بيقرّب لدقة العمود الأول (ضوضاء فقط زي `7.699999999999999` بتبقى `7.7`)، ويرفض التشغيل من غير ما يغير حاجة لو في قيمة أكبر من المسموح.
+- قبل بيانات حقيقية: نسخة احتياطية (`pg_dump -Fc "$DB" > before-0012.dump`)، جرّبه على نسخة، وقارن `python scripts/money_totals.py` قبل وبعد (لازم يتطابق).
+- الرجوع: `python -m alembic downgrade 0011_money_numeric` (القيم زي ما هي) أو `pg_restore` من النسخة.
+- اتجرب: SQLite وPostgreSQL 14 (ديمو، 43 عمود): الإجماليات متطابقة، الرجوع متطابق، الترقية تاني OK، ونسخة `pg_dump`/`pg_restore` متطابقة.
