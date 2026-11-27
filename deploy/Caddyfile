@@ -1,0 +1,5 @@
+# Automatic HTTPS (Let's Encrypt). DOMAIN must point at this server (DNS A record) and ports 80/443 must be open.
+{$DOMAIN} {
+  encode gzip
+  reverse_proxy web:80
+}

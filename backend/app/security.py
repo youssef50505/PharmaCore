@@ -2,7 +2,6 @@ import hashlib
 import hmac
 import os
 import secrets
-import threading
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
@@ -11,8 +10,8 @@ from fastapi import Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
-from .database import DATA_DIR, get_db
-from .models import AuditLog, User
+from .database import DATA_DIR, SessionLocal, get_db
+from .models import AuditLog, LoginThrottle, User
 from .permissions import effective_roles, is_owner, permissions_for
 
 def _load_secret_key() -> str:
@@ -48,9 +47,8 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 # Login throttle. Not a lockout: 5 wrong tries are free, then the wait grows 15s, 30s, 60s, 2m, 4m
 # and stops at 5 minutes. It ends by itself and a correct login clears it, so the owner is never
-# locked out for long. Counted per username, kept in memory.
-_RATE_LOCK = threading.Lock()
-_FAILED: dict[str, tuple[int, float]] = {}  # key -> (failures, time of last failure)
+# locked out for long. Counted per username and kept in the login_throttle table, so the limit
+# holds across processes and restarts (the old in-memory dict let each worker count separately).
 LOGIN_FREE_TRIES = 5
 LOGIN_BASE_DELAY = 15
 LOGIN_MAX_DELAY = 300
@@ -64,13 +62,16 @@ def _delay_for(failures: int) -> int:
 
 
 def check_login_rate_limit(key: str):
-    now = time.monotonic()
-    with _RATE_LOCK:
-        failures, last = _FAILED.get(key, (0, 0.0))
-        if failures and now - last > LOGIN_FORGET_AFTER:
-            _FAILED.pop(key, None)
+    now = time.time()
+    with SessionLocal() as db:
+        row = db.get(LoginThrottle, key)
+        if not row:
             return
-        wait = _delay_for(failures) - (now - last)
+        if now - row.last_failure > LOGIN_FORGET_AFTER:
+            db.delete(row)
+            db.commit()
+            return
+        wait = _delay_for(row.failures) - (now - row.last_failure)
         if wait > 0:
             secs = int(wait) + 1
             raise HTTPException(
@@ -81,17 +82,34 @@ def check_login_rate_limit(key: str):
 
 
 def record_failed_login(key: str):
-    now = time.monotonic()
-    with _RATE_LOCK:
-        failures, last = _FAILED.get(key, (0, 0.0))
-        if failures and now - last > LOGIN_FORGET_AFTER:
-            failures = 0
-        _FAILED[key] = (failures + 1, now)
+    now = time.time()
+    with SessionLocal() as db:
+        row = db.get(LoginThrottle, key)
+        if row is None:
+            row = LoginThrottle(key=key, failures=0, last_failure=0.0)
+            db.add(row)
+        elif now - row.last_failure > LOGIN_FORGET_AFTER:
+            row.failures = 0
+        row.failures += 1
+        row.last_failure = now
+        db.commit()
+
+
+def failed_login_count(key: str) -> int:
+    """Current consecutive-failure count for a throttle key (0 when forgotten or unknown)."""
+    with SessionLocal() as db:
+        row = db.get(LoginThrottle, key)
+        if row is None or time.time() - row.last_failure > LOGIN_FORGET_AFTER:
+            return 0
+        return row.failures
 
 
 def clear_failed_logins(key: str):
-    with _RATE_LOCK:
-        _FAILED.pop(key, None)
+    with SessionLocal() as db:
+        row = db.get(LoginThrottle, key)
+        if row is not None:
+            db.delete(row)
+            db.commit()
 
 
 def hash_password(password: str) -> str:

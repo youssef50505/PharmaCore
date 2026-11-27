@@ -52,6 +52,31 @@ test('employee can check in and out from My Hours', async ({ page }) => {
   await expect(page.getByRole('button', { name: wasCheckedIn ? 'Check out' : 'Check in' })).toBeVisible({ timeout: 15_000 });
 });
 
+test('admin can correct an attendance record', async ({ page }) => {
+  await login(page, 'admin', 'admin123');
+
+  await navItem(page, 'Employees & Shifts').click();
+  const fixBtn = page.getByTitle('Correct times').first();
+  await expect(fixBtn).toBeVisible({ timeout: 15_000 });
+  await fixBtn.click();
+
+  const modal = page.locator('div.fixed.inset-0', { has: page.getByRole('heading', { name: /Correct attendance/ }) });
+  await expect(modal).toBeVisible();
+
+  // Correct the times: move check-in one hour earlier. Moving it earlier keeps
+  // the time in the past (the API rejects future times) whatever the browser
+  // timezone, and avoids same-minute check-in/check-out collisions.
+  const inInput = modal.locator('input[type="datetime-local"]').first();
+  const inVal = await inInput.inputValue();
+  const earlier = new Date(new Date(inVal).getTime() - 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  await inInput.fill(`${earlier.getFullYear()}-${pad(earlier.getMonth() + 1)}-${pad(earlier.getDate())}T${pad(earlier.getHours())}:${pad(earlier.getMinutes())}`);
+  await modal.getByRole('button', { name: 'Save', exact: true }).click();
+
+  await expect(page.getByText('Attendance corrected')).toBeVisible({ timeout: 15_000 });
+  await expect(modal).toHaveCount(0);
+});
+
 test('admin can create an employee account and deactivate it', async ({ page }) => {
   const username = `e2euser${Date.now() % 1000000}`;
   await login(page, 'admin', 'admin123');

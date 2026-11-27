@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
-from ..database import get_db
+from ..database import WRITE_LOCK, get_db
 from ..models import User, WorkSession
 from ..permissions import permissions_for
 from ..security import (
@@ -127,8 +127,9 @@ def unlock(payload: UnlockIn, request: Request, db: Session = Depends(get_db)):
         db.commit()
         raise HTTPException(status_code=401, detail="Invalid credentials.")
     clear_failed_logins(key)
-    s = open_session(db, user, device_id_of(request), "unlock", request=request)
-    db.commit()
+    with WRITE_LOCK:
+        s = open_session(db, user, device_id_of(request), "unlock", request=request)
+        db.commit()
     return _login_shape(db, user, s)
 
 
