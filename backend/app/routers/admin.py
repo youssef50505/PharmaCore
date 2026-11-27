@@ -51,6 +51,7 @@ from ..schemas import (
     UserUpdate,
 )
 from ..permissions import (
+    PAGE_PREFIX,
     ALL_PAGES,
     CAPABILITIES,
     OVERRIDE_KEYS,
@@ -222,6 +223,9 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
         raise HTTPException(status_code=400, detail="Unknown expense category")
     if payload.payment_method not in EXPENSE_PAYMENT_METHODS:
         raise HTTPException(status_code=400, detail="Unknown payment method")
+    if money_float(D(payload.amount)) <= 0:
+        # 0.004 passes "greater than 0" but rounds to 0.00: a zero expense that looks like a real row
+        raise HTTPException(status_code=400, detail="Expense amount must be at least 0.01")
     br = db.query(Branch).filter(Branch.id == payload.branch_id).first()
     if not br:
         raise HTTPException(status_code=404, detail="Branch not found")
@@ -454,6 +458,8 @@ def update_user(
     data = payload.model_dump(exclude_unset=True)
     if "role" in data and not valid_role(data["role"]):
         raise HTTPException(status_code=400, detail="Unknown role.")
+    if "branch_id" in data and data["branch_id"] is None and not is_owner(data.get("role", u.role)):
+        raise HTTPException(status_code=400, detail="يجب أن يكون لكل حساب غير المالك فرع. (A non-owner account must keep a branch.)")
     if data.get("branch_id") is not None:
         br = db.query(Branch).filter(Branch.id == data["branch_id"]).first()
         if not br:
@@ -555,6 +561,13 @@ def update_user_permissions(
         other_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != u.id).count()
         if other_admins == 0:
             raise HTTPException(status_code=400, detail="The only active admin must keep staff management.")
+    if not is_owner(current_user):
+        # Nobody hands out more than he holds himself (a branch manager must not grant finance or profit access).
+        mine = permissions_for(current_user)
+        for key in allow:
+            held = (key[len(PAGE_PREFIX):] in mine["pages"]) if key.startswith(PAGE_PREFIX) else bool(mine.get(key))
+            if not held:
+                raise HTTPException(status_code=403, detail="تقدر تمنح فقط صلاحيات عندك أنت. (You can only grant permissions you hold.)")
     old_perms = f"allow={_safe_json_list(u.perm_allow)} deny={_safe_json_list(u.perm_deny)}"
     u.perm_allow = json.dumps(allow)
     u.perm_deny = json.dumps(deny)
@@ -1709,8 +1722,9 @@ def create_branch(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    if db.query(Branch).filter(Branch.code == payload.code.strip()).first():
-        raise HTTPException(status_code=400, detail="Branch code already exists.")
+    code = payload.code.strip()
+    if db.query(Branch).filter(func.lower(Branch.code) == code.lower()).first():
+        raise HTTPException(status_code=400, detail="كود الفرع مستخدم بالفعل.")
     b = Branch(**payload.model_dump())
     db.add(b)
     db.flush()
@@ -1791,11 +1805,13 @@ def update_branch(
     data = payload.model_dump(exclude_unset=True)
     if data.get("code") is not None:
         data["code"] = data["code"].strip()
-        if db.query(Branch).filter(Branch.code == data["code"], Branch.id != b.id).first():
+        if db.query(Branch).filter(func.lower(Branch.code) == data["code"].lower(), Branch.id != b.id).first():
             raise HTTPException(status_code=400, detail="كود الفرع مستخدم بالفعل.")
     if data.get("is_active") is False and b.is_active:
         if b.is_main:
             raise HTTPException(status_code=400, detail="لا يمكن إيقاف الفرع الرئيسي.")
+        if not db.query(Branch).filter(Branch.is_active == True, Branch.id != b.id).count():
+            raise HTTPException(status_code=400, detail="لا يمكن إيقاف آخر فرع نشط.")
         staff = db.query(User).filter(User.branch_id == b.id, User.is_active == True).count()
         if staff:
             raise HTTPException(status_code=400, detail=f"لا يمكن إيقاف فرع به {staff} موظف نشط. انقل الموظفين لفرع آخر أولاً.")
@@ -1862,7 +1878,13 @@ def create_stock_transfer(
     current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
 ):
     if payload.from_branch_id == payload.to_branch_id:
-        raise HTTPException(status_code=400, detail="Source and destination branches must be different.")
+        raise HTTPException(status_code=400, detail="لازم فرع المصدر يختلف عن فرع الوجهة.")
+    for bid in (payload.from_branch_id, payload.to_branch_id):
+        br = db.query(Branch).filter(Branch.id == bid).first()
+        if not br:
+            raise HTTPException(status_code=404, detail="الفرع غير موجود.")
+        if not br.is_active:
+            raise HTTPException(status_code=400, detail="لا يمكن التحويل من أو إلى فرع موقوف.")
     with WRITE_LOCK:
         try:
             allocs = allocate_fefo_batches(db, payload.medicine_id, payload.from_branch_id, payload.quantity)

@@ -532,6 +532,17 @@ class PayrollBonus(Base):
     user = relationship("User", foreign_keys=[user_id])
 
 
+class PayrollMonthLock(Base):
+    """A payroll month the owner closed. While a row exists, the month's bonuses cannot change.
+    Unlocking deletes the row and is audited with a reason."""
+    __tablename__ = "payroll_month_locks"
+
+    month = Column(String(7), primary_key=True)  # "2026-11"
+    locked_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    locked_at = Column(DateTime, default=local_now)
+    note = Column(String(255), default="")
+
+
 class SystemSetting(Base):
     __tablename__ = "system_settings"
 

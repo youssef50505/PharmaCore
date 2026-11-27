@@ -24,12 +24,14 @@ import {
   ArrowLeftRight,
   Hash,
   FileText,
+  CircleHelp,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../api';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { SwitchUserModal } from './SwitchUserModal';
 import { SetPinModal } from './SetPinModal';
+import { HelpGuideModal } from './HelpGuideModal';
 import { PageId } from '../types';
 import { IdleLock } from './IdleLock';
 import { PinNudge } from './PinNudge';
@@ -85,6 +87,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const [pwOpen, setPwOpen] = useState(false);
   const [pinOpen, setPinOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   // The idle lock screen asks for the switch screen with this event.
   useEffect(() => {
     const open = () => setSwitchOpen(true);
@@ -223,6 +226,15 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 <KeyRound className="w-4 h-4" />
               </button>
               <button
+                onClick={() => setHelpOpen(true)}
+                title={lang === 'ar' ? 'دليل البدء السريع' : 'Quick-start guide'}
+                aria-label={lang === 'ar' ? 'دليل البدء السريع' : 'Quick-start guide'}
+                data-testid="help-open"
+                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+              >
+                <CircleHelp className="w-4 h-4" />
+              </button>
+              <button
                 onClick={logout}
                 title={t('logout')}
                 aria-label={t('logout')}
@@ -238,6 +250,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       <PinNudge />
       {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} />}
       {pinOpen && <SetPinModal onClose={() => setPinOpen(false)} />}
+      {helpOpen && <HelpGuideModal onClose={() => setHelpOpen(false)} />}
       {switchOpen && <SwitchUserModal onClose={() => setSwitchOpen(false)} />}
 
       {/* Main Column */}

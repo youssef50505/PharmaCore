@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from .. import session_hooks
 from ..database import WRITE_LOCK, get_db
 from ..models import Notification, User
-from ..permissions import permissions_for
+from ..permissions import is_owner, permissions_for
 from ..security import (
     LOGIN_FREE_TRIES,
     failed_login_count,
@@ -168,6 +168,9 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
         raise HTTPException(status_code=400, detail="You are already signed in as this user.")
     if not target or not target.is_active:
         return fail("unknown or inactive user")
+    if not is_owner(current_user) and not is_owner(target) and target.branch_id != current_user.branch_id:
+        # The roster only lists my branch (and the owner); the switch must hold to the same line.
+        return fail("user of another branch")
     tap = payload.pin is None and payload.password is None
     if tap and _needs_credential(db, target):
         raise HTTPException(status_code=400, detail="PIN or password required.")
