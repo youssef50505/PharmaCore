@@ -10,13 +10,13 @@ Honest scope note: the middle and end of `POSPage.tsx`, the lower part of `Setti
 | Customers, Inventory, Medicines, Dashboard, POS | bare `toLocale*String()` and raw percent text (Western digits in the Arabic UI) | fixed #460 (guard test `noRawLocale.test.ts`) |
 | Dashboard, Employees, Hours | three copies of hours/time formatting; "1h 60m" rounding bug; English letters and Western digits in Arabic; raw KPI counts and dates | fixed #504 (shared `formatHoursMin`) |
 | Reports | percent change and day ticks in Western digits; three requests with no abort | fixed #504 |
-| Suppliers | "Receive" pre-filled an invented expiry (today + 450 days), which could stamp a false expiry on real stock | fixed (PR for branch review/pages-integrity) |
-| Settings | shared-device and alert-rule saves fell back to defaults for missing keys, so a failed settings load followed by a save overwrote real values | fixed (same PR) |
-| SecurityBackup | restore unguarded (double click); list load and downloads had no error handling | fixed (same PR) |
-| Branches | transfer form defaulted to branch ids 1 and 2 even when they do not exist; forms not reset after success; raw quantity | fixed (same PR) |
-| Finance | CSV export did not neutralise formulas; PDF export dropped `lang` and `branch_id` and had no catch; expense branch default had the same ids problem; save used a flag not a guard | fixed (same PR, `csvCell.ts`) |
-| OwnerDigest | no abort: a slow older answer could overwrite a newer period or branch | fixed (same PR) |
-| BarcodeStudio | no load error handling; old barcode stayed visible for an invalid one; copies field became NaN when cleared; raw quantity and date | fixed (same PR) |
+| Suppliers | "Receive" pre-filled an invented expiry (today + 450 days), which could stamp a false expiry on real stock | fixed #523 |
+| Settings | shared-device and alert-rule saves fell back to defaults for missing keys, so a failed settings load followed by a save overwrote real values | fixed #523 |
+| SecurityBackup | restore unguarded (double click); list load and downloads had no error handling | fixed #523 |
+| Branches | transfer form defaulted to branch ids 1 and 2 even when they do not exist; forms not reset after success; raw quantity | fixed #523 |
+| Finance | CSV export did not neutralise formulas; PDF export dropped `lang` and `branch_id` and had no catch; expense branch default had the same ids problem; save used a flag not a guard | fixed #523 |
+| OwnerDigest | no abort: a slow older answer could overwrite a newer period or branch | fixed #523 |
+| BarcodeStudio | no load error handling; old barcode stayed visible for an invalid one; copies field became NaN when cleared; raw quantity and date | fixed #523 |
 | Medicines, Inventory, Customers, Expirations, POS return | submit guards, paged loader | fixed earlier (#422, #453, #455) |
 
 ## Reviewed, left (reason)
