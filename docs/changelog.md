@@ -373,3 +373,9 @@
 ## #301 #300 — فحوصات الدمج المحلية
 - `scripts/verify.sh`: أمر واحد بيشغل كل الفحوصات: pytest ملف لكل process، ولو `PHARMACORE_TEST_PG` متظبط يشغل المجموعة على PostgreSQL، وبعدها frontend tsc و vitest و build، وسموك e2e. `--skip-e2e` يتخطى e2e. تفاصيل في `docs/TESTING.md`.
 - #300: مساعد login في e2e بيجبر الواجهة إنجليزي بعد ما الافتراضي بقى عربي.
+
+## #305 — تصدير كل البيانات (المالك)
+- `GET /api/admin/export/full` (المالك بس): ZIP فيه CSV لكل الجداول + manifest، وكل تصدير بيتسجّل في الـ audit كـ `DATA_EXPORTED`. سكريبت الاستيراد `backend/scripts/import_export_zip.py` بيرجّع قاعدة فاضية من الـ ZIP. زرار «تصدير كل البيانات» في صفحة الأمان والنسخ الاحتياطي. تفاصيل في `docs/data-export.md`.
+
+## #304 — تغطية e2e عربية RTL
+- `e2e/arabic.spec.ts` (4 اختبارات): دخول عربي RTL، فتح وقفل شيفت، موجز المالك، وتصدير قسائم المرتبات بالعربي. `verify.sh` بقى بيشغل smoke + arabic في بوابة e2e.
