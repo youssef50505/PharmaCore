@@ -21,6 +21,15 @@ from dataclasses import dataclass
 DATASET_VERSION = "2026.11-draft.1"
 REVIEW_STATUS = "pending_pharmacist_review"
 
+DRAFT_NOTICE_EN = (
+    "Clinical alerts are a draft aid and have not yet been reviewed by a licensed pharmacist. "
+    "They prompt a check and do not replace professional judgement."
+)
+DRAFT_NOTICE_AR = (
+    "تنبيهات السلامة الدوائية مسودة مساعدة ولم تُراجع بعد من صيدلي مرخّص. "
+    "هي تدعو للتحقق ولا تغني عن تقدير الصيدلي."
+)
+
 LEVELS: tuple[str, ...] = ("contraindicated", "major", "moderate", "minor")
 LEVEL_TO_UI_SEVERITY: dict[str, str] = {
     "contraindicated": "critical",
