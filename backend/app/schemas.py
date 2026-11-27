@@ -273,6 +273,7 @@ class UserUpdate(BaseModel):
     contract_type: Optional[str] = Field(default=None, max_length=30)
     contract_end_date: Optional[date] = None
     contract_notes: Optional[str] = Field(default=None, max_length=500)
+    salary_reason: Optional[str] = Field(default=None, max_length=255)
 
     @field_validator("contract_type")
     @classmethod
@@ -286,6 +287,13 @@ class UserUpdate(BaseModel):
     def _v_off(cls, v):
         return _clean_weekly_off(v)
     password: Optional[str] = Field(default=None, min_length=8, max_length=128)
+
+
+class PayrollBonusIn(BaseModel):
+    user_id: int
+    month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    amount: float = Field(ge=0)
+    note: str = ""
 
 
 class PermissionOverridesUpdate(BaseModel):
