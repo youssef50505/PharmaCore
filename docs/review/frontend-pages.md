@@ -19,7 +19,7 @@ Honest scope note: the middle and end of `POSPage.tsx`, the lower part of `Setti
 | BarcodeStudio | no load error handling; old barcode stayed visible for an invalid one; copies field became NaN when cleared; raw quantity and date | fixed #523 |
 | Medicines, Inventory, Customers, Expirations, POS return | submit guards, paged loader | fixed earlier (#422, #453, #455) |
 
-| EmployeesPage | update, resetPin, removeLeave and the two toggles unguarded; English fallback "load failed" in the Arabic UI (salary blank = 0 was checked: already handled) | fixed (Employees PR, see below) |
+| EmployeesPage | update, resetPin, removeLeave and the two toggles unguarded; English fallback "load failed" in the Arabic UI (salary blank = 0 was checked: already handled) | fixed #524 |
 
 ## Reviewed, left (reason)
 | File | Finding | Reason |
