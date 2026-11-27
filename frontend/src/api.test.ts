@@ -87,3 +87,26 @@ describe('apiRequest', () => {
     await expect(apiRequest('/api/boom')).rejects.toThrow('Request failed (500)');
   });
 });
+
+describe('stale 401 after a user switch', () => {
+  it('ignores a 401 that answers a token which was replaced meanwhile', async () => {
+    setStoredToken('old-token');
+    const unauthorized = vi.fn();
+    window.addEventListener('pharmacore:unauthorized', unauthorized);
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      setStoredToken('new-token'); // the person switched while the request was in flight
+      return jsonResponse(401, { detail: 'session_closed' });
+    }));
+    await expect(apiRequest('/api/sessions/current')).rejects.toThrow();
+    expect(getStoredToken()).toBe('new-token');
+    expect(unauthorized).not.toHaveBeenCalled();
+    window.removeEventListener('pharmacore:unauthorized', unauthorized);
+  });
+
+  it('still logs out on a 401 for the current token', async () => {
+    setStoredToken('same');
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(401, { detail: 'Invalid authentication token.' })));
+    await expect(apiRequest('/api/x')).rejects.toThrow();
+    expect(getStoredToken()).toBeNull();
+  });
+});
