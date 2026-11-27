@@ -118,3 +118,38 @@ describe('ShiftsPage drawer by person', () => {
     expect(screen.queryByTestId('drawer-by-person')).toBeNull();
   });
 });
+
+describe('ShiftsPage cash-out approval', () => {
+  const mk = (role: string, owner: boolean) => {
+    const shift: any = {
+      id: 8, status: 'open', opened_at: new Date().toISOString(), opened_by: { en: 'A', ar: 'أ' }, branch_name_en: 'Main', branch_name_ar: 'ر',
+      can_close: true, members: [], handovers: [], cash_outs: [], cash_out_threshold: 200,
+      cash_out_requests: [{ id: 3, at: new Date().toISOString(), category: 'maintenance', description: 'AC repair', amount: 500, reference_no: 'R-1', by: { en: 'Sara', ar: 'سارة' }, by_id: 5, status: 'pending' }],
+      figures: { sales_total: 0, invoices: 0, by_method: [] },
+    };
+    const user = { id: 5, username: role, full_name_en: 'T', full_name_ar: 'ت', role, branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true, see_expected_cash: owner } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift, can_open: true }));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+  };
+
+  it('owner can approve or reject a waiting cash-out', async () => {
+    mk('admin', true);
+    await waitFor(() => expect(screen.getByTestId('cashout-requests')).toBeTruthy());
+    expect(screen.getByRole('button', { name: /Approve|موافقة/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Reject|رفض/ })).toBeTruthy();
+  });
+
+  it('the requester sees the limit hint and can only cancel', async () => {
+    mk('shift_manager', false);
+    await waitFor(() => expect(screen.getByTestId('cashout-requests')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: /Approve|موافقة/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Cancel request|إلغاء الطلب/ })).toBeTruthy();
+    expect(screen.getByTestId('cashout-threshold-hint').textContent).toMatch(/200/);
+  });
+});

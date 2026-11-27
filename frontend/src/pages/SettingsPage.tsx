@@ -58,9 +58,9 @@ export const SettingsPage: React.FC = () => {
   };
 
   const saveAlertRules = async () => {
-    const keys = [...ALERT_RULES.map((r) => r.key), 'shift_difference_threshold'];
+    const keys = [...ALERT_RULES.map((r) => r.key), 'shift_difference_threshold', 'cash_out_approval_threshold'];
     const body: Record<string, string> = {};
-    keys.forEach((k) => { body[k] = settings[k] ?? (k === 'shift_difference_threshold' ? '1' : '1'); });
+    keys.forEach((k) => { body[k] = settings[k] ?? (k === 'cash_out_approval_threshold' ? '200' : '1'); });
     try {
       await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: body }) });
       notify(lang === 'ar' ? 'تم حفظ قواعد التنبيهات' : 'Alert rules saved');
@@ -278,6 +278,21 @@ export const SettingsPage: React.FC = () => {
                 dir="ltr"
                 value={settings.shift_difference_threshold ?? '1'}
                 onChange={(e) => setField('shift_difference_threshold', e.target.value)}
+                className="w-24 px-3 py-1.5 rounded-lg border border-slate-200"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+              <span className="font-semibold text-slate-800">
+                {lang === 'ar' ? 'مصروف الدرج الأكبر من (ج.م) محتاج موافقة المالك (0 = بدون موافقة)' : 'Drawer cash-outs above (EGP) need owner approval (0 = off)'}
+              </span>
+              <input
+                aria-label={lang === 'ar' ? 'حد موافقة المالك على مصروف الدرج' : 'Owner approval limit for drawer cash-outs'}
+                type="number"
+                min="0"
+                step="10"
+                dir="ltr"
+                value={settings.cash_out_approval_threshold ?? '200'}
+                onChange={(e) => setField('cash_out_approval_threshold', e.target.value)}
                 className="w-24 px-3 py-1.5 rounded-lg border border-slate-200"
               />
             </div>

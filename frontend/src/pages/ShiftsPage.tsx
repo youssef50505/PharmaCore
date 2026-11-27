@@ -36,7 +36,8 @@ export const ShiftsPage: React.FC = () => {
   const [handNeedReason, setHandNeedReason] = useState(false);
   const [slip, setSlip] = useState<any>(null);
   const [co, setCo] = useState({ category: 'utilities', description: '', amount: '', reference_no: '' });
-  const coCats: Record<string, [string, string]> = { utilities: ['Utilities (electricity, water, internet)', 'مرافق (كهرباء، مياه، إنترنت)'], maintenance: ['Maintenance', 'صيانة'], other: ['Other', 'أخرى'] };
+  const coCats: Record<string, [string, string]> = { utilities: ['Utilities (electricity, water, internet)', 'مرافق (كهرباء، مياه، إنترنت)'], maintenance: ['Maintenance', 'صيانة'], supplies: ['Supplies (bags, paper, cleaning)', 'مستلزمات (أكياس، ورق، نضافة)'], transport: ['Transport / delivery', 'مواصلات وتوصيل'], other: ['Other', 'أخرى'] };
+  const [rejectNote, setRejectNote] = useState<Record<number, string>>({});
 
   const qs = isOwner && selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
   const load = async () => {
@@ -57,10 +58,11 @@ export const ShiftsPage: React.FC = () => {
     apiRequest<any[]>('/api/users').then((u) => setStaff(u.filter((x) => x.is_active !== false))).catch(() => setStaff([]));
   }, [user?.permissions?.view_staff, user?.permissions?.close_shift]);
 
-  const act = async (fn: () => Promise<any>, ok: string, extra?: (r: any) => string) => {
+  const act = async (fn: () => Promise<any>, okIn: string | ((r: any) => string), extra?: (r: any) => string) => {
     setBusy(true);
     try {
       const res = await fn();
+      const ok = typeof okIn === 'function' ? okIn(res) : okIn;
       const more = extra ? extra(res) : '';
       notify(more ? `${ok}. ${more}` : ok);
       setSummary(more ? `${ok}. ${more}` : '');
@@ -259,12 +261,35 @@ export const ShiftsPage: React.FC = () => {
                 <input aria-label="cash-out receipt" placeholder={ar ? 'رقم الإيصال' : 'Receipt no.'} value={co.reference_no} maxLength={80} onChange={(e) => setCo({ ...co, reference_no: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-32" />
                 <button
                   disabled={busy || co.description.trim().length < 3 || !(Number(co.amount) > 0)}
-                  onClick={() => act(async () => { await apiRequest(`/api/shifts/${shift.id}/cash-out`, { method: 'POST', body: JSON.stringify({ category: co.category, description: co.description, amount: Number(co.amount), reference_no: co.reference_no }) }); setCo({ category: co.category, description: '', amount: '', reference_no: '' }); }, ar ? 'اتسجل المصروف من الدرج' : 'Drawer payment recorded')}
+                  onClick={() => act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/cash-out`, { method: 'POST', body: JSON.stringify({ category: co.category, description: co.description, amount: Number(co.amount), reference_no: co.reference_no }) }); setCo({ category: co.category, description: '', amount: '', reference_no: '' }); return r; }, (r: any) => r?.pending ? (ar ? `المبلغ فوق ${money(r.threshold)}، اتبعت للمالك للموافقة ومش هيتخصم من المتوقع غير لما يوافق` : `Above ${money(r.threshold)}: sent to the owner for approval, expected cash is unchanged until approved`) : (ar ? 'اتسجل المصروف من الدرج' : 'Drawer payment recorded'))}
                   className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {ar ? 'تسجيل' : 'Record'}
                 </button>
               </div>
+              {shift.cash_out_threshold > 0 && !isOwner && (
+                <p className="text-[11px] text-slate-500" data-testid="cashout-threshold-hint">{ar ? `أي مبلغ فوق ${money(shift.cash_out_threshold)} لازم المالك يوافق عليه، واكتب رقم الإيصال أو ملاحظة.` : `Anything above ${money(shift.cash_out_threshold)} needs the owner's approval. Add the receipt number or a note.`}</p>
+              )}
+              {(shift.cash_out_requests || []).length > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2" data-testid="cashout-requests">
+                  <div className="text-xs font-bold text-amber-800">{ar ? 'مصروفات مستنية موافقة المالك' : 'Cash-outs waiting for the owner'}</div>
+                  {shift.cash_out_requests.map((r: any) => (
+                    <div key={r.id} className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-medium flex-1 min-w-[140px]">{r.description} <span className="text-slate-500">({pick(r.by.en, r.by.ar)}{r.reference_no ? ` • ${ar ? 'إيصال' : 'receipt'} ${r.reference_no}` : ''})</span></span>
+                      <span className="font-bold text-rose-600">{money(r.amount)}</span>
+                      {isOwner ? (
+                        <>
+                          <button disabled={busy} onClick={() => act(() => apiRequest(`/api/cash-out-requests/${r.id}/approve`, { method: 'POST' }), ar ? 'اتوافق على المصروف' : 'Approved')} className="px-3 py-1 rounded-lg bg-teal-700 text-white font-bold cursor-pointer">{ar ? 'موافقة' : 'Approve'}</button>
+                          <input aria-label="reject reason" placeholder={ar ? 'سبب الرفض' : 'Reason'} value={rejectNote[r.id] || ''} onChange={(e) => setRejectNote({ ...rejectNote, [r.id]: e.target.value })} className="px-2 py-1 rounded-lg border border-slate-200 w-28" />
+                          <button disabled={busy || (rejectNote[r.id] || '').trim().length < 3} onClick={() => act(() => apiRequest(`/api/cash-out-requests/${r.id}/reject`, { method: 'POST', body: JSON.stringify({ note: rejectNote[r.id] }) }), ar ? 'اترفض المصروف' : 'Rejected')} className="px-3 py-1 rounded-lg bg-rose-600 disabled:opacity-50 text-white font-bold cursor-pointer">{ar ? 'رفض' : 'Reject'}</button>
+                        </>
+                      ) : (
+                        <button disabled={busy} onClick={() => act(() => apiRequest(`/api/cash-out-requests/${r.id}`, { method: 'DELETE' }), ar ? 'اتلغى الطلب' : 'Request cancelled')} className="text-[11px] font-bold text-rose-600 cursor-pointer">{ar ? 'إلغاء الطلب' : 'Cancel request'}</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
               {(shift.cash_outs || []).length > 0 && (
                 <table className="w-full text-xs" data-testid="cashout-list">
                   <tbody className="divide-y divide-slate-100">
