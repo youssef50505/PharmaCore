@@ -336,13 +336,15 @@ def employment_view(u: User, viewer: User) -> dict:
 
 @router.get("/api/users")
 def list_users(
+    limit: int = Query(default=500, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("view_staff")),
 ):
     q = db.query(User).options(joinedload(User.branch))
     if current_user.role != "admin" and current_user.branch_id:
         q = q.filter(User.branch_id == current_user.branch_id)  # a shift manager sees his own branch only
-    users = q.order_by(User.id.asc()).all()
+    users = q.order_by(User.id.asc()).offset(offset).limit(limit).all()
     out = []
     for u in users:
         sales_stats = (
@@ -434,6 +436,8 @@ def create_user(
 @router.get("/api/users/{user_id}/salary-history")
 def salary_history(
     user_id: int,
+    limit: int = Query(default=500, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("manage_staff")),
 ):
@@ -441,7 +445,7 @@ def salary_history(
         raise HTTPException(status_code=403, detail="فقط المالك يقدر يشوف تاريخ المرتبات.")
     if not db.query(User.id).filter(User.id == user_id).first():
         raise HTTPException(status_code=404, detail="User not found.")
-    rows = db.query(SalaryHistory).filter(SalaryHistory.user_id == user_id).order_by(SalaryHistory.id.desc()).all()
+    rows = db.query(SalaryHistory).filter(SalaryHistory.user_id == user_id).order_by(SalaryHistory.id.desc()).offset(offset).limit(limit).all()
     names = {x.id: x.username for x in db.query(User).filter(User.id.in_({r.changed_by for r in rows if r.changed_by})).all()} if rows else {}
     return [
         {"id": r.id, "old_salary": r.old_salary, "new_salary": r.new_salary, "reason": r.reason or "",
@@ -686,6 +690,8 @@ def sweep_auto_checkout(db: Session) -> int:
 
 @router.get("/api/attendance")
 def list_attendance(
+    limit: int = Query(default=60, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -696,7 +702,7 @@ def list_attendance(
             q = q.filter(Attendance.branch_id == current_user.branch_id)
         else:
             q = q.filter(Attendance.user_id == current_user.id)  # everyone else sees only his own hours
-    rows = q.order_by(Attendance.work_date.desc(), Attendance.id.desc()).limit(60).all()
+    rows = q.order_by(Attendance.work_date.desc(), Attendance.id.desc()).offset(offset).limit(limit).all()
     return [_attendance_row(a) for a in rows]
 
 
@@ -1885,6 +1891,8 @@ def _update_branch_locked(branch_id, payload, db, current_user, if_match):
 
 @router.get("/api/branches/transfers")
 def list_transfers(
+    limit: int = Query(default=40, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1897,7 +1905,7 @@ def list_transfers(
     if current_user.role != "admin" and current_user.branch_id:
         # staff see only the transfers that touch their own branch
         tq = tq.filter(or_(StockTransfer.from_branch_id == current_user.branch_id, StockTransfer.to_branch_id == current_user.branch_id))
-    rows = tq.order_by(StockTransfer.created_at.desc()).limit(40).all()
+    rows = tq.order_by(StockTransfer.created_at.desc(), StockTransfer.id.desc()).offset(offset).limit(limit).all()
     return [
         {
             "id": t.id,

@@ -81,6 +81,8 @@ def attendance_daily(
 
 @router.get("/api/attendance/review")
 def sessions_needing_review(
+    limit: int = Query(default=500, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("view_staff")),
 ):
@@ -90,7 +92,7 @@ def sessions_needing_review(
     q = db.query(WorkSession).options(joinedload(WorkSession.user)).filter(WorkSession.needs_review == True)  # noqa: E712
     if current_user.role != "admin":
         q = q.filter(WorkSession.branch_id == current_user.branch_id)
-    return [_session_row(s) for s in q.order_by(WorkSession.started_at.desc()).all()]
+    return [_session_row(s) for s in q.order_by(WorkSession.started_at.desc(), WorkSession.id.desc()).offset(offset).limit(limit).all()]
 
 
 @router.post("/api/sessions/{session_id}/correct")
