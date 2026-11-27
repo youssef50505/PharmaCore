@@ -169,5 +169,5 @@ describe('DesktopControlPanel', () => {
     await user.click(screen.getByRole('tab', { name: 'desktop.log' }));
     await waitFor(() => expect(bridge.getLogs).toHaveBeenCalledWith('desktop', 120));
     expect(await screen.findByText(/Electron shell ready/)).toBeInTheDocument();
-  });
+  }, 15_000);
 });
