@@ -191,9 +191,9 @@ class PurchaseTests(unittest.TestCase):
         sid = self.mk_supplier()
         po_id = self.mk_po(sid, qty=2, cost=10.0, role="pharmacist")
         self.assertEqual(self.receive(po_id, 2, role="pharmacist", batch="BPH").status_code, 200)
-        # pharmacist absorbed the inventory manager, who could record supplier payments
+        # supplier money stays owner-only even after the role fold (owner decision)
         r = self.call("pharmacist", "POST", "/api/suppliers/payments", {"supplier_id": sid, "amount": 5})
-        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.status_code, 403)
 
     def test_09_supplier_update(self):
         sid = self.mk_supplier()
@@ -357,7 +357,7 @@ class PurchaseTests(unittest.TestCase):
         finally:
             db.close()
         # pharmacist is not allowed
-        self.assertEqual(self.call("pharmacist", "GET", "/api/purchases/payables-aging").status_code, 200)  # pharmacist absorbed the inventory manager
+        self.assertEqual(self.call("pharmacist", "GET", "/api/purchases/payables-aging").status_code, 403)  # owner-only: supplier money
 
     def test_17_supplier_price_history(self):
         sid = self.mk_supplier()
@@ -390,25 +390,25 @@ class PurchaseTests(unittest.TestCase):
         self.assertEqual(rb[0]["quantity"], 10)
         self.assertEqual(ret(sid, 11).status_code, 400)            # more than in stock
         self.assertEqual(ret(other, 1).status_code, 400)           # wrong supplier
-        self.assertEqual(ret(sid, 1, role="pharmacist").status_code, 200)  # pharmacist absorbed the inventory manager
+        self.assertEqual(ret(sid, 1, role="pharmacist").status_code, 403)  # supplier money stays owner-only after the fold
         r = ret(sid, 4)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["amount"], 80.0)
         self.assertEqual(r.json()["applied_to_balance"], 80.0)
-        self.assertEqual(r.json()["new_balance_due"], 100.0)  # 120 minus the pharmacist's 1-unit return above
-        self.assertEqual(self.supplier(sid)["balance_due"], 100.0)  # same return math as above
+        self.assertEqual(r.json()["new_balance_due"], 120.0)
+        self.assertEqual(self.supplier(sid)["balance_due"], 120.0)
         # pay everything, then a return becomes unapplied credit and balance stays 0
-        self.call("admin", "POST", "/api/suppliers/payments", {"supplier_id": sid, "amount": 100})
-        r = ret(sid, 5)  # 10 stocked - 1 returned by the pharmacist - 4 returned above
+        self.call("admin", "POST", "/api/suppliers/payments", {"supplier_id": sid, "amount": 120})
+        r = ret(sid, 6)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["applied_to_balance"], 0.0)
-        self.assertEqual(r.json()["unapplied_credit"], 100.0)
+        self.assertEqual(r.json()["unapplied_credit"], 120.0)
         self.assertEqual(self.supplier(sid)["balance_due"], 0.0)
         # batch now empty and returned
         self.assertEqual(ret(sid, 1).status_code, 400)
         notes = self.call("admin", "GET", f"/api/suppliers/{sid}/credit-notes").json()
-        self.assertEqual(len(notes), 3)  # pharmacist's 1 + the 4 above + the 5 after payment
-        self.assertEqual(notes[0]["unapplied_credit"], 100.0)
+        self.assertEqual(len(notes), 2)
+        self.assertEqual(notes[0]["unapplied_credit"], 120.0)
         self.assertNotEqual(notes[0]["credit_number"], notes[1]["credit_number"])
 
 
