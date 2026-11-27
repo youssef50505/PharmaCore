@@ -122,8 +122,8 @@ export const ShiftsPage: React.FC = () => {
                   <div className="text-xs text-slate-500 mb-1">{ar ? 'الموظفين في الشفت (أنت المسؤول)' : 'Staff in this shift (you are responsible)'}</div>
                   <div className="flex flex-wrap gap-2">
                     {staff.filter((u) => u.role !== 'admin').map((u) => (
-                      <label key={u.id} className={`px-3 py-1.5 rounded-full border text-xs cursor-pointer ${members.includes(u.id) ? 'bg-teal-700 text-white border-teal-700' : 'bg-white border-slate-200'}`}>
-                        <input type="checkbox" className="hidden" checked={members.includes(u.id)} onChange={() => setMembers(members.includes(u.id) ? members.filter((x) => x !== u.id) : [...members, u.id])} />
+                      <label key={u.id} className={`px-3 py-1.5 rounded-full border text-xs cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-teal-600 has-[:focus-visible]:ring-offset-1 ${members.includes(u.id) ? 'bg-teal-700 text-white border-teal-700' : 'bg-white border-slate-200'}`}>
+                        <input type="checkbox" className="sr-only" checked={members.includes(u.id)} onChange={() => setMembers(members.includes(u.id) ? members.filter((x) => x !== u.id) : [...members, u.id])} />
                         {pick(u.full_name_en, u.full_name_ar)}
                       </label>
                     ))}
@@ -190,7 +190,7 @@ export const ShiftsPage: React.FC = () => {
                     <tbody className="divide-y divide-slate-100">
                       {shift.by_person.map((p: any) => (
                         <tr key={p.user_id}>
-                          <td className="px-3 py-2 font-bold whitespace-nowrap">{pick(p.name.en, p.name.ar)} <span className="text-slate-400 font-mono" dir="ltr">{p.session_ids.map((x: number) => `#${x}`).join(' ')}</span></td>
+                          <td className="px-3 py-2 font-bold whitespace-nowrap">{pick(p.name.en, p.name.ar)} <span className="text-slate-500 font-mono" dir="ltr">{p.session_ids.map((x: number) => `#${x}`).join(' ')}</span></td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_sales)}</td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_refunds)}</td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_expenses + p.cash_supplier_payments)}</td>
@@ -253,12 +253,12 @@ export const ShiftsPage: React.FC = () => {
               <div className="font-bold text-sm flex items-center gap-1.5"><ReceiptText className="w-4 h-4 text-amber-600" />{ar ? 'مصروف من الدرج (فاتورة كهرباء، إنترنت...)' : 'Paid from the drawer (electricity, internet...)'}</div>
               <p className="text-xs text-slate-500">{ar ? 'سجّل أي فلوس خرجت من الدرج هنا. بتتخصم من المتوقع فمش هيظهر عجز، وبتتكتب في إيصال القفل والمدير بيشوفها.' : 'Record cash paid out of the drawer here. It lowers the expected cash so no shortage shows, appears on the closing slip, and the owner sees it.'}</p>
               <div className="flex gap-2 flex-wrap items-end">
-                <select aria-label="cash-out category" value={co.category} onChange={(e) => setCo({ ...co, category: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs">
+                <select aria-label={ar ? 'نوع المصروف' : 'Cash-out category'} value={co.category} onChange={(e) => setCo({ ...co, category: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs">
                   {Object.keys(coCats).map((k) => <option key={k} value={k}>{ar ? coCats[k][1] : coCats[k][0]}</option>)}
                 </select>
-                <input aria-label="cash-out description" placeholder={ar ? 'السبب (مثلا فاتورة كهرباء)' : 'Reason (e.g. electricity bill)'} value={co.description} maxLength={255} onChange={(e) => setCo({ ...co, description: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs flex-1 min-w-[160px]" />
-                <input aria-label="cash-out amount" type="number" min={0} step="0.01" placeholder={ar ? 'المبلغ' : 'Amount'} value={co.amount} onChange={(e) => setCo({ ...co, amount: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-28" />
-                <input aria-label="cash-out receipt" placeholder={ar ? 'رقم الإيصال' : 'Receipt no.'} value={co.reference_no} maxLength={80} onChange={(e) => setCo({ ...co, reference_no: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-32" />
+                <input aria-label={ar ? 'سبب المصروف' : 'Cash-out description'} placeholder={ar ? 'السبب (مثلا فاتورة كهرباء)' : 'Reason (e.g. electricity bill)'} value={co.description} maxLength={255} onChange={(e) => setCo({ ...co, description: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs flex-1 min-w-[160px]" />
+                <input aria-label={ar ? 'مبلغ المصروف' : 'Cash-out amount'} type="number" min={0} step="0.01" placeholder={ar ? 'المبلغ' : 'Amount'} value={co.amount} onChange={(e) => setCo({ ...co, amount: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-28" />
+                <input aria-label={ar ? 'رقم الإيصال' : 'Receipt no.'} placeholder={ar ? 'رقم الإيصال' : 'Receipt no.'} value={co.reference_no} maxLength={80} onChange={(e) => setCo({ ...co, reference_no: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-32" />
                 <button
                   disabled={busy || co.description.trim().length < 3 || !(Number(co.amount) > 0)}
                   onClick={() => act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/cash-out`, { method: 'POST', body: JSON.stringify({ category: co.category, description: co.description, amount: Number(co.amount), reference_no: co.reference_no }) }); setCo({ category: co.category, description: '', amount: '', reference_no: '' }); return r; }, (r: any) => r?.pending ? (ar ? `المبلغ فوق ${money(r.threshold)}، اتبعت للمالك للموافقة ومش هيتخصم من المتوقع غير لما يوافق` : `Above ${money(r.threshold)}: sent to the owner for approval, expected cash is unchanged until approved`) : (ar ? 'اتسجل المصروف من الدرج' : 'Drawer payment recorded'))}
@@ -280,7 +280,7 @@ export const ShiftsPage: React.FC = () => {
                       {isOwner ? (
                         <>
                           <button disabled={busy} onClick={() => act(() => apiRequest(`/api/cash-out-requests/${r.id}/approve`, { method: 'POST' }), ar ? 'اتوافق على المصروف' : 'Approved')} className="px-3 py-1 rounded-lg bg-teal-700 text-white font-bold cursor-pointer">{ar ? 'موافقة' : 'Approve'}</button>
-                          <input aria-label="reject reason" placeholder={ar ? 'سبب الرفض' : 'Reason'} value={rejectNote[r.id] || ''} onChange={(e) => setRejectNote({ ...rejectNote, [r.id]: e.target.value })} className="px-2 py-1 rounded-lg border border-slate-200 w-28" />
+                          <input aria-label={ar ? 'سبب الرفض' : 'Reject reason'} placeholder={ar ? 'سبب الرفض' : 'Reason'} value={rejectNote[r.id] || ''} onChange={(e) => setRejectNote({ ...rejectNote, [r.id]: e.target.value })} className="px-2 py-1 rounded-lg border border-slate-200 w-28" />
                           <button disabled={busy || (rejectNote[r.id] || '').trim().length < 3} onClick={() => act(() => apiRequest(`/api/cash-out-requests/${r.id}/reject`, { method: 'POST', body: JSON.stringify({ note: rejectNote[r.id] }) }), ar ? 'اترفض المصروف' : 'Rejected')} className="px-3 py-1 rounded-lg bg-rose-600 disabled:opacity-50 text-white font-bold cursor-pointer">{ar ? 'رفض' : 'Reject'}</button>
                         </>
                       ) : (
@@ -453,7 +453,7 @@ export const ShiftsPage: React.FC = () => {
                 )}
               </tr>
             ))}
-            {history.filter((h) => h.status === 'closed').length === 0 && <tr><td colSpan={8} className="px-4 py-5 text-center text-slate-400">{ar ? 'لا توجد شفتات مقفولة' : 'No closed shifts yet'}</td></tr>}
+            {history.filter((h) => h.status === 'closed').length === 0 && <tr><td colSpan={8} className="px-4 py-5 text-center text-slate-500">{ar ? 'لا توجد شفتات مقفولة' : 'No closed shifts yet'}</td></tr>}
           </tbody>
         </table>
       </div>
