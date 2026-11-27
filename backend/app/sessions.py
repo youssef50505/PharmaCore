@@ -159,6 +159,25 @@ def sweep(db: Session, now: Optional[datetime] = None) -> int:
     return n
 
 
+def run_sweep_once() -> int:
+    """Timer entry point: sweep with its own DB session, so idle and forgotten sessions close
+    (and show in on-now and the review list) even when nobody calls the API. Safe to run next
+    to the lazy sweep: close_session ignores sessions that are already closed."""
+    from .database import SessionLocal, WRITE_LOCK
+    db = SessionLocal()
+    try:
+        with WRITE_LOCK:
+            n = sweep(db)
+            if n:
+                db.commit()
+        return n
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 def _segments(s: WorkSession, now: datetime):
     """Counted (day, start, end|None) pieces of a session, split at midnight."""
     end = s.counted_end if s.status != "open" else None

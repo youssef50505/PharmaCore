@@ -38,6 +38,20 @@ async def _backup_scheduler():
             logger.exception("scheduled backup tick failed")  # a failed tick never kills the scheduler
 
 
+SESSION_SWEEP_SECONDS = int(os.getenv("PHARMACORE_SESSION_SWEEP_SECONDS", "60"))
+
+
+async def _session_sweeper():
+    """Closes idle and forgotten work sessions on a timer (shared-device mode only does work)."""
+    from .sessions import run_sweep_once
+    while True:
+        await asyncio.sleep(SESSION_SWEEP_SECONDS)
+        try:
+            await run_in_threadpool(run_sweep_once)
+        except Exception:
+            logger.exception("session sweep tick failed")  # never kills the loop
+
+
 def _apply_safe_sqlite_migrations():
     """Add newly introduced columns on existing databases (SQLite or Postgres) without losing data."""
     insp = inspect(engine)
@@ -122,11 +136,14 @@ async def lifespan(app: FastAPI):
     for warning in deployment_warnings(IS_SQLITE, _demo_enabled(), allowed_origins):
         logger.warning("CONFIG WARNING: %s", warning)
     scheduler = asyncio.create_task(_backup_scheduler()) if IS_SQLITE else None
+    sweeper = asyncio.create_task(_session_sweeper()) if SESSION_SWEEP_SECONDS > 0 else None
     try:
         yield
     finally:
         if scheduler:
             scheduler.cancel()
+        if sweeper:
+            sweeper.cancel()
 
 
 app = FastAPI(
