@@ -1,21 +1,21 @@
 """supplier_payments.branch_id: which branch's drawer a cash supplier payment came out of.
 
-Revision ID: 0006_supplier_payment_branch
-Revises: 0005_bonus_unique_idempotency
+Revision ID: 0007_supplier_payment_branch
+Revises: 0006_register_missing_fks
 Create Date: 2026-11-27
 
 Before this, a cash supplier payment lowered the expected cash of every branch's open shift and showed in
 every branch's daily closing. Old rows are filled from the branch of the user who paid (paid_by).
 
 Safety: if a row cannot be mapped (no paid_by, or the user has no branch) the upgrade stops before changing
-anything and lists the rows. Take a backup first. Rollback: `alembic downgrade 0005_bonus_unique_idempotency`
+anything and lists the rows. Take a backup first. Rollback: `alembic downgrade 0006_register_missing_fks`
 drops the column (the branch information is lost, the amounts and dates stay).
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0006_supplier_payment_branch"
-down_revision = "0005_bonus_unique_idempotency"
+revision = "0007_supplier_payment_branch"
+down_revision = "0006_register_missing_fks"
 branch_labels = None
 depends_on = None
 
@@ -35,7 +35,7 @@ def upgrade() -> None:
     if unmapped:
         rows = ", ".join(f"payment {r.id} (paid_by {r.paid_by})" for r in unmapped[:50])
         raise RuntimeError(
-            "Migration 0006 stopped and changed nothing. These supplier payments have no payer branch to copy: "
+            "Migration 0007 stopped and changed nothing. These supplier payments have no payer branch to copy: "
             f"{rows}. Set users.branch_id for the payer, or set supplier_payments.branch_id by hand, then run the upgrade again.")
     if not have:
         with op.batch_alter_table("supplier_payments") as b:  # batch: SQLite cannot add a foreign key by ALTER

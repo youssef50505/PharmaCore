@@ -1,4 +1,4 @@
-"""0006 supplier_payments.branch_id: backfill from the payer, stop on unmappable rows, reversible. SQLite copy."""
+"""0007 supplier_payments.branch_id: backfill from the payer, stop on unmappable rows, reversible. SQLite copy."""
 import os
 import sys
 import tempfile
@@ -17,7 +17,7 @@ from sqlalchemy import create_engine, inspect, text  # noqa: E402
 from app.database import Base  # noqa: E402
 from app import models  # noqa: E402,F401
 
-PREV = "0005_bonus_unique_idempotency"
+PREV = "0006_register_missing_fks"
 
 
 def cfg() -> Config:
@@ -33,7 +33,7 @@ def migrate(eng, rev, down=False):
         (command.downgrade if down else command.upgrade)(c, rev)
 
 
-class Migration0006Tests(unittest.TestCase):
+class Migration0007Tests(unittest.TestCase):
     def fresh(self, name, with_column):
         eng = create_engine(f"sqlite:///{(TMP / name).as_posix()}")
         Base.metadata.create_all(eng)
@@ -42,7 +42,7 @@ class Migration0006Tests(unittest.TestCase):
             conn.execute(text("DELETE FROM alembic_version"))
             conn.execute(text(f"INSERT INTO alembic_version VALUES ('{PREV}')"))
             if not with_column:
-                conn.execute(text("DROP TABLE supplier_payments"))  # the layout before 0006
+                conn.execute(text("DROP TABLE supplier_payments"))  # the layout before 0007
                 conn.execute(text("CREATE TABLE supplier_payments (id INTEGER PRIMARY KEY, supplier_id INTEGER NOT NULL, purchase_order_id INTEGER, "
                                   "amount FLOAT NOT NULL, payment_method VARCHAR(40), reference_no VARCHAR(80), notes VARCHAR(255), "
                                   "paid_by INTEGER, session_id INTEGER, paid_at DATETIME)"))

@@ -51,7 +51,7 @@ API (للمالك بس): `POST /api/payroll/lock` (شهر خلص بس، وإلا
 - SQLite: نفس سيناريو الشيفتين المفتوحين، والـ upgrade والـ downgrade.
 - الاختبارات: `backend/tests/test_db_guards.py` و `test_migrations.py` (رأس واحد `0004_one_open_shift_rota_guard`). كل revision id لازم يكون 32 حرف أو أقل (عمود `alembic_version.version_num`)، وده اتكشف فعلا على PostgreSQL.
 
-## 0006 فرع دفعة المورد النقدية (`0006_supplier_payment_branch`)
+## 0007 فرع دفعة المورد النقدية (`0007_supplier_payment_branch`)
 
 قبل كده دفعة المورد النقدية ماكانش ليها فرع، فكانت بتنقص درج **كل** الفروع وتقفيلة اليوم. دلوقتي `supplier_payments.branch_id` (nullable، فيه index) بيحدد الدرج اللي الفلوس خرجت منه.
 
@@ -61,10 +61,10 @@ API (للمالك بس): `POST /api/payroll/lock` (شهر خلص بس، وإلا
 - الصفوف القديمة اللي فرعها فاضي (لو اتضافت قبل الـ backfill) بتفضل بتتحسب في كل الفروع لحد ما تتعبّى.
 
 ### الرجوع (rollback)
-`python -m alembic downgrade 0005_bonus_unique_idempotency` بيمسح العمود والـ index. المبالغ والدفعات ما بتتأثرش.
+`python -m alembic downgrade 0006_register_missing_fks` بيمسح العمود والـ index. المبالغ والدفعات ما بتتأثرش.
 
 ### اللي اتجرب
-اختبارات `tests/test_migration_0006.py` على SQLite، وعلى PostgreSQL 16 حقيقي: الإيقاف مع عدم تغيير أي حاجة، الـ backfill، الرجوع ثم الترقية تاني.
+اختبارات `tests/test_migration_0007.py` على SQLite، وعلى PostgreSQL 16 حقيقي: الإيقاف مع عدم تغيير أي حاجة، الـ backfill، الرجوع ثم الترقية تاني.
 
 ## تطبيق الـ migrations في النشر (الطريقة الآمنة)
 
