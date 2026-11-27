@@ -367,7 +367,7 @@ export const EmployeesPage: React.FC = () => {
               <span className="text-xs font-normal text-slate-400">({formatNum(list.length, ar ? 'ar' : 'en')})</span>
             </div>
             {list.length === 0 ? (
-              <div className="p-4 text-xs text-slate-400">{ar ? 'لا يوجد موظفون حتى الآن' : 'No employees yet'}</div>
+              <div className="p-4 text-xs text-slate-500">{ar ? 'لا يوجد موظفون حتى الآن' : 'No employees yet'}</div>
             ) : (
               <table className="w-full text-sm">
                 <tbody className="divide-y divide-slate-100">
@@ -375,7 +375,7 @@ export const EmployeesPage: React.FC = () => {
                     <tr key={u.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3">
                         <div className="font-bold text-slate-900">{pick(u.full_name_en, u.full_name_ar)}</div>
-                        <div className="text-xs font-mono text-slate-400 whitespace-nowrap">@{u.username} • {u.phone}</div>
+                        <div className="text-xs font-mono text-slate-500 whitespace-nowrap">@{u.username} • {u.phone}</div>
                       </td>
                       <td className="px-4 py-3">
                         {roleSelect(u)}
@@ -393,6 +393,7 @@ export const EmployeesPage: React.FC = () => {
                           disabled={!isAdmin}
                           onChange={(e) => update(u, { weekly_off: e.target.value }, ar ? 'تم تحديث الإجازة' : 'Day off updated')}
                           title={ar ? 'الإجازة الأسبوعية' : 'Weekly day off'}
+                          aria-label={`${ar ? 'الإجازة الأسبوعية' : 'Weekly day off'} ${u.username}`}
                           className="mt-0.5 px-1.5 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] disabled:opacity-70"
                         >
                           {WEEK_DAYS.map((d) => <option key={d.en} value={d.en}>{ar ? `الإجازة: ${d.ar}` : `Off: ${d.en}`}</option>)}
@@ -404,6 +405,7 @@ export const EmployeesPage: React.FC = () => {
                           <div className="flex flex-wrap items-center justify-end gap-1 mt-1 font-normal">
                             <input
                               type="number" min={0} step={1}
+                              aria-label={`${ar ? 'حد الساعات قبل الإضافي' : 'Overtime limit'} ${u.username}`}
                               defaultValue={u.overtime_limit_hours ?? ''}
                               placeholder={ar ? 'حد الإضافي' : 'OT limit'}
                               title={ar ? 'حد الساعات الشهري قبل احتساب الإضافي' : 'Monthly hours before overtime counts'}
@@ -415,6 +417,7 @@ export const EmployeesPage: React.FC = () => {
                             />
                             <input
                               type="number" min={0} step={0.05}
+                              aria-label={`${ar ? 'مضاعف الإضافي' : 'Overtime multiplier'} ${u.username}`}
                               defaultValue={u.overtime_multiplier ?? ''}
                               placeholder={ar ? 'المضاعف' : 'OT mult'}
                               title={ar ? 'مضاعف ساعة الإضافي (فاضي = الافتراضي نهاري/ليلي)' : 'Overtime multiplier (empty = day/night default)'}
@@ -450,6 +453,7 @@ export const EmployeesPage: React.FC = () => {
                             <button
                               onClick={() => openLeaveModal(u)}
                               title={ar ? 'الإجازات' : 'Leave'}
+                              aria-label={`${ar ? 'الإجازات' : 'Leave'} ${u.username}`}
                               className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
                             >
                               <CalendarOff className="w-3.5 h-3.5" />
@@ -469,6 +473,7 @@ export const EmployeesPage: React.FC = () => {
                             <button
                               onClick={() => openPermModal(u)}
                               title={t('customPermissions')}
+                              aria-label={`${t('customPermissions')} ${u.username}`}
                               className={`p-1.5 rounded-lg border cursor-pointer ${(u.perm_allow?.length || u.perm_deny?.length) ? 'border-teal-300 bg-teal-50 text-teal-700' : 'border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300'}`}
                             >
                               <KeyRound className="w-3.5 h-3.5" />
@@ -600,12 +605,12 @@ export const EmployeesPage: React.FC = () => {
             <div className="mt-5 pt-4 border-t border-slate-100">
               <h4 className="font-bold text-sm mb-2">{ar ? 'تاريخ المرتب (للمالك فقط)' : 'Salary history (owner only)'}</h4>
               <div className="grid grid-cols-[1fr_1fr_auto] gap-2 mb-3 text-sm">
-                <input type="number" min={0} step={50} placeholder={ar ? 'المرتب الجديد' : 'New salary'} value={salaryForm.salary} onChange={(e) => setSalaryForm({ ...salaryForm, salary: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-                <input maxLength={255} placeholder={ar ? 'السبب' : 'Reason'} value={salaryForm.reason} onChange={(e) => setSalaryForm({ ...salaryForm, reason: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+                <input type="number" min={0} step={50} aria-label={ar ? 'المرتب الجديد' : 'New salary'} placeholder={ar ? 'المرتب الجديد' : 'New salary'} value={salaryForm.salary} onChange={(e) => setSalaryForm({ ...salaryForm, salary: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+                <input maxLength={255} aria-label={ar ? 'السبب' : 'Reason'} placeholder={ar ? 'السبب' : 'Reason'} value={salaryForm.reason} onChange={(e) => setSalaryForm({ ...salaryForm, reason: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
                 <button type="button" onClick={saveSalary} className="px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل' : 'Record'}</button>
               </div>
               {salaryHist.length === 0 ? (
-                <div className="text-xs text-slate-400">{ar ? 'لا توجد تغييرات مسجلة' : 'No changes recorded'}</div>
+                <div className="text-xs text-slate-500">{ar ? 'لا توجد تغييرات مسجلة' : 'No changes recorded'}</div>
               ) : (
                 <ul className="text-xs divide-y divide-slate-100">
                   {salaryHist.map((h) => (
@@ -632,18 +637,18 @@ export const EmployeesPage: React.FC = () => {
             </div>
             <p className="text-[11px] text-slate-500 mb-3">{ar ? 'يوم الإجازة المعتمد مش بيتحسب غياب في التقرير' : 'An approved leave day is not counted as absence in the report'}</p>
             <form onSubmit={addLeave} className="grid grid-cols-2 gap-2 text-sm mb-4">
-              <input type="date" required value={leaveForm.date_from} onChange={(e) => setLeaveForm({ ...leaveForm, date_from: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input type="date" required value={leaveForm.date_to} onChange={(e) => setLeaveForm({ ...leaveForm, date_to: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <select value={leaveForm.kind} onChange={(e) => setLeaveForm({ ...leaveForm, kind: e.target.value, date_to: e.target.value === 'permission' ? leaveForm.date_from : leaveForm.date_to })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+              <input type="date" required aria-label={ar ? 'من يوم' : 'From date'} value={leaveForm.date_from} onChange={(e) => setLeaveForm({ ...leaveForm, date_from: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input type="date" required aria-label={ar ? 'إلى يوم' : 'To date'} value={leaveForm.date_to} onChange={(e) => setLeaveForm({ ...leaveForm, date_to: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <select aria-label={ar ? 'نوع الإجازة' : 'Leave type'} value={leaveForm.kind} onChange={(e) => setLeaveForm({ ...leaveForm, kind: e.target.value, date_to: e.target.value === 'permission' ? leaveForm.date_from : leaveForm.date_to })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {LEAVE_KINDS.map((k) => <option key={k.id} value={k.id}>{ar ? k.ar : k.en}</option>)}
               </select>
               {leaveForm.kind === 'permission' ? (
                 <div className="flex items-center gap-1.5">
-                  <input type="number" min={0.5} max={16} step={0.5} required value={leaveForm.hours} onChange={(e) => setLeaveForm({ ...leaveForm, hours: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                  <input type="number" min={0.5} max={16} step={0.5} required aria-label={ar ? 'عدد الساعات' : 'Hours'} value={leaveForm.hours} onChange={(e) => setLeaveForm({ ...leaveForm, hours: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
                   <span className="text-[11px] text-slate-500 shrink-0">{ar ? 'ساعة' : 'hrs'}</span>
                 </div>
               ) : (
-                <input placeholder={ar ? 'ملاحظة' : 'Note'} value={leaveForm.note} onChange={(e) => setLeaveForm({ ...leaveForm, note: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+                <input aria-label={ar ? 'ملاحظة' : 'Note'} placeholder={ar ? 'ملاحظة' : 'Note'} value={leaveForm.note} onChange={(e) => setLeaveForm({ ...leaveForm, note: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               )}
               <button type="submit" className="col-span-2 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل إجازة' : 'Add leave'}</button>
             </form>
@@ -708,14 +713,14 @@ export const EmployeesPage: React.FC = () => {
               <input required aria-label={ar ? 'اسم المستخدم' : 'Username'} placeholder={ar ? 'اسم المستخدم *' : 'Username *'} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required type="password" aria-label={ar ? 'كلمة المرور' : 'Password'} placeholder={ar ? 'كلمة المرور *' : 'Password *'} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required aria-label={ar ? 'الاسم بالكامل (EN)' : 'Full Name (EN)'} placeholder={ar ? 'الاسم بالكامل (EN) *' : 'Full Name (EN) *'} value={form.full_name_en} onChange={(e) => setForm({ ...form, full_name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input required placeholder="الاسم بالكامل (AR) *" value={form.full_name_ar} onChange={(e) => setForm({ ...form, full_name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required aria-label="الاسم بالكامل (AR)" placeholder="الاسم بالكامل (AR) *" value={form.full_name_ar} onChange={(e) => setForm({ ...form, full_name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <div className="col-span-2">
-                <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} aria-label={ar ? 'الدور' : 'Role'} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
                   {ROLE_ORDER.map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
                 </select>
                 <p className="text-[11px] text-slate-500 mt-1">{ar ? ROLE_HINT[form.role].ar : ROLE_HINT[form.role].en}</p>
               </div>
-              <select value={form.branch_id} onChange={(e) => setForm({ ...form, branch_id: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+              <select value={form.branch_id} onChange={(e) => setForm({ ...form, branch_id: Number(e.target.value) })} aria-label={ar ? 'الفرع' : 'Branch'} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
               <input type="number" aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />

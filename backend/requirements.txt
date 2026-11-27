@@ -11,3 +11,4 @@ arabic-reshaper==3.1.0
 python-bidi==0.6.12
 alembic==1.20.1
 cryptography==50.0.0
+pillow==13.0.0
