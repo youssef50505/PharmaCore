@@ -29,7 +29,7 @@ from ..models import (
     User,
 )
 from ..search import escape_like, normalize_query
-from ..permissions import can_see_profit, effective_roles, permissions_for
+from ..permissions import can_see_cost, can_see_profit, effective_roles, permissions_for
 from ..schemas import MAX_MONEY, BatchCreate, LoginRequest, MedicineCreate, MedicineUpdate, SaleCreate
 from ..schemas import ChangePasswordRequest
 from ..sessions import device_id_of, login_session, shared_mode_on
@@ -69,6 +69,7 @@ from ..services import (
     next_sequence_number,
     sanitize_csv_cell,
     serialize_medicine,
+    strip_medicine_cost,
 )
 from .. import clock
 
@@ -572,6 +573,11 @@ MEDICINES_DEFAULT_LIMIT = 100
 MEDICINES_MAX_LIMIT = 500
 
 
+def _for_viewer(user: User, items: list) -> list:
+    """Serialized medicines as this user may see them: no cost for assistants and cashiers."""
+    return items if can_see_cost(user) else [strip_medicine_cost(i) for i in items]
+
+
 @router.get("/api/medicines")
 def list_medicines(
     response: Response,
@@ -618,11 +624,11 @@ def list_medicines(
         items = [serialize_medicine(m, branch_id) for m in ordered.options(load_batches).all()]
         items = [i for i in items if i["is_low_stock"]]
         response.headers["X-Total-Count"] = str(len(items))
-        return items[offset:offset + limit]
+        return _for_viewer(current_user, items[offset:offset + limit])
 
     response.headers["X-Total-Count"] = str(q.order_by(None).count())
     rows = ordered.options(load_batches).limit(limit).offset(offset).all()
-    return [serialize_medicine(m, branch_id) for m in rows]
+    return _for_viewer(current_user, [serialize_medicine(m, branch_id) for m in rows])
 
 
 MAX_IMAGE_BYTES = 100 * 1024
@@ -703,7 +709,12 @@ def lookup_medicine_by_barcode(
     )
     if not med:
         raise HTTPException(status_code=404, detail="No medicine found matching this barcode.")
-    return serialize_medicine(med, branch_id)
+    return _for_viewer(current_user, [serialize_medicine(med, branch_id)])[0]
+
+
+def _csv_cost_columns(show_cost: bool, row: list) -> list:
+    """The catalog CSV has the purchase price in column 11 (index 10); viewers without cost get no such column."""
+    return row if show_cost else row[:10] + row[11:]
 
 
 @router.get("/api/medicines/export/csv")
@@ -714,8 +725,9 @@ def export_medicines_csv(
     meds = db.query(Medicine).options(joinedload(Medicine.batches)).order_by(Medicine.id.asc()).all()
     buf = io.StringIO()
     writer = csv.writer(buf)
+    show_cost = can_see_cost(current_user)
     writer.writerow(
-        [
+        _csv_cost_columns(show_cost, [
             "barcode",
             "name_en",
             "name_ar",
@@ -731,11 +743,11 @@ def export_medicines_csv(
             "min_stock",
             "requires_prescription",
             "storage_requirements",
-        ]
+        ])
     )
     for m in meds:
         writer.writerow(
-            [
+            _csv_cost_columns(show_cost, [
                 sanitize_csv_cell(m.barcode),
                 sanitize_csv_cell(m.name_en),
                 sanitize_csv_cell(m.name_ar),
@@ -751,7 +763,7 @@ def export_medicines_csv(
                 m.min_stock,
                 m.requires_prescription,
                 sanitize_csv_cell(m.storage_requirements),
-            ]
+            ])
         )
     return Response(
         content=buf.getvalue().encode("utf-8-sig"),
@@ -1054,7 +1066,7 @@ def medicine_history(
             "id": mv.id,
             "movement_type": mv.movement_type,
             "quantity_change": mv.quantity_change,
-            "unit_cost": mv.unit_cost,
+            **({"unit_cost": mv.unit_cost} if can_see_cost(current_user) else {}),
             "batch_number": mv.batch.batch_number if mv.batch else "",
             "branch_name_en": mv.branch.name_en if mv.branch else "",
             "reason": mv.reason,
