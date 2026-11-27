@@ -232,100 +232,100 @@ erDiagram
 | customers | ix_customers_id | id |  |
 | customers | ix_customers_phone | phone | unique |
 | drivers | ix_drivers_id | id |  |
+| idempotency_keys | ix_idempotency_keys_expires_at | expires_at |  |
 | idempotency_keys | ix_idempotency_keys_id | id |  |
 | idempotency_keys | uq_idempotency_user_key | user_id, key | unique |
-| idempotency_keys | ix_idempotency_keys_expires_at | expires_at |  |
-| medicines | ix_medicines_name_ar | name_ar |  |
-| medicines | ix_medicines_category | category |  |
 | medicines | ix_medicines_active_ingredient | active_ingredient |  |
-| medicines | ix_medicines_name_en | name_en |  |
-| medicines | ix_medicines_id | id |  |
 | medicines | ix_medicines_barcode | barcode | unique |
+| medicines | ix_medicines_category | category |  |
+| medicines | ix_medicines_id | id |  |
+| medicines | ix_medicines_name_ar | name_ar |  |
+| medicines | ix_medicines_name_en | name_en |  |
 | revoked_tokens | ix_revoked_tokens_expires_at | expires_at |  |
 | suppliers | ix_suppliers_id | id |  |
-| notifications | ix_notifications_id | id |  |
 | notifications | ix_notifications_created_at | created_at |  |
+| notifications | ix_notifications_id | id |  |
 | users | ix_users_id | id |  |
 | users | ix_users_username | username | unique |
 | employee_advances | ix_employee_advances_id | id |  |
 | employee_advances | ix_employee_advances_user_id | user_id |  |
 | leaves | ix_leaves_id | id |  |
 | leaves | ix_leaves_user_id | user_id |  |
-| payroll_bonuses | ix_payroll_bonuses_month | month |  |
-| payroll_bonuses | uq_payroll_bonus_user_month | user_id, month | unique |
 | payroll_bonuses | ix_payroll_bonuses_id | id |  |
+| payroll_bonuses | ix_payroll_bonuses_month | month |  |
 | payroll_bonuses | ix_payroll_bonuses_user_id | user_id |  |
-| purchase_orders | ix_purchase_orders_po_number | po_number | unique |
+| payroll_bonuses | uq_payroll_bonus_user_month | user_id, month | unique |
 | purchase_orders | ix_purchase_orders_id | id |  |
-| rota_entries | ix_rota_entries_user_id | user_id |  |
+| purchase_orders | ix_purchase_orders_po_number | po_number | unique |
 | rota_entries | ix_rota_entries_id | id |  |
+| rota_entries | ix_rota_entries_user_id | user_id |  |
 | salary_history | ix_salary_history_id | id |  |
 | salary_history | ix_salary_history_user_id | user_id |  |
-| work_sessions | ix_work_sessions_id | id |  |
-| work_sessions | ix_work_sessions_status | status |  |
-| work_sessions | ix_work_sessions_started_at | started_at |  |
-| work_sessions | ix_work_sessions_user_id | user_id |  |
 | work_sessions | ix_work_sessions_branch_id | branch_id |  |
-| advance_installments | ix_advance_installments_id | id |  |
+| work_sessions | ix_work_sessions_id | id |  |
+| work_sessions | ix_work_sessions_started_at | started_at |  |
+| work_sessions | ix_work_sessions_status | status |  |
+| work_sessions | ix_work_sessions_user_id | user_id |  |
 | advance_installments | ix_advance_installments_advance_id | advance_id |  |
+| advance_installments | ix_advance_installments_id | id |  |
 | advance_installments | ix_advance_installments_period | period |  |
 | attendance | ix_attendance_id | id |  |
 | attendance | ix_attendance_session_id | session_id |  |
 | attendance | ix_attendance_user_date | user_id, work_date |  |
-| audit_logs | ix_audit_logs_id | id |  |
-| audit_logs | ix_audit_logs_session_id | session_id |  |
 | audit_logs | ix_audit_logs_action | action |  |
 | audit_logs | ix_audit_logs_created_at | created_at |  |
-| expenses | ix_expenses_session_id | session_id |  |
+| audit_logs | ix_audit_logs_id | id |  |
+| audit_logs | ix_audit_logs_session_id | session_id |  |
 | expenses | ix_expenses_branch_id | branch_id |  |
-| expenses | ix_expenses_id | id |  |
 | expenses | ix_expenses_expense_date | expense_date |  |
-| medicine_batches | ix_medicine_batches_medicine_id | medicine_id |  |
-| medicine_batches | ix_medicine_batches_expiry_date | expiry_date |  |
+| expenses | ix_expenses_id | id |  |
+| expenses | ix_expenses_session_id | session_id |  |
 | medicine_batches | ix_medicine_batches_batch_number | batch_number |  |
 | medicine_batches | ix_medicine_batches_branch_id | branch_id |  |
+| medicine_batches | ix_medicine_batches_expiry_date | expiry_date |  |
 | medicine_batches | ix_medicine_batches_id | id |  |
+| medicine_batches | ix_medicine_batches_medicine_id | medicine_id |  |
 | purchase_order_items | ix_purchase_order_items_id | id |  |
-| sales | ix_sales_idempotency_key | idempotency_key | unique |
-| sales | ix_sales_session_id | session_id |  |
 | sales | ix_sales_branch_id | branch_id |  |
+| sales | ix_sales_cashier_id | cashier_id |  |
 | sales | ix_sales_created_at | created_at |  |
 | sales | ix_sales_id | id |  |
+| sales | ix_sales_idempotency_key | idempotency_key | unique |
 | sales | ix_sales_invoice_number | invoice_number | unique |
-| sales | ix_sales_cashier_id | cashier_id |  |
+| sales | ix_sales_session_id | session_id |  |
 | sales | ix_sales_status | status |  |
-| shifts | ix_shifts_id | id |  |
 | shifts | ix_shifts_branch_id | branch_id |  |
-| shifts | uq_shifts_one_open_per_branch | branch_id | unique |
-| shifts | ix_shifts_status | status |  |
+| shifts | ix_shifts_id | id |  |
 | shifts | ix_shifts_opened_at | opened_at |  |
-| supplier_payments | ix_supplier_payments_session_id | session_id |  |
+| shifts | ix_shifts_status | status |  |
+| shifts | uq_shifts_one_open_per_branch | branch_id | unique |
 | supplier_payments | ix_supplier_payments_branch_id | branch_id |  |
 | supplier_payments | ix_supplier_payments_id | id |  |
-| cash_out_requests | ix_cash_out_requests_shift_id | shift_id |  |
+| supplier_payments | ix_supplier_payments_session_id | session_id |  |
 | cash_out_requests | ix_cash_out_requests_id | id |  |
+| cash_out_requests | ix_cash_out_requests_shift_id | shift_id |  |
 | cash_out_requests | ix_cash_out_requests_status | status |  |
-| sale_items | ix_sale_items_medicine_id | medicine_id |  |
 | sale_items | ix_sale_items_id | id |  |
+| sale_items | ix_sale_items_medicine_id | medicine_id |  |
 | sale_items | ix_sale_items_sale_id | sale_id |  |
-| sale_returns | ix_sale_returns_created_at | created_at |  |
-| sale_returns | ix_sale_returns_sale_id | sale_id |  |
-| sale_returns | ix_sale_returns_id | id |  |
 | sale_returns | ix_sale_returns_branch_id | branch_id |  |
+| sale_returns | ix_sale_returns_created_at | created_at |  |
+| sale_returns | ix_sale_returns_id | id |  |
+| sale_returns | ix_sale_returns_sale_id | sale_id |  |
+| shift_handovers | ix_shift_handovers_created_at | created_at |  |
 | shift_handovers | ix_shift_handovers_id | id |  |
 | shift_handovers | ix_shift_handovers_shift_id | shift_id |  |
-| shift_handovers | ix_shift_handovers_created_at | created_at |  |
+| shift_members | ix_shift_members_id | id |  |
 | shift_members | ix_shift_members_shift_id | shift_id |  |
 | shift_members | ix_shift_members_user_id | user_id |  |
-| shift_members | ix_shift_members_id | id |  |
-| stock_movements | ix_stock_movements_medicine_id | medicine_id |  |
 | stock_movements | ix_stock_movements_branch_id | branch_id |  |
-| stock_movements | ix_stock_movements_session_id | session_id |  |
 | stock_movements | ix_stock_movements_created_at | created_at |  |
 | stock_movements | ix_stock_movements_id | id |  |
+| stock_movements | ix_stock_movements_medicine_id | medicine_id |  |
+| stock_movements | ix_stock_movements_session_id | session_id |  |
 | stock_transfers | ix_stock_transfers_id | id |  |
-| supplier_credit_notes | ix_supplier_credit_notes_id | id |  |
 | supplier_credit_notes | ix_supplier_credit_notes_credit_number | credit_number | unique |
+| supplier_credit_notes | ix_supplier_credit_notes_id | id |  |
 | sale_return_items | ix_sale_return_items_id | id |  |
 | sale_return_items | ix_sale_return_items_return_id | return_id |  |
 | sale_return_items | ix_sale_return_items_sale_item_id | sale_item_id |  |

@@ -48,8 +48,11 @@ def describe():
                          "fk": fks, "unique": bool(c.unique)})
         uniques = [[col.name for col in con.columns] for con in table.constraints
                    if con.__class__.__name__ == "UniqueConstraint"]
-        idx = [{"name": i.name, "cols": [c.name for c in i.columns], "unique": bool(i.unique)}
-               for i in table.indexes]
+        idx = sorted(
+            [{"name": i.name, "cols": [c.name for c in i.columns], "unique": bool(i.unique)}
+             for i in table.indexes],
+            key=lambda d: d["name"] or "",
+        )
         tables.append({"table": table.name, "columns": cols, "unique": uniques, "indexes": idx})
     return tables
 
