@@ -72,10 +72,10 @@ describe('LoginView', () => {
     const user = userEvent.setup();
     renderLogin();
 
-    await user.click(screen.getByText('Cashier'));
+    await user.click(screen.getByText('Pharmacist'));
 
-    expect(screen.getByDisplayValue('cashier')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('cash123')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('pharmacist')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('pharma123')).toBeInTheDocument();
   });
 
   it('labels the fields, toggles password visibility and focuses the username', async () => {
@@ -107,3 +107,4 @@ describe('loginErrorText', () => {
     expect(loginErrorText('Invalid username or password.', false)).toBe('Invalid username or password.');
   });
 });
+

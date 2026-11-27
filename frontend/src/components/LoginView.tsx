@@ -7,7 +7,7 @@ import { AuthUser } from '../types';
 const DEMO_ROLES = [
   { labelEn: 'Admin', labelAr: 'مدير النظام', user: 'admin', pass: 'admin123', descEn: 'Full access', descAr: 'صلاحيات كاملة' },
   { labelEn: 'Pharmacist', labelAr: 'صيدلي', user: 'pharmacist', pass: 'pharma123', descEn: 'POS, Meds, Finance', descAr: 'بيع، أدوية، تقارير' },
-  { labelEn: 'Cashier', labelAr: 'كاشير', user: 'cashier', pass: 'cash123', descEn: 'POS & Customers', descAr: 'نقطة البيع والعملاء' },
+  { labelEn: 'Assistant', labelAr: 'مساعد', user: 'cashier', pass: 'cash123', descEn: 'POS & Customers', descAr: 'نقطة البيع والعملاء' },
   { labelEn: 'Inventory', labelAr: 'المخزون', user: 'inventory', pass: 'inv123', descEn: 'Stock, PO & FEFO', descAr: 'المخزون والمشتريات' },
 ];
 
@@ -220,3 +220,4 @@ export const LoginView: React.FC = () => {
     </div>
   );
 };
+
