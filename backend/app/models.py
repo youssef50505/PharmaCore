@@ -11,9 +11,12 @@ from sqlalchemy import (
     ForeignKey,
     CheckConstraint,
     Index,
+    event,
+    text,
 )
 from sqlalchemy.orm import relationship
 from .database import Base
+from . import db_constraints
 
 
 def local_now() -> datetime:
@@ -554,6 +557,11 @@ class SystemSetting(Base):
 class Shift(Base):
     """A work shift with its cash drawer. One open shift per branch at a time."""
     __tablename__ = "shifts"
+    __table_args__ = (
+        # At most one open shift per branch, enforced by the database (the app checks and locks first).
+        Index(db_constraints.SHIFT_INDEX, "branch_id", unique=True,
+              postgresql_where=text("status = 'open'"), sqlite_where=text("status = 'open'")),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
@@ -683,3 +691,12 @@ class CashOutRequest(Base):
     created_at = Column(DateTime, default=local_now)
 
     requester = relationship("User", foreign_keys=[requested_by])
+
+
+def _rota_constraint_ddl(target, connection, **kw):
+    """Fresh PostgreSQL 14+ installs get the no-overlap constraint at table creation (existing ones use the migration)."""
+    if db_constraints.pg_supports_rota_constraint(connection):
+        connection.exec_driver_sql(db_constraints.ROTA_ADD_SQL)
+
+
+event.listen(RotaEntry.__table__, "after_create", _rota_constraint_ddl)

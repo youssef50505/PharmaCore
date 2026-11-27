@@ -3,7 +3,7 @@ import re
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .. import session_hooks
@@ -31,7 +31,7 @@ PIN_RE = re.compile(r"^\d{4,8}$")
 
 
 class PinSet(BaseModel):
-    current_password: str
+    current_password: str = Field(max_length=128)
     pin: str
 
 

@@ -15,6 +15,13 @@ Scope: `frontend/src/api.ts` (shared fetch), `useSubmitGuard`, non-teammate page
 | `apiDownload` had English errors, no network handling, ignored 401 | tests | Arabic errors, 401 signs out like `apiRequest` |
 | Gateway 502/503/504 on a read failed at once | test | one retry after 600ms, reads only |
 
+## Round 2 (audit of the remaining owned pages)
+
+- Branches stock transfer: double click sent 2 transfers (Playwright, delayed route: 2 POSTs before, 1 after; screenshots attached to the PR). Guard added to Branches (add branch, transfer), Employees (create, salary, edit, leave, attendance correction, permissions) and Security (create backup).
+- Hours page: changing the month or leaving the screen now cancels the older requests (`HoursPage.cancel.test.tsx` failed before the fix).
+- Already guarded and left alone: Finance (`saving` state), Shifts, Advances, Rota.
+- Not changed yet: effect cleanup on Notifications, Settings, Finance, Shifts, Rota, Advances (same pattern, lower risk: no fast-changing filter that races). Teammate pages: see `docs/teammate-handoff.md`.
+
 ## Decisions and why
 
 - Timeouts use our own `AbortController` plus a timer, merged with the caller's signal. `AbortSignal.timeout()` is simpler, but a caller signal would need `AbortSignal.any`, which is newer than our browser baseline, and we need to tell timeout from caller abort. (MDN: AbortSignal.timeout, AbortSignal.any)

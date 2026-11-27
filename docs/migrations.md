@@ -27,3 +27,51 @@ python -m alembic revision -m "add x to y"   # revision جديد (بتكتبه �
 
 جدول جديد بس، مفيش بيانات موجودة بتتغير. الرجوع: `python -m alembic downgrade 0002_widen_users_weekly_off` بيمسح الجدول (الأقفال بتروح والمكافآت ترجع تتعدل). اتجرب على Postgres جديدة وعلى نسخة فيها بيانات (7 مستخدمين قبل وبعد الترقية والرجوع).
 API (للمالك بس): `POST /api/payroll/lock` (شهر خلص بس، وإلا 409 `month_not_finished`)، `POST /api/payroll/unlock` (سبب مكتوب إجباري)، `GET /api/payroll/locks`. تعديل مكافأة في شهر مقفول بيرجع 409 `payroll_month_locked`. الفتح والقفل في سجل التدقيق.
+
+## 0004 شيفت واحد مفتوح لكل فرع، ومنع تداخل خانات الجدول (`0004_one_open_shift_rota_guard`)
+
+حمايات على مستوى قاعدة البيانات ورا فحوصات التطبيق (الـ advisory lock و `WRITE_LOCK` بيفضلوا خط الدفاع الأول):
+
+1. **شيفت واحد مفتوح لكل فرع**: unique index جزئي `uq_shifts_one_open_per_branch` على `shifts(branch_id) WHERE status = 'open'`. شغال على PostgreSQL و SQLite. لو طلبين فتحوا شيفت في نفس اللحظة الخسران بياخد 409 (الـ handler بتاع `IntegrityError`).
+2. **منع تداخل خانات جدول الموظف** (PostgreSQL 14+ بس): exclusion constraint `ex_rota_no_overlap_per_user` على `rota_entries`. الأسبوع بيلف (خانة الأحد بالليل بتتقاطع مع الاثنين الصبح) بنفس قاعدة `_overlaps` في `rota.py`. اتجرب بـ 250 زوج عشوائي ضد الكود. **على SQLite وعلى PostgreSQL الأقدم من 14 فحص التطبيق (`_check_overlap`) هو الحماية الوحيدة**، والـ migration بتتخطى الـ constraint من غير خطأ. مفيش `btree_gist` مطلوبة: كل موظف ليه نطاق أرقام لوحده.
+
+### قبل التطبيق على بيانات حقيقية
+1. خد نسخة احتياطية (من صفحة الأمان، أو `pg_dump`).
+2. `python -m alembic upgrade head` من فولدر `backend`.
+3. لو فيه بيانات قديمة بتكسر قاعدة، **الـ migration بتقف قبل ما تغير أي حاجة** وبتطبع الصفوف (`branch N has 2 open shifts ...` أو `rota slots A and B of user U overlap`). مفيش حاجة بتتمسح. صلّح الصفوف يدوي (اقفل الشيفت الزيادة، أو عدّل/امسح الخانة) وشغّل الأمر تاني. `alembic_version` بيفضل على 0003 لحد ما تنجح.
+4. التطبيق وحده (`create_all`) بيضيف الحمايات للقواعد الجديدة بس. القواعد الموجودة لازم تعدي على الـ migration.
+
+### الرجوع (rollback)
+`python -m alembic downgrade 0003_payroll_month_locks` بيمسح الـ index والـ constraint بس. البيانات ما بتتغيرش. أو استرجاع النسخة الاحتياطية.
+
+### اللي اتجرب
+- PostgreSQL 16 جديدة: الـ schema فيه الحمايتين، والـ upgrade بعد stamp آمن (idempotent).
+- نسخة (`CREATE DATABASE ... TEMPLATE`) من قاعدة قديمة فيها بيانات الديمو وشيفت مفتوح وخانات جدول: الـ upgrade ثم الـ downgrade، عدد الصفوف في الـ 36 جدول متطابق قبل وبعد.
+- بيانات تكسر القاعدة: الـ migration وقفت برسالة واضحة، الصفوف والـ `alembic_version` زي ما هم، وبعد التصليح اشتغلت.
+- SQLite: نفس سيناريو الشيفتين المفتوحين، والـ upgrade والـ downgrade.
+- الاختبارات: `backend/tests/test_db_guards.py` و `test_migrations.py` (رأس واحد `0004_one_open_shift_rota_guard`). كل revision id لازم يكون 32 حرف أو أقل (عمود `alembic_version.version_num`)، وده اتكشف فعلا على PostgreSQL.
+
+## تطبيق الـ migrations في النشر (الطريقة الآمنة)
+
+**التطبيق مش بيشغل Alembic لوحده عند الإقلاع** (لا الـ Docker `CMD` ولا `docker-compose.yml`)، عشان الـ migration ممكن تقف على بيانات قديمة، وعشان أكتر من worker مفروض ما يشغلوش migration مع بعض. التطبيق (`create_all`) بيعمل الجداول الجديدة بس. أي تعديل على جدول موجود (زي 0004) لازم يتطبق بالأمر ده، **مع كل تحديث**:
+
+```bash
+# Docker: قبل docker compose up -d بالنسخة الجديدة
+docker compose run --rm api python -m app.safe_upgrade --check   # بيقول فين قاعدة البيانات، ومبيغيرش حاجة
+docker compose run --rm api python -m app.safe_upgrade           # نسخة احتياطية ثم upgrade
+docker compose up -d --build
+
+# من غير Docker (من فولدر backend)
+python -m app.safe_upgrade
+```
+
+اللي بيعمله `app/safe_upgrade.py`:
+1. لو قاعدة البيانات محدّثة: يقول كده ويخرج (مفيش نسخة احتياطية).
+2. قاعدة موجودة وفيها بيانات: **بياخد نسخة احتياطية الأول** في `backups` (نفس نسخة زرار «نسخ احتياطي»، متشفرة لو `PHARMACORE_BACKUP_KEY` متظبط). لو النسخة فشلت بيقف ومبيغيرش حاجة.
+3. قاعدة اتعملت بالتطبيق نفسه وعمرها ما اتعلّمت بـ Alembic (حالة أي نشر قديم، وصفحة صحة النظام بتقول لها `not_tracked` يعني "مفيش حاجة معلقة" وده مش حقيقي): بتتعلّم على `0001_baseline` الأول. الـ revisions اللي بعد الـ baseline بتتأكد من الموجود قبل ما تضيف، فده آمن على قاعدة موجودة.
+4. بيشغل `alembic upgrade head`. على PostgreSQL الترقية كلها في transaction واحدة. لو revision وقفت (بيانات تكسر قاعدة جديدة) بيطبع الصفوف ويخرج بكود 1 من غير ما يمسح حاجة، والنسخة الاحتياطية هي الرجوع.
+5. كود الخروج 0 = اتحدّث أو كان محدّث، 1 = وقف.
+
+الرجوع: `python -m alembic downgrade <revision>` (كل revision بعد الـ baseline ليها downgrade وبتتوثق في قسمها فوق)، أو استرجاع النسخة الاحتياطية من صفحة الأمان.
+
+تنبيه: صفحة صحة النظام (`/api/admin/system-status`) بتقول `pending` لو القاعدة معلّمة ومتأخرة. بعد أول تشغيل للأمر القاعدة بتبقى معلّمة، وبعدها أي revision جديدة بتظهر هناك.

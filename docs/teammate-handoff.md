@@ -186,6 +186,14 @@ Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backen
 
 ## Drawer and refund hooks in POS core (done by lane C, #388)
 - `core.py` `refund_sale` (`POST /api/sales/{id}/refund`): added one check at the top, staff (not owner) get 404 for a sale outside their branch, using `in_own_branch`. Before, the router branch guard could not see the sale id in the path, so a pharmacist of one branch could refund another branch's invoice. Nothing else in the POS refund changed.
+## Network resilience in teammate pages (found in the effect-cleanup and double-submit audit, nothing changed)
+
+Shared fix already on main: `apiRequest` times out, passes caller aborts through, and `useSubmitGuard` (`frontend/src/useSubmitGuard.ts`) blocks double submits. See `docs/network-resilience.md`.
+
+- MedicinesPage (7 writes), InventoryPage (2), CustomersPage (1), ExpirationsPage (1): no submit guard and no busy state. A double click on a save button sends the write twice (same bug I reproduced in a real browser on the supplier payment and the branch stock transfer: 2 POSTs). Wrap the handlers: `const guard = useSubmitGuard(); const save = (e) => { e.preventDefault(); return guard(async () => { ... }); };`
+- Their single `useEffect` loads have no cleanup, so a slow older answer can overwrite a newer search/filter result. Pattern: `const ctl = new AbortController(); apiRequest(url, { signal: ctl.signal })...; return () => ctl.abort();` and ignore `AbortError` in the catch.
+- POSPage already has 8 guard/busy markers and one cleanup out of 9 effects: worth a look at the others, owner of POS to decide.
+
 ## Date logic findings (reports audit)
 
 - `new Date().toISOString().slice(0, 10)` (or `.slice(0, 7)`) gives the UTC day. In Egypt (UTC+2, UTC+3 in summer time) it returns yesterday between 00:00 and 02:00/03:00, and the previous month on the 1st. Use `localIsoDate()` / `localIsoMonth()` from `frontend/src/localDate.ts`. Already fixed on the Reports page. Still present in: `AdvancesPage.tsx` (advance_date default), `EmployeesPage.tsx` (today), `HoursPage.tsx` (default month, so the hours page opens on last month during the first hours of the 1st), `MedicinesPage.tsx` and `SuppliersPage.tsx` (expiry defaults, harmless).

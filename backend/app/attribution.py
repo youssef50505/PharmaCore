@@ -34,7 +34,7 @@ def _claims(headers) -> dict:
         return {}
     from .security import ALGORITHM, SECRET_KEY
     try:
-        return jwt.decode(auth[7:].strip(), SECRET_KEY, algorithms=[ALGORITHM])
+        return jwt.decode(auth[7:].strip(), SECRET_KEY, algorithms=[ALGORITHM], options={"require": ["exp", "sub"]})
     except jwt.PyJWTError:
         return {}
 
