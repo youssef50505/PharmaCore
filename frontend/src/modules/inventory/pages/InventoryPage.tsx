@@ -45,7 +45,7 @@ export const InventoryPage: React.FC = () => {
     e.preventDefault();
     const batch = (data?.batches || []).find((b: any) => b.id === Number(adjForm.batch_id));
     if (!batch) {
-      notify('Please select a batch', 'error');
+      notify(pick('Please select a batch', 'اختار تشغيلة الأول'), 'error');
       return;
     }
     return guard(async () => {
@@ -79,7 +79,7 @@ export const InventoryPage: React.FC = () => {
         reason: 'Physical stocktake verification',
       }));
     if (items.length === 0) {
-      notify('Enter physical counts for at least one batch first.', 'info');
+      notify(pick('Enter physical counts for at least one batch first.', 'اكتب الجرد الفعلي لتشغيلة واحدة على الأقل الأول.'), 'info');
       return;
     }
     return guard(async () => {
@@ -167,13 +167,13 @@ export const InventoryPage: React.FC = () => {
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
               <tr>
-                <th className="px-4 py-3 text-start">Medicine</th>
-                <th className="px-4 py-3 text-start">Branch</th>
-                <th className="px-4 py-3 text-start">Batch #</th>
-                <th className="px-4 py-3 text-start">Expiry</th>
-                <th className="px-4 py-3 text-center">Qty</th>
-                <th className="px-4 py-3 text-end">Cost Value</th>
-                <th className="px-4 py-3 text-center">Status</th>
+                <th className="px-4 py-3 text-start">{pick('Medicine', 'الدواء')}</th>
+                <th className="px-4 py-3 text-start">{pick('Branch', 'الفرع')}</th>
+                <th className="px-4 py-3 text-start">{pick('Batch #', 'رقم التشغيلة')}</th>
+                <th className="px-4 py-3 text-start">{pick('Expiry', 'الصلاحية')}</th>
+                <th className="px-4 py-3 text-center">{pick('Qty', 'الكمية')}</th>
+                <th className="px-4 py-3 text-end">{pick('Cost Value', 'قيمة التكلفة')}</th>
+                <th className="px-4 py-3 text-center">{pick('Status', 'الحالة')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -222,11 +222,11 @@ export const InventoryPage: React.FC = () => {
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
               <tr>
-                <th className="px-4 py-3 text-start">Medicine</th>
-                <th className="px-4 py-3 text-center">Available</th>
-                <th className="px-4 py-3 text-center">Min Stock</th>
-                <th className="px-4 py-3 text-center">Suggested Qty</th>
-                <th className="px-4 py-3 text-end">Est. Cost</th>
+                <th className="px-4 py-3 text-start">{pick('Medicine', 'الدواء')}</th>
+                <th className="px-4 py-3 text-center">{pick('Available', 'المتاح')}</th>
+                <th className="px-4 py-3 text-center">{pick('Min Stock', 'الحد الأدنى')}</th>
+                <th className="px-4 py-3 text-center">{pick('Suggested Qty', 'الكمية المقترحة')}</th>
+                <th className="px-4 py-3 text-end">{pick('Est. Cost', 'التكلفة التقديرية')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -248,7 +248,7 @@ export const InventoryPage: React.FC = () => {
         <div className="bg-white rounded-2xl border border-slate-200 p-6 max-w-xl">
           <h3 className="font-bold text-slate-900 mb-4">{lang === 'ar' ? 'تسوية مخزون أو تسجيل تالف' : 'Stock Adjustment / Damage / Return'}</h3>
           {!canEdit ? (
-            <p className="text-sm text-rose-600">Insufficient role permissions to adjust stock.</p>
+            <p className="text-sm text-rose-600">{pick('Insufficient role permissions to adjust stock.', 'صلاحياتك مش كافية لتعديل المخزون.')}</p>
           ) : (
             <form onSubmit={handleAdjust} className="space-y-4 text-sm">
               <div>
@@ -269,20 +269,20 @@ export const InventoryPage: React.FC = () => {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-semibold text-slate-600">Movement Type</label>
+                  <label className="text-xs font-semibold text-slate-600">{pick('Movement Type', 'نوع الحركة')}</label>
                   <select
                     value={adjForm.movement_type}
                     onChange={(e) => setAdjForm({ ...adjForm, movement_type: e.target.value })}
                     className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 bg-white"
                   >
-                    <option value="adjustment_in">Stock Increase (+)</option>
-                    <option value="adjustment_out">Stock Decrease (-)</option>
-                    <option value="damage">Damaged / Broken Write-off (-)</option>
-                    <option value="return_supplier">Return to Supplier (-)</option>
+                    <option value="adjustment_in">{pick('Stock Increase (+)', 'زيادة مخزون (+)')}</option>
+                    <option value="adjustment_out">{pick('Stock Decrease (-)', 'خفض مخزون (-)')}</option>
+                    <option value="damage">{pick('Damaged / Broken Write-off (-)', 'تالف / مكسور (-)')}</option>
+                    <option value="return_supplier">{pick('Return to Supplier (-)', 'مرتجع للمورد (-)')}</option>
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-600">Quantity</label>
+                  <label className="text-xs font-semibold text-slate-600">{pick('Quantity', 'الكمية')}</label>
                   <input
                     type="number"
                     min={1}
@@ -299,7 +299,7 @@ export const InventoryPage: React.FC = () => {
                   required
                   value={adjForm.reason}
                   onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })}
-                  placeholder="e.g. Crushed box during delivery, shelf audit correction..."
+                  placeholder={pick('e.g. Crushed box during delivery, shelf audit correction...', 'مثال: علبة مكسورة أثناء التوصيل، تصحيح جرد الرف...')}
                   className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200"
                 />
               </div>
@@ -316,7 +316,7 @@ export const InventoryPage: React.FC = () => {
           <div className="p-4 border-b border-slate-100 flex items-center justify-between">
             <div>
               <h3 className="font-bold text-sm">{lang === 'ar' ? 'الجرد الفعلي للتشغيلات' : 'Physical Stocktake & Variance'}</h3>
-              <p className="text-xs text-slate-500">Enter actual counted quantities to automatically compute and record stock variances.</p>
+              <p className="text-xs text-slate-500">{pick('Enter actual counted quantities to automatically compute and record stock variances.', 'اكتب الكميات الفعلية بعد الجرد، والنظام يحسب الفروق ويسجلها.')}</p>
             </div>
             {canEdit && (
               <button
@@ -331,10 +331,10 @@ export const InventoryPage: React.FC = () => {
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
                 <tr>
-                  <th className="px-4 py-3 text-start">Medicine & Batch</th>
-                  <th className="px-4 py-3 text-center">System Qty</th>
-                  <th className="px-4 py-3 text-center">Physical Count</th>
-                  <th className="px-4 py-3 text-center">Variance</th>
+                  <th className="px-4 py-3 text-start">{pick('Medicine & Batch', 'الدواء والتشغيلة')}</th>
+                  <th className="px-4 py-3 text-center">{pick('System Qty', 'كمية النظام')}</th>
+                  <th className="px-4 py-3 text-center">{pick('Physical Count', 'الجرد الفعلي')}</th>
+                  <th className="px-4 py-3 text-center">{pick('Variance', 'الفرق')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -375,12 +375,12 @@ export const InventoryPage: React.FC = () => {
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
               <tr>
-                <th className="px-4 py-3 text-start">Date</th>
-                <th className="px-4 py-3 text-start">Medicine / Batch</th>
-                <th className="px-4 py-3 text-start">Type</th>
-                <th className="px-4 py-3 text-center">Change</th>
-                <th className="px-4 py-3 text-start">Reason</th>
-                <th className="px-4 py-3 text-start">User</th>
+                <th className="px-4 py-3 text-start">{pick('Date', 'التاريخ')}</th>
+                <th className="px-4 py-3 text-start">{pick('Medicine / Batch', 'الدواء / التشغيلة')}</th>
+                <th className="px-4 py-3 text-start">{pick('Type', 'النوع')}</th>
+                <th className="px-4 py-3 text-center">{pick('Change', 'التغيير')}</th>
+                <th className="px-4 py-3 text-start">{pick('Reason', 'السبب')}</th>
+                <th className="px-4 py-3 text-start">{pick('User', 'المستخدم')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">

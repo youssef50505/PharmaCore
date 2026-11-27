@@ -21,7 +21,7 @@ backend/app/
     purchasing_finance.py, hr.py, platform.py
   modules/<domain>/           Bounded business domains (api/ routers + domain logic)
     auth/         api/{auth_api,sessions_api,quick_switch,setup}.py + {sessions,session_hooks}.py
-    catalog/      api/{medicines_api,clinical_api}.py + {gs1,clinical}.py
+    catalog/      api/{medicines_api,clinical_api,catalog_import_api}.py + {gs1,clinical}.py + importing/ (CSV/Excel import pipeline, price list)
     inventory/    api/{inventory_api,branches,shortages}.py
     pos/          api/{pos_sales_api,returns,shifts,daily_closing}.py
     purchasing/   api/{suppliers_api,purchases_api}.py

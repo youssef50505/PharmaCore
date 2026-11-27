@@ -219,7 +219,9 @@ def allocate_fefo_tablets(
         .order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc())
     )
     if not IS_SQLITE:
-        q = q.with_for_update()
+        # populate_existing: the sale already loaded these batch rows (stock check) before the lock; without it the
+        # ORM keeps the stale quantity and deduct_tablets writes it back, losing other terminals' sales.
+        q = q.with_for_update().populate_existing()
     batches = [b for b in q.all() if b.quantity > 0 or (b.loose_units or 0) > 0]
     total = sum(b.quantity * tpb + (b.loose_units or 0) for b in batches)
     if total < tablets_needed:
@@ -269,7 +271,7 @@ def allocate_fefo_batches(
         .order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc())
     )
     if not IS_SQLITE:
-        q = q.with_for_update()
+        q = q.with_for_update().populate_existing()  # fresh quantities after the lock (see allocate_fefo_tablets)
     batches = q.all()
 
     total_available = sum(b.quantity for b in batches)

@@ -5,16 +5,18 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import inspect, text
 from starlette.concurrency import run_in_threadpool
 
 from app.modules.platform.backups import run_scheduled_backup_if_due
 from app.core.errors import AUTH_ERROR_RESPONSES, register_error_handlers
 from app.core.requestctx import RequestContextMiddleware, current_request_id
+from app.core.concurrency import bootstrap_lock
 from app.core.database import IS_SQLITE, Base, SessionLocal, engine
+from app.core.db_availability import RETRY_AFTER_SECONDS, UNAVAILABLE_BODY, is_database_unavailable
 from app.core.attribution import SessionAttributionMiddleware
 from app.core.idempotency import IdempotencyMiddleware
 from app.api.router_registry import register_routers
+from app.core.schema_guard import assert_schema_current
 from app.core.config_checks import blocking_config_errors, deployment_warnings, strict_enabled
 from app.core.envvars import env_int
 from app.core.logging_setup import configure_logging
@@ -52,106 +54,6 @@ async def _session_sweeper():
             logger.exception("session sweep tick failed")  # never kills the loop
 
 
-def _ensure_bonus_unique_index():
-    """Existing databases made before the constraint: add the unique index, but never fail startup or
-    touch data. If duplicate (employee, month) bonus rows exist, log it and leave the index for the
-    migration, which aborts with a clear message (see docs/migrations.md)."""
-    insp = inspect(engine)
-    if "payroll_bonuses" not in insp.get_table_names():
-        return
-    if any(i["name"] == "uq_payroll_bonus_user_month" for i in insp.get_indexes("payroll_bonuses")):
-        return
-    with engine.begin() as conn:
-        dups = conn.execute(text("SELECT COUNT(*) FROM (SELECT 1 FROM payroll_bonuses GROUP BY user_id, month HAVING COUNT(*) > 1) d")).scalar()
-        if dups:
-            logger.error("payroll_bonuses has %s duplicate (user, month) groups: unique index NOT created. Fix them, then restart.", dups)
-            return
-        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_bonus_user_month ON payroll_bonuses (user_id, month)"))
-
-
-def _apply_safe_sqlite_migrations():
-    """Add newly introduced columns on existing databases (SQLite or Postgres) without losing data."""
-    insp = inspect(engine)
-    tables = set(insp.get_table_names())
-    wanted = {
-        "medicine_batches": [("selling_price", "FLOAT"), ("purchase_order_id", "INTEGER"), ("loose_units", "INTEGER NOT NULL DEFAULT 0")],
-        "sales": [("idempotency_key", "VARCHAR(120)"), ("wallet_fee", "FLOAT DEFAULT 0"), ("customer_name", "VARCHAR(140) DEFAULT ''"), ("customer_phone", "VARCHAR(40) DEFAULT ''"), ("customer_address", "VARCHAR(255) DEFAULT ''"), ("order_type", "VARCHAR(20) DEFAULT 'pickup'"), ("driver_id", "INTEGER"), ("driver_name", "VARCHAR(140) DEFAULT ''"), ("session_id", "INTEGER"), ("eta_uuid", "VARCHAR(80) DEFAULT ''"), ("eta_status", "VARCHAR(20) DEFAULT 'pending_config'")],
-        "shifts": [("difference_reason", "VARCHAR(255) DEFAULT ''"), ("reopened_by", "INTEGER"), ("reopened_at", "TIMESTAMP"), ("reopen_reason", "VARCHAR(255) DEFAULT ''"), ("opened_session_id", "INTEGER"), ("closed_session_id", "INTEGER")],
-        "expenses": [("session_id", "INTEGER")],
-        "supplier_payments": [("session_id", "INTEGER"), ("branch_id", "INTEGER")],
-        "stock_movements": [("session_id", "INTEGER")],
-        "audit_logs": [("session_id", "INTEGER"), ("branch_id", "INTEGER")],
-        "attendance": [("source", "VARCHAR(12) DEFAULT 'manual'"), ("session_id", "INTEGER")],
-        "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
-        "leaves": [("hours", "FLOAT")],
-        "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1"), ("egs_tax_code", "VARCHAR(60) DEFAULT ''")],
-        "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'"), ("token_version", "INTEGER NOT NULL DEFAULT 0"), ("overtime_limit_hours", "FLOAT"), ("overtime_multiplier", "FLOAT"), ("pin_hash", "VARCHAR(255) DEFAULT ''"), ("pin_set_at", "TIMESTAMP"), ("hire_date", "DATE"), ("termination_date", "DATE"), ("contract_type", "VARCHAR(30) DEFAULT ''"), ("contract_end_date", "DATE"), ("contract_notes", "VARCHAR(500) DEFAULT ''"), ("previous_role", "VARCHAR(30)")],
-    }
-    # Indexes for the report/list queries. CREATE INDEX IF NOT EXISTS works on SQLite and
-    # Postgres, so this is safe to run at every startup on old and new databases alike.
-    wanted_indexes = {
-        "sales": [
-            ("ix_sales_cashier_id", "cashier_id"),
-            ("ix_sales_status", "status"),
-            ("ix_sales_branch_status_created", "branch_id, status, created_at"),
-            ("ix_sales_eta_uuid", "eta_uuid"),
-        ],
-        "sale_items": [("ix_sale_items_sale_id", "sale_id")],
-        "attendance": [("ix_attendance_user_date", "user_id, work_date")],
-        "audit_logs": [("ix_audit_logs_action", "action")],
-        "expenses": [("ix_expenses_branch_id", "branch_id")],
-        "leaves": [("ix_leaves_user_id", "user_id")],
-        "purchase_order_items": [("ix_po_items_po_id", "purchase_order_id")],
-        "medicine_batches": [("ix_batches_branch_status_expiry", "branch_id, status, expiry_date")],
-        "medicines": [("ix_medicines_ingredient_strength", "active_ingredient, strength")],
-    }
-    fresh_units = False
-    with engine.begin() as conn:
-        for table, cols_wanted in wanted.items():
-            if table not in tables:
-                continue
-            have = {c["name"] for c in insp.get_columns(table)}
-            for name, ddl in cols_wanted:
-                if name not in have:
-                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN " + ("" if IS_SQLITE else "IF NOT EXISTS ") + f"{name} {ddl}"))
-                    if table == "sales" and name == "idempotency_key":
-                        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_sales_idempotency_key ON sales (idempotency_key)"))
-                    if table == "medicines" and name == "tablets_per_strip":
-                        fresh_units = True
-        for table, idxs in wanted_indexes.items():
-            if table not in tables:
-                continue
-            for idx_name, cols in idxs:
-                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table} ({cols})"))
-        if fresh_units:
-            # First time only: read "24 Capsules" style package sizes as tablets per box. Strips stay 1 until a pharmacist sets them.
-            import re
-            rows = conn.execute(text("SELECT id, package_size, dosage_form FROM medicines")).fetchall()
-            for rid, size, form in rows:
-                mt = re.match(r"\s*(\d+)\s*(tab|cap|lozen|sach)", (size or ""), re.I)
-                if mt and int(mt.group(1)) > 1:
-                    conn.execute(text("UPDATE medicines SET tablets_per_strip = :n, strips_per_box = 1 WHERE id = :i"), {"n": int(mt.group(1)), "i": rid})
-
-
-def _merge_old_roles():
-    """Fold retired roles into their replacements (MERGED_ROLES in permissions.py).
-
-    The old role is kept in users.previous_role so the merge can be reversed with:
-        UPDATE users SET role = previous_role, previous_role = NULL
-        WHERE previous_role IN ('cashier', 'shift_manager', 'inventory_manager');
-    """
-    if "users" not in set(inspect(engine).get_table_names()):
-        return
-    from app.core.permissions import MERGED_ROLES
-    cols = {c["name"] for c in inspect(engine).get_columns("users")}
-    with engine.begin() as conn:
-        for old, new in MERGED_ROLES.items():
-            if "previous_role" in cols:
-                conn.execute(text("UPDATE users SET previous_role = role, role = :new WHERE role = :old"), {"old": old, "new": new})
-            else:
-                conn.execute(text("UPDATE users SET role = :new WHERE role = :old"), {"old": old, "new": new})
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     problems = blocking_config_errors(
@@ -162,20 +64,19 @@ async def lifespan(app: FastAPI):
         for p_ in problems:
             logger.error("CONFIG ERROR: %s", p_)
         raise RuntimeError("Refusing to start (PHARMACORE_STRICT_CONFIG=1): " + " | ".join(problems))
-    Base.metadata.create_all(bind=engine)
-    _apply_safe_sqlite_migrations()
-    _ensure_bonus_unique_index()
-    _merge_old_roles()
-    try:
-        from app.modules.platform.backups import cleanup_stale_temp_files
-        cleanup_stale_temp_files()
-    except Exception:
-        logger.warning("could not clean old backup temp files", exc_info=True)
-    db = SessionLocal()
-    try:
-        seed_database(db)
-    finally:
-        db.close()
+    with bootstrap_lock(engine):  # N uvicorn workers boot at once: take turns (LAN multi-POS server)
+        Base.metadata.create_all(bind=engine)
+        assert_schema_current()  # never alters the schema: `python -m app.safe_upgrade` does, see docs/migrations.md
+        try:
+            from app.modules.platform.backups import cleanup_stale_temp_files
+            cleanup_stale_temp_files()
+        except Exception:
+            logger.warning("could not clean old backup temp files", exc_info=True)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+        finally:
+            db.close()
     logger.info(
         "PharmaCore starting: db=%s demo_data=%s cors_origins=%d backup_scheduler=%s",
         "sqlite" if IS_SQLITE else "postgresql",
@@ -204,7 +105,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="PharmaCore — Complete Pharmacy Management System API",
-    version="1.0.1",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -248,6 +149,13 @@ register_error_handlers(app)
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Every API error answers JSON. The traceback goes to the server log, never to the client."""
+    if is_database_unavailable(exc):
+        logger.error("database unavailable on %s %s rid=%s: %s", request.method, request.url.path, current_request_id(), type(exc).__name__)
+        return JSONResponse(
+            status_code=503,
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+            content={**UNAVAILABLE_BODY, "request_id": current_request_id()},
+        )
     logger.exception("unhandled error on %s %s rid=%s", request.method, request.url.path, current_request_id())
     record_server_error(request.method, request.url.path, current_request_id(), exc)
     return JSONResponse(

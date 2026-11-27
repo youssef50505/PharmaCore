@@ -305,7 +305,7 @@ def test_client_refuses_without_credentials():
         c.submit(b"{}")
 
 
-def test_migration_0015_upgrades_and_downgrades(tmp_path):
+def test_migration_0018_upgrades_and_downgrades(tmp_path):
     root = Path(__file__).resolve().parent.parent
     cfg = Config(str(root / "alembic.ini"))
     cfg.set_main_option("script_location", str(root / "migrations"))
@@ -316,7 +316,7 @@ def test_migration_0015_upgrades_and_downgrades(tmp_path):
     assert {"eta_outbox", "eta_pos_chain"} <= set(inspect(eng).get_table_names())
     with eng.begin() as conn:
         cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0014_pharmacy_innovations")
+        command.downgrade(cfg, "0017_close_manual_alters")
     assert "eta_outbox" not in inspect(eng).get_table_names()
     with eng.begin() as conn:
         cfg.attributes["connection"] = conn

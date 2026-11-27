@@ -291,7 +291,7 @@ export const FinancePage: React.FC = () => {
       <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         <div className="p-4 border-b border-slate-100 flex flex-wrap items-center gap-2 text-sm">
           <span className="font-bold me-auto">{lang === 'ar' ? 'سجل المصروفات' : 'Expenses Ledger'}</span>
-          <select aria-label="category filter" value={fCat} onChange={(e) => setFCat(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs">
+          <select aria-label={pick('category filter', 'تصفية التصنيف')} value={fCat} onChange={(e) => setFCat(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs">
             <option value="">{tr('All categories', 'كل البنود')}</option>
             {['rent', 'utilities', 'salaries', 'maintenance', 'marketing', 'other', 'purchase', 'backup'].map((c) => <option key={c} value={c}>{lab(catLabel, c)}</option>)}
           </select>

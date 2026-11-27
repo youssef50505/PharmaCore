@@ -1,5 +1,8 @@
 name: Desktop Release (Windows x64)
 
+# Release flow: build the installer, install it on a clean Windows runner, and only then publish a GitHub Release.
+#   git tag v2.0.0-rc1 && git push origin v2.0.0-rc1   (tag is "v" + desktop/package.json version, optionally with -rcN)
+# A manual run (workflow_dispatch) builds and verifies but never publishes.
 on:
   push:
     tags:
@@ -20,6 +23,27 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      - name: Tag must match the desktop version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $tag = "${{ github.ref_name }}"
+          # v2.0.0 for the release, v2.0.0-rc1 for a candidate of that same version (one product version, see CONTRIBUTING.md).
+          if ($tag -ne "v$version" -and $tag -notmatch "^v$([regex]::Escape($version))-rc\d+$") {
+            throw "Tag $tag does not match desktop/package.json version $version (expected v$version or v$version-rcN)."
+          }
+
+      - name: Stamp the candidate number into the build (v2.0.0-rc1 builds as 2.0.0-rc1)
+        if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          # Build-time only, nothing is committed: main keeps the one product version.
+          $candidate = "${{ github.ref_name }}".Substring(1)
+          npm version $candidate --no-git-tag-version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Setup Python 3.12 (for PyInstaller sidecar freeze)
         uses: actions/setup-python@v5
@@ -112,6 +136,19 @@ jobs:
             Write-Host ("{0}  ({1} MB)  SHA256={2}" -f $_.Name, $mb, $hash)
           }
 
+      - name: Check update feed files (latest.yml and blockmap)
+        shell: pwsh
+        run: |
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $installer = "desktop/release/PharmaCore-ERP-Setup-$version.exe"
+          foreach ($f in @($installer, "$installer.blockmap", "desktop/release/latest.yml")) {
+            if (-not (Test-Path $f)) { throw "Missing release file: $f" }
+          }
+          $yml = Get-Content desktop/release/latest.yml -Raw
+          if ($yml -notmatch "(?m)^version:\s*$([regex]::Escape($version))\s*$") { throw "latest.yml version is not $version" }
+          if ($yml -notmatch [regex]::Escape("PharmaCore-ERP-Setup-$version.exe")) { throw "latest.yml does not point at the installer" }
+          Write-Host $yml
+
       - name: Upload Windows Installer & Auto-Update Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -122,3 +159,94 @@ jobs:
             desktop/release/latest.yml
           if-no-files-found: error
           retention-days: 30
+
+  verify-install:
+    name: Install, start and uninstall on a clean Windows runner
+    needs: build-windows-installer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pharmacore-desktop-windows-x64
+          path: dl
+
+      - name: Silent install
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem dl -Filter "PharmaCore-ERP-Setup-*.exe" | Select-Object -First 1).FullName
+          $dir = "$env:RUNNER_TEMP\PharmaCoreInstall"
+          "INSTALL_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # NSIS: /S is silent, /D must be the last argument and unquoted.
+          $p = Start-Process -FilePath $installer -ArgumentList "/S", "/D=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer exited with $($p.ExitCode)" }
+          foreach ($f in @("PharmaCore ERP.exe", "resources\engine\pharmacore-engine.exe", "resources\frontend\index.html")) {
+            if (-not (Test-Path "$dir\$f")) { throw "Not installed: $f" }
+          }
+          Get-ChildItem $dir | Select-Object Name | Format-Table | Out-String | Write-Host
+
+      - name: Bundled engine passes its health check
+        shell: pwsh
+        run: |
+          & "$env:INSTALL_DIR\resources\engine\pharmacore-engine.exe" --health-check
+          if ($LASTEXITCODE -ne 0) { throw "Engine health check failed ($LASTEXITCODE)" }
+
+      - name: Start the installed app and wait for the engine
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath "$env:INSTALL_DIR\PharmaCore ERP.exe" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 2
+            if ($app.HasExited) { break }
+            try {
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:18420/api/health" -UseBasicParsing -TimeoutSec 3
+              $ok = ($r.StatusCode -eq 200)
+            } catch { }
+          }
+          $logDir = "$env:APPDATA\PharmaCore ERP\logs"
+          if (Test-Path $logDir) { Get-ChildItem $logDir -File | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 40 } }
+          if (-not $ok) { throw "Installed app did not serve /api/health on port 18420 (app exited: $($app.HasExited))" }
+          Write-Host "Engine healthy. App still running: $(-not $app.HasExited)"
+          Get-Process | Where-Object { $_.ProcessName -like "PharmaCore*" } | ForEach-Object { $_.Kill() }
+
+      - name: Silent uninstall keeps pharmacy data
+        shell: pwsh
+        run: |
+          $dataDir = "$env:APPDATA\PharmaCore ERP"
+          if (-not (Test-Path $dataDir)) { throw "User data folder was never created: $dataDir" }
+          $u = Get-ChildItem $env:INSTALL_DIR -Filter "Uninstall*.exe" | Select-Object -First 1
+          if (-not $u) { throw "Uninstaller not found" }
+          Start-Process -FilePath $u.FullName -ArgumentList "/S" -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path "$env:INSTALL_DIR\PharmaCore ERP.exe"); $i++) { Start-Sleep -Seconds 2 }
+          if (Test-Path "$env:INSTALL_DIR\PharmaCore ERP.exe") { throw "Uninstall left the program behind" }
+          if (-not (Test-Path $dataDir)) { throw "Uninstall deleted the pharmacy data folder" }
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: verify-install
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pharmacore-desktop-windows-x64
+          path: dist
+
+      - name: Create the release (pre-release when the tag has a suffix such as -rc1)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ls -l dist
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          # latest.yml goes last so a half-uploaded release is never offered to installed apps.
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "PharmaCore ERP $TAG" --generate-notes "${flags[@]}" \
+            dist/*.exe dist/*.exe.blockmap
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/latest.yml
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isPrerelease,assets --jq '{url, isPrerelease, assets: [.assets[].name]}'

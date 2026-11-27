@@ -8,9 +8,11 @@ from app.core.database import Base
 from app.models.base import Money, Price, local_now
 from app.models.org_users import Branch, SequenceCounter, User
 from app.models.catalog_inventory import (
+    CatalogImportRun,
     Medicine,
     MedicineBatch,
     MedicineImage,
+    MedicinePriceHistory,
     ShortageRequest,
     StockMovement,
     StockTransfer,
@@ -34,6 +36,7 @@ from app.models.finance_shifts import (
     CashOutRequest,
     Expense,
     Shift,
+    ShiftCorrection,
     ShiftHandover,
     ShiftMember,
 )
@@ -69,6 +72,8 @@ __all__ = [
     "Branch",
     "User",
     "Medicine",
+    "CatalogImportRun",
+    "MedicinePriceHistory",
     "MedicineImage",
     "MedicineBatch",
     "StockMovement",
@@ -87,6 +92,7 @@ __all__ = [
     "SaleReturnItem",
     "Expense",
     "Shift",
+    "ShiftCorrection",
     "ShiftMember",
     "ShiftHandover",
     "CashOutRequest",

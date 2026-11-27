@@ -170,10 +170,40 @@ class SidecarEntryTests(unittest.TestCase):
 
                 with eng.connect() as conn:
                     version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
-                self.assertEqual(version, "0014_pharmacy_innovations")
+                from alembic.config import Config
+                from alembic.script import ScriptDirectory
+
+                head = ScriptDirectory.from_config(
+                    Config(str(BACKEND_ROOT / "alembic.ini"))
+                ).get_current_head()
+                self.assertEqual(version, head)
             finally:
                 eng.dispose()
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_resolve_workers_cli_env_and_floor():
+    import sidecar_entry as se
+
+    assert se.resolve_workers(None, {}) == 1
+    assert se.resolve_workers(None, {"WEB_CONCURRENCY": "4"}) == 4
+    assert se.resolve_workers(None, {"WEB_CONCURRENCY": "abc"}) == 1
+    assert se.resolve_workers(3, {"WEB_CONCURRENCY": "4"}) == 3
+    assert se.resolve_workers(0, {}) == 1
+
+
+def test_run_server_multi_worker_uses_import_string(monkeypatch):
+    import sys
+    import types
+
+    import sidecar_entry as se
+
+    calls = []
+    fake = types.SimpleNamespace(run=lambda *a, **k: calls.append((a, k)))
+    monkeypatch.setitem(sys.modules, "uvicorn", fake)
+    assert se.run_server("0.0.0.0", 8000, "info", workers=4) == 0
+    assert calls[0][0] == ("app.main:app",)
+    assert calls[0][1]["workers"] == 4

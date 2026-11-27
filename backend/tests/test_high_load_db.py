@@ -35,7 +35,8 @@ from app.core.database import (
     engine,
     set_sqlite_pragma,
 )
-from app.main import _apply_safe_sqlite_migrations, app  # noqa: E402
+from app.main import app  # noqa: E402
+from support import run_closing_migration  # noqa: E402
 from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
@@ -189,23 +190,24 @@ class HighLoadDbTests(unittest.TestCase):
         self.assertGreaterEqual(int(mmap), 0)
 
     def test_advisory_write_lock_sqlite_and_postgres(self):
-        # SQLite path: enters WRITE_LOCK so another thread cannot acquire it non-blocking
-        db = SessionLocal()
-        try:
-            acquired_in_thread = []
-            with advisory_write_lock(db, 987654):
-                def _probe():
-                    got = WRITE_LOCK.acquire(blocking=False)
-                    acquired_in_thread.append(got)
-                    if got:
-                        WRITE_LOCK.release()
+        # SQLite path (SQLite engine only): enters WRITE_LOCK so another thread cannot acquire it non-blocking
+        if IS_SQLITE:
+            db = SessionLocal()
+            try:
+                acquired_in_thread = []
+                with advisory_write_lock(db, 987654):
+                    def _probe():
+                        got = WRITE_LOCK.acquire(blocking=False)
+                        acquired_in_thread.append(got)
+                        if got:
+                            WRITE_LOCK.release()
 
-                t = threading.Thread(target=_probe)
-                t.start()
-                t.join()
-            self.assertEqual(acquired_in_thread, [False])
-        finally:
-            db.close()
+                    t = threading.Thread(target=_probe)
+                    t.start()
+                    t.join()
+                self.assertEqual(acquired_in_thread, [False])
+            finally:
+                db.close()
 
         # PostgreSQL path: calls pg_advisory_xact_lock(:k)
         mock_db = MagicMock()
@@ -363,9 +365,9 @@ class HighLoadDbTests(unittest.TestCase):
         finally:
             own.dispose()
 
-        # Also verify _apply_safe_sqlite_migrations adds them idempotently
-        _apply_safe_sqlite_migrations()
-        _apply_safe_sqlite_migrations()
+        # Also verify the closing migration adds them idempotently
+        run_closing_migration(engine)
+        run_closing_migration(engine)
         insp_app = inspect(engine)
         for table, idx_names in {
             "purchase_order_items": {"ix_po_items_po_id"},

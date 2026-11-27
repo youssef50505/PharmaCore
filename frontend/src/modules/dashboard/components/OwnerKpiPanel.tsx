@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { printPage } from '@/shared/lib/print';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDayMonth, formatNum, formatPct } from '@/shared/i18n/i18n';
@@ -50,7 +51,7 @@ export const OwnerKpiPanel: React.FC = () => {
     <section data-testid="owner-kpi" aria-label={ar ? 'مؤشرات المالك' : 'Owner KPIs'} className="space-y-4 print-area">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-bold text-slate-700">{ar ? 'ملخص المالك' : 'Owner summary'} <span dir="ltr" className="hidden print:inline text-xs font-normal text-slate-500">{new Date().toLocaleDateString(ar ? 'ar-EG' : 'en-GB')}</span></h2>
-        <button type="button" data-testid="kpi-print" onClick={() => window.print()} className="print:hidden text-xs px-3 py-1.5 min-h-10 rounded-lg border border-slate-200 bg-white hover:bg-slate-50">{ar ? 'طباعة / PDF' : 'Print / PDF'}</button>
+        <button type="button" data-testid="kpi-print" onClick={() => printPage(lang)} className="print:hidden text-xs px-3 py-1.5 min-h-10 rounded-lg border border-slate-200 bg-white hover:bg-slate-50">{ar ? 'طباعة / PDF' : 'Print / PDF'}</button>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {[

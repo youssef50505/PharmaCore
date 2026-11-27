@@ -17,7 +17,7 @@
     "build:sidecar": "node scripts/build-sidecar.mjs",
     "prepack": "node scripts/ensure-electron.cjs",
     "pack": "node scripts/generate-icons.mjs && tsc -p tsconfig.json && electron-builder --dir --config electron-builder.config.cjs",
-    "dist:win": "node scripts/ensure-electron.cjs && node scripts/generate-icons.mjs && tsc -p tsconfig.json && electron-builder --win nsis --config electron-builder.config.cjs"
+    "dist:win": "node scripts/ensure-electron.cjs && node scripts/generate-icons.mjs && tsc -p tsconfig.json && electron-builder --win nsis --publish never --config electron-builder.config.cjs"
   },
   "dependencies": {},
   "devDependencies": {
@@ -27,54 +27,8 @@
     "typescript": "^5.8.0",
     "vitest": "^5.1.2"
   },
-  "build": {
-    "appId": "com.pharmacore.desktop",
-    "productName": "PharmaCore ERP",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "assets/**/*",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "../frontend/dist",
-        "to": "frontend"
-      },
-      {
-        "from": "../backend",
-        "to": "backend",
-        "filter": [
-          "**/*",
-          "!.venv/**",
-          "!**/__pycache__/**",
-          "!data/*.db*",
-          "!backups/*",
-          "!tests/**"
-        ]
-      }
-    ],
-    "win": {
-      "icon": "assets/icon.ico",
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "installerIcon": "assets/icon.ico",
-      "uninstallerIcon": "assets/icon.ico",
-      "include": "build/installer.nsh"
-    }
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/youssef50505/PharmaCore.git"
   }
 }

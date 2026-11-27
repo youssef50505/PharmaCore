@@ -321,7 +321,7 @@ async function run() {
 
     electronApp = await _electron.launch({
       executablePath: electronBinary,
-      args: [DESKTOP_DIR, `--user-data-dir=${tempUserData}`],
+      args: [DESKTOP_DIR, `--user-data-dir=${tempUserData}`, ...(process.env.PHARMACORE_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [])],
       cwd: DESKTOP_DIR,
       env: launchEnv,
       timeout: 45000,
