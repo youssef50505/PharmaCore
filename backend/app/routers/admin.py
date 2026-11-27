@@ -36,6 +36,7 @@ from ..models import (
 from ..schemas import (
     AttendanceCorrection,
     BranchCreate,
+    BranchUpdate,
     ExpenseCreate,
     PermissionOverridesUpdate,
     SettingsUpdate,
@@ -1643,6 +1644,43 @@ def create_branch(
     log_audit(db, "BRANCH_CREATED", "branch", str(b.id), f"Added branch {b.name_en}", user=current_user)
     db.commit()
     return {"id": b.id, "code": b.code}
+
+
+@router.patch("/api/branches/{branch_id}")
+def update_branch(
+    branch_id: int,
+    payload: BranchUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    b = db.query(Branch).filter(Branch.id == branch_id).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="الفرع غير موجود.")
+    data = payload.model_dump(exclude_unset=True)
+    if data.get("code") is not None:
+        data["code"] = data["code"].strip()
+        if db.query(Branch).filter(Branch.code == data["code"], Branch.id != b.id).first():
+            raise HTTPException(status_code=400, detail="كود الفرع مستخدم بالفعل.")
+    if data.get("is_active") is False and b.is_active:
+        if b.is_main:
+            raise HTTPException(status_code=400, detail="لا يمكن إيقاف الفرع الرئيسي.")
+        staff = db.query(User).filter(User.branch_id == b.id, User.is_active == True).count()
+        if staff:
+            raise HTTPException(status_code=400, detail=f"لا يمكن إيقاف فرع به {staff} موظف نشط. انقل الموظفين لفرع آخر أولاً.")
+        units = (
+            db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+            .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active", MedicineBatch.quantity > 0)
+            .scalar()
+        )
+        if units:
+            raise HTTPException(status_code=400, detail=f"لا يمكن إيقاف فرع به مخزون ({int(units)} وحدة). حوّل المخزون لفرع آخر أولاً.")
+    changed = {k: v for k, v in data.items() if v is not None and getattr(b, k) != v}
+    for k, v in changed.items():
+        setattr(b, k, v)
+    if changed:
+        log_audit(db, "BRANCH_UPDATED", "branch", str(b.id), f"Updated branch {b.name_en}: {', '.join(sorted(changed))}", user=current_user)
+    db.commit()
+    return {"id": b.id, "code": b.code, "is_active": b.is_active, "changed": sorted(changed)}
 
 
 @router.get("/api/branches/transfers")
