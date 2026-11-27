@@ -6,7 +6,7 @@ import { Plus, FileDown } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
-import { useAbortSignal, useMountSignal } from '../useAbortSignal';
+import { useAbortSignal } from '../useAbortSignal';
 import { formatPct } from '../i18n';
 import { DailyClosing } from '../components/DailyClosing';
 import { LoadError } from '../components/LoadError';

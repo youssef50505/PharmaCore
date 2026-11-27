@@ -13,14 +13,14 @@ export function useAbortSignal() {
   }, []);
 }
 
-/** One signal that is cancelled when the screen is left (for one-time lookups such as the staff list). */
+/** For one-time lookups (staff list, settings): returns a getter for the screen's live signal, cancelled when the screen is left.
+ *  Call `getSignal()` where the request is made, not at render: under React StrictMode the first effect run is cleaned up
+ *  right away, so the getter starts a fresh controller whenever the current one is already aborted. */
 export function useMountSignal() {
   const ref = useRef<AbortController | null>(null);
-  if (!ref.current) ref.current = new AbortController();
-  useEffect(() => {
-    // React StrictMode runs effects twice in development: start a fresh controller on every mount
-    if (ref.current!.signal.aborted) ref.current = new AbortController();
-    return () => ref.current?.abort();
+  useEffect(() => () => ref.current?.abort(), []);
+  return useCallback(() => {
+    if (!ref.current || ref.current.signal.aborted) ref.current = new AbortController();
+    return ref.current.signal;
   }, []);
-  return ref.current.signal;
 }
