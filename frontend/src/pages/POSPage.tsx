@@ -81,7 +81,7 @@ const PAY_LABELS: Record<Pay, { ar: string; en: string }> = {
   wallet: { ar: 'فودافون / أورانج كاش', en: 'Vodafone / Orange Cash' },
 };
 // Max combined discount (% of the invoice) by role. Matches the server rule for cashiers (10%).
-const DISCOUNT_CAP: Record<string, number> = { cashier: 10, inventory_manager: 10, pharmacist: 20, admin: 100 };
+const DISCOUNT_CAP: Record<string, number> = { assistant: 10, cashier: 10, inventory_manager: 10, pharmacist: 20, admin: 100 };
 
 export const POSPage: React.FC = () => {
   const {
@@ -417,7 +417,7 @@ export const POSPage: React.FC = () => {
   };
 
   // ---- Totals ----
-  const cap = DISCOUNT_CAP[user?.role || 'cashier'] ?? 10;
+  const cap = DISCOUNT_CAP[user?.role || 'assistant'] ?? 10;
   const grossSubtotal = cart.reduce((a, l) => a + lineGross(l), 0);
   const lineDiscounts = cart.reduce((a, l) => a + l.discount, 0);
   const netLines = Math.max(0, grossSubtotal - lineDiscounts);
@@ -1233,4 +1233,5 @@ export const POSPage: React.FC = () => {
     </div>
   );
 };
+
 

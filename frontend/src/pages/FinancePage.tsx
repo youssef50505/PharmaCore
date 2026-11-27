@@ -4,6 +4,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGri
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { formatPct } from '../i18n';
+import { DailyClosing } from '../components/DailyClosing';
 
 export const FinancePage: React.FC = () => {
   const { lang, pick, money, branches, selectedBranchId, notify } = useApp();
@@ -76,12 +77,13 @@ export const FinancePage: React.FC = () => {
   const tr = (en: string, arText: string) => (ar ? arText : en);
   const M = (v?: number | null) => money(v);
   const P = (v?: number | null) => formatPct(v, lang);
-  const catLabel: Record<string, [string, string]> = { rent: ['Rent', 'إيجار'], utilities: ['Utilities', 'مرافق وكهرباء'], salaries: ['Salaries', 'مرتبات'], maintenance: ['Maintenance', 'صيانة'], marketing: ['Marketing', 'تسويق'], other: ['Other', 'أخرى'], purchase: ['Purchases', 'مشتريات'], backup: ['Backup', 'نسخ احتياطي'] };
+  const catLabel: Record<string, [string, string]> = { rent: ['Rent', 'إيجار'], utilities: ['Utilities', 'مرافق وكهرباء'], salaries: ['Salaries', 'مرتبات'], maintenance: ['Maintenance', 'صيانة'], marketing: ['Marketing', 'تسويق'], other: ['Other', 'أخرى'], purchase: ['Purchases', 'مشتريات'], backup: ['Backup', 'نسخ احتياطي'], supplies: ['Supplies', 'مستلزمات'], transport: ['Transport', 'مواصلات وتوصيل'] };
   const methodLabel: Record<string, [string, string]> = { cash: ['Cash', 'كاش'], bank_transfer: ['Bank transfer', 'تحويل بنكي'], instapay: ['InstaPay', 'إنستاباي'], card: ['Card', 'كارت'], wallet: ['Wallet', 'محفظة'], credit: ['Credit', 'آجل'] };
   const lab = (m: Record<string, [string, string]>, k: string) => (m[k] ? tr(m[k][0], m[k][1]) : k);
 
   return (
     <div className="space-y-6">
+      <DailyClosing />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
           {[7, 30, 90, 365].map((d) => (

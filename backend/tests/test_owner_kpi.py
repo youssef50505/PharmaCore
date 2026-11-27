@@ -85,6 +85,16 @@ class OwnerKpiTests(unittest.TestCase):
         self.assertEqual(sv["shifts_with_difference"], 2)
         self.assertEqual(sv["worst_difference"], -10.0)
 
+    def test_trend_and_refunds(self):
+        d = self.c.get("/api/kpi/owner", headers=self.h["admin"]).json()
+        trend = d["trend"]
+        self.assertEqual(len(trend), 7)
+        self.assertEqual(trend[-1]["revenue"], 400.0)       # today is the last point
+        self.assertEqual(trend[-2]["revenue"], 200.0)       # yesterday
+        self.assertEqual(trend[0]["revenue"], 0.0)          # 6 days ago; the 80 sale is 7 days ago, outside the window
+        self.assertEqual(d["refunds"]["today_count"], 1)
+        self.assertEqual(d["refunds"]["today_amount"], 999.0)
+
     def test_zero_baseline_has_no_percent(self):
         r = self.c.get("/api/kpi/owner", params={"branch_id": 99999}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 200)

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from pydantic import BaseModel
 
-from ..backups import consistent_backup, create_backup_file, list_backup_files, live_sqlite_path
+from ..backups import consistent_backup, create_backup_file, inspect_backup, list_backup_files, live_sqlite_path
 from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
     Attendance,
@@ -32,6 +32,7 @@ from ..models import (
     SupplierPayment,
     SystemSetting,
     User,
+    WorkSession,
 )
 from ..schemas import (
     AttendanceCorrection,
@@ -1029,6 +1030,7 @@ _AR_HEADERS = {
     "Late (min)": "التأخير (د)", "Early Leave (min)": "انصراف مبكر (د)", "Overtime (min)": "إضافي (د)",
     "Leave (days)": "إجازات (أيام)", "Absent (days)": "غياب (أيام)", "Missing Checkout": "بدون انصراف",
     "Session Hours": "ساعات الجلسات", "Manual Hours": "ساعات الحضور اليدوي", "Forgotten Logouts": "خروج منسي",
+    "Rota Scheduled (h)": "مجدول (ساعة)", "Rota Diff (h)": "الفرق (ساعة)", "Rota Late (days)": "أيام التأخير", "Rota Absent (days)": "أيام الغياب",
     "Invoices": "الفواتير", "Sales (EGP)": "المبيعات (ج.م)", "Margin %": "هامش الربح %",
     "Payment Terms": "شروط الدفع", "Not due (EGP)": "غير مستحق (ج.م)", "1-30 days (EGP)": "1-30 يوم (ج.م)",
     "31-60 days (EGP)": "31-60 يوم (ج.م)", "61-90 days (EGP)": "61-90 يوم (ج.م)", "90+ days (EGP)": "أكثر من 90 يوم (ج.م)",
@@ -1161,6 +1163,13 @@ def expiry_by_branch(
     }
 
 
+
+def _rota_cells(e: dict) -> list[str]:
+    """Rota columns of the attendance export (owner only); "-" for an employee with no rota slots."""
+    if e.get("rota_scheduled_hours") is None:
+        return ["-", "-", "-", "-"]
+    return [f"{e['rota_scheduled_hours']:.2f}", f"{e['rota_difference']:+.2f}", str(e["rota_late_count"]), str(e["rota_absent_count"])]
+
 @router.get("/api/reports/export")
 def export_report(
     report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging|notifications)$"),
@@ -1207,6 +1216,9 @@ def export_report(
         headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout", "Session Hours", "Manual Hours", "Forgotten Logouts"]
         text_cols = [1, 2, 10]
         emps = rep["employees"]
+        with_rota = bool(emps) and "rota_difference" in emps[0]  # owner only
+        if with_rota:
+            headers += ["Rota Scheduled (h)", "Rota Diff (h)", "Rota Late (days)", "Rota Absent (days)"]
         rows = [
             [
                 (e["name_ar"] or e["name_en"]) if ar else e["name_en"],
@@ -1223,7 +1235,7 @@ def export_report(
                 f"{e['session_hours']:.2f}",
                 f"{e['manual_hours']:.2f}",
                 str(e["needs_review_count"]),
-            ]
+            ] + (_rota_cells(e) if with_rota else [])
             for e in emps
         ]
         if emps:
@@ -1240,7 +1252,8 @@ def export_report(
                 f"{sum(e['session_hours'] for e in emps):.2f}",
                 f"{sum(e['manual_hours'] for e in emps):.2f}",
                 str(sum(e["needs_review_count"] for e in emps)),
-            ])
+            ] + ([f"{sum(e['rota_scheduled_hours'] or 0 for e in emps):.2f}", f"{sum(e['rota_difference'] or 0 for e in emps):+.2f}",
+                  str(sum(e['rota_late_count'] or 0 for e in emps)), str(sum(e['rota_absent_count'] or 0 for e in emps))] if with_rota else []))
     elif report_type == "notifications":
         d_start, d_end = _period(30, date_from, date_to)
         att_title = f"{d_start.isoformat()} {'إلى' if ar else 'to'} {d_end.isoformat()}"
@@ -1646,6 +1659,65 @@ def create_branch(
     return {"id": b.id, "code": b.code}
 
 
+@router.get("/api/branches/{branch_id}/overview")
+def branch_overview(
+    branch_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Owner view of one branch: sales today and last 30 days, stock by medicine (lowest first),
+    items below minimum, units expiring within 60 days, active staff and who is on now."""
+    b = db.query(Branch).filter(Branch.id == branch_id).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="الفرع غير موجود.")
+    today = date.today()
+    today_start = datetime.combine(today, datetime.min.time())
+    since = today_start - timedelta(days=29)
+
+    def sales(lo):
+        r = db.query(func.coalesce(func.sum(Sale.total_amount), 0.0), func.count(Sale.id)).filter(
+            Sale.branch_id == b.id, Sale.status == "completed", Sale.created_at >= lo).first()
+        return {"total": money_float(D(r[0] or 0)), "invoices": int(r[1] or 0)}
+
+    stock_rows = (
+        db.query(Medicine, func.coalesce(func.sum(MedicineBatch.quantity), 0))
+        .join(MedicineBatch, MedicineBatch.medicine_id == Medicine.id)
+        .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active", MedicineBatch.expiry_date > today)
+        .group_by(Medicine.id)
+        .all()
+    )
+    stock_rows = sorted(((m, int(q)) for m, q in stock_rows), key=lambda r: r[1])
+    below_min = [r for r in stock_rows if r[1] < (r[0].min_stock or 0)]
+    expiring_units = (
+        db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+        .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active",
+                MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= today + timedelta(days=60))
+        .scalar()
+    )
+    on_now = (
+        db.query(WorkSession).options(joinedload(WorkSession.user))
+        .filter(WorkSession.branch_id == b.id, WorkSession.status == "open").all()
+    )
+    return {
+        "branch": {"id": b.id, "name_en": b.name_en, "name_ar": b.name_ar, "code": b.code, "is_main": b.is_main, "is_active": b.is_active,
+                   "address": b.address, "phone": b.phone, "manager_name": b.manager_name},
+        "sales_today": sales(today_start),
+        "sales_30d": sales(since),
+        "stock": {
+            "medicines": len(stock_rows),
+            "units": sum(r[1] for r in stock_rows),
+            "below_min": len(below_min),
+            "expiring_60d_units": int(expiring_units or 0),
+            "lowest": [{"medicine_id": m.id, "name_en": m.name_en, "name_ar": m.name_ar, "units": q, "min_stock": m.min_stock or 0}
+                       for m, q in (below_min or stock_rows)[:8]],
+        },
+        "staff": {
+            "active": db.query(User).filter(User.branch_id == b.id, User.is_active == True).count(),
+            "on_now": [{"user_id": w.user_id, "name_en": w.user.full_name_en, "name_ar": w.user.full_name_ar, "since": w.started_at.isoformat()} for w in on_now if w.user],
+        },
+    }
+
+
 @router.patch("/api/branches/{branch_id}")
 def update_branch(
     branch_id: int,
@@ -2010,6 +2082,30 @@ class RestoreConfirm(BaseModel):
     confirm: str = ""
 
 
+@router.post("/api/security/restore/{filename}/dry-run")
+def restore_dry_run(
+    filename: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Inspect a snapshot the way a restore would, without touching the live database."""
+    safe_name = Path(filename).name
+    source = BACKUP_DIR / safe_name
+    if not source.exists() or source.suffix != ".db":
+        raise HTTPException(status_code=404, detail="Backup file not found.")
+    try:
+        report = inspect_backup(source)
+    except ValueError as exc:
+        log_audit(db, "BACKUP_DRY_RUN_FAILED", "system", safe_name, str(exc), user=current_user, severity="warning")
+        db.commit()
+        raise HTTPException(status_code=400, detail=str(exc))
+    log_audit(db, "BACKUP_DRY_RUN", "system", safe_name,
+              f"{current_user.username} verified {safe_name}: {len(report['tables'])} tables, {report['counts'].get('users', 0)} users",
+              user=current_user)
+    db.commit()
+    return {"filename": safe_name, **report}
+
+
 @router.post("/api/security/restore/{filename}")
 def restore_backup(
     filename: str,
@@ -2027,18 +2123,11 @@ def restore_backup(
     if not source.exists() or source.suffix != ".db":
         raise HTTPException(status_code=404, detail="Backup file not found.")
 
-    # Verify SQLite file header & schema integrity before overwriting live database
-    with open(source, "rb") as fh:
-        header = fh.read(16)
-    if header != b"SQLite format 3\x00":
-        raise HTTPException(status_code=400, detail="Backup file is corrupted or not a valid SQLite database.")
-    check_conn = sqlite3.connect(str(source))
+    # Deep-check the file before overwriting the live database (header, integrity, core tables)
     try:
-        tables = {r[0] for r in check_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "users" not in tables or "medicines" not in tables:
-            raise HTTPException(status_code=400, detail="Backup file is incomplete (missing core pharmacy tables).")
-    finally:
-        check_conn.close()
+        inspect_backup(source)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     live_path = live_sqlite_path()
     if live_path is None:

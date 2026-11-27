@@ -28,6 +28,15 @@
 
 مبيعات Card وInstaPay وWallet وCredit مش في الدرج، فمش بتدخل في الحساب.
 
+## موافقة المالك على مصروفات الدرج الكبيرة
+
+- في الإعدادات حد اسمه `cash_out_approval_threshold` (الافتراضي 200 ج.م، 0 = إيقاف، من 0 لـ 1,000,000).
+- مصروف من الدرج بواسطة غير المالك فوق الحد مبيتسجلش مصروف على طول: بيتعمل طلب معلق (`CashOutRequest`) ومبيأثرش على الكاش المتوقع.
+- المالك يوافق (`POST /api/cash-out-requests/{id}/approve`) فيتعمل المصروف وقتها، أو يرفض (`/reject`) وسبب الرفض إجباري. صاحب الطلب يقدر يلغيه (`DELETE /api/cash-out-requests/{id}`). الطلبات المعلقة بتنتهي لما الشيفت يتقفل.
+- `GET /api/shifts/{id}/cash-out-requests` بيعرض الطلبات.
+- الـ audit: `SHIFT_CASH_OUT_REQUESTED` / `APPROVED` / `REJECTED` / `REQUEST_CANCELLED` / `REQUEST_EXPIRED`.
+- التصنيفات: utilities, maintenance, supplies, transport, other. رقم الإيصال اختياري وفيه تلميح فوق الحد.
+
 ## القفل "على عمي" (Blind close)
 
 - المالك بس هو اللي بيشوف المتوقع والتفصيلة قبل القفل.
