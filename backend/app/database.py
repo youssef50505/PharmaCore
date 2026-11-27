@@ -40,6 +40,17 @@ engine = create_engine(DATABASE_URL, future=True, **engine_options(IS_SQLITE))
 # Process-wide write lock for SQLite atomic sections (PostgreSQL relies on SELECT FOR UPDATE)
 WRITE_LOCK = threading.RLock()
 
+
+class _NoopLock:
+    def __enter__(self):
+        return None
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+PROCESS_WRITE_LOCK = WRITE_LOCK if IS_SQLITE else _NoopLock()
+
 if IS_SQLITE:
     @event.listens_for(engine, "connect")
     def set_sqlite_pragma(dbapi_connection, connection_record):
@@ -47,6 +58,10 @@ if IS_SQLITE:
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA busy_timeout=15000")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA cache_size=-64000")
+        cursor.execute("PRAGMA temp_store=MEMORY")
+        cursor.execute("PRAGMA mmap_size=268435456")
         cursor.close()
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)

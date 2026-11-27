@@ -287,17 +287,33 @@ def decode_token(token: str) -> dict:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
 
 
-def _user_from_token(credentials, db: Session, enforce_session_state: bool) -> User:
+def _user_from_token(
+    credentials,
+    db: Session,
+    enforce_session_state: bool,
+    request: Optional[Request] = None,
+) -> User:
     if not credentials or not credentials.credentials:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
-    payload = decode_token(credentials.credentials)
+    token_str = credentials.credentials
+    cached = getattr(getattr(request, "state", None), "_auth_cache", None) if request is not None else None
+    if cached is not None and cached[0] == id(db) and cached[1] == token_str:
+        _, _, payload, user = cached
+        if not user.is_active:
+            user = None
+    else:
+        payload = decode_token(token_str)
+        user = None
+        if not is_token_revoked(payload, db):
+            try:
+                user_id = int(payload.get("sub") or 0)
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
+            user = db.query(User).filter(User.id == user_id, User.is_active == True).first()  # noqa: E712
+            if user and request is not None:
+                request.state._auth_cache = (id(db), token_str, payload, user)
     if is_token_revoked(payload, db):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="session_closed")
-    try:
-        user_id = int(payload.get("sub") or 0)
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
-    user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account not found or deactivated.")
     # A password change bumps token_version, which ends every session started before it.
@@ -310,19 +326,21 @@ def _user_from_token(credentials, db: Session, enforce_session_state: bool) -> U
 
 
 def get_current_user(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
-    return _user_from_token(credentials, db, True)
+    return _user_from_token(credentials, db, True, request=request)
 
 
 def get_current_user_even_if_locked(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
     """Same checks, but a locked or ended work session does not block it. Only for the lock screen's
     "switch user" (the person at the keyboard proves who they are with their own PIN or password)."""
-    return _user_from_token(credentials, db, False)
+    return _user_from_token(credentials, db, False, request=request)
 
 
 _DENIED_SEEN: dict = {}
@@ -442,10 +460,12 @@ async def branch_scope(request: Request, db: Session = Depends(get_db)):
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("bearer "):
         return
+    token_str = auth[7:].strip()
+
     def _lookup():
-        payload = jwt.decode(auth[7:].strip(), SECRET_KEY, algorithms=[ALGORITHM], options=REQUIRED_CLAIMS)
-        user = db.query(User).filter(User.id == int(payload.get("sub", 0)), User.is_active == True).first()
-        return (user.role, user.branch_id) if user else None
+        payload = jwt.decode(token_str, SECRET_KEY, algorithms=[ALGORITHM], options=REQUIRED_CLAIMS)
+        user = db.query(User).filter(User.id == int(payload.get("sub", 0)), User.is_active == True).first()  # noqa: E712
+        return (payload, user) if user else None
 
     try:
         found = await run_in_threadpool(_lookup)  # keep the blocking query off the event loop
@@ -453,9 +473,11 @@ async def branch_scope(request: Request, db: Session = Depends(get_db)):
         return
     if not found:
         return
-    if is_owner(found[0]):
+    payload, user = found
+    request.state._auth_cache = (id(db), token_str, payload, user)
+    if is_owner(user.role):
         return
-    if not found[1]:
+    if not user.branch_id:
         # Owner decision: a non-admin account without a branch is blocked, not
         # silently given access to every branch. He can still read his own session.
         if request.url.path not in ("/api/auth/me", "/api/auth/change-password"):
@@ -464,7 +486,7 @@ async def branch_scope(request: Request, db: Session = Depends(get_db)):
                 detail="حسابك غير مرتبط بأي فرع. تواصل مع المالك لربط حسابك بفرع أولاً.",
             )
         return
-    own = found[1]
+    own = user.branch_id
 
     def _bad(value) -> bool:
         try:

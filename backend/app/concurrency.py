@@ -7,8 +7,12 @@ manager who may not see a field (salary) cannot guess it by hashing candidates a
 import hashlib
 import hmac
 import json
+from contextlib import contextmanager
 from typing import Iterable, Optional
 
+from sqlalchemy import text
+
+from .database import IS_SQLITE, WRITE_LOCK
 from .security import SECRET_KEY
 
 PRECONDITION_DETAIL = "السجل اتعدّل من شخص تاني بعد ما فتحته. حدّث الصفحة وجرّب تاني."
@@ -30,3 +34,25 @@ def if_match_ok(header: Optional[str], current: str) -> bool:
         return True
     parts = [p.strip() for p in header.split(",") if p.strip()]
     return "*" in parts or current in parts
+
+
+@contextmanager
+def advisory_write_lock(db, namespace_key: int):
+    """Serialize critical write sections: process-local RLock on SQLite, pg_advisory_xact_lock on PostgreSQL."""
+    bind = getattr(db, "bind", None)
+    if bind is None and hasattr(db, "get_bind"):
+        try:
+            bind = db.get_bind()
+        except Exception:
+            bind = None
+    dialect_name = getattr(getattr(bind, "dialect", None), "name", None)
+    if dialect_name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": int(namespace_key)})
+        yield
+        return
+    if dialect_name == "sqlite" or IS_SQLITE:
+        with WRITE_LOCK:
+            yield
+        return
+    with WRITE_LOCK:
+        yield
