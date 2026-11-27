@@ -63,8 +63,8 @@ class SecurityTests(unittest.TestCase):
         self.assertLessEqual(int(ctx.exception.headers["Retry-After"]), 15)
         self.assertEqual(sec._delay_for(40), 300)  # never more than 5 minutes
         # the wait ends by itself
-        real = sec.time.monotonic()
-        with mock.patch.object(sec.time, "monotonic", return_value=real + 20):
+        real = sec.time.time()
+        with mock.patch.object(sec.time, "time", return_value=real + 20):
             sec.check_login_rate_limit(key)
         sec.clear_failed_logins(key)
         sec.check_login_rate_limit(key)

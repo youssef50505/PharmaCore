@@ -1,3 +1,4 @@
+# إعدادات مشتركة لكل المحررات (docs/architecture-gaps.md بند 5.6)
 root = true
 
 [*]
@@ -10,6 +11,14 @@ indent_size = 2
 
 [*.py]
 indent_size = 4
+
+[*.{ts,tsx,js,jsx,json,css,html,mjs}]
+indent_style = space
+indent_size = 2
+
+[*.{yml,yaml}]
+indent_style = space
+indent_size = 2
 
 [*.bat]
 end_of_line = crlf

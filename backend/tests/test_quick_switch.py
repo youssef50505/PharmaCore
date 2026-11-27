@@ -38,7 +38,11 @@ class QuickSwitchTests(unittest.TestCase):
         engine.dispose()
 
     def setUp(self):
-        sec._FAILED.clear()
+        from app.models import LoginThrottle
+        db = SessionLocal()
+        db.query(LoginThrottle).delete()
+        db.commit()
+        db.close()
 
     def login(self, u):
         r = self.client.post("/api/auth/login", json={"username": u, "password": PW[u]})

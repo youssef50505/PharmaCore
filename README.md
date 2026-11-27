@@ -33,6 +33,19 @@ npm run dev
 على Windows ممكن دبل كليك على `start.bat`.
 أول تشغيل بيعمل بيانات تجريبية وحسابات تجربة (الجدول تحت). للتشغيل الحقيقي شوف "الإعدادات".
 
+## Documentation
+Detailed guides live in [`docs/`](docs/):
+- [Architecture](docs/architecture.md)
+- [Architecture gaps review (Arabic)](docs/architecture-gaps.md)
+- [Roles & Permissions matrix](docs/roles-and-permissions.md)
+- [Shifts & cash drawer rules](docs/shifts-and-drawer.md)
+- [Shared device mode (Arabic user guide)](docs/shared-device-mode.md)
+- [Security & production settings](docs/security-production.md)
+- [API overview](docs/api-overview.md)
+- [Local setup & git flow](docs/setup-local.md)
+- [Vercel deployment (blocked deploys note)](docs/deployment-vercel.md)
+- [Changelog](docs/changelog.md)
+
 ## Quick start (English)
 
 Requirements: Python 3.11+, Node.js 20+ (CI uses Node 22).
