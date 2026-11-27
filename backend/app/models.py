@@ -72,6 +72,7 @@ class User(Base):
     # Per-employee permission overrides on top of the role: JSON lists of keys
     # (capabilities like "see_profit" or pages like "page:finance"). Deny beats allow.
     perm_allow = Column(Text, default="[]")
+    previous_role = Column(String(30), nullable=True)  # role before the 4-role merge, for reversal
     perm_deny = Column(Text, default="[]")
     # Session version: tokens carry it as "tv" and a mismatch rejects the token.
     # Bumped when the password changes, so a password change ends every earlier session.

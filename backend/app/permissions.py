@@ -1,30 +1,30 @@
 """Role and permission rules in one place.
 
-Roles (what the owner asked for):
-  admin           owner / general manager, sees everything
-  shift_manager   doctor in charge of a shift
-  pharmacist      regular doctor on shift
-  assistant       pharmacist assistant (also does the cashier job; there is no separate cashier role anymore)
+Roles (what the owner asked for) - exactly four:
+  admin           the owner (labeled "owner" in the UI), sees everything
+  pharmacist      any doctor: sells, buys, manages stock, runs and closes shifts
+  assistant       pharmacist assistant (also does the old cashier job)
   delivery
-  inventory_manager (kept from v1.0)
 
-Older code checks roles by name (for example require_roles(["admin", "pharmacist"])).
+Retired roles (cashier, shift_manager, inventory_manager) are merged into the four at startup;
+the old role is kept in users.previous_role so the merge can be reversed.
+
+Older code checks roles by name (for example require_roles(["admin", "inventory_manager"])).
 To avoid touching every endpoint, a role can behave like another one through ROLE_ALIASES:
-a shift manager passes every check a pharmacist passes, an assistant passes every check a cashier passes
-(the "cashier" name is only kept in those checks; accounts that still have the old cashier role are moved to assistant at startup).
-Rules that differ (profit, finance, closing a shift) are written with explicit roles below.
+a pharmacist passes every check a shift manager or inventory manager passes, an assistant
+passes every check a cashier passes. Rules that differ (profit, finance) are written below.
 """
 from typing import Iterable, Optional
 import json
 
-ROLES = ("admin", "shift_manager", "pharmacist", "assistant", "delivery", "inventory_manager")
+ROLES = ("admin", "pharmacist", "assistant", "delivery")
 
 # Old role name -> role it was merged into.
-MERGED_ROLES = {"cashier": "assistant"}
+MERGED_ROLES = {"cashier": "assistant", "shift_manager": "pharmacist", "inventory_manager": "pharmacist"}
 
 ROLE_ALIASES = {
-    "shift_manager": {"pharmacist"},
     "assistant": {"cashier"},
+    "pharmacist": {"shift_manager", "inventory_manager"},
 }
 
 SETTING_ASSISTANT_PURCHASES = "assistant_can_purchase"
@@ -33,15 +33,13 @@ SETTING_ASSISTANT_PURCHASES = "assistant_can_purchase"
 ROLE_PAGES = {
     "admin": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers", "finance",
               "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes", "branches", "security", "settings"],
-    "shift_manager": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
-                      "employees", "shifts", "hours", "reports", "notifications", "barcodes"],
+    # The pharmacist absorbs the shift manager and inventory manager: pages are the union of the
+    # three old lists (that union adds "employees" to the old pharmacist list).
     "pharmacist": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
-                   "shifts", "hours", "reports", "notifications", "barcodes"],
+                   "employees", "shifts", "hours", "reports", "notifications", "barcodes"],
     # The assistant sells, helps with medicines and customers, and works shifts (old cashier merged in:
     # pages are the union of the old assistant and old cashier pages, so no existing account loses access).
     "assistant": ["dashboard", "pos", "medicines", "customers", "shifts", "hours", "notifications", "barcodes"],
-    "inventory_manager": ["dashboard", "medicines", "inventory", "expirations", "suppliers", "customers",
-                          "hours", "reports", "notifications", "barcodes"],
     "delivery": ["dashboard", "hours"],
 }
 
@@ -121,7 +119,7 @@ def permissions_for(user_or_role, settings: Optional[dict] = None) -> dict:
         "manage_drawer": can_manage_drawer(user_or_role),
         "see_expected_cash": can_see_expected_cash(user_or_role),
         "manage_staff": _apply(user_or_role, "manage_staff", role == "admin"),
-        "view_staff": _apply(user_or_role, "view_staff", role in ("admin", "shift_manager")),
+        "view_staff": _apply(user_or_role, "view_staff", has_role(user_or_role, "admin", "shift_manager")),
         "purchases": can_purchase(user_or_role, settings),
         "finance": _apply(user_or_role, "finance", role == "admin"),
     }

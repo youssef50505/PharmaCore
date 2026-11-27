@@ -69,7 +69,7 @@ def _apply_safe_sqlite_migrations():
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
         "leaves": [("hours", "FLOAT")],
         "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1")],
-        "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'"), ("token_version", "INTEGER NOT NULL DEFAULT 0"), ("overtime_limit_hours", "FLOAT"), ("overtime_multiplier", "FLOAT"), ("pin_hash", "VARCHAR(255) DEFAULT ''"), ("pin_set_at", "TIMESTAMP"), ("hire_date", "DATE"), ("termination_date", "DATE"), ("contract_type", "VARCHAR(30) DEFAULT ''"), ("contract_end_date", "DATE"), ("contract_notes", "VARCHAR(500) DEFAULT ''")],
+        "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'"), ("token_version", "INTEGER NOT NULL DEFAULT 0"), ("overtime_limit_hours", "FLOAT"), ("overtime_multiplier", "FLOAT"), ("pin_hash", "VARCHAR(255) DEFAULT ''"), ("pin_set_at", "TIMESTAMP"), ("hire_date", "DATE"), ("termination_date", "DATE"), ("contract_type", "VARCHAR(30) DEFAULT ''"), ("contract_end_date", "DATE"), ("contract_notes", "VARCHAR(500) DEFAULT ''"), ("previous_role", "VARCHAR(30)")],
     }
     # Indexes for the report/list queries. CREATE INDEX IF NOT EXISTS works on SQLite and
     # Postgres, so this is safe to run at every startup on old and new databases alike.
@@ -109,19 +109,30 @@ def _apply_safe_sqlite_migrations():
                     conn.execute(text("UPDATE medicines SET tablets_per_strip = :n, strips_per_box = 1 WHERE id = :i"), {"n": int(mt.group(1)), "i": rid})
 
 
-def _merge_cashier_into_assistant():
-    """The cashier role was merged into assistant: move old cashier accounts over."""
+def _merge_old_roles():
+    """Fold retired roles into their replacements (MERGED_ROLES in permissions.py).
+
+    The old role is kept in users.previous_role so the merge can be reversed with:
+        UPDATE users SET role = previous_role, previous_role = NULL
+        WHERE previous_role IN ('cashier', 'shift_manager', 'inventory_manager');
+    """
     if "users" not in set(inspect(engine).get_table_names()):
         return
+    from .permissions import MERGED_ROLES
+    cols = {c["name"] for c in inspect(engine).get_columns("users")}
     with engine.begin() as conn:
-        conn.execute(text("UPDATE users SET role = 'assistant' WHERE role = 'cashier'"))
+        for old, new in MERGED_ROLES.items():
+            if "previous_role" in cols:
+                conn.execute(text("UPDATE users SET previous_role = role, role = :new WHERE role = :old"), {"old": old, "new": new})
+            else:
+                conn.execute(text("UPDATE users SET role = :new WHERE role = :old"), {"old": old, "new": new})
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     _apply_safe_sqlite_migrations()
-    _merge_cashier_into_assistant()
+    _merge_old_roles()
     db = SessionLocal()
     try:
         seed_database(db)

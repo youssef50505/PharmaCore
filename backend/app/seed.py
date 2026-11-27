@@ -135,7 +135,7 @@ def seed_database(db: Session):
             email="mona@pharmacore.eg",
             phone="01001234504",
             password_hash=hash_password("inv123"),
-            role="inventory_manager",
+            role="pharmacist",
             branch_id=b_maadi.id,
             salary=10500.0,
             shift_schedule="Morning (08:30 - 16:30)",
@@ -146,7 +146,7 @@ def seed_database(db: Session):
     u_admin, u_pharma, u_cashier, u_inv = users
     db.add_all([
         User(username="shift", full_name_en="Dr. Omar Fathy", full_name_ar="د. عمر فتحي", email="omar@pharmacore.eg",
-             phone="01001234505", password_hash=hash_password("shift123"), role="shift_manager",
+             phone="01001234505", password_hash=hash_password("shift123"), role="pharmacist",
              branch_id=b_main.id, salary=15000.0, shift_schedule="Morning (09:00 - 17:00)"),
         User(username="assistant", full_name_en="Nour Ali", full_name_ar="نور علي", email="nour@pharmacore.eg",
              phone="01001234506", password_hash=hash_password("assist123"), role="assistant",
