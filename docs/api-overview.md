@@ -183,5 +183,6 @@
 | --- | --- | --- |
 | `GET /api/kpi/owner-digest` | موجز المالك اليومي/الأسبوعي: مبيعات ومقارنة، فرق الدرج، نواقص، صلاحيات، موافقات معلقة (`period=daily|weekly`) | admin |
 | `GET /api/admin/system-status` | صحة النظام: حجم القاعدة، آخر نسخة احتياطية، أخطاء آخر 24 ساعة، حالة الـ migrations | admin |
+| `GET /api/admin/data-integrity` | فحص سلامة البيانات (قراءة فقط): يرجّع أعداد وأمثلة IDs للصفوف المشبوهة | admin |
 | `GET /api/admin/export/full` | تصدير كل البيانات ZIP (CSV + manifest)، الاستيراد بسكريبت `import_export_zip.py` | admin |
 
