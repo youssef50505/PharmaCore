@@ -2,27 +2,27 @@ import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ScanBarcode,
   Trash2,
-  Printer,
-  FileDown,
   RotateCcw,
   CheckCircle2,
   ShieldCheck,
   ShoppingCart,
   ReceiptText,
-  X,
   PauseCircle,
   PlayCircle,
   Loader2,
   Keyboard,
+  AlertTriangle,
 } from 'lucide-react';
-import { apiDownload, apiRequest, fetchAllMedicines } from '../api';
-import { useSubmitGuard } from '../useSubmitGuard';
+import { apiRequest, fetchAllMedicines } from '../api';
 import { useApp } from '../context/AppContext';
 import { formatDate, formatPct } from '../i18n';
+import { matchesSearch, normalizeSearch } from '../searchText';
 import { MedicineItem, SaleRecord } from '../types';
 import { MedImage } from '../components/MedImage';
 import { ReturnInvoice } from '../components/ReturnInvoice';
-import { na } from '../na';
+import { POSSalesHistoryTable } from '../components/pos/POSSalesHistoryTable';
+import { POSReturnModal } from '../components/pos/POSReturnModal';
+import { POSReceiptModal } from '../components/pos/POSReceiptModal';
 import {
   Unit,
   WALLET_FEE_PCT,
@@ -94,6 +94,7 @@ export const POSPage: React.FC = () => {
     selectedBranchId,
     notify,
     refreshGlobal,
+    setPage,
     posQuickBarcode,
     setPosQuickBarcode,
   } = useApp();
@@ -117,7 +118,6 @@ export const POSPage: React.FC = () => {
   const [customerId, setCustomerId] = useState<number | ''>(DRAFT0.customerId || '');
   const [invoiceDiscount, setInvoiceDiscount] = useState<number>(Number(DRAFT0.invoiceDiscount) || 0);
   const [notes, setNotes] = useState<string>(DRAFT0.notes || '');
-  const [copies, setCopies] = useState(1);
   const [custQuery, setCustQuery] = useState('');
   const [custOpen, setCustOpen] = useState(false);
   const [custHi, setCustHi] = useState(0);
@@ -137,8 +137,7 @@ export const POSPage: React.FC = () => {
   const [checkoutKey, setCheckoutKey] = useState(() => `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [receiptSale, setReceiptSale] = useState<SaleRecord | null>(null);
   const [returnSale, setReturnSale] = useState<SaleRecord | null>(null);
-  const [returnQty, setReturnQty] = useState<Record<number, number>>({});
-  const [returnReason, setReturnReason] = useState('');
+  const [currentShift, setCurrentShift] = useState<{ shift?: any } | null | undefined>(undefined);
   const [held, setHeld] = useState<HeldCart[]>(() => {
     try {
       return JSON.parse(localStorage.getItem('pharmacore_held_carts') || '[]');
@@ -205,7 +204,6 @@ export const POSPage: React.FC = () => {
   const scanInputRef = useRef<HTMLInputElement>(null);
   const paidRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
-  const returnGuard = useSubmitGuard();
 
   // Each load gets a number and only the newest may write state, so a slow answer for a previous branch cannot
   // replace the current branch's stock. A failed load is shown, never thrown: after a sale it would otherwise
@@ -213,6 +211,14 @@ export const POSPage: React.FC = () => {
   const loadSeq = useRef(0);
   const loadData = async () => {
     const mine = ++loadSeq.current;
+    const shiftQs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
+    apiRequest<any>(`/api/shifts/current${shiftQs}`)
+      .then((s) => {
+        if (mine === loadSeq.current) setCurrentShift(s);
+      })
+      .catch(() => {
+        if (mine === loadSeq.current) setCurrentShift(undefined);
+      });
     try {
       const [meds, custs, sales] = await Promise.all([
         fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`),
@@ -327,31 +333,31 @@ export const POSPage: React.FC = () => {
 
   // Search results (also used for the product cards)
   const filteredMeds = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return medicines;
+    if (!search.trim()) return medicines;
     return medicines.filter(
       (m) =>
-        m.name_en.toLowerCase().includes(q) ||
-        m.name_ar.toLowerCase().includes(q) ||
-        (m.brand_name || '').toLowerCase().includes(q) ||
-        m.active_ingredient.toLowerCase().includes(q) ||
-        m.barcode.includes(q)
+        matchesSearch(m.name_en, search) ||
+        matchesSearch(m.name_ar, search) ||
+        matchesSearch(m.brand_name, search) ||
+        matchesSearch(m.active_ingredient, search) ||
+        matchesSearch(m.barcode, search)
     );
   }, [medicines, search]);
 
   useEffect(() => setHi(0), [search]);
 
   const custMatches = useMemo(() => {
-    const q = custQuery.trim().toLowerCase();
+    const q = normalizeSearch(custQuery);
     if (!q) return [] as any[];
     const digits = q.replace(/^#/, '').replace(/^0+/, '');
     return customers
       .filter(
         (c) =>
           (/^#?\d+$/.test(q) && String(c.id) === digits) ||
-          (c.name_en || '').toLowerCase().includes(q) ||
-          (c.name_ar || '').toLowerCase().includes(q) ||
-          (c.phone || '').includes(q)
+          matchesSearch(c.name_en, custQuery) ||
+          matchesSearch(c.name_ar, custQuery) ||
+          matchesSearch(c.phone, custQuery) ||
+          matchesSearch(c.code, custQuery)
       )
       .sort((x, y) => (String(y.id) === digits ? 1 : 0) - (String(x.id) === digits ? 1 : 0))
       .slice(0, 8);
@@ -420,7 +426,8 @@ export const POSPage: React.FC = () => {
       closeSearch();
     } else if (e.key === 'Enter' && search.trim()) {
       e.preventDefault();
-      const exact = medicines.find((m) => m.barcode === search.trim());
+      const qNorm = normalizeSearch(search);
+      const exact = medicines.find((m) => m.barcode === search.trim() || normalizeSearch(m.barcode) === qNorm);
       const pickMed = exact || filteredMeds[hi] || filteredMeds[0];
       if (pickMed) {
         pickMedicine(pickMed);
@@ -480,43 +487,6 @@ export const POSPage: React.FC = () => {
   // Return invoice: pick how much of each line goes back
   const openReturn = (sale: SaleRecord) => {
     setReturnSale(sale);
-    setReturnQty({});
-    setReturnReason('');
-  };
-
-  const returnRefund = returnSale
-    ? (() => {
-        // the customer paid total_amount (invoice discount and tax included): each line returns its share of that
-        const linesSum = returnSale.items.reduce((a, it) => a + it.line_total, 0);
-        return returnSale.items.reduce((sum, it) => {
-          const q = returnQty[it.id] || 0;
-          return sum + (it.quantity && linesSum ? (returnSale.total_amount * (it.line_total / linesSum) * q) / it.quantity : 0);
-        }, 0);
-      })()
-    : 0;
-
-  const submitReturn = () => {
-    if (!returnSale) return;
-    const lines = Object.entries(returnQty)
-      .filter(([, q]) => q > 0)
-      .map(([id, q]) => ({ sale_item_id: Number(id), quantity: q }));
-    if (lines.length === 0) {
-      notify(L('اختار كمية للمرتجع', 'Pick a quantity to return'), 'error');
-      return;
-    }
-    return returnGuard(async () => {
-      try {
-        await apiRequest(`/api/sales/${returnSale.id}/returns`, {
-          method: 'POST',
-          body: JSON.stringify({ items: lines, reason: returnReason }),
-        });
-        notify(L('تم تسجيل المرتجع وإرجاع الكميات للمخزون', 'Return saved and stock restored'), 'info');
-        setReturnSale(null);
-        loadData();
-      } catch (err: any) {
-        notify(err.message, 'error');
-      }
-    });
   };
 
   // ---- Hold / resume ----
@@ -629,12 +599,36 @@ export const POSPage: React.FC = () => {
         </div>
       </div>
 
+      {currentShift !== undefined && !currentShift?.shift && (
+        <div
+          role="alert"
+          className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900"
+        >
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              {L(
+                'تنبيه: لا يوجد شيفت مفتوح حالياً لهذا الفرع — المبيعات لن تُحسب في تقفيل الدرج.',
+                'Warning: No open shift for this branch — sales will not appear in shift drawer closing.'
+              )}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPage('shifts')}
+            className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
+          >
+            {L('فتح شيفت الآن', 'Open Shift Now')}
+          </button>
+        </div>
+      )}
+
       {tab === 'register' && (
         <div className="flex items-center gap-1.5 flex-wrap" role="tablist" aria-label="open invoices">
           {liveTabs.map((x, i) => {
             const sn = x.snap || {};
             const c = (customers || []).find((cc: any) => cc.id === Number(sn.customerId));
-            const label = (c ? (c.name_en || c.name_ar) : sn.walkName) || `فاتورة ${i + 1}`;
+            const label = (c ? (c.name_en || c.name_ar) : sn.walkName) || L(`فاتورة ${i + 1}`, `Invoice ${i + 1}`);
             const count = ((sn.cart || []) as CartLine[]).length;
             const on = x.id === activeTab;
             return (
@@ -646,7 +640,7 @@ export const POSPage: React.FC = () => {
               </div>
             );
           })}
-          <button type="button" onClick={newTab} className="px-3 py-1.5 rounded-lg border border-dashed border-teal-400 text-teal-700 text-xs font-bold cursor-pointer">+ فاتورة جديدة (Alt+N)</button>
+          <button type="button" onClick={newTab} className="px-3 py-1.5 rounded-lg border border-dashed border-teal-400 text-teal-700 text-xs font-bold cursor-pointer">{L('+ فاتورة جديدة (Alt+N)', '+ New invoice (Alt+N)')}</button>
         </div>
       )}
 
@@ -745,7 +739,7 @@ export const POSPage: React.FC = () => {
               value={selectedCustomer ? (selectedCustomer.name_en || selectedCustomer.name_ar) : walkName}
               readOnly={!!selectedCustomer}
               onChange={(e) => setWalkName(e.target.value)}
-              dir="auto" placeholder="اسم العميل"
+              dir="auto" placeholder={L('اسم العميل', 'Customer name')}
               className="w-36 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs read-only:bg-slate-50"
             />
             <input
@@ -761,12 +755,12 @@ export const POSPage: React.FC = () => {
               maxLength={250}
               onChange={(e) => setAddr(e.target.value)}
               dir="auto"
-              placeholder="العنوان (إلزامي للعميل المسجل)"
+              placeholder={L('العنوان (إلزامي للعميل المسجل)', 'Address (required for registered customer)')}
               className={`w-72 px-2 py-1 rounded-lg border bg-white text-xs ${selectedCustomer && !addr.trim() ? 'border-rose-400' : 'border-slate-200'}`}
             />
             <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs font-bold" role="group" aria-label="order type">
-              <button type="button" onClick={() => setOrderType('pickup')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'pickup' ? 'bg-teal-700 text-white' : 'bg-white text-slate-600'}`}>استلام من الصيدلية</button>
-              <button type="button" onClick={() => setOrderType('delivery')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'delivery' ? 'bg-amber-600 text-white' : 'bg-white text-slate-600'}`}>توصيل (Alt+D)</button>
+              <button type="button" onClick={() => setOrderType('pickup')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'pickup' ? 'bg-teal-700 text-white' : 'bg-white text-slate-600'}`}>{L('استلام من الصيدلية', 'Pickup')}</button>
+              <button type="button" onClick={() => setOrderType('delivery')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'delivery' ? 'bg-amber-600 text-white' : 'bg-white text-slate-600'}`}>{L('توصيل (Alt+D)', 'Delivery (Alt+D)')}</button>
             </div>
             {orderType === 'delivery' && (
               <select
@@ -774,13 +768,13 @@ export const POSPage: React.FC = () => {
                 onChange={(e) => setDriverId(e.target.value ? Number(e.target.value) : '')}
                 className={`px-2 py-1 rounded-lg border bg-white text-xs ${driverId ? 'border-slate-200' : 'border-rose-400'}`}
               >
-                <option value="">اختر السائق *</option>
+                <option value="">{L('اختر السائق *', 'Select driver *')}</option>
                 {drivers.map((d) => <option key={d.id} value={d.id}>{d.name}{d.phone ? ` • ${d.phone}` : ''}</option>)}
               </select>
             )}
             <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('نقاط', 'Points')}</b> {selectedCustomer ? selectedCustomer.loyalty_points : '-'}</span>
             <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('فاتورة', 'Inv.')}</b> {L('تلقائي', 'Auto')}</span>
-            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('التاريخ', 'Date')}</b> {new Date().toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB')}</span>
+            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('التاريخ', 'Date')}</b> {formatDate(new Date(), lang)}</span>
             <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('الكاشير', 'Cashier')}</b> {(lang === 'ar' ? user?.full_name_ar : user?.full_name_en) || user?.username || '-'}</span>
             <input
               value={notes}
@@ -818,7 +812,7 @@ export const POSPage: React.FC = () => {
                       <button
                         key={med.id}
                         disabled={out}
-                        ref={active ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
+                        ref={active ? (el) => el?.scrollIntoView?.({ block: 'nearest' }) : undefined}
                         onClick={() => pickMedicine(med)}
                         className={`w-full flex items-center gap-3 px-3 py-2 text-start ${active ? 'bg-teal-50' : 'bg-white hover:bg-slate-50'} ${out ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
                       >
@@ -1097,225 +1091,14 @@ export const POSPage: React.FC = () => {
         </div>
       ) : (
         /* Sales History & Refunds */
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
-                <tr>
-                  <th className="px-4 py-3 text-start">Invoice</th>
-                  <th className="px-4 py-3 text-start">Customer</th>
-                  <th className="px-4 py-3 text-start">Cashier</th>
-                  <th className="px-4 py-3 text-start">Payment</th>
-                  <th className="px-4 py-3 text-end">Total</th>
-                  <th className="px-4 py-3 text-center">Status</th>
-                  <th className="px-4 py-3 text-end">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {salesHistory.map((s) => (
-                  <tr key={s.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3">
-                      <div className="font-mono text-xs font-bold text-teal-700">{s.invoice_number}</div>
-                      <div className="text-[11px] text-slate-400">{formatDate(s.created_at, lang, true)}</div>
-                    </td>
-                    <td className="px-4 py-3 text-xs">{s.customer_name || (s.customer_name_en || s.customer_name_ar)}{s.order_type === 'delivery' && <span className="ms-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">توصيل{s.driver_name ? ` • ${s.driver_name}` : ''}</span>}</td>
-                    <td className="px-4 py-3 text-xs">{pick(s.cashier_name_en, s.cashier_name_ar)}</td>
-                    <td className="px-4 py-3 text-xs uppercase font-semibold">{s.payment_method}</td>
-                    <td className="px-4 py-3 text-end font-bold">{money(s.total_amount)}</td>
-                    <td className="px-4 py-3 text-center">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
-                          s.status === 'completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'
-                        }`}
-                      >
-                        {s.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-end">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          onClick={() => setReceiptSale(s)}
-                          className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
-                          title="View / Print Receipt"
-                        >
-                          <Printer className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => setReceiptSale(s)}
-                          className="p-1.5 rounded-lg hover:bg-teal-50 text-teal-700 cursor-pointer"
-                          title="Download PDF"
-                        >
-                          <FileDown className="w-4 h-4" />
-                        </button>
-                        {s.status === 'completed' && user && ['admin', 'shift_manager', 'pharmacist', 'assistant'].includes(user.role) && (
-                          <button
-                            onClick={() => openReturn(s)}
-                            className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer"
-                            title={L('مرتجع', 'Return items')}
-                          >
-                            <RotateCcw className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <POSSalesHistoryTable sales={salesHistory} onViewReceipt={setReceiptSale} onReturn={openReturn} />
       )}
 
       {/* Return invoice dialog */}
-      {returnSale && (
-        <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
-            <div className="flex items-center justify-between mb-1">
-              <h3 className="font-bold text-slate-900">{L('مرتجع فاتورة', 'Return items')} {returnSale.invoice_number}</h3>
-              <button onClick={() => setReturnSale(null)} className="p-1 rounded-lg hover:bg-slate-100"><X className="w-4 h-4" /></button>
-            </div>
-            <p className="text-xs text-slate-500 mb-4">{L('اختار الكمية اللي هترجع من كل صنف.', 'Choose how much of each item comes back.')}</p>
-            <div className="space-y-2 max-h-72 overflow-y-auto">
-              {returnSale.items.map((it) => {
-                const left = it.quantity - (it.returned_quantity || 0);
-                return (
-                  <div key={it.id} className="flex items-center justify-between gap-3 border border-slate-200 rounded-xl px-3 py-2">
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold truncate">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
-                      <div className="text-[11px] text-slate-400">
-                        {L('اتباع', 'Sold')} {it.quantity} {it.unit === 'tablet' ? L('قرص', 'tabs') : L('علبة', 'box')}
-                        {!!it.returned_quantity && ` - ${L('مرتجع قبل كده', 'returned before')} ${it.returned_quantity}`}
-                      </div>
-                    </div>
-                    <input
-                      type="number"
-                      min={0}
-                      max={left}
-                      disabled={left === 0}
-                      value={returnQty[it.id] || 0}
-                      onChange={(e) => {
-                        const v = Math.max(0, Math.min(left, Number(e.target.value) || 0));
-                        setReturnQty({ ...returnQty, [it.id]: v });
-                      }}
-                      className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-center text-sm"
-                    />
-                  </div>
-                );
-              })}
-            </div>
-            <input
-              value={returnReason}
-              onChange={(e) => setReturnReason(e.target.value)}
-              placeholder={L('سبب المرتجع (اختياري)', 'Reason (optional)')}
-              className="mt-3 w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
-            />
-            <div className="mt-4 flex items-center justify-between">
-              <div className="text-sm">
-                {L('المبلغ المسترد', 'Refund')}: <b>{money(returnRefund)}</b>
-              </div>
-              <div className="flex gap-2">
-                <button onClick={() => setReturnSale(null)} className="px-4 py-2 rounded-xl text-sm text-slate-600 hover:bg-slate-100 cursor-pointer">{L('إلغاء', 'Cancel')}</button>
-                <button onClick={submitReturn} className="px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer">{L('تأكيد المرتجع', 'Confirm return')}</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <POSReturnModal sale={returnSale} onClose={() => setReturnSale(null)} onDone={loadData} />
 
       {/* Printable Receipt Modal */}
-      {receiptSale && (
-        <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'إيصال البيع' : 'Sales Receipt'}</h3>
-              <button onClick={() => setReceiptSale(null)} className="p-1 rounded-lg hover:bg-slate-100"><X className="w-5 h-5" /></button>
-            </div>
-            <div className="print-area">
-            {Array.from({ length: copies }).map((_, ci) => (
-            <div
-              key={ci}
-              className={`p-4 rounded-2xl border border-dashed border-slate-300 space-y-3 text-xs ${ci === 0 ? '' : 'hidden print:block'}`}
-              style={ci < copies - 1 ? { breakAfter: 'page' } : undefined}
-            >
-              <div className="text-center border-b border-dashed border-slate-300 pb-3">
-                {shop.pharmacy_logo && <img src={shop.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />}
-                <div className="font-extrabold text-base text-slate-900">{shop.pharmacy_name_en || 'PharmaCore Pharmacy'}{shop.pharmacy_name_ar ? ` • ${shop.pharmacy_name_ar}` : ' • صيدلية فارما كور'}</div>
-                <div className="text-slate-500 mt-0.5">{pick(receiptSale.branch_name_en, receiptSale.branch_name_ar)}</div>
-                <div className="font-mono font-bold text-teal-700 mt-1">{receiptSale.invoice_number}</div>
-                <div className="text-[11px] text-slate-400">{formatDate(receiptSale.created_at, lang, true)}</div>
-              </div>
-              <div className="text-center text-[11px] font-bold border-b border-dashed border-slate-300 pb-2" dir="auto">
-                {receiptSale.order_type === 'delivery' ? `نوع الطلب: توصيل${receiptSale.driver_name ? ` • السائق: ${receiptSale.driver_name}` : ''}` : 'نوع الطلب: استلام من الصيدلية'}
-              </div>
-              {true && (
-                <div className="space-y-0.5 text-[11px] border-b border-dashed border-slate-300 pb-2" dir="auto">
-                  <div><b>{L('كود العميل', 'Customer code')}:</b> {na(receiptSale.customer_code)}</div>
-                  <div><b>{L('العميل', 'Customer')}:</b> {na(receiptSale.customer_name)}</div>
-                  <div><b>{L('التليفون', 'Phone')}:</b> <span dir="ltr">{na(receiptSale.customer_phone)}</span></div>
-                  <div><b>{L('العنوان', 'Address')}:</b> {na(receiptSale.customer_address)}</div>
-                </div>
-              )}
-              <div className="space-y-1.5">
-                {receiptSale.items.map((it) => (
-                  <div key={it.id} className="flex justify-between gap-2">
-                    <div>
-                      <div className="font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
-                      <div className="text-[10px] text-slate-400">{it.quantity} {it.unit === 'tablet' ? (lang === 'ar' ? 'قرص' : 'tablets') : '×'} {money(it.unit_price)} (Batch: {it.batch_number})</div>
-                    </div>
-                    <div className="font-bold">{money(it.line_total)}</div>
-                  </div>
-                ))}
-              </div>
-              <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
-                <div className="flex justify-between"><span>{t('subtotal')}</span><span>{money(receiptSale.subtotal)}</span></div>
-                {receiptSale.discount_amount > 0 && (
-                  <div className="flex justify-between text-emerald-700"><span>{t('discount')}</span><span>-{money(receiptSale.discount_amount)}</span></div>
-                )}
-                <div className="flex justify-between text-sm font-extrabold pt-1"><span>{t('total')}</span><span>{money(receiptSale.total_amount)}</span></div>
-                {(receiptSale.wallet_fee || 0) > 0 && (
-                  <div className="flex justify-between text-amber-700"><span>{lang === 'ar' ? 'رسوم المحفظة' : 'Wallet fee'}</span><span>+{money(receiptSale.wallet_fee)}</span></div>
-                )}
-                <div className="flex justify-between text-slate-500"><span>Paid ({receiptSale.payment_method})</span><span>{money(receiptSale.amount_paid)}</span></div>
-                <div className="flex justify-between text-slate-500"><span>{t('changeDue')}</span><span>{money(receiptSale.change_amount)}</span></div>
-              </div>
-              <div className="text-center text-[10px] text-slate-400 pt-2 border-t border-dashed border-slate-200">
-                {lang === 'ar' ? 'نتمنى لكم دوام الصحة والعافية!' : 'Wishing you good health! Keep medicines out of reach of children.'}
-              </div>
-            </div>
-            ))}
-            </div>
-
-            <div className="flex items-center gap-2 mt-4">
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 shrink-0">
-                {lang === 'ar' ? 'عدد النسخ' : 'Copies'}
-                <input
-                  type="number"
-                  min={1}
-                  max={10}
-                  value={copies}
-                  onFocus={(e) => e.target.select()}
-                  onChange={(e) => setCopies(Math.min(10, Math.max(1, Math.floor(Number(e.target.value) || 1))))}
-                  className="w-14 text-center py-1.5 rounded-lg border border-slate-300 font-bold"
-                />
-              </label>
-              <button
-                onClick={() => window.print()}
-                className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Printer className="w-4 h-4" />
-                {t('print')}
-              </button>
-              <button
-                onClick={() => { notify(L('اختر "حفظ كـ PDF" من نافذة الطباعة', 'Choose "Save as PDF" in the print window'), 'info' as any); window.print(); }}
-                className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <FileDown className="w-4 h-4" />
-                {t('exportPdf')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <POSReceiptModal sale={receiptSale} shop={shop} onClose={() => setReceiptSale(null)} />
     </div>
   );
 };

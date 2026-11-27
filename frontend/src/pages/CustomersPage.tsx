@@ -10,6 +10,7 @@ import { useAbortSignal } from '../useAbortSignal';
 export const CustomersPage: React.FC = () => {
   const { lang, pick, money, notify } = useApp();
   const [customers, setCustomers] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [historyCust, setHistoryCust] = useState<any>(null);
@@ -29,6 +30,7 @@ export const CustomersPage: React.FC = () => {
 
   const load = async () => {
     const signal = nextSignal();
+    setLoading(true);
     const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
     try {
       const data = await apiRequest<any[]>(`/api/customers${qs}`, { signal });
@@ -36,6 +38,8 @@ export const CustomersPage: React.FC = () => {
     } catch (err: any) {
       if (err?.name === 'AbortError' || signal.aborted) return;
       notify(err.message, 'error');
+    } finally {
+      if (!signal.aborted) setLoading(false);
     }
   };
 
@@ -92,6 +96,20 @@ export const CustomersPage: React.FC = () => {
           {lang === 'ar' ? 'عميل جديد' : 'Add Customer'}
         </button>
       </div>
+
+      {!loading && customers.length === 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+          <p className="text-sm font-medium text-slate-600">
+            {search.trim()
+              ? lang === 'ar'
+                ? 'لا يوجد عملاء مطابقون للبحث'
+                : 'No customers match your search.'
+              : lang === 'ar'
+              ? 'لسه مفيش عملاء مسجلين. ضيف أول عميل من زرار «عميل جديد».'
+              : 'No customers yet. Add your first customer using «New Customer».'}
+          </p>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {customers.map((c) => (

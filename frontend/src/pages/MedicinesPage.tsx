@@ -25,6 +25,7 @@ const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel
 
 export const MedicinesPage: React.FC = () => {
   const { user, lang, t, pick, money, selectedBranchId, branches, notify } = useApp();
+  const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
@@ -341,7 +342,7 @@ export const MedicinesPage: React.FC = () => {
             className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
           >
             {CATEGORIES.map((c) => (
-              <option key={c} value={c}>{c}</option>
+              <option key={c} value={c}>{c === 'All' ? L('كل الفئات', 'All Categories') : c}</option>
             ))}
           </select>
           <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer">
@@ -514,7 +515,35 @@ export const MedicinesPage: React.FC = () => {
               {!loading && medicines.length === 0 && (
                 <tr>
                   <td colSpan={7} className="px-4 py-10 text-center text-slate-400 text-sm">
-                    {lang === 'ar' ? 'لا توجد أدوية مطابقة للبحث' : 'No medicines match your filter criteria.'}
+                    {search.trim() !== '' || category !== 'All' || lowStockOnly ? (
+                      L('لا توجد أدوية مطابقة للبحث', 'No medicines match your filter criteria.')
+                    ) : (
+                      <div className="flex flex-col items-center gap-3 py-2">
+                        <p className="text-slate-600 font-medium">
+                          {L('لسه مفيش أدوية. ضيف أول دوا أو استورد ملف CSV', 'No medicines yet. Add your first medicine or import a CSV.')}
+                        </p>
+                        {canManage && (
+                          <div className="flex flex-wrap items-center justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={openNew}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              <Plus className="w-4 h-4" />
+                              {L('إضافة دواء', 'Add Medicine')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => fileRef.current?.click()}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                            >
+                              <Upload className="w-4 h-4" />
+                              {t('importCsv')}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </td>
                 </tr>
               )}
