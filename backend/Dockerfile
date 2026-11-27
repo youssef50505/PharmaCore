@@ -8,6 +8,8 @@ WORKDIR /srv/backend
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
+COPY alembic.ini ./alembic.ini
+COPY migrations ./migrations
 RUN useradd --create-home --uid 10001 pharmacore \
     && mkdir -p /srv/backend/data /srv/backend/backups \
     && chown -R pharmacore /srv/backend

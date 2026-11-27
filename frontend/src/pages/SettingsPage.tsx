@@ -84,6 +84,28 @@ export const SettingsPage: React.FC = () => {
   useEffect(() => {
     if (user?.role === 'admin') apiRequest('/api/security/role-matrix').then(setMatrix).catch(() => setMatrix(null));
   }, [user?.role]);
+
+  // Demo deployments only: restore the demo dataset. The server also refuses when demo mode is off.
+  const [demoMode, setDemoMode] = useState(false);
+  const [resettingDemo, setResettingDemo] = useState(false);
+  useEffect(() => {
+    if (user?.role === 'admin') apiRequest<{ demo_mode: boolean }>('/api/setup/state').then((s) => setDemoMode(!!s.demo_mode)).catch(() => {});
+  }, [user?.role]);
+  const resetDemo = async () => {
+    const sure = window.confirm(lang === 'ar'
+      ? 'هيمسح كل البيانات الحالية ويرجّع بيانات العرض التجريبي. متأكد؟'
+      : 'This wipes all current data and restores the demo dataset. Sure?');
+    if (!sure) return;
+    setResettingDemo(true);
+    try {
+      await apiRequest('/api/admin/reset-demo-data', { method: 'POST' });
+      notify(lang === 'ar' ? 'اترجعت بيانات الديمو. هيتم تحويلك لصفحة الدخول.' : 'Demo data restored. Back to sign-in.', 'success');
+      setTimeout(() => { localStorage.removeItem('pharmacore_token'); window.location.reload(); }, 800);
+    } catch (err: any) {
+      notify(err.message, 'error');
+      setResettingDemo(false);
+    }
+  };
   const t = (k: string) => translate(lang, k);
 
   const [drivers, setDrivers] = useState<any[]>([]);
@@ -366,6 +388,18 @@ export const SettingsPage: React.FC = () => {
           >
             <Save className="w-4 h-4" />
             {lang === 'ar' ? 'حفظ إعدادات الجهاز المشترك' : 'Save shared device settings'}
+          </button>
+        </div>
+      )}
+      {user?.role === 'admin' && demoMode && (
+        <div className="bg-white rounded-2xl border border-red-200 p-6">
+          <h3 className="font-bold text-red-700 mb-1">{lang === 'ar' ? 'بيانات العرض التجريبي' : 'Demo data'}</h3>
+          <p className="text-xs text-slate-500 mb-4">{lang === 'ar'
+            ? 'بيظهر القسم ده بس لما وضع الديمو شغال. الاستعادة بتمسح كل البيانات الحالية وترجّع بيانات العرض من الأول.'
+            : 'Shown only while demo mode is on. Restoring wipes all current data and reseeds the demo dataset.'}</p>
+          <button type="button" onClick={resetDemo} disabled={resettingDemo}
+            className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
+            {resettingDemo ? (lang === 'ar' ? 'بيتراجع...' : 'Resetting...') : (lang === 'ar' ? 'استعادة بيانات الديمو' : 'Restore demo data')}
           </button>
         </div>
       )}

@@ -273,6 +273,7 @@ class UserUpdate(BaseModel):
     contract_type: Optional[str] = Field(default=None, max_length=30)
     contract_end_date: Optional[date] = None
     contract_notes: Optional[str] = Field(default=None, max_length=500)
+    salary_reason: Optional[str] = Field(default=None, max_length=255)
 
     @field_validator("contract_type")
     @classmethod
@@ -288,6 +289,13 @@ class UserUpdate(BaseModel):
     password: Optional[str] = Field(default=None, min_length=8, max_length=128)
 
 
+class PayrollBonusIn(BaseModel):
+    user_id: int
+    month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    amount: float = Field(ge=0)
+    note: str = ""
+
+
 class PermissionOverridesUpdate(BaseModel):
     """Per-employee permission keys granted (allow) or taken away (deny) on top of the role."""
     allow: List[str] = []
@@ -301,6 +309,16 @@ class BranchCreate(BaseModel):
     address: str = ""
     phone: str = ""
     manager_name: str = ""
+
+
+class BranchUpdate(BaseModel):
+    name_en: Optional[str] = Field(default=None, min_length=1)
+    name_ar: Optional[str] = Field(default=None, min_length=1)
+    code: Optional[str] = Field(default=None, min_length=2)
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    manager_name: Optional[str] = None
+    is_active: Optional[bool] = None
 
 
 class StockTransferCreate(BaseModel):

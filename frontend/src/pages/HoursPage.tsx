@@ -3,6 +3,7 @@ import { Clock, LogIn, LogOut } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { OnNowPanel } from '../components/OnNowPanel';
+import { RotaCompare } from '../components/RotaCompare';
 import { MyRota } from '../components/MyRota';
 import { SessionHoursPanel } from '../components/SessionHoursPanel';
 
@@ -117,6 +118,7 @@ export const HoursPage: React.FC = () => {
         </table>
       </div>
       {canReport && <SessionHoursPanel month={month} />}
+      {user?.role === 'admin' && <RotaCompare month={month} />}
       {canReport && report && (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <div className="p-4 border-b border-slate-100">
@@ -166,6 +168,30 @@ export const HoursPage: React.FC = () => {
                     <td className="px-4 py-2 text-end font-semibold whitespace-nowrap" title={`${ar ? 'أساسي' : 'regular'}: ${e.regular_pay} + ${ar ? 'إضافي' : 'overtime'}: ${e.overtime_pay} (${e.overtime_paid_hours}${ar ? 'س' : 'h'} × ${e.overtime_multiplier})`}>
                       {Math.round(e.total_pay).toLocaleString()}
                       {e.overtime_paid_hours > 0 && <div className="text-[10px] font-normal text-emerald-700">+{e.overtime_pay.toLocaleString()} {ar ? 'إضافي' : 'OT'}</div>}
+                      {e.month_sales !== undefined && <div className="text-[10px] font-normal text-slate-500">{ar ? 'مبيعات الشهر' : 'Month sales'}: {Math.round(e.month_sales).toLocaleString()}</div>}
+                      {e.bonus_amount !== undefined && (
+                        <div className="text-[10px] font-normal text-violet-700 flex items-center justify-end gap-1">
+                          <span>{ar ? 'بونص' : 'Bonus'}</span>
+                          <input
+                            type="number" min={0} step={50}
+                            aria-label={`${ar ? 'بونص' : 'Bonus'} ${ar ? e.name_ar : e.name_en}`}
+                            defaultValue={e.bonus_amount || ''}
+                            placeholder="0"
+                            title={e.bonus_note || (ar ? 'بونص اختياري في آخر الشهر' : 'Optional month-end bonus')}
+                            onBlur={async (ev) => {
+                              const v = ev.target.value === '' ? 0 : Number(ev.target.value);
+                              if (v === (e.bonus_amount || 0)) return;
+                              try {
+                                await apiRequest('/api/payroll/bonus', { method: 'PUT', body: JSON.stringify({ user_id: e.user_id, month, amount: v, note: e.bonus_note || '' }) });
+                                apiRequest<any>(`/api/attendance/report?month=${month}`).then(setReport).catch(() => {});
+                              } catch (err: any) {
+                                alert(err.message);
+                              }
+                            }}
+                            className="w-16 px-1 py-0.5 rounded border border-slate-200 text-end"
+                          />
+                        </div>
+                      )}
                     </td>
                   )}
                   {e.advance_deduction !== undefined && (

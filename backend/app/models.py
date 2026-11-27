@@ -85,6 +85,19 @@ class User(Base):
     branch = relationship("Branch")
 
 
+class SalaryHistory(Base):
+    """One row per salary change (owner-only). The first row is the starting salary (old_salary is null)."""
+    __tablename__ = "salary_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    old_salary = Column(Float, nullable=True)
+    new_salary = Column(Float, nullable=False)
+    reason = Column(String(255), default="")
+    changed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    changed_at = Column(DateTime, default=local_now)
+
+
 class Leave(Base):
     """Approved time off for an employee: vacation, sick, permission (hours) or unpaid.
     A leave day is not an absence; the attendance report shows it as leave instead."""
@@ -499,6 +512,22 @@ class LoginThrottle(Base):
     key = Column(String(190), primary_key=True)
     failures = Column(Integer, default=0)
     last_failure = Column(Float, default=0.0)
+
+
+class PayrollBonus(Base):
+    """Manual monthly bonus the owner adds after reviewing an employee's month. Optional, never automatic."""
+    __tablename__ = "payroll_bonuses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    month = Column(String(7), nullable=False, index=True)  # "2026-11"
+    amount = Column(Float, nullable=False, default=0.0)
+    note = Column(String(255), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+    updated_at = Column(DateTime, default=local_now, onupdate=local_now)
+
+    user = relationship("User", foreign_keys=[user_id])
 
 
 class SystemSetting(Base):

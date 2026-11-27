@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { LoginView } from './components/LoginView';
+import { SetupWizard } from './components/SetupWizard';
+import { apiRequest } from './api';
 import { Layout } from './components/Layout';
 import { DashboardPage } from './pages/DashboardPage';
 import { MedicinesPage } from './pages/MedicinesPage';
@@ -24,6 +26,14 @@ import { RotaPage } from './pages/RotaPage';
 
 const AppRouter: React.FC = () => {
   const { user, authLoading, page } = useApp();
+  // First-run gate: a fresh production database has no users, so the wizard replaces the login screen.
+  const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (user) return;
+    apiRequest<{ needs_setup: boolean }>('/api/setup/state')
+      .then((s) => setNeedsSetup(!!s.needs_setup))
+      .catch(() => setNeedsSetup(false)); // unreachable state endpoint: fall back to the login screen
+  }, [user]);
 
   if (authLoading) {
     return (
@@ -34,7 +44,14 @@ const AppRouter: React.FC = () => {
   }
 
   if (!user) {
-    return <LoginView />;
+    if (needsSetup === null) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-slate-950">
+          <div className="w-8 h-8 border-4 border-teal-700 border-t-transparent rounded-full animate-spin" />
+        </div>
+      );
+    }
+    return needsSetup ? <SetupWizard /> : <LoginView />;
   }
 
   const renderPage = () => {
