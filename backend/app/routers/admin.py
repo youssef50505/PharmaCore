@@ -1,8 +1,6 @@
-import hashlib
 import json
-import sqlite3
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -13,12 +11,13 @@ from sqlalchemy.orm import Session, joinedload
 from pydantic import BaseModel
 
 from ..monthcheck import check_year_month
+from ..report_export import ExportRequest, build_sheet, excel_title, finish_sheet, report_period
 from ..backups import (
-    BACKUP_SUFFIXES, DUMP_SUFFIX, backup_kind, consistent_backup, create_backup_file,
+    DUMP_SUFFIX, backup_kind, consistent_backup, create_backup_file,
     encrypt_backup, inspect_backup, list_backup_files, live_sqlite_path, materialize_backup,
     pg_dump_to, pg_restore_from, pg_tools_available,
 )
-from ..accounting import sale_effects, totals as acct_totals
+from ..accounting import pct_change, sale_effects, totals as acct_totals
 from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from ..guards import export_guard_dependency
 from ..dedupe import pg_serialize, window_start
@@ -99,19 +98,6 @@ EXPENSE_CATEGORIES = {"rent", "utilities", "salaries", "maintenance", "marketing
 EXPENSE_PAYMENT_METHODS = {"cash", "bank_transfer", "instapay", "card", "wallet"}
 
 
-SALES_EXPORT_CAP = 5000
-
-
-def _period(days: int, date_from: Optional[date], date_to: Optional[date]) -> tuple[date, date]:
-    end = date_to or clock.today()
-    start = date_from or (end - timedelta(days=days - 1))
-    if start > end:
-        raise HTTPException(status_code=400, detail="date_from must be before date_to")
-    if (end - start).days > 730:
-        raise HTTPException(status_code=400, detail="Period too long (max 2 years)")
-    return start, end
-
-
 @router.get("/api/finance/summary")
 def finance_summary(
     branch_id: Optional[int] = Query(default=None),
@@ -121,7 +107,7 @@ def finance_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("finance")),
 ):
-    start, end = _period(days, date_from, date_to)
+    start, end = report_period(days, date_from, date_to)
     since = datetime.combine(start, datetime.min.time())
     until = datetime.combine(end + timedelta(days=1), datetime.min.time())
     exp_q = db.query(Expense).filter(Expense.expense_date >= start, Expense.expense_date <= end, Expense.category != "supplier_payment")
@@ -268,7 +254,7 @@ def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exc
     limit = _cash_out_threshold(db)
     if limit <= 0:
         return
-    day = payload.expense_date or date.today()
+    day = payload.expense_date or clock.today()
     q = db.query(Expense).filter(Expense.recorded_by == user.id, Expense.payment_method == "cash",
                                  Expense.category != "supplier_payment", Expense.expense_date == day)
     if exclude_id:
@@ -472,6 +458,8 @@ def create_user(
     # A non-owner manager creates staff inside his own branch only.
     branch_id = payload.branch_id
     if not is_owner(current_user):
+        if payload.salary:
+            raise HTTPException(status_code=403, detail="فقط المالك يقدر يحدد المرتب.")
         if payload.role in ("admin", "owner"):
             raise HTTPException(status_code=403, detail="فقط المالك يقدر ينشئ حساب مالك.")
         if branch_id is not None and branch_id != current_user.branch_id:
@@ -575,7 +563,7 @@ def _check_user_edit_allowed(db: Session, u: User, data: dict, current_user: Use
 
 
 def _check_employment_edit(u: User, data: dict, current_user: User) -> None:
-    """Hire/contract fields are owner-only and their dates must be in order."""
+    """Hire/contract fields and overtime terms are owner-only; contract dates must be in order."""
     employment = {k: data[k] for k in EMPLOYMENT_FIELDS if k in data}
     if employment:
         if not is_owner(current_user):
@@ -587,6 +575,8 @@ def _check_employment_edit(u: User, data: dict, current_user: User) -> None:
         cend = employment.get("contract_end_date", u.contract_end_date)
         if hire and cend and cend < hire:
             raise HTTPException(status_code=400, detail="تاريخ انتهاء العقد لا يمكن أن يسبق تاريخ التعيين.")
+    if not is_owner(current_user) and any(data.get(k) is not None for k in ("overtime_limit_hours", "overtime_multiplier")):
+        raise HTTPException(status_code=403, detail="فقط المالك يقدر يغيّر شروط الأوفرتايم.")
 
 
 def _audit_user_changes(db: Session, u: User, data: dict, current_user: User, salary_reason: str) -> list[str]:
@@ -901,16 +891,8 @@ def correct_attendance(
         raise HTTPException(status_code=409, detail="attendance_managed_by_sessions: this row is mirrored from a work session. Correct the session instead (POST /api/sessions/{id}/correct).")
     if current_user.role != "admin" and a.branch_id != current_user.branch_id:
         raise HTTPException(status_code=403, detail="You can only correct attendance in your own branch.")
-    if a.source == "session":
-        raise HTTPException(status_code=409, detail="session_row_use_sessions_correct")
-    def _naive_utc(v: Optional[datetime]) -> Optional[datetime]:
-        # The browser sends ISO strings with a timezone; stored values are naive local time.
-        if v is not None and v.tzinfo is not None:
-            return v.astimezone(timezone.utc).replace(tzinfo=None)
-        return v
-
-    new_in = _naive_utc(payload.check_in) if payload.check_in is not None else a.check_in
-    new_out = _naive_utc(payload.check_out) if payload.check_out is not None else a.check_out
+    new_in = clock.to_local_naive(payload.check_in) if payload.check_in is not None else a.check_in
+    new_out = clock.to_local_naive(payload.check_out) if payload.check_out is not None else a.check_out
     if new_in is None:
         raise HTTPException(status_code=400, detail="A check-in time is required.")
     now = clock.now()
@@ -919,9 +901,8 @@ def correct_attendance(
     if new_out and new_out <= new_in:
         raise HTTPException(status_code=400, detail="Check-out must be after check-in.")
     day_start = datetime.combine(a.work_date, datetime.min.time())
-    if not (day_start - timedelta(hours=12) <= new_in <= day_start + timedelta(hours=36)):
-        raise HTTPException(status_code=400, detail="Times must belong to the record's day (night shifts may end the next morning).")
-    if new_out and new_out > day_start + timedelta(hours=36):
+    latest = day_start + timedelta(hours=36)
+    if not (day_start - timedelta(hours=12) <= new_in <= latest) or (new_out and new_out > latest):
         raise HTTPException(status_code=400, detail="Times must belong to the record's day (night shifts may end the next morning).")
     old = f"{a.check_in} -> {a.check_out}"
     a.check_in, a.check_out = new_in, new_out
@@ -943,7 +924,7 @@ def employee_sales_report(
     current_user: User = Depends(require_capability("view_staff")),
 ):
     """Per-employee sales report: invoices, net sales, discounts and refunds for a period."""
-    start, end = _period(30, date_from, date_to)
+    start, end = report_period(30, date_from, date_to)
     q = db.query(Sale).filter(
         Sale.created_at >= datetime.combine(start, datetime.min.time()),
         Sale.created_at < datetime.combine(end + timedelta(days=1), datetime.min.time()),
@@ -1030,20 +1011,13 @@ def employee_sales_report(
     }
 
 
-def _pct_change(current: Decimal, previous: Decimal) -> Optional[float]:
-    """Percent change vs the previous period, or None when the previous period is zero."""
-    if previous == 0:
-        return None
-    return float(((current - previous) / abs(previous) * Decimal("100")).quantize(Decimal("0.1")))
-
-
 def _sales_totals(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
     q = db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= start, Sale.created_at < end)
     if branch_id:
         q = q.filter(Sale.branch_id == branch_id)
     sales = q.all()
     total = sum((D(s.total_amount) for s in sales), Decimal("0"))
-    profit = sum((D(s.total_amount) - D(s.total_cost) for s in sales), Decimal("0"))
+    profit = sum((D(s.total_amount) - D(s.tax_amount) - D(s.total_cost) for s in sales), Decimal("0"))
     return {"sales": total, "profit": profit, "count": len(sales)}
 
 
@@ -1060,23 +1034,23 @@ def reports_analytics(
     has_period = date_from is not None or date_to is not None
     period_start = period_end = None
     if has_period:
-        d_start, d_end = _period(30, date_from, date_to)
+        d_start, d_end = report_period(30, date_from, date_to)
         period_start = datetime.combine(d_start, datetime.min.time())
         period_end = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
 
-    def in_period(q):
+    def inreport_period(q):
         if period_start is not None:
             q = q.filter(Sale.created_at >= period_start, Sale.created_at < period_end)
         return q
 
-    sales_q = in_period(db.query(Sale).filter(Sale.status == "completed"))
+    sales_q = inreport_period(db.query(Sale).filter(Sale.status == "completed"))
     if branch_id:
         sales_q = sales_q.filter(Sale.branch_id == branch_id)
     # Only the three columns the totals and the daily series need: loading whole Sale rows made
     # the all-time report hydrate every sale as an ORM object (seconds at 200k sales).
-    sales = sales_q.with_entities(Sale.total_amount, Sale.total_cost, Sale.created_at).all()
+    sales = sales_q.with_entities(Sale.total_amount, Sale.tax_amount, Sale.total_cost, Sale.created_at).all()
 
-    med_perf_q = in_period(
+    med_perf_q = inreport_period(
         db.query(
             SaleItem.medicine_id,
             SaleItem.medicine_name_en,
@@ -1122,7 +1096,7 @@ def reports_analytics(
     least_sold = sorted(med_rows, key=lambda x: x["units_sold"])[:8]
     highest_profit = sorted(med_rows, key=lambda x: x["profit"], reverse=True)[:8]
 
-    emp_q = in_period(
+    emp_q = inreport_period(
         db.query(
             User.full_name_en,
             User.full_name_ar,
@@ -1146,7 +1120,7 @@ def reports_analytics(
         for r in emp_q.group_by(User.id).order_by(func.sum(Sale.total_amount).desc()).all()
     ]
 
-    cat_q = in_period(
+    cat_q = inreport_period(
         db.query(
             Medicine.category,
             func.sum(SaleItem.line_total).label("revenue"),
@@ -1176,7 +1150,7 @@ def reports_analytics(
     ]
 
     total_sales_dec = sum((D(s.total_amount) for s in sales), Decimal("0"))
-    total_profit_dec = sum((D(s.total_amount) - D(s.total_cost) for s in sales), Decimal("0"))
+    total_profit_dec = sum((D(s.total_amount) - D(s.tax_amount) - D(s.total_cost) for s in sales), Decimal("0"))
 
     result = {
         "summary": {
@@ -1203,7 +1177,7 @@ def reports_analytics(
             row = daily.get(s.created_at.date())
             if row is not None:
                 row["sales"] += D(s.total_amount)
-                row["profit"] += D(s.total_amount) - D(s.total_cost)
+                row["profit"] += D(s.total_amount) - D(s.tax_amount) - D(s.total_cost)
                 row["invoices"] += 1
         prev_avg = prev["sales"] / D(prev["count"]) if prev["count"] else Decimal("0")
         cur_avg = total_sales_dec / D(len(sales)) if sales else Decimal("0")
@@ -1217,10 +1191,10 @@ def reports_analytics(
             "avg_ticket": money_float(prev_avg),
         }
         result["change_pct"] = {
-            "total_sales": _pct_change(total_sales_dec, prev["sales"]),
-            "total_profit": _pct_change(total_profit_dec, prev["profit"]),
-            "total_transactions": _pct_change(D(len(sales)), D(prev["count"])),
-            "avg_ticket": _pct_change(cur_avg, prev_avg),
+            "total_sales": pct_change(total_sales_dec, prev["sales"]),
+            "total_profit": pct_change(total_profit_dec, prev["profit"]),
+            "total_transactions": pct_change(D(len(sales)), D(prev["count"])),
+            "avg_ticket": pct_change(cur_avg, prev_avg),
         }
         result["daily"] = [
             {
@@ -1246,43 +1220,6 @@ def reports_analytics(
     return result
 
 
-_AR_HEADERS = {
-    "Type": "النوع", "Severity": "الأهمية", "Title": "العنوان", "Message": "الرسالة", "Read": "مقروء",
-    "Invoice": "الفاتورة", "Date": "التاريخ", "Cashier": "الكاشير", "Payment": "الدفع",
-    "Total (EGP)": "الإجمالي (ج.م)", "Profit (EGP)": "الربح (ج.م)", "Status": "الحالة",
-    "Medicine": "الدواء", "Branch": "الفرع", "Batch": "التشغيلة", "Expiry": "الصلاحية",
-    "Qty": "الكمية", "Cost (EGP)": "التكلفة (ج.م)", "Total Cost (EGP)": "إجمالي التكلفة (ج.م)",
-    "Barcode": "الباركود", "Category": "التصنيف", "Available Qty": "الكمية المتاحة",
-    "Min Stock": "حد الطلب", "Purchase Price": "سعر الشراء (ج.م)",
-    "Expiry Date": "تاريخ الصلاحية", "Days Left": "الأيام المتبقية", "Cost Value (EGP)": "قيمة التكلفة (ج.م)",
-    "Description": "الوصف", "Method": "الطريقة", "Amount (EGP)": "المبلغ (ج.م)",
-    "PO Number": "رقم الأمر", "Order Date": "تاريخ الأمر", "Supplier": "المورد",
-    "Paid (EGP)": "المدفوع (ج.م)", "Remaining (EGP)": "المتبقي (ج.م)",
-    "Employee": "الموظف", "Schedule": "الجدول", "Day Off": "الإجازة الأسبوعية", "Days": "الأيام", "Hours": "الساعات",
-    "Late (min)": "التأخير (د)", "Early Leave (min)": "انصراف مبكر (د)", "Overtime (min)": "إضافي (د)",
-    "Leave (days)": "إجازات (أيام)", "Absent (days)": "غياب (أيام)", "Missing Checkout": "بدون انصراف",
-    "Session Hours": "ساعات الجلسات", "Manual Hours": "ساعات الحضور اليدوي", "Forgotten Logouts": "خروج منسي",
-    "Rota Scheduled (h)": "مجدول (ساعة)", "Rota Diff (h)": "الفرق (ساعة)", "Rota Late (days)": "أيام التأخير", "Rota Absent (days)": "أيام الغياب",
-    "Invoices": "الفواتير", "Sales (EGP)": "المبيعات (ج.م)", "Margin %": "هامش الربح %",
-    "Payment Terms": "شروط الدفع", "Not due (EGP)": "غير مستحق (ج.م)", "1-30 days (EGP)": "1-30 يوم (ج.م)",
-    "31-60 days (EGP)": "31-60 يوم (ج.م)", "61-90 days (EGP)": "61-90 يوم (ج.م)", "90+ days (EGP)": "أكثر من 90 يوم (ج.م)",
-    "Total Due (EGP)": "إجمالي المستحق (ج.م)",
-    "Contact": "المسؤول", "Phone": "الهاتف", "Payment Terms": "شروط الدفع", "Balance Due (EGP)": "المستحق (ج.م)",
-}
-_AR_TITLES = {
-    "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
-    "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
-    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
-}
-_AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام", "backup": "النسخ الاحتياطي", "purchase": "المشتريات"}
-_AR_SEVERITY = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
-_AR_VALUES = {
-    "cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
-    "completed": "مكتملة", "refunded": "مرتجعة", "pending": "قيد الانتظار", "partial": "جزئي",
-    "received": "تم الاستلام", "cancelled": "ملغاة", "No records found": "لا توجد بيانات",
-}
-
-
 @router.get("/api/reports/branch-comparison")
 def branch_comparison(
     date_from: Optional[date] = Query(default=None),
@@ -1292,7 +1229,7 @@ def branch_comparison(
 ):
     """Sales, profit and invoices per branch for a period, with the change against the previous
     period of the same length. Owner only (it compares branches)."""
-    d_start, d_end = _period(30, date_from, date_to)
+    d_start, d_end = report_period(30, date_from, date_to)
     days = (d_end - d_start).days + 1
     start = datetime.combine(d_start, datetime.min.time())
     end = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
@@ -1303,7 +1240,7 @@ def branch_comparison(
         for s_ in db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi).all():
             t = out.setdefault(s_.branch_id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
             t["sales"] += D(s_.total_amount)
-            t["profit"] += D(s_.total_amount) - D(s_.total_cost)
+            t["profit"] += D(s_.total_amount) - D(s_.tax_amount) - D(s_.total_cost)
             t["count"] += 1
         return out
 
@@ -1321,12 +1258,12 @@ def branch_comparison(
             "invoices": c["count"],
             "avg_ticket": money_float(c["sales"] / D(c["count"])) if c["count"] else 0.0,
             "previous_sales": money_float(p["sales"]),
-            "sales_change_pct": _pct_change(c["sales"], p["sales"]),
+            "sales_change_pct": pct_change(c["sales"], p["sales"]),
         }
         if show_profit:
             row["total_profit"] = money_float(c["profit"])
             row["margin_pct"] = float((c["profit"] / c["sales"] * D(100)).quantize(Decimal("0.1"))) if c["sales"] else 0.0
-            row["profit_change_pct"] = _pct_change(c["profit"], p["profit"])
+            row["profit_change_pct"] = pct_change(c["profit"], p["profit"])
         rows.append(row)
     total_sales = sum((D(r["total_sales"]) for r in rows), Decimal("0"))
     for r in rows:
@@ -1352,7 +1289,7 @@ def expiry_by_branch(
     near_expiry_days setting. Cost data, so owner and inventory manager only."""
     if not effective_roles(current_user) & {"admin", "inventory_manager"}:
         raise HTTPException(status_code=403, detail="Permission denied.")
-    today = date.today()
+    today = clock.today()
     row = db.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
     try:
         near_days = max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
@@ -1398,11 +1335,20 @@ def expiry_by_branch(
 
 
 
-def _rota_cells(e: dict) -> list[str]:
-    """Rota columns of the attendance export (owner only); "-" for an employee with no rota slots."""
-    if e.get("rota_scheduled_hours") is None:
-        return ["-", "-", "-", "-"]
-    return [f"{e['rota_scheduled_hours']:.2f}", f"{e['rota_difference']:+.2f}", str(e["rota_late_count"]), str(e["rota_absent_count"])]
+def _check_export_access(report_type: str, user: User) -> None:
+    if report_type == "notifications":
+        pass  # the log is scoped per user (role, branch, muted types) by visible_notifications
+    elif report_type == "attendance":
+        # the payroll sheet follows the attendance report's own permission (owner, shift manager, overrides)
+        if not permissions_for(user).get("view_staff"):
+            raise HTTPException(status_code=403, detail="Permission denied. Required permission: view_staff")
+    elif not effective_roles(user) & {"admin", "pharmacist", "inventory_manager"}:
+        raise HTTPException(status_code=403, detail="Permission denied.")
+    if report_type in ("financial", "daily_profit") and not can_see_profit(user):
+        raise HTTPException(status_code=403, detail="This report is for the owner only.")
+    if report_type == "payables_aging" and not effective_roles(user) & {"admin"}:  # owner-only: supplier money
+        raise HTTPException(status_code=403, detail="Permission denied.")
+
 
 @router.get("/api/reports/export")
 def export_report(
@@ -1416,361 +1362,24 @@ def export_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     _guard: None = Depends(export_guard_dependency)):
-    if report_type == "notifications":
-        pass  # the log is scoped per user (role, branch, muted types) by visible_notifications below
-    elif report_type == "attendance":
-        # the payroll sheet follows the attendance report's own permission (owner, shift manager, overrides)
-        if not permissions_for(current_user).get("view_staff"):
-            raise HTTPException(status_code=403, detail="Permission denied. Required permission: view_staff")
-    elif not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
-        raise HTTPException(status_code=403, detail="Permission denied.")
-    if report_type in ("financial", "daily_profit") and not can_see_profit(current_user):
-        raise HTTPException(status_code=403, detail="This report is for the owner only.")
-    if report_type == "payables_aging" and not effective_roles(current_user) & {"admin"}:  # owner-only: supplier money
-        raise HTTPException(status_code=403, detail="Permission denied.")
+    _check_export_access(report_type, current_user)
     ar = lang == "ar"
-    today = clock.today()
-
-    def nm(obj, en_attr="name_en", ar_attr="name_ar") -> str:
-        if obj is None:
-            return ""
-        return (getattr(obj, ar_attr, "") or getattr(obj, en_attr, "") or "") if ar else (getattr(obj, en_attr, "") or "")
-
-    def val(x) -> str:
-        return _AR_VALUES.get(x, x) if ar else x
-
-    money_cols: list[int] = []
-    text_cols: list[int] = []
-
-    att_title = ""
-    if report_type == "attendance":
-        from .attendance_report import build_report
-        rep = build_report(db, current_user, month, branch_id, grace=10)
-        att_title = rep["month"]
-        headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout", "Session Hours", "Manual Hours", "Forgotten Logouts"]
-        text_cols = [1, 2, 10]
-        emps = rep["employees"]
-        with_rota = bool(emps) and "rota_difference" in emps[0]  # owner only
-        if with_rota:
-            headers += ["Rota Scheduled (h)", "Rota Diff (h)", "Rota Late (days)", "Rota Absent (days)"]
-        rows = [
-            [
-                (e["name_ar"] or e["name_en"]) if ar else e["name_en"],
-                e["schedule"] if e["schedule_known"] else ("غير محدد" if ar else "not set"),
-                e["weekly_off"],
-                str(e["days_worked"]),
-                f"{e['hours']:.2f}",
-                str(e["late_minutes"]),
-                str(e["early_leave_minutes"]),
-                str(e["overtime_minutes"]),
-                str(e["leave_count"]),
-                str(e["absent_count"]) if e["schedule_known"] else "-",
-                ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
-                f"{e['session_hours']:.2f}",
-                f"{e['manual_hours']:.2f}",
-                str(e["needs_review_count"]),
-            ] + (_rota_cells(e) if with_rota else [])
-            for e in emps
-        ]
-        if emps:
-            rows.append([
-                "الإجمالي" if ar else "TOTAL", "", "",
-                str(sum(e["days_worked"] for e in emps)),
-                f"{sum(e['hours'] for e in emps):.2f}",
-                str(sum(e["late_minutes"] for e in emps)),
-                str(sum(e["early_leave_minutes"] for e in emps)),
-                str(sum(e["overtime_minutes"] for e in emps)),
-                str(sum(e["leave_count"] for e in emps)),
-                str(sum(e["absent_count"] for e in emps)),
-                "",
-                f"{sum(e['session_hours'] for e in emps):.2f}",
-                f"{sum(e['manual_hours'] for e in emps):.2f}",
-                str(sum(e["needs_review_count"] for e in emps)),
-            ] + ([f"{sum(e['rota_scheduled_hours'] or 0 for e in emps):.2f}", f"{sum(e['rota_difference'] or 0 for e in emps):+.2f}",
-                  str(sum(e['rota_late_count'] or 0 for e in emps)), str(sum(e['rota_absent_count'] or 0 for e in emps))] if with_rota else []))
-    elif report_type == "notifications":
-        d_start, d_end = _period(30, date_from, date_to)
-        att_title = f"{d_start.isoformat()} {'إلى' if ar else 'to'} {d_end.isoformat()}"
-        nq = (
-            _visible_notifications(db, current_user, branch_id)
-            .filter(
-                Notification.created_at >= datetime.combine(d_start, datetime.min.time()),
-                Notification.created_at < datetime.combine(d_end + timedelta(days=1), datetime.min.time()),
-            )
-            .order_by(Notification.created_at.desc(), Notification.id.desc())
-        )
-        headers = ["Date", "Type", "Severity", "Title", "Message", "Read"]
-        text_cols = [0, 1, 2, 3, 4, 5]
-        rows = [
-            [
-                n.created_at.strftime("%Y-%m-%d %H:%M"),
-                _AR_NOTIF_CATEGORY.get(n.category, n.category) if ar else n.category,
-                _AR_SEVERITY.get(n.severity, n.severity) if ar else n.severity,
-                (n.title_ar or n.title_en) if ar else n.title_en,
-                (n.message_ar or n.message_en) if ar else n.message_en,
-                ("نعم" if n.is_read else "لا") if ar else ("Yes" if n.is_read else "No"),
-            ]
-            for n in nq.limit(1000).all()
-        ]
-    elif report_type == "daily_profit":
-        d_start, d_end = _period(30, date_from, date_to)
-        att_title = f"{d_start.isoformat()} {'إلى' if ar else 'to'} {d_end.isoformat()}"
-        q = db.query(Sale).filter(
-            Sale.status == "completed",
-            Sale.created_at >= datetime.combine(d_start, datetime.min.time()),
-            Sale.created_at < datetime.combine(d_end + timedelta(days=1), datetime.min.time()),
-        )
-        if branch_id:
-            q = q.filter(Sale.branch_id == branch_id)
-        per_day: dict[date, dict] = {}
-        for i in range((d_end - d_start).days + 1):
-            per_day[d_start + timedelta(days=i)] = {"sales": Decimal("0"), "profit": Decimal("0"), "n": 0}
-        for s_ in q.all():
-            r_ = per_day[s_.created_at.date()]
-            r_["sales"] += D(s_.total_amount)
-            r_["profit"] += D(s_.total_amount) - D(s_.total_cost)
-            r_["n"] += 1
-        headers = ["Date", "Invoices", "Sales (EGP)", "Profit (EGP)", "Margin %"]
-        money_cols, text_cols = [2, 3], [0]
-        rows = [
-            [
-                d.isoformat(),
-                str(v["n"]),
-                f"{money_float(v['sales']):.2f}",
-                f"{money_float(v['profit']):.2f}",
-                f"{(v['profit'] / v['sales'] * D(100)).quantize(Decimal('0.1')) if v['sales'] else Decimal('0.0')}",
-            ]
-            for d, v in per_day.items()
-        ]
-        tot_s = sum((v["sales"] for v in per_day.values()), Decimal("0"))
-        tot_p = sum((v["profit"] for v in per_day.values()), Decimal("0"))
-        rows.append([
-            "الإجمالي" if ar else "TOTAL",
-            str(sum(v["n"] for v in per_day.values())),
-            f"{money_float(tot_s):.2f}",
-            f"{money_float(tot_p):.2f}",
-            f"{(tot_p / tot_s * D(100)).quantize(Decimal('0.1')) if tot_s else Decimal('0.0')}",
-        ])
-    elif report_type == "payables_aging":
-        from .operations import _payables_aging
-
-        headers = ["Supplier", "Payment Terms", "Not due (EGP)", "1-30 days (EGP)", "31-60 days (EGP)", "61-90 days (EGP)", "90+ days (EGP)", "Total Due (EGP)"]
-        money_cols, text_cols = [2, 3, 4, 5, 6, 7], [1]
-        aging = _payables_aging(db)
-        rows = [
-            [
-                (a["name_ar"] or a["name_en"]) if ar else a["name_en"],
-                a["payment_terms"],
-                f"{a['buckets']['current']:.2f}",
-                f"{a['buckets']['1-30']:.2f}",
-                f"{a['buckets']['31-60']:.2f}",
-                f"{a['buckets']['61-90']:.2f}",
-                f"{a['buckets']['90+']:.2f}",
-                f"{a['balance_due']:.2f}",
-            ]
-            for a in aging
-        ]
-        if aging:
-            totals = [sum((D(a["buckets"][k]) for a in aging), Decimal("0")) for k in ("current", "1-30", "31-60", "61-90", "90+")]
-            rows.append(["الإجمالي" if ar else "TOTAL", ""] + [f"{money_float(t):.2f}" for t in totals]
-                        + [f"{money_float(sum((D(a['balance_due']) for a in aging), Decimal('0'))):.2f}"])
-    elif report_type == "sales":
-        q = db.query(Sale).options(joinedload(Sale.cashier)).filter(Sale.status == "completed").order_by(Sale.created_at.desc())
-        if branch_id:
-            q = q.filter(Sale.branch_id == branch_id)
-        if date_from or date_to:
-            s_start, s_end = _period(30, date_from, date_to) if (date_from and date_to) else (
-                date_from or date.min, date_to or date.today())
-            if s_start > s_end:
-                raise HTTPException(status_code=400, detail="date_from must be before date_to")
-            q = q.filter(Sale.created_at >= datetime.combine(s_start, datetime.min.time()),
-                         Sale.created_at < datetime.combine(s_end + timedelta(days=1), datetime.min.time()))
-            att_title = f"{s_start.isoformat()} {'إلى' if ar else 'to'} {s_end.isoformat()}"
-        headers = ["Invoice", "Date", "Cashier", "Payment", "Total (EGP)", "Profit (EGP)", "Status"]
-        money_cols, text_cols = [4, 5], [0, 1]
-        rows = [
-            [
-                s.invoice_number,
-                s.created_at.strftime("%Y-%m-%d %H:%M"),
-                nm(s.cashier, "full_name_en", "full_name_ar"),
-                val(s.payment_method),
-                f"{s.total_amount:.2f}",
-                f"{money_float(D(s.total_amount) - D(s.total_cost)):.2f}",
-                val(s.status),
-            ]
-            for s in q.limit(SALES_EXPORT_CAP).all()
-        ]
-        # totals cover every matching sale, not only the rows listed, so they equal the on-screen figures
-        tot_n, tot_amt, tot_cost = q.order_by(None).with_entities(
-            func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0), func.coalesce(func.sum(Sale.total_cost), 0.0)).one()
-        if tot_n:
-            rows.append(["TOTAL" if not ar else "الإجمالي", f"{tot_n} " + ("فاتورة" if ar else "invoices"), "", "",
-                         f"{money_float(D(tot_amt)):.2f}", f"{money_float(D(tot_amt) - D(tot_cost)):.2f}", ""])
-            if tot_n > SALES_EXPORT_CAP:
-                rows.append([f"Showing the latest {SALES_EXPORT_CAP} of {tot_n} invoices; the total covers all of them" if not ar
-                             else f"معروض آخر {SALES_EXPORT_CAP} من {tot_n} فاتورة، والإجمالي يشمل الكل", "", "", "", "", "", ""])
-        if not can_see_profit(current_user):
-            headers = headers[:5] + headers[6:]
-            rows = [r[:5] + r[6:] for r in rows]
-            money_cols, text_cols = [4], [0, 1]  # without the Profit column the old index 5 would hit Status
-    elif report_type == "inventory":
-        q = db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch))
-        if branch_id:
-            q = q.filter(MedicineBatch.branch_id == branch_id)
-        headers = ["Medicine", "Branch", "Batch", "Expiry", "Qty", "Cost (EGP)", "Total Cost (EGP)"]
-        money_cols, text_cols = [5, 6], [2, 3]
-        rows = [
-            [
-                nm(b.medicine),
-                nm(b.branch),
-                b.batch_number,
-                b.expiry_date.isoformat(),
-                str(b.quantity),
-                f"{b.purchase_price:.2f}",
-                f"{money_float(D(b.quantity) * D(b.purchase_price)):.2f}",
-            ]
-            for b in q.all()
-            if b.quantity > 0
-        ]
-        if not can_see_profit(current_user):
-            headers = headers[:5]
-            rows = [r[:5] for r in rows]
-            money_cols, text_cols = [], [2, 3]
-    elif report_type == "low_stock":
-        meds = db.query(Medicine).options(joinedload(Medicine.batches)).filter(Medicine.is_active == True).all()
-        headers = ["Barcode", "Medicine", "Category", "Available Qty", "Min Stock", "Purchase Price"]
-        money_cols, text_cols = [5], [0]
-        rows = []
-        for m in meds:
-            avail = sum(
-                b.quantity
-                for b in m.batches
-                if (not branch_id or b.branch_id == branch_id) and b.status == "active" and b.expiry_date > today
-            )
-            if avail <= m.min_stock:
-                rows.append([m.barcode, nm(m), m.category, str(avail), str(m.min_stock), f"{m.purchase_price:.2f}"])
-        if not can_see_profit(current_user):
-            headers = headers[:5]
-            rows = [r[:5] for r in rows]
-            money_cols, text_cols = [], [0]
-    elif report_type == "expired":
-        q = db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch)).filter(
-            MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= today + timedelta(days=60)
-        )
-        if branch_id:
-            q = q.filter(MedicineBatch.branch_id == branch_id)
-        headers = ["Medicine", "Branch", "Batch", "Expiry Date", "Days Left", "Qty", "Cost Value (EGP)"]
-        money_cols, text_cols = [6], [2, 3]
-        rows = [
-            [
-                nm(b.medicine),
-                nm(b.branch),
-                b.batch_number,
-                b.expiry_date.isoformat(),
-                str((b.expiry_date - today).days),
-                str(b.quantity),
-                f"{money_float(D(b.quantity) * D(b.purchase_price)):.2f}",
-            ]
-            for b in q.order_by(MedicineBatch.expiry_date.asc()).all()
-        ]
-        if not can_see_profit(current_user):
-            headers = headers[:6]
-            rows = [r[:6] for r in rows]
-            money_cols, text_cols = [], [2, 3]
-    elif report_type == "financial":
-        eq = db.query(Expense).options(joinedload(Expense.branch)).filter(Expense.category != "supplier_payment")
-        if branch_id:
-            eq = eq.filter(Expense.branch_id == branch_id)
-        expenses = eq.order_by(Expense.expense_date.desc()).all()
-        headers = ["Date", "Branch", "Category", "Description", "Method", "Amount (EGP)"]
-        money_cols, text_cols = [5], [0]
-        rows = [
-            [
-                e.expense_date.isoformat(),
-                nm(e.branch),
-                e.category,
-                e.description,
-                val(e.payment_method),
-                f"{e.amount:.2f}",
-            ]
-            for e in expenses
-        ]
-    elif report_type == "purchases":
-        q = (
-            db.query(PurchaseOrder)
-            .options(joinedload(PurchaseOrder.supplier), joinedload(PurchaseOrder.branch))
-            .order_by(PurchaseOrder.created_at.desc())
-        )
-        if branch_id:
-            q = q.filter(PurchaseOrder.branch_id == branch_id)
-        if date_from or date_to:
-            p_start, p_end = date_from or date.min, date_to or date.today()
-            if p_start > p_end:
-                raise HTTPException(status_code=400, detail="date_from must be before date_to")
-            q = q.filter(PurchaseOrder.created_at >= datetime.combine(p_start, datetime.min.time()),
-                         PurchaseOrder.created_at < datetime.combine(p_end + timedelta(days=1), datetime.min.time()))
-            att_title = f"{p_start.isoformat()} {'إلى' if ar else 'to'} {p_end.isoformat()}"
-        headers = ["PO Number", "Order Date", "Supplier", "Branch", "Status", "Total (EGP)", "Paid (EGP)", "Remaining (EGP)"]
-        money_cols, text_cols = [5, 6, 7], [0, 1]
-        rows = [
-            [
-                p.po_number,
-                p.order_date.isoformat() if p.order_date else "",
-                nm(p.supplier),
-                nm(p.branch),
-                val(p.status),
-                f"{p.total_amount:.2f}",
-                f"{p.paid_amount:.2f}",
-                f"{money_float(D(p.total_amount) - D(p.paid_amount)):.2f}",
-            ]
-            for p in q.limit(SALES_EXPORT_CAP).all()
-        ]
-        po_n, po_total, po_paid = q.order_by(None).with_entities(
-            func.count(PurchaseOrder.id), func.coalesce(func.sum(PurchaseOrder.total_amount), 0.0), func.coalesce(func.sum(PurchaseOrder.paid_amount), 0.0)).one()
-        if po_n:
-            rows.append(["TOTAL" if not ar else "الإجمالي", f"{po_n} " + ("أمر" if ar else "orders"), "", "", "",
-                         f"{money_float(D(po_total)):.2f}", f"{money_float(D(po_paid)):.2f}", f"{money_float(D(po_total) - D(po_paid)):.2f}"])
-            if po_n > SALES_EXPORT_CAP:
-                rows.append([f"Showing the latest {SALES_EXPORT_CAP} of {po_n} orders; the total covers all of them" if not ar
-                             else f"معروض آخر {SALES_EXPORT_CAP} من {po_n} أمر، والإجمالي يشمل الكل", "", "", "", "", "", "", ""])
-    else:
-        sups = db.query(Supplier).all()
-        headers = ["Supplier", "Contact", "Phone", "Payment Terms", "Balance Due (EGP)"]
-        money_cols, text_cols = [4], [2]
-        rows = [[nm(s), s.contact_person, s.phone, s.payment_terms, f"{s.balance_due:.2f}"] for s in sups]
-
-    if not rows:
-        rows = [[val("No records found")] + [""] * (len(headers) - 1)]
-
-    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
-    if ar:
-        headers = [_AR_HEADERS.get(h, h) for h in headers]
-        title = f"فارما كور: {_AR_TITLES[report_type]}" + (f" {att_title}" if att_title and report_type == "attendance" else "")
-        subtitle = f"تاريخ الإصدار: {stamp}"
-        if att_title and report_type != "attendance":
-            subtitle += f" | الفترة: {att_title}"
-    else:
-        title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
-        if att_title and report_type == "attendance":
-            title = f"PharmaCore Attendance — {att_title}"
-        subtitle = f"Generated on {stamp}"
-        if att_title and report_type != "attendance":
-            subtitle += f" | Period: {att_title}"
-
+    req = ExportRequest(db=db, user=current_user, ar=ar, branch_id=branch_id, month=month, date_from=date_from, date_to=date_to)
+    title, subtitle, sheet = finish_sheet(build_sheet(report_type, req), report_type, ar)
     if fmt == "pdf":
-        data = build_pdf_report(title, subtitle, headers, rows, lang=lang)
+        data = build_pdf_report(title, subtitle, sheet.headers, sheet.rows, lang=lang)
         return Response(
             content=data,
             media_type="application/pdf",
             headers={"Content-Disposition": f"attachment; filename=pharmacore_{report_type}.pdf"},
         )
-    else:
-        data = build_excel_report(_AR_TITLES[report_type] if ar else report_type, headers, rows, lang=lang, money_cols=money_cols, text_cols=text_cols)
-        return Response(
-            content=data,
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f"attachment; filename=pharmacore_{report_type}.xlsx"},
-        )
+    data = build_excel_report(excel_title(report_type, ar), sheet.headers, sheet.rows, lang=lang,
+                              money_cols=sheet.money_cols, text_cols=sheet.text_cols)
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=pharmacore_{report_type}.xlsx"},
+    )
 
 
 # =========================
@@ -2101,7 +1710,7 @@ def create_stock_transfer(
             raise HTTPException(status_code=400, detail=str(exc))
 
         seq_val = next_sequence_number(db, "transfer", start_at=100)
-        tr_number = f"TR-{date.today().year}-{seq_val:04d}"
+        tr_number = f"TR-{clock.today().year}-{seq_val:04d}"
 
         for batch, take_qty in allocs:
             atomic_deduct_batch(db, batch.id, take_qty)

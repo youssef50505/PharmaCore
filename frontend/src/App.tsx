@@ -29,13 +29,16 @@ const AppRouter: React.FC = () => {
   const { user, authLoading, page } = useApp();
   // First-run gate: a fresh production database has no users, so the wizard replaces the login screen.
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
-  const [demoMode, setDemoMode] = useState(true); // default keeps the demo tiles when the state call fails
+  // Fail closed: the demo tiles carry well-known credentials (admin/admin123), so they stay
+  // hidden unless the server explicitly reports demo mode. A failed or partial state call must
+  // never expose them on a real pharmacy install.
+  const [demoMode, setDemoMode] = useState(false);
   useEffect(() => {
     if (user) return;
     apiRequest<{ needs_setup: boolean; demo_mode?: boolean }>('/api/setup/state')
       .then((s) => {
         setNeedsSetup(!!s.needs_setup);
-        setDemoMode(s.demo_mode !== false);
+        setDemoMode(s.demo_mode === true);
       })
       .catch(() => setNeedsSetup(false)); // unreachable state endpoint: fall back to the login screen
   }, [user]);

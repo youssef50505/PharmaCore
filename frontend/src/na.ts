@@ -1,6 +1,8 @@
-// Shows "N/A" when a value is missing or blank (display only, never for numbers).
+// Shows a dash-style placeholder when a value is missing or blank (display only, never for numbers).
+// Arabic UI (the default) shows "غير متاح"; English shows "N/A".
+const placeholder = () => (localStorage.getItem('pharmacore_lang') === 'en' ? 'N/A' : 'غير متاح');
 export const na = (v: unknown): string => {
-  if (v === null || v === undefined) return 'N/A';
+  if (v === null || v === undefined) return placeholder();
   const s = String(v).trim();
-  return s === '' ? 'N/A' : s;
+  return s === '' ? placeholder() : s;
 };

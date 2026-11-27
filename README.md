@@ -13,7 +13,7 @@ A full pharmacy management system, bilingual (Arabic RTL / English LTR), priced 
 
 ## تشغيل سريع (عربي)
 
-المطلوب: Python 3.11+ و Node.js 20+ (الـ CI بيستخدم Node 22).
+المطلوب: Python 3.11+ و Node.js 20.19+ أو 22.12+ (ده اللي Vite 8 بيطلبه؛ الـ CI بيستخدم Node 22).
 
 ```bash
 git clone https://github.com/kerolosmichelle/PharmaCore.git
@@ -33,22 +33,11 @@ npm run dev
 على Windows ممكن دبل كليك على `start.bat`.
 أول تشغيل بيعمل بيانات تجريبية وحسابات تجربة (الجدول تحت). للتشغيل الحقيقي شوف "الإعدادات".
 
-## Documentation
-Detailed guides live in [`docs/`](docs/):
-- [Architecture](docs/architecture.md)
-- [Architecture gaps review (Arabic)](docs/architecture-gaps.md)
-- [Roles & Permissions matrix](docs/roles-and-permissions.md)
-- [Shifts & cash drawer rules](docs/shifts-and-drawer.md)
-- [Shared device mode (Arabic user guide)](docs/shared-device-mode.md)
-- [Security & production settings](docs/security-production.md)
-- [API overview](docs/api-overview.md)
-- [Local setup & git flow](docs/setup-local.md)
-- [Vercel deployment (blocked deploys note)](docs/deployment-vercel.md)
-- [Changelog](docs/changelog.md)
+Detailed guides live in [`docs/`](docs/): the list is at the end of this file.
 
 ## Quick start (English)
 
-Requirements: Python 3.11+, Node.js 20+ (CI uses Node 22).
+Requirements: Python 3.11+, Node.js 20.19+ or 22.12+ (what Vite 8 requires; CI uses Node 22).
 
 ```bash
 git clone https://github.com/kerolosmichelle/PharmaCore.git
@@ -80,12 +69,12 @@ Only exist while `PHARMACORE_DEMO_DATA` is not `0`.
 
 ## Configuration
 
-`.env.example` lists them. The backend does not read a `.env` file by itself, so export the values in the shell (or your host's settings) that starts it. All of them are optional for local development.
+`.env.example` lists the common ones and [docs/env-vars.md](docs/env-vars.md) has every variable with its default and where it is used. The backend does not read a `.env` file by itself, so export the values in the shell (or your host's settings) that starts it. All of them are optional for local development.
 
 | Variable | What it does |
 | :--- | :--- |
 | `PHARMACORE_DEMO_DATA` | `0` creates one branch and one `admin` account with no sample data. Default: demo data on. |
-| `PHARMACORE_ADMIN_PASSWORD` | Owner password when demo data is off. If empty, a random one is printed once in the server log. |
+| `PHARMACORE_ADMIN_PASSWORD` | Owner password when demo data is off (headless setup: one `admin` account, no wizard). If empty, the database stays empty and the first-run setup wizard in the UI creates the pharmacy and the owner account instead (`GET /api/setup/state`, `POST /api/setup/bootstrap`). Nothing is printed to the log except a line telling you to open the app. |
 | `PHARMACORE_SECRET_KEY` | JWT signing key, a long random string. If empty, a random key is created once in `backend/data/.secret_key`. |
 | `DATABASE_URL` | PostgreSQL URL for hosted use. SQLite on a serverless host is erased on restart. |
 | `PHARMACORE_CORS_ORIGINS` | Comma separated list of allowed browser origins. Default: the local Vite ports. |
@@ -99,10 +88,10 @@ frontend/ (React SPA)  --REST /api/* + JWT-->  backend/app (FastAPI)  -->  SQLAl
 ```
 
 - `backend/app/main.py` creates the app, CORS, routers and the automatic schema upgrades.
-- `backend/app/routers/` holds the endpoints: `core.py` (login, dashboard, medicines, POS), `operations.py` (inventory, suppliers, purchases, customers), `admin.py` (finance, staff, reports, branches, backup, settings), `shifts.py`, `attendance_report.py`.
+- `backend/app/routers/` holds the endpoints in 19 modules: `core.py` (login, dashboard, medicines, POS), `operations.py` (inventory, suppliers, purchases, customers, drivers), `admin.py` (finance, staff, attendance, branches, notifications, backup, settings), `shifts.py` (shifts, drawer, cash-out requests), `attendance_report.py` (attendance and payroll sheets), plus advances, leaves, rota, returns, report extras, daily closing, owner KPIs, sessions, first-run setup, system status and the full-data export. Every route is listed in [docs/api-overview.md](docs/api-overview.md).
 - `permissions.py` is the single place where role rules live. `security.py` has JWT, password hashing and the audit log helper.
 - `frontend/src/pages/` has one file per screen; `i18n.ts` holds the Arabic and English helpers; `api.ts` wraps every request.
-- Money is handled with `Decimal` in the finance and shift logic; amounts that were stored as floats are being migrated (owner approval needed).
+- Money columns are exact `NUMERIC` (`Money` = 14,2 and `Price` = 14,4 in `models.py`), so SQL sums and comparisons do not drift. Money maths goes through the `Decimal` helpers in `app/services.py`; values read back through SQLAlchemy arrive as floats so the routers and the JSON API stay unchanged.
 
 More detail: [docs/architecture.md](docs/architecture.md).
 
@@ -112,7 +101,7 @@ Dashboard, medicines with batches and CSV import/export, POS with FEFO batch all
 
 ## Roles
 
-Owner (`admin`), shift manager, pharmacist, assistant, cashier, inventory manager, delivery. Finance and profit are owner-only. The full matrix is in [docs/roles-and-permissions.md](docs/roles-and-permissions.md).
+Owner (`admin`), shift manager, pharmacist, assistant, cashier, inventory manager, delivery. The database stores four roles (`admin`, `pharmacist`, `assistant`, `delivery`); `cashier`, `shift_manager` and `inventory_manager` are aliases that behave like one of those four (`app/permissions.py`). Finance and profit are owner-only. The full matrix is in [docs/roles-and-permissions.md](docs/roles-and-permissions.md).
 
 ## Tests
 
@@ -121,7 +110,7 @@ Backend: each test file creates its own temporary database, so run them **one fi
 ```bash
 cd backend
 pip install -r requirements-dev.txt
-for f in tests/test_*.py; do python -m pytest "$f" -q || break; done
+for f in tests/test_*.py; do python -m pytest "$f" -q || exit 1; done   # or: ./scripts/verify.sh
 ```
 
 Frontend:
@@ -130,7 +119,7 @@ Frontend:
 cd frontend
 npm run build        # type check + production build
 npm run test         # vitest
-npm run test:e2e     # playwright (needs the API and UI running, see frontend/playwright.config.ts)
+npm run test:e2e     # playwright (starts the API and the UI itself, see frontend/playwright.config.ts)
 ```
 
 ## Contributing
@@ -145,5 +134,8 @@ Short version: branch from `main`, open a small pull request, keep CI green, nev
 - [Production readiness checklist](docs/production-readiness.md), [Docker deployment (PostgreSQL + HTTPS)](docs/deployment-docker.md), [Migrations (Alembic)](docs/migrations.md)
 - [Security and production](docs/security-production.md), [Vercel deployment](docs/deployment-vercel.md)
 - [Local setup and git flow](docs/setup-local.md), [Changelog](docs/changelog.md)
+- [Environment variables (every variable and its default)](docs/env-vars.md), [Running the gates locally](docs/TESTING.md)
+- [Database ERD](docs/database-erd.md), [Database load and search](docs/database-load-and-search.md)
+- [Architecture gaps review (Arabic)](docs/architecture-gaps.md), [Go-live readiness](docs/go-live-readiness.md)
 - [Repo review and findings](docs/repo-review.md)
 - [Repo completeness audit (fresh-clone check)](docs/repo-completeness-audit.md)

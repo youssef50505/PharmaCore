@@ -3,9 +3,8 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { HoursPage } from './HoursPage';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 function setup(checkedIn: boolean) {
   const user = {

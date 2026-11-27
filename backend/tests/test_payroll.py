@@ -8,6 +8,7 @@ from app.main import app
 from app.models import Attendance, User
 from app.seed import seed_database
 from app import clock
+from support import login_headers  # noqa: E402
 
 
 class PayrollTests(unittest.TestCase):
@@ -36,10 +37,7 @@ class PayrollTests(unittest.TestCase):
         finally:
             db.close()
         cls.c = TestClient(app)
-        cls.h = {}
-        for role, (un, pw) in {"admin": ("admin", "admin123"), "shift": ("shift", "shift123")}.items():
-            r = cls.c.post("/api/auth/login", json={"username": un, "password": pw})
-            cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        cls.h = login_headers(cls.c, {"admin": ("admin", "admin123"), "shift": ("shift", "shift123")})
 
     @classmethod
     def tearDownClass(cls):

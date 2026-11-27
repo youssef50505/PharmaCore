@@ -18,6 +18,7 @@ import {
 import { apiDownload, apiRequest, fetchAllMedicines } from '../api';
 import { useSubmitGuard } from '../useSubmitGuard';
 import { useApp } from '../context/AppContext';
+import { formatDate, formatPct } from '../i18n';
 import { MedicineItem, SaleRecord } from '../types';
 import { MedImage } from '../components/MedImage';
 import { ReturnInvoice } from '../components/ReturnInvoice';
@@ -697,7 +698,7 @@ export const POSPage: React.FC = () => {
             held.map((h) => (
               <div key={h.id} className="flex items-center justify-between gap-2 text-xs p-2 rounded-xl bg-amber-50">
                 <span>
-                  {new Date(h.at).toLocaleTimeString()} • {h.cart.reduce((s, l) => s + lineCount(l), 0)} {L('عبوة', 'items')} •{' '}
+                  {formatDate(h.at, lang, true)} • {h.cart.reduce((s, l) => s + lineCount(l), 0)} {L('عبوة', 'items')} •{' '}
                   {h.cart.map((l) => pick(l.medicine.name_en, l.medicine.name_ar)).slice(0, 3).join('، ')}
                 </span>
                 <span className="flex gap-1.5">
@@ -1013,7 +1014,7 @@ export const POSPage: React.FC = () => {
               <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الخصم', 'Discount')}</div>
               <div className="p-3 space-y-2.5 text-xs">
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-500">{t('discount')} (EGP) — {L('الحد الأقصى', 'max')} {cap}%</label>
+                  <label className="text-[11px] font-semibold text-slate-500">{t('discount')} (EGP) — {L('الحد الأقصى', 'max')} {formatPct(cap, lang)}</label>
                   <input
                     type="number"
                     min={0}
@@ -1027,7 +1028,7 @@ export const POSPage: React.FC = () => {
                     <div className="mt-1 text-[11px] font-semibold text-rose-600">
                       {overSubtotal
                         ? L('الخصم أكبر من قيمة الفاتورة', 'Discount is bigger than the invoice')
-                        : L(`الخصم ${discountPct.toFixed(1)}% أعلى من المسموح (${cap}%). محتاج موافقة صيدلي/مدير.`, `Discount ${discountPct.toFixed(1)}% is above your limit (${cap}%). A pharmacist/manager must approve.`)}
+                        : L(`الخصم ${formatPct(discountPct, lang)} أعلى من المسموح (${formatPct(cap, lang)}). محتاج موافقة صيدلي/مدير.`, `Discount ${formatPct(discountPct, lang)} is above your limit (${formatPct(cap, lang)}). A pharmacist/manager must approve.`)}
                     </div>
                   )}
                 </div>
@@ -1096,7 +1097,7 @@ export const POSPage: React.FC = () => {
                 <div className="flex justify-between text-slate-600"><span>{L('الضريبة', 'Tax')} (0%)</span><span>{money(0)}</span></div>
                 <div className="flex justify-between text-emerald-700 font-semibold"><span>{t('discount')}</span><span>-{money(lineDiscounts + invoiceDiscount + loyaltyDiscount)}</span></div>
                 {walletFee > 0 && (
-                  <div className="flex justify-between text-amber-700 font-semibold"><span>{L(`رسوم المحفظة (${WALLET_FEE_PCT}%)`, `Wallet fee (${WALLET_FEE_PCT}%)`)}</span><span>+{money(walletFee)}</span></div>
+                  <div className="flex justify-between text-amber-700 font-semibold"><span>{L(`رسوم المحفظة (${formatPct(WALLET_FEE_PCT, lang)})`, `Wallet fee (${formatPct(WALLET_FEE_PCT, lang)})`)}</span><span>+{money(walletFee)}</span></div>
                 )}
                 <div className="flex justify-between text-base font-extrabold text-slate-900 pt-1.5 border-t border-slate-200">
                   <span>{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</span><span className="text-teal-700">{money(amountDue)}</span>
@@ -1134,7 +1135,7 @@ export const POSPage: React.FC = () => {
                   <tr key={s.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3">
                       <div className="font-mono text-xs font-bold text-teal-700">{s.invoice_number}</div>
-                      <div className="text-[11px] text-slate-400">{new Date(s.created_at).toLocaleString()}</div>
+                      <div className="text-[11px] text-slate-400">{formatDate(s.created_at, lang, true)}</div>
                     </td>
                     <td className="px-4 py-3 text-xs">{s.customer_name || (s.customer_name_en || s.customer_name_ar)}{s.order_type === 'delivery' && <span className="ms-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">توصيل{s.driver_name ? ` • ${s.driver_name}` : ''}</span>}</td>
                     <td className="px-4 py-3 text-xs">{pick(s.cashier_name_en, s.cashier_name_ar)}</td>
@@ -1260,7 +1261,7 @@ export const POSPage: React.FC = () => {
                 <div className="font-extrabold text-base text-slate-900">{shop.pharmacy_name_en || 'PharmaCore Pharmacy'}{shop.pharmacy_name_ar ? ` • ${shop.pharmacy_name_ar}` : ' • صيدلية فارما كور'}</div>
                 <div className="text-slate-500 mt-0.5">{pick(receiptSale.branch_name_en, receiptSale.branch_name_ar)}</div>
                 <div className="font-mono font-bold text-teal-700 mt-1">{receiptSale.invoice_number}</div>
-                <div className="text-[11px] text-slate-400">{new Date(receiptSale.created_at).toLocaleString()}</div>
+                <div className="text-[11px] text-slate-400">{formatDate(receiptSale.created_at, lang, true)}</div>
               </div>
               <div className="text-center text-[11px] font-bold border-b border-dashed border-slate-300 pb-2" dir="auto">
                 {receiptSale.order_type === 'delivery' ? `نوع الطلب: توصيل${receiptSale.driver_name ? ` • السائق: ${receiptSale.driver_name}` : ''}` : 'نوع الطلب: استلام من الصيدلية'}

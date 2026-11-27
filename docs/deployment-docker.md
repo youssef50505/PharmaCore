@@ -2,7 +2,7 @@
 
 الهدف: تشغيل PharmaCore على سيرفر أو جهاز في الصيدلية بأمر واحد، بقاعدة PostgreSQL مش SQLite.
 
-> **حالة التحقق:** الـ API اتجرب فعلا على PostgreSQL 14 (تسجيل دخول، مبيعات، مرتجع، شفت، مصروفات، مالية). ملفات Docker نفسها لسه ما اتبنتش في CI ولا اتجربت على Docker حقيقي (مفيش Docker runner). جربها على جهاز فيه Docker قبل أول عميل.
+> **حالة التحقق:** الـ API اتجرب فعلا على PostgreSQL 14 (تسجيل دخول، مبيعات، مرتجع، شفت، مصروفات، مالية)، وشغل النماذج والترحيلات والاستعلامات اتأكد محليا على PostgreSQL 16 (نفس إصدار صورة الـ compose). السويت الكامل على 16 بيتشغل في job `postgres-smoke` في الـ CI. ملفات Docker نفسها لسه ما اتبنتش في CI ولا اتجربت على Docker حقيقي (مفيش Docker runner). جربها على جهاز فيه Docker قبل أول عميل.
 
 ## الخطوات
 
@@ -21,18 +21,18 @@ PHARMACORE_ADMIN_PASSWORD=كلمة-سر-المالك
 
 ```bash
 docker compose up -d --build        # http://localhost:8080
-docker compose logs api | head -30  # لو سبت PHARMACORE_ADMIN_PASSWORD فاضي، كلمة سر المالك العشوائية بتتطبع هنا مرة واحدة
+docker compose logs api | head -30  # لو سبت PHARMACORE_ADMIN_PASSWORD فاضي، اللوج بيقول افتح التطبيق لتكمّل معالج الإعداد الأول (مفيش كلمة سر بتتطبع)
 ./deploy/smoke.sh http://localhost:8080   # تحقق سريع: health + واجهة + دخول admin — لازم يطبع SMOKE-OK
 # وبعدها كمّل docs/first-run-checklist.md قبل أول يوم شغل
 ```
 
-الافتراضي `PHARMACORE_DEMO_DATA=0`: فرع واحد وحساب مالك `admin` من غير بيانات تجريبية. للتجربة حط `PHARMACORE_DEMO_DATA=1`.
+الافتراضي `PHARMACORE_DEMO_DATA=0`: من غير بيانات تجريبية. لو ظبطت `PHARMACORE_ADMIN_PASSWORD`، أول تشغيل بيعمل فرع واحد وحساب مالك `admin` بالكلمة دي (تهيئة headless). لو سبتها فاضية، القاعدة بتفضل فاضية وأول ما تفتح التطبيق بيمشي معالج الإعداد الأول: اسم الصيدلية والفرع، حساب المالك، العملة والضريبة وساعات العمل (`/api/setup/bootstrap`، مرة واحدة وبعدها 409). للتجربة حط `PHARMACORE_DEMO_DATA=1`.
 
 ## HTTPS
 
 1. وجّه دومين (سجل A) للسيرفر وافتح البورتات 80 و443.
 2. في `.env`: `DOMAIN=pharmacy.example.com` و `PHARMACORE_CORS_ORIGINS=https://pharmacy.example.com`.
-3. `docker compose --profile https up -d --build`. Caddy بيجيب شهادة Let's Encrypt لوحده ويجددها.
+3. `docker compose --profile https up -d --build`. Caddy بيجيب شهادة Let's Encrypt لوحده ويجددها، وبيبعت `Strict-Transport-Security: max-age=31536000` من `deploy/Caddyfile` (من غير `includeSubDomains`؛ زوّدها لما كل الـ subdomains تبقى HTTPS). `Content-Security-Policy` لسه خطوة يدوية على الـ proxy، نقطة بداية في `docs/first-run-checklist.md`.
 
 عنوان الـ IP اللي بيتسجل في سجل التدقيق وبيتحسب عليه حد محاولات الـ PIN مش ممكن يتزوّر من هيدر. التفاصيل ولو حطيت Cloudflare أو load balancer قدام: docs/client-ip.md.
 
@@ -58,13 +58,10 @@ docker compose run --rm api python -m app.safe_upgrade   # نسخة احتياط
 docker compose up -d --build
 ```
 
-تعديلات الجداول بقت بـ Alembic (`backend/migrations`، شوف docs/migrations.md). أمر `safe_upgrade` بياخد نسخة احتياطية قبل أي ترحيل، وبيقف من غير ما يغير حاجة لو الترحيل فشل، وقاعدة قديمة من قبل Alembic بتتعلّم baseline الأول. شغّله قبل `up` في كل تحديث (الاختبار `tests/test_safe_upgrade.py`).
+تعديلات الجداول بقت بـ Alembic (`backend/migrations`، شوف docs/migrations.md). أمر `safe_upgrade` بياخد نسخة احتياطية قبل أي ترحيل، وبيقف من غير ما يغير حاجة لو الترحيل فشل، وقاعدة قديمة من قبل Alembic بتتعلّم baseline الأول. شغّله قبل `up` في كل تحديث (الاختبار `tests/test_safe_upgrade.py`). الـ API **مش** بيشغّل migrations لوحده عند الإقلاع.
 
 ## ملاحظات
 
 - الـ API بيشتغل worker واحد افتراضيا (`WEB_CONCURRENCY=1`). زوّدها بس مع PostgreSQL.
 - الـ healthcheck: `GET /api/health` بيرجع 200 لو قاعدة البيانات شغالة و503 لو لا.
 
-## تحديث النسخة وتعديلات قاعدة البيانات
-
-قبل `docker compose up -d --build` بنسخة جديدة شغّل `docker compose run --rm api python -m app.safe_upgrade` (بياخد نسخة احتياطية الأول ويقف من غير ما يمسح حاجة لو في بيانات تكسر قاعدة جديدة). الـ API مش بيشغل migrations لوحده. التفاصيل في [migrations.md](migrations.md).

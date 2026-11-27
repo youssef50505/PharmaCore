@@ -28,5 +28,6 @@ Run `python backend/scripts/go_live_check.py` for a PASS/FAIL report of this lis
   while `PHARMACORE_DEMO_DATA` is on, which is the default for local use) and the e2e tests that log in with them.
 * `docker-compose.yml` already requires `POSTGRES_PASSWORD` and `PHARMACORE_SECRET_KEY` and defaults demo data off.
 * `deploy/smoke.sh` falls back to `admin123` when no password is passed; that is only for a local demo run.
-* Outdated but not vulnerable (majors, not upgraded here): @vitejs/plugin-react 4.7 (6.x), lucide-react 0.511 (1.x),
-  recharts 2.15 (3.x), typescript 5.8 (7.x), vite 6.4 (8.x). The fastapi/starlette upgrade stays in draft PR #277.
+* Outdated but not vulnerable (majors, not upgraded here): lucide-react 0.511 (1.x), recharts 2.15 (3.x),
+  typescript 5.8. vite 8.4 and @vitejs/plugin-react 6.3 are the current majors after the frontend upgrade.
+  The fastapi/starlette major upgrade sits in the closed draft PR #277, owner decision still pending.

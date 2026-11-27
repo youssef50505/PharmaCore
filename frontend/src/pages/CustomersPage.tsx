@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Search, Plus, Award, Shield, Calendar, History, X, MapPin } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatDate } from '../i18n';
 import { useSubmitGuard } from '../useSubmitGuard';
 import { useAbortSignal } from '../useAbortSignal';
 
@@ -187,7 +188,7 @@ export const CustomersPage: React.FC = () => {
                     <span className="font-mono text-teal-700">{p.invoice_number}</span>
                     <span>{money(p.total_amount)}</span>
                   </div>
-                  <div className="text-slate-400 mt-0.5">{new Date(p.created_at).toLocaleString()} • {p.payment_method.toUpperCase()}</div>
+                  <div className="text-slate-400 mt-0.5">{formatDate(p.created_at, lang, true)} • {p.payment_method.toUpperCase()}</div>
                   <div className="mt-2 space-y-1">
                     {p.items.map((it: any, i: number) => (
                       <div key={i} className="flex justify-between text-slate-600">

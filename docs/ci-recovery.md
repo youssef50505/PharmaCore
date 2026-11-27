@@ -12,12 +12,12 @@ Public repos run free, so also check that the repo did not become private.
 
 ## Re-run once billing works
 
-CI is one workflow (`.github/workflows/ci.yml`, name `CI`) with four jobs: `backend`, `frontend`, `frontend-tests`, `e2e`. It runs on every pull request and on every push to `main`.
+CI is one workflow (`.github/workflows/ci.yml`, name `CI`) with five jobs: `backend` (ruff lint + pytest, one process per file), `frontend` (tsc + build), `frontend-tests` (vitest), `e2e` (Playwright, uploads its report when it fails) and `postgres-smoke` (whole suite + smoke script against a `postgres:16` service). It runs on every pull request and on every push to `main`; a new push to a PR cancels the run it supersedes.
 
 1. Re-run the latest `main` run first (Actions, CI, newest run on branch `main`, "Re-run all jobs"). Fix anything red before merging more.
 2. For each open PR: open the PR, Checks tab, "Re-run all jobs". Or push an empty commit to the branch (`git commit --allow-empty -m "ci: retrigger"`), never force-push.
 3. With the API (token with repo scope): `POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun`. Find the run id with `GET /repos/{owner}/{repo}/actions/runs?branch={branch}&per_page=1`.
-4. Merge only when all four jobs are green.
+4. Merge only when all five jobs are green.
 
 ## PRs merged while CI was blocked
 
@@ -26,7 +26,8 @@ After billing is fixed, re-run CI on the newest `main` run and treat any red job
 
 ## Run the same checks locally
 
-- Backend: `cd backend && for f in tests/test_*.py; do python -m pytest "$f" -q || break; done` (one process per file; each uses its own temporary database).
-- Frontend: `cd frontend && npx tsc -b && npm run test && npm run build`.
+- Backend: `cd backend && for f in tests/test_*.py; do python -m pytest "$f" -q || exit 1; done` (one process per file; each uses its own temporary database). Install `requirements-dev.txt` first.
+- Lint: `pip install ruff==0.14.4 && ruff check .` from the repo root (the rules are selected in `pyproject.toml`).
+- Frontend: `cd frontend && npx tsc --noEmit && npm run test && npm run build`.
 - E2E: `cd frontend && CI=true npx playwright test` (starts the API and the Vite server itself; delete `/tmp/pharmacore-e2e.db` first for a clean database).
 - Do not commit `frontend/tsconfig.tsbuildinfo` changes from local builds.

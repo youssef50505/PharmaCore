@@ -48,6 +48,9 @@ export function newIdempotencyKey(): string {
   return `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+/** Client-side error text in the screen language (Arabic unless the person chose English). */
+const say = (ar: string, en: string) => (localStorage.getItem('pharmacore_lang') === 'en' ? en : ar);
+
 export async function apiRequest<T = any>(
   path: string,
   options: RequestInit = {},
@@ -97,7 +100,7 @@ export async function apiRequest<T = any>(
   try {
     res = await fetch(`${API_BASE}${path}`, { ...options, headers, signal: ctl.signal });
     // Reads are safe to repeat: one quiet retry on a proxy/gateway hiccup. Writes are never retried automatically
-    // (the server has no idempotency key, so a retry could record a payment twice).
+    // (a retry is only safe for the money paths that carry an Idempotency-Key, and the caller decides that).
     if (!isWrite && [502, 503, 504].includes(res.status) && !ctl.signal.aborted) {
       await new Promise((r) => setTimeout(r, 600));
       if (!ctl.signal.aborted) res = await fetch(`${API_BASE}${path}`, { ...options, headers, signal: ctl.signal });
@@ -109,11 +112,11 @@ export async function apiRequest<T = any>(
     if (outer?.aborted) throw e;
     if (timedOut) {
       throw new Error(isWrite
-        ? 'السيرفر تأخر في الرد. ممكن العملية تكون اتسجلت، راجع القائمة قبل ما تعيدها.'
-        : 'السيرفر تأخر في الرد. حاول تاني.');
+        ? say('السيرفر تأخر في الرد. ممكن العملية تكون اتسجلت، راجع القائمة قبل ما تعيدها.', 'The server took too long to answer. The action may have been saved, check the list before repeating it.')
+        : say('السيرفر تأخر في الرد. حاول تاني.', 'The server took too long to answer. Try again.'));
     }
     // network down / server unreachable: say it in Arabic, pages toast this message as-is
-    throw new Error('مشكلة في الاتصال بالسيرفر. اتأكد من الشبكة وحاول تاني.');
+    throw new Error(say('مشكلة في الاتصال بالسيرفر. اتأكد من الشبكة وحاول تاني.', 'Cannot reach the server. Check the network and try again.'));
   }
   clearTimeout(timer);
   outer?.removeEventListener('abort', onOuterAbort);
@@ -162,8 +165,8 @@ export async function apiRequest<T = any>(
     if (!msg) {
       // Arabic-friendly fallback when the server gave no readable detail
       msg = res.status >= 500
-        ? 'السيرفر مش متاح أو حصل فيه خطأ. حاول تاني بعد شوية.'
-        : `فشل الطلب (${res.status}). حاول تاني.`;
+        ? say('السيرفر مش متاح أو حصل فيه خطأ. حاول تاني بعد شوية.', 'The server is unavailable or hit an error. Try again in a moment.')
+        : say(`فشل الطلب (${res.status}). حاول تاني.`, `Request failed (${res.status}). Try again.`);
     }
     throw new Error(msg);
   }
@@ -188,7 +191,7 @@ export async function apiRequest<T = any>(
       else etags.delete(cleanPath);
       return data as T;
     } catch {
-      throw new Error('رد غير مفهوم من السيرفر. حاول تاني.');
+      throw new Error(say('رد غير مفهوم من السيرفر. حاول تاني.', 'Unreadable answer from the server. Try again.'));
     }
   }
   return (await res.text()) as unknown as T;
@@ -214,37 +217,70 @@ export async function fetchAllMedicines<T = any>(query = '', options: RequestIni
   return all;
 }
 
+/** File name from a Content-Disposition header: RFC 5987 `filename*=UTF-8''...` first, then plain `filename=`. */
+export function filenameFromDisposition(disp: string, fallback: string): string {
+  const star = disp.match(/filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/);
+  if (star) {
+    try {
+      const v = decodeURIComponent(star[1].trim().replace(/^"|"$/g, ''));
+      if (v) return v;
+    } catch {
+      // fall through to the plain name
+    }
+  }
+  const plain = disp.match(/filename\s*=\s*("([^"]*)"|[^;]+)/i);
+  const v = plain ? (plain[2] ?? plain[1]).replace(/['"]/g, '').trim() : '';
+  return v || fallback;
+}
+
 export async function apiDownload(path: string, fallbackFilename: string) {
   const token = getStoredToken();
   const headers: Record<string, string> = {
     'Accept-Language': localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar',
   };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+    if (activeUserId != null) headers['X-Active-User-Id'] = String(activeUserId);
+  }
 
+  // like apiRequest: a download that never answers must not leave the button busy forever
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 120_000);
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { headers });
+    res = await fetch(`${API_BASE}${path}`, { headers, signal: ctl.signal });
   } catch {
-    throw new Error('مشكلة في الاتصال بالسيرفر. اتأكد من الشبكة وحاول تاني.');
+    clearTimeout(timer);
+    throw new Error(say('مشكلة في الاتصال بالسيرفر. اتأكد من الشبكة وحاول تاني.', 'Cannot reach the server. Check the network and try again.'));
   }
+  clearTimeout(timer);
   if (!res.ok) {
-    if (res.status === 401 && token && token === getStoredToken()) {
-      setStoredToken(null);
-      window.dispatchEvent(new Event('pharmacore:unauthorized'));
-    }
     let msg = '';
+    let code = '';
     try {
       const data = await res.json();
-      if (typeof data?.detail === 'string') msg = data.detail;
+      if (typeof data?.detail === 'string') msg = code = data.detail;
     } catch {
       // not json
     }
-    throw new Error(res.status === 401 ? 'انتهت الجلسة. سجّل دخول تاني.' : msg || `فشل التحميل (${res.status}). حاول تاني.`);
+    if (res.status === 401 && token && token === getStoredToken()) {
+      if (code === 'session_locked') {
+        // the screen is only locked: keep the token, the lock screen takes over (same as apiRequest)
+        window.dispatchEvent(new Event('pharmacore:session-locked'));
+      } else {
+        setStoredToken(null);
+        window.dispatchEvent(new Event('pharmacore:unauthorized'));
+      }
+    }
+    if (res.status === 409 && code === 'active_user_mismatch') window.dispatchEvent(new Event('pharmacore:user-mismatch'));
+    throw new Error(
+      res.status === 401
+        ? say('انتهت الجلسة. سجّل دخول تاني.', 'Your session ended. Sign in again.')
+        : msg || say(`فشل التحميل (${res.status}). حاول تاني.`, `Download failed (${res.status}). Try again.`),
+    );
   }
   const blob = await res.blob();
-  const disp = res.headers.get('content-disposition') || '';
-  const match = disp.match(/filename=([^;]+)/i);
-  const filename = match ? match[1].replace(/['"]/g, '').trim() : fallbackFilename;
+  const filename = filenameFromDisposition(res.headers.get('content-disposition') || '', fallbackFilename);
 
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -253,5 +289,6 @@ export async function apiDownload(path: string, fallbackFilename: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // revoke later: some browsers start reading the blob after click() returns
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }

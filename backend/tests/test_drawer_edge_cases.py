@@ -4,7 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_drawer_"))
@@ -17,6 +17,8 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Sale, Shift, ShiftMember, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app.clock import now as clock_now, today as clock_today  # noqa: E402
+from support import login_headers  # noqa: E402
 
 
 class DrawerEdgeCaseTests(unittest.TestCase):
@@ -34,7 +36,7 @@ class DrawerEdgeCaseTests(unittest.TestCase):
             admin = db.query(User).filter(User.username == "admin").first()
             for i, (branch, status) in enumerate(((cls.main, "completed"), (cls.other, "completed"))):
                 db.add(Sale(invoice_number=f"INV-EDGE-{i}", branch_id=branch, cashier_id=admin.id, subtotal=100, total_amount=100,
-                            amount_paid=100, payment_method="cash", status=status, created_at=datetime.now()))
+                            amount_paid=100, payment_method="cash", status=status, created_at=clock_now()))
             db.commit()
             cls.sale_main = db.query(Sale).filter(Sale.invoice_number == "INV-EDGE-0").first().id
             cls.sale_other = db.query(Sale).filter(Sale.invoice_number == "INV-EDGE-1").first().id
@@ -44,10 +46,7 @@ class DrawerEdgeCaseTests(unittest.TestCase):
         finally:
             db.close()
         cls.c = TestClient(app)
-        cls.h = {}
-        for role, (u, p) in {"admin": ("admin", "admin123"), "shift": ("shift", "shift123"), "pharmacist": ("pharmacist", "pharma123")}.items():
-            r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
-            cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        cls.h = login_headers(cls.c, {"admin": ("admin", "admin123"), "shift": ("shift", "shift123"), "pharmacist": ("pharmacist", "pharma123")})
         cls.c.put("/api/settings", json={"settings": {"cash_out_approval_threshold": "200"}}, headers=cls.h["admin"])
         cls.sid = cls.c.post("/api/shifts/open", json={"opening_cash": 1000}, headers=cls.h["shift"]).json()["id"]
 

@@ -64,5 +64,33 @@ class CorsOnEarlyRefusals(unittest.TestCase):
         self.assertEqual(r.headers.get("access-control-allow-origin"), origin)
 
 
+class NonFiniteNumbers(unittest.TestCase):
+    """JSON `Infinity` passes a plain `ge=0` float check; it must never reach money columns."""
+
+    @classmethod
+    def setUpClass(cls):
+        CorsOnEarlyRefusals.setUpClass.__func__(cls)
+        r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        cls.h = {"Authorization": "Bearer " + r.json()["access_token"], "Content-Type": "application/json"}
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def _post(self, path, body, method="POST"):
+        return self.c.request(method, path, headers=self.h, content=body)
+
+    def test_infinity_is_refused_with_422(self):
+        cases = [
+            ("/api/suppliers/payments", '{"supplier_id":1,"amount":Infinity}'),
+            ("/api/sales", '{"branch_id":1,"items":[{"medicine_id":1,"quantity":1}],"amount_paid":Infinity}'),
+            ("/api/sales", '{"branch_id":1,"items":[{"medicine_id":1,"quantity":1}],"amount_paid":1,"discount_amount":Infinity}'),
+            ("/api/medicines", '{"name_en":"a","name_ar":"a","barcode":"zz1","purchase_price":1,"selling_price":Infinity}'),
+        ]
+        for path, body in cases:
+            r = self._post(path, body)
+            self.assertEqual(r.status_code, 422, (path, body, r.text[:200]))
+
+
 if __name__ == "__main__":
     unittest.main()

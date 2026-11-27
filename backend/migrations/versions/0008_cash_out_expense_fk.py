@@ -16,6 +16,8 @@ Revises: 0007_supplier_payment_branch
 from alembic import op
 import sqlalchemy as sa
 
+from app.migration_helpers import real_fk_name
+
 revision = "0008_cash_out_expense_fk"
 down_revision = "0007_supplier_payment_branch"
 branch_labels = None
@@ -29,23 +31,6 @@ def _has_expense_fk(bind) -> bool:
         if fk.get("referred_table") == "expenses" and "expense_id" in (fk.get("constrained_columns") or []):
             return True
     return False
-
-
-def _real_constraint_name(bind) -> str:
-    """The name the database actually holds: the baseline builds from the models, so the constraint
-    can be there under SQLAlchemy's generated name."""
-    if bind.dialect.name == "postgresql":
-        found = bind.execute(
-            sa.text(
-                "SELECT con.conname FROM pg_constraint con "
-                "JOIN pg_class rel ON rel.oid = con.conrelid "
-                "JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ANY (con.conkey) "
-                "WHERE con.contype = 'f' AND rel.relname = 'cash_out_requests' AND att.attname = 'expense_id'"
-            )
-        ).scalar()
-        if found:
-            return found
-    return CONSTRAINT
 
 
 def upgrade() -> None:
@@ -77,4 +62,4 @@ def downgrade() -> None:
         "cash_out_requests",
         naming_convention={"fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s"},
     ) as batch:
-        batch.drop_constraint(_real_constraint_name(op.get_bind()), type_="foreignkey")
+        batch.drop_constraint(real_fk_name(op.get_bind(), "cash_out_requests", "expense_id", CONSTRAINT), type_="foreignkey")

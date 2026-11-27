@@ -13,10 +13,17 @@ from typing import Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .models import Medicine, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement
+from .models import Medicine, Sale, SaleItem, SaleReturn, StockMovement
 from .services import D
 
 ZERO = Decimal("0")
+
+
+def pct_change(current: Decimal, previous: Decimal) -> Optional[float]:
+    """Percent change against the previous period (one decimal), or None when the previous value is zero."""
+    if previous == 0:
+        return None
+    return float(((current - previous) / abs(previous) * Decimal("100")).quantize(Decimal("0.1")))
 
 
 def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int] = None) -> list[dict]:
