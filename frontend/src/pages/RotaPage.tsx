@@ -49,6 +49,21 @@ export const RotaPage: React.FC = () => {
     }
   };
 
+  const call = async (path: string, body: object, ok: string) => {
+    try {
+      const r: any = await apiRequest(path, { method: 'POST', body: JSON.stringify(body) });
+      notify(typeof r?.removed === 'number' && r.removed > 0 ? `${ok} (${r.removed})` : ok, 'success');
+      await load();
+    } catch (e: any) {
+      notify(/overlap/i.test(e.message) ? (ar ? 'النسخ هيتعارض مع مواعيد موجودة. استخدم الاستبدال.' : e.message) : e.message, 'error');
+    }
+  };
+  const copyTo = (from: number, to: number) => {
+    if (!to) return;
+    const replace = window.confirm(ar ? 'استبدال مواعيد الموظف التاني الحالية؟ (إلغاء = إضافة فقط)' : 'Replace the other employee\'s current slots? (Cancel = add only)');
+    return call('/api/rota/copy', { from_user_id: from, to_user_id: to, replace }, ar ? 'تم نسخ الجدول' : 'Schedule copied');
+  };
+
   const employees = Array.from(new Map(slots.map((s) => [s.user_id, s])).values());
   const warned = slots.filter((s) => s.warnings.length > 0);
   const nm = (s: RotaSlot) => (ar ? s.name_ar : s.name_en);
@@ -103,7 +118,17 @@ export const RotaPage: React.FC = () => {
             <tbody>
               {employees.map((e) => (
                 <tr key={e.user_id} className="border-t border-slate-100 align-top">
-                  <td className="py-2 font-bold">{nm(e)}</td>
+                  <td className="py-2 pe-2">
+                    <div className="font-bold">{nm(e)}</div>
+                    <select aria-label={ar ? `نسخ جدول ${nm(e)} إلى` : `Copy ${nm(e)} to`} value="" onChange={(ev) => copyTo(e.user_id, Number(ev.target.value))} className="mt-1 w-full px-1 py-1 rounded-lg border border-slate-200 text-[11px]">
+                      <option value="">{ar ? 'نسخ الجدول إلى...' : 'Copy to...'}</option>
+                      {users.filter((u) => u.id !== e.user_id).map((u) => <option key={u.id} value={u.id}>{ar ? u.full_name_ar : u.full_name_en}</option>)}
+                    </select>
+                    <div className="mt-1 flex flex-col gap-0.5 text-[11px]">
+                      <button onClick={() => call('/api/rota/sync-weekly-off', { user_id: e.user_id, direction: 'rota_to_off' }, ar ? 'الإجازة الأسبوعية اتحدثت من الجدول' : 'Weekly off set from the rota')} className="text-teal-700 underline text-start cursor-pointer">{ar ? 'الإجازة = الأيام الفاضية' : 'Day off = free days'}</button>
+                      <button onClick={() => call('/api/rota/sync-weekly-off', { user_id: e.user_id, direction: 'off_to_rota' }, ar ? 'اتمسحت المواعيد في يوم الإجازة' : 'Slots on the day off removed')} className="text-amber-700 underline text-start cursor-pointer">{ar ? 'مسح مواعيد يوم الإجازة' : 'Clear slots on day off'}</button>
+                    </div>
+                  </td>
                   {WEEK_ORDER.map((d) => (
                     <td key={d} className="py-2 pe-1">
                       {slots.filter((s) => s.user_id === e.user_id && s.weekday === d).map((s) => (

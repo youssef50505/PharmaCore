@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from pydantic import BaseModel
@@ -1623,21 +1623,21 @@ def list_transfers(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    rows = (
-        db.query(StockTransfer)
-        .options(
-            joinedload(StockTransfer.from_branch),
-            joinedload(StockTransfer.to_branch),
-            joinedload(StockTransfer.medicine),
-            joinedload(StockTransfer.creator),
-        )
-        .order_by(StockTransfer.created_at.desc())
-        .limit(40)
-        .all()
+    tq = db.query(StockTransfer).options(
+        joinedload(StockTransfer.from_branch),
+        joinedload(StockTransfer.to_branch),
+        joinedload(StockTransfer.medicine),
+        joinedload(StockTransfer.creator),
     )
+    if current_user.role != "admin" and current_user.branch_id:
+        # staff see only the transfers that touch their own branch
+        tq = tq.filter(or_(StockTransfer.from_branch_id == current_user.branch_id, StockTransfer.to_branch_id == current_user.branch_id))
+    rows = tq.order_by(StockTransfer.created_at.desc()).limit(40).all()
     return [
         {
             "id": t.id,
+            "from_branch_id": t.from_branch_id,
+            "to_branch_id": t.to_branch_id,
             "transfer_number": t.transfer_number,
             "from_branch_en": t.from_branch.name_en if t.from_branch else "",
             "from_branch_ar": t.from_branch.name_ar if t.from_branch else "",

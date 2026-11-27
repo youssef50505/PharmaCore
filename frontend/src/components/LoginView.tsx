@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Pill, Languages, Lock, User as UserIcon, ArrowRight } from 'lucide-react';
+import { ShieldCheck, Pill, Languages, Lock, User as UserIcon, ArrowRight, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { AuthUser } from '../types';
@@ -11,12 +11,26 @@ const DEMO_ROLES = [
   { labelEn: 'Inventory', labelAr: 'المخزون', user: 'inventory', pass: 'inv123', descEn: 'Stock, PO & FEFO', descAr: 'المخزون والمشتريات' },
 ];
 
+/** Server and network errors in plain Arabic when the screen is Arabic; English text passes through untouched. */
+export function loginErrorText(msg: string, ar: boolean): string {
+  if (!ar) return msg || 'Login failed';
+  const m = msg || '';
+  const wait = m.match(/Try again in (\d+) seconds/i);
+  if (wait) return `محاولات غلط كتير. جرّب تاني بعد ${wait[1]} ثانية.`;
+  if (/invalid username or password/i.test(m)) return 'اسم المستخدم أو كلمة المرور غلط.';
+  if (/deactivated/i.test(m)) return 'الحساب ده موقوف. كلّم المدير.';
+  if (/failed to fetch|networkerror|load failed/i.test(m)) return 'مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني.';
+  if (/request failed \(5\d\d\)/i.test(m)) return 'حصلت مشكلة في السيرفر. جرّب تاني بعد شوية.';
+  return m || 'فشل تسجيل الدخول.';
+}
+
 export const LoginView: React.FC = () => {
   const { lang, toggleLang, t, loginSuccess, notify } = useApp();
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('admin123');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [showPw, setShowPw] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,7 +44,7 @@ export const LoginView: React.FC = () => {
       loginSuccess(res.access_token, res.user);
       notify(lang === 'ar' ? `مرحباً ${res.user.full_name_ar}` : `Welcome back, ${res.user.full_name_en}`, 'success');
     } catch (err: any) {
-      setError(err.message || 'Login failed');
+      setError(loginErrorText(err?.message || '', lang === 'ar'));
     } finally {
       setLoading(false);
     }
@@ -39,7 +53,7 @@ export const LoginView: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col lg:flex-row">
       {/* Left Brand Panel */}
-      <div className="lg:w-1/2 bg-gradient-to-br from-teal-900 via-emerald-900 to-slate-950 text-white p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden">
+      <div className="order-2 lg:order-1 lg:w-1/2 bg-gradient-to-br from-teal-900 via-emerald-900 to-slate-950 text-white p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden">
         <div className="absolute -top-24 -end-24 w-96 h-96 rounded-full bg-teal-400/10 blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 -start-24 w-96 h-96 rounded-full bg-emerald-400/10 blur-3xl pointer-events-none" />
 
@@ -56,14 +70,14 @@ export const LoginView: React.FC = () => {
           <button
             type="button"
             onClick={toggleLang}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold transition cursor-pointer"
+            className="hidden lg:inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold transition cursor-pointer"
           >
             <Languages className="w-4 h-4" />
             {lang === 'en' ? 'العربية (RTL)' : 'English (LTR)'}
           </button>
         </div>
 
-        <div className="relative z-10 my-12">
+        <div className="relative z-10 my-12 hidden lg:block">
           <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-400/15 border border-teal-400/30 text-teal-200 text-xs font-semibold mb-4">
             <ShieldCheck className="w-3.5 h-3.5" />
             {lang === 'ar' ? 'الإصدار الأول • نظام إدارة الصيدليات المتكامل' : 'Version 1.0 • Complete Pharmacy Operations Suite'}
@@ -99,26 +113,40 @@ export const LoginView: React.FC = () => {
       </div>
 
       {/* Right Login Form */}
-      <div className="lg:w-1/2 bg-slate-50 flex items-center justify-center p-6 sm:p-12">
+      <div className="order-1 lg:order-2 lg:w-1/2 bg-slate-50 flex items-center justify-center p-6 sm:p-12">
         <div className="w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-200/70 p-8">
           <div className="mb-6">
+            <button
+              type="button"
+              onClick={toggleLang}
+              className="lg:hidden mb-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              <Languages className="w-3.5 h-3.5" />
+              {lang === 'en' ? 'العربية (RTL)' : 'English (LTR)'}
+            </button>
             <h2 className="text-2xl font-bold text-slate-900">{t('loginTitle')}</h2>
             <p className="text-sm text-slate-500 mt-1">{t('loginSubtitle')}</p>
           </div>
 
           {error && (
-            <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">
+            <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">
               {error}
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('username')}</label>
+              <label htmlFor="login-username" className="block text-xs font-semibold text-slate-700 mb-1.5">{t('username')}</label>
               <div className="relative">
                 <UserIcon className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
                 <input
+                  id="login-username"
                   type="text"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoFocus
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   className="w-full ps-10 pe-4 py-2.5 rounded-xl border border-slate-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 outline-none text-sm"
@@ -128,26 +156,38 @@ export const LoginView: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('password')}</label>
+              <label htmlFor="login-password" className="block text-xs font-semibold text-slate-700 mb-1.5">{t('password')}</label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  type="password"
+                  id="login-password"
+                  type={showPw ? 'text' : 'password'}
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full ps-10 pe-4 py-2.5 rounded-xl border border-slate-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 outline-none text-sm"
+                  className="w-full ps-10 pe-11 py-2.5 rounded-xl border border-slate-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 outline-none text-sm"
                   required
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPw((v) => !v)}
+                  aria-label={showPw ? (lang === 'ar' ? 'إخفاء كلمة المرور' : 'Hide password') : (lang === 'ar' ? 'إظهار كلمة المرور' : 'Show password')}
+                  aria-pressed={showPw}
+                  className="absolute end-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
             <button
               type="submit"
               disabled={loading}
+              aria-busy={loading}
               className="w-full py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition shadow-sm cursor-pointer"
             >
               {loading ? (lang === 'ar' ? 'جارٍ الدخول...' : 'Signing in...') : t('signIn')}
-              <ArrowRight className="w-4 h-4 rtl:rotate-180" />
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4 rtl:rotate-180" />}
             </button>
           </form>
 
