@@ -52,26 +52,34 @@ def _owner(user: User) -> None:
 def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int]) -> dict:
     lo = datetime.combine(first, datetime.min.time())
     hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
-    sq = db.query(Sale).filter(Sale.created_at >= lo, Sale.created_at < hi)
-    eq = db.query(Expense).filter(Expense.expense_date >= first, Expense.expense_date <= last, Expense.category != "supplier_payment")
+    # aggregate in SQL instead of loading every sale row of the month
+    sq = db.query(
+        Sale.status,
+        func.count(Sale.id),
+        func.coalesce(func.sum(Sale.total_amount), 0.0),
+        func.coalesce(func.sum(Sale.total_cost), 0.0),
+        func.coalesce(func.sum(Sale.tax_amount), 0.0),
+    ).filter(Sale.created_at >= lo, Sale.created_at < hi)
+    eq = db.query(Expense.category, func.coalesce(func.sum(Expense.amount), 0.0)).filter(
+        Expense.expense_date >= first, Expense.expense_date <= last, Expense.category != "supplier_payment"
+    )
     if branch_id:
         sq = sq.filter(Sale.branch_id == branch_id)
         eq = eq.filter(Expense.branch_id == branch_id)
-    sales = sq.all()
-    done = [s for s in sales if s.status == "completed"]
-    refunded = [s for s in sales if s.status == "refunded"]
-    revenue = sum((D(s.total_amount) for s in done), Decimal("0"))
-    cogs = sum((D(s.total_cost) for s in done), Decimal("0"))
-    tax = sum((D(s.tax_amount) for s in done), Decimal("0"))
-    by_cat: dict[str, Decimal] = {}
-    for e in eq.all():
-        by_cat[e.category] = by_cat.get(e.category, Decimal("0")) + D(e.amount)
+    invoices = refunded_count = 0
+    revenue = cogs = tax = refunded_total = Decimal("0")
+    for status, n, amt, cost, taxamt in sq.group_by(Sale.status).all():
+        if status == "completed":
+            invoices, revenue, cogs, tax = int(n), D(str(amt)), D(str(cost)), D(str(taxamt))
+        elif status == "refunded":
+            refunded_count, refunded_total = int(n), D(str(amt))
+    by_cat: dict[str, Decimal] = {cat: D(str(amt)) for cat, amt in eq.group_by(Expense.category).all()}
     opex = sum(by_cat.values(), Decimal("0"))
     gross = revenue - cogs
     return {
-        "invoices": len(done), "revenue": revenue, "cogs": cogs, "gross": gross, "tax": tax,
+        "invoices": invoices, "revenue": revenue, "cogs": cogs, "gross": gross, "tax": tax,
         "opex_by_category": by_cat, "opex": opex, "net": gross - opex,
-        "refunded_count": len(refunded), "refunded_total": sum((D(s.total_amount) for s in refunded), Decimal("0")),
+        "refunded_count": refunded_count, "refunded_total": refunded_total,
     }
 
 

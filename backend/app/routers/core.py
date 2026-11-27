@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
-from sqlalchemy import and_, false, func, or_, update
+from sqlalchemy import and_, case, false, func, or_, update
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
@@ -210,56 +210,68 @@ def dashboard_summary(
 
 
 def _sales_chart(sales_q, today: date, period: str, with_profit: bool = True) -> list:
-    """Revenue/transactions buckets for the chart. Profit rows only for the owner view."""
+    """Revenue/transactions buckets for the chart. Profit rows only for the owner view.
+    One grouped query over the whole rendered range instead of a query per bucket."""
+    if period == "daily":
+        range_start = today - timedelta(days=13)
+    elif period == "weekly":
+        range_start = today - timedelta(days=41)
+    else:
+        range_start = (today.replace(day=1) - timedelta(days=150)).replace(day=1)
+    lo = datetime.combine(range_start, datetime.min.time())
+    hi = datetime.combine(today + timedelta(days=1), datetime.min.time())
+    rows = (
+        sales_q.with_entities(
+            func.date(Sale.created_at),
+            func.count(Sale.id),
+            func.coalesce(func.sum(Sale.total_amount), 0.0),
+            func.coalesce(func.sum(Sale.total_cost), 0.0),
+        )
+        .filter(Sale.created_at >= lo, Sale.created_at < hi)
+        .group_by(func.date(Sale.created_at))
+        .all()
+    )
+    daily = {str(r[0]): (int(r[1]), D(str(r[2])), D(str(r[3]))) for r in rows}
+
+    def bucket(d0: date, d1: date):
+        n, amt, cost = 0, Decimal("0"), Decimal("0")
+        d = d0
+        while d <= d1:
+            v = daily.get(d.isoformat())
+            if v:
+                n += v[0]
+                amt += v[1]
+                cost += v[2]
+            d += timedelta(days=1)
+        row = {"sales": money_float(amt), "transactions": n}
+        if with_profit:
+            row["profit"] = money_float(amt - cost)
+        return row
+
     chart_data = []
     if period == "daily":
         for i in range(13, -1, -1):
             d = today - timedelta(days=i)
-            d_start = datetime.combine(d, datetime.min.time())
-            d_end = datetime.combine(d + timedelta(days=1), datetime.min.time())
-            day_sales = sales_q.filter(Sale.created_at >= d_start, Sale.created_at < d_end).all()
-            row = {
-                "label": d.strftime("%b %d"),
-                "sales": money_float(sum((D(s.total_amount) for s in day_sales), Decimal("0"))),
-                "transactions": len(day_sales),
-            }
-            if with_profit:
-                row["profit"] = money_float(sum((D(s.total_amount) - D(s.total_cost) for s in day_sales), Decimal("0")))
+            row = bucket(d, d)
+            row["label"] = d.strftime("%b %d")
             chart_data.append(row)
     elif period == "weekly":
         for w in range(5, -1, -1):
             end_d = today - timedelta(days=w * 7)
             start_d = end_d - timedelta(days=6)
-            w_sales = sales_q.filter(
-                Sale.created_at >= datetime.combine(start_d, datetime.min.time()),
-                Sale.created_at < datetime.combine(end_d + timedelta(days=1), datetime.min.time()),
-            ).all()
-            row = {
-                "label": f"{start_d.strftime('%b %d')}",
-                "sales": money_float(sum((D(s.total_amount) for s in w_sales), Decimal("0"))),
-                "transactions": len(w_sales),
-            }
-            if with_profit:
-                row["profit"] = money_float(sum((D(s.total_amount) - D(s.total_cost) for s in w_sales), Decimal("0")))
+            row = bucket(start_d, end_d)
+            row["label"] = f"{start_d.strftime('%b %d')}"
             chart_data.append(row)
     else:
         for m_offset in range(5, -1, -1):
             ref = today.replace(day=1) - timedelta(days=m_offset * 30)
             m_start = ref.replace(day=1)
             next_m = (m_start + timedelta(days=32)).replace(day=1)
-            m_sales = sales_q.filter(
-                Sale.created_at >= datetime.combine(m_start, datetime.min.time()),
-                Sale.created_at < datetime.combine(next_m, datetime.min.time()),
-            ).all()
-            row = {
-                "label": m_start.strftime("%b %Y"),
-                "sales": money_float(sum((D(s.total_amount) for s in m_sales), Decimal("0"))),
-                "transactions": len(m_sales),
-            }
-            if with_profit:
-                row["profit"] = money_float(sum((D(s.total_amount) - D(s.total_cost) for s in m_sales), Decimal("0")))
+            row = bucket(m_start, next_m - timedelta(days=1))
+            row["label"] = m_start.strftime("%b %Y")
             chart_data.append(row)
-    return chart_data
+    # keep the original key order: label first, then sales/transactions[/profit]
+    return [{"label": r.pop("label"), **r} for r in chart_data]
 
 
 def _recent_transactions(sales_q, limit: int = 8) -> list:
@@ -382,29 +394,41 @@ def _dashboard_data(branch_id, period, db, current_user):
     total_profit_today = money_float(sum((D(s.total_amount) - D(s.total_cost) for s in today_sales), Decimal("0")))
     transactions_today = len(today_sales)
 
-    meds = (
-        db.query(Medicine)
-        .options(joinedload(Medicine.batches).joinedload(MedicineBatch.branch))
-        .filter(Medicine.is_active == True)
-        .all()
+    # One grouped pass over batches per medicine instead of joinedloading every batch row.
+    sellable = and_(MedicineBatch.status == "active", MedicineBatch.quantity > 0, MedicineBatch.expiry_date > today)
+    bq = db.query(
+        MedicineBatch.medicine_id,
+        func.coalesce(func.sum(case((sellable, MedicineBatch.quantity), else_=0)), 0).label("avail"),
+        func.min(case((sellable, MedicineBatch.expiry_date), else_=None)).label("nearest"),
     )
-    serialized_meds = [serialize_medicine(m, branch_id) for m in meds]
-    total_medicines = len(serialized_meds)
-    total_stock_units = sum(m["available_quantity"] for m in serialized_meds)
-    low_stock_items = [m for m in serialized_meds if m["is_low_stock"]]
-    near_expiry_items = [m for m in serialized_meds if m["is_near_expiry"]]
-
-    batches_q = db.query(MedicineBatch).filter(MedicineBatch.quantity > 0)
     if branch_id:
-        batches_q = batches_q.filter(MedicineBatch.branch_id == branch_id)
-    all_batches = batches_q.all()
-    expired_batches_count = sum(1 for b in all_batches if b.expiry_date <= today or b.status == "expired")
-    near_expiry_batches_count = sum(
-        1 for b in all_batches if b.status == "active" and today < b.expiry_date <= today + timedelta(days=60)
-    )
-    inventory_value_cost = money_float(
-        sum((D(b.quantity) * D(b.purchase_price) for b in all_batches if b.status == "active" and b.expiry_date > today), Decimal("0"))
-    )
+        bq = bq.filter(MedicineBatch.branch_id == branch_id)
+    bstats = {r.medicine_id: r for r in bq.group_by(MedicineBatch.medicine_id).all()}
+
+    meds = db.query(Medicine).filter(Medicine.is_active == True).all()
+    total_medicines = len(meds)
+    total_stock_units = 0
+    low_stock_items = []
+    near_expiry_items = []
+    for m in meds:
+        st = bstats.get(m.id)
+        avail = int(st.avail) if st else 0
+        days_to = (st.nearest - today).days if st and st.nearest else None
+        total_stock_units += avail
+        if avail <= m.min_stock:
+            low_stock_items.append(m)
+        if days_to is not None and days_to <= 60:
+            near_expiry_items.append(m)
+
+    cnt_q = db.query(
+        func.coalesce(func.sum(case((or_(MedicineBatch.expiry_date <= today, MedicineBatch.status == "expired"), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(MedicineBatch.status == "active", MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= today + timedelta(days=60)), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(MedicineBatch.status == "active", MedicineBatch.expiry_date > today), MedicineBatch.quantity * MedicineBatch.purchase_price), else_=0)), 0.0),
+    ).filter(MedicineBatch.quantity > 0)
+    if branch_id:
+        cnt_q = cnt_q.filter(MedicineBatch.branch_id == branch_id)
+    expired_batches_count, near_expiry_batches_count, inv_value = cnt_q.one()
+    inventory_value_cost = money_float(D(str(inv_value)))
 
     po_q = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(["pending", "partial", "ordered"]))
     if branch_id:
@@ -466,8 +490,8 @@ def _dashboard_data(branch_id, period, db, current_user):
         },
         "sales_chart": chart_data,
         "best_sellers": best_sellers,
-        "low_stock_alerts": low_stock_items[:6],
-        "near_expiry_alerts": near_expiry_items[:6],
+        "low_stock_alerts": [serialize_medicine(m, branch_id) for m in low_stock_items[:6]],
+        "near_expiry_alerts": [serialize_medicine(m, branch_id) for m in near_expiry_items[:6]],
         "recent_transactions": [
             {
                 "id": s.id,
