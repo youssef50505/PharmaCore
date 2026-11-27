@@ -19,3 +19,8 @@ Status: reviewed = read in full. PR = fix merged. Left = reason given.
 | database.py | yes | clean | - |
 | services.py | yes | `date.today()` x4 used the server date, not the pharmacy date (UTC servers: wrong expiry day near midnight). `near_expiry_days = 60` hard-coded in `serialize_medicine`, ignores the setting | fixed: clock.today (PR in this branch). Left: near-expiry setting needs a signature change in teammate code |
 | main.py | yes | CORS was the innermost middleware, so the 409 `active_user_mismatch` and idempotency 409/422 answers had no CORS headers (cross-origin browsers could not read them) | fixed: CORS now wraps them |
+| schemas.py | yes (money and number fields) | JSON `Infinity` passed plain `ge=0` float checks on supplier payment, sale (amount, discount), medicine and batch prices, PO costs: Decimal maths crashed (500). No upper bound on those money fields | fixed: all request models inherit `_Base` (allow_inf_nan=False). Left: upper bounds (`le=MAX_MONEY`) on teammate-owned money fields (POS, medicines, purchases): a huge finite value still overflows NUMERIC on PostgreSQL (500) |
+| settings_rules.py | yes | `payroll_hours_divisor`, `overtime_multiplier_day`, `overtime_multiplier_night` were each defined twice in the dict; the second silently won | fixed: dead first copies removed, behavior unchanged (multiplier 0 to 10 stays valid) |
+| payslip.py | yes | clean | - |
+| security.py | yes | `branch_scope` checks only top-level `*branch_id` keys of JSON bodies (nested ids rely on each endpoint's own check); hard-coded `"admin"` in a few spots | left: endpoints verified in the authz hunt (#358); owner-role migration |
+| requestctx.py, errors.py, session_hooks.py, dedupe.py, search.py, search_indexes.py | yes | clean | - |
