@@ -161,10 +161,16 @@ def _by_person(db: Session, shift: Shift) -> list:
                                       Expense.created_at <= end, Expense.category != "supplier_payment").all():
         if e.recorded_by:
             row(e.recorded_by, e.session_id)["cash_expenses"] += D(e.amount)
+    # same branch rule as _figures: another branch's drawer payments are not this drawer's
     for p in db.query(SupplierPayment).filter(SupplierPayment.payment_method == "cash", SupplierPayment.paid_at >= start,
-                                              SupplierPayment.paid_at <= end).all():
+                                              SupplierPayment.paid_at <= end,
+                                              or_(SupplierPayment.branch_id == shift.branch_id, SupplierPayment.branch_id.is_(None))).all():
         if p.paid_by:
             row(p.paid_by, p.session_id)["cash_supplier_payments"] += D(p.amount)
+    # cash handed back through returns (partial or stand-alone) leaves the drawer too; _figures counts it
+    for rt in db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "cash",
+                                          SaleReturn.created_at >= start, SaleReturn.created_at <= end).all():
+        row(rt.user_id, None)["cash_refunds"] += D(rt.refund_amount)
     users = {u.id: u for u in db.query(User).filter(User.id.in_(list(acc))).all()} if acc else {}
     out = []
     for uid, r in sorted(acc.items()):
