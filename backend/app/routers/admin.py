@@ -18,6 +18,7 @@ from ..backups import (
     pg_dump_to, pg_restore_from, pg_tools_available,
 )
 from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
+from ..guards import export_guard_dependency
 from ..dedupe import pg_serialize, window_start
 from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
@@ -1363,7 +1364,7 @@ def export_report(
     lang: str = Query(default="en", pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-):
+    _guard: None = Depends(export_guard_dependency)):
     if report_type == "notifications":
         pass  # the log is scoped per user (role, branch, muted types) by visible_notifications below
     elif report_type == "attendance":
@@ -2238,7 +2239,7 @@ def export_audit_logs(
     limit: int = Query(default=5000, ge=1, le=20000),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
-):
+    _guard: None = Depends(export_guard_dependency)):
     """Download the audit trail (same filters as the viewer) as CSV or Excel. Admin only."""
     logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None, session_id).limit(limit).all()
     ar = lang == "ar"

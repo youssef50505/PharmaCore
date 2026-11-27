@@ -8,13 +8,15 @@ from starlette.background import BackgroundTask
 from ..data_export import build_export_zip
 from ..database import get_db
 from ..models import User
+from ..guards import export_guard_dependency
 from ..security import log_audit, require_roles
 
 router = APIRouter()
 
 
 @router.get("/api/admin/export/full")
-def export_full(request: Request, db: Session = Depends(get_db), current_user: User = Depends(require_roles(["admin"]))):
+def export_full(request: Request, db: Session = Depends(get_db), current_user: User = Depends(require_roles(["admin"])),
+                 _guard: None = Depends(export_guard_dependency)):
     """Owner-only zip of every table as CSV plus a manifest. Secrets (password and PIN hashes) are blanked."""
     path, manifest = build_export_zip()
     rows = sum(t["rows"] for t in manifest["tables"].values())

@@ -1,0 +1,75 @@
+"""In-process guard for expensive owner operations (data export, report/audit exports).
+
+Two limits, one shared instance for every export endpoint because they all compete for the
+same server resources (CPU, IO, the backup lock):
+
+- Concurrency: one export at a time process-wide; a second caller gets 409. Exports are
+  heavy and serialized anyway, so this stops pileups from double-clicks and parallel tabs.
+- Burst rate: a user may start at most BURST exports per WINDOW seconds (default 10/60,
+  env-tunable); beyond that they get 429 with Retry-After (RFC 6585). This bounds scripted
+  hammering without blocking legitimate quick sequences (CSV then XLSX, or re-exporting
+  after changing a setting), which the test suite exercises.
+
+Every caller is an authenticated admin on their own server and the login throttle already
+covers unauthenticated abuse, so a generous burst limit plus strict serialization is the
+right balance for a single-process deployment. The server is single-process (the backup
+scheduler and sweepers already assume that); on multi-worker deploys this still bounds
+each worker."""
+import os
+import threading
+import time
+from collections import deque
+
+from fastapi import Depends, HTTPException
+
+from .models import User
+from .security import get_current_user
+
+
+class ExpensiveOpGuard:
+    def __init__(self, name: str, burst: int, window_sec: float):
+        self.name = name
+        self.burst = burst
+        self.window_sec = window_sec
+        self._lock = threading.Lock()
+        self._starts: dict[int, deque] = {}
+
+    def acquire(self, user_id: int) -> None:
+        now = time.monotonic()
+        starts = self._starts.setdefault(user_id, deque())
+        while starts and now - starts[0] >= self.window_sec:
+            starts.popleft()
+        if len(starts) >= self.burst:
+            retry = max(1, int(self.window_sec - (now - starts[0])) + 1)
+            raise HTTPException(
+                status_code=429,
+                detail="Too many exports in a short time. Please wait and try again.",
+                headers={"Retry-After": str(retry)},
+            )
+        if not self._lock.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="Another export is running right now. Try again in a moment.")
+        starts.append(now)
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def reset(self) -> None:
+        """Tests only: clear the rate memory. Never clears a held lock."""
+        self._starts.clear()
+
+
+# one shared instance: every export endpoint competes for the same server resources
+export_guard = ExpensiveOpGuard(
+    "exports",
+    burst=int(os.getenv("PHARMACORE_EXPORT_BURST", "10")),
+    window_sec=float(os.getenv("PHARMACORE_EXPORT_WINDOW_SEC", "60")),
+)
+
+
+def export_guard_dependency(current_user: User = Depends(get_current_user)):
+    """Acquire the shared export guard for the duration of the request (released after the response)."""
+    export_guard.acquire(current_user.id)
+    try:
+        yield
+    finally:
+        export_guard.release()

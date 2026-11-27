@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from openpyxl import load_workbook  # noqa: E402
 
 from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.guards import export_guard  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 from app.services import build_excel_report, build_pdf_report, shape_ar  # noqa: E402
@@ -35,6 +36,10 @@ class ExportTests(unittest.TestCase):
             r = cls.client.post("/api/auth/login", json={"username": u, "password": p})
             assert r.status_code == 200, r.text
             cls.tok[role] = r.json()["access_token"]
+
+    def setUp(self):
+        # export rate-limit memory is process-wide state; isolate it per test
+        export_guard.reset()
 
     @classmethod
     def tearDownClass(cls):

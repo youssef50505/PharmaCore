@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from sqlalchemy import text  # noqa: E402
+
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, AuditLog, SystemSetting, WorkSession  # noqa: E402
@@ -41,6 +43,18 @@ class SessionApiTests(unittest.TestCase):
         S.reset_sweep_throttle()
         db = SessionLocal()
         db.query(Attendance).delete()
+        # New in 0006: audit/history rows point at the session, so clear the pointers before
+        # deleting sessions in this fixture (the app itself never deletes a work session).
+        for _t, _cols in (
+            ("audit_logs", "session_id"),
+            ("sales", "session_id"),
+            ("expenses", "session_id"),
+            ("supplier_payments", "session_id"),
+            ("stock_movements", "session_id"),
+            ("cash_out_requests", "session_id"),
+        ):
+            db.execute(text(f"UPDATE {_t} SET {_cols} = NULL"))
+        db.execute(text("UPDATE shifts SET opened_session_id = NULL, closed_session_id = NULL"))
         db.query(WorkSession).delete()
         db.merge(SystemSetting(key="shared_device_mode", value="true"))
         db.merge(SystemSetting(key="session_idle_lock_minutes", value="10"))
@@ -215,7 +229,10 @@ class SessionApiTests(unittest.TestCase):
         def go(_):
             return self.c.post("/api/auth/login", json={"username": "cashier", "password": "cash123"}, headers={"X-Device-Id": "pc9"}).status_code
         for _round in range(3):
-            db = SessionLocal(); db.query(Attendance).delete(); db.query(WorkSession).delete(); db.commit(); db.close()
+            db = SessionLocal(); db.query(Attendance).delete();
+            db.execute(text("UPDATE audit_logs SET session_id = NULL")); db.execute(text("UPDATE sales SET session_id = NULL"));
+            db.execute(text("UPDATE shifts SET opened_session_id = NULL, closed_session_id = NULL"))
+            db.query(WorkSession).delete(); db.commit(); db.close()
             with ThreadPoolExecutor(8) as ex:
                 codes = list(ex.map(go, range(8)))
             self.assertEqual(set(codes), {200})
