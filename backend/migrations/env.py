@@ -21,6 +21,14 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    # A caller (tests, tooling) may hand in its own connection to migrate a private database.
+    provided = config.attributes.get("connection")
+    if provided is not None:
+        context.configure(connection=provided, target_metadata=target_metadata,
+                          render_as_batch=IS_SQLITE, compare_type=True)
+        with context.begin_transaction():
+            context.run_migrations()
+        return
     with engine.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata,
                           render_as_batch=IS_SQLITE, compare_type=True)
