@@ -89,14 +89,26 @@ export const SecurityBackupPage: React.FC = () => {
   const loadSeq = useRef(0);
   const load = async () => {
     const mine = ++loadSeq.current;
-    const [l, b] = await Promise.all([
-      apiRequest<any[]>(`/api/security/audit-logs?${buildQs({ limit: String(PAGE_SIZE) })}`),
-      apiRequest<any[]>('/api/security/backups'),
-    ]);
-    if (mine !== loadSeq.current) return;
-    setLogs(l);
-    setHasMore(l.length >= PAGE_SIZE);
-    setBackups(b);
+    try {
+      const [l, b] = await Promise.all([
+        apiRequest<any[]>(`/api/security/audit-logs?${buildQs({ limit: String(PAGE_SIZE) })}`),
+        apiRequest<any[]>('/api/security/backups'),
+      ]);
+      if (mine !== loadSeq.current) return;
+      setLogs(l);
+      setHasMore(l.length >= PAGE_SIZE);
+      setBackups(b);
+    } catch (err: any) {
+      if (mine === loadSeq.current) notify(err.message, 'error');
+    }
+  };
+
+  const download = async (path: string, filename: string) => {
+    try {
+      await apiDownload(path, filename);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
   };
 
   const loadMore = async () => {
@@ -154,21 +166,23 @@ export const SecurityBackupPage: React.FC = () => {
     }
   };
 
-  const restoreBackup = async (filename: string) => {
+  const restoreBackup = (filename: string) => {
     if (!window.confirm(lang === 'ar'
       ? `استعادة من ${filename}؟ هيتبدل كل قاعدة البيانات الحالية (بيتحفظ نسخة أمان).`
       : `Restore ${filename}? The whole current database will be replaced (a safety copy is kept).`)) return;
-    try {
-      // The server asks for the exact filename back, so a restore can never fire by accident.
-      await apiRequest(`/api/security/restore/${encodeURIComponent(filename)}`, {
-        method: 'POST',
-        body: JSON.stringify({ confirm: filename }),
-      });
-      notify(lang === 'ar' ? `تمت الاستعادة من ${filename}. جارٍ التحديث...` : `Restored ${filename}. Refreshing...`, 'info');
-      setTimeout(() => window.location.reload(), 1000);
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        // The server asks for the exact filename back, so a restore can never fire by accident.
+        await apiRequest(`/api/security/restore/${encodeURIComponent(filename)}`, {
+          method: 'POST',
+          body: JSON.stringify({ confirm: filename }),
+        });
+        notify(lang === 'ar' ? `تمت الاستعادة من ${filename}. جارٍ التحديث...` : `Restored ${filename}. Refreshing...`, 'info');
+        setTimeout(() => window.location.reload(), 1000);
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   const sevBadge = (s: string) =>
@@ -235,7 +249,7 @@ export const SecurityBackupPage: React.FC = () => {
                 </div>
                 <div className="flex gap-2">
                   <button
-                    onClick={() => apiDownload(`/api/security/backup/download/${encodeURIComponent(b.filename)}`, b.filename)}
+                    onClick={() => download(`/api/security/backup/download/${encodeURIComponent(b.filename)}`, b.filename)}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-slate-200 font-bold text-slate-700 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" /> {lang === 'ar' ? 'تحميل' : 'Download'}
@@ -260,13 +274,13 @@ export const SecurityBackupPage: React.FC = () => {
           {lang === 'ar' ? 'سجل التدقيق والنشاطات الأمنية' : 'System Audit Trail'}
           <span className="ms-auto flex gap-1.5">
             <button
-              onClick={() => apiDownload(`/api/security/audit-logs/export?${buildQs({ fmt: 'csv', lang })}`, 'pharmacore_audit_log.csv')}
+              onClick={() => download(`/api/security/audit-logs/export?${buildQs({ fmt: 'csv', lang })}`, 'pharmacore_audit_log.csv')}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer"
             >
               <FileDown className="w-3.5 h-3.5" /> CSV
             </button>
             <button
-              onClick={() => apiDownload(`/api/security/audit-logs/export?${buildQs({ fmt: 'xlsx', lang })}`, 'pharmacore_audit_log.xlsx')}
+              onClick={() => download(`/api/security/audit-logs/export?${buildQs({ fmt: 'xlsx', lang })}`, 'pharmacore_audit_log.xlsx')}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" /> Excel

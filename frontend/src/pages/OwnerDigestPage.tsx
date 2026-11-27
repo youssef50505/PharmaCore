@@ -31,10 +31,13 @@ export const OwnerDigestPage: React.FC = () => {
   useEffect(() => {
     setLoading(true);
     const qs = `?period=${period}${branchId ? `&branch_id=${branchId}` : ''}`;
-    apiRequest<Digest>(`/api/kpi/owner-digest${qs}`)
+    // a newer period/branch (or leaving the screen) cancels this request, so a slow older answer cannot replace newer data
+    const ctl = new AbortController();
+    apiRequest<Digest>(`/api/kpi/owner-digest${qs}`, { signal: ctl.signal })
       .then(setData)
-      .catch(() => setData(null))
-      .finally(() => setLoading(false));
+      .catch((e: any) => { if (e?.name !== 'AbortError') setData(null); })
+      .finally(() => { if (!ctl.signal.aborted) setLoading(false); });
+    return () => ctl.abort();
   }, [period, branchId, tick]);
 
   const Stat = ({ icon: Icon, title, value, sub, tone }: { icon: any; title: string; value: string; sub?: string; tone?: string }) => (

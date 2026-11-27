@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { matchesSearch } from '../searchText';
+import { csvCell } from '../csvCell';
+import { useSubmitGuard } from '../useSubmitGuard';
 import { Plus, FileDown } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { apiDownload, apiRequest } from '../api';
@@ -20,7 +22,7 @@ export const FinancePage: React.FC = () => {
   const [fCat, setFCat] = useState('');
   const [fText, setFText] = useState('');
   const [expForm, setExpForm] = useState({
-    branch_id: selectedBranchId || branches[0]?.id || 1,
+    branch_id: 0, // 0 = not chosen: the default is worked out from the live branch list (see expBranchId)
     category: 'utilities',
     description: '',
     amount: 500,
@@ -30,6 +32,7 @@ export const FinancePage: React.FC = () => {
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const guard = useSubmitGuard();
   const [tick, setTick] = useState(0);
   const retry = () => { setErr(''); setTick((t) => t + 1); };
   const load = async () => {
@@ -54,9 +57,8 @@ export const FinancePage: React.FC = () => {
     (!fCat || e.category === fCat) && (!fText || matchesSearch(e.description, fText)));
   const shownTotal = shownExpenses.reduce((a: number, e: any) => a + Number(e.amount || 0), 0);
   const exportCsv = () => {
-    const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = [['date', 'branch', 'category', 'description', 'method', 'amount'].join(',')].concat(
-      shownExpenses.map((e: any) => [e.expense_date, e.branch_name_en, e.category, e.description, e.payment_method, e.amount].map(q).join(',')));
+      shownExpenses.map((e: any) => [e.expense_date, e.branch_name_en, e.category, e.description, e.payment_method, e.amount].map(csvCell).join(',')));
     const blob = new Blob(['\ufeff' + rows.join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = 'expenses.csv'; a.click(); URL.revokeObjectURL(a.href);
@@ -77,9 +79,21 @@ export const FinancePage: React.FC = () => {
     }
   };
 
+  const exportFinancialPdf = async () => {
+    const qs = new URLSearchParams({ report_type: 'financial', fmt: 'pdf', lang });
+    if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+    try {
+      await apiDownload(`/api/reports/export?${qs.toString()}`, 'financial_report.pdf');
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  // The branch the expense form shows: the one picked, else the selected branch, else the first one in the list.
+  const expBranchId = branches.some((b) => b.id === expForm.branch_id) ? expForm.branch_id : selectedBranchId || branches[0]?.id || 0;
+
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving) return;
     if (!expForm.description.trim()) {
       notify(tr('Write a description for the expense.', 'اكتب وصف للمصروف.'), 'error');
       return;
@@ -88,20 +102,22 @@ export const FinancePage: React.FC = () => {
       notify(tr('Enter an amount of 0.01 or more.', 'اكتب مبلغ صحيح (0.01 أو أكتر).'), 'error');
       return;
     }
-    setSaving(true);
-    try {
-      await apiRequest('/api/finance/expenses', {
-        method: 'POST',
-        body: JSON.stringify({ ...expForm, branch_id: Number(expForm.branch_id), amount: Number(expForm.amount) }),
-      });
-      notify(tr('Expense recorded', 'تم تسجيل المصروف'));
-      setExpForm({ ...expForm, description: '', amount: 500 });
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    } finally {
-      setSaving(false);
-    }
+    await guard(async () => {
+      setSaving(true);
+      try {
+        await apiRequest('/api/finance/expenses', {
+          method: 'POST',
+          body: JSON.stringify({ ...expForm, branch_id: expBranchId, amount: Number(expForm.amount) }),
+        });
+        notify(tr('Expense recorded', 'تم تسجيل المصروف'));
+        setExpForm({ ...expForm, description: '', amount: 500 });
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      } finally {
+        setSaving(false);
+      }
+    });
   };
 
   const pnl = data?.pnl || {};
@@ -138,7 +154,7 @@ export const FinancePage: React.FC = () => {
           <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={dTo} onChange={(e) => setDTo(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
         </div>
         <button
-          onClick={() => apiDownload('/api/reports/export?report_type=financial&fmt=pdf', 'financial_report.pdf')}
+          onClick={exportFinancialPdf}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer"
         >
           <FileDown className="w-4 h-4" />
@@ -244,7 +260,7 @@ export const FinancePage: React.FC = () => {
             {lang === 'ar' ? 'تسجيل مصروف جديد' : 'Record Operating Expense'}
           </h3>
           <form onSubmit={handleAddExpense} className="space-y-3 text-sm">
-            <select aria-label={tr('Branch', 'الفرع')} value={expForm.branch_id} onChange={(e) => setExpForm({ ...expForm, branch_id: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+            <select aria-label={tr('Branch', 'الفرع')} value={expBranchId} onChange={(e) => setExpForm({ ...expForm, branch_id: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
               {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
             </select>
             <select aria-label={tr('Category', 'التصنيف')} value={expForm.category} onChange={(e) => setExpForm({ ...expForm, category: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
