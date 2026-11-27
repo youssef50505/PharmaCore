@@ -2,10 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { CalendarDays, AlertTriangle, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { useAbortSignal, useMountSignal } from '../useAbortSignal';
 import { DAY_AR, DAY_EN, RotaSlot, WEEK_ORDER } from '../components/MyRota';
 
 export const RotaPage: React.FC = () => {
   const { lang, notify } = useApp();
+  const nextSignal = useAbortSignal();
+  const mountSignal = useMountSignal();
   const ar = lang === 'ar';
   const [users, setUsers] = useState<any[]>([]);
   const [slots, setSlots] = useState<RotaSlot[]>([]);
@@ -13,16 +16,18 @@ export const RotaPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
+    const signal = nextSignal();
     try {
-      const r = await apiRequest<{ entries: RotaSlot[] }>('/api/rota');
+      const r = await apiRequest<{ entries: RotaSlot[] }>('/api/rota', { signal });
       setSlots(Array.isArray(r?.entries) ? r.entries : []);
     } catch (e: any) {
+      if (e?.name === 'AbortError') return;
       notify(e.message, 'error');
     }
   };
   useEffect(() => {
     load();
-    apiRequest<any[]>('/api/users').then((u) => setUsers(u.filter((x) => x.is_active !== false))).catch(() => setUsers([]));
+    apiRequest<any[]>('/api/users', { signal: mountSignal }).then((u) => setUsers(u.filter((x) => x.is_active !== false))).catch((e) => { if (e?.name !== 'AbortError') setUsers([]); });
   }, []);
 
   const add = async () => {
