@@ -23,6 +23,8 @@ def test_today_matches_now_date():
 
 
 def test_independent_of_server_timezone():
+    if not hasattr(time, "tzset"):
+        pytest.skip("time.tzset is POSIX-only")
     old = os.environ.get("TZ")
     try:
         for tz in ("UTC", "America/Los_Angeles", "Pacific/Auckland"):

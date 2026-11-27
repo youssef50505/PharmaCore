@@ -27,14 +27,19 @@ _PATCHED = []
 
 
 def setUpModule():
+    _ORIGINAL.dispose()
+    engine.dispose()
     for mod in list(sys.modules.values()):
         if mod is not None and getattr(mod, "engine", None) is _ORIGINAL and mod.__name__.split(".")[0] in ("app", "migrations", "env"):
             _PATCHED.append(mod)
             mod.engine = engine
+    dbm.SessionLocal.configure(bind=engine)
 
 
 def tearDownModule():
     engine.dispose()
+    _ORIGINAL.dispose()
+    dbm.SessionLocal.configure(bind=_ORIGINAL)
     for mod in _PATCHED:
         mod.engine = _ORIGINAL
     _PATCHED.clear()
@@ -57,10 +62,17 @@ def backups():
 class SafeUpgradeTests(unittest.TestCase):
     def setUp(self):
         engine.dispose()
+        _ORIGINAL.dispose()
+        dbm.engine.dispose()
         for p in list(TMP.glob("app.db*")):
             p.unlink()
         for p in backups():
             p.unlink()
+
+    def tearDown(self):
+        engine.dispose()
+        _ORIGINAL.dispose()
+        dbm.engine.dispose()
 
     def legacy_db(self, stamp=None):
         Base.metadata.create_all(engine)

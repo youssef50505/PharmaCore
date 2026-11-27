@@ -20,13 +20,20 @@ from app.core import database as _dbm
 from app.modules.platform.backups import create_backup_file
 from app.modules.platform.system_status import migration_state
 
-ROOT = Path(__file__).resolve().parents[3]
+def _resolve_root() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parents[3]
+
+
+ROOT = _resolve_root()
 BASELINE = "0001_baseline"
 
 
 def _cfg() -> Config:
-    c = Config(str(ROOT / "alembic.ini"))
-    c.set_main_option("script_location", str(ROOT / "migrations"))
+    root = _resolve_root() if (getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")) else ROOT
+    c = Config(str(root / "alembic.ini"))
+    c.set_main_option("script_location", str(root / "migrations"))
     return c
 
 
@@ -72,5 +79,10 @@ def run(check_only: bool = False, out=print) -> int:
     return 0
 
 
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    return run(check_only="--check" in args)
+
+
 if __name__ == "__main__":
-    sys.exit(run(check_only="--check" in sys.argv[1:]))
+    sys.exit(main())

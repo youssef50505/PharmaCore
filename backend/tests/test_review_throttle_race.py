@@ -45,6 +45,8 @@ class ThrottleRace(unittest.TestCase):
         self.assertEqual(security.failed_login_count("race-key"), 2)
 
     def test_secret_key_file_mode(self):
+        if sys.platform == "win32":
+            self.skipTest("POSIX 0o077 mode bits not enforced on Windows NTFS")
         f = security.DATA_DIR / ".secret_key"
         if f.exists():
             self.assertEqual(f.stat().st_mode & 0o077, 0)
