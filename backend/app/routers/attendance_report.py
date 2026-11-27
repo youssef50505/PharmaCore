@@ -257,6 +257,14 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             e["advance_lines"] = d["lines"]
             if "total_pay" in e:
                 e["pay_after_advances"] = round(e["total_pay"] - float(d["deduction"]), 2)
+        from .rota import compare_rows  # owner only: scheduled-vs-actual from the weekly rota
+        rota = {r["user_id"]: r for r in compare_rows(db, f"{y:04d}-{m:02d}", grace)["employees"]}
+        for e in out:
+            r = rota.get(e["user_id"])
+            e["rota_scheduled_hours"] = r["scheduled_so_far"] if r else None
+            e["rota_difference"] = r["difference"] if r else None
+            e["rota_late_count"] = r["late_count"] if r else None
+            e["rota_absent_count"] = r["absent_count"] if r else None
     return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
 
 

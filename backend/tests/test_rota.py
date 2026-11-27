@@ -18,6 +18,13 @@ from app.models import Attendance, AuditLog, Leave, RotaEntry, User  # noqa: E40
 from app.seed import seed_database  # noqa: E402
 
 
+def _xlsx_text(data: bytes) -> bytes:
+    import io
+    import zipfile
+    z = zipfile.ZipFile(io.BytesIO(data))
+    return b"".join(z.read(n) for n in z.namelist() if n.endswith(".xml"))
+
+
 class RotaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -187,6 +194,33 @@ class RotaTests(unittest.TestCase):
         self.assertEqual(self.c.get("/api/rota/compare", headers=self.h["cashier"]).status_code, 403)
         self.assertEqual(self.c.get("/api/rota/compare?month=2026-13", headers=self.h["admin"]).status_code, 400)
         self.assertEqual(self.c.get("/api/rota/compare?month=bad", headers=self.h["admin"]).status_code, 422)
+
+    def test_attendance_report_and_export_carry_rota_columns_for_owner_only(self):
+        self.add(self.cashier, 0, "09:00", "17:00")
+        db = SessionLocal()
+        db.query(RotaEntry).update({"created_at": datetime(2026, 1, 1)})
+        db.query(Attendance).delete()
+        u = db.query(User).filter(User.id == self.cashier).first()
+        db.add(Attendance(user_id=self.cashier, branch_id=u.branch_id or 1, work_date=date(2026, 3, 2),
+                          check_in=datetime(2026, 3, 2, 9, 0), check_out=datetime(2026, 3, 2, 17, 0)))
+        db.commit()
+        db.close()
+        rep = self.c.get("/api/attendance/report?month=2026-03", headers=self.h["admin"]).json()["employees"]
+        row = [e for e in rep if e["user_id"] == self.cashier][0]
+        self.assertEqual(row["rota_scheduled_hours"], 40.0)   # 5 Mondays in March 2026
+        self.assertEqual(row["rota_difference"], -32.0)
+        self.assertEqual(row["rota_absent_count"], 4)
+        other = [e for e in rep if e["user_id"] != self.cashier][0]
+        self.assertIsNone(other["rota_difference"])
+        shift_rep = self.c.get("/api/attendance/report?month=2026-03", headers=self.h["shift"]).json()["employees"]
+        self.assertTrue(all("rota_difference" not in e for e in shift_rep))
+        for fmt in ("xlsx", "pdf"):
+            r = self.c.get(f"/api/reports/export?report_type=attendance&fmt={fmt}&month=2026-03", headers=self.h["admin"])
+            self.assertEqual(r.status_code, 200, r.text)
+        x = self.c.get("/api/reports/export?report_type=attendance&fmt=xlsx&month=2026-03", headers=self.h["admin"]).content
+        self.assertIn(b"Rota Diff", _xlsx_text(x))
+        x = self.c.get("/api/reports/export?report_type=attendance&fmt=xlsx&month=2026-03", headers=self.h["shift"]).content
+        self.assertNotIn(b"Rota Diff", _xlsx_text(x))
 
     def test_audit_log(self):
         a = self.add(self.cashier, 5, "10:00", "12:00")
