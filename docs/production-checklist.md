@@ -1,0 +1,30 @@
+# Production configuration checklist
+
+Set `PHARMACORE_STRICT_CONFIG=1` and the server refuses to start (before it touches the database)
+unless all of this is true. It is off by default so an update never stops an existing deployment from
+booting; switch it on once the checklist is met. Without it the same problems are only logged as warnings
+where a warning already existed.
+
+| Check | Setting |
+| --- | --- |
+| Fixed JWT signing key, 32+ random characters, not a placeholder | `PHARMACORE_SECRET_KEY` |
+| No demo accounts (they have known passwords) | `PHARMACORE_DEMO_DATA=0` |
+| Owner password, if set by env, is 10+ characters and not a known default | `PHARMACORE_ADMIN_PASSWORD` |
+| No DEBUG logging | `PHARMACORE_LOG_LEVEL=INFO` |
+
+Also set (warnings, not blockers): `DATABASE_URL` on PostgreSQL, real https `PHARMACORE_CORS_ORIGINS`,
+`PHARMACORE_BACKUP_KEY`.
+
+Without `PHARMACORE_SECRET_KEY` the server makes a random key and keeps it in the data folder
+(`.secret_key`, mode 600). That is fine for one server, but it is lost on a read-only host and not shared
+between hosts, so set the variable in production.
+
+## Review notes (Nov 2026)
+
+* `pip-audit` (resolved environment, 3.11): no known vulnerabilities. `npm audit --omit=dev`: 0 vulnerabilities.
+* No secrets in tracked source. The only passwords in the repo are the demo accounts in `seed.py` (seeded only
+  while `PHARMACORE_DEMO_DATA` is on, which is the default for local use) and the e2e tests that log in with them.
+* `docker-compose.yml` already requires `POSTGRES_PASSWORD` and `PHARMACORE_SECRET_KEY` and defaults demo data off.
+* `deploy/smoke.sh` falls back to `admin123` when no password is passed; that is only for a local demo run.
+* Outdated but not vulnerable (majors, not upgraded here): @vitejs/plugin-react 4.7 (6.x), lucide-react 0.511 (1.x),
+  recharts 2.15 (3.x), typescript 5.8 (7.x), vite 6.4 (8.x). The fastapi/starlette upgrade stays in draft PR #277.

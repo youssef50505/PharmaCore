@@ -17,7 +17,7 @@ from .routers import admin, advances, attendance_report, core, leaves, operation
 from .routers import daily_closing, data_export as data_export_router, system_status as system_status_router
 from .routers import report_extras
 from .security import branch_scope
-from .config_checks import deployment_warnings
+from .config_checks import blocking_config_errors, deployment_warnings, strict_enabled
 from .logging_setup import configure_logging
 from .system_status import record_server_error
 from .seed import _demo_enabled, seed_database
@@ -119,6 +119,14 @@ def _merge_cashier_into_assistant():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    problems = blocking_config_errors(
+        IS_SQLITE, _demo_enabled(), os.getenv("PHARMACORE_SECRET_KEY", ""), os.getenv("PHARMACORE_ADMIN_PASSWORD", ""),
+        os.getenv("PHARMACORE_LOG_LEVEL", ""), strict_enabled(os.getenv("PHARMACORE_STRICT_CONFIG")),
+    )
+    if problems:
+        for p_ in problems:
+            logger.error("CONFIG ERROR: %s", p_)
+        raise RuntimeError("Refusing to start (PHARMACORE_STRICT_CONFIG=1): " + " | ".join(problems))
     Base.metadata.create_all(bind=engine)
     _apply_safe_sqlite_migrations()
     _merge_cashier_into_assistant()
