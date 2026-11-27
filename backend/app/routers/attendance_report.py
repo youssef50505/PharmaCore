@@ -77,15 +77,18 @@ def _pay_block(db, u: User, hours: float) -> dict:
     limit = u.overtime_limit_hours
     ot_hours = max(0.0, hours - limit) if limit else 0.0
     regular_hours = hours - ot_hours
+    regular_pay = round(hourly * regular_hours, 2)
+    overtime_pay = round(hourly * mult * ot_hours, 2)
     return {
         "salary": round(u.salary or 0.0, 2),
         "hourly_rate": round(hourly, 2),
         "overtime_limit_hours": limit,
         "overtime_multiplier": mult,
         "overtime_paid_hours": round(ot_hours, 2),
-        "regular_pay": round(hourly * regular_hours, 2),
-        "overtime_pay": round(hourly * mult * ot_hours, 2),
-        "total_pay": round(hourly * regular_hours + hourly * mult * ot_hours, 2),
+        "regular_pay": regular_pay,
+        "overtime_pay": overtime_pay,
+        # the total is the sum of the printed (rounded) lines, so a payslip always adds up
+        "total_pay": round(regular_pay + overtime_pay, 2),
     }
 
 
