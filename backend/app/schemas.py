@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime
 from typing import List, Optional
 from pydantic import BaseModel, Field, field_validator
@@ -311,7 +312,7 @@ class UserUpdate(BaseModel):
 
 class PayrollBonusIn(BaseModel):
     user_id: int
-    month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     amount: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     note: str = Field(default="", max_length=255)
 
@@ -320,6 +321,16 @@ class PermissionOverridesUpdate(BaseModel):
     """Per-employee permission keys granted (allow) or taken away (deny) on top of the role."""
     allow: List[str] = []
     deny: List[str] = []
+
+
+def _check_phone(cls, v):
+    """Digits (Arabic-Indic or Latin), spaces, + - ( ) only, up to 40 characters; blank is fine."""
+    if v is None or v.strip() == "":
+        return "" if v is not None else v
+    v = v.strip()
+    if not re.fullmatch(r"[\d+\-\s()]{1,40}", v):
+        raise ValueError("invalid phone")
+    return v
 
 
 class BranchCreate(BaseModel):
@@ -331,6 +342,7 @@ class BranchCreate(BaseModel):
     manager_name: str = Field(default="", max_length=120)
 
     _trim = field_validator("name_en", "name_ar", mode="after")(_strip_required)
+    _phone = field_validator("phone", mode="after")(_check_phone)
 
 
 class BranchUpdate(BaseModel):
@@ -341,6 +353,8 @@ class BranchUpdate(BaseModel):
     phone: Optional[str] = Field(default=None, max_length=40)
     manager_name: Optional[str] = Field(default=None, max_length=120)
     is_active: Optional[bool] = None
+
+    _phone = field_validator("phone", mode="after")(_check_phone)
 
 
 class StockTransferCreate(BaseModel):
