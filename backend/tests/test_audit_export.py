@@ -63,6 +63,23 @@ class AuditViewerTests(unittest.TestCase):
         empty = self.c.get("/api/security/audit-logs?branch_id=99999", headers=self.h["admin"]).json()
         self.assertEqual(empty, [])
 
+    def test_export_has_session_column_and_cashout_group(self):
+        from app.security import log_audit
+        db = SessionLocal()
+        try:
+            u = db.query(User).filter(User.username == "pharmacist").first()
+            log_audit(db, "SHIFT_CASH_OUT_REQUESTED", "cash_out_request", "1", "waiting 500", user=u)
+            log_audit(db, "SALE_COMPLETED", "sale", "9", "other", user=u)
+            db.commit()
+        finally:
+            db.close()
+        csv = self.c.get("/api/security/audit-logs/export?fmt=csv&group=cashouts", headers=self.h["admin"]).content.decode("utf-8")
+        self.assertIn('"IP","Session"', csv)
+        self.assertIn("SHIFT_CASH_OUT_REQUESTED", csv)
+        self.assertNotIn("SALE_COMPLETED", csv)
+        none_csv = self.c.get("/api/security/audit-logs/export?fmt=csv&session_id=999999", headers=self.h["admin"]).content.decode("utf-8")
+        self.assertIn("No records found", none_csv)
+
     def test_export_csv_and_xlsx(self):
         self._make_a_log()
         csv = self.c.get("/api/security/audit-logs/export?fmt=csv", headers=self.h["admin"])
