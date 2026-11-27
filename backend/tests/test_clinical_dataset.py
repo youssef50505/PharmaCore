@@ -360,6 +360,9 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
         self.assertEqual(body["review_status"], "pending_pharmacist_review")
+        self.assertIn("not yet been reviewed", body["notice_en"])
+        self.assertRegex(body["notice_ar"], _ARABIC)
+        self.assertNotRegex(body["notice_en"].lower(), r"guarantee|safe\b")
         self.assertEqual(body["counts"]["interaction_rules"], len(ds.DDI_RULES))
         self.assertEqual({s["id"] for s in body["sources"]}, set(ds.SOURCES))
 
