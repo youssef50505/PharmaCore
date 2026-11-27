@@ -23,6 +23,8 @@ export async function apiRequest<T = any>(
   const token = getStoredToken();
   const headers: Record<string, string> = {
     ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+    // tell the backend which language to answer errors in (app UI language, not the browser's)
+    'Accept-Language': localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar',
     ...(options.headers as Record<string, string> | undefined),
   };
   if (token) {

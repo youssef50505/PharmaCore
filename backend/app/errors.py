@@ -6,6 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .i18n import localize_detail
 from .requestctx import current_request_id
 
 _MESSAGES = {
@@ -62,10 +63,12 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
-    """Same JSON shape as the default handler, plus the request id for support lookups."""
+    """Same JSON shape as the default handler, plus the request id for support lookups.
+    Error details are translated to Arabic when the caller asked for it (see app/i18n.py);
+    the English default, status codes and machine-code details are unchanged."""
     return JSONResponse(
         status_code=exc.status_code,
-        content={"detail": exc.detail, "request_id": current_request_id()},
+        content={"detail": localize_detail(exc.detail, request), "request_id": current_request_id()},
         headers=getattr(exc, "headers", None),
     )
 
