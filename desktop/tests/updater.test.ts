@@ -117,7 +117,7 @@ describe('DesktopUpdater with a latest.yml feed', () => {
 describe('release configuration', () => {
   it('publishes to the same feed the app reads, with a stable installer name', () => {
     const config = require('../electron-builder.config.cjs');
-    expect(config.publish).toEqual([{ provider: 'generic', url: DEFAULT_UPDATE_FEED_URL }]);
+    expect(config.publish).toEqual([{ provider: 'generic', url: DEFAULT_UPDATE_FEED_URL, channel: 'latest' }]);
     expect(config.artifactName).toBe('PharmaCore-ERP-Setup-${version}.${ext}');
   });
 

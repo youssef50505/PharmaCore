@@ -47,8 +47,8 @@ const updateFeedUrl =
 module.exports = {
   appId: 'com.pharmacore.desktop',
   artifactName: 'PharmaCore-ERP-Setup-${version}.${ext}',
-  // Publishing is done by .github/workflows/desktop-release.yml; this only makes electron-builder write latest.yml.
-  publish: [{ provider: 'generic', url: updateFeedUrl }],
+  // Publishing is done by .github/workflows/desktop-release.yml; this only makes electron-builder write latest.yml. channel 'latest' keeps the file name latest.yml for -rc versions too (default would be rc1.yml).
+  publish: [{ provider: 'generic', url: updateFeedUrl, channel: 'latest' }],
   productName: 'PharmaCore ERP',
   directories: {
     output: 'release',
