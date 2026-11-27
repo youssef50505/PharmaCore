@@ -223,6 +223,16 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "permission_days": permission_list,
             **(_pay_block(db, u, hours) if current_user.role == "admin" else {}),
         })
+    if current_user.role == "admin" and out:
+        from .advances import month_deductions  # owner only: advances are never shown to a shift manager
+        ded = month_deductions(db, [e["user_id"] for e in out], f"{y:04d}-{m:02d}")
+        for e in out:
+            d = ded[e["user_id"]]
+            e["advance_deduction"] = float(d["deduction"])
+            e["advance_outstanding"] = float(d["outstanding"])
+            e["advance_lines"] = d["lines"]
+            if "total_pay" in e:
+                e["pay_after_advances"] = round(e["total_pay"] - float(d["deduction"]), 2)
     return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
 
 

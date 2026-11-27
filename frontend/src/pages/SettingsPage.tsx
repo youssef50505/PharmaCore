@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Save, Languages } from 'lucide-react';
+import { Save, Languages, ShieldCheck, Check, X } from 'lucide-react';
 import { apiRequest } from '../api';
 import { shrinkImage } from '../components/MedImage';
 import { useApp } from '../context/AppContext';
+import { translate } from '../i18n';
 
 const SHARED_DEVICE_TOGGLES = [
   { key: 'shared_device_mode', en: 'Shared device mode', ar: 'وضع الجهاز المشترك', hintEn: 'One computer: login = check-in, logout/switch/idle lock = check-out', hintAr: 'جهاز واحد: الدخول = حضور، والخروج أو التبديل أو القفل = انصراف' },
@@ -79,6 +80,12 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const [matrix, setMatrix] = useState<any>(null);
+  useEffect(() => {
+    if (user?.role === 'admin') apiRequest('/api/security/role-matrix').then(setMatrix).catch(() => setMatrix(null));
+  }, [user?.role]);
+  const t = (k: string) => translate(lang, k);
+
   const [drivers, setDrivers] = useState<any[]>([]);
   const [drvName, setDrvName] = useState('');
   const [drvPhone, setDrvPhone] = useState('');
@@ -127,6 +134,7 @@ export const SettingsPage: React.FC = () => {
             </div>
             <input
               ref={logoRef}
+              aria-label={lang === 'ar' ? 'شعار الصيدلية' : 'Pharmacy logo'}
               type="file"
               accept="image/*"
               className="hidden"
@@ -154,51 +162,51 @@ export const SettingsPage: React.FC = () => {
 
         <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
           <div>
-            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'اسم الصيدلية (إنجليزي)' : 'Pharmacy Name (English)'}</label>
-            <input value={settings.pharmacy_name_en || ''} onChange={(e) => setField('pharmacy_name_en', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <label htmlFor="set-field-1" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'اسم الصيدلية (إنجليزي)' : 'Pharmacy Name (English)'}</label>
+            <input id="set-field-1" value={settings.pharmacy_name_en || ''} onChange={(e) => setField('pharmacy_name_en', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'اسم الصيدلية (عربي)' : 'Pharmacy Name (Arabic)'}</label>
-            <input value={settings.pharmacy_name_ar || ''} onChange={(e) => setField('pharmacy_name_ar', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <label htmlFor="set-field-2" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'اسم الصيدلية (عربي)' : 'Pharmacy Name (Arabic)'}</label>
+            <input id="set-field-2" value={settings.pharmacy_name_ar || ''} onChange={(e) => setField('pharmacy_name_ar', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'الخط الساخن / التليفون' : 'Hotline / Phone'}</label>
-            <input value={settings.phone || ''} onChange={(e) => setField('phone', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <label htmlFor="set-field-3" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'الخط الساخن / التليفون' : 'Hotline / Phone'}</label>
+            <input id="set-field-3" value={settings.phone || ''} onChange={(e) => setField('phone', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رقم التسجيل الضريبي' : 'Tax Registration ID'}</label>
-            <input value={settings.tax_number || ''} onChange={(e) => setField('tax_number', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+            <label htmlFor="set-field-4" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رقم التسجيل الضريبي' : 'Tax Registration ID'}</label>
+            <input id="set-field-4" value={settings.tax_number || ''} onChange={(e) => setField('tax_number', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'فترة التحذير قبل انتهاء الصلاحية (أيام)' : 'Near-Expiry Warning Window (Days)'}</label>
-            <input type="number" min={1} max={365} value={settings.near_expiry_days || '60'} onChange={(e) => setField('near_expiry_days', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <label htmlFor="set-field-5" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'فترة التحذير قبل انتهاء الصلاحية (أيام)' : 'Near-Expiry Warning Window (Days)'}</label>
+            <input id="set-field-5" type="number" min={1} max={365} value={settings.near_expiry_days || '60'} onChange={(e) => setField('near_expiry_days', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'الحد الأدنى الافتراضي للمخزون' : 'Default Min Stock Threshold'}</label>
-            <input type="number" min={0} value={settings.default_min_stock || '15'} onChange={(e) => setField('default_min_stock', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <label htmlFor="set-field-6" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'الحد الأدنى الافتراضي للمخزون' : 'Default Min Stock Threshold'}</label>
+            <input id="set-field-6" type="number" min={0} value={settings.default_min_stock || '15'} onChange={(e) => setField('default_min_stock', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تسجيل خروج تلقائي بعد (دقيقة)' : 'Auto logout after (minutes)'}</label>
-            <input type="number" min={5} max={1440} value={settings.auto_logout_minutes || '60'} onChange={(e) => setField('auto_logout_minutes', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <label htmlFor="set-field-7" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تسجيل خروج تلقائي بعد (دقيقة)' : 'Auto logout after (minutes)'}</label>
+            <input id="set-field-7" type="number" min={5} max={1440} value={settings.auto_logout_minutes || '60'} onChange={(e) => setField('auto_logout_minutes', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'سياسة تسعير البيع' : 'Selling price policy'}</label>
-            <select value={settings.pricing_policy || 'default_price'} onChange={(e) => setField('pricing_policy', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+            <label htmlFor="set-field-8" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'سياسة تسعير البيع' : 'Selling price policy'}</label>
+            <select id="set-field-8" value={settings.pricing_policy || 'default_price'} onChange={(e) => setField('pricing_policy', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
               <option value="default_price">{lang === 'ar' ? 'سعر الدواء الثابت' : 'Fixed medicine price'}</option>
               <option value="batch_price">{lang === 'ar' ? 'سعر التشغيلة (لو متسجل)' : 'Batch price (when set)'}</option>
             </select>
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رسوم المحافظ الإلكترونية (%)' : 'E-wallet fee (%)'}</label>
-            <input type="number" min={0} max={100} step="0.1" dir="ltr" value={settings.wallet_fee_pct ?? '1'} onChange={(e) => setField('wallet_fee_pct', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <label htmlFor="set-field-9" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رسوم المحافظ الإلكترونية (%)' : 'E-wallet fee (%)'}</label>
+            <input id="set-field-9" type="number" min={0} max={100} step="0.1" dir="ltr" value={settings.wallet_fee_pct ?? '1'} onChange={(e) => setField('wallet_fee_pct', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div className="sm:col-span-2">
-            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تذييل الفاتورة (إنجليزي)' : 'Receipt Footer (English)'}</label>
-            <input value={settings.receipt_footer_en || ''} onChange={(e) => setField('receipt_footer_en', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <label htmlFor="set-field-10" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تذييل الفاتورة (إنجليزي)' : 'Receipt Footer (English)'}</label>
+            <input id="set-field-10" value={settings.receipt_footer_en || ''} onChange={(e) => setField('receipt_footer_en', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div className="sm:col-span-2">
-            <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تذييل الفاتورة (عربي)' : 'Receipt Footer (Arabic)'}</label>
-            <input value={settings.receipt_footer_ar || ''} onChange={(e) => setField('receipt_footer_ar', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <label htmlFor="set-field-11" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تذييل الفاتورة (عربي)' : 'Receipt Footer (Arabic)'}</label>
+            <input id="set-field-11" value={settings.receipt_footer_ar || ''} onChange={(e) => setField('receipt_footer_ar', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
 
           {user?.role === 'admin' && (
@@ -241,6 +249,7 @@ export const SettingsPage: React.FC = () => {
                 {lang === 'ar' ? 'أقل فرق في الدرج يتنبّه عليه (ج.م)' : 'Smallest drawer difference to alert on (EGP)'}
               </span>
               <input
+                aria-label={lang === 'ar' ? 'أقل فرق في الدرج يتنبّه عليه' : 'Smallest drawer difference to alert on'}
                 type="number"
                 min="0"
                 step="0.5"
@@ -259,6 +268,41 @@ export const SettingsPage: React.FC = () => {
             <Save className="w-4 h-4" />
             {lang === 'ar' ? 'حفظ قواعد التنبيهات' : 'Save alert rules'}
           </button>
+        </div>
+      )}
+      {user?.role === 'admin' && matrix && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-6">
+          <div className="flex items-center gap-2 mb-1">
+            <ShieldCheck className="w-5 h-5 text-teal-700" />
+            <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'مصفوفة الصلاحيات' : 'Permissions Matrix'}</h3>
+          </div>
+          <p className="text-xs text-slate-500 mb-4">
+            {lang === 'ar'
+              ? 'ملخص للقراءة فقط: كل دور يقدر يفتح إيه ويعمل إيه. التعديل الفردي بيتم من صفحة الموظفين.'
+              : 'Read-only summary of what each role can open and do. Per-person overrides are managed from the Employees page.'}
+          </p>
+          <div className="space-y-3">
+            {Object.entries(matrix.roles as Record<string, any>).map(([role, perms]: [string, any]) => (
+              <div key={role} className="rounded-xl border border-slate-200/80 bg-slate-50 p-3">
+                <div className="font-bold text-slate-800 text-sm mb-2">{t(`role_${role}`)}</div>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {(perms.pages as string[]).map((p) => (
+                    <span key={p} className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 text-[11px] font-semibold whitespace-nowrap">{t(`nav_${p}`)}</span>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                  {(matrix.capabilities as string[]).map((cap) => (
+                    <div key={cap} className="flex items-center gap-1.5">
+                      {perms[cap]
+                        ? <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        : <X className="w-3.5 h-3.5 text-slate-300 shrink-0" />}
+                      <span className={perms[cap] ? 'text-slate-700' : 'text-slate-400'}>{t(`cap_${cap}`)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
       {user?.role === 'admin' && (
@@ -288,6 +332,7 @@ export const SettingsPage: React.FC = () => {
               <div key={n.key} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
                 <span className="font-semibold text-slate-800">{lang === 'ar' ? n.ar : n.en}</span>
                 <input
+                  aria-label={lang === 'ar' ? n.ar : n.en}
                   type="number"
                   min={n.min}
                   max={n.max}
@@ -313,8 +358,8 @@ export const SettingsPage: React.FC = () => {
         <h3 className="font-bold text-slate-900 mb-1">سواقين التوصيل</h3>
         <p className="text-xs text-slate-500 mb-4">القايمة اللي بتظهر في الفاتورة عند اختيار "توصيل"</p>
         <form onSubmit={addDriver} className="flex flex-wrap gap-2 mb-4">
-          <input required dir="auto" value={drvName} onChange={(e) => setDrvName(e.target.value)} placeholder="اسم السائق *" className="flex-1 min-w-[160px] px-3 py-2 rounded-xl border border-slate-200 text-sm" />
-          <input dir="ltr" value={drvPhone} onChange={(e) => setDrvPhone(e.target.value)} placeholder="التليفون" className="w-40 px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+          <input required aria-label="اسم السائق" dir="auto" value={drvName} onChange={(e) => setDrvName(e.target.value)} placeholder="اسم السائق *" className="flex-1 min-w-[160px] px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+          <input aria-label="التليفون" dir="ltr" value={drvPhone} onChange={(e) => setDrvPhone(e.target.value)} placeholder="التليفون" className="w-40 px-3 py-2 rounded-xl border border-slate-200 text-sm" />
           <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">إضافة سائق</button>
         </form>
         <div className="divide-y divide-slate-100">

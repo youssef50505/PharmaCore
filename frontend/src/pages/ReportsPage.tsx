@@ -17,7 +17,7 @@ const REPORT_EXPORTS = [
 ];
 
 export const ReportsPage: React.FC = () => {
-  const { user, lang, pick, money, selectedBranchId, notify } = useApp();
+  const { user, lang, pick, money, selectedBranchId, notify, t } = useApp();
   const [data, setData] = useState<any>(null);
   const [anFrom, setAnFrom] = useState(() => {
     const d = new Date();
@@ -122,7 +122,7 @@ export const ReportsPage: React.FC = () => {
             <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-800">
                 {lang === 'ar' ? 'تقرير الحضور (شيت المرتبات)' : 'Attendance (payroll sheet)'}
-                <input type="month" value={attMonth} onChange={(e) => setAttMonth(e.target.value)} className="mt-1 block px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-normal" />
+                <input type="month" aria-label={lang === 'ar' ? 'الشهر' : 'Month'} value={attMonth} onChange={(e) => setAttMonth(e.target.value)} className="mt-1 block px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-normal" />
               </div>
               <div className="flex gap-1.5 shrink-0">
                 <button
@@ -178,9 +178,9 @@ export const ReportsPage: React.FC = () => {
               {lang === 'ar' ? `آخر ${n} يوم` : `Last ${n} days`}
             </button>
           ))}
-          <input type="date" value={anFrom} onChange={(e) => setAnFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+          <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={anFrom} onChange={(e) => setAnFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
           <span className="text-slate-400">→</span>
-          <input type="date" value={anTo} onChange={(e) => setAnTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+          <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={anTo} onChange={(e) => setAnTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
         </div>
       </div>
 
@@ -359,9 +359,9 @@ export const ReportsPage: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center gap-2 text-xs">
-              <input type="date" value={empFrom} onChange={(e) => setEmpFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+              <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={empFrom} onChange={(e) => setEmpFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
               <span className="text-slate-400">→</span>
-              <input type="date" value={empTo} onChange={(e) => setEmpTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+              <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={empTo} onChange={(e) => setEmpTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
             </div>
           </div>
           <div className="overflow-x-auto">
@@ -381,7 +381,7 @@ export const ReportsPage: React.FC = () => {
                   <tr key={e.user_id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3">
                       <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                      <div className="text-[11px] text-slate-400 uppercase">{e.role}</div>
+                      <div className="text-[11px] text-slate-400 uppercase">{t(`role_${e.role}`)}</div>
                     </td>
                     <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{e.transactions}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-slate-600 whitespace-nowrap">{money(e.avg_ticket)}</td>
@@ -437,7 +437,7 @@ export const ReportsPage: React.FC = () => {
               <div key={idx} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                  <div className="text-slate-400 uppercase">{e.role} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
+                  <div className="text-slate-400 uppercase">{t(`role_${e.role}`)} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
                 </div>
                 <div className="font-extrabold text-teal-700">{money(e.revenue)}</div>
               </div>

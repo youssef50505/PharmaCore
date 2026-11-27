@@ -69,6 +69,11 @@ export async function apiRequest<T = any>(
     throw new Error(msg);
   }
 
+  // someone started or stopped working (shift open/close/handover, switch, lock, logout): refresh the "who is on" chip now
+  if ((options.method || 'GET').toUpperCase() === 'POST' && /^\/api\/(shifts\/(open|\d+\/(close|reopen|handover))|auth\/(switch|logout)|sessions\/(lock|unlock))/.test(path)) {
+    window.dispatchEvent(new Event('pharmacore:sessions-changed'));
+  }
+
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {
     return res.json() as Promise<T>;

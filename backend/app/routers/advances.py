@@ -30,6 +30,10 @@ class SkipIn(BaseModel):
     reason: str = Field(default="", max_length=255)
 
 
+class SettleIn(BaseModel):
+    period: str = Field(pattern=r"^\d{4}-\d{2}$")
+
+
 class CancelIn(BaseModel):
     reason: str = Field(default="", max_length=255)
 
@@ -144,3 +148,41 @@ def cancel_advance(advance_id: int, payload: CancelIn, request: Request, db: Ses
               f"Cancelled advance #{adv.id} with {left} still outstanding. {payload.reason.strip()}".strip(), user=current_user, severity="warning", request=request)
     db.commit()
     return _row(_load(db, adv.id))
+
+
+def month_deductions(db: Session, user_ids: list[int], period: str) -> dict[int, dict]:
+    """Per employee: this month's installments (due or already paid, not skipped) and the outstanding balance.
+    Used by the payroll report (owner only)."""
+    out: dict[int, dict] = {uid: {"deduction": D(0), "outstanding": D(0), "lines": []} for uid in user_ids}
+    advs = (db.query(EmployeeAdvance).options(joinedload(EmployeeAdvance.schedule))
+            .filter(EmployeeAdvance.user_id.in_(user_ids), EmployeeAdvance.status != "cancelled").all()) if user_ids else []
+    for a in advs:
+        o = out[a.user_id]
+        for i in a.schedule:
+            if i.status == "due":
+                o["outstanding"] += D(i.amount)
+            if i.period == period and i.status in ("due", "paid"):
+                o["deduction"] += D(i.amount)
+                o["lines"].append({"advance_id": a.id, "period": i.period, "amount": i.amount, "status": i.status, "note": a.note})
+    return out
+
+
+@router.post("/api/advances/settle")
+def settle_month(payload: SettleIn, request: Request, db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
+    """After the month's payroll is final: mark that month's due installments paid. Fully repaid advances become settled."""
+    total = D(0)
+    count = 0
+    advs = db.query(EmployeeAdvance).options(joinedload(EmployeeAdvance.schedule)).filter(EmployeeAdvance.status == "active").all()
+    for a in advs:
+        for i in a.schedule:
+            if i.period == payload.period and i.status == "due":
+                i.status = "paid"
+                total += D(i.amount)
+                count += 1
+        if not any(i.status == "due" for i in a.schedule):
+            a.status = "settled"
+    if count:
+        log_audit(db, "ADVANCE_MONTH_SETTLED", "employee_advance", payload.period,
+                  f"Marked {count} installment(s) paid for {payload.period}, total {money_float(total)}.", user=current_user, request=request)
+    db.commit()
+    return {"period": payload.period, "settled_installments": count, "total": money_float(total)}
