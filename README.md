@@ -119,7 +119,7 @@ Frontend:
 cd frontend
 npm run build        # type check + production build
 npm run test         # vitest
-npm run test:e2e     # playwright (needs the API and UI running, see frontend/playwright.config.ts)
+npm run test:e2e     # playwright (starts the API and the UI itself, see frontend/playwright.config.ts)
 ```
 
 ## Contributing
