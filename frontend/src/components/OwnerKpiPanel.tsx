@@ -1,0 +1,82 @@
+import React, { useEffect, useState } from 'react';
+import { apiRequest } from '../api';
+import { useApp } from '../context/AppContext';
+
+interface Day { revenue: number; invoices: number; avg_ticket: number }
+interface Kpi {
+  today: Day; yesterday: Day; last_week: Day;
+  vs_yesterday_pct: number | null; vs_last_week_pct: number | null;
+  payment_split: { cash: number; card: number; other: number; cash_pct: number; card_pct: number };
+  top_staff: { user_id: number; name_ar: string; name_en: string; role: string; total: number; invoices: number }[];
+  shift_variance: { closed_shifts: number; net_difference: number; shifts_with_difference: number; worst_difference: number };
+}
+
+const pct = (v: number | null) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v}%`);
+const tone = (v: number | null) => (v == null ? 'text-slate-400' : v >= 0 ? 'text-emerald-700' : 'text-rose-700');
+
+/** Owner-only KPI strip at the top of the dashboard. Read only; low stock comes from the existing dashboard summary. */
+export const OwnerKpiPanel: React.FC = () => {
+  const { lang, money, selectedBranchId, setPage } = useApp();
+  const ar = lang === 'ar';
+  const [k, setK] = useState<Kpi | null>(null);
+  const [low, setLow] = useState<number | null>(null);
+
+  useEffect(() => {
+    const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
+    apiRequest<Kpi>(`/api/kpi/owner${qs}`).then(setK).catch(() => setK(null));
+    apiRequest<any>(`/api/dashboard/summary${qs}`).then((r) => setLow(r?.kpis?.low_stock_count ?? null)).catch(() => setLow(null));
+  }, [selectedBranchId]);
+
+  if (!k) return null;
+  const sv = k.shift_variance;
+  const card = 'bg-white rounded-2xl border border-slate-200 p-4';
+  return (
+    <section data-testid="owner-kpi" aria-label={ar ? 'مؤشرات المالك' : 'Owner KPIs'} className="space-y-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {[
+          { label: ar ? 'النهارده' : 'Today', d: k.today, p: null as number | null, sub: '' },
+          { label: ar ? 'امبارح' : 'Yesterday', d: k.yesterday, p: k.vs_yesterday_pct, sub: ar ? 'النهارده مقارنة بامبارح' : 'today vs yesterday' },
+          { label: ar ? 'نفس اليوم الأسبوع اللي فات' : 'Same day last week', d: k.last_week, p: k.vs_last_week_pct, sub: ar ? 'النهارده مقارنة بيه' : 'today vs that day' },
+        ].map((c) => (
+          <div key={c.label} className={card}>
+            <div className="text-xs text-slate-500">{c.label}</div>
+            <div className="text-2xl font-extrabold mt-1"><span dir="ltr" className="inline-block">{money(c.d.revenue)}</span></div>
+            <div className="text-[11px] text-slate-500 mt-1">{c.d.invoices} {ar ? 'فاتورة' : 'invoices'} • {ar ? 'متوسط' : 'avg'} <span dir="ltr" className="inline-block">{money(c.d.avg_ticket)}</span></div>
+            {c.sub && <div className={`text-sm font-bold mt-2 ${tone(c.p)}`}><span dir="ltr" className="inline-block">{pct(c.p)}</span> <span className="text-[11px] font-normal text-slate-500">{c.sub}</span></div>}
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className={card}>
+          <div className="text-xs text-slate-500 mb-2">{ar ? 'كاش مقابل كارت النهارده' : 'Cash vs card today'}</div>
+          <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden flex" role="img" aria-label={`cash ${k.payment_split.cash_pct}%`}>
+            <div className="bg-teal-600" style={{ width: `${k.payment_split.cash_pct}%` }} />
+            <div className="bg-sky-500" style={{ width: `${k.payment_split.card_pct}%` }} />
+          </div>
+          <div className="flex justify-between text-xs mt-2">
+            <span>{ar ? 'كاش' : 'Cash'} <b dir="ltr" className="inline-block">{k.payment_split.cash_pct}%</b> <span dir="ltr" className="inline-block text-slate-500">{money(k.payment_split.cash)}</span></span>
+            <span>{ar ? 'كارت' : 'Card'} <b dir="ltr" className="inline-block">{k.payment_split.card_pct}%</b> <span dir="ltr" className="inline-block text-slate-500">{money(k.payment_split.card)}</span></span>
+          </div>
+        </div>
+        <div className={card}>
+          <div className="text-xs text-slate-500 mb-2">{ar ? 'أعلى الموظفين مبيعا النهارده' : 'Top staff by sales today'}</div>
+          <ol className="space-y-1 text-sm">
+            {k.top_staff.length === 0 && <li className="text-slate-400 text-xs">{ar ? 'لسه مفيش مبيعات' : 'No sales yet'}</li>}
+            {k.top_staff.map((s, i) => (
+              <li key={s.user_id} className="flex justify-between gap-2"><span className="truncate">{i + 1}. {ar ? s.name_ar || s.name_en : s.name_en}</span><b dir="ltr" className="inline-block">{money(s.total)}</b></li>
+            ))}
+          </ol>
+        </div>
+        <div className={card}>
+          <div className="text-xs text-slate-500 mb-2">{ar ? 'فرق الدرج آخر 7 أيام' : 'Drawer variance, last 7 days'}</div>
+          <div className={`text-2xl font-extrabold ${sv.net_difference < 0 ? 'text-rose-700' : sv.net_difference > 0 ? 'text-amber-700' : 'text-emerald-700'}`}><span dir="ltr" className="inline-block">{money(sv.net_difference)}</span></div>
+          <div className="text-[11px] text-slate-500 mt-1">{sv.closed_shifts} {ar ? 'شيفت مقفول' : 'closed shifts'} • {sv.shifts_with_difference} {ar ? 'فيهم فرق' : 'with a difference'} • {ar ? 'أكبر فرق' : 'worst'} <span dir="ltr" className="inline-block">{money(sv.worst_difference)}</span></div>
+        </div>
+        <button type="button" onClick={() => setPage('inventory')} className={`${card} text-start cursor-pointer hover:border-teal-300`}>
+          <div className="text-xs text-slate-500 mb-2">{ar ? 'أدوية ناقصة' : 'Low stock items'}</div>
+          <div className={`text-3xl font-extrabold ${low ? 'text-amber-700' : 'text-emerald-700'}`}>{low ?? '—'}</div>
+        </button>
+      </div>
+    </section>
+  );
+};
