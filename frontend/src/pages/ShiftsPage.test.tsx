@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { ShiftsPage } from './ShiftsPage';
 
@@ -151,5 +151,30 @@ describe('ShiftsPage cash-out approval', () => {
     expect(screen.queryByRole('button', { name: /Approve|موافقة/ })).toBeNull();
     expect(screen.getByRole('button', { name: /Cancel request|إلغاء الطلب/ })).toBeTruthy();
     expect(screen.getByTestId('cashout-threshold-hint').textContent).toMatch(/200/);
+  });
+});
+
+describe('ShiftsPage A4 close summary', () => {
+  it('owner opens a closed shift summary with per-person rows and requests', async () => {
+    const closed = { id: 4, status: 'closed', opened_at: '2026-11-26T08:00:00', closed_at: '2026-11-26T16:00:00', opened_by: { en: 'A', ar: 'أ' }, closed_by: { en: 'A', ar: 'أ' }, expected_cash: 100, counted_cash: 100, difference: 0, cash_outs: [], can_reopen: false };
+    const slip = {
+      shift_id: 4, branch_name_en: 'Main', branch_name_ar: 'ر', opened_at: closed.opened_at, closed_at: closed.closed_at, opened_by: closed.opened_by, closed_by: closed.closed_by,
+      invoices: 1, sales_total: 50, by_method: [], counted_cash: 100, cash_outs: [], opening_cash: 50, expected_cash: 100, difference: 0,
+      by_person: [{ user_id: 2, name: { en: 'Omar', ar: 'عمر' }, session_ids: [1], cash_sales: 50, cash_refunds: 0, cash_expenses: 0, cash_supplier_payments: 0, net: 50 }],
+      cash_out_requests: [{ id: 1, description: 'boxes', amount: 50, by: { en: 'Sara', ar: 'سارة' }, status: 'expired', decision_note: '' }],
+    };
+    const user = { id: 1, username: 'admin', full_name_en: 'T', full_name_ar: 'ت', role: 'admin', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true, see_expected_cash: true } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/summary')) return Promise.resolve(json(200, slip));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift: null, can_open: true }));
+      if (url.includes('/api/shifts')) return Promise.resolve(json(200, [closed]));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+    fireEvent.click(await screen.findByTestId('print-a4'));
+    await waitFor(() => expect(screen.getByTestId('slip-by-person')).toBeTruthy());
+    expect(screen.getByTestId('slip-requests').textContent).toMatch(/boxes/);
   });
 });
