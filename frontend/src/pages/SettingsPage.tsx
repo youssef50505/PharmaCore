@@ -4,6 +4,7 @@ import { apiRequest } from '../api';
 import { shrinkImage } from '../components/MedImage';
 import { useApp } from '../context/AppContext';
 import { useAbortSignal, useMountSignal } from '../useAbortSignal';
+import { useSubmitGuard } from '../useSubmitGuard';
 import { translate } from '../i18n';
 
 const SHARED_DEVICE_TOGGLES = [
@@ -29,25 +30,31 @@ export const SettingsPage: React.FC = () => {
   const mountSignal = useMountSignal();
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  // Saves fall back to defaults for missing keys, so they stay off until the real values have been read.
+  const [loaded, setLoaded] = useState(false);
+  const guard = useSubmitGuard();
 
   useEffect(() => {
-    apiRequest<Record<string, string>>('/api/settings', { signal: mountSignal }).then(setSettings).catch((e) => { if (e?.name !== 'AbortError') notify(e?.message || 'تعذر تحميل الإعدادات', 'error'); });
+    apiRequest<Record<string, string>>('/api/settings', { signal: mountSignal }).then((s) => { setSettings(s); setLoaded(true); }).catch((e) => { if (e?.name !== 'AbortError') notify(e?.message || 'تعذر تحميل الإعدادات', 'error'); });
   }, []);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
-    try {
-      await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings }) });
-      notify(lang === 'ar' ? 'تم حفظ الإعدادات بنجاح' : 'System settings updated');
-    } catch (err: any) {
-      notify(err.message, 'error');
-    } finally {
-      setSaving(false);
-    }
+    if (!loaded) return;
+    await guard(async () => {
+      setSaving(true);
+      try {
+        await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings }) });
+        notify(lang === 'ar' ? 'تم حفظ الإعدادات بنجاح' : 'System settings updated');
+      } catch (err: any) {
+        notify(err.message, 'error');
+      } finally {
+        setSaving(false);
+      }
+    });
   };
 
-  const saveSharedDevice = async () => {
+  const saveSharedDevice = () => loaded ? guard(async () => {
     const body: Record<string, string> = {};
     SHARED_DEVICE_TOGGLES.forEach((t) => { body[t.key] = settings[t.key] ?? 'false'; });
     SHARED_DEVICE_NUMBERS.forEach((n) => { body[n.key] = settings[n.key] ?? n.fallback; });
@@ -57,9 +64,9 @@ export const SettingsPage: React.FC = () => {
     } catch (err: any) {
       notify(err.message, 'error');
     }
-  };
+  }) : undefined;
 
-  const saveAlertRules = async () => {
+  const saveAlertRules = () => loaded ? guard(async () => {
     const keys = [...ALERT_RULES.map((r) => r.key), 'shift_difference_threshold', 'cash_out_approval_threshold'];
     const body: Record<string, string> = {};
     keys.forEach((k) => { body[k] = settings[k] ?? (k === 'cash_out_approval_threshold' ? '200' : '1'); });
@@ -69,7 +76,7 @@ export const SettingsPage: React.FC = () => {
     } catch (err: any) {
       notify(err.message, 'error');
     }
-  };
+  }) : undefined;
 
   const logoRef = React.useRef<HTMLInputElement>(null);
   const saveLogo = async (value: string) => {
@@ -237,7 +244,7 @@ export const SettingsPage: React.FC = () => {
             <div className="sm:col-span-2 pt-2">
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || !loaded}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
               >
                 <Save className="w-4 h-4" />
@@ -302,7 +309,8 @@ export const SettingsPage: React.FC = () => {
           <button
             type="button"
             onClick={saveAlertRules}
-            className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+            disabled={!loaded}
+            className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed\"
           >
             <Save className="w-4 h-4" />
             {lang === 'ar' ? 'حفظ قواعد التنبيهات' : 'Save alert rules'}
@@ -386,7 +394,8 @@ export const SettingsPage: React.FC = () => {
           <button
             type="button"
             onClick={saveSharedDevice}
-            className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+            disabled={!loaded}
+            className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed\"
           >
             <Save className="w-4 h-4" />
             {lang === 'ar' ? 'حفظ إعدادات الجهاز المشترك' : 'Save shared device settings'}

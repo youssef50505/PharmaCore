@@ -9,6 +9,9 @@ import { Skeleton } from '../components/Skeleton';
 import { DialogBox } from '../components/DialogBox';
 import { BranchOwnerPanel } from '../components/BranchOwnerPanel';
 
+const EMPTY_BRANCH_FORM = { name_en: '', name_ar: '', code: '', address: '', phone: '', manager_name: '' };
+const EMPTY_TRANSFER_FORM = { from_branch_id: 0, to_branch_id: 0, medicine_id: '', quantity: 5, notes: '' };
+
 export const BranchesPage: React.FC = () => {
   const { user, lang, pick, money, branches, refreshGlobal, notify } = useApp();
   const guard = useSubmitGuard();
@@ -18,17 +21,15 @@ export const BranchesPage: React.FC = () => {
   const [loadError, setLoadError] = useState(false);
   const [branchModal, setBranchModal] = useState(false);
   const [detail, setDetail] = useState<BranchItem | null>(null);
-  const [branchForm, setBranchForm] = useState({ name_en: '', name_ar: '', code: '', address: '', phone: '', manager_name: '' });
-  const [trForm, setTrForm] = useState({
-    from_branch_id: branches[0]?.id || 1,
-    to_branch_id: branches[1]?.id || 2,
-    medicine_id: '',
-    quantity: 5,
-    notes: '',
-  });
+  const [branchForm, setBranchForm] = useState(EMPTY_BRANCH_FORM);
+  // 0 means "not chosen yet": the branches may still be loading, so the defaults are worked out from the live list below.
+  const [trForm, setTrForm] = useState(EMPTY_TRANSFER_FORM);
 
   const activeBranches = branches.filter((b) => b.is_active !== false);
-  const sameBranch = Number(trForm.from_branch_id) === Number(trForm.to_branch_id);
+  const isActive = (id: number) => activeBranches.some((b) => b.id === id);
+  const fromBranchId = isActive(trForm.from_branch_id) ? trForm.from_branch_id : activeBranches[0]?.id ?? 0;
+  const toBranchId = isActive(trForm.to_branch_id) ? trForm.to_branch_id : activeBranches.find((b) => b.id !== fromBranchId)?.id ?? 0;
+  const sameBranch = fromBranchId === toBranchId;
 
   const load = async () => {
     try {
@@ -58,6 +59,7 @@ export const BranchesPage: React.FC = () => {
         await apiRequest('/api/branches', { method: 'POST', body: JSON.stringify(branchForm) });
         notify(lang === 'ar' ? 'تم إنشاء الفرع' : 'Branch created');
         setBranchModal(false);
+        setBranchForm(EMPTY_BRANCH_FORM);
         await refreshGlobal();
       } catch (err: any) {
         notify(err.message, 'error');
@@ -72,14 +74,15 @@ export const BranchesPage: React.FC = () => {
         const res = await apiRequest<{ transfer_number: string }>('/api/branches/transfers', {
           method: 'POST',
           body: JSON.stringify({
-            from_branch_id: Number(trForm.from_branch_id),
-            to_branch_id: Number(trForm.to_branch_id),
+            from_branch_id: fromBranchId,
+            to_branch_id: toBranchId,
             medicine_id: Number(trForm.medicine_id),
             quantity: Number(trForm.quantity),
             notes: trForm.notes,
           }),
         });
         notify(lang === 'ar' ? `تم تنفيذ التحويل: ${res.transfer_number}` : `Stock transfer completed: ${res.transfer_number}`);
+        setTrForm({ ...EMPTY_TRANSFER_FORM, from_branch_id: fromBranchId, to_branch_id: toBranchId });
         await Promise.all([load(), refreshGlobal()]);
       } catch (err: any) {
         notify(err.message, 'error');
@@ -151,13 +154,13 @@ export const BranchesPage: React.FC = () => {
           <form onSubmit={handleTransfer} className="space-y-3 text-sm">
             <div>
               <label className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'من فرع' : 'From Branch'}</label>
-              <select aria-label={lang === 'ar' ? 'من فرع' : 'From Branch'} value={trForm.from_branch_id} onChange={(e) => setTrForm({ ...trForm, from_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+              <select aria-label={lang === 'ar' ? 'من فرع' : 'From Branch'} value={fromBranchId} onChange={(e) => setTrForm({ ...trForm, from_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {activeBranches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
             </div>
             <div>
               <label className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'إلى فرع' : 'To Branch'}</label>
-              <select aria-label={lang === 'ar' ? 'إلى فرع' : 'To Branch'} value={trForm.to_branch_id} onChange={(e) => setTrForm({ ...trForm, to_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+              <select aria-label={lang === 'ar' ? 'إلى فرع' : 'To Branch'} value={toBranchId} onChange={(e) => setTrForm({ ...trForm, to_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {activeBranches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
             </div>
@@ -195,7 +198,7 @@ export const BranchesPage: React.FC = () => {
                   <td className="px-4 py-2.5 font-mono font-bold text-teal-700">{tr.transfer_number}</td>
                   <td className="px-4 py-2.5 font-semibold">{pick(tr.medicine_name_en, tr.medicine_name_ar)}</td>
                   <td className="px-4 py-2.5">{pick(tr.from_branch_en, tr.from_branch_ar)} {lang === 'ar' ? '←' : '→'} {pick(tr.to_branch_en, tr.to_branch_ar)}</td>
-                  <td className="px-4 py-2.5 text-center font-bold">{tr.quantity}</td>
+                  <td className="px-4 py-2.5 text-center font-bold">{formatNum(tr.quantity, lang)}</td>
                   <td className="px-4 py-2.5 text-end text-slate-400"><span dir="ltr">{new Date(tr.created_at).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></td>
                 </tr>
               ))}
