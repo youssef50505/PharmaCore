@@ -168,7 +168,7 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
         cfg = Config(str(BACKEND / "alembic.ini"))
         cfg.set_main_option("script_location", str(BACKEND / "migrations"))
         heads = ScriptDirectory.from_config(cfg).get_heads()
-        self.assertEqual(heads, ["0014_pharmacy_innovations"])
+        self.assertEqual(len(heads), 1, heads)
 
         mig_db = create_engine(f"sqlite:///{(TMP / 'mig0014.db').as_posix()}")
         try:

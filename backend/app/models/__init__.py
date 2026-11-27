@@ -8,9 +8,11 @@ from app.core.database import Base
 from app.models.base import Money, Price, local_now
 from app.models.org_users import Branch, SequenceCounter, User
 from app.models.catalog_inventory import (
+    CatalogImportRun,
     Medicine,
     MedicineBatch,
     MedicineImage,
+    MedicinePriceHistory,
     ShortageRequest,
     StockMovement,
     StockTransfer,
@@ -68,6 +70,8 @@ __all__ = [
     "Branch",
     "User",
     "Medicine",
+    "CatalogImportRun",
+    "MedicinePriceHistory",
     "MedicineImage",
     "MedicineBatch",
     "StockMovement",

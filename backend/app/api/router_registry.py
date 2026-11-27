@@ -11,6 +11,7 @@ from app.modules.analytics.api import reports
 from app.modules.auth.api import quick_switch
 from app.modules.auth.api import sessions_api
 from app.modules.auth.api import setup
+from app.modules.catalog.api import catalog_import_api
 from app.modules.catalog.api import clinical_api
 from app.modules.finance.api import einvoice_api
 from app.modules.finance.api import finance_api
@@ -61,6 +62,7 @@ ROUTERS = [
     (session_hours.router, True, True),
     (owner_kpi.router, True, True),
     (clinical_api.router, True, True),
+    (catalog_import_api.router, True, True),
     (shortages.router, True, True),
     (einvoice_api.router, True, True),
     (setup.router, False, False),

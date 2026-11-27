@@ -11,6 +11,7 @@ so they stay at the `docs/` root until those references are updated.
 - [Data integrity](architecture/data-integrity.md), [Timezone](architecture/timezone.md), [Network resilience](architecture/network-resilience.md)
 - [Payroll month lock](architecture/payroll-month-lock.md), [Shifts and drawer](architecture/shifts-and-drawer.md)
 - [Shared device mode](architecture/shared-device-mode.md), [Session attribution](architecture/session-attribution.md)
+- [Catalog import and official price list](architecture/catalog-import.md)
 - [Database load and search](architecture/database-load-and-search.md), [Backend i18n handoff](architecture/backend-i18n-handoff.md)
 - 📌 [Architecture gaps (Arabic)](architecture-gaps.md), 📌 [Accounting rules](accounting-rules.md), 📌 [Shared-device sessions contract](shared-device-sessions-contract.md)
 - 📌 [Database ERD](database-erd.md) ([.dot](database-erd.dot)), diagrams in [erd/](erd/)
