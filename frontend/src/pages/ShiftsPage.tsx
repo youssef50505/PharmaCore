@@ -357,7 +357,7 @@ export const ShiftsPage: React.FC = () => {
               <button onClick={() => setSlip(null)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{ar ? 'إغلاق' : 'Dismiss'}</button>
             </div>
           </div>
-          <div className="print-area mx-auto w-full max-w-sm bg-white border border-dashed border-slate-300 rounded-lg p-4 text-xs space-y-2 text-slate-800" dir={ar ? 'rtl' : 'ltr'}>
+          <div className={`print-area mx-auto w-full ${slip.by_person ? 'a4-slip max-w-3xl' : 'max-w-sm'} bg-white border border-dashed border-slate-300 rounded-lg p-4 text-xs space-y-2 text-slate-800`} dir={ar ? 'rtl' : 'ltr'}>
             <div className="text-center font-extrabold text-sm">{ar ? 'إيصال قفل شفت' : 'Shift closing slip'} #{slip.shift_id}</div>
             <div className="text-center text-slate-500">{pick(slip.branch_name_en, slip.branch_name_ar)}</div>
             <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
@@ -371,6 +371,30 @@ export const ShiftsPage: React.FC = () => {
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
                 <div className="font-bold">{ar ? 'مصروفات مدفوعة من الدرج' : 'Paid from the drawer'}</div>
                 {slip.cash_outs.map((c: any) => <div key={c.id} className="flex justify-between gap-2"><span>{c.description}{c.reference_no ? ` (${ar ? 'إيصال' : 'rcpt'} ${c.reference_no})` : ` (${ar ? 'بدون إيصال' : 'no receipt'})`}</span><span>{money(c.amount)}</span></div>)}
+              </div>
+            )}
+            {slip.by_person && slip.by_person.length > 0 && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-by-person">
+                <div className="font-bold">{ar ? 'حركة الدرج لكل شخص' : 'Drawer movements per person'}</div>
+                <table className="w-full text-[11px]">
+                  <thead className="text-slate-500"><tr>
+                    <th className="text-start py-1">{ar ? 'الاسم' : 'Name'}</th><th className="text-end">{ar ? 'كاش مبيعات' : 'Cash sales'}</th><th className="text-end">{ar ? 'مرتجعات' : 'Refunds'}</th><th className="text-end">{ar ? 'مصروفات' : 'Expenses'}</th><th className="text-end">{ar ? 'موردين' : 'Suppliers'}</th><th className="text-end">{ar ? 'الصافي' : 'Net'}</th>
+                  </tr></thead>
+                  <tbody>{slip.by_person.map((p: any) => (
+                    <tr key={p.user_id} className="border-t border-slate-100"><td className="py-1">{pick(p.name.en, p.name.ar)}</td><td className="text-end">{money(p.cash_sales)}</td><td className="text-end">{money(p.cash_refunds)}</td><td className="text-end">{money(p.cash_expenses)}</td><td className="text-end">{money(p.cash_supplier_payments)}</td><td className="text-end font-bold">{money(p.net)}</td></tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
+            {slip.cash_out_requests && slip.cash_out_requests.length > 0 && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-requests">
+                <div className="font-bold">{ar ? 'طلبات مصروفات الدرج (موافقة المالك)' : 'Drawer cash-out requests (owner approval)'}</div>
+                {slip.cash_out_requests.map((q: any) => (
+                  <div key={q.id} className="flex justify-between gap-2">
+                    <span>{q.description} • {pick(q.by.en, q.by.ar)}{q.decision_note ? ` • ${q.decision_note}` : ''}</span>
+                    <span className="whitespace-nowrap">{money(q.amount)} • {({ pending: ['معلق', 'Pending'], approved: ['اتوافق', 'Approved'], rejected: ['اترفض', 'Rejected'], cancelled: ['اتلغى', 'Cancelled'], expired: ['انتهى من غير موافقة (مش محسوب)', 'Expired unapproved (not counted)'] } as any)[q.status]?.[ar ? 0 : 1] || q.status}</span>
+                  </div>
+                ))}
               </div>
             )}
             <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
@@ -417,6 +441,7 @@ export const ShiftsPage: React.FC = () => {
                     <td className="px-4 py-2 whitespace-nowrap text-end text-slate-600">{money((h.cash_outs || []).reduce((a: number, c: any) => a + c.amount, 0))}</td>
                     <td className="px-4 py-2 text-slate-600">{h.difference_reason || '-'}{h.reopen_reason ? ` • ${ar ? 'اتفتح تاني: ' : 'reopened: '}${h.reopen_reason}` : ''}</td>
                     <td className="px-4 py-2 text-end">
+                      <button className="text-[11px] font-bold text-teal-700 cursor-pointer me-2" data-testid="print-a4" onClick={() => act(async () => { const r = await apiRequest<any>(`/api/shifts/${h.id}/summary`); setSlip(r); return r; }, ar ? 'ملخص القفل جاهز للطباعة' : 'Close summary ready to print')}>{ar ? 'ملخص A4' : 'A4 summary'}</button>
                       {h.can_reopen && (
                         <button className="text-[11px] font-bold text-rose-600 cursor-pointer" onClick={() => {
                           const r = window.prompt(ar ? 'سبب إعادة فتح الشفت المقفول (إجباري):' : 'Reason for reopening this locked shift (required):');

@@ -67,6 +67,10 @@ aside :focus-visible {
   }
 }
 
+/* Owner close summary prints on A4; receipts and slips keep the printer default. */
+.a4-slip { page: a4; }
+@page a4 { size: A4; margin: 12mm; }
+
 /* Recharts renders nothing inside RTL documents unless its wrapper is LTR */
 .recharts-wrapper { direction: ltr; }
 
