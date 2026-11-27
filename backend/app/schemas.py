@@ -55,8 +55,8 @@ class MedicineCreate(_Base):
     dosage_form: str = "Tablet"
     strength: str = ""
     package_size: str = ""
-    purchase_price: float = Field(ge=0)
-    selling_price: float = Field(ge=0)
+    purchase_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    selling_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     min_stock: int = Field(default=15, ge=0)
     storage_requirements: str = "Room temp (<25°C)"
     image_url: str = ""
@@ -83,8 +83,8 @@ class MedicineUpdate(_Base):
     dosage_form: Optional[str] = None
     strength: Optional[str] = None
     package_size: Optional[str] = None
-    purchase_price: Optional[float] = Field(default=None, ge=0)
-    selling_price: Optional[float] = Field(default=None, ge=0)
+    purchase_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     min_stock: Optional[int] = Field(default=None, ge=0)
     storage_requirements: Optional[str] = None
     image_url: Optional[str] = None
@@ -107,8 +107,8 @@ class BatchCreate(_Base):
     manufacture_date: Optional[date] = None
     expiry_date: date
     quantity: int = Field(gt=0)
-    purchase_price: float = Field(ge=0)
-    selling_price: Optional[float] = Field(default=None, ge=0)
+    purchase_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
 
     _trim = field_validator("batch_number", mode="after")(_strip_required)
 
@@ -178,7 +178,7 @@ class SupplierUpdate(_Base):
 class PurchaseOrderItemIn(_Base):
     medicine_id: int
     quantity_ordered: int = Field(gt=0)
-    unit_cost: float = Field(ge=0)
+    unit_cost: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
 
 
 class PurchaseOrderCreate(_Base):
@@ -195,9 +195,9 @@ class ReceivePOItemIn(_Base):
     batch_number: str = Field(min_length=1)
     manufacture_date: Optional[date] = None
     expiry_date: date
-    batch_selling_price: Optional[float] = Field(default=None, ge=0)
+    batch_selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     update_default_selling_price: bool = False
-    new_default_selling_price: Optional[float] = Field(default=None, ge=0)
+    new_default_selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
 
 
 class ReceivePORequest(_Base):
@@ -213,7 +213,7 @@ class SupplierReturnIn(_Base):
 class SupplierPaymentIn(_Base):
     supplier_id: int
     purchase_order_id: Optional[int] = None
-    amount: float = Field(gt=0)
+    amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
     payment_method: str = "bank_transfer"
     reference_no: str = ""
     notes: str = ""
@@ -241,7 +241,7 @@ class CustomerUpdate(_Base):
     allergies: Optional[str] = None
     chronic_conditions: Optional[str] = None
     notes: Optional[str] = None
-    debt_balance: Optional[float] = Field(default=None, ge=0)
+    debt_balance: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     next_refill_date: Optional[date] = None
 
 
