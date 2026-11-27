@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import JsBarcode from 'jsbarcode';
 import QRCode from 'qrcode';
 import { ScanBarcode, Printer, ShoppingCart, Search } from 'lucide-react';
-import { apiRequest } from '../api';
+import { apiRequest, fetchAllMedicines } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
 
@@ -16,7 +16,7 @@ export const BarcodeStudioPage: React.FC = () => {
   const barcodeSvgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
-    apiRequest<MedicineItem[]>('/api/medicines').then((list) => {
+    fetchAllMedicines<MedicineItem>().then((list) => {
       setMedicines(list);
       if (list.length > 0) setSelected(list[0]);
     });

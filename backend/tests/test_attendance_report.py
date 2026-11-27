@@ -17,6 +17,7 @@ from app.main import app  # noqa: E402
 from app.models import Attendance, User  # noqa: E402
 from app.routers.attendance_report import parse_schedule, parse_weekly_off  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class AttendanceReportTests(unittest.TestCase):
@@ -48,7 +49,7 @@ class AttendanceReportTests(unittest.TestCase):
         self.assertIsNone(parse_schedule("(25:00 - 17:00)"))
 
     def test_late_early_absent_and_access(self):
-        today = date.today()
+        today = clock.today()
         # a fixed past month so the result does not depend on the day the test runs
         y, m = (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
         db = SessionLocal()
@@ -90,7 +91,7 @@ class AttendanceReportTests(unittest.TestCase):
         self.assertEqual(self.c.get("/api/attendance/report", headers=self.h["cashier"]).status_code, 403)
 
     def _past_month(self):
-        today = date.today()
+        today = clock.today()
         return (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
 
     def _workday(self, y, m, start=1, off=(4,)):

@@ -24,6 +24,7 @@ from ..security import (
     verify_password,
 )
 from ..services import get_settings_dict
+from .. import clock
 
 router = APIRouter()
 
@@ -95,7 +96,7 @@ def set_pin(payload: PinSet, request: Request, db: Session = Depends(get_db), cu
     if not PIN_RE.match(payload.pin) or _weak_pin(payload.pin):
         raise HTTPException(status_code=400, detail="PIN must be 4 to 8 digits and not obvious (1234, 0000).")
     current_user.pin_hash = hash_password(payload.pin)
-    current_user.pin_set_at = datetime.now()
+    current_user.pin_set_at = clock.now()
     clear_failed_logins(f"pin:{current_user.id}")
     log_audit(db, "PIN_SET", "user", str(current_user.id), f"{current_user.username} set a quick-switch PIN.", user=current_user, request=request)
     db.commit()
@@ -190,7 +191,7 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
     # One switch at a time: parallel taps must not each open a session for the same person.
     with WRITE_LOCK:
         db.rollback()  # end the read snapshot so the session lookup sees what a parallel switch just committed
-        target.last_login = datetime.now()
+        target.last_login = clock.now()
         log_audit(
             db, "USER_SWITCH", "user", str(target.id),
             f"Switched from {current_user.username} to {target.username} on the same device ({'tap' if tap else 'pin' if payload.pin is not None else 'password'}).",

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class OwnerDigestTests(unittest.TestCase):
@@ -67,7 +68,7 @@ class OwnerDigestTests(unittest.TestCase):
             def batch(m, qty, days):
                 db.add(MedicineBatch(medicine_id=m.id, branch_id=1, batch_number="b" + m.barcode, quantity=qty,
                                      initial_quantity=qty, purchase_price=1, status="active",
-                                     expiry_date=date.today() + timedelta(days=days)))
+                                     expiry_date=clock.today() + timedelta(days=days)))
 
             batch(med("low", 5), 3, 200)
             batch(med("ok", 5), 50, 200)

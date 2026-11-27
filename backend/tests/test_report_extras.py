@@ -18,6 +18,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class ReportExtrasTests(unittest.TestCase):
@@ -47,7 +48,7 @@ class ReportExtrasTests(unittest.TestCase):
             for cat, amt, day in (("rent", 30.30, 3), ("utilities", 10.10, 9), ("salaries", 20, 28)):
                 db.add(Expense(branch_id=br.id, category=cat, description=cat + " x", amount=amt, expense_date=date(2020, 2, day)))
             db.add(Expense(branch_id=br.id, category="supplier_payment", description="not opex", amount=500, expense_date=date(2020, 2, 4)))
-            today_sale = sale(5, 90, 50, 0, datetime.now())
+            today_sale = sale(5, 90, 50, 0, clock.now())
             db.add(SaleItem(sale_id=today_sale.id, medicine_id=cls.sold_id, medicine_name_en="m", quantity=3, unit="box", unit_price=30, unit_cost=16, line_total=90))
             db.commit()
         finally:
@@ -101,13 +102,13 @@ class ReportExtrasTests(unittest.TestCase):
         d = self.c.get("/api/reports/product-movement?days=7&limit=50", headers=self.h["admin"]).json()
         db = SessionLocal()
         try:
-            since = datetime.combine(date.today() - timedelta(days=6), datetime.min.time())
+            since = datetime.combine(clock.today() - timedelta(days=6), datetime.min.time())
             items = [i for i in db.query(SaleItem).join(Sale, Sale.id == SaleItem.sale_id)
                      .filter(Sale.status == "completed", Sale.created_at >= since, SaleItem.medicine_id == self.sold_id)]
             want_rev = sum(i.line_total for i in items)
             want_profit = sum(i.line_total - i.quantity * i.unit_cost for i in items)
             want_slow = sum(b.quantity * b.purchase_price for b in db.query(MedicineBatch).filter(
-                MedicineBatch.quantity > 0, MedicineBatch.status == "active", MedicineBatch.expiry_date > date.today(),
+                MedicineBatch.quantity > 0, MedicineBatch.status == "active", MedicineBatch.expiry_date > clock.today(),
                 MedicineBatch.medicine_id.notin_([r["medicine_id"] for r in d["top"]] + [self.sold_id])))
         finally:
             db.close()

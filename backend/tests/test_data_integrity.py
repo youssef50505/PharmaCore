@@ -21,6 +21,7 @@ from app.models import (  # noqa: E402
     Shift, User,
 )
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 def login(c, u, p):
@@ -62,7 +63,7 @@ class IntegrityTests(unittest.TestCase):
         conn = engine.connect()
         conn.exec_driver_sql("PRAGMA foreign_keys=OFF")  # this connection only: the orphans below need it
         db = Session(bind=conn)
-        now = datetime.now()
+        now = clock.now()
         try:
             admin = db.query(User).filter(User.username == "admin").first()
             b = Branch(name_en="Dead", name_ar="موقوف", code="DEAD", is_active=False)
@@ -70,7 +71,7 @@ class IntegrityTests(unittest.TestCase):
             db.add(User(username="onDead", full_name_en="x", full_name_ar="x", password_hash="x", role="pharmacist", branch_id=b.id, is_active=True, salary=-5))
             db.add(Shift(branch_id=1, opened_by=admin.id, opened_at=now - timedelta(hours=3), closed_at=now - timedelta(hours=5), status="closed", opening_cash=10))
             db.add(Shift(branch_id=2, opened_by=admin.id, opened_at=now - timedelta(days=2), status="open", opening_cash=-1))
-            adv = EmployeeAdvance(user_id=admin.id, amount=300, advance_date=date.today(), installments=3)
+            adv = EmployeeAdvance(user_id=admin.id, amount=300, advance_date=clock.today(), installments=3)
             db.add(adv); db.flush()
             db.add_all([AdvanceInstallment(advance_id=adv.id, period="2026-11", amount=100), AdvanceInstallment(advance_id=adv.id, period="2026-12", amount=100)])
             db.add(AdvanceInstallment(advance_id=9999, period="2026-11", amount=5))

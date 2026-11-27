@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import and_, case, false, func, or_, update
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..concurrency import PRECONDITION_DETAIL, if_match_ok
 from ..database import WRITE_LOCK, get_db
@@ -26,6 +26,7 @@ from ..models import (
     StockMovement,
     User,
 )
+from ..search import escape_like, normalize_query
 from ..permissions import can_see_profit, effective_roles, permissions_for
 from ..schemas import MAX_MONEY, BatchCreate, LoginRequest, MedicineCreate, MedicineUpdate, SaleCreate
 from ..schemas import ChangePasswordRequest
@@ -67,6 +68,7 @@ from ..services import (
     sanitize_csv_cell,
     serialize_medicine,
 )
+from .. import clock
 
 router = APIRouter()
 
@@ -81,7 +83,7 @@ FAILED_LOGIN_NOTE_CAP = 20  # per window, across all usernames, so spraying name
 def _notify_failed_login(db: Session, uname: str) -> None:
     """One owner notification per username per window, and a global cap per window.
     Every failure is still written to the audit log; this only keeps the bell readable."""
-    since = datetime.now() - FAILED_LOGIN_NOTE_WINDOW
+    since = clock.now() - FAILED_LOGIN_NOTE_WINDOW
     base = db.query(Notification).filter(Notification.category == "security", Notification.created_at >= since,
                                          Notification.title_en == "Failed Login Attempt")
     msg = f"Failed authentication attempt for username '{uname}'."
@@ -134,7 +136,7 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     if needs_rehash(user.password_hash):
         # Upgrade an older, cheaper hash now that we hold the correct password.
         user.password_hash = hash_password(payload.password)
-    user.last_login = datetime.now()
+    user.last_login = clock.now()
     log_audit(
         db,
         action="LOGIN_SUCCESS",
@@ -349,7 +351,7 @@ def _shift_results(db: Session, current_user: User, limit: int = 7) -> list:
         q = q.filter(Shift.branch_id == current_user.branch_id)
     out = []
     for s in q.limit(limit).all():
-        end = s.closed_at or datetime.now()
+        end = s.closed_at or clock.now()
         sales = (
             db.query(Sale)
             .filter(
@@ -377,7 +379,7 @@ def _shift_results(db: Session, current_user: User, limit: int = 7) -> list:
 
 def _my_sales_dashboard(db: Session, current_user: User, period: str) -> dict:
     """Own-sales dashboard for the counter roles: only what this employee sold, never profit or cost."""
-    today = date.today()
+    today = clock.today()
     today_start = datetime.combine(today, datetime.min.time())
     sales_q = db.query(Sale).filter(Sale.status == "completed", Sale.cashier_id == current_user.id)
     today_sales = sales_q.filter(Sale.created_at >= today_start).all()
@@ -394,11 +396,11 @@ def _my_sales_dashboard(db: Session, current_user: User, period: str) -> dict:
 
 def _my_shift_dashboard(db: Session, current_user: User, period: str) -> dict:
     """Shift manager dashboard: sales totals of his own shifts only. No profit, cost or stock figures."""
-    today = date.today()
+    today = clock.today()
     today_start = datetime.combine(today, datetime.min.time())
     shifts = db.query(Shift).filter(Shift.id.in_(_own_shift_ids(db, current_user) or [0])).all()
     windows = [
-        and_(Sale.branch_id == s.branch_id, Sale.created_at >= s.opened_at, Sale.created_at <= (s.closed_at or datetime.now()))
+        and_(Sale.branch_id == s.branch_id, Sale.created_at >= s.opened_at, Sale.created_at <= (s.closed_at or clock.now()))
         for s in shifts if s.opened_at
     ]
     sales_q = db.query(Sale).filter(Sale.status == "completed", or_(*windows) if windows else false())
@@ -416,7 +418,7 @@ def _my_shift_dashboard(db: Session, current_user: User, period: str) -> dict:
 
 
 def _dashboard_data(branch_id, period, db, current_user):
-    today = date.today()
+    today = clock.today()
     today_start = datetime.combine(today, datetime.min.time())
 
     sales_q = db.query(Sale).filter(Sale.status == "completed")
@@ -562,29 +564,42 @@ def _dashboard_data(branch_id, period, db, current_user):
 # =========================
 # 3. MEDICINE MANAGEMENT
 # =========================
+MEDICINES_DEFAULT_LIMIT = 100
+MEDICINES_MAX_LIMIT = 500
+
+
 @router.get("/api/medicines")
 def list_medicines(
+    response: Response,
     search: str = Query(default=""),
     category: str = Query(default=""),
     dosage_form: str = Query(default=""),
     branch_id: Optional[int] = Query(default=None),
     include_inactive: bool = Query(default=False),
     low_stock_only: bool = Query(default=False),
+    limit: int = Query(default=MEDICINES_DEFAULT_LIMIT, ge=1, le=MEDICINES_MAX_LIMIT),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    q = db.query(Medicine).options(joinedload(Medicine.batches).joinedload(MedicineBatch.branch))
+    """One page of the catalogue, ordered by name then id (stable, so pages never overlap).
+
+    The body stays a plain list. `X-Total-Count` is the number of matches over all pages.
+    Search treats % and _ literally and reads Arabic-Indic digits as ASCII digits.
+    """
+    q = db.query(Medicine)
     if not include_inactive:
         q = q.filter(Medicine.is_active == True)
-    if search.strip():
-        like = f"%{search.strip()}%"
+    term = normalize_query(search)
+    if term:
+        like = f"%{escape_like(term)}%"
         q = q.filter(
             or_(
-                Medicine.name_en.ilike(like),
-                Medicine.name_ar.ilike(like),
-                Medicine.brand_name.ilike(like),
-                Medicine.active_ingredient.ilike(like),
-                Medicine.barcode.ilike(like),
+                Medicine.name_en.ilike(like, escape="\\"),
+                Medicine.name_ar.ilike(like, escape="\\"),
+                Medicine.brand_name.ilike(like, escape="\\"),
+                Medicine.active_ingredient.ilike(like, escape="\\"),
+                Medicine.barcode.ilike(like, escape="\\"),
             )
         )
     if category:
@@ -592,10 +607,18 @@ def list_medicines(
     if dosage_form:
         q = q.filter(Medicine.dosage_form == dosage_form)
 
-    items = [serialize_medicine(m, branch_id) for m in q.order_by(Medicine.name_en.asc()).all()]
+    load_batches = selectinload(Medicine.batches).joinedload(MedicineBatch.branch)
+    ordered = q.order_by(Medicine.name_en.asc(), Medicine.id.asc())
     if low_stock_only:
+        # "low" depends on the batches, so it is decided after loading: filter first, then page.
+        items = [serialize_medicine(m, branch_id) for m in ordered.options(load_batches).all()]
         items = [i for i in items if i["is_low_stock"]]
-    return items
+        response.headers["X-Total-Count"] = str(len(items))
+        return items[offset:offset + limit]
+
+    response.headers["X-Total-Count"] = str(q.order_by(None).count())
+    rows = ordered.options(load_batches).limit(limit).offset(offset).all()
+    return [serialize_medicine(m, branch_id) for m in rows]
 
 
 MAX_IMAGE_BYTES = 100 * 1024

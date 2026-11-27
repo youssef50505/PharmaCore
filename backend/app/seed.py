@@ -23,6 +23,7 @@ from .models import (
     User,
 )
 from .security import hash_password
+from . import clock
 
 
 def _demo_enabled() -> bool:
@@ -53,8 +54,8 @@ def seed_database(db: Session):
         _seed_minimal(db)
         return
 
-    today = date.today()
-    now = datetime.now()
+    today = clock.today()
+    now = clock.now()
 
     # 1. Branches
     branches = [

@@ -26,6 +26,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, AuditLog, Branch, SystemSetting, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 USERS = {
     "admin": ("admin", "admin123"),
@@ -247,8 +248,8 @@ class SharedDeviceFlowTests(unittest.TestCase):
     # -- lock / unlock ---------------------------------------------------
     def test_07_lock_closes_counted_time_and_rejects_token(self):
         _, h = self.login("pharmacist")
-        self.backdate_session("pharmacist", started_at=datetime.now() - timedelta(minutes=30))
-        last_activity = (datetime.now() - timedelta(minutes=5)).isoformat()
+        self.backdate_session("pharmacist", started_at=clock.now() - timedelta(minutes=30))
+        last_activity = (clock.now() - timedelta(minutes=5)).isoformat()
         r = self.c.post("/api/sessions/lock", json={"last_activity_at": last_activity}, headers=h)
         self.assertEqual(r.status_code, 200, r.text)
         row = [s for s in session_rows("pharmacist") if s.status == "locked"][-1]
@@ -307,10 +308,10 @@ class SharedDeviceFlowTests(unittest.TestCase):
     # -- idle / forgotten ------------------------------------------------
     def test_10_idle_sweeper_closes_and_stops_counting_at_grace(self):
         _, h = self.login("pharmacist")
-        last_activity = datetime.now() - timedelta(minutes=30)
+        last_activity = clock.now() - timedelta(minutes=30)
         sid = self.backdate_session(
             "pharmacist",
-            started_at=datetime.now() - timedelta(minutes=45),
+            started_at=clock.now() - timedelta(minutes=45),
             last_activity_at=last_activity,
         )
         # any sessions endpoint triggers the lazy sweeper
@@ -332,8 +333,8 @@ class SharedDeviceFlowTests(unittest.TestCase):
 
     def test_10b_timer_sweep_closes_idle_sessions_without_any_api_call(self):
         _, h = self.login("assistant")
-        last_activity = datetime.now() - timedelta(minutes=30)
-        sid = self.backdate_session("assistant", started_at=datetime.now() - timedelta(minutes=45), last_activity_at=last_activity)
+        last_activity = clock.now() - timedelta(minutes=30)
+        sid = self.backdate_session("assistant", started_at=clock.now() - timedelta(minutes=45), last_activity_at=last_activity)
         from app.sessions import run_sweep_once
         self.assertGreaterEqual(run_sweep_once(), 1)
         WorkSession = _work_session_cls()
@@ -350,10 +351,10 @@ class SharedDeviceFlowTests(unittest.TestCase):
         _, h = self.login("cashier")
         # lane A: forgotten = quiet past the idle limit AND older than max hours
         # (a session kept warm by heartbeats is never forgotten)
-        last_activity = datetime.now() - timedelta(hours=15, minutes=30)
+        last_activity = clock.now() - timedelta(hours=15, minutes=30)
         sid = self.backdate_session(
             "cashier",
-            started_at=datetime.now() - timedelta(hours=16),
+            started_at=clock.now() - timedelta(hours=16),
             last_activity_at=last_activity,
         )
         _, hadmin = self.login("admin")
@@ -378,9 +379,9 @@ class SharedDeviceFlowTests(unittest.TestCase):
         # mirrored as one attendance row per calendar day, clipped at midnight
         s = _sessions_mod()
         WorkSession = _work_session_cls()
-        yesterday = date.today() - timedelta(days=1)
+        yesterday = clock.today() - timedelta(days=1)
         start = datetime.combine(yesterday, time(22, 0))
-        midnight = datetime.combine(date.today(), time(0, 0))
+        midnight = datetime.combine(clock.today(), time(0, 0))
         db = SessionLocal()
         try:
             u = db.query(User).filter(User.username == "delivery").first()
@@ -389,7 +390,7 @@ class SharedDeviceFlowTests(unittest.TestCase):
                 branch_id=u.branch_id,
                 device_id="default",
                 started_at=start,
-                last_activity_at=datetime.now(),
+                last_activity_at=clock.now(),
                 status="open",
                 start_reason="login",
             )
@@ -407,7 +408,7 @@ class SharedDeviceFlowTests(unittest.TestCase):
             self.assertEqual(len(rows), 2, "one attendance row per calendar day")
             day1, day2 = rows
             self.assertEqual(day1.work_date, yesterday)
-            self.assertEqual(day2.work_date, date.today())
+            self.assertEqual(day2.work_date, clock.today())
             self.assertEqual(day1.check_in, start)
             # lane A: exclusive boundary at 00:00:00 of the next day
             self.assertEqual(day1.check_out, midnight)
@@ -427,8 +428,8 @@ class SharedDeviceFlowTests(unittest.TestCase):
         # (it would inflate days_worked in the attendance report)
         s = _sessions_mod()
         WorkSession = _work_session_cls()
-        yesterday = date.today() - timedelta(days=1)
-        midnight = datetime.combine(date.today(), time(0, 0))
+        yesterday = clock.today() - timedelta(days=1)
+        midnight = datetime.combine(clock.today(), time(0, 0))
         db = SessionLocal()
         try:
             u = db.query(User).filter(User.username == "pharmacist").first()
@@ -473,9 +474,9 @@ class SharedDeviceFlowTests(unittest.TestCase):
             manual = Attendance(
                 user_id=u.id,
                 branch_id=u.branch_id,
-                work_date=date.today() - timedelta(days=3),
-                check_in=datetime.combine(date.today() - timedelta(days=3), time(9, 0)),
-                check_out=datetime.combine(date.today() - timedelta(days=3), time(17, 0)),
+                work_date=clock.today() - timedelta(days=3),
+                check_in=datetime.combine(clock.today() - timedelta(days=3), time(9, 0)),
+                check_out=datetime.combine(clock.today() - timedelta(days=3), time(17, 0)),
                 source="manual",
             )
             db.add(manual)
@@ -510,7 +511,7 @@ class SharedDeviceFlowTests(unittest.TestCase):
         _, hadmin = self.login("admin")
         r = self.c.put(
             f"/api/attendance/{rows[0].id}",
-            json={"check_in": datetime.now().isoformat(), "check_out": datetime.now().isoformat()},
+            json={"check_in": clock.now().isoformat(), "check_out": clock.now().isoformat()},
             headers=hadmin,
         )
         self.assertEqual(r.status_code, 409, r.text)
@@ -559,12 +560,12 @@ class SharedDeviceFlowTests(unittest.TestCase):
         _, h = self.login("assistant")
         sid = self.backdate_session(
             "assistant",
-            started_at=datetime.now() - timedelta(hours=16),
-            last_activity_at=datetime.now() - timedelta(hours=15, minutes=30),
+            started_at=clock.now() - timedelta(hours=16),
+            last_activity_at=clock.now() - timedelta(hours=15, minutes=30),
         )
         _, hadmin = self.login("admin")
         self.c.get("/api/sessions/current", headers=hadmin)  # sweep -> forgotten
-        ended = (datetime.now() - timedelta(hours=7)).isoformat()
+        ended = (clock.now() - timedelta(hours=7)).isoformat()
         r = self.c.post(f"/api/sessions/{sid}/correct", json={"ended_at": ended, "reason": "forgot to log out"}, headers=hadmin)
         self.assertEqual(r.status_code, 200, r.text)
         WorkSession = _work_session_cls()
@@ -588,7 +589,7 @@ class SharedDeviceFlowTests(unittest.TestCase):
         _, hdel = self.login("delivery")
         r = self.c.post(
             f"/api/sessions/{sid}/correct",
-            json={"ended_at": datetime.now().isoformat(), "reason": "not allowed"},
+            json={"ended_at": clock.now().isoformat(), "reason": "not allowed"},
             headers=hdel,
         )
         self.assertEqual(r.status_code, 403, r.text)
@@ -596,7 +597,7 @@ class SharedDeviceFlowTests(unittest.TestCase):
         _, hshift = self.login("shift")
         r = self.c.post(
             f"/api/sessions/{sid}/correct",
-            json={"ended_at": datetime.now().isoformat(), "reason": "manager fix"},
+            json={"ended_at": clock.now().isoformat(), "reason": "manager fix"},
             headers=hshift,
         )
         self.assertEqual(r.status_code, 200, r.text)
@@ -605,7 +606,7 @@ class SharedDeviceFlowTests(unittest.TestCase):
     def test_20_session_hours_feed_my_attendance_and_payroll_export(self):
         s = _sessions_mod()
         WorkSession = _work_session_cls()
-        today = date.today()
+        today = clock.today()
         y, m = (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
         day = date(y, m, 15)
         uid = user_id("cashier")
@@ -668,7 +669,7 @@ class SharedDeviceFlowTests(unittest.TestCase):
                     MedicineBatch.branch_id == branch,
                     MedicineBatch.status == "active",
                     MedicineBatch.quantity > 5,
-                    MedicineBatch.expiry_date > date.today(),
+                    MedicineBatch.expiry_date > clock.today(),
                     Medicine.requires_prescription == False,  # noqa: E712
                 )
                 .first()

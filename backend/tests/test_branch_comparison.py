@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class BranchComparisonTests(unittest.TestCase):
@@ -38,7 +39,7 @@ class BranchComparisonTests(unittest.TestCase):
         engine.dispose()
 
     def q(self, role="admin", extra=""):
-        t = date.today()
+        t = clock.today()
         return self.c.get(f"/api/reports/branch-comparison?date_from={t - timedelta(days=29)}&date_to={t}{extra}", headers=self.h[role])
 
     def test_totals_match_analytics_and_shares_add_up(self):

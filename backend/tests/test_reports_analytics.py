@@ -16,6 +16,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Sale  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class AnalyticsTests(unittest.TestCase):
@@ -48,7 +49,7 @@ class AnalyticsTests(unittest.TestCase):
         self.assertNotIn("daily", d)
 
     def test_period_totals_match_daily_series_and_comparison(self):
-        today = date.today()
+        today = clock.today()
         d = self.get("admin", f"/api/reports/analytics?date_from={today - timedelta(days=13)}&date_to={today}").json()
         self.assertEqual(d["period"]["days"], 14)
         self.assertEqual(len(d["daily"]), 14)
@@ -85,7 +86,7 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
 
     def test_profit_hidden_from_non_owner(self):
-        today = date.today()
+        today = clock.today()
         d = self.get("pharmacist", f"/api/reports/analytics?date_from={today - timedelta(days=29)}&date_to={today}").json()
         self.assertNotIn("total_profit", d["summary"])
         self.assertNotIn("total_profit", d["previous_period"])

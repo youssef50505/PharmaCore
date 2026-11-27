@@ -52,6 +52,7 @@ from app.models import (
 )
 from app.seed import seed_database
 from app.main import app
+from app import clock
 
 # Redirect backup paths strictly to temp directory so production backups are never touched
 db_mod.DB_PATH = TEST_DB_PATH
@@ -284,7 +285,7 @@ class ComprehensivePharmacyAuditTests(unittest.TestCase):
                 "medicine_id": med_id,
                 "branch_id": 1,
                 "batch_number": "EXP-TEST-01",
-                "expiry_date": (date.today() - timedelta(days=5)).isoformat(),
+                "expiry_date": (clock.today() - timedelta(days=5)).isoformat(),
                 "quantity": 10,
                 "purchase_price": 20.0,
             },
@@ -712,7 +713,7 @@ class ComprehensivePharmacyAuditTests(unittest.TestCase):
         """Insert 500 extra medicines + batches and measure API response times under 10 concurrent clients."""
         db = SessionLocal()
         try:
-            today = date.today()
+            today = clock.today()
             new_meds = []
             for i in range(500):
                 new_meds.append(
