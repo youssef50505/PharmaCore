@@ -5,14 +5,14 @@
 ![شاشة الدخول](screenshots/quickstart-login-ar.png)
 
 ## 1. ادخل وأمّن الحساب
-1. ادخل بحساب المالك (`admin`). كلمة السر المبدئية جاية من إعداد التشغيل (شوف [setup-local.md](setup-local.md) أو [first-run-checklist.md](first-run-checklist.md)).
+1. ادخل بحساب المالك (`admin`). كلمة السر المبدئية جاية من إعداد التشغيل (شوف [setup-local.md](setup-local.md) أو [first-run-checklist.md](operations/first-run-checklist.md)).
 2. غيّر كلمة السر فورا من أيقونة المفتاح في أسفل القايمة.
 3. من شاشة «الأمان» اعمل نسخة احتياطية وتأكد إنها ظهرت في القايمة.
 
 ![شاشة الأمان](screenshots/security-ar.png)
 
 ## 2. ضيف الموظفين
-من «الموظفين» ضيف كل موظف باسمه ودوره (كاشير، صيدلي، مساعد...) والمرتب. الصلاحيات بتيجي من الدور، وتقدر تزود أو تمنع صلاحية لموظف معين. تفاصيل الأدوار في [roles-and-permissions.md](roles-and-permissions.md).
+من «الموظفين» ضيف كل موظف باسمه ودوره (كاشير، صيدلي، مساعد...) والمرتب. الصلاحيات بتيجي من الدور، وتقدر تزود أو تمنع صلاحية لموظف معين. تفاصيل الأدوار في [roles-and-permissions.md](security/roles-and-permissions.md).
 
 ![الموظفون](screenshots/employees-ar.png)
 
@@ -23,7 +23,7 @@
 من «نقطة البيع» اختار الأصناف وأتمم البيع. كل بيعة بتتسجل على الموظف واللي فتح الشيفت.
 
 ## 5. اقفل الشيفت
-آخر الوردية عدّ الكاش واقفل الشيفت. لو فيه فرق بين المتوقع والفعلي لازم تكتب السبب. الشيفت المقفول مقفول، والمالك بس يقدر يعيد فتحه بسبب. التفاصيل في [shifts-and-drawer.md](shifts-and-drawer.md).
+آخر الوردية عدّ الكاش واقفل الشيفت. لو فيه فرق بين المتوقع والفعلي لازم تكتب السبب. الشيفت المقفول مقفول، والمالك بس يقدر يعيد فتحه بسبب. التفاصيل في [shifts-and-drawer.md](architecture/shifts-and-drawer.md).
 
 ![الشيفتات والدرج](screenshots/shifts-ar.png)
 
@@ -40,4 +40,4 @@
 ![الدليل جوه التطبيق](screenshots/quickstart-help-ar.png)
 
 ## تحتاج مساعدة تقنية؟
-شوف [go-live-readiness.md](go-live-readiness.md) و[system-health.md](system-health.md).
+شوف [go-live-readiness.md](operations/go-live-readiness.md) و[system-health.md](operations/system-health.md).
