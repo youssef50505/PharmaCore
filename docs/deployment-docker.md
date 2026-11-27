@@ -36,8 +36,8 @@ docker compose logs api | head -30  # لو سبت PHARMACORE_ADMIN_PASSWORD فا
 
 ## البيانات والنسخ الاحتياطي
 
-- قاعدة البيانات في volume اسمه `pgdata`، والنسخ في `backups`. ما تمسحش الـ volumes.
-- زرار «نسخ احتياطي» جوه التطبيق بيشتغل على الاتنين: SQLite (نسخة من الملف) وPostgreSQL (`pg_dump` بصيغة custom — متغطى باختبار `tests/test_backup_postgres.py` واختبار الدخان `tests/test_smoke_postgres.py`). صورة الـ API فيها `postgresql-client` فالأدوات موجودة جوه الكونتينر.
+- قاعدة البيانات في volume اسمه `pgdata`، والنسخ في `backups`، وبيانات التطبيق (مفتاح التوقيع المحلي وغيره) في `appdata`. ما تمسحش الـ volumes.
+- زرار «نسخ احتياطي» جوه التطبيق بيشتغل على الاتنين: SQLite (نسخة من الملف) وPostgreSQL (`pg_dump` بصيغة custom — متغطى باختبار `tests/test_backup_postgres.py` واختبار الدخان `tests/test_smoke_postgres.py`). صورة الـ API فيها `postgresql-client-16` من مستودع PostgreSQL الرسمي (لازم نفس رقم إصدار صورة قاعدة البيانات `postgres:16`، واختبار `tests/test_deploy_files.py` بيراقب ده). لو غيّرت إصدار قاعدة البيانات غيّر `ARG PG_MAJOR` في `backend/Dockerfile` معاه.
 - وبرضه خد نسخة خارجية دورية من القاعدة نفسها:
 
 ```bash
