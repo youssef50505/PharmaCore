@@ -4,9 +4,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '../context/AppContext';
 import { AdvancesPage } from './AdvancesPage';
+import { json } from '../test/helpers';
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const ADV = {
   id: 9, user_id: 5, user_name_ar: 'منى', user_name_en: 'Mona', amount: 600, advance_date: '2026-03-10', note: 'سلفة', installments: 2, status: 'active', outstanding: 600,
   schedule: [{ id: 1, period: '2026-03', amount: 300, status: 'due', skip_reason: '' }, { id: 2, period: '2026-04', amount: 300, status: 'due', skip_reason: '' }],

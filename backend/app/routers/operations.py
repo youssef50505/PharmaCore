@@ -38,7 +38,7 @@ from ..schemas import (
     SupplierReturnIn,
     SupplierUpdate,
 )
-from ..security import get_current_user, log_audit, require_roles
+from ..security import get_current_user, in_own_branch, log_audit, require_roles
 from ..services import D, get_settings_dict, money_float, money_round, next_sequence_number, payment_terms_days
 from .. import clock
 
@@ -54,7 +54,7 @@ def inventory_overview(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    today = date.today()
+    today = clock.today()
     q = (
         db.query(MedicineBatch)
         .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
@@ -160,7 +160,7 @@ def adjust_inventory(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
 ):
-    today = date.today()
+    today = clock.today()
     with WRITE_LOCK:
         if payload.batch_id:
             batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).first()
@@ -245,6 +245,9 @@ def apply_stocktake(
             batch = db.query(MedicineBatch).filter(MedicineBatch.id == item.batch_id).first()
             if not batch:
                 continue
+            if not in_own_branch(current_user, batch.branch_id):
+                db.rollback()  # all or nothing: nothing from this request is applied
+                raise HTTPException(status_code=403, detail="You can only count stock in your own branch.")
             diff = item.physical_quantity - batch.quantity
             if diff == 0:
                 continue
@@ -276,7 +279,7 @@ def list_expirations(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    today = date.today()
+    today = clock.today()
     q = (
         db.query(MedicineBatch)
         .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
@@ -344,6 +347,8 @@ def handle_expired_batch(
         batch = db.query(MedicineBatch).filter(MedicineBatch.id == batch_id).first()
         if not batch:
             raise HTTPException(status_code=404, detail="Batch not found.")
+        if not in_own_branch(current_user, batch.branch_id):
+            raise HTTPException(status_code=404, detail="Batch not found.")  # another branch's stock is not visible to staff
         qty = batch.quantity
         if qty <= 0:
             raise HTTPException(status_code=400, detail="Batch already has zero stock.")
@@ -372,7 +377,7 @@ def handle_expired_batch(
                     description=f"Expired batch disposal ({batch.batch_number}, {qty} units)",
                     amount=money_float(loss_val),
                     payment_method="internal",
-                    expense_date=date.today(),
+                    expense_date=clock.today(),
                     recorded_by=current_user.id,
                 )
             )
@@ -600,7 +605,7 @@ def return_to_supplier(
             batch.status = "returned"
         seq_val = next_sequence_number(db, "credit_note", start_at=0)
         cn = SupplierCreditNote(
-            credit_number=f"CN-{date.today().year}-{seq_val:04d}",
+            credit_number=f"CN-{clock.today().year}-{seq_val:04d}",
             supplier_id=sup.id,
             batch_id=batch.id,
             purchase_order_id=batch.purchase_order_id,

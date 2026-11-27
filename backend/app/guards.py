@@ -37,6 +37,11 @@ class ExpensiveOpGuard:
 
     def acquire(self, user_id: int) -> None:
         now = time.monotonic()
+        # forget users whose burst window has fully expired; their memory can no longer
+        # affect any decision and would otherwise sit there forever
+        expired = [uid for uid, dq in self._starts.items() if not dq or now - dq[-1] >= self.window_sec]
+        for uid in expired:
+            del self._starts[uid]
         starts = self._starts.setdefault(user_id, deque())
         while starts and now - starts[0] >= self.window_sec:
             starts.popleft()

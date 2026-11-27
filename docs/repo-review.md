@@ -1,6 +1,6 @@
 # Repo review and findings (مراجعة الريبو)
 
-ملخص بالعربي: الريبو سليم في الأساس (CI شغال، اختبارات كتير، وثائق عربي كويسة). الناقص هو التشغيل الاحترافي حوالين الكود: ملف build متتبع بيعمل تعارضات، مفيش lint، مفيش حماية للـ main، مفيش ترحيلات قاعدة بيانات، والفلوس لسه Float في أماكن. الجدول تحت مرتب بالأولوية، وكل بند فيه مين ينفذه.
+ملخص بالعربي: الريبو سليم في الأساس (CI شغال، اختبارات كتير، وثائق عربي كويسة). الناقص هو التشغيل الاحترافي حوالين الكود: ملف build متتبع بيعمل تعارضات، مفيش lint، مفيش حماية للـ main، مفيش ترحيلات قاعدة بيانات، والفلوس كانت Float في أماكن (اتحلّت: `0011` و`0012`). الجدول تحت مرتب بالأولوية، وكل بند فيه مين ينفذه.
 
 Reviewed on `main` at the time of writing. Items marked **owner** need a decision or a setting only the repo owner can change. Items marked **PR** are small changes proposed as separate pull requests.
 
@@ -9,9 +9,9 @@ Reviewed on `main` at the time of writing. Items marked **owner** need a decisio
 | # | Finding | Why it matters | Action |
 | - | - | - | - |
 | 1 | ~~`frontend/tsconfig.tsbuildinfo` is tracked in git~~ (done: untracked, already in `.gitignore`) | Changes on every build, causes merge conflicts between PRs and noisy diffs | **PR**: `git rm --cached` it once open PRs have merged (it is already in `.gitignore`) |
-| 2 | `main` has no branch protection (cannot verify from here, we have no admin rights) | Direct pushes, red CI merges | **owner**: require a PR and green CI (backend, frontend, frontend-tests, e2e) before merge |
+| 2 | `main` has no branch protection (cannot verify from here, we have no admin rights) | Direct pushes, red CI merges | **owner**: require a PR and green CI (backend, frontend, frontend-tests, e2e, postgres-smoke) before merge |
 | 3 | Vercel check is red on every commit: commits are authored by `Instinct Agent <agent@instinct.com>`, which is not a member of the Vercel team | Hides real failures, blocks previews | **owner**: add the author to the Vercel team or disable the check on PRs |
-| 4 | Money columns are `Float` in several tables (for example `Expense.amount`) while logic uses `Decimal` | Rounding drift in totals | **owner approval** for a schema change, then a migration (see P1 migrations) |
+| 4 | ~~Money columns are `Float` in several tables (for example `Expense.amount`) while logic uses `Decimal`~~ (done: `0011_money_numeric` and `0012_money_numeric_rest`) | Rounding drift in totals | **done** - the columns are `Numeric(14,2)` / `Numeric(14,4)` now, see [migrations.md](migrations.md) |
 | 5 | Demo accounts and passwords are the default | A deployment that forgets `PHARMACORE_DEMO_DATA=0` ships known passwords | **PR**: log a loud warning at startup when demo data is on and `DATABASE_URL` is not SQLite |
 
 ## P1: should do soon

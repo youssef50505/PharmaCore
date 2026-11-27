@@ -38,9 +38,8 @@ Items in other lanes. Nothing here was changed in code.
 
 Measured on a scratch SQLite seeded with 5,000 medicines / 7,500 batches / 20,000 sales / 30,000 sale items (in-process calls, min of 3 runs). Dashboard and profit-loss were fixed in the same pass (PR #268); the items below are in the medicines/stock/POS/customers lanes, so they are reported here, not changed.
 
-## 9. `GET /api/medicines` returns the whole catalog: 711 ms, 5.9 MB at 5k medicines
-- `backend/app/routers/core.py` `list_medicines`: no `limit`/`offset`; it joinedloads every batch and serializes every medicine (`serialize_medicine` does per-row Decimal margin math). Grows linearly forever.
-- Suggested fix: add pagination (limit default ~100, max 500, plus offset or cursor), and compute low-stock in SQL instead of filtering after serialization. The Medicines page will also need "load more" or paging.
+## 9. `GET /api/medicines` returned the whole catalog (already done: limit/offset + X-Total-Count)
+- `list_medicines` in `backend/app/routers/core.py` now takes `limit` (default 100, max 500) and `offset`, and returns the total in the `X-Total-Count` header; the Medicines page pages through it. The old measurement was 711 ms and 5.9 MB at 5k medicines with every batch joined in.
 
 ## 10. `GET /api/sales` has a limit but no offset: older sales are unreachable
 - Fast at 20k rows (9 ms, limit=60), but without an offset/cursor the UI can never page past the 200 most recent.
@@ -75,9 +74,9 @@ Full table in docs/performance-review.md. Both items are in the medicines/stock 
 - `core.py` `_dashboard_data` (`db.query(Medicine).filter(is_active).all()`) and `/api/reports/product-movement` build per-medicine stats in Python. At 50k medicines the dashboard takes about 1.2 s and product-movement 1.4 s, most of it hydrating Medicine rows (database time is 0.4 s and 0.35 s).
 - Suggested fix: compute total medicines, low-stock and near-expiry counts in SQL from the batch aggregate joined to `medicines.min_stock`, and fetch only the few rows the response lists. The owner digest already does this for its low-stock count (see `_low_stock_count` in `owner_kpi.py`).
 
-## 17. `GET /api/medicines` and `GET /api/expirations` are unpaginated: 8.3 s / 62 MB and 5.2 s / 35 MB at 50k medicines
-- Same family as #9 and #12, now measured at a large catalog. A pharmacy with 50k SKUs would wait 8 seconds for the medicines page and download 62 MB.
-- Suggested fix: server-side `limit`/`offset` (or cursor) plus search and filters in the query.
+## 17. `GET /api/expirations` is still unpaginated: 5.2 s / 35 MB at 50k medicines
+- Same family as #12, measured at a large catalog. The medicines half of this item is done (#9: `limit`/`offset` and `X-Total-Count`); expirations still returns every batch with medicine details.
+- Suggested fix: server-side `limit`/`offset` (or cursor) plus the days-left window in the query.
 
 # Branch scoping audit (branch 1 staff against branch 2 data)
 
@@ -101,12 +100,8 @@ The router-level `branch_scope` guard only checks a `branch_id` in the query str
 
 The new `app/clock.py` (`clock.now()`, `clock.today()`, zone from `PHARMACORE_TZ`, default Africa/Cairo) replaced `datetime.now()` / `date.today()` everywhere except the teammate areas below. On a UTC server these still use the server date, which is wrong between 00:00 and 02:00 Cairo time (03:00 in summer). Please switch them to `clock.today()` / `clock.now()` in your own PRs:
 
-## 22. Medicines, stock, POS, expirations still on `date.today()` / `datetime.now()`
-- `routers/core.py`: `set_medicine_image` (image cache-buster), `create_medicine` (default expiry, batch status, batch number, manufacture date), `add_medicine_batch` (expired vs active), `create_sale` (`INV-<year>` number, non-expired batch filter).
-- `routers/operations.py`: `inventory_overview`, `adjust_inventory`, `list_expirations`, `handle_expired_batch`, `return_to_supplier`.
-- `routers/admin.py`: `expiry_by_branch`, `create_stock_transfer`.
-- `services.py`: `serialize_medicine`, `allocate_fefo_batches`, `allocate_fefo_tablets`, `atomic_deduct_batch` (batch expiry comparisons).
-- The model defaults (`created_at`, `order_date`, ...) already go through `clock`, so rows written by these areas get Cairo timestamps; only the date comparisons above are affected.
+## 22. Medicines, stock, POS, expirations: backend lines DONE
+All the backend `date.today()` / `datetime.now()` calls listed here (core.py, operations.py, admin.py, services.py, returns.py) now use `clock.today()` / `clock.now()`. `test_clock_year_rollover.py` proves INV-/CN-/TR- numbers take the Cairo year at 23:30 UTC on 31 Dec. Only `security.py` keeps `datetime.now(timezone.utc)` on purpose (token expiry).
 - Frontend: `MedicinesPage.tsx` and `SuppliersPage.tsx` build default expiry dates from `new Date().toISOString()` (UTC date). Use `localIsoDate()` from `src/localDate.ts`.
 ## Authorization findings in teammate areas (auth bug hunt, read-only, not fixed)
 

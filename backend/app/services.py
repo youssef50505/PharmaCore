@@ -4,6 +4,7 @@ from pathlib import Path
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
+from . import clock
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 def payment_terms_days(terms: str) -> int:
@@ -24,7 +25,6 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
-from . import clock
 from .database import IS_SQLITE
 from .models import Medicine, MedicineBatch, Sale, SequenceCounter, SystemSetting
 

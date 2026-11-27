@@ -7,9 +7,9 @@ import { RotaPage } from './RotaPage';
 import { MyRota } from '../components/MyRota';
 import { PayslipButton } from '../components/PayslipButton';
 import { RotaCompare } from '../components/RotaCompare';
+import { json } from '../test/helpers';
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const slot = (id: number, weekday: number, warnings: any[] = []) => ({ id, user_id: 5, name_ar: 'منى', name_en: 'Mona', weekday, start_time: '09:00', end_time: '17:00', overnight: false, hours: 8, note: '', warnings });
 
 describe('Rota', () => {
