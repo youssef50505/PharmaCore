@@ -10,6 +10,7 @@ import { PayslipButton } from '../components/PayslipButton';
 import { RotaCompare } from '../components/RotaCompare';
 import { MyRota } from '../components/MyRota';
 import { SessionHoursPanel } from '../components/SessionHoursPanel';
+import { localIsoMonth } from '../localDate';
 
 interface HoursData {
   month: string;
@@ -38,7 +39,7 @@ const scheduleLabel = (v: string, ar: boolean) => {
 export const HoursPage: React.FC = () => {
   const { lang, user, notify, t } = useApp();
   const ar = lang === 'ar';
-  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(() => localIsoMonth());
   const [data, setData] = useState<HoursData | null>(null);
   const [report, setReport] = useState<any>(null);
   const canReport = !!user?.permissions?.view_staff;
