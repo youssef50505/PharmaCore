@@ -98,6 +98,46 @@ describe('EmployeesPage staff management', () => {
     expect(screen.queryByText('old-note-xyz')).not.toBeInTheDocument();
   });
 
+  it('a double click on Clear PIN sends one DELETE and asks once', async () => {
+    setup(true);
+    const base = (fetch as any).getMockImplementation();
+    let deletes = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/auth/pin/2') && init?.method === 'DELETE') {
+        deletes += 1;
+        return new Promise((r) => setTimeout(() => r(json(200, {})), 80));
+      }
+      return base(url, init);
+    }));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const btn = await screen.findByRole('button', { name: 'Clear PIN cashier' });
+    btn.click();
+    btn.click();
+    await waitFor(() => expect(deletes).toBe(1));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(deletes).toBe(1);
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('a double click on the status pill sends one update', async () => {
+    setup(true);
+    const base = (fetch as any).getMockImplementation();
+    let puts = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (/\/api\/users\/2$/.test(String(url)) && init?.method === 'PUT') {
+        puts += 1;
+        return new Promise((r) => setTimeout(() => r(json(200, {})), 80));
+      }
+      return base(url, init);
+    }));
+    await screen.findByLabelText('Role for Cash');
+    const pill = screen.getAllByRole('button', { name: 'Active' })[1];
+    pill.click();
+    pill.click();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(puts).toBe(1);
+  });
+
   it('hides role selects and the add button from non-managers', async () => {
     setup(false);
     await waitFor(() => expect(screen.getByText('Cash')).toBeInTheDocument());
