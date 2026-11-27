@@ -47,6 +47,23 @@ describe('SetupWizard (Arabic first-run)', () => {
     await waitFor(() => expect(calls.some((c) => c.url.includes('/api/auth/login'))).toBe(true));
   });
 
+  it('warns about a non-English username before the last step', () => {
+    setup();
+    for (const [ph, v] of [['اسم الصيدلية بالعربي', 'ص'], ['اسم الصيدلية بالإنجليزي', 'P'], ['اسم الفرع الأول بالعربي', 'ف'], ['اسم الفرع الأول بالإنجليزي', 'B']]) {
+      fireEvent.change(screen.getByPlaceholderText(ph), { target: { value: v } });
+    }
+    fireEvent.click(screen.getByText('التالي'));
+    fireEvent.change(screen.getByPlaceholderText('اسم المستخدم'), { target: { value: 'يوسف' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم المالك بالعربي'), { target: { value: 'يوسف' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم المالك بالإنجليزي'), { target: { value: 'Yousef' } });
+    fireEvent.change(screen.getByLabelText('كلمة المرور (8 حروف على الأقل)'), { target: { value: 'Str0ng-Pass!' } });
+    expect(screen.getByTestId('username-hint')).toBeInTheDocument();
+    expect(screen.getByText('التالي')).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText('اسم المستخدم'), { target: { value: 'yousef' } });
+    expect(screen.queryByTestId('username-hint')).toBeNull();
+    expect(screen.getByText('التالي')).not.toBeDisabled();
+  });
+
   it('blocks next until required fields are filled', () => {
     setup();
     expect(screen.getByText('التالي')).toBeDisabled();
