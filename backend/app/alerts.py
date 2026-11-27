@@ -28,16 +28,14 @@ _last_scan = 0.0
 
 def _visible_base(db: Session, user: User, branch_id: Optional[int] = None):
     """Notifications this user may see. Owners see everything. Others see their own branch plus
-    shared alerts, but not security alerts (owner only) and payables (owner and inventory manager)."""
+    shared alerts, but not security or payables alerts (supplier money stays owner-only)."""
     q = db.query(Notification)
     roles = effective_roles(user)
     if "admin" in roles:
         if branch_id:
             q = q.filter(Notification.branch_id == branch_id)
         return q
-    hidden = ["security"]
-    if "inventory_manager" not in roles:
-        hidden.append("payables_overdue")
+    hidden = ["security", "payables_overdue"]
     own = user.branch_id
     q = q.filter(~Notification.category.in_(hidden))
     if own:

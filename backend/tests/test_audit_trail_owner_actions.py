@@ -57,11 +57,11 @@ class AuditTrailTests(unittest.TestCase):
         self.assertIsNotNone(row[3])
 
     def test_02_salary_and_role_before_after(self):
-        self.put(salary=5000, role="inventory_manager")
+        self.put(salary=5000, role="assistant")
         sal = [r for r in self.rows("USER_SALARY_CHANGED") if "audemp" in r[2]][-1]
         self.assertIn("4000", sal[2]); self.assertIn("5000", sal[2]); self.assertEqual(sal[4], "warning")
         role = [r for r in self.rows("USER_ROLE_CHANGED") if "audemp" in r[2]][-1]
-        self.assertIn("pharmacist -> inventory_manager", role[2])
+        self.assertIn("pharmacist -> assistant", role[2])
 
     def test_03_deactivate_reactivate_and_branch_move(self):
         self.put(is_active=False)
@@ -75,7 +75,7 @@ class AuditTrailTests(unittest.TestCase):
 
     def test_04_no_row_when_nothing_changed(self):
         before = len(self.rows("USER_DEACTIVATED")) + len(self.rows("USER_ROLE_CHANGED"))
-        self.put(is_active=True, role="inventory_manager")
+        self.put(is_active=True, role="assistant")
         self.assertEqual(before, len(self.rows("USER_DEACTIVATED")) + len(self.rows("USER_ROLE_CHANGED")))
 
     def test_05_permissions_before_after(self):
