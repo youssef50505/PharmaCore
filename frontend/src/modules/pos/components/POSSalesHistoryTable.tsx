@@ -1,0 +1,132 @@
+import React from 'react';
+import { Printer, FileDown, RotateCcw } from 'lucide-react';
+import { useApp } from '@/shared/state/AppContext';
+import { formatDate } from '@/shared/i18n/i18n';
+import { SaleRecord } from '@/shared/types';
+
+const HISTORY_PAY_LABELS: Record<string, { ar: string; en: string }> = {
+  cash: { ar: 'نقدي', en: 'Cash' },
+  card: { ar: 'فيزا', en: 'Card' },
+  instapay: { ar: 'إنستاباي', en: 'InstaPay' },
+  wallet: { ar: 'محفظة', en: 'Wallet' },
+  credit: { ar: 'آجل', en: 'Credit' },
+};
+
+const STATUS_LABELS: Record<string, { ar: string; en: string }> = {
+  completed: { ar: 'مكتملة', en: 'Completed' },
+  refunded: { ar: 'مستردة', en: 'Refunded' },
+};
+
+export interface POSSalesHistoryTableProps {
+  sales: SaleRecord[];
+  onViewReceipt: (sale: SaleRecord) => void;
+  onDownloadPdf?: (sale: SaleRecord) => void;
+  onReturn: (sale: SaleRecord) => void;
+}
+
+export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
+  sales,
+  onViewReceipt,
+  onDownloadPdf,
+  onReturn,
+}) => {
+  const { user, lang, pick, money } = useApp();
+  const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+
+  const canReturn = user && ['admin', 'shift_manager', 'pharmacist', 'assistant'].includes(user.role);
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
+            <tr>
+              <th className="px-4 py-3 text-start">{L('الفاتورة', 'Invoice')}</th>
+              <th className="px-4 py-3 text-start">{L('العميل', 'Customer')}</th>
+              <th className="px-4 py-3 text-start">{L('الكاشير', 'Cashier')}</th>
+              <th className="px-4 py-3 text-start">{L('الدفع', 'Payment')}</th>
+              <th className="px-4 py-3 text-end">{L('الإجمالي', 'Total')}</th>
+              <th className="px-4 py-3 text-center">{L('الحالة', 'Status')}</th>
+              <th className="px-4 py-3 text-end">{L('إجراءات', 'Actions')}</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {sales.map((s) => {
+              const payInfo = HISTORY_PAY_LABELS[s.payment_method];
+              const payText = payInfo ? L(payInfo.ar, payInfo.en) : s.payment_method;
+              const statusInfo = STATUS_LABELS[s.status];
+              const statusText = statusInfo ? L(statusInfo.ar, statusInfo.en) : s.status;
+
+              const viewLabel = L('طباعة الإيصال', 'View / Print Receipt');
+              const pdfLabel = L('تحميل PDF', 'Download PDF');
+              const returnLabel = L('مرتجع مُصرَّح', 'Authorized Return');
+
+              return (
+                <tr key={s.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3">
+                    <div className="font-mono text-xs font-bold text-teal-700">{s.invoice_number}</div>
+                    <div className="text-[11px] text-slate-400">{formatDate(s.created_at, lang, true)}</div>
+                  </td>
+                  <td className="px-4 py-3 text-xs">
+                    {s.customer_name || s.customer_name_en || s.customer_name_ar}
+                    {s.order_type === 'delivery' && (
+                      <span className="ms-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
+                        {L('توصيل', 'Delivery')}
+                        {s.driver_name ? ` • ${s.driver_name}` : ''}
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-xs">{pick(s.cashier_name_en, s.cashier_name_ar)}</td>
+                  <td className="px-4 py-3 text-xs font-semibold">{payText}</td>
+                  <td className="px-4 py-3 text-end font-bold">{money(s.total_amount)}</td>
+                  <td className="px-4 py-3 text-center">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                        s.status === 'completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'
+                      }`}
+                    >
+                      {statusText}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-end">
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onViewReceipt(s)}
+                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                        title={viewLabel}
+                        aria-label={viewLabel}
+                      >
+                        <Printer className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => (onDownloadPdf ? onDownloadPdf(s) : onViewReceipt(s))}
+                        className="p-1.5 rounded-lg hover:bg-teal-50 text-teal-700 cursor-pointer"
+                        title={pdfLabel}
+                        aria-label={pdfLabel}
+                      >
+                        <FileDown className="w-4 h-4" />
+                      </button>
+                      {s.status === 'completed' && canReturn && (
+                        <button
+                          type="button"
+                          onClick={() => onReturn(s)}
+                          className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer"
+                          title={returnLabel}
+                          aria-label={returnLabel}
+                        >
+                          <RotateCcw className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
