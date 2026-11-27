@@ -71,8 +71,33 @@ file (`153 files, 0 failures`), `tests/test_deploy_files.py` and `tests/test_dep
 - **Visual regression baselines in CI.** `e2e` runs `e2e/visual.spec.ts`, whose baselines are environment-specific
   (`docs/TESTING.md` says so). They were generated on this Linux box; whether ubuntu-latest matches has never been
   observed because Actions is billing-blocked. Expect the first green run to need `--update-snapshots`.
-- **GitHub Actions is still billing-blocked.** Every run today is `completed failure` with no steps. Everything merged
-  in this slice is verified locally only; the workflow changes in #473 have never executed.
+- **GitHub Actions runs again, on `youssef50505/PharmaCore`.** The fork's runs failed every job with no steps (the
+  billing signature); on the new repo the same workflow executes, so #473's changes are proven in practice: the pytest
+  jobs install their dependencies and `postgres-smoke` now runs the full 891-test suite instead of failing before
+  pytest starts. Main is still red, for reasons owned by other lanes: `postgres-smoke` (the pg_restore backup/restore
+  cluster) and `frontend-tests` (`ReportsPage.cancel.test.tsx`, which also throws an unhandled
+  `TypeError: Cannot read properties of undefined (reading 'length')` at `ReportsPage.tsx:263`).
+
+## The e2e job, once CI actually ran (2026-11-27)
+
+The first real run turned the e2e job into a list of findings rather than a green tick:
+
+- **The visual baselines were never a rendering problem.** Regenerating them on the runner produced images identical to
+  the committed ones for 17 of 18 pages. They failed because `visual.spec.ts` sorts last, so the screenshots compared
+  the pages as seeded against a demo database that the earlier specs had already sold, refunded and corrected in.
+  `playwright.config.ts` now has two projects (`visual`, `e2e`) and CI runs `--project=visual` first on a fresh database
+  (#21). The hours page also needed its clock cells masked: the demo seed stamps every attendance row with
+  `check_in=now`, so those cells change on every run.
+- **`ci.yml` uploaded `playwright-report` on failure but no reporter wrote it**, so every red e2e run threw away the
+  expected/actual/diff images. The reporter is now configured for CI; that artifact is what identified the real cause.
+- **A real product bug:** the attendance correction dialog sent the `datetime-local` value through
+  `new Date(value).toISOString()`, which parses it in the browser's timezone, so any device not set to Cairo saved a
+  shifted time and a UTC browser could push it into the future (#19). The API already treats a naive datetime as
+  app-local, so the fix is to send the value as typed.
+- **A stale test, not a bug:** `features.spec.ts` still expected the retired `shift_manager` dashboard (#20). The role
+  merge made that view unreachable; `dashboard_summary`'s `shift_manager` branches (`app/routers/core.py:235-240`),
+  `_my_shift_dashboard` and `role_view === 'shift'` in `DashboardPage.tsx:372` are now dead code for the backend-core
+  and frontend lanes to remove.
 
 ## Refactor (no behaviour change)
 
