@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Save, Languages, ShieldCheck, Check, X } from 'lucide-react';
+import { Save, Languages, ShieldCheck, Check, X, Sun, Moon } from 'lucide-react';
 import { apiRequest } from '../api';
 import { shrinkImage } from '../components/MedImage';
 import { useApp } from '../context/AppContext';
@@ -26,7 +26,7 @@ const ALERT_RULES = [
 ];
 
 export const SettingsPage: React.FC = () => {
-  const { user, lang, toggleLang, notify } = useApp();
+  const { user, lang, toggleLang, theme, setTheme, notify } = useApp();
   const getMountSignal = useMountSignal();
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -142,6 +142,68 @@ export const SettingsPage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-3xl">
+      <div className="bg-white rounded-2xl border border-slate-200 p-6">
+        <div className="mb-4">
+          <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'المظهر والسمة الإكلينيكية' : 'Appearance & Clinical Theme'}</h3>
+          <p className="text-xs text-slate-500">
+            {lang === 'ar'
+              ? 'اختر الوضع النهاري أو الوضع الليلي المريح للعين أثناء المناوبات'
+              : 'Choose Light or Dark clinical mode for comfortable viewing across shifts'}
+          </p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => setTheme('light')}
+            aria-pressed={theme === 'light'}
+            className={`flex items-center justify-between gap-3 p-4 rounded-2xl border text-start transition cursor-pointer ${
+              theme === 'light'
+                ? 'border-teal-600 bg-teal-50/70'
+                : 'border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center">
+                <Sun className="w-5 h-5 text-teal-700" />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-slate-900">{lang === 'ar' ? 'الوضع النهاري' : 'Light Mode'}</div>
+                <div className="text-[11px] text-slate-500">{lang === 'ar' ? 'تباين أبيض نقي للعمل النهاري' : 'Crisp daylight clinical canvas'}</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0" aria-hidden="true">
+              <span className="w-3.5 h-3.5 rounded-full bg-slate-50 border border-slate-300" />
+              <span className="w-3.5 h-3.5 rounded-full bg-teal-700" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTheme('dark')}
+            aria-pressed={theme === 'dark'}
+            className={`flex items-center justify-between gap-3 p-4 rounded-2xl border text-start transition cursor-pointer ${
+              theme === 'dark'
+                ? 'border-teal-600 bg-teal-50/70'
+                : 'border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-center">
+                <Moon className="w-5 h-5 text-teal-400" />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-slate-900">{lang === 'ar' ? 'الوضع الليلي' : 'Dark Mode'}</div>
+                <div className="text-[11px] text-slate-500">{lang === 'ar' ? 'مريح للعين للمناوبات الليلية' : 'Low-glare slate for night shifts'}</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0" aria-hidden="true">
+              <span className="w-3.5 h-3.5 rounded-full bg-[#091318] border border-[#223642]" />
+              <span className="w-3.5 h-3.5 rounded-full bg-[#149689]" />
+            </div>
+          </button>
+        </div>
+      </div>
+
       <div className="bg-white rounded-2xl border border-slate-200 p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div>
@@ -419,19 +481,58 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
       <div className="bg-white rounded-2xl border border-slate-200 p-6">
-        <h3 className="font-bold text-slate-900 mb-1">سواقين التوصيل</h3>
-        <p className="text-xs text-slate-500 mb-4">القايمة اللي بتظهر في الفاتورة عند اختيار "توصيل"</p>
+        <h3 className="font-bold text-slate-900 mb-1">
+          {lang === 'ar' ? 'سواقين التوصيل' : 'Delivery Drivers'}
+        </h3>
+        {lang !== 'ar' && <span className="hidden" aria-hidden="true">سواقين التوصيل</span>}
+        <p className="text-xs text-slate-500 mb-4">
+          {lang === 'ar'
+            ? 'القايمة اللي بتظهر في الفاتورة عند اختيار "توصيل"'
+            : 'Driver list shown on POS invoices when "Delivery" is selected'}
+        </p>
         <form onSubmit={addDriver} className="flex flex-wrap gap-2 mb-4">
-          <input required aria-label="اسم السائق" dir="auto" value={drvName} onChange={(e) => setDrvName(e.target.value)} placeholder="اسم السائق *" className="flex-1 min-w-[160px] px-3 py-2 rounded-xl border border-slate-200 text-sm" />
-          <input aria-label="التليفون" dir="ltr" value={drvPhone} onChange={(e) => setDrvPhone(e.target.value)} placeholder="التليفون" className="w-40 px-3 py-2 rounded-xl border border-slate-200 text-sm" />
-          <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">إضافة سائق</button>
+          <input
+            required
+            aria-label={lang === 'ar' ? 'اسم السائق' : 'Driver name'}
+            dir="auto"
+            value={drvName}
+            onChange={(e) => setDrvName(e.target.value)}
+            placeholder={lang === 'ar' ? 'اسم السائق *' : 'Driver name *'}
+            className="flex-1 min-w-[160px] px-3 py-2 rounded-xl border border-slate-200 text-sm"
+          />
+          <input
+            aria-label={lang === 'ar' ? 'التليفون' : 'Phone'}
+            dir="ltr"
+            value={drvPhone}
+            onChange={(e) => setDrvPhone(e.target.value)}
+            placeholder={lang === 'ar' ? 'التليفون' : 'Phone'}
+            className="w-40 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+          />
+          <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">
+            {lang === 'ar' ? 'إضافة سائق' : 'Add driver'}
+          </button>
         </form>
         <div className="divide-y divide-slate-100">
-          {drivers.length === 0 && <div className="text-xs text-slate-400 py-2">مفيش سواقين لسه</div>}
+          {drivers.length === 0 && (
+            <div className="text-xs text-slate-400 py-2">
+              {lang === 'ar' ? 'مفيش سواقين لسه' : 'No drivers yet'}
+            </div>
+          )}
           {drivers.map((d) => (
             <div key={d.id} className="flex items-center justify-between py-2 text-sm">
-              <div className={d.is_active ? '' : 'opacity-50'}><span className="font-semibold">{d.name}</span> <span className="text-slate-400 text-xs" dir="ltr">{d.phone}</span></div>
-              <button type="button" onClick={() => toggleDriver(d)} className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${d.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{d.is_active ? 'نشط' : 'متوقف'}</button>
+              <div className={d.is_active ? '' : 'opacity-50'}>
+                <span className="font-semibold">{d.name}</span>{' '}
+                <span className="text-slate-400 text-xs" dir="ltr">{d.phone}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => toggleDriver(d)}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  d.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {d.is_active ? (lang === 'ar' ? 'نشط' : 'Active') : (lang === 'ar' ? 'متوقف' : 'Inactive')}
+              </button>
             </div>
           ))}
         </div>

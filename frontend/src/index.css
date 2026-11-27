@@ -12,6 +12,20 @@
 @import "@fontsource/plus-jakarta-sans/700.css";
 @import "@fontsource/plus-jakarta-sans/800.css";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-clinical-50: #effcf9;
+  --color-clinical-100: #d7f5ee;
+  --color-clinical-500: #149689;
+  --color-clinical-600: #0f766e;
+  --color-clinical-700: #0b5d56;
+  --color-clinical-800: #084944;
+  --color-clinical-950: #042522;
+  --color-obsidian-900: #0c1821;
+  --color-obsidian-950: #071017;
+}
+
 @layer base {
   body {
     font-family: 'Plus Jakarta Sans', 'Cairo', system-ui, -apple-system, sans-serif;
@@ -27,6 +41,9 @@
 :focus-visible {
   outline: 2px solid #0f766e;
   outline-offset: 2px;
+}
+html.dark :focus-visible {
+  outline-color: #2dd4bf;
 }
 input:focus-visible,
 select:focus-visible,
@@ -52,12 +69,32 @@ aside :focus-visible {
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
+html.dark ::-webkit-scrollbar-thumb {
+  background: #2a414f;
+}
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #3a5666;
+}
+
+/* Refined clinical obsidian sidebar and subtle card polish */
+aside.bg-slate-900 {
+  background-color: var(--color-obsidian-900);
+}
+html:not(.dark) main .bg-white.rounded-2xl {
+  box-shadow: 0 1px 2px 0 rgba(12, 24, 33, 0.04);
+}
 
 /* Print styling for receipts, slips and barcode labels: keep only the print area,
    in normal flow so long content paginates instead of clipping to one page. */
 @media print {
   body *:not(:has(.print-area)):not(.print-area):not(.print-area *) {
     display: none !important;
+  }
+  .print-area,
+  .print-area * {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
   }
   .print-area {
     width: 100%;
@@ -87,11 +124,11 @@ aside :focus-visible {
 .recharts-wrapper { direction: ltr; }
 
 /* Contrast (WCAG AA 4.5:1): the light-grey and light-teal text utilities fall short on white and slate-50
-   cards. Darken them inside the page area only; the dark sidebar keeps its own palette. */
-main .text-slate-400 {
+   cards in Light mode. Darken them inside the page area only; the dark sidebar keeps its own palette. */
+html:not(.dark) main .text-slate-400 {
   color: #64748b;
 }
-main .text-teal-600 {
+html:not(.dark) main .text-teal-600 {
   color: #0f766e;
 }
 /* Timestamps and hints that are dimmed with opacity-60 stay readable on tinted cards */
@@ -101,4 +138,123 @@ main .opacity-60 {
 /* Active sidebar item: white on teal-600 is 3.7:1, teal-700 is 5.5:1 */
 aside nav .bg-teal-600 {
   background-color: #0f766e;
+}
+
+/* Cohesive Clinical Dark Mode palette across all pages and components */
+html.dark body,
+html.dark .bg-slate-50 {
+  background-color: #091318;
+  color: #ecf4f7;
+}
+html.dark .bg-white {
+  background-color: #101d24;
+}
+html.dark .bg-slate-100 {
+  background-color: #16262f;
+}
+html.dark .bg-slate-200 {
+  background-color: #1e313c;
+}
+html.dark .border-slate-200,
+html.dark .border-slate-100,
+html.dark .border-slate-300,
+html.dark .border-slate-200\/70,
+html.dark .border-slate-200\/80 {
+  border-color: #223642;
+}
+html.dark .divide-slate-100 > :not(:last-child),
+html.dark .divide-slate-200 > :not(:last-child) {
+  border-color: #223642;
+}
+html.dark .text-slate-900 {
+  color: #ecf4f7;
+}
+html.dark .text-slate-800 {
+  color: #d8e6ec;
+}
+html.dark .text-slate-700 {
+  color: #b9ced8;
+}
+html.dark .text-slate-600 {
+  color: #9bb5c2;
+}
+html.dark .text-slate-500 {
+  color: #829eab;
+}
+html.dark .text-slate-400 {
+  color: #7b96a4;
+}
+html.dark .text-teal-700 {
+  color: #2dd4bf;
+}
+html.dark .text-teal-800 {
+  color: #5eead4;
+}
+html.dark .text-teal-600 {
+  color: #2dd4bf;
+}
+html.dark .bg-teal-700.text-white,
+html.dark .bg-teal-600.text-white {
+  color: #ffffff;
+}
+html.dark .bg-teal-50 {
+  background-color: rgba(20, 150, 137, 0.16);
+}
+html.dark .bg-teal-50\/70 {
+  background-color: rgba(20, 150, 137, 0.2);
+}
+html.dark .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.15);
+}
+html.dark .text-emerald-700 {
+  color: #34d399;
+}
+html.dark .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.15);
+}
+html.dark .text-amber-700,
+html.dark .text-amber-800 {
+  color: #fbbf24;
+}
+html.dark .bg-rose-50 {
+  background-color: rgba(244, 63, 94, 0.15);
+}
+html.dark .border-rose-200 {
+  border-color: rgba(244, 63, 94, 0.35);
+}
+html.dark .text-rose-700 {
+  color: #fda4af;
+}
+html.dark .bg-red-50 {
+  background-color: rgba(239, 68, 68, 0.15);
+}
+html.dark .border-red-200 {
+  border-color: rgba(239, 68, 68, 0.35);
+}
+html.dark .text-red-700 {
+  color: #fca5a5;
+}
+html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark select,
+html.dark textarea {
+  background-color: #0d181e;
+  color: #ecf4f7;
+  border-color: #2a414f;
+}
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #6b8796;
+}
+html.dark .hover\:bg-slate-50:hover,
+html.dark .hover\:bg-slate-100:hover {
+  background-color: #182933;
+}
+html.dark .hover\:bg-slate-200:hover {
+  background-color: #223642;
+}
+html.dark .recharts-cartesian-grid line {
+  stroke: #223642;
+}
+html.dark .recharts-text {
+  fill: #9bb5c2;
 }
