@@ -292,8 +292,8 @@ export const SuppliersPage: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-3">
                   <div className="text-end">
-                    <div className="text-sm font-extrabold text-slate-900">{money(po.total_amount)}</div>
-                    <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(po.paid_amount)}</div>
+                    <div className="text-sm whitespace-nowrap font-extrabold text-slate-900">{money(po.total_amount)}</div>
+                    <div className="text-[11px] whitespace-nowrap text-slate-400">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(po.paid_amount)}</div>
                   </div>
                   {po.status !== 'received' && po.status !== 'cancelled' && (
                     <button
