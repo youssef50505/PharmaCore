@@ -42,7 +42,7 @@ describe('MedicinesPage writes', () => {
     const user = userEvent.setup();
     render(<AppProvider><MedicinesPage /></AppProvider>);
     await screen.findByText('بنادول');
-    await user.click(screen.getByRole('button', { name: /إضافة|جديد/ }));
+    await user.click(screen.getAllByRole('button', { name: /إضافة|جديد/ })[0]);
     const form = document.querySelector('form') as HTMLFormElement;
     const req = Array.from(form.querySelectorAll('input[required]')) as HTMLInputElement[];
     req.forEach((i) => { if (i.type === 'text' || !i.type) fireEvent.change(i, { target: { value: 'x' } }); });
