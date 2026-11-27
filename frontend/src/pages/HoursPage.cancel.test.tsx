@@ -20,7 +20,7 @@ describe('HoursPage request cancellation', () => {
       if (url.includes('/api/attendance/me')) { sig.me = o?.signal as AbortSignal; return new Promise(() => {}); }
       if (url.includes('/api/attendance/report')) { sig.report = o?.signal as AbortSignal; return new Promise(() => {}); }
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
-      return Promise.resolve(json(200, []));
+      return Promise.resolve(json(200, { on_now: [], shifts: [], days: [], employees: [] }));
     }));
     const { unmount } = render(<AppProvider><HoursPage /></AppProvider>);
     await waitFor(() => expect(sig.me && sig.report).toBeTruthy());
