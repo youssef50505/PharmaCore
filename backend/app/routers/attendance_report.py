@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from pydantic import BaseModel, Field
 from ..database import WRITE_LOCK, get_db
+from ..permissions import has_role
 from ..models import Attendance, Leave, PayrollBonus, PayrollMonthLock, Sale, SystemSetting, User, WorkSession
 from ..schemas import PayrollBonusIn
 from ..security import get_current_user, log_audit, require_roles
@@ -281,7 +282,7 @@ def attendance_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if current_user.role not in ("admin", "shift_manager"):
+    if not has_role(current_user, "admin", "shift_manager"):
         raise HTTPException(status_code=403, detail="Not allowed.")
     from .admin import sweep_auto_checkout  # local import: admin must not import this module back
 
