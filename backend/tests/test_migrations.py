@@ -1,4 +1,4 @@
-"""Alembic baseline: upgrading an empty database builds the same tables as the application, and head is the baseline."""
+"""Alembic: upgrading an empty database builds the same tables as the application, and head is the latest revision."""
 import os
 import sys
 import tempfile
@@ -30,9 +30,9 @@ class MigrationTests(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
-    def test_single_head_is_the_baseline(self):
+    def test_single_head_is_the_latest_revision(self):
         heads = ScriptDirectory.from_config(cfg()).get_heads()
-        self.assertEqual(heads, ["0001_baseline"])
+        self.assertEqual(heads, ["0002_widen_users_weekly_off"])
 
     def test_upgrade_creates_all_application_tables(self):
         command.upgrade(cfg(), "head")
@@ -40,7 +40,11 @@ class MigrationTests(unittest.TestCase):
         want = set(Base.metadata.tables.keys())
         self.assertTrue(want <= have, f"missing tables: {sorted(want - have)}")
         with engine.connect() as c:
-            self.assertEqual(c.execute(text("SELECT version_num FROM alembic_version")).scalar(), "0001_baseline")
+            self.assertEqual(c.execute(text("SELECT version_num FROM alembic_version")).scalar(), "0002_widen_users_weekly_off")
+        # 0002 widened users.weekly_off: the whole seven-day comma list must fit
+        weekly_off_len = inspect(engine).get_columns("users")
+        weekly_off_len = [c for c in weekly_off_len if c["name"] == "weekly_off"][0]["type"].length
+        self.assertGreaterEqual(weekly_off_len, 120)
 
 
 if __name__ == "__main__":

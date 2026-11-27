@@ -57,7 +57,7 @@ class User(Base):
     salary = Column(Float, default=0.0)
     shift_schedule = Column(String(120), default="Morning (09:00 - 17:00)")
     # Weekly day off per employee (day name, e.g. "Friday"; comma-separated names allowed). Default Friday.
-    weekly_off = Column(String(40), default="Friday")
+    weekly_off = Column(String(120), default="Friday")
     # Payroll (owner-editable per employee): monthly hours after which extra hours count
     # as overtime, and the multiplier paid for them (falls back to the day/night default).
     overtime_limit_hours = Column(Float, nullable=True)
