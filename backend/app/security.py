@@ -3,6 +3,7 @@ import hmac
 import os
 import secrets
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 import jwt
@@ -11,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 from .database import DATA_DIR, SessionLocal, get_db
-from .models import AuditLog, LoginThrottle, User
+from .models import AuditLog, LoginThrottle, RevokedToken, User
 from .permissions import effective_roles, is_owner, permissions_for
 
 def _load_secret_key() -> str:
@@ -227,10 +228,42 @@ def create_access_token(user: User, sid: Optional[int] = None) -> str:
         "tv": int(getattr(user, "token_version", 0) or 0),
         "iat": now,
         "exp": now + timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS),
+        "jti": uuid.uuid4().hex,  # lets logout end this one token without touching other devices
     }
     if sid:
         payload["sid"] = int(sid)  # shared-device work session this token belongs to
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
+
+def purge_expired_revocations(now: float | None = None) -> int:
+    now = time.time() if now is None else now
+    with SessionLocal() as db:
+        n = db.query(RevokedToken).filter(RevokedToken.expires_at < now).delete(synchronize_session=False)
+        db.commit()
+        return n
+
+
+def revoke_token(payload: dict) -> None:
+    """Deny this token (by jti) until it would have expired. Tokens issued before jti existed
+    have none and simply run to their expiry."""
+    jti = payload.get("jti")
+    if not jti:
+        return
+    purge_expired_revocations()
+    exp = float(payload.get("exp") or (time.time() + ACCESS_TOKEN_EXPIRE_HOURS * 3600))
+    with SessionLocal() as db:
+        db.merge(RevokedToken(jti=str(jti)[:64], expires_at=exp))
+        db.commit()
+
+
+def is_token_revoked(payload: dict, db: Optional[Session] = None) -> bool:
+    jti = payload.get("jti")
+    if not jti:
+        return False
+    if db is not None:
+        return db.get(RevokedToken, str(jti)[:64]) is not None
+    with SessionLocal() as own:
+        return own.get(RevokedToken, str(jti)[:64]) is not None
 
 
 def decode_token(token: str) -> dict:
@@ -246,6 +279,8 @@ def _user_from_token(credentials, db: Session, enforce_session_state: bool) -> U
     if not credentials or not credentials.credentials:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
     payload = decode_token(credentials.credentials)
+    if is_token_revoked(payload, db):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="session_closed")
     try:
         user_id = int(payload.get("sub") or 0)
     except (TypeError, ValueError):
