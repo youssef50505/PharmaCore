@@ -46,4 +46,15 @@ describe('BranchesPage', () => {
     expect(screen.getByText('المرجع')).toBeInTheDocument();
     expect(screen.getByText('لا توجد تحويلات بين الفروع حتى الآن.')).toBeInTheDocument();
   });
+
+  it('shows an Arabic empty state for transfers once loaded', async () => {
+    setup('ar');
+    expect(await screen.findByText('لا توجد تحويلات بين الفروع حتى الآن.')).toBeInTheDocument();
+  });
+
+  it('shows a skeleton while transfers load', async () => {
+    setup('ar');
+    expect(screen.getAllByRole('status', { name: 'جاري تحميل التحويلات' }).length).toBeGreaterThan(0);
+    await screen.findByText('لا توجد تحويلات بين الفروع حتى الآن.');
+  });
 });

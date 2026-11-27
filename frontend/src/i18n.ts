@@ -142,13 +142,13 @@ export function formatEGP(value: number | undefined | null, lang: Lang = 'en'): 
     maximumFractionDigits: 2,
   });
   const neg = num <= -0.005 ? '-' : '';
-  // Arabic: the sign goes first (right side) and the digits keep their order; \u200F keeps the sign next to the number in RTL
-  return lang === 'ar' ? `${neg ? '\u200F-' : ''}${formatted} ج.م` : `${neg}EGP ${formatted}`;
+  // Arabic: isolate the whole amount as left-to-right (LRI ... PDI) so the sign stays in front of the digits and the currency after them, whatever the surrounding RTL text does
+  return lang === 'ar' ? `\u2066${neg}${formatted}\u200E ج.م\u2069` : `${neg}EGP ${formatted}`;
 }
 
-/** Percent in the same digit style as formatEGP. In Arabic the sign sits on the right next to the number, like the money format. */
+/** Percent in the same digit style as formatEGP. In Arabic it is isolated left-to-right like the money format, so the sign stays in front of the digits. */
 export function formatPct(value: number | undefined | null, lang: Lang = 'en'): string {
   const num = Number(value || 0);
   const body = Math.abs(num).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
-  return lang === 'ar' ? `${num < 0 ? '\u200F-' : ''}${body}٪` : `${num < 0 ? '-' : ''}${body}%`;
+  return lang === 'ar' ? `\u2066${num < 0 ? '-' : ''}${body}٪\u2069` : `${num < 0 ? '-' : ''}${body}%`;
 }
