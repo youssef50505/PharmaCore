@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiDownload, apiRequest, MEDICINES_PAGE_SIZE } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatDate, formatPct } from '../i18n';
 import { MedicineItem } from '../types';
 import { MedImage, shrinkImage } from '../components/MedImage';
 import { useSubmitGuard } from '../useSubmitGuard';
@@ -426,7 +427,7 @@ export const MedicinesPage: React.FC = () => {
                   <td className="px-4 py-3 text-end">
                     <div className="font-bold text-teal-700">{money(m.selling_price)}</div>
                     <div className="text-[11px] text-slate-400">
-                      {money(m.purchase_price)} ({m.margin_percent}%)
+                      {money(m.purchase_price)} ({formatPct(m.margin_percent, lang)})
                     </div>
                   </td>
                   <td className="px-4 py-3 text-center">
@@ -792,7 +793,7 @@ export const MedicinesPage: React.FC = () => {
                   <div key={mv.id} className="flex items-center justify-between p-2.5 rounded-xl border border-slate-100 text-xs">
                     <div>
                       <span className="font-semibold uppercase text-slate-700">{mv.movement_type}</span> — {mv.reason}
-                      <div className="text-[11px] text-slate-400">{mv.user_name} • {new Date(mv.created_at).toLocaleString()}</div>
+                      <div className="text-[11px] text-slate-400">{mv.user_name} • {formatDate(mv.created_at, lang, true)}</div>
                     </div>
                     <span className={`font-bold ${mv.quantity_change >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
                       {mv.quantity_change > 0 ? `+${mv.quantity_change}` : mv.quantity_change}
