@@ -1,6 +1,6 @@
 # Search review (Arabic text, wildcards, races, scale)
 
-Scope: every search box and search endpoint. Findings for medicines, customers and POS are in `docs/teammate-handoff.md` (section 8). Nothing there was changed.
+Scope: every search box and search endpoint. Findings for medicines, customers and POS are in `docs/teammate-handoff.md` (search section). Nothing there was changed.
 
 ## What was found and fixed
 | Where | Problem (reproduced by a test first) | Fix |
