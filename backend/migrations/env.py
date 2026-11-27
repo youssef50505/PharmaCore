@@ -30,10 +30,14 @@ def run_migrations_online() -> None:
             context.run_migrations()
         return
     with engine.connect() as connection:
+        if IS_SQLITE:
+            # sqlite table rebuilds (batch mode) need FK enforcement off; must be set outside a transaction
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
         context.configure(connection=connection, target_metadata=target_metadata,
                           render_as_batch=IS_SQLITE, compare_type=True)
         with context.begin_transaction():
             context.run_migrations()
+        connection.commit()  # SQLAlchemy 2 autobegins: without this the version row is rolled back on close
 
 
 if context.is_offline_mode():
