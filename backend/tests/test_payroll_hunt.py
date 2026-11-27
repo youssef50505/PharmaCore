@@ -38,7 +38,7 @@ class PayrollHuntTests(unittest.TestCase):
 
     def test_advance_never_has_a_zero_installment(self):
         r = self.c.post("/api/advances", headers=self.h, json={"user_id": self.cashier, "amount": 0.02, "advance_date": "2026-12-15", "installments": 3, "note": "tiny"})
-        self.assertEqual(r.status_code, 400, r.text)
+        self.assertIn(r.status_code, (400, 422), r.text)
         ok = self.c.post("/api/advances", headers=self.h, json={"user_id": self.cashier, "amount": 0.03, "advance_date": "2026-12-15", "installments": 3, "note": "tiny ok"})
         self.assertEqual(ok.status_code, 200, ok.text)
         self.assertTrue(all(i["amount"] > 0 for i in ok.json()["schedule"]))

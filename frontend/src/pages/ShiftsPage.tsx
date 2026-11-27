@@ -148,7 +148,7 @@ export const ShiftsPage: React.FC = () => {
               )}
             </div>
           ) : (
-            <p className="text-xs text-slate-500">{ar ? 'الدكتور أو المدير بيفتح الشفت.' : 'The doctor on duty or the owner opens the shift.'}</p>
+            <p className="text-xs text-slate-500">{ar ? 'مش مسموحلك تفتح الشفت. اطلب من المالك يفتحه أو يدّيك الصلاحية.' : 'You are not allowed to open the shift. Ask the owner to open it or give you permission.'}</p>
           )}
         </div>
       )}
@@ -359,7 +359,7 @@ export const ShiftsPage: React.FC = () => {
               )}
             </div>
           ) : (
-            <p className="text-xs text-slate-500 border-t border-slate-100 pt-3">{ar ? 'قفل الشفت للدكتور أو المدير.' : 'Closing the shift is for the doctor on duty or the owner.'}</p>
+            <p className="text-xs text-slate-500 border-t border-slate-100 pt-3">{ar ? 'أي حد شغال في الشفت يقدر يقفله، إلا لو المالك منع ده.' : 'Anyone working the shift can close it, unless the owner turned that off.'}</p>
           )}
         </div>
       )}

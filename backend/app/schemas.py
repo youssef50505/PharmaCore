@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime
 from typing import List, Optional
 from pydantic import BaseModel, Field, field_validator
@@ -322,6 +323,16 @@ class PermissionOverridesUpdate(BaseModel):
     deny: List[str] = []
 
 
+def _check_phone(cls, v):
+    """Digits (Arabic-Indic or Latin), spaces, + - ( ) only, up to 40 characters; blank is fine."""
+    if v is None or v.strip() == "":
+        return "" if v is not None else v
+    v = v.strip()
+    if not re.fullmatch(r"[\d+\-\s()]{1,40}", v):
+        raise ValueError("invalid phone")
+    return v
+
+
 class BranchCreate(BaseModel):
     name_en: str = Field(min_length=1, max_length=120)
     name_ar: str = Field(min_length=1, max_length=120)
@@ -331,6 +342,7 @@ class BranchCreate(BaseModel):
     manager_name: str = Field(default="", max_length=120)
 
     _trim = field_validator("name_en", "name_ar", mode="after")(_strip_required)
+    _phone = field_validator("phone", mode="after")(_check_phone)
 
 
 class BranchUpdate(BaseModel):
@@ -341,6 +353,8 @@ class BranchUpdate(BaseModel):
     phone: Optional[str] = Field(default=None, max_length=40)
     manager_name: Optional[str] = Field(default=None, max_length=120)
     is_active: Optional[bool] = None
+
+    _phone = field_validator("phone", mode="after")(_check_phone)
 
 
 class StockTransferCreate(BaseModel):

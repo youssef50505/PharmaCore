@@ -75,9 +75,11 @@ def create_advance(payload: AdvanceCreate, request: Request, db: Session = Depen
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found.")
     total = money_round(D(payload.amount))
-    each_check = money_round(total / payload.installments)
-    if each_check <= 0 or total - each_check * (payload.installments - 1) <= 0:
-        raise HTTPException(status_code=400, detail="The amount is too small for that many installments.")
+    if total < D("0.01"):
+        raise HTTPException(status_code=422, detail="Advance amount is too small.")
+    each0 = money_round(total / payload.installments)
+    if each0 < D("0.01") or total - each0 * (payload.installments - 1) < D("0.01"):
+        raise HTTPException(status_code=422, detail="Too many installments for this amount (each must be at least 0.01).")
     with WRITE_LOCK:
         pg_serialize(db, f"advance:{current_user.id}:{emp.id}")
         # A double-click or a retry within a few seconds returns the advance the first request made.

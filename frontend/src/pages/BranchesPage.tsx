@@ -25,6 +25,9 @@ export const BranchesPage: React.FC = () => {
     notes: '',
   });
 
+  const activeBranches = branches.filter((b) => b.is_active !== false);
+  const sameBranch = Number(trForm.from_branch_id) === Number(trForm.to_branch_id);
+
   const load = async () => {
     try {
       const [tr, meds] = await Promise.all([
@@ -143,13 +146,13 @@ export const BranchesPage: React.FC = () => {
             <div>
               <label className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'من فرع' : 'From Branch'}</label>
               <select aria-label={lang === 'ar' ? 'من فرع' : 'From Branch'} value={trForm.from_branch_id} onChange={(e) => setTrForm({ ...trForm, from_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
+                {activeBranches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
             </div>
             <div>
               <label className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'إلى فرع' : 'To Branch'}</label>
               <select aria-label={lang === 'ar' ? 'إلى فرع' : 'To Branch'} value={trForm.to_branch_id} onChange={(e) => setTrForm({ ...trForm, to_branch_id: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
+                {activeBranches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
             </div>
             <div>
@@ -161,7 +164,8 @@ export const BranchesPage: React.FC = () => {
             </div>
             <input type="number" min={1} required value={trForm.quantity} onChange={(e) => setTrForm({ ...trForm, quantity: Number(e.target.value) })} placeholder={lang === 'ar' ? 'الكمية' : 'Quantity'} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
             <input value={trForm.notes} onChange={(e) => setTrForm({ ...trForm, notes: e.target.value })} placeholder={lang === 'ar' ? 'ملاحظات التحويل' : 'Transfer notes'} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+            {sameBranch && <p role="alert" className="text-xs text-rose-700">{lang === 'ar' ? 'اختار فرعين مختلفين للتحويل.' : 'Pick two different branches.'}</p>}
+            <button type="submit" disabled={sameBranch} className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold cursor-pointer">
               {lang === 'ar' ? 'تنفيذ التحويل (FEFO)' : 'Execute FEFO Transfer'}
             </button>
           </form>
