@@ -28,12 +28,12 @@ class AdvanceCreate(BaseModel):
 
 
 class SkipIn(BaseModel):
-    period: str = Field(pattern=r"^\d{4}-\d{2}$")
+    period: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     reason: str = Field(default="", max_length=255)
 
 
 class SettleIn(BaseModel):
-    period: str = Field(pattern=r"^\d{4}-\d{2}$")
+    period: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
 class CancelIn(BaseModel):
@@ -75,6 +75,11 @@ def create_advance(payload: AdvanceCreate, request: Request, db: Session = Depen
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found.")
     total = money_round(D(payload.amount))
+    if total < D("0.01"):
+        raise HTTPException(status_code=422, detail="Advance amount is too small.")
+    each0 = money_round(total / payload.installments)
+    if each0 < D("0.01") or total - each0 * (payload.installments - 1) < D("0.01"):
+        raise HTTPException(status_code=422, detail="Too many installments for this amount (each must be at least 0.01).")
     with WRITE_LOCK:
         pg_serialize(db, f"advance:{current_user.id}:{emp.id}")
         # A double-click or a retry within a few seconds returns the advance the first request made.
@@ -134,37 +139,41 @@ def balances(db: Session = Depends(get_db), current_user: User = Depends(owner_o
 
 @router.post("/api/advances/{advance_id}/skip")
 def skip_installment(advance_id: int, payload: SkipIn, request: Request, db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
-    adv = _load(db, advance_id)
-    if adv.status != "active":
-        raise HTTPException(status_code=409, detail="Advance is not active.")
-    inst = next((i for i in adv.schedule if i.period == payload.period and i.status in ("due", "skipped")), None)
-    if not inst:
-        raise HTTPException(status_code=404, detail="No installment in that month.")
-    if inst.status == "skipped":
-        raise HTTPException(status_code=409, detail="That month is already skipped.")
-    inst.status = "skipped"
-    inst.skip_reason = payload.reason.strip()
-    last = max(i.period for i in adv.schedule)
-    db.add(AdvanceInstallment(advance_id=adv.id, period=_next_period(last), amount=inst.amount))
-    log_audit(db, "ADVANCE_INSTALLMENT_SKIPPED", "employee_advance", str(adv.id),
-              f"Skipped {payload.period} ({inst.amount}) for advance #{adv.id}; moved to the end. {payload.reason.strip()}".strip(), user=current_user, request=request)
-    db.commit()
-    db.expire_all()
-    return _row(_load(db, adv.id))
+    with WRITE_LOCK:
+        pg_serialize(db, "advances-write")  # one skip/cancel/settle at a time; the check below must see the other's commit
+        adv = _load(db, advance_id)
+        if adv.status != "active":
+            raise HTTPException(status_code=409, detail="Advance is not active.")
+        inst = next((i for i in adv.schedule if i.period == payload.period and i.status in ("due", "skipped")), None)
+        if not inst:
+            raise HTTPException(status_code=404, detail="No installment in that month.")
+        if inst.status == "skipped":
+            raise HTTPException(status_code=409, detail="That month is already skipped.")
+        inst.status = "skipped"
+        inst.skip_reason = payload.reason.strip()
+        last = max(i.period for i in adv.schedule)
+        db.add(AdvanceInstallment(advance_id=adv.id, period=_next_period(last), amount=inst.amount))
+        log_audit(db, "ADVANCE_INSTALLMENT_SKIPPED", "employee_advance", str(adv.id),
+                  f"Skipped {payload.period} ({inst.amount}) for advance #{adv.id}; moved to the end. {payload.reason.strip()}".strip(), user=current_user, request=request)
+        db.commit()
+        db.expire_all()
+        return _row(_load(db, adv.id))
 
 
 @router.post("/api/advances/{advance_id}/cancel")
 def cancel_advance(advance_id: int, payload: CancelIn, request: Request, db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
-    adv = _load(db, advance_id)
-    if adv.status != "active":
-        raise HTTPException(status_code=409, detail="Advance is not active.")
-    left = outstanding(adv)
-    adv.status = "cancelled"
-    adv.cancel_reason = payload.reason.strip()
-    log_audit(db, "ADVANCE_CANCELLED", "employee_advance", str(adv.id),
-              f"Cancelled advance #{adv.id} with {left} still outstanding. {payload.reason.strip()}".strip(), user=current_user, severity="warning", request=request)
-    db.commit()
-    return _row(_load(db, adv.id))
+    with WRITE_LOCK:
+        pg_serialize(db, "advances-write")
+        adv = _load(db, advance_id)
+        if adv.status != "active":
+            raise HTTPException(status_code=409, detail="Advance is not active.")
+        left = outstanding(adv)
+        adv.status = "cancelled"
+        adv.cancel_reason = payload.reason.strip()
+        log_audit(db, "ADVANCE_CANCELLED", "employee_advance", str(adv.id),
+                  f"Cancelled advance #{adv.id} with {left} still outstanding. {payload.reason.strip()}".strip(), user=current_user, severity="warning", request=request)
+        db.commit()
+        return _row(_load(db, adv.id))
 
 
 def month_deductions(db: Session, user_ids: list[int], period: str) -> dict[int, dict]:
@@ -187,19 +196,21 @@ def month_deductions(db: Session, user_ids: list[int], period: str) -> dict[int,
 @router.post("/api/advances/settle")
 def settle_month(payload: SettleIn, request: Request, db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
     """After the month's payroll is final: mark that month's due installments paid. Fully repaid advances become settled."""
-    total = D(0)
-    count = 0
-    advs = db.query(EmployeeAdvance).options(joinedload(EmployeeAdvance.schedule)).filter(EmployeeAdvance.status == "active").all()
-    for a in advs:
-        for i in a.schedule:
-            if i.period == payload.period and i.status == "due":
-                i.status = "paid"
-                total += D(i.amount)
-                count += 1
-        if not any(i.status == "due" for i in a.schedule):
-            a.status = "settled"
-    if count:
-        log_audit(db, "ADVANCE_MONTH_SETTLED", "employee_advance", payload.period,
-                  f"Marked {count} installment(s) paid for {payload.period}, total {money_float(total)}.", user=current_user, request=request)
-    db.commit()
-    return {"period": payload.period, "settled_installments": count, "total": money_float(total)}
+    with WRITE_LOCK:
+        pg_serialize(db, "advances-write")
+        total = D(0)
+        count = 0
+        advs = db.query(EmployeeAdvance).options(joinedload(EmployeeAdvance.schedule)).filter(EmployeeAdvance.status == "active").all()
+        for a in advs:
+            for i in a.schedule:
+                if i.period == payload.period and i.status == "due":
+                    i.status = "paid"
+                    total += D(i.amount)
+                    count += 1
+            if not any(i.status == "due" for i in a.schedule):
+                a.status = "settled"
+        if count:
+            log_audit(db, "ADVANCE_MONTH_SETTLED", "employee_advance", payload.period,
+                      f"Marked {count} installment(s) paid for {payload.period}, total {money_float(total)}.", user=current_user, request=request)
+        db.commit()
+        return {"period": payload.period, "settled_installments": count, "total": money_float(total)}

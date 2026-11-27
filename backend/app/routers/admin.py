@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import re
@@ -5,7 +6,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -51,6 +52,7 @@ from ..schemas import (
     UserUpdate,
 )
 from ..permissions import (
+    PAGE_PREFIX,
     ALL_PAGES,
     CAPABILITIES,
     OVERRIDE_KEYS,
@@ -64,6 +66,7 @@ from ..permissions import (
 )
 from ..settings_rules import audit_summary, validate_settings
 from ..alerts import MUTABLE_CATEGORIES, get_muted, scan_alerts, scan_if_due, set_muted, visible_notifications as _visible_notifications
+from ..search import escape_like, normalize_query
 from ..security import get_current_user, hash_password, in_own_branch, log_audit, require_capability, require_roles
 from ..services import (
     D,
@@ -222,6 +225,9 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
         raise HTTPException(status_code=400, detail="Unknown expense category")
     if payload.payment_method not in EXPENSE_PAYMENT_METHODS:
         raise HTTPException(status_code=400, detail="Unknown payment method")
+    if money_float(D(payload.amount)) <= 0:
+        # 0.004 passes "greater than 0" but rounds to 0.00: a zero expense that looks like a real row
+        raise HTTPException(status_code=400, detail="Expense amount must be at least 0.01")
     br = db.query(Branch).filter(Branch.id == payload.branch_id).first()
     if not br:
         raise HTTPException(status_code=404, detail="Branch not found")
@@ -454,6 +460,8 @@ def update_user(
     data = payload.model_dump(exclude_unset=True)
     if "role" in data and not valid_role(data["role"]):
         raise HTTPException(status_code=400, detail="Unknown role.")
+    if "branch_id" in data and data["branch_id"] is None and not is_owner(data.get("role", u.role)):
+        raise HTTPException(status_code=400, detail="يجب أن يكون لكل حساب غير المالك فرع. (A non-owner account must keep a branch.)")
     if data.get("branch_id") is not None:
         br = db.query(Branch).filter(Branch.id == data["branch_id"]).first()
         if not br:
@@ -555,6 +563,13 @@ def update_user_permissions(
         other_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != u.id).count()
         if other_admins == 0:
             raise HTTPException(status_code=400, detail="The only active admin must keep staff management.")
+    if not is_owner(current_user):
+        # Nobody hands out more than he holds himself (a branch manager must not grant finance or profit access).
+        mine = permissions_for(current_user)
+        for key in allow:
+            held = (key[len(PAGE_PREFIX):] in mine["pages"]) if key.startswith(PAGE_PREFIX) else bool(mine.get(key))
+            if not held:
+                raise HTTPException(status_code=403, detail="تقدر تمنح فقط صلاحيات عندك أنت. (You can only grant permissions you hold.)")
     old_perms = f"allow={_safe_json_list(u.perm_allow)} deny={_safe_json_list(u.perm_deny)}"
     u.perm_allow = json.dumps(allow)
     u.perm_deny = json.dumps(deny)
@@ -1252,7 +1267,7 @@ def export_report(
         raise HTTPException(status_code=403, detail="Permission denied.")
     if report_type in ("financial", "daily_profit") and not can_see_profit(current_user):
         raise HTTPException(status_code=403, detail="This report is for the owner only.")
-    if report_type == "payables_aging" and not effective_roles(current_user) & {"admin", "inventory_manager"}:
+    if report_type == "payables_aging" and not effective_roles(current_user) & {"admin"}:  # owner-only: supplier money
         raise HTTPException(status_code=403, detail="Permission denied.")
     ar = lang == "ar"
     today = date.today()
@@ -1628,7 +1643,7 @@ def put_notification_preferences(
 @router.post("/api/notifications/scan")
 def scan_notifications_now(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
 ):
     """Run the alert rules now (low stock, expiry, overdue payables, shift cash difference)."""
     return {"status": "ok", "created": scan_alerts(db)}
@@ -1662,6 +1677,24 @@ def mark_all_notifications_read(
 # =========================
 # 13. MULTI-BRANCH & TRANSFERS
 # =========================
+_BRANCH_EDITABLE = ("name_en", "name_ar", "code", "address", "phone", "manager_name", "is_active")
+
+
+def branch_etag(b: Branch) -> str:
+    """Strong entity tag from the fields a person can edit (no schema change). It changes exactly when an edit
+    would show up in the form, and not when sales or stock figures move."""
+    raw = json.dumps([getattr(b, k) for k in _BRANCH_EDITABLE], ensure_ascii=False, separators=(",", ":"))
+    return '"' + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16] + '"'
+
+
+def if_match_ok(header: Optional[str], current: str) -> bool:
+    """RFC 9110 13.1.1: If-Match uses strong comparison; `*` matches any existing record; a W/ tag never matches."""
+    if header is None:
+        return True
+    parts = [p.strip() for p in header.split(",") if p.strip()]
+    return "*" in parts or current in parts
+
+
 @router.get("/api/branches")
 def list_branches(
     db: Session = Depends(get_db),
@@ -1695,6 +1728,7 @@ def list_branches(
                 "manager_name": b.manager_name,
                 "is_main": b.is_main,
                 "is_active": b.is_active,
+                "etag": branch_etag(b),
                 "total_sales": money_float(D(sales_sum[0] or 0)),
                 "total_transactions": int(sales_sum[1] or 0),
                 "active_stock_units": int(stock_units or 0),
@@ -1709,8 +1743,9 @@ def create_branch(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    if db.query(Branch).filter(Branch.code == payload.code.strip()).first():
-        raise HTTPException(status_code=400, detail="Branch code already exists.")
+    code = payload.code.strip()
+    if db.query(Branch).filter(func.lower(Branch.code) == code.lower()).first():
+        raise HTTPException(status_code=400, detail="كود الفرع مستخدم بالفعل.")
     b = Branch(**payload.model_dump())
     db.add(b)
     db.flush()
@@ -1784,18 +1819,29 @@ def update_branch(
     payload: BranchUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
+    if_match: Optional[str] = Header(default=None),
 ):
-    b = db.query(Branch).filter(Branch.id == branch_id).first()
+    # lock the row (PostgreSQL) so the tag check and the write are one step; the process lock covers SQLite
+    with WRITE_LOCK:
+        return _update_branch_locked(branch_id, payload, db, current_user, if_match)
+
+
+def _update_branch_locked(branch_id, payload, db, current_user, if_match):
+    b = db.query(Branch).filter(Branch.id == branch_id).with_for_update().first()
     if not b:
         raise HTTPException(status_code=404, detail="الفرع غير موجود.")
+    if not if_match_ok(if_match, branch_etag(b)):
+        raise HTTPException(status_code=412, detail="الفرع اتعدّل من شخص تاني بعد ما فتحته. حدّث الصفحة وجرّب تاني.")
     data = payload.model_dump(exclude_unset=True)
     if data.get("code") is not None:
         data["code"] = data["code"].strip()
-        if db.query(Branch).filter(Branch.code == data["code"], Branch.id != b.id).first():
+        if db.query(Branch).filter(func.lower(Branch.code) == data["code"].lower(), Branch.id != b.id).first():
             raise HTTPException(status_code=400, detail="كود الفرع مستخدم بالفعل.")
     if data.get("is_active") is False and b.is_active:
         if b.is_main:
             raise HTTPException(status_code=400, detail="لا يمكن إيقاف الفرع الرئيسي.")
+        if not db.query(Branch).filter(Branch.is_active == True, Branch.id != b.id).count():
+            raise HTTPException(status_code=400, detail="لا يمكن إيقاف آخر فرع نشط.")
         staff = db.query(User).filter(User.branch_id == b.id, User.is_active == True).count()
         if staff:
             raise HTTPException(status_code=400, detail=f"لا يمكن إيقاف فرع به {staff} موظف نشط. انقل الموظفين لفرع آخر أولاً.")
@@ -1814,7 +1860,7 @@ def update_branch(
         log_audit(db, "BRANCH_UPDATED", "branch", str(b.id), f"Updated branch {b.name_en}: {diff}"[:2000], user=current_user,
                   severity="warning" if "is_active" in changed else "info")
     db.commit()
-    return {"id": b.id, "code": b.code, "is_active": b.is_active, "changed": sorted(changed)}
+    return {"id": b.id, "code": b.code, "is_active": b.is_active, "changed": sorted(changed), "etag": branch_etag(b)}
 
 
 @router.get("/api/branches/transfers")
@@ -1862,7 +1908,13 @@ def create_stock_transfer(
     current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
 ):
     if payload.from_branch_id == payload.to_branch_id:
-        raise HTTPException(status_code=400, detail="Source and destination branches must be different.")
+        raise HTTPException(status_code=400, detail="لازم فرع المصدر يختلف عن فرع الوجهة.")
+    for bid in (payload.from_branch_id, payload.to_branch_id):
+        br = db.query(Branch).filter(Branch.id == bid).first()
+        if not br:
+            raise HTTPException(status_code=404, detail="الفرع غير موجود.")
+        if not br.is_active:
+            raise HTTPException(status_code=400, detail="لا يمكن التحويل من أو إلى فرع موقوف.")
     with WRITE_LOCK:
         try:
             allocs = allocate_fefo_batches(db, payload.medicine_id, payload.from_branch_id, payload.quantity)
@@ -1991,9 +2043,10 @@ def _audit_filtered_query(
         qry = qry.filter(AuditLog.session_id == session_id)
     if severity:
         qry = qry.filter(AuditLog.severity == severity)
+    q = normalize_query(q)
     if q:
-        like = f"%{q}%"
-        qry = qry.filter((AuditLog.details.ilike(like)) | (AuditLog.entity_id == q))
+        like = f"%{escape_like(q)}%"
+        qry = qry.filter((AuditLog.details.ilike(like, escape="\\")) | (AuditLog.entity_id == q))
     if date_from:
         qry = qry.filter(AuditLog.created_at >= datetime.combine(date_from, datetime.min.time()))
     if date_to:

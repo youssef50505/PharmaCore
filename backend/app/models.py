@@ -72,6 +72,7 @@ class User(Base):
     # Per-employee permission overrides on top of the role: JSON lists of keys
     # (capabilities like "see_profit" or pages like "page:finance"). Deny beats allow.
     perm_allow = Column(Text, default="[]")
+    previous_role = Column(String(30), nullable=True)  # role before the 4-role merge, for reversal
     perm_deny = Column(Text, default="[]")
     # Session version: tokens carry it as "tv" and a mismatch rejects the token.
     # Bumped when the password changes, so a password change ends every earlier session.
@@ -529,6 +530,17 @@ class PayrollBonus(Base):
     updated_at = Column(DateTime, default=local_now, onupdate=local_now)
 
     user = relationship("User", foreign_keys=[user_id])
+
+
+class PayrollMonthLock(Base):
+    """A payroll month the owner closed. While a row exists, the month's bonuses cannot change.
+    Unlocking deletes the row and is audited with a reason."""
+    __tablename__ = "payroll_month_locks"
+
+    month = Column(String(7), primary_key=True)  # "2026-11"
+    locked_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    locked_at = Column(DateTime, default=local_now)
+    note = Column(String(255), default="")
 
 
 class SystemSetting(Base):

@@ -49,10 +49,13 @@ export const ReportsPage: React.FC = () => {
     const qs = new URLSearchParams({ date_from: anFrom, date_to: anTo });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
     setLoading(true);
-    apiRequest(`/api/reports/analytics?${qs.toString()}`)
+    // leaving the screen or changing the range/branch cancels the older request, so a slow late answer cannot overwrite newer data
+    const ctl = new AbortController();
+    apiRequest(`/api/reports/analytics?${qs.toString()}`, { signal: ctl.signal })
       .then((d) => { setData(d); setErr(''); })
-      .catch((e: any) => setErr(e?.message || 'load failed'))
-      .finally(() => setLoading(false));
+      .catch((e: any) => { if (e?.name !== 'AbortError') setErr(e?.message || 'تعذر تحميل التقرير'); })
+      .finally(() => { if (!ctl.signal.aborted) setLoading(false); });
+    return () => ctl.abort();
   }, [selectedBranchId, anFrom, anTo, tick]);
 
   useEffect(() => {
@@ -61,7 +64,7 @@ export const ReportsPage: React.FC = () => {
     apiRequest(`/api/reports/branch-comparison?${qs.toString()}`).then(setBranchCmp).catch((e) => notify(e.message, 'error'));
   }, [isOwner, anFrom, anTo]);
 
-  const canSeeCost = ['admin', 'inventory_manager'].includes(user?.role || '');
+  const canSeeCost = ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || '');
   useEffect(() => {
     if (!canSeeCost) return;
     apiRequest('/api/reports/expiry-by-branch').then(setExpiryBr).catch(() => {});
@@ -153,7 +156,7 @@ export const ReportsPage: React.FC = () => {
               </div>
             </div>
           )}
-          {REPORT_EXPORTS.filter((r) => (r.id !== 'daily_profit' || sum.total_profit !== undefined) && (r.id !== 'payables_aging' || ['admin', 'inventory_manager'].includes(user?.role || ''))).map((r) => (
+          {REPORT_EXPORTS.filter((r) => (r.id !== 'daily_profit' || sum.total_profit !== undefined) && (r.id !== 'payables_aging' || ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || ''))).map((r) => (
             <div key={r.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-800">{lang === 'ar' ? r.ar : r.en}</div>
               <div className="flex gap-1.5 shrink-0">

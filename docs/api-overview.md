@@ -187,4 +187,7 @@
 | `GET /api/admin/first-day` | قايمة تجهيز أول يوم للمالك (كلمة السر، مفتاح التشفير، نسخة احتياطية، فحص الاسترجاع، الفروع، الموظفين). قراءة فقط (docs/go-live-readiness.md) | admin |
 | `GET /api/admin/data-integrity` | فحص سلامة البيانات (قراءة فقط): يرجّع أعداد وأمثلة IDs للصفوف المشبوهة | admin |
 | `GET /api/admin/export/full` | تصدير كل البيانات ZIP (CSV + manifest)، الاستيراد بسكريبت `import_export_zip.py` | admin |
+| `GET /api/payroll/locks` | الشهور المقفولة (شهر، وقت القفل، مين قفله، ملاحظة) | admin |
+| `POST /api/payroll/lock` | قفل شهر رواتب خلص: 409 `month_not_finished` للشهر الحالي أو اللي جاي، و409 `payroll_month_locked` لو مقفول قبله | admin |
+| `POST /api/payroll/unlock` | فتح شهر مقفول بسبب مكتوب إجباري (422 `reason_required`، و404 `not_locked`) | admin |
 

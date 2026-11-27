@@ -67,6 +67,35 @@ class AdvanceTests(unittest.TestCase):
             body.update(bad)
             self.assertIn(self.c.post("/api/advances", json=body, headers=self.h["admin"]).status_code, (400, 404, 422), bad)
 
+    def test_tiny_amount_and_too_many_installments_rejected_in_arabic(self):
+        body = {"user_id": self.cashier, "advance_date": "2026-03-10"}
+        h = dict(self.h["admin"], **{"X-UI-Lang": "ar"})
+        r = self.c.post("/api/advances", json=dict(body, amount=0.004, installments=1), headers=h)
+        self.assertEqual(r.status_code, 422)
+        self.assertIn("صغير", r.json()["detail"])
+        r = self.c.post("/api/advances", json=dict(body, amount=0.02, installments=3), headers=h)
+        self.assertEqual(r.status_code, 422)
+        self.assertIn("الأقساط", r.json()["detail"])
+        r = self.c.post("/api/advances", json=dict(body, amount=1, installments=60), headers=h)
+        self.assertEqual(r.status_code, 422)  # 59 x 0.02 would exceed 1.00 and leave a negative last installment
+        r = self.c.post("/api/advances", json=dict(body, amount=0.02, installments=2), headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([i["amount"] for i in r.json()["schedule"]], [0.01, 0.01])
+        r = self.c.post("/api/advances", json=dict(body, amount=0.02, installments=3), headers=self.h["admin"])
+        self.assertEqual(r.status_code, 422)
+        self.assertIn("Too many", r.json()["detail"])
+
+    def test_skip_and_cancel_errors_in_arabic(self):
+        h = dict(self.h["admin"], **{"X-UI-Lang": "ar"})
+        a = self.make(self.pharm, amount=300, installments=3, day="2026-04-10", note="x1")
+        r = self.c.post(f"/api/advances/{a['id']}/skip", json={"period": "2030-01"}, headers=h)
+        self.assertEqual(r.status_code, 404)
+        self.assertNotRegex(r.json()["detail"], "[A-Za-z]{4}")
+        self.c.post(f"/api/advances/{a['id']}/cancel", json={}, headers=h)
+        r = self.c.post(f"/api/advances/{a['id']}/cancel", json={}, headers=h)
+        self.assertEqual(r.status_code, 409)
+        self.assertNotRegex(r.json()["detail"], "[A-Za-z]{4}")
+
     def test_balances_per_employee_and_list_filter(self):
         a = self.make(self.pharm, 600, 2, "2026-04-01")
         bal = self.c.get("/api/advances/balances", headers=self.h["admin"]).json()

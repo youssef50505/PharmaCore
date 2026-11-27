@@ -96,3 +96,79 @@ The router-level `branch_scope` guard only checks a `branch_id` in the query str
 
 ## 21. Not probed (no branch-2 data in the demo seed to test against)
 - `POST /api/purchases/{po_id}/receive` and `/cancel`, `PUT /api/medicines/{id}` (medicines are global by design), `/api/suppliers/*` (global), customers (global). Worth a look when the POS/stock lane next touches them: purchase orders carry a `branch_id`, so receive/cancel should use the same check.
+
+## Authorization findings in teammate areas (auth bug hunt, read-only, not fixed)
+
+Probe: every route called with each role (admin, shift_manager, pharmacist, assistant, delivery, inventory_manager). The `delivery` role has pages only dashboard and hours, but these endpoints answer 200 for it (they only check "logged in"):
+
+- Suppliers: GET /api/suppliers, /api/suppliers/{id}/payments, /statement, /price-history; GET /api/purchases (money owed, prices).
+- Customers: GET /api/customers, GET /api/customers/{id}/purchases, and **PUT /api/customers/{id}** (a write).
+- Stock: GET /api/inventory/overview, GET /api/expirations, GET /api/medicines/export/csv, GET /api/medicines/{id}/history.
+- POS: GET /api/sales/{id}/receipt/pdf (any receipt by id, any role; check branch scope too).
+
+Suggested fix: `require_roles([...])` matching ROLE_PAGES (delivery gets none of these). `GET /api/medicines/{id}/image` is public on purpose (img tags).
+
+
+## Test files I had to update in #259 (4-role migration)
+
+These files were written for the old 7 roles and broke when retired roles started returning 400 "Unknown role". I changed only the role names/expectations, no logic:
+
+- `backend/tests/test_audit_trail_owner_actions.py`: `role="inventory_manager"` PUTs became `role="assistant"` (and the "pharmacist -> inventory_manager" assertion became "pharmacist -> assistant").
+- `backend/tests/test_data_protection.py`: the no-op PUT on user `inventory` now sends `role="pharmacist"` (the seeded user's post-migration role) instead of `inventory_manager`.
+
+- `backend/tests/test_authz_hunt.py` (`test_alert_scan_is_for_roles_that_handle_stock`): dropped the retired `shift_manager` / `inventory_manager` rows; scan is allowed for `pharmacist` (and admin), 403 for assistant/delivery.
+
+If the roles change again, these spots assume the current 4 roles.
+
+POST /api/notifications/scan was open to any logged-in user; fixed in #373 (`require_roles(["admin", "pharmacist", "inventory_manager"])`).
+
+## Hard-coded "admin" role checks (for the owner-role migration)
+
+`role == "admin"` / `!= "admin"` (44 spots) must also accept "owner" (use `is_owner`). Files and lines (as of this commit):
+permissions.py 123,126; go_live.py 123,138; routers/leaves.py 56,92,127; session_hours.py 26,90,107,155; shifts.py 43,349,427,488,493,555,647; attendance_report.py 101,135,139,247-250; sessions_api.py 147,173 (plus MANAGER_ROLES tuple); admin.py 338,360,363,364,374,479,481,560,561,689,788,1685,1844; quick_switch.py 63,108,125,126. Also `User.role == "admin"` counts in admin.py (last-owner guard) and the `require_roles(["admin"])` lists.
+
+## Western digits still showing in the Arabic UI (POS, customers, inventory, medicines lanes)
+
+From lane F's a11y sweep. These pages format numbers and dates with the browser default, so an Arabic user sees
+`1,234` and `27/11/2026` instead of `١٬٢٣٤` and `٢٧‏/١١`. Everywhere else in the app already uses the helpers in
+`frontend/src/i18n.ts`, and none of these four pages imports them yet:
+
+- `formatNum(value, lang, maxFractionDigits = 0)` - counts, quantities, amounts without currency
+- `formatPct(value, lang, withSign = false)` - percents (Arabic: `١٪`, left-to-right isolated)
+- `formatDate(value, lang, withTime = false)` - dates and date+time
+- `formatEGP(value, lang)` - money (the pages already call a `money()` wrapper around this)
+
+Each spot is a one-line change, so it fits the next a11y pass in those lanes. Line numbers are from `main` at
+f2f8e1b; if they have moved, search for the snippet in the third column.
+
+| File:line | Current | Replace with |
+| --- | --- | --- |
+| `POSPage.tsx:1089` (invoice history date) | `new Date(s.created_at).toLocaleString()` | `formatDate(s.created_at, lang, true)` |
+| `POSPage.tsx:1159` (receipt date) | `new Date(receiptSale.created_at).toLocaleString()` | `formatDate(receiptSale.created_at, lang, true)` |
+| `POSPage.tsx:654` (held carts time) | `new Date(h.at).toLocaleTimeString()` | `formatDate(h.at, lang, true)` |
+| `POSPage.tsx:968` (max discount label) | `{cap}%` | `formatPct(cap, lang)` |
+| `POSPage.tsx:982` (over-limit message) | `` `الخصم ${discountPct.toFixed(1)}% أعلى من المسموح (${cap}%)` `` and the English twin | build both with `formatPct(discountPct, lang)` and `formatPct(cap, lang)` |
+| `POSPage.tsx:1051` (wallet fee label) | the `L('رسوم المحفظة (${WALLET_FEE_PCT}%)', ...)` string | `formatPct(WALLET_FEE_PCT, lang)` inside both the Arabic and English string |
+| `CustomersPage.tsx:173` (purchase date) | `new Date(p.created_at).toLocaleString()` | `formatDate(p.created_at, lang, true)` |
+| `InventoryPage.tsx:90` (total active units) | `(val.total_active_units \|\| 0).toLocaleString()` | `formatNum(val.total_active_units, lang)` |
+| `InventoryPage.tsx:359` (movement date) | `new Date(mv.created_at).toLocaleString()` | `formatDate(mv.created_at, lang, true)` |
+| `MedicinesPage.tsx:378` (margin percent) | `{m.margin_percent}%` | `formatPct(m.margin_percent, lang)` |
+| `MedicinesPage.tsx:723` (movement date) | `new Date(mv.created_at).toLocaleString()` | `formatDate(mv.created_at, lang, true)` |
+
+Not part of the list: number inputs (for example the per-line discount percent field at `POSPage.tsx:932`) keep
+Western digits on purpose - the browser renders input values itself, and the user types them.
+
+Import line for each file: `import { formatDate, formatNum, formatPct } from '../i18n';` (only the ones used).
+
+## Search in medicines, customers and POS (found in the search review, nothing changed)
+Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backend/app/search.py` (`normalize_query`, `escape_like`) and `frontend/src/searchText.ts` (`matchesSearch`).
+- `GET /api/medicines` (`core.py:559`, `list_medicines`) and `GET /api/customers` (`operations.py:1219`): `search` goes into `ILIKE '%...%'` unescaped, so `%` and `_` typed by a person are wildcards ("50%" matches everything starting with 50). Use `escape_like(normalize_query(search))` with `escape="\\"`.
+- Same endpoints: no Arabic-Indic digit handling, so a barcode or phone typed as ٠١٠١٢٣ finds nothing. `normalize_query` fixes the query side. Phone numbers stored with spaces or `+20` also do not match a plain digit query.
+- Same endpoints: no Arabic letter folding, so "ايبوبروفين" does not find "إيبوبروفين". Needs either a normalized search column (migration) or client-side matching with `matchesSearch`.
+- `list_medicines` returns every match with all batches joined and no limit. Fine for a small catalogue, slow for a large one: add a `limit` and paging, or a lighter list shape for the search dropdown.
+- `POSPage.tsx:316` (`filteredMeds`) and `:333` (`custMatches`): client-side `toLowerCase().includes()` on the full list, so the same Arabic folding gap applies, and `m.barcode.includes(q)` does not accept Arabic-Indic digits. Replace with `matchesSearch(...)` per field. A stale-response race does not exist there (filter is local), but the medicine and customer lists are only as fresh as the last load.
+- `CustomersPage.tsx` / `MedicinesPage.tsx` `search` state: not checked for stale responses when it triggers a server call. If it does, use the same load-counter pattern as `SecurityBackupPage.tsx` (`loadSeq`).
+
+## Realtime and freshness findings (not changed, need a decision)
+- No optimistic locking anywhere: two people editing the same record (branch, employee, expense, medicine) means the last save silently wins. A fix needs a version or `updated_at` column and an `If-Match` style check, so it is a stored-data change. Not done.
+- Dashboard, Inventory and Customers pages load once on open and never refetch after another user's change; only the bell badge is now refreshed (focus and every 60 s). Those pages belong to teammate areas (inventory, customers) or are large; a shared "refetch on focus" hook would fix them.

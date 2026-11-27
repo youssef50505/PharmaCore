@@ -74,7 +74,7 @@ export const ProfitLoss: React.FC = () => {
             {line(`${ar ? 'الإيرادات' : 'Revenue'} (${d.invoices} ${ar ? 'فاتورة' : 'invoices'})`, d.revenue, { bold: true, tone: 'text-teal-700', cmp: change(p.revenue_change_pct) })}
             {line(ar ? 'تكلفة البضاعة المباعة' : 'Cost of goods sold', d.cogs, { indent: true })}
             {line(`${ar ? 'إجمالي الربح' : 'Gross profit'} (${formatPct(d.gross_margin_pct, lang)})`, d.gross_profit, { bold: true, cmp: change(p.gross_profit_change_pct) })}
-            {d.expenses.map((e: any) => line(ar ? EXP_AR[e.category] || e.category : e.category, e.amount, { indent: true }))}
+            {d.expenses.map((e: any) => <React.Fragment key={e.category}>{line(ar ? EXP_AR[e.category] || e.category : e.category, e.amount, { indent: true })}</React.Fragment>)}
             {line(ar ? 'إجمالي المصروفات التشغيلية' : 'Total operating expenses', d.total_expenses, { bold: true, tone: 'text-amber-700' })}
             {line(`${ar ? 'صافي الربح' : 'Net profit'} (${formatPct(d.net_margin_pct, lang)})`, d.net_profit, { bold: true, tone: d.net_profit >= 0 ? 'text-emerald-700' : 'text-rose-700', cmp: change(p.net_profit_change_pct) })}
           </tbody>

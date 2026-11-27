@@ -81,7 +81,7 @@ const PAY_LABELS: Record<Pay, { ar: string; en: string }> = {
   wallet: { ar: 'فودافون / أورانج كاش', en: 'Vodafone / Orange Cash' },
 };
 // Max combined discount (% of the invoice) by role. Matches the server rule for cashiers (10%).
-const DISCOUNT_CAP: Record<string, number> = { assistant: 10, cashier: 10, inventory_manager: 10, pharmacist: 20, admin: 100 };
+const DISCOUNT_CAP: Record<string, number> = { assistant: 10, pharmacist: 20, admin: 100 };
 
 export const POSPage: React.FC = () => {
   const {
