@@ -1,18 +1,18 @@
 """Unique payroll bonus per employee+month; idempotency_keys table.
 
-Revision ID: 0004_bonus_unique_idempotency
-Revises: 0003_payroll_month_locks
+Revision ID: 0005_bonus_unique_idempotency
+Revises: 0004_one_open_shift_rota_guard
 
 Upgrade refuses to run (and changes nothing, deletes nothing) if payroll_bonuses already has two rows for
 the same employee and month; the error names them so the owner can merge them by hand first.
-Rollback: `alembic downgrade 0003_payroll_month_locks` drops the unique index and the idempotency table
+Rollback: `alembic downgrade 0004_one_open_shift_rota_guard` drops the unique index and the idempotency table
 (stored bonuses are untouched; replay protection is lost).
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0004_bonus_unique_idempotency"
-down_revision = "0003_payroll_month_locks"
+revision = "0005_bonus_unique_idempotency"
+down_revision = "0004_one_open_shift_rota_guard"
 branch_labels = None
 depends_on = None
 
@@ -30,7 +30,7 @@ def upgrade() -> None:
         if dups:
             groups = ", ".join(f"user {u} month {m} ({n} rows)" for u, m, n in dups)
             raise RuntimeError(
-                "Migration 0004 aborted, nothing was changed: payroll_bonuses has duplicate rows for the same "
+                "Migration 0005 aborted, nothing was changed: payroll_bonuses has duplicate rows for the same "
                 f"employee and month: {groups}. Keep one row per employee and month (merge amounts by hand), then run it again."
             )
         op.create_index(INDEX, "payroll_bonuses", ["user_id", "month"], unique=True)

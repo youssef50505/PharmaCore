@@ -90,6 +90,9 @@ EXPENSE_CATEGORIES = {"rent", "utilities", "salaries", "maintenance", "marketing
 EXPENSE_PAYMENT_METHODS = {"cash", "bank_transfer", "instapay", "card", "wallet"}
 
 
+SALES_EXPORT_CAP = 5000
+
+
 def _period(days: int, date_from: Optional[date], date_to: Optional[date]) -> tuple[date, date]:
     end = date_to or date.today()
     start = date_from or (end - timedelta(days=days - 1))
@@ -1419,6 +1422,14 @@ def export_report(
         q = db.query(Sale).options(joinedload(Sale.cashier)).filter(Sale.status == "completed").order_by(Sale.created_at.desc())
         if branch_id:
             q = q.filter(Sale.branch_id == branch_id)
+        if date_from or date_to:
+            s_start, s_end = _period(30, date_from, date_to) if (date_from and date_to) else (
+                date_from or date.min, date_to or date.today())
+            if s_start > s_end:
+                raise HTTPException(status_code=400, detail="date_from must be before date_to")
+            q = q.filter(Sale.created_at >= datetime.combine(s_start, datetime.min.time()),
+                         Sale.created_at < datetime.combine(s_end + timedelta(days=1), datetime.min.time()))
+            att_title = f"{s_start.isoformat()} {'إلى' if ar else 'to'} {s_end.isoformat()}"
         headers = ["Invoice", "Date", "Cashier", "Payment", "Total (EGP)", "Profit (EGP)", "Status"]
         money_cols, text_cols = [4, 5], [0, 1]
         rows = [
@@ -1431,8 +1442,17 @@ def export_report(
                 f"{money_float(D(s.total_amount) - D(s.total_cost)):.2f}",
                 val(s.status),
             ]
-            for s in q.limit(200).all()
+            for s in q.limit(SALES_EXPORT_CAP).all()
         ]
+        # totals cover every matching sale, not only the rows listed, so they equal the on-screen figures
+        tot_n, tot_amt, tot_cost = q.order_by(None).with_entities(
+            func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0), func.coalesce(func.sum(Sale.total_cost), 0.0)).one()
+        if tot_n:
+            rows.append(["TOTAL" if not ar else "الإجمالي", f"{tot_n} " + ("فاتورة" if ar else "invoices"), "", "",
+                         f"{money_float(D(tot_amt)):.2f}", f"{money_float(D(tot_amt) - D(tot_cost)):.2f}", ""])
+            if tot_n > SALES_EXPORT_CAP:
+                rows.append([f"Showing the latest {SALES_EXPORT_CAP} of {tot_n} invoices; the total covers all of them" if not ar
+                             else f"معروض آخر {SALES_EXPORT_CAP} من {tot_n} فاتورة، والإجمالي يشمل الكل", "", "", "", "", "", ""])
         if not can_see_profit(current_user):
             headers = headers[:5] + headers[6:]
             rows = [r[:5] + r[6:] for r in rows]

@@ -32,7 +32,7 @@ class MigrationTests(unittest.TestCase):
 
     def test_single_head_is_the_latest_revision(self):
         heads = ScriptDirectory.from_config(cfg()).get_heads()
-        self.assertEqual(heads, ["0004_bonus_unique_idempotency"])
+        self.assertEqual(heads, ["0005_bonus_unique_idempotency"])
 
     def test_upgrade_creates_all_application_tables(self):
         # Migrate a private, empty database. The app engine is shared with other test modules when
@@ -47,7 +47,7 @@ class MigrationTests(unittest.TestCase):
             want = set(Base.metadata.tables.keys())
             self.assertTrue(want <= have, f"missing tables: {sorted(want - have)}")
             with own.connect() as conn:
-                self.assertEqual(conn.execute(text("SELECT version_num FROM alembic_version")).scalar(), "0004_bonus_unique_idempotency")
+                self.assertEqual(conn.execute(text("SELECT version_num FROM alembic_version")).scalar(), "0005_bonus_unique_idempotency")
             self._check_weekly_off(own)
         finally:
             own.dispose()
@@ -63,7 +63,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class Migration0004Tests(unittest.TestCase):
+class Migration0005Tests(unittest.TestCase):
     def _db(self, name):
         return create_engine(f"sqlite:///{(TMP / name).as_posix()}")
 
@@ -73,7 +73,7 @@ class Migration0004Tests(unittest.TestCase):
             c = cfg()
             with own.begin() as conn:
                 c.attributes["connection"] = conn
-                command.upgrade(c, "0003_payroll_month_locks")
+                command.upgrade(c, "0004_one_open_shift_rota_guard")
                 conn.execute(text("DROP INDEX uq_payroll_bonus_user_month"))
                 conn.execute(text("DROP TABLE idempotency_keys"))
                 conn.execute(text("INSERT INTO users (id, username, full_name_en, full_name_ar, password_hash, role, token_version) VALUES (1,'u','U','U','x','admin',0)"))
@@ -87,7 +87,7 @@ class Migration0004Tests(unittest.TestCase):
             self.assertIn("user 1 month 2026-10", str(cm.exception))
             with own.connect() as conn:
                 self.assertEqual(conn.execute(text("SELECT COUNT(*) FROM payroll_bonuses")).scalar(), 2)
-                self.assertEqual(conn.execute(text("SELECT version_num FROM alembic_version")).scalar(), "0003_payroll_month_locks")
+                self.assertEqual(conn.execute(text("SELECT version_num FROM alembic_version")).scalar(), "0004_one_open_shift_rota_guard")
             self.assertNotIn("idempotency_keys", inspect(own).get_table_names())
         finally:
             own.dispose()
@@ -98,7 +98,7 @@ class Migration0004Tests(unittest.TestCase):
             c = cfg()
             with own.begin() as conn:
                 c.attributes["connection"] = conn
-                command.upgrade(c, "0003_payroll_month_locks")
+                command.upgrade(c, "0004_one_open_shift_rota_guard")
                 conn.execute(text("DROP INDEX uq_payroll_bonus_user_month"))
                 conn.execute(text("DROP TABLE idempotency_keys"))
                 conn.execute(text("INSERT INTO users (id, username, full_name_en, full_name_ar, password_hash, role, token_version) VALUES (1,'u','U','U','x','admin',0)"))
@@ -109,7 +109,7 @@ class Migration0004Tests(unittest.TestCase):
             self.assertIn("idempotency_keys", inspect(own).get_table_names())
             with own.begin() as conn:
                 c.attributes["connection"] = conn
-                command.downgrade(c, "0003_payroll_month_locks")
+                command.downgrade(c, "0004_one_open_shift_rota_guard")
             self.assertNotIn("idempotency_keys", inspect(own).get_table_names())
             self.assertNotIn("uq_payroll_bonus_user_month", {i["name"] for i in inspect(own).get_indexes("payroll_bonuses")})
             with own.connect() as conn:

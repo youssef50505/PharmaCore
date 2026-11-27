@@ -59,6 +59,27 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(self.c.get("/api/security/audit-logs?group=bad", headers=self.h["admin"]).status_code, 400)
         self.assertEqual(self.c.get("/api/security/audit-logs", headers=self.h["pharmacist"]).status_code, 403)
 
+    def test_search_q_treats_wildcards_as_literal_text(self):
+        # a % or _ typed into the audit search must match that character, not act as a SQL wildcard
+        db = SessionLocal()
+        try:
+            med = db.query(Medicine).first()
+            mid, old = med.id, med.selling_price
+        finally:
+            db.close()
+        r = self.c.put(f"/api/medicines/{mid}", json={"selling_price": old + 13}, headers=self.h["pharmacist"])
+        self.assertEqual(r.status_code, 200, r.text)
+
+        needle = f"{old + 13}"  # the new price appears verbatim in the logged details
+        hits = self.c.get(f"/api/security/audit-logs?q={needle}", headers=self.h["admin"]).json()
+        self.assertGreaterEqual(len(hits), 1, "a literal substring must still find the row")
+
+        # same length as the needle, but all wildcards: pre-fix this returned every row
+        wild = "_" * len(needle)
+        self.assertEqual(self.c.get(f"/api/security/audit-logs?q={wild}", headers=self.h["admin"]).json(), [])
+        self.assertEqual(self.c.get(f"/api/security/audit-logs?q={needle}%25", headers=self.h["admin"]).json(), [])
+        self.assertEqual(self.c.get("/api/security/audit-logs?q=%25", headers=self.h["admin"]).json(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
