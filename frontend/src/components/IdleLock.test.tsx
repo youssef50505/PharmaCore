@@ -97,4 +97,28 @@ describe('IdleLock', () => {
     expect(screen.getByTestId('lock-screen')).toBeTruthy();
     expect(localStorage.getItem('pharmacore_token')).toBe('tok');
   });
+
+  it('drops the lock screen when another person switches in', async () => {
+    const other = { ...user, id: 9, username: 'omar', full_name_en: 'Omar', full_name_ar: 'عمر' };
+    let me = user;
+    const fn = vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, me));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, { shared_device_mode: 'true', session_idle_lock_minutes: '30' }));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { members: [] } }));
+      if (url.includes('/api/sessions/lock')) return Promise.resolve(json(200, { status: 'locked' }));
+      return Promise.resolve(json(200, {}));
+    });
+    vi.stubGlobal('fetch', fn);
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><IdleLock /></AppProvider>);
+    await flush();
+    await act(async () => { window.dispatchEvent(new Event('pharmacore:session-locked')); });
+    await flush();
+    expect(screen.getByTestId('lock-screen')).toBeTruthy();
+    // the switch flow replaces the signed-in person; AppContext refetches me on user-mismatch
+    me = other;
+    await act(async () => { window.dispatchEvent(new Event('pharmacore:user-mismatch')); });
+    await flush();
+    expect(screen.queryByTestId('lock-screen')).toBeNull();
+  });
 });

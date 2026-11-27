@@ -110,9 +110,10 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         request=request,
     )
     sess = None
-    if shared_mode_on(db):
-        sess = login_session(db, user, device_id_of(request), request=request)
-    db.commit()
+    with WRITE_LOCK:  # check-then-insert of the work session must be committed before the next login looks
+        if shared_mode_on(db):
+            sess = login_session(db, user, device_id_of(request), request=request)
+        db.commit()
 
     token = create_access_token(user, sess.id if sess else None)
     return {
