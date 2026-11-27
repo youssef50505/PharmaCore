@@ -1,0 +1,135 @@
+import React, { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
+import { apiRequest } from '../../api';
+import { useApp } from '../../context/AppContext';
+import { formatDate, formatNum } from '../../i18n';
+import { SaleRecord } from '../../types';
+import { useSubmitGuard } from '../../useSubmitGuard';
+
+export interface POSReturnModalProps {
+  sale: SaleRecord | null;
+  onClose: () => void;
+  onDone: () => void;
+}
+
+export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, onDone }) => {
+  const { lang, pick, money, notify } = useApp();
+  const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+
+  const [returnQty, setReturnQty] = useState<Record<number, number>>({});
+  const [returnReason, setReturnReason] = useState('');
+  const returnGuard = useSubmitGuard();
+
+  useEffect(() => {
+    setReturnQty({});
+    setReturnReason('');
+  }, [sale?.id]);
+
+  if (!sale) return null;
+
+  // The customer paid total_amount (invoice discount and tax included): each line returns its share of that.
+  const linesSum = sale.items.reduce((a, it) => a + it.line_total, 0);
+  const returnRefund = sale.items.reduce((sum, it) => {
+    const q = returnQty[it.id] || 0;
+    return sum + (it.quantity && linesSum ? (sale.total_amount * (it.line_total / linesSum) * q) / it.quantity : 0);
+  }, 0);
+
+  const submitReturn = () => {
+    const lines = Object.entries(returnQty)
+      .filter(([, q]) => q > 0)
+      .map(([id, q]) => ({ sale_item_id: Number(id), quantity: q }));
+    if (lines.length === 0) {
+      notify(L('اختار كمية للمرتجع', 'Pick a quantity to return'), 'error');
+      return;
+    }
+    return returnGuard(async () => {
+      try {
+        await apiRequest(`/api/sales/${sale.id}/returns`, {
+          method: 'POST',
+          body: JSON.stringify({ items: lines, reason: returnReason }),
+        });
+        notify(L('تم تسجيل المرتجع وإرجاع الكميات للمخزون', 'Return saved and stock restored'), 'info');
+        onClose();
+        onDone();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+      <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
+        <div className="flex items-center justify-between mb-1">
+          <h3 className="font-bold text-slate-900">
+            {L('مرتجع فاتورة', 'Return items')} {sale.invoice_number}
+          </h3>
+          <button type="button" onClick={onClose} className="p-1 rounded-lg hover:bg-slate-100 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <p className="text-xs text-slate-500 mb-4">
+          {L('اختار الكمية اللي هترجع من كل صنف.', 'Choose how much of each item comes back.')}{' '}
+          <span className="text-slate-400">({formatDate(sale.created_at, lang, true)})</span>
+        </p>
+        <div className="space-y-2 max-h-72 overflow-y-auto">
+          {sale.items.map((it) => {
+            const left = it.quantity - (it.returned_quantity || 0);
+            return (
+              <div key={it.id} className="flex items-center justify-between gap-3 border border-slate-200 rounded-xl px-3 py-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold truncate">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
+                  <div className="text-[11px] text-slate-400">
+                    {L('اتباع', 'Sold')} {formatNum(it.quantity, lang)}{' '}
+                    {it.unit === 'tablet' ? L('قرص', 'tabs') : it.unit === 'strip' ? L('شريط', 'strip') : L('علبة', 'box')}
+                    {!!it.returned_quantity &&
+                      ` - ${L('مرتجع قبل كده', 'returned before')} ${formatNum(it.returned_quantity, lang)}`}
+                  </div>
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  max={left}
+                  disabled={left === 0}
+                  value={returnQty[it.id] || 0}
+                  onChange={(e) => {
+                    const v = Math.max(0, Math.min(left, Number(e.target.value) || 0));
+                    setReturnQty({ ...returnQty, [it.id]: v });
+                  }}
+                  className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-center text-sm"
+                />
+              </div>
+            );
+          })}
+        </div>
+        <input
+          value={returnReason}
+          onChange={(e) => setReturnReason(e.target.value)}
+          placeholder={L('سبب المرتجع (اختياري)', 'Reason (optional)')}
+          className="mt-3 w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+        />
+        <div className="mt-4 flex items-center justify-between">
+          <div className="text-sm">
+            {L('المبلغ المسترد', 'Refund')}: <b>{money(returnRefund)}</b>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl text-sm text-slate-600 hover:bg-slate-100 cursor-pointer"
+            >
+              {L('إلغاء', 'Cancel')}
+            </button>
+            <button
+              type="button"
+              onClick={submitReturn}
+              className="px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+            >
+              {L('تأكيد المرتجع', 'Confirm return')}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

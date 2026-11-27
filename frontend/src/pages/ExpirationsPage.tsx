@@ -130,13 +130,13 @@ export const ExpirationsPage: React.FC = () => {
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
             <tr>
-              <th className="px-4 py-3 text-start">Medicine</th>
-              <th className="px-4 py-3 text-start">Branch</th>
-              <th className="px-4 py-3 text-start">Batch #</th>
-              <th className="px-4 py-3 text-start">Expiry Date</th>
-              <th className="px-4 py-3 text-center">Qty</th>
-              <th className="px-4 py-3 text-end">Cost Value</th>
-              {canAct && <th className="px-4 py-3 text-end">Actions</th>}
+              <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الدواء' : 'Medicine'}</th>
+              <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
+              <th className="px-4 py-3 text-start">{lang === 'ar' ? 'رقم التشغيلة' : 'Batch #'}</th>
+              <th className="px-4 py-3 text-start">{lang === 'ar' ? 'تاريخ الصلاحية' : 'Expiry Date'}</th>
+              <th className="px-4 py-3 text-center">{lang === 'ar' ? 'الكمية' : 'Qty'}</th>
+              <th className="px-4 py-3 text-end">{lang === 'ar' ? 'قيمة التكلفة' : 'Cost Value'}</th>
+              {canAct && <th className="px-4 py-3 text-end">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
