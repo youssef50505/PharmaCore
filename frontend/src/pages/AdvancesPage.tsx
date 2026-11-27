@@ -3,6 +3,7 @@ import { HandCoins } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { formatEGP } from '../i18n';
+import { localIsoDate } from '../localDate';
 
 interface Installment { id: number; period: string; amount: number; status: 'due' | 'paid' | 'skipped'; skip_reason: string }
 interface Advance {
@@ -22,7 +23,7 @@ export const AdvancesPage: React.FC = () => {
   const [advances, setAdvances] = useState<Advance[]>([]);
   const [balances, setBalances] = useState<Balance[]>([]);
   const [total, setTotal] = useState(0);
-  const [form, setForm] = useState({ user_id: '', amount: '', installments: '3', advance_date: new Date().toISOString().slice(0, 10), note: '' });
+  const [form, setForm] = useState({ user_id: '', amount: '', installments: '3', advance_date: localIsoDate(), note: '' });
   const [busy, setBusy] = useState(false);
 
   const load = async () => {

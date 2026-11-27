@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from pydantic import BaseModel
@@ -946,7 +946,8 @@ def reports_analytics(
             SaleItem.medicine_id,
             SaleItem.medicine_name_en,
             SaleItem.medicine_name_ar,
-            func.sum(SaleItem.quantity).label("qty"),
+            func.sum(case((func.coalesce(SaleItem.unit, "box") == "box", SaleItem.quantity), else_=0)).label("box_qty"),
+            func.sum(case((func.coalesce(SaleItem.unit, "box") == "box", 0), else_=SaleItem.quantity)).label("loose_qty"),
             func.sum(SaleItem.line_total).label("revenue"),
             func.sum(SaleItem.line_total - SaleItem.unit_cost * SaleItem.quantity).label("profit"),
         )
@@ -956,17 +957,31 @@ def reports_analytics(
     if branch_id:
         med_perf_q = med_perf_q.filter(Sale.branch_id == branch_id)
 
-    med_rows = [
-        {
+    # Units are counted in the smallest sellable unit: a tablet when the medicine can be split, otherwise a box.
+    # Loose sales (strip/tablet) are stored in tablets, box sales in boxes, so boxes are converted with tablets per box.
+    tpb_by_med = {
+        mid: max(1, spb or 1) * max(1, tps or 1)
+        for mid, spb, tps in db.query(Medicine.id, Medicine.strips_per_box, Medicine.tablets_per_strip).all()
+    }
+
+    def smallest_units(medicine_id, box_qty, loose_qty) -> tuple[int, str]:
+        tpb = tpb_by_med.get(medicine_id, 1)
+        if tpb > 1:
+            return int(box_qty or 0) * tpb + int(loose_qty or 0), "tablet"
+        return int(box_qty or 0) + int(loose_qty or 0), "box"
+
+    med_rows = []
+    for r in med_perf_q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar).all():
+        units, unit_label = smallest_units(r.medicine_id, r.box_qty, r.loose_qty)
+        med_rows.append({
             "medicine_id": r.medicine_id,
             "name_en": r.medicine_name_en,
             "name_ar": r.medicine_name_ar,
-            "units_sold": int(r.qty or 0),
+            "units_sold": units,
+            "unit": unit_label,
             "revenue": money_float(D(r.revenue or 0)),
             "profit": money_float(D(r.profit or 0)),
-        }
-        for r in med_perf_q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar).all()
-    ]
+        })
 
     most_sold = sorted(med_rows, key=lambda x: x["units_sold"], reverse=True)[:8]
     least_sold = sorted(med_rows, key=lambda x: x["units_sold"])[:8]
@@ -1000,7 +1015,13 @@ def reports_analytics(
         db.query(
             Medicine.category,
             func.sum(SaleItem.line_total).label("revenue"),
-            func.sum(SaleItem.quantity).label("units"),
+            func.sum(
+                case(
+                    (func.coalesce(SaleItem.unit, "box") == "box",
+                     SaleItem.quantity * func.coalesce(func.nullif(Medicine.strips_per_box, 0), 1) * func.coalesce(func.nullif(Medicine.tablets_per_strip, 0), 1)),
+                    else_=SaleItem.quantity,
+                )
+            ).label("units"),
             func.sum(SaleItem.line_total - SaleItem.unit_cost * SaleItem.quantity).label("profit"),
         )
         .join(SaleItem, SaleItem.medicine_id == Medicine.id)
@@ -1550,6 +1571,13 @@ def export_report(
         )
         if branch_id:
             q = q.filter(PurchaseOrder.branch_id == branch_id)
+        if date_from or date_to:
+            p_start, p_end = date_from or date.min, date_to or date.today()
+            if p_start > p_end:
+                raise HTTPException(status_code=400, detail="date_from must be before date_to")
+            q = q.filter(PurchaseOrder.created_at >= datetime.combine(p_start, datetime.min.time()),
+                         PurchaseOrder.created_at < datetime.combine(p_end + timedelta(days=1), datetime.min.time()))
+            att_title = f"{p_start.isoformat()} {'إلى' if ar else 'to'} {p_end.isoformat()}"
         headers = ["PO Number", "Order Date", "Supplier", "Branch", "Status", "Total (EGP)", "Paid (EGP)", "Remaining (EGP)"]
         money_cols, text_cols = [5, 6, 7], [0, 1]
         rows = [
@@ -1563,8 +1591,16 @@ def export_report(
                 f"{p.paid_amount:.2f}",
                 f"{money_float(D(p.total_amount) - D(p.paid_amount)):.2f}",
             ]
-            for p in q.limit(500).all()
+            for p in q.limit(SALES_EXPORT_CAP).all()
         ]
+        po_n, po_total, po_paid = q.order_by(None).with_entities(
+            func.count(PurchaseOrder.id), func.coalesce(func.sum(PurchaseOrder.total_amount), 0.0), func.coalesce(func.sum(PurchaseOrder.paid_amount), 0.0)).one()
+        if po_n:
+            rows.append(["TOTAL" if not ar else "الإجمالي", f"{po_n} " + ("أمر" if ar else "orders"), "", "", "",
+                         f"{money_float(D(po_total)):.2f}", f"{money_float(D(po_paid)):.2f}", f"{money_float(D(po_total) - D(po_paid)):.2f}"])
+            if po_n > SALES_EXPORT_CAP:
+                rows.append([f"Showing the latest {SALES_EXPORT_CAP} of {po_n} orders; the total covers all of them" if not ar
+                             else f"معروض آخر {SALES_EXPORT_CAP} من {po_n} أمر، والإجمالي يشمل الكل", "", "", "", "", "", "", ""])
     else:
         sups = db.query(Supplier).all()
         headers = ["Supplier", "Contact", "Phone", "Payment Terms", "Balance Due (EGP)"]
