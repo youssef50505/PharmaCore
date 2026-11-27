@@ -2,6 +2,8 @@
 non-root user with a healthcheck, data, backups and the database each have a named volume, and the CI workflow installs
 what each job runs and stays bounded, and the web server sends one set of security headers."""
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -100,6 +102,43 @@ class WebServerHeaders(unittest.TestCase):
 
     def test_https_profile_sends_hsts(self):
         self.assertRegex(CADDY, r'Strict-Transport-Security\s+"max-age=\d+"')
+
+
+class ShellScripts(unittest.TestCase):
+    """The one-command gates and the deploy smoke script must at least parse: neither runs in CI."""
+
+    def test_scripts_parse(self):
+        for script in ("scripts/verify.sh", "deploy/smoke.sh"):
+            result = subprocess.run(["bash", "-n", str(ROOT / script)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, f"{script} does not parse: {result.stderr.strip()}")
+
+    def run_verify(self, stub_exit: int) -> subprocess.CompletedProcess:
+        """Run scripts/verify.sh with stub python/npx/npm/node binaries, so only the runner itself is exercised."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("python", "npx", "npm", "node"):
+                stub = Path(tmp) / name
+                stub.write_text(f"#!/bin/sh\nexit {stub_exit}\n")
+                stub.chmod(0o755)
+            env = {"PATH": f"{tmp}:/usr/bin:/bin", "HOME": tmp}
+            return subprocess.run(["bash", str(ROOT / "scripts" / "verify.sh"), "--skip-e2e"],
+                                  capture_output=True, text=True, env=env, timeout=120)
+
+    def test_verify_exits_zero_only_when_every_gate_passed(self):
+        ok = self.run_verify(0)
+        self.assertIn("ALL GATES PASSED", ok.stdout)
+        self.assertEqual(ok.returncode, 0, ok.stdout[-800:] + ok.stderr[-800:])
+        bad = self.run_verify(1)
+        self.assertIn("SOME GATES FAILED", bad.stdout)
+        self.assertEqual(bad.returncode, 1, "a failing gate must make the script exit non-zero")
+        self.assertIn("FAIL", bad.stdout)
+
+    def test_verify_lists_every_gate_in_its_summary(self):
+        # A gate that is defined but never run, or a name that never reaches the summary, is invisible.
+        script = (ROOT / "scripts" / "verify.sh").read_text(encoding="utf-8")
+        gates = re.findall(r'(?m)^\s*gate "([^"]+)"', script)
+        self.assertGreaterEqual(len(gates), 6, f"expected the documented gates, found {gates}")
+        self.assertIn("verify summary", script)
+        self.assertIn("ALL GATES PASSED", script)
 
 
 if __name__ == "__main__":

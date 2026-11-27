@@ -4,13 +4,13 @@
 # Runs the same gates documented in docs/TESTING.md and prints a summary:
 #   1. backend pytest, one file per process (sqlite, default)
 #   2. backend full suite on PostgreSQL, only when PHARMACORE_TEST_PG is set
-#   3. frontend: tsc --noEmit, vitest run, vite build
+#   3. frontend: tsc --noEmit, vitest run, vite build, bundle budget
 #   4. smoke e2e (Playwright, fresh throwaway sqlite db, CI=true)
 #   5. visual regression baselines (e2e/visual.spec.ts, Arabic RTL snapshots)
 #
 # Usage:
 #   ./scripts/verify.sh              # all gates
-#   ./scripts/verify.sh --skip-e2e   # skip the Playwright gate
+#   ./scripts/verify.sh --skip-e2e   # skip the Playwright gates
 #   PHARMACORE_TEST_PG=postgresql+psycopg2://user@host:5432/scratch_db ./scripts/verify.sh
 #
 # Exit code: 0 when every gate passed, 1 otherwise.
@@ -22,68 +22,93 @@ LOGDIR=$(mktemp -d /tmp/verify-logs.XXXXXX)
 SKIP_E2E=0
 [ "${1:-}" = "--skip-e2e" ] && SKIP_E2E=1
 
-declare -a NAMES STATUS
-pass=0
-gate() {  # gate <name> <logfile> <cmd...>
-  local name=$1 log=$2; shift 2
+NAMES=()
+STATUS=()
+failed=0
+
+record() { NAMES+=("$1"); STATUS+=("$2"); }
+
+# gate <name> <logfile> <command...>: the command runs in a subshell, so a cd inside it cannot leak.
+gate() {
+  local name=$1 log=$2
+  shift 2
   echo "==> $name"
   local start=$SECONDS
-  if "$@" > "$LOGDIR/$log" 2>&1; then
+  if ( "$@" ) > "$LOGDIR/$log" 2>&1; then
     echo "    PASS ($((SECONDS - start))s)  log: $LOGDIR/$log"
-    NAMES+=("$name"); STATUS+=("PASS")
+    record "$name" PASS
   else
     echo "    FAIL ($((SECONDS - start))s)  log: $LOGDIR/$log"
     tail -5 "$LOGDIR/$log" | sed 's/^/        /'
-    NAMES+=("$name"); STATUS+=("FAIL"); pass=1
+    record "$name" FAIL
+    failed=1
   fi
 }
 
-# 1. backend, sqlite, one file per process
-gate "backend pytest (sqlite, per file)" backend.log bash -c '
-  set -u; cd "'"$ROOT"'/backend"; fail=0
+skip() {  # skip <name> <reason>
+  echo "==> $1"
+  echo "    SKIP ($2)"
+  record "$1" SKIP
+}
+
+backend_sqlite() {
+  cd "$ROOT/backend" || return 1
+  local fail=0 f
   for f in tests/test_*.py; do
-    python -m pytest "$f" -q > /tmp/verify-one.log 2>&1 || { echo "FAIL $f"; tail -3 /tmp/verify-one.log; fail=1; }
+    if ! python -m pytest "$f" -q > /tmp/verify-one.log 2>&1; then
+      echo "FAIL $f"
+      tail -3 /tmp/verify-one.log
+      fail=1
+    fi
   done
-  exit $fail'
+  return $fail
+}
 
-# 2. backend on PostgreSQL (opt-in)
+backend_postgres() {
+  cd "$ROOT/backend" || return 1
+  PHARMACORE_TEST_PG="$PHARMACORE_TEST_PG" python -m pytest tests -q
+}
+
+frontend_tsc()    { cd "$ROOT/frontend" || return 1; npx tsc --noEmit; }
+frontend_vitest() { cd "$ROOT/frontend" || return 1; npx vitest run; }
+frontend_build()  { cd "$ROOT/frontend" || return 1; npm run build; }
+bundle_budget()   { cd "$ROOT" || return 1; node scripts/check-bundle-budget.mjs; }
+
+# e2e <db path> <spec...>: a fresh throwaway database per run, CI=true like CI itself.
+e2e() {
+  local db=$1
+  shift
+  cd "$ROOT/frontend" || return 1
+  rm -f "$db"
+  CI=true E2E_DATABASE_URL="sqlite:///$db" npx playwright test "$@"
+  local rc=$?
+  rm -f "$db"
+  return $rc
+}
+
+e2e_smoke()  { e2e "$(mktemp -u /tmp/verify-e2e-XXXXXX.db)" e2e/smoke.spec.ts e2e/arabic.spec.ts e2e/a11y.spec.ts; }
+e2e_visual() { e2e "$(mktemp -u /tmp/verify-e2e-visual-XXXXXX.db)" e2e/visual.spec.ts; }
+
+gate "backend pytest (sqlite, per file)" backend.log backend_sqlite
 if [ -n "${PHARMACORE_TEST_PG:-}" ]; then
-  gate "backend pytest (PostgreSQL, full suite)" backend-pg.log \
-    bash -c 'cd "'"$ROOT"'/backend" && PHARMACORE_TEST_PG="'"$PHARMACORE_TEST_PG"'" python -m pytest tests -q'
+  gate "backend pytest (PostgreSQL, full suite)" backend-pg.log backend_postgres
 else
-  echo "==> backend pytest (PostgreSQL, full suite)"
-  echo "    SKIP (set PHARMACORE_TEST_PG to a scratch database to enable)"
-  NAMES+=("backend pytest (PostgreSQL)"); STATUS+=("SKIP")
+  skip "backend pytest (PostgreSQL, full suite)" "set PHARMACORE_TEST_PG to a scratch database to enable"
 fi
-
-# 3. frontend
-gate "frontend tsc --noEmit" tsc.log      bash -c 'cd "'"$ROOT"'/frontend" && npx tsc --noEmit'
-gate "frontend vitest"      vitest.log   bash -c 'cd "'"$ROOT"'/frontend" && npx vitest run'
-gate "frontend build"       build.log    bash -c 'cd "'"$ROOT"'/frontend" && npm run build'
-gate "bundle size budget"   budget.log   bash -c 'cd "'"$ROOT"'" && node scripts/check-bundle-budget.mjs'
-
-# 4. smoke e2e
+gate "frontend tsc --noEmit" tsc.log frontend_tsc
+gate "frontend vitest" vitest.log frontend_vitest
+gate "frontend build" build.log frontend_build
+gate "bundle size budget" budget.log bundle_budget
 if [ "$SKIP_E2E" = 0 ]; then
-  E2E_DB=$(mktemp -u /tmp/verify-e2e-XXXXXX.db)
-  gate "e2e smoke + Arabic flow (Playwright)" e2e.log bash -c '
-    cd "'"$ROOT"'/frontend"
-    rm -f "'"$E2E_DB"'"
-    CI=true E2E_DATABASE_URL="sqlite:///'"$E2E_DB"'" npx playwright test e2e/smoke.spec.ts e2e/arabic.spec.ts e2e/a11y.spec.ts
-    rc=$?; rm -f "'"$E2E_DB"'"; exit $rc'
-  E2E_DB2=$(mktemp -u /tmp/verify-e2e-visual-XXXXXX.db)
-  gate "e2e visual regression (Playwright)" visual.log bash -c '
-    cd "'"$ROOT"'/frontend"
-    rm -f "'"$E2E_DB2"'"
-    CI=true E2E_DATABASE_URL="sqlite:///'"$E2E_DB2"'" npx playwright test e2e/visual.spec.ts
-    rc=$?; rm -f "'"$E2E_DB2"'"; exit $rc'
+  gate "e2e smoke + Arabic flow (Playwright)" e2e.log e2e_smoke
+  gate "e2e visual regression (Playwright)" visual.log e2e_visual
 else
-  echo "==> e2e smoke + Arabic flow (Playwright)"
-  echo "    SKIP (--skip-e2e)"
-  NAMES+=("e2e smoke + Arabic flow (Playwright)"); STATUS+=("SKIP")
+  skip "e2e smoke + Arabic flow (Playwright)" "--skip-e2e given"
+  skip "e2e visual regression (Playwright)" "--skip-e2e given"
 fi
 
 echo
 echo "================ verify summary ================"
 for i in "${!NAMES[@]}"; do printf "%-42s %s\n" "${NAMES[$i]}" "${STATUS[$i]}"; done
-if [ $pass = 0 ]; then echo "ALL GATES PASSED"; else echo "SOME GATES FAILED - see logs in $LOGDIR"; fi
-exit $pass
+if [ $failed = 0 ]; then echo "ALL GATES PASSED"; else echo "SOME GATES FAILED - see logs in $LOGDIR"; fi
+exit $failed
