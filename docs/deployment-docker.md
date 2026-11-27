@@ -32,7 +32,7 @@ docker compose logs api | head -30  # لو سبت PHARMACORE_ADMIN_PASSWORD فا
 
 1. وجّه دومين (سجل A) للسيرفر وافتح البورتات 80 و443.
 2. في `.env`: `DOMAIN=pharmacy.example.com` و `PHARMACORE_CORS_ORIGINS=https://pharmacy.example.com`.
-3. `docker compose --profile https up -d --build`. Caddy بيجيب شهادة Let's Encrypt لوحده ويجددها.
+3. `docker compose --profile https up -d --build`. Caddy بيجيب شهادة Let's Encrypt لوحده ويجددها، وبيبعت `Strict-Transport-Security: max-age=31536000` من `deploy/Caddyfile` (من غير `includeSubDomains`؛ زوّدها لما كل الـ subdomains تبقى HTTPS). `Content-Security-Policy` لسه خطوة يدوية على الـ proxy، نقطة بداية في `docs/first-run-checklist.md`.
 
 عنوان الـ IP اللي بيتسجل في سجل التدقيق وبيتحسب عليه حد محاولات الـ PIN مش ممكن يتزوّر من هيدر. التفاصيل ولو حطيت Cloudflare أو load balancer قدام: docs/client-ip.md.
 
