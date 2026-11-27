@@ -196,6 +196,9 @@ class Supplier(Base):
 
 class Medicine(Base):
     __tablename__ = "medicines"
+    __table_args__ = (
+        Index("ix_medicines_ingredient_strength", "active_ingredient", "strength"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     name_en = Column(String(160), nullable=False, index=True)
@@ -236,6 +239,7 @@ class MedicineBatch(Base):
     __tablename__ = "medicine_batches"
     __table_args__ = (
         CheckConstraint("quantity >= 0", name="ck_batch_quantity_non_negative"),
+        Index("ix_batches_branch_status_expiry", "branch_id", "status", "expiry_date"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -307,6 +311,9 @@ class PurchaseOrder(Base):
 
 class PurchaseOrderItem(Base):
     __tablename__ = "purchase_order_items"
+    __table_args__ = (
+        Index("ix_po_items_po_id", "purchase_order_id"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     purchase_order_id = Column(Integer, ForeignKey("purchase_orders.id"), nullable=False)
@@ -391,6 +398,9 @@ class Customer(Base):
 
 class Sale(Base):
     __tablename__ = "sales"
+    __table_args__ = (
+        Index("ix_sales_branch_status_created", "branch_id", "status", "created_at"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     invoice_number = Column(String(60), unique=True, nullable=False, index=True)

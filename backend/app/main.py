@@ -93,12 +93,19 @@ def _apply_safe_sqlite_migrations():
     # Indexes for the report/list queries. CREATE INDEX IF NOT EXISTS works on SQLite and
     # Postgres, so this is safe to run at every startup on old and new databases alike.
     wanted_indexes = {
-        "sales": [("ix_sales_cashier_id", "cashier_id"), ("ix_sales_status", "status")],
+        "sales": [
+            ("ix_sales_cashier_id", "cashier_id"),
+            ("ix_sales_status", "status"),
+            ("ix_sales_branch_status_created", "branch_id, status, created_at"),
+        ],
         "sale_items": [("ix_sale_items_sale_id", "sale_id")],
         "attendance": [("ix_attendance_user_date", "user_id, work_date")],
         "audit_logs": [("ix_audit_logs_action", "action")],
         "expenses": [("ix_expenses_branch_id", "branch_id")],
         "leaves": [("ix_leaves_user_id", "user_id")],
+        "purchase_order_items": [("ix_po_items_po_id", "purchase_order_id")],
+        "medicine_batches": [("ix_batches_branch_status_expiry", "branch_id, status, expiry_date")],
+        "medicines": [("ix_medicines_ingredient_strength", "active_ingredient, strength")],
     }
     fresh_units = False
     with engine.begin() as conn:

@@ -179,28 +179,42 @@ def product_movement(
     show_cost = can_see_profit(current_user)
     since = datetime.combine(clock.today() - timedelta(days=days - 1), datetime.min.time())
 
+    cols = [
+        SaleItem.medicine_id,
+        SaleItem.unit,
+        func.sum(SaleItem.quantity),
+        func.sum(SaleItem.line_total),
+    ]
+    if show_cost:
+        cols.append(func.coalesce(func.sum(SaleItem.quantity * func.coalesce(SaleItem.unit_cost, 0)), 0))
     iq = (
-        db.query(SaleItem.medicine_id, SaleItem.unit, func.sum(SaleItem.quantity), func.sum(SaleItem.line_total))
+        db.query(*cols)
         .join(Sale, Sale.id == SaleItem.sale_id)
         .filter(Sale.status == "completed", Sale.created_at >= since)
     )
     if branch_id:
         iq = iq.filter(Sale.branch_id == branch_id)
     sold: dict[int, dict] = {}
-    for mid, unit, qty, total in iq.group_by(SaleItem.medicine_id, SaleItem.unit).all():
+    for row in iq.group_by(SaleItem.medicine_id, SaleItem.unit).all():
+        mid, unit, qty, total = row[0], row[1], row[2], row[3]
         r = sold.setdefault(mid, {"boxes": 0, "loose": 0, "revenue": Decimal("0"), "cost": Decimal("0")})
         r["boxes" if (unit or "box") == "box" else "loose"] += int(qty or 0)
         r["revenue"] += D(total or 0)
-    if show_cost:
-        for mid, qty, cost in (
-            db.query(SaleItem.medicine_id, SaleItem.quantity, SaleItem.unit_cost)
-            .join(Sale, Sale.id == SaleItem.sale_id)
-            .filter(Sale.status == "completed", Sale.created_at >= since, *([Sale.branch_id == branch_id] if branch_id else []))
-            .all()
-        ):
-            sold[mid]["cost"] += D(qty) * D(cost or 0)
+        if show_cost:
+            r["cost"] += D(row[4] or 0)
 
-    meds = {m.id: m for m in db.query(Medicine).filter(Medicine.is_active == True).all()}  # noqa: E712
+    bq = db.query(MedicineBatch.medicine_id, func.sum(MedicineBatch.quantity), func.sum(MedicineBatch.quantity * MedicineBatch.purchase_price)).filter(
+        MedicineBatch.quantity > 0, MedicineBatch.status == "active", MedicineBatch.expiry_date > clock.today())
+    if branch_id:
+        bq = bq.filter(MedicineBatch.branch_id == branch_id)
+    stock = {mid: (int(q or 0), D(v or 0)) for mid, q, v in bq.group_by(MedicineBatch.medicine_id).all()}
+
+    relevant_ids = set(sold.keys()) | set(stock.keys())
+    meds = (
+        {m.id: m for m in db.query(Medicine).filter(Medicine.is_active == True, Medicine.id.in_(relevant_ids)).all()}  # noqa: E712
+        if relevant_ids
+        else {}
+    )
 
     def name(m: Medicine) -> dict:
         return {"medicine_id": m.id, "name_en": m.name_en, "name_ar": m.name_ar, "barcode": m.barcode, "category": m.category}
@@ -215,11 +229,6 @@ def product_movement(
             row["profit"] = money_float(r["revenue"] - r["cost"])
         top.append(row)
 
-    bq = db.query(MedicineBatch.medicine_id, func.sum(MedicineBatch.quantity), func.sum(MedicineBatch.quantity * MedicineBatch.purchase_price)).filter(
-        MedicineBatch.quantity > 0, MedicineBatch.status == "active", MedicineBatch.expiry_date > clock.today())
-    if branch_id:
-        bq = bq.filter(MedicineBatch.branch_id == branch_id)
-    stock = {mid: (int(q or 0), D(v or 0)) for mid, q, v in bq.group_by(MedicineBatch.medicine_id).all()}
     last_sale = dict(
         db.query(SaleItem.medicine_id, func.max(Sale.created_at)).join(Sale, Sale.id == SaleItem.sale_id)
         .filter(Sale.status == "completed", *([Sale.branch_id == branch_id] if branch_id else [])).group_by(SaleItem.medicine_id).all()

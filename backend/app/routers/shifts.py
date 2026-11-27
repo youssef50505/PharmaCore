@@ -321,7 +321,7 @@ def open_shift(
     current_user: User = Depends(get_current_user),
 ):
     if not can_close_shift(current_user):
-        raise HTTPException(status_code=403, detail="Only the owner, shift manager or pharmacist opens a shift.")
+        raise HTTPException(status_code=403, detail="Permission denied. You do not have permission to open a shift.")
     bid = _branch_for(current_user, payload.branch_id, db)
     with WRITE_LOCK:
         # WRITE_LOCK only covers one process; on PostgreSQL with several workers two opens could both pass the
