@@ -24,7 +24,10 @@
 | `GET/PUT/DELETE /api/medicines/{id}/image` | صورة الدواء | قراءة: أي مستخدم، تعديل/حذف: admin, pharmacist, inventory_manager |
 | `POST /api/sales` | بيع جديد (FEFO، خصومات بحدود الدور، idempotency) | أي مستخدم |
 | `GET /api/sales` | قائمة المبيعات | أي مستخدم |
-| `POST /api/sales/{id}/refund` | مرتجع | admin, pharmacist |
+| `POST /api/sales/{id}/refund` | مرتجع للفاتورة كلها (الطريقة القديمة) | admin, pharmacist |
+| `POST /api/sales/{sale_id}/returns` | مرتجع جزئي: كميات لكل بند مع معاينة المبلغ قبل التأكيد | admin, pharmacist, cashier |
+| `POST /api/returns` | إنشاء مرتجع | admin, pharmacist, cashier |
+| `GET /api/returns` | قائمة المرتجعات | admin, pharmacist, cashier |
 | `GET /api/sales/{id}/receipt/pdf` | إيصال PDF | أي مستخدم |
 
 ## العمليات (operations.py)
@@ -127,6 +130,7 @@
 | `GET /api/reports/analytics` | بيقبل `date_from` و `date_to` ويرجع مقارنة بالفترة السابقة | admin, pharmacist, inventory_manager |
 | `GET /api/reports/export` | `report_type` بقى فيه `attendance`, `purchases`, `daily_profit`, `payables_aging`، و `lang=ar|en` | حسب النوع |
 | `POST /api/suppliers/{id}/returns` | مرتجع لمورد بإشعار دائن | admin, inventory_manager |
+| `GET /api/suppliers/{id}/returnable-batches` | التشغيلات اللي ينفع ترجع للمورد | admin, inventory_manager |
 | `POST /api/shifts/{id}/handover` | تسليم الدرج (blind) | المسؤول عن الشيفت |
 | `PUT /api/auth/pin` / `GET /api/auth/switch-roster` / `POST /api/auth/switch` | PIN وتبديل المستخدم السريع | أي مستخدم |
 | `POST /api/security/restore/{filename}` | لازم body فيه `confirm` باسم الملف | admin |
