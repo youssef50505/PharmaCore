@@ -18,7 +18,7 @@ from .routers import admin, advances, attendance_report, core, leaves, operation
 from .routers import daily_closing, data_export as data_export_router, system_status as system_status_router
 from .routers import report_extras, returns
 from .security import branch_scope
-from .config_checks import blocking_config_errors, deployment_warnings, strict_enabled
+from .config_checks import blocking_config_errors, deployment_warnings, env_int, strict_enabled
 from .logging_setup import configure_logging
 from .system_status import record_server_error
 from .seed import _demo_enabled, seed_database
@@ -40,7 +40,7 @@ async def _backup_scheduler():
             logger.exception("scheduled backup tick failed")  # a failed tick never kills the scheduler
 
 
-SESSION_SWEEP_SECONDS = int(os.getenv("PHARMACORE_SESSION_SWEEP_SECONDS", "60"))
+SESSION_SWEEP_SECONDS = env_int("PHARMACORE_SESSION_SWEEP_SECONDS", 60, minimum=0)
 
 
 async def _session_sweeper():

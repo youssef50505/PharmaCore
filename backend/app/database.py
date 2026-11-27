@@ -1,6 +1,7 @@
 import os
 import threading
 from pathlib import Path
+from .config_checks import env_int
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
 
@@ -25,12 +26,12 @@ def engine_options(is_sqlite: bool) -> dict:
     if is_sqlite:
         return {"connect_args": {"check_same_thread": False, "timeout": 30}, "pool_pre_ping": True}
     return {
-        "connect_args": {"connect_timeout": int(os.getenv("PHARMACORE_DB_CONNECT_TIMEOUT", "10"))},
+        "connect_args": {"connect_timeout": env_int("PHARMACORE_DB_CONNECT_TIMEOUT", 10, minimum=1)},
         "pool_pre_ping": True,
-        "pool_recycle": int(os.getenv("PHARMACORE_DB_POOL_RECYCLE", "1800")),
-        "pool_size": int(os.getenv("PHARMACORE_DB_POOL_SIZE", "10")),
-        "max_overflow": int(os.getenv("PHARMACORE_DB_MAX_OVERFLOW", "20")),
-        "pool_timeout": int(os.getenv("PHARMACORE_DB_POOL_TIMEOUT", "30")),
+        "pool_recycle": env_int("PHARMACORE_DB_POOL_RECYCLE", 1800, minimum=1),
+        "pool_size": env_int("PHARMACORE_DB_POOL_SIZE", 10, minimum=1),
+        "max_overflow": env_int("PHARMACORE_DB_MAX_OVERFLOW", 20, minimum=0),
+        "pool_timeout": env_int("PHARMACORE_DB_POOL_TIMEOUT", 30, minimum=1),
     }
 
 

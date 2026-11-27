@@ -7,6 +7,7 @@ or an error body is enough to find the request in the server log.
 """
 import logging
 import os
+from .config_checks import env_float
 import time
 import uuid
 from contextvars import ContextVar
@@ -18,7 +19,7 @@ _request_id: ContextVar[str] = ContextVar("request_id", default="")
 _SKIP_LOG = ("/api/health",)
 
 # requests slower than this get a WARNING line (same format) instead of INFO; tests override the attr
-SLOW_MS = float(os.getenv("PHARMACORE_SLOW_MS", "2000"))
+SLOW_MS = env_float("PHARMACORE_SLOW_MS", 2000, minimum=0)
 
 
 def current_request_id() -> str:
