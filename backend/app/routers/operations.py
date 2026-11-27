@@ -54,7 +54,7 @@ def inventory_overview(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    today = date.today()
+    today = clock.today()
     q = (
         db.query(MedicineBatch)
         .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
@@ -160,7 +160,7 @@ def adjust_inventory(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
 ):
-    today = date.today()
+    today = clock.today()
     with WRITE_LOCK:
         if payload.batch_id:
             batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).first()
@@ -276,7 +276,7 @@ def list_expirations(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    today = date.today()
+    today = clock.today()
     q = (
         db.query(MedicineBatch)
         .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
@@ -372,7 +372,7 @@ def handle_expired_batch(
                     description=f"Expired batch disposal ({batch.batch_number}, {qty} units)",
                     amount=money_float(loss_val),
                     payment_method="internal",
-                    expense_date=date.today(),
+                    expense_date=clock.today(),
                     recorded_by=current_user.id,
                 )
             )
@@ -600,7 +600,7 @@ def return_to_supplier(
             batch.status = "returned"
         seq_val = next_sequence_number(db, "credit_note", start_at=0)
         cn = SupplierCreditNote(
-            credit_number=f"CN-{date.today().year}-{seq_val:04d}",
+            credit_number=f"CN-{clock.today().year}-{seq_val:04d}",
             supplier_id=sup.id,
             batch_id=batch.id,
             purchase_order_id=batch.purchase_order_id,

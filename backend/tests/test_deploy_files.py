@@ -1,12 +1,18 @@
 """Deployment files stay consistent: the API image's pg client matches the database image, the API runs as a
-non-root user with a healthcheck, and data, backups and the database each have a named volume."""
+non-root user with a healthcheck, data, backups and the database each have a named volume, and the CI workflow installs
+what each job runs and stays bounded, and the web server sends one set of security headers."""
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCKERFILE = (ROOT / "backend" / "Dockerfile").read_text()
 COMPOSE = (ROOT / "docker-compose.yml").read_text()
+CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+NGINX = (ROOT / "frontend" / "nginx.conf").read_text()
+CADDY = (ROOT / "deploy" / "Caddyfile").read_text()
 
 
 class DeployFiles(unittest.TestCase):
@@ -35,6 +41,104 @@ class DeployFiles(unittest.TestCase):
         self.assertEqual(COMPOSE.count("healthcheck:"), 2)
         self.assertIn("condition: service_healthy", COMPOSE)
         self.assertIn("service_healthy", COMPOSE.split("web:")[1].split("caddy:")[0])
+
+
+class CiWorkflow(unittest.TestCase):
+    """A job that runs pytest needs pytest installed, and no job may run unbounded."""
+
+    def jobs(self) -> dict[str, str]:
+        body = CI.split("\njobs:\n", 1)[1]
+        blocks = re.findall(r"(?m)^  ([a-z][\w-]*):\n(.*?)(?=^  [a-z][\w-]*:\n|\Z)", body, re.S)
+        self.assertTrue(blocks, "could not parse jobs out of ci.yml")
+        return {name: text for name, text in blocks}
+
+    def test_every_job_that_runs_pytest_installs_the_test_dependencies(self):
+        for name, job in self.jobs().items():
+            if "pytest" in job:
+                self.assertIn("requirements-dev.txt", job,
+                              f"CI job '{name}' runs pytest without installing backend/requirements-dev.txt")
+
+    def test_every_job_is_bounded_and_the_token_is_read_only(self):
+        self.assertRegex(CI, r"(?m)^permissions:\n\s+contents: read")
+        for name, job in self.jobs().items():
+            self.assertRegex(job, r"(?m)^    timeout-minutes: \d+", f"CI job '{name}' has no timeout-minutes")
+
+    def test_lint_runs_the_configured_ruff_rules(self):
+        # pyproject.toml selects the rules; a configured linter that never runs catches nothing.
+        self.assertRegex(CI, r"ruff==\d+\.\d+\.\d+")
+        self.assertIn("ruff check", CI)
+
+
+class WebServerHeaders(unittest.TestCase):
+    """Static responses get the security headers; /api/ responses keep the API's own, not a second set."""
+
+    SECURITY_HEADERS = ("X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy")
+
+    def locations(self) -> dict[str, str]:
+        blocks = re.findall(r"(?m)^\s*location\s+(\S+)\s*\{([^}]*)\}", NGINX)
+        self.assertTrue(blocks, "could not parse location blocks out of nginx.conf")
+        return {path.strip(): body for path, body in blocks}
+
+    def test_static_locations_send_the_security_headers(self):
+        # nginx does not inherit add_header into a location that sets its own, so each block repeats them.
+        for path, body in self.locations().items():
+            if path == "/api/":
+                continue
+            for header in self.SECURITY_HEADERS:
+                self.assertIn(header, body, f"location {path} is missing {header}")
+
+    def test_the_api_location_does_not_add_its_own_security_headers(self):
+        # The API sets nosniff / DENY / same-origin itself; a second set here would send two values.
+        api = self.locations()["/api/"]
+        for header in self.SECURITY_HEADERS:
+            self.assertNotIn(header, api, f"/api/ must not add {header}: the API already sets it")
+
+    def test_values_match_the_api_middleware(self):
+        main_py = (ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn('"X-Frame-Options", "DENY"', main_py)
+        self.assertIn('"Referrer-Policy", "same-origin"', main_py)
+        self.assertIn("X-Frame-Options DENY", NGINX)
+        self.assertIn("Referrer-Policy same-origin", NGINX)
+
+    def test_https_profile_sends_hsts(self):
+        self.assertRegex(CADDY, r'Strict-Transport-Security\s+"max-age=\d+"')
+
+
+class ShellScripts(unittest.TestCase):
+    """The one-command gates and the deploy smoke script must at least parse: neither runs in CI."""
+
+    def test_scripts_parse(self):
+        for script in ("scripts/verify.sh", "deploy/smoke.sh"):
+            result = subprocess.run(["bash", "-n", str(ROOT / script)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, f"{script} does not parse: {result.stderr.strip()}")
+
+    def run_verify(self, stub_exit: int) -> subprocess.CompletedProcess:
+        """Run scripts/verify.sh with stub python/npx/npm/node binaries, so only the runner itself is exercised."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("python", "npx", "npm", "node"):
+                stub = Path(tmp) / name
+                stub.write_text(f"#!/bin/sh\nexit {stub_exit}\n")
+                stub.chmod(0o755)
+            env = {"PATH": f"{tmp}:/usr/bin:/bin", "HOME": tmp}
+            return subprocess.run(["bash", str(ROOT / "scripts" / "verify.sh"), "--skip-e2e"],
+                                  capture_output=True, text=True, env=env, timeout=120)
+
+    def test_verify_exits_zero_only_when_every_gate_passed(self):
+        ok = self.run_verify(0)
+        self.assertIn("ALL GATES PASSED", ok.stdout)
+        self.assertEqual(ok.returncode, 0, ok.stdout[-800:] + ok.stderr[-800:])
+        bad = self.run_verify(1)
+        self.assertIn("SOME GATES FAILED", bad.stdout)
+        self.assertEqual(bad.returncode, 1, "a failing gate must make the script exit non-zero")
+        self.assertIn("FAIL", bad.stdout)
+
+    def test_verify_lists_every_gate_in_its_summary(self):
+        # A gate that is defined but never run, or a name that never reaches the summary, is invisible.
+        script = (ROOT / "scripts" / "verify.sh").read_text(encoding="utf-8")
+        gates = re.findall(r'(?m)^\s*gate "([^"]+)"', script)
+        self.assertGreaterEqual(len(gates), 6, f"expected the documented gates, found {gates}")
+        self.assertIn("verify summary", script)
+        self.assertIn("ALL GATES PASSED", script)
 
 
 if __name__ == "__main__":

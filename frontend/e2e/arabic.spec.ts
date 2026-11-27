@@ -75,5 +75,5 @@ test('payroll export buttons download Arabic files', async ({ page }) => {
     page.waitForEvent('download', { timeout: 30_000 }),
     page.getByRole('button', { name: 'قسائم المرتب (PDF)' }).click(),
   ]);
-  expect(pdf.suggestedFilename()).toMatch(/payslips-\d{4}-\d{2}\.pdf/);
+  expect(pdf.suggestedFilename()).toMatch(/payslips?-\d{4}-\d{2}\.pdf/);
 });

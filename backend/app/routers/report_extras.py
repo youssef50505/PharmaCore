@@ -14,7 +14,8 @@ from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..accounting import sale_effects, totals
+from ..monthcheck import check_year_month
+from ..accounting import pct_change, sale_effects, totals
 from ..database import get_db
 from ..guards import export_guard_dependency
 from ..models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, User
@@ -33,18 +34,14 @@ def _month_bounds(month: Optional[str]) -> tuple[date, date, str]:
         if not re.fullmatch(r"\d{4}-\d{2}", month):
             raise HTTPException(status_code=400, detail="month must look like 2026-11")
         y, m = int(month[:4]), int(month[5:])
-        if not 1 <= m <= 12:
+        try:
+            check_year_month(y, m)
+        except HTTPException:
             raise HTTPException(status_code=400, detail="month must look like 2026-11")
     else:
         t = clock.today()
         y, m = t.year, t.month
     return date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1]), f"{y:04d}-{m:02d}"
-
-
-def _pct(cur: Decimal, prev: Decimal) -> Optional[float]:
-    if prev == 0:
-        return None
-    return float(((cur - prev) / abs(prev) * Decimal("100")).quantize(Decimal("0.1")))
 
 
 def _owner(user: User) -> None:
@@ -98,17 +95,17 @@ def profit_loss(
 
     payroll_monthly, payroll_unrecorded = cur["payroll_monthly"], cur["payroll_unrecorded"]
 
-    def margin(x: dict) -> float:
-        return float((x["gross"] / x["revenue"] * Decimal("100")).quantize(Decimal("0.1"))) if x["revenue"] else 0.0
+    def margin(profit: Decimal, revenue: Decimal) -> float:
+        return float((profit / revenue * Decimal("100")).quantize(Decimal("0.1"))) if revenue else 0.0
 
     return {
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
         "invoices": cur["invoices"],
         "revenue": money_float(cur["revenue"]), "cogs": money_float(cur["cogs"]),
-        "gross_profit": money_float(cur["gross"]), "gross_margin_pct": margin(cur),
+        "gross_profit": money_float(cur["gross"]), "gross_margin_pct": margin(cur["gross"], cur["revenue"]),
         "expenses": [{"category": k, "amount": money_float(v)} for k, v in sorted(cur["opex_by_category"].items(), key=lambda kv: kv[1], reverse=True)],
         "total_expenses": money_float(cur["opex"]), "net_profit": money_float(cur["net"]),
-        "net_margin_pct": float((cur["net"] / cur["revenue"] * Decimal("100")).quantize(Decimal("0.1"))) if cur["revenue"] else 0.0,
+        "net_margin_pct": margin(cur["net"], cur["revenue"]),
         "info": {
             "refunded_count": cur["refunded_count"], "refunded_total": money_float(cur["refunded_total"]),
             "tax_collected": money_float(cur["tax"]), "refunds_total": money_float(cur["refunded_total"]),
@@ -119,9 +116,9 @@ def profit_loss(
         "previous": {
             "month": f"{pfirst.year:04d}-{pfirst.month:02d}", "revenue": money_float(prev["revenue"]),
             "gross_profit": money_float(prev["gross"]), "net_profit": money_float(prev["net"]),
-            "revenue_change_pct": _pct(cur["revenue"], prev["revenue"]),
-            "gross_profit_change_pct": _pct(cur["gross"], prev["gross"]),
-            "net_profit_change_pct": _pct(cur["net"], prev["net"]),
+            "revenue_change_pct": pct_change(cur["revenue"], prev["revenue"]),
+            "gross_profit_change_pct": pct_change(cur["gross"], prev["gross"]),
+            "net_profit_change_pct": pct_change(cur["net"], prev["net"]),
         },
     }
 

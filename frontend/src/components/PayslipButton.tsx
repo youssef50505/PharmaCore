@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { FileText } from 'lucide-react';
-import { getStoredToken } from '../api';
+import { apiDownload } from '../api';
 import { useApp } from '../context/AppContext';
 
 /** Owner only: downloads the A4 payslips PDF of the month (one page per employee). */
@@ -11,14 +11,10 @@ export const PayslipButton: React.FC<{ month: string }> = ({ month }) => {
   const download = async (fmt: 'pdf' | 'xlsx') => {
     setBusy(true);
     try {
-      const res = await fetch(`/api/payroll/payslips?month=${month}&lang=${ar ? 'ar' : 'en'}&fmt=${fmt}`, { headers: { Authorization: `Bearer ${getStoredToken() ?? ''}` } });
-      if (!res.ok) throw new Error(ar ? 'تعذر إنشاء قسائم المرتب' : 'Could not create the payslips');
-      const url = URL.createObjectURL(await res.blob());
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fmt === 'pdf' ? `payslips-${month}.pdf` : `payroll-${month}.xlsx`;
-      a.click();
-      URL.revokeObjectURL(url);
+      await apiDownload(
+        `/api/payroll/payslips?month=${encodeURIComponent(month)}&lang=${ar ? 'ar' : 'en'}&fmt=${fmt}`,
+        fmt === 'pdf' ? `payslips-${month}.pdf` : `payroll-${month}.xlsx`,
+      );
     } catch (e: any) {
       notify(e.message, 'error');
     } finally {
