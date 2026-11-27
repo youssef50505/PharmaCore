@@ -58,7 +58,7 @@
 
 `can_purchase` = admin, shift_manager, pharmacist, inventory_manager، والـ assistant لو إعداد `assistant_can_purchase` شغال.
 
-## الإدارة (admin.py)
+## الإدارة (finance_api.py, users.py, attendance.py, branches.py, reports.py, notifications.py, backup_api.py, audit.py, settings_api.py)
 
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |

@@ -1,18 +1,10 @@
 import io
 import re
 from pathlib import Path
-from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
-from . import clock
 from sqlalchemy import update
 from sqlalchemy.orm import Session
-def payment_terms_days(terms: str) -> int:
-    """'Net 30' -> 30, 'Net 45' -> 45, 'Cash on Delivery' -> 0 (due on receipt)."""
-    m = re.search(r"(\d+)", terms or "")
-    return int(m.group(1)) if m else 0
-
-
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
@@ -25,10 +17,17 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
+from . import clock
 from .database import IS_SQLITE
 from .models import Medicine, MedicineBatch, Sale, SequenceCounter, SystemSetting
 
 TWOPLACES = Decimal("0.01")
+
+
+def payment_terms_days(terms: str) -> int:
+    """'Net 30' -> 30, 'Net 45' -> 45, 'Cash on Delivery' -> 0 (due on receipt)."""
+    m = re.search(r"(\d+)", terms or "")
+    return int(m.group(1)) if m else 0
 
 
 def D(val) -> Decimal:
@@ -332,8 +331,8 @@ def _escape(text: str) -> str:
 
 
 def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en") -> bytes:
-    rtl = lang == "ar" and _register_fonts()
     use_font = _register_fonts()
+    rtl = lang == "ar" and use_font
     base_font = "PCSans" if use_font else "Helvetica"
     bold_font = "PCSans-Bold" if use_font else "Helvetica-Bold"
     buf = io.BytesIO()

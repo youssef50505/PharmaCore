@@ -1,3 +1,4 @@
+import { formatHours } from '../formatHours';
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { apiRequest } from '../api';
@@ -7,11 +8,6 @@ import { formatDateTime } from '../dateFormat';
 interface DayRow { user_id: number; name_ar: string; name_en: string; role: string; work_date: string; session_hours: number; manual_hours: number; overlap_hours: number; hours: number; has_overlap: boolean; sessions: number; open: boolean }
 interface ReviewRow { id: number; user_id: number; name_ar: string; name_en: string; role: string; started_at: string; counted_end: string | null; counted_hours: number }
 
-const toAr = (s: string) => s.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
-const fmtHours = (h: number, ar: boolean) =>
-  ar
-    ? toAr(`${Math.floor(h)}س ${String(Math.round((h % 1) * 60)).padStart(2, '0')}د`)
-    : `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
 const fmtDT = (v: string, ar: boolean) => formatDateTime(v, ar ? 'ar' : 'en', true);
 
 /** Owner/manager: hours per person per day from sessions, and forgotten logouts waiting for a fix. */
@@ -60,7 +56,7 @@ export const SessionHoursPanel: React.FC<{ month: string }> = ({ month }) => {
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <div>
                     <div className="font-semibold">{name(r)} <span className="text-xs font-normal text-slate-500">• {t(`role_${r.role}`)}</span></div>
-                    <div className="text-[11px] text-slate-600">{ar ? 'دخل' : 'In'} {fmtDT(r.started_at, ar)} • {ar ? 'اتحسب له' : 'counted'} {fmtHours(r.counted_hours, ar)}</div>
+                    <div className="text-[11px] text-slate-600">{ar ? 'دخل' : 'In'} {fmtDT(r.started_at, ar)} • {ar ? 'اتحسب له' : 'counted'} {formatHours(r.counted_hours, ar)}</div>
                   </div>
                   <button className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold cursor-pointer" onClick={() => { setEditing(editing === r.id ? null : r.id); setEndAt(''); setReason(''); }}>
                     {ar ? 'تصحيح' : 'Correct'}
@@ -101,12 +97,12 @@ export const SessionHoursPanel: React.FC<{ month: string }> = ({ month }) => {
               <tr key={`${d.user_id}-${d.work_date}`}>
                 <td className="px-4 py-2 font-semibold">{d.work_date}</td>
                 <td className="px-4 py-2">{name(d)} <span className="text-slate-400">• {t(`role_${d.role}`)}</span></td>
-                <td className="px-4 py-2 text-end">{d.sessions} ({fmtHours(d.session_hours, ar)})</td>
+                <td className="px-4 py-2 text-end">{d.sessions} ({formatHours(d.session_hours, ar)})</td>
                 <td className="px-4 py-2 text-end">
-                  {d.manual_hours ? fmtHours(d.manual_hours, ar) : '-'}
+                  {d.manual_hours ? formatHours(d.manual_hours, ar) : '-'}
                   {d.has_overlap && <span className="text-amber-700" title={ar ? 'الحضور اليدوي متداخل مع الجلسات ومتحسبش مرتين' : 'Manual time overlaps sessions and is not counted twice'}> ⚠ {ar ? 'تداخل' : 'overlap'}</span>}
                 </td>
-                <td className="px-4 py-2 text-end font-bold">{fmtHours(d.hours, ar)}{d.open ? (ar ? ' • شغال' : ' • on') : ''}</td>
+                <td className="px-4 py-2 text-end font-bold">{formatHours(d.hours, ar)}{d.open ? (ar ? ' • شغال' : ' • on') : ''}</td>
               </tr>
             ))}
             {days.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-400">{ar ? 'مفيش ساعات الشهر ده' : 'No hours this month'}</td></tr>}

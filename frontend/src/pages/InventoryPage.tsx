@@ -106,18 +106,22 @@ export const InventoryPage: React.FC = () => {
           <div className="text-2xl font-extrabold text-slate-900 mt-1">{formatNum(val.total_active_units, lang)}</div>
           <div className="text-[11px] text-slate-400">{val.total_batches || 0} {lang === 'ar' ? 'تشغيلة' : 'active batches'}</div>
         </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-200">
-          <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'تقييم التكلفة' : 'Cost Valuation'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{money(val.cost_value)}</div>
-        </div>
+        {val.cost_value !== undefined && (
+          <div className="bg-white p-4 rounded-2xl border border-slate-200">
+            <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'تقييم التكلفة' : 'Cost Valuation'}</div>
+            <div className="text-2xl font-extrabold text-slate-900 mt-1">{money(val.cost_value)}</div>
+          </div>
+        )}
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'قيمة البيع المتوقعة' : 'Retail Valuation'}</div>
           <div className="text-2xl font-extrabold text-teal-700 mt-1">{money(val.retail_value)}</div>
         </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-200">
-          <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'هامش الربح المتوقع' : 'Potential Gross Profit'}</div>
-          <div className="text-2xl font-extrabold text-emerald-700 mt-1">{money(val.potential_profit)}</div>
-        </div>
+        {val.potential_profit !== undefined && (
+          <div className="bg-white p-4 rounded-2xl border border-slate-200">
+            <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'هامش الربح المتوقع' : 'Potential Gross Profit'}</div>
+            <div className="text-2xl font-extrabold text-emerald-700 mt-1">{money(val.potential_profit)}</div>
+          </div>
+        )}
       </div>
 
       {/* Tabs */}

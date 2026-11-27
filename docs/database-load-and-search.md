@@ -234,7 +234,7 @@ harness (in-process `TestClient`, so no network); where the two documents disagr
 
 - Code: `backend/app/database.py` (pool, `WRITE_LOCK`), `backend/app/search.py` (`escape_like`,
   `normalize_query`), `backend/app/routers/core.py` (`/api/medicines`, `/api/sales`),
-  `backend/app/routers/operations.py` (`/api/customers`), `backend/app/routers/admin.py`,
+  `backend/app/routers/operations.py` (`/api/customers`), `backend/app/routers/reports.py` / `finance_api.py` / `backup_api.py` (the old `admin.py`, split in #512),
   `backend/app/routers/owner_kpi.py`, `backend/app/security.py` (JWT, PBKDF2 600k, `branch_scope`),
   `backend/app/dedupe.py` (advisory lock), `frontend/src/searchText.ts`.
 - Configuration: `docker-compose.yml`, `backend/Dockerfile` (`WEB_CONCURRENCY=1`), `docs/env-vars.md`.

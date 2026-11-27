@@ -22,7 +22,12 @@ export const ProfitLoss: React.FC = () => {
     if (user?.role !== 'admin') return;
     const qs = new URLSearchParams({ month });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
-    apiRequest(`/api/reports/profit-loss?${qs.toString()}`).then(setD).catch((e) => notify(e.message, 'error'));
+    // ignore the answer of a request that a newer month/branch choice has replaced
+    let stale = false;
+    apiRequest(`/api/reports/profit-loss?${qs.toString()}`)
+      .then((r) => { if (!stale) setD(r); })
+      .catch((e) => { if (!stale) notify(e.message, 'error'); });
+    return () => { stale = true; };
   }, [user?.role, month, selectedBranchId]);
 
   if (user?.role !== 'admin' || !d) return null;

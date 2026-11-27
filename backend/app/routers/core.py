@@ -263,15 +263,16 @@ def _sales_chart(sales_q, today: date, period: str, with_profit: bool = True) ->
             func.count(Sale.id),
             func.coalesce(func.sum(Sale.total_amount), 0.0),
             func.coalesce(func.sum(Sale.total_cost), 0.0),
+            func.coalesce(func.sum(Sale.tax_amount), 0.0),
         )
         .filter(Sale.created_at >= lo, Sale.created_at < hi)
         .group_by(func.date(Sale.created_at))
         .all()
     )
-    daily = {str(r[0]): (int(r[1]), D(str(r[2])), D(str(r[3]))) for r in rows}
+    daily = {str(r[0]): (int(r[1]), D(str(r[2])), D(str(r[3])), D(str(r[4]))) for r in rows}
 
     def bucket(d0: date, d1: date):
-        n, amt, cost = 0, Decimal("0"), Decimal("0")
+        n, amt, cost, tax = 0, Decimal("0"), Decimal("0"), Decimal("0")
         d = d0
         while d <= d1:
             v = daily.get(d.isoformat())
@@ -279,10 +280,11 @@ def _sales_chart(sales_q, today: date, period: str, with_profit: bool = True) ->
                 n += v[0]
                 amt += v[1]
                 cost += v[2]
+                tax += v[3]
             d += timedelta(days=1)
         row = {"sales": money_float(amt), "transactions": n}
         if with_profit:
-            row["profit"] = money_float(amt - cost)
+            row["profit"] = money_float(amt - tax - cost)  # tax collected is not profit
         return row
 
     chart_data = []
@@ -428,7 +430,7 @@ def _dashboard_data(branch_id, period, db, current_user):
 
     today_sales = sales_q.filter(Sale.created_at >= today_start).all()
     total_sales_today = money_float(sum((D(s.total_amount) for s in today_sales), Decimal("0")))
-    total_profit_today = money_float(sum((D(s.total_amount) - D(s.total_cost) for s in today_sales), Decimal("0")))
+    total_profit_today = money_float(sum((D(s.total_amount) - D(s.tax_amount) - D(s.total_cost) for s in today_sales), Decimal("0")))
     transactions_today = len(today_sales)
 
     # One grouped pass over batches per medicine instead of joinedloading every batch row.

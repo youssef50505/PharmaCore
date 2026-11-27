@@ -96,3 +96,18 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     expect(screen.getAllByRole('spinbutton').length).toBe(2); // line still there
   });
 });
+
+import { lineProblem } from './ReturnInvoice';
+describe('lineProblem', () => {
+  const ok = { price: '10', batchId: '5', batchNumber: '', expiry: '' };
+  it('accepts a valid line', () => expect(lineProblem([ok])).toBeNull());
+  it('rejects a bad price', () => {
+    expect(lineProblem([{ ...ok, price: '' }])).not.toBeNull();
+    expect(lineProblem([{ ...ok, price: '-1' }])).not.toBeNull();
+    expect(lineProblem([{ ...ok, price: 'abc' }])).not.toBeNull();
+  });
+  it('requires batch number and expiry for a new batch', () => {
+    expect(lineProblem([{ ...ok, batchId: 'new' }])).not.toBeNull();
+    expect(lineProblem([{ ...ok, batchId: 'new', batchNumber: 'B1', expiry: '2027-01-01' }])).toBeNull();
+  });
+});
