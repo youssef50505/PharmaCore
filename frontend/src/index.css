@@ -49,7 +49,7 @@ aside :focus-visible {
   }
   .print-area {
     width: 100%;
-    margin: 0;
+    margin: 0 auto; /* centred when a max-width caps it (closing slip on A4), no effect on full-width areas */
     background: white;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
@@ -66,6 +66,10 @@ aside :focus-visible {
     overflow: visible !important;
   }
 }
+
+/* Owner close summary prints on A4; receipts and slips keep the printer default. */
+.a4-slip { page: a4; }
+@page a4 { size: A4; margin: 12mm; }
 
 /* Recharts renders nothing inside RTL documents unless its wrapper is LTR */
 .recharts-wrapper { direction: ltr; }

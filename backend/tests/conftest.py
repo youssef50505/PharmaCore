@@ -47,6 +47,9 @@ def _isolate_module_state(request):
     Path(target).mkdir(parents=True, exist_ok=True)
     db_mod.BACKUP_DIR = target
     admin_mod.BACKUP_DIR = target
+    # modules that imported BACKUP_DIR by name keep the pre-isolation value otherwise
+    if hasattr(request.module, "BACKUP_DIR"):
+        request.module.BACKUP_DIR = target
     _clear_throttle()
     yield
     _clear_throttle()

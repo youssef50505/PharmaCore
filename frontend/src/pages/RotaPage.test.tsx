@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { AppProvider } from '../context/AppContext';
 import { RotaPage } from './RotaPage';
 import { MyRota } from '../components/MyRota';
+import { PayslipButton } from '../components/PayslipButton';
 import { RotaCompare } from '../components/RotaCompare';
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
@@ -78,6 +79,17 @@ describe('Rota', () => {
     expect(row).toHaveTextContent('1 (30 د)');
     expect(row).toHaveTextContent('1 (45 د)');
     expect(calls.some((c) => c.url.includes('/api/rota/compare?month=2026-03'))).toBe(true);
+  });
+
+  it('payslip button asks for the PDF of the chosen month in the chosen language', async () => {
+    (URL as any).createObjectURL = vi.fn(() => 'blob:x');
+    (URL as any).revokeObjectURL = vi.fn();
+    const user = userEvent.setup();
+    render(<AppProvider><PayslipButton month="2026-03" /></AppProvider>);
+    await user.click(await screen.findByRole('button', { name: /قسائم المرتب/ }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/api/payroll/payslips?month=2026-03&lang=ar&fmt=pdf'))).toBe(true));
+    await user.click(screen.getByRole('button', { name: /كشف المرتبات/ }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('fmt=xlsx'))).toBe(true));
   });
 
   it('employee view lists own days and hides itself when there are no slots', async () => {

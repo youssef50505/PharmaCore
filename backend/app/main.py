@@ -14,6 +14,7 @@ from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
 from .routers import admin, advances, attendance_report, core, leaves, operations, owner_kpi, quick_switch, rota, session_hours, sessions_api, setup, shifts
 from .routers import daily_closing
+from .routers import report_extras
 from .security import branch_scope
 from .config_checks import deployment_warnings
 from .seed import _demo_enabled, seed_database
@@ -36,6 +37,20 @@ async def _backup_scheduler():
             await run_in_threadpool(run_scheduled_backup_if_due)
         except Exception:
             logger.exception("scheduled backup tick failed")  # a failed tick never kills the scheduler
+
+
+SESSION_SWEEP_SECONDS = int(os.getenv("PHARMACORE_SESSION_SWEEP_SECONDS", "60"))
+
+
+async def _session_sweeper():
+    """Closes idle and forgotten work sessions on a timer (shared-device mode only does work)."""
+    from .sessions import run_sweep_once
+    while True:
+        await asyncio.sleep(SESSION_SWEEP_SECONDS)
+        try:
+            await run_in_threadpool(run_sweep_once)
+        except Exception:
+            logger.exception("session sweep tick failed")  # never kills the loop
 
 
 def _apply_safe_sqlite_migrations():
@@ -122,11 +137,14 @@ async def lifespan(app: FastAPI):
     for warning in deployment_warnings(IS_SQLITE, _demo_enabled(), allowed_origins):
         logger.warning("CONFIG WARNING: %s", warning)
     scheduler = asyncio.create_task(_backup_scheduler()) if IS_SQLITE else None
+    sweeper = asyncio.create_task(_session_sweeper()) if SESSION_SWEEP_SECONDS > 0 else None
     try:
         yield
     finally:
         if scheduler:
             scheduler.cancel()
+        if sweeper:
+            sweeper.cancel()
 
 
 app = FastAPI(
@@ -155,6 +173,7 @@ app.include_router(operations.router, dependencies=[Depends(branch_scope)])
 app.include_router(admin.router, dependencies=[Depends(branch_scope)])
 app.include_router(shifts.router, dependencies=[Depends(branch_scope)])
 app.include_router(daily_closing.router, dependencies=[Depends(branch_scope)])
+app.include_router(report_extras.router, dependencies=[Depends(branch_scope)])
 app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)])
 app.include_router(sessions_api.router, dependencies=[Depends(branch_scope)])
 app.include_router(leaves.router, dependencies=[Depends(branch_scope)])

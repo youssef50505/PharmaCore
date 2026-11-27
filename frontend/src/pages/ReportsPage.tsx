@@ -3,6 +3,8 @@ import { FileDown, FileSpreadsheet } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line, Legend } from 'recharts';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { ProfitLoss } from '../components/ProfitLoss';
+import { ProductMovement } from '../components/ProductMovement';
 
 const REPORT_EXPORTS = [
   { id: 'sales', en: 'Sales & Profit Report', ar: 'تقرير المبيعات والأرباح' },
@@ -329,6 +331,9 @@ export const ReportsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ProfitLoss />
+      <ProductMovement />
 
       {/* Category Revenue Chart */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5">

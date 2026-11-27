@@ -159,6 +159,25 @@ def sweep(db: Session, now: Optional[datetime] = None) -> int:
     return n
 
 
+def run_sweep_once() -> int:
+    """Timer entry point: sweep with its own DB session, so idle and forgotten sessions close
+    (and show in on-now and the review list) even when nobody calls the API. Safe to run next
+    to the lazy sweep: close_session ignores sessions that are already closed."""
+    from .database import SessionLocal, WRITE_LOCK
+    db = SessionLocal()
+    try:
+        with WRITE_LOCK:
+            n = sweep(db)
+            if n:
+                db.commit()
+        return n
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 def _segments(s: WorkSession, now: datetime):
     """Counted (day, start, end|None) pieces of a session, split at midnight."""
     end = s.counted_end if s.status != "open" else None
@@ -223,6 +242,18 @@ def enforce_session(db: Session, sid: int) -> None:
         raise HTTPException(status_code=401, detail="session_closed")
     if s.status == "locked":
         raise HTTPException(status_code=401, detail="session_locked")
+    # The shared sweep above is throttled, so check this token's own session every time: a session that sat idle
+    # past the limit must be closed at last activity + grace, not revived by this request (that would count the idle gap as work).
+    cfg = session_settings(db)
+    if cfg["shared_device_mode"] and cfg["idle_lock_minutes"] and now - s.last_activity_at > timedelta(minutes=cfg["idle_lock_minutes"]):
+        grace = timedelta(minutes=cfg["idle_grace_minutes"])
+        longest = timedelta(hours=cfg["max_hours"]) if cfg["max_hours"] else None
+        if longest and now - s.started_at > longest:
+            close_session(db, s, "forgotten", at=now, counted_end=s.last_activity_at + grace, needs_review=True)
+        else:
+            close_session(db, s, "idle_timeout", at=now, counted_end=s.last_activity_at + grace)
+        db.commit()
+        raise HTTPException(status_code=401, detail="session_closed")
     if (now - s.last_activity_at).total_seconds() >= 20:
         s.last_activity_at = now
         db.commit()

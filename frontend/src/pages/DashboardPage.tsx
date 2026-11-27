@@ -22,6 +22,7 @@ import {
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { OwnerKpiPanel } from '../components/OwnerKpiPanel';
+import { FirstStepsChecklist } from '../components/FirstStepsChecklist';
 
 export const DashboardPage: React.FC = () => {
   const { user, lang, t, pick, money, selectedBranchId, setPage } = useApp();
@@ -303,6 +304,7 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {role === 'admin' && <FirstStepsChecklist />}
       {role === 'admin' && <OwnerKpiPanel />}
       {/* KPI Row 1 */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
