@@ -727,6 +727,11 @@ def supplier_statement(
 BUCKET_KEYS = ("current", "1-30", "31-60", "61-90", "90+")
 
 
+def _po_received_value(po) -> Decimal:
+    """What the pharmacy actually owes for a PO: received quantity x unit cost, never the ordered quantity."""
+    return sum((money_round(D(i.quantity_received) * D(i.unit_cost)) for i in po.items), Decimal("0"))
+
+
 def _payables_aging(db: Session) -> list:
     """Per-supplier payable buckets by due date (receipt date + payment terms).
     On-account payments are allocated to the oldest open POs first (FIFO)."""
@@ -739,6 +744,7 @@ def _payables_aging(db: Session) -> list:
         days = payment_terms_days(sup.payment_terms)
         pos = (
             db.query(PurchaseOrder)
+            .options(joinedload(PurchaseOrder.items))
             .filter(PurchaseOrder.supplier_id == sup.id, PurchaseOrder.status.in_(["received", "partial"]))
             .order_by(PurchaseOrder.order_date.asc())
             .all()
@@ -748,7 +754,7 @@ def _payables_aging(db: Session) -> list:
         max_overdue = 0
         remaining = bal
         for p in pos:
-            po_outstanding = max(D(p.total_amount) - D(p.paid_amount), Decimal("0"))
+            po_outstanding = max(_po_received_value(p) - D(p.paid_amount), Decimal("0"))
             if po_outstanding <= Decimal("0") or remaining <= Decimal("0"):
                 continue
             owed = min(po_outstanding, remaining)
@@ -798,25 +804,10 @@ def payables_aging(
     overdue_suppliers = [e for e in aging if e["overdue_total"] > 0]
     overdue_total = sum((D(e["overdue_total"]) for e in overdue_suppliers), Decimal("0"))
     if overdue_suppliers:
-        day_start = datetime.combine(date.today(), time.min)
-        existing = (
-            db.query(Notification)
-            .filter(Notification.category == "payables_overdue", Notification.created_at >= day_start)
-            .first()
-        )
-        if not existing:
-            oldest = max(e["max_days_overdue"] for e in overdue_suppliers)
-            db.add(
-                Notification(
-                    title_en=f"Overdue supplier payables: {money_float(overdue_total):,.2f} EGP",
-                    title_ar=f"مستحقات موردين متأخرة: {money_float(overdue_total):,.2f} ج.م.",
-                    message_en=f"{len(overdue_suppliers)} supplier(s) past due; oldest is {oldest} day(s) overdue.",
-                    message_ar=f"{len(overdue_suppliers)} مورد(ين) تجاوزوا تاريخ الاستحقاق؛ أقدمها متأخر {oldest} يوم.",
-                    category="payables_overdue",
-                    severity="warning",
-                    branch_id=None,
-                )
-            )
+        # one shared overdue notification (same one the background scan keeps fresh), and only when the owner left the rule on
+        from ..alerts import _payables, rule_enabled
+        if rule_enabled(get_settings_dict(db), "payables"):
+            _payables(db)
             db.commit()
     return {
         "as_of": date.today().isoformat(),
@@ -972,8 +963,10 @@ def receive_purchase_order(
     current_user: User = Depends(require_purchase_access),
 ):
     today = date.today()
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="Nothing to receive: add at least one item.")
     with WRITE_LOCK:
-        po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == po_id).first()
+        po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == po_id).with_for_update(of=PurchaseOrder).first()
         if not po:
             raise HTTPException(status_code=404, detail="Purchase order not found.")
         if po.status in ("received", "cancelled"):
@@ -1095,7 +1088,7 @@ def receive_purchase_order(
         if all_fully_received:
             po.received_date = today
 
-        sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).first()
+        sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().first()
         if sup:
             sup.balance_due = money_float(D(sup.balance_due) + received_total_value)
 
@@ -1123,11 +1116,16 @@ def cancel_purchase_order(
     current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
 ):
     with WRITE_LOCK:
-        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).with_for_update().first()
         if not po:
             raise HTTPException(status_code=404, detail="Purchase order not found.")
         if po.status == "cancelled":
             raise HTTPException(status_code=400, detail="Purchase order is already cancelled.")
+        if D(po.paid_amount) > Decimal("0"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot cancel PO {po.po_number}: {po.paid_amount:.2f} EGP was already paid to the supplier. Return the goods to the supplier instead so the credit is recorded.",
+            )
 
         linked_batches = db.query(MedicineBatch).filter(MedicineBatch.purchase_order_id == po.id).all()
         for b in linked_batches:
@@ -1158,7 +1156,7 @@ def cancel_purchase_order(
                     )
                 )
         if reversed_val > Decimal("0"):
-            sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).first()
+            sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().first()
             if sup:
                 sup.balance_due = money_float(max(Decimal("0"), D(sup.balance_due) - reversed_val))
 
@@ -1175,10 +1173,12 @@ def record_supplier_payment(
     current_user: User = Depends(require_roles(["admin"])),  # supplier money stays owner-only (owner decision)
 ):
     with WRITE_LOCK:
-        sup = db.query(Supplier).filter(Supplier.id == payload.supplier_id).first()
+        sup = db.query(Supplier).filter(Supplier.id == payload.supplier_id).with_for_update().first()
         if not sup:
             raise HTTPException(status_code=404, detail="Supplier not found.")
         amt = money_round(D(payload.amount))
+        if amt <= Decimal("0"):
+            raise HTTPException(status_code=400, detail="Payment amount must be at least 0.01 EGP.")
         bal = D(sup.balance_due)
         if bal <= Decimal("0"):
             raise HTTPException(status_code=400, detail="This supplier has no outstanding balance to pay.")
@@ -1186,11 +1186,16 @@ def record_supplier_payment(
             raise HTTPException(status_code=400, detail=f"Payment exceeds supplier balance due ({sup.balance_due:.2f} EGP).")
         po = None
         if payload.purchase_order_id:
-            po = db.query(PurchaseOrder).filter(PurchaseOrder.id == payload.purchase_order_id).first()
+            po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == payload.purchase_order_id).with_for_update(of=PurchaseOrder).first()
             if not po:
                 raise HTTPException(status_code=404, detail="Purchase order not found.")
             if po.supplier_id != sup.id:
                 raise HTTPException(status_code=400, detail="This purchase order belongs to a different supplier.")
+            if po.status not in ("received", "partial"):
+                raise HTTPException(status_code=400, detail=f"Cannot pay against purchase order {po.po_number}: nothing was received on it (status '{po.status}').")
+            po_open = _po_received_value(po) - D(po.paid_amount)
+            if amt > po_open:
+                raise HTTPException(status_code=400, detail=f"Payment exceeds what is still owed on {po.po_number} ({float(max(po_open, Decimal('0'))):.2f} EGP). Pay on account without a PO for the rest.")
 
         pay = SupplierPayment(
             supplier_id=payload.supplier_id,

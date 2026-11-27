@@ -29,15 +29,19 @@ const Who = () => {
   return <div data-testid="who">{user ? user.username : 'signed-out'}</div>;
 };
 
+// waitFor returns as soon as the condition holds; the ceiling only matters on a loaded machine
+// (the full suite runs ~40 jsdom workers), where the default 1s was too tight.
+const WAIT = 4000; // below the 5s test timeout
+
 describe('signed out in another tab', () => {
   afterEach(() => localStorage.clear());
   it('drops this tab to the login screen when the token is removed elsewhere', async () => {
     vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(url.includes('/api/auth/me') ? json(200, USER) : json(200, []))));
     localStorage.setItem('pharmacore_token', 'tok');
     render(<AppProvider><Who /></AppProvider>);
-    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('admin'));
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('admin'), { timeout: WAIT });
     act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'pharmacore_token', newValue: null })); });
-    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('signed-out'));
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('signed-out'), { timeout: WAIT });
   });
 });
 
@@ -47,28 +51,28 @@ describe('notification badge freshness', () => {
   it('refreshes when the tab gets focus again', async () => {
     let n = 1;
     setup(() => n);
-    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('1'));
+    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('1'), { timeout: WAIT });
     n = 4;
     act(() => { window.dispatchEvent(new Event('focus')); });
-    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('4'));
+    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('4'), { timeout: WAIT });
   });
 
   it('refreshes when the tab becomes visible again', async () => {
     let n = 1;
     setup(() => n);
-    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('1'));
+    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('1'), { timeout: WAIT });
     n = 2;
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
-    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('2'));
+    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('2'), { timeout: WAIT });
   });
 
   it('polls every minute while the tab stays open', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let n = 1;
     setup(() => n);
-    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('1'));
+    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('1'), { timeout: WAIT });
     n = 3;
     await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
-    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('3'));
+    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('3'), { timeout: WAIT });
   });
 });

@@ -32,9 +32,14 @@ from ..alerts import visible_notifications
 from ..security import (
     DUMMY_PASSWORD_HASH,
     check_login_rate_limit,
+    check_login_throttles,
+    clear_login_throttles,
+    login_keys,
+    record_failed_logins,
     clear_failed_logins,
     create_access_token,
     get_current_user,
+    in_own_branch,
     hash_password,
     needs_rehash,
     log_audit,
@@ -97,15 +102,15 @@ def _notify_failed_login(db: Session, uname: str) -> None:
 @router.post("/api/auth/login")
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
     uname = payload.username.strip()
-    rate_key = f"login:{uname.lower()}"
-    check_login_rate_limit(rate_key)
+    rate_keys = login_keys(uname, request)
+    check_login_throttles(rate_keys)
 
     user = db.query(User).filter(User.username == uname).first()
     # Verify against the dummy hash for unknown usernames, so both paths cost the same
     # work and response time cannot reveal whether a username exists.
     password_ok = verify_password(payload.password, user.password_hash if user else DUMMY_PASSWORD_HASH)
     if user is None or not password_ok:
-        record_failed_login(rate_key)
+        record_failed_logins(rate_keys)
         log_audit(
             db,
             action="LOGIN_FAILED",
@@ -122,7 +127,7 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account is deactivated. Contact administrator.")
 
-    clear_failed_logins(rate_key)
+    clear_login_throttles(rate_keys)
     if needs_rehash(user.password_hash):
         # Upgrade an older, cheaper hash now that we hold the correct password.
         user.password_hash = hash_password(payload.password)
@@ -1423,6 +1428,9 @@ def refund_sale(
     current_user: User = Depends(require_roles(["admin", "pharmacist", "cashier"])),
 ):
     with WRITE_LOCK:
+        owner = db.query(Sale.branch_id).filter(Sale.id == sale_id).first()
+        if owner and not in_own_branch(current_user, owner[0]):
+            raise HTTPException(status_code=404, detail="Sale not found.")  # another branch's invoice is not visible to staff
         # Atomic compare-and-swap prevents concurrent double-refund stock inflation!
         res = db.execute(
             update(Sale)
