@@ -126,36 +126,36 @@ def _sales_totals(db: Session, start: datetime, end: datetime, branch_id: Option
     return {"sales": total, "profit": profit, "count": len(sales)}
 
 
-@router.get("/api/reports/analytics")
-def reports_analytics(
-    branch_id: Optional[int] = Query(default=None),
-    date_from: Optional[date] = Query(default=None),
-    date_to: Optional[date] = Query(default=None),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
-):
-    """Sales analytics. Without dates it covers all time. With dates it covers that period,
-    compares it with the previous period of the same length and returns a daily series."""
-    has_period = date_from is not None or date_to is not None
-    period_start = period_end = None
-    if has_period:
-        d_start, d_end = report_period(30, date_from, date_to)
-        period_start = datetime.combine(d_start, datetime.min.time())
-        period_end = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
+class _Scope:
+    """The sales an analytics report covers: completed sales, optionally of one branch and one date window."""
 
-    def inreport_period(q):
-        if period_start is not None:
-            q = q.filter(Sale.created_at >= period_start, Sale.created_at < period_end)
+    def __init__(self, branch_id: Optional[int], start: Optional[datetime], end: Optional[datetime]):
+        self.branch_id = branch_id
+        self.start = start
+        self.end = end
+
+    def apply(self, q):
+        """Narrow a query that already joins or selects from Sale."""
+        q = q.filter(Sale.status == "completed")
+        if self.start is not None:
+            q = q.filter(Sale.created_at >= self.start, Sale.created_at < self.end)
+        if self.branch_id:
+            q = q.filter(Sale.branch_id == self.branch_id)
         return q
 
-    sales_q = inreport_period(db.query(Sale).filter(Sale.status == "completed"))
-    if branch_id:
-        sales_q = sales_q.filter(Sale.branch_id == branch_id)
-    # Only the three columns the totals and the daily series need: loading whole Sale rows made
-    # the all-time report hydrate every sale as an ORM object (seconds at 200k sales).
-    sales = sales_q.with_entities(Sale.total_amount, Sale.tax_amount, Sale.total_cost, Sale.created_at).all()
 
-    med_perf_q = inreport_period(
+def _smallest_units(tpb_by_med: dict, medicine_id, box_qty, loose_qty) -> tuple[int, str]:
+    """Units are counted in the smallest sellable unit: a tablet when the medicine can be split, otherwise a box.
+    Loose sales (strip/tablet) are stored in tablets, box sales in boxes, so boxes are converted with tablets per box."""
+    tpb = tpb_by_med.get(medicine_id, 1)
+    if tpb > 1:
+        return int(box_qty or 0) * tpb + int(loose_qty or 0), "tablet"
+    return int(box_qty or 0) + int(loose_qty or 0), "box"
+
+
+def _medicine_rows(db: Session, scope: _Scope) -> list[dict]:
+    """Revenue, profit and units sold per medicine."""
+    q = scope.apply(
         db.query(
             SaleItem.medicine_id,
             SaleItem.medicine_name_en,
@@ -166,28 +166,15 @@ def reports_analytics(
             func.sum(SaleItem.line_total - SaleItem.unit_cost * SaleItem.quantity).label("profit"),
         )
         .join(Sale, Sale.id == SaleItem.sale_id)
-        .filter(Sale.status == "completed")
     )
-    if branch_id:
-        med_perf_q = med_perf_q.filter(Sale.branch_id == branch_id)
-
-    # Units are counted in the smallest sellable unit: a tablet when the medicine can be split, otherwise a box.
-    # Loose sales (strip/tablet) are stored in tablets, box sales in boxes, so boxes are converted with tablets per box.
     tpb_by_med = {
         mid: max(1, spb or 1) * max(1, tps or 1)
         for mid, spb, tps in db.query(Medicine.id, Medicine.strips_per_box, Medicine.tablets_per_strip).all()
     }
-
-    def smallest_units(medicine_id, box_qty, loose_qty) -> tuple[int, str]:
-        tpb = tpb_by_med.get(medicine_id, 1)
-        if tpb > 1:
-            return int(box_qty or 0) * tpb + int(loose_qty or 0), "tablet"
-        return int(box_qty or 0) + int(loose_qty or 0), "box"
-
-    med_rows = []
-    for r in med_perf_q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar).all():
-        units, unit_label = smallest_units(r.medicine_id, r.box_qty, r.loose_qty)
-        med_rows.append({
+    rows = []
+    for r in q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar).all():
+        units, unit_label = _smallest_units(tpb_by_med, r.medicine_id, r.box_qty, r.loose_qty)
+        rows.append({
             "medicine_id": r.medicine_id,
             "name_en": r.medicine_name_en,
             "name_ar": r.medicine_name_ar,
@@ -196,12 +183,11 @@ def reports_analytics(
             "revenue": money_float(D(r.revenue or 0)),
             "profit": money_float(D(r.profit or 0)),
         })
+    return rows
 
-    most_sold = sorted(med_rows, key=lambda x: x["units_sold"], reverse=True)[:8]
-    least_sold = sorted(med_rows, key=lambda x: x["units_sold"])[:8]
-    highest_profit = sorted(med_rows, key=lambda x: x["profit"], reverse=True)[:8]
 
-    emp_q = inreport_period(
+def _employee_performance(db: Session, scope: _Scope) -> list[dict]:
+    q = scope.apply(
         db.query(
             User.full_name_en,
             User.full_name_ar,
@@ -210,11 +196,8 @@ def reports_analytics(
             func.coalesce(func.sum(Sale.total_amount), 0.0).label("revenue"),
         )
         .join(Sale, Sale.cashier_id == User.id)
-        .filter(Sale.status == "completed")
     )
-    if branch_id:
-        emp_q = emp_q.filter(Sale.branch_id == branch_id)
-    employee_perf = [
+    return [
         {
             "name_en": r.full_name_en,
             "name_ar": r.full_name_ar,
@@ -222,10 +205,12 @@ def reports_analytics(
             "transactions": int(r.tx_count or 0),
             "revenue": money_float(D(r.revenue or 0)),
         }
-        for r in emp_q.group_by(User.id).order_by(func.sum(Sale.total_amount).desc()).all()
+        for r in q.group_by(User.id).order_by(func.sum(Sale.total_amount).desc()).all()
     ]
 
-    cat_q = inreport_period(
+
+def _category_breakdown(db: Session, scope: _Scope) -> list[dict]:
+    q = scope.apply(
         db.query(
             Medicine.category,
             func.sum(SaleItem.line_total).label("revenue"),
@@ -240,88 +225,111 @@ def reports_analytics(
         )
         .join(SaleItem, SaleItem.medicine_id == Medicine.id)
         .join(Sale, Sale.id == SaleItem.sale_id)
-        .filter(Sale.status == "completed")
     )
-    if branch_id:
-        cat_q = cat_q.filter(Sale.branch_id == branch_id)
-    categories = [
+    return [
         {
             "category": r.category,
             "revenue": money_float(D(r.revenue or 0)),
             "units": int(r.units or 0),
             "profit": money_float(D(r.profit or 0)),
         }
-        for r in cat_q.group_by(Medicine.category).order_by(func.sum(SaleItem.line_total).desc()).all()
+        for r in q.group_by(Medicine.category).order_by(func.sum(SaleItem.line_total).desc()).all()
     ]
 
-    total_sales_dec = sum((D(s.total_amount) for s in sales), Decimal("0"))
-    total_profit_dec = sum((D(s.total_amount) - D(s.tax_amount) - D(s.total_cost) for s in sales), Decimal("0"))
 
-    result = {
-        "summary": {
-            "total_sales": money_float(total_sales_dec),
-            "total_profit": money_float(total_profit_dec),
-            "total_transactions": len(sales),
-            "avg_ticket": money_float(total_sales_dec / D(len(sales))) if sales else 0.0,
-        },
-        "most_sold": most_sold,
-        "least_sold": least_sold,
-        "highest_profit": highest_profit,
-        "employee_performance": employee_perf,
-        "category_breakdown": categories,
-    }
-
-    if has_period:
-        days = (d_end - d_start).days + 1
-        prev_start = period_start - timedelta(days=days)
-        prev = _sales_totals(db, prev_start, period_start, branch_id)
-        daily: dict[date, dict] = {}
-        for i in range(days):
-            daily[d_start + timedelta(days=i)] = {"sales": Decimal("0"), "profit": Decimal("0"), "invoices": 0}
-        for s in sales:
-            row = daily.get(s.created_at.date())
-            if row is not None:
-                row["sales"] += D(s.total_amount)
-                row["profit"] += D(s.total_amount) - D(s.tax_amount) - D(s.total_cost)
-                row["invoices"] += 1
-        prev_avg = prev["sales"] / D(prev["count"]) if prev["count"] else Decimal("0")
-        cur_avg = total_sales_dec / D(len(sales)) if sales else Decimal("0")
-        result["period"] = {"date_from": d_start.isoformat(), "date_to": d_end.isoformat(), "days": days}
-        result["previous_period"] = {
+def _period_comparison(db: Session, scope: _Scope, sales, d_start: date, d_end: date, total_sales: Decimal, total_profit: Decimal) -> dict:
+    """The period block, the previous period of the same length, the change in percent and the daily series."""
+    days = (d_end - d_start).days + 1
+    prev = _sales_totals(db, scope.start - timedelta(days=days), scope.start, scope.branch_id)
+    daily: dict[date, dict] = {d_start + timedelta(days=i): {"sales": Decimal("0"), "profit": Decimal("0"), "invoices": 0} for i in range(days)}
+    for s in sales:
+        row = daily.get(s.created_at.date())
+        if row is not None:
+            row["sales"] += D(s.total_amount)
+            row["profit"] += D(s.total_amount) - D(s.tax_amount) - D(s.total_cost)
+            row["invoices"] += 1
+    prev_avg = prev["sales"] / D(prev["count"]) if prev["count"] else Decimal("0")
+    cur_avg = total_sales / D(len(sales)) if sales else Decimal("0")
+    return {
+        "period": {"date_from": d_start.isoformat(), "date_to": d_end.isoformat(), "days": days},
+        "previous_period": {
             "date_from": (d_start - timedelta(days=days)).isoformat(),
             "date_to": (d_start - timedelta(days=1)).isoformat(),
             "total_sales": money_float(prev["sales"]),
             "total_profit": money_float(prev["profit"]),
             "total_transactions": prev["count"],
             "avg_ticket": money_float(prev_avg),
-        }
-        result["change_pct"] = {
-            "total_sales": pct_change(total_sales_dec, prev["sales"]),
-            "total_profit": pct_change(total_profit_dec, prev["profit"]),
+        },
+        "change_pct": {
+            "total_sales": pct_change(total_sales, prev["sales"]),
+            "total_profit": pct_change(total_profit, prev["profit"]),
             "total_transactions": pct_change(D(len(sales)), D(prev["count"])),
             "avg_ticket": pct_change(cur_avg, prev_avg),
-        }
-        result["daily"] = [
-            {
-                "date": d.isoformat(),
-                "sales": money_float(v["sales"]),
-                "profit": money_float(v["profit"]),
-                "invoices": v["invoices"],
-            }
+        },
+        "daily": [
+            {"date": d.isoformat(), "sales": money_float(v["sales"]), "profit": money_float(v["profit"]), "invoices": v["invoices"]}
             for d, v in daily.items()
-        ]
+        ],
+    }
 
+
+def _without_profit(result: dict) -> None:
+    """Profit is for the owner only. Sales and quantities stay visible."""
+    def strip(rows):
+        return [{k: v for k, v in r.items() if k != "profit"} for r in rows]
+
+    result["summary"].pop("total_profit", None)
+    result["highest_profit"] = []
+    for key in ("most_sold", "least_sold", "category_breakdown"):
+        result[key] = strip(result[key])
+    if "period" in result:
+        result["previous_period"].pop("total_profit", None)
+        result["change_pct"].pop("total_profit", None)
+        result["daily"] = strip(result["daily"])
+
+
+@router.get("/api/reports/analytics")
+def reports_analytics(
+    branch_id: Optional[int] = Query(default=None),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    """Sales analytics. Without dates it covers all time. With dates it covers that period,
+    compares it with the previous period of the same length and returns a daily series."""
+    has_period = date_from is not None or date_to is not None
+    d_start = d_end = period_start = period_end = None
+    if has_period:
+        d_start, d_end = report_period(30, date_from, date_to)
+        period_start = datetime.combine(d_start, datetime.min.time())
+        period_end = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
+    scope = _Scope(branch_id, period_start, period_end)
+
+    # Only the columns the totals and the daily series need: loading whole Sale rows made
+    # the all-time report hydrate every sale as an ORM object (seconds at 200k sales).
+    sales = scope.apply(db.query(Sale)).with_entities(Sale.total_amount, Sale.tax_amount, Sale.total_cost, Sale.created_at).all()
+    total_sales = sum((D(s.total_amount) for s in sales), Decimal("0"))
+    total_profit = sum((D(s.total_amount) - D(s.tax_amount) - D(s.total_cost) for s in sales), Decimal("0"))
+
+    med_rows = _medicine_rows(db, scope)
+    result = {
+        "summary": {
+            "total_sales": money_float(total_sales),
+            "total_profit": money_float(total_profit),
+            "total_transactions": len(sales),
+            "avg_ticket": money_float(total_sales / D(len(sales))) if sales else 0.0,
+        },
+        "most_sold": sorted(med_rows, key=lambda x: x["units_sold"], reverse=True)[:8],
+        "least_sold": sorted(med_rows, key=lambda x: x["units_sold"])[:8],
+        "highest_profit": sorted(med_rows, key=lambda x: x["profit"], reverse=True)[:8],
+        "employee_performance": _employee_performance(db, scope),
+        "category_breakdown": _category_breakdown(db, scope),
+    }
+    if has_period:
+        result.update(_period_comparison(db, scope, sales, d_start, d_end, total_sales, total_profit))
     if not can_see_profit(current_user):
-        # Profit is for the owner only. Sales and quantities stay visible.
-        result["summary"].pop("total_profit", None)
-        result["highest_profit"] = []
-        result["most_sold"] = [{k: v for k, v in r.items() if k != "profit"} for r in most_sold]
-        result["least_sold"] = [{k: v for k, v in r.items() if k != "profit"} for r in least_sold]
-        result["category_breakdown"] = [{k: v for k, v in r.items() if k != "profit"} for r in categories]
-        if has_period:
-            result["previous_period"].pop("total_profit", None)
-            result["change_pct"].pop("total_profit", None)
-            result["daily"] = [{k: v for k, v in r.items() if k != "profit"} for r in result["daily"]]
+        _without_profit(result)
     return result
 
 
