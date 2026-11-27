@@ -96,3 +96,16 @@ The router-level `branch_scope` guard only checks a `branch_id` in the query str
 
 ## 21. Not probed (no branch-2 data in the demo seed to test against)
 - `POST /api/purchases/{po_id}/receive` and `/cancel`, `PUT /api/medicines/{id}` (medicines are global by design), `/api/suppliers/*` (global), customers (global). Worth a look when the POS/stock lane next touches them: purchase orders carry a `branch_id`, so receive/cancel should use the same check.
+
+## Authorization findings in teammate areas (auth bug hunt, read-only, not fixed)
+
+Probe: every route called with each role (admin, shift_manager, pharmacist, assistant, delivery, inventory_manager). The `delivery` role has pages only dashboard and hours, but these endpoints answer 200 for it (they only check "logged in"):
+
+- Suppliers: GET /api/suppliers, /api/suppliers/{id}/payments, /statement, /price-history; GET /api/purchases (money owed, prices).
+- Customers: GET /api/customers, GET /api/customers/{id}/purchases, and **PUT /api/customers/{id}** (a write).
+- Stock: GET /api/inventory/overview, GET /api/expirations, GET /api/medicines/export/csv, GET /api/medicines/{id}/history.
+- POS: GET /api/sales/{id}/receipt/pdf (any receipt by id, any role; check branch scope too).
+
+Suggested fix: `require_roles([...])` matching ROLE_PAGES (delivery gets none of these). `GET /api/medicines/{id}/image` is public on purpose (img tags).
+
+Also in my lane, not fixed (low risk): POST /api/notifications/scan can be run by any logged-in user.
