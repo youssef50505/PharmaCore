@@ -225,8 +225,8 @@ Fixed in `import_medicines_csv`: duplicate barcodes in the file give a 400 namin
 - `float()` accepts `nan` and `inf`, and they pass the `< 0` checks, so a CSV can store a NaN or infinite price. Reject non-finite values.
 - No file-type check beyond UTF-8 decoding; fine for CSV, but there is no row-count cap.
 
-## N+1 in the customer list (customers area, traced 27 Nov)
+## N+1 in the customer list (customers area, traced 27 Nov) — FIXED
 - `GET /api/customers` (`app/routers/operations.py`, the loop that serializes each customer) runs `SELECT count(sales.id), coalesce(sum(sales.total_amount), 0.0) WHERE customer_id = ?` once per returned customer. Statement count grows with the number of rows, not with a page size.
 - Measured: one customer returned = 1 aggregate statement; 20,005 customers with no search term = the request never finished in 110 s on PostgreSQL 16.2 (see `docs/database-load-and-search.md`).
-- Fix belongs to the customers owner: one `GROUP BY customer_id` aggregate for the whole page, then map by id. I did not touch it.
+- FIXED (perf/customers-list PR): one grouped query per 500 customers, optional `limit` (1-1000) and `offset`, stable order (name, id). Without `limit` the whole list still returns, so the POS picker (which filters client side) is unchanged. Measured on PG 16.2 with perf_seed.sql plus 5,000 customers: before did not finish in 60 s (killed), after 0.4 s and 14 statements for all 5,005 rows, 4 statements for a page.
 - Correction for whoever reads the first version of `docs/database-load-and-search.md`: the "68 duplicate aggregate statements on `/api/sales`" line was a measurement artifact (an earlier load test still had requests in flight in the same log window). A clean trace shows `/api/sales` has no such loop. The doc is corrected in the same PR that added this note.
