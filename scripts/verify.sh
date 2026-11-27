@@ -63,15 +63,15 @@ gate "frontend build"       build.log    bash -c 'cd "'"$ROOT"'/frontend" && npm
 # 4. smoke e2e
 if [ "$SKIP_E2E" = 0 ]; then
   E2E_DB=$(mktemp -u /tmp/verify-e2e-XXXXXX.db)
-  gate "e2e smoke (Playwright)" e2e.log bash -c '
+  gate "e2e smoke + Arabic flow (Playwright)" e2e.log bash -c '
     cd "'"$ROOT"'/frontend"
     rm -f "'"$E2E_DB"'"
-    CI=true E2E_DATABASE_URL="sqlite:///'"$E2E_DB"'" npx playwright test e2e/smoke.spec.ts
+    CI=true E2E_DATABASE_URL="sqlite:///'"$E2E_DB"'" npx playwright test e2e/smoke.spec.ts e2e/arabic.spec.ts
     rc=$?; rm -f "'"$E2E_DB"'"; exit $rc'
 else
-  echo "==> e2e smoke (Playwright)"
+  echo "==> e2e smoke + Arabic flow (Playwright)"
   echo "    SKIP (--skip-e2e)"
-  NAMES+=("e2e smoke (Playwright)"); STATUS+=("SKIP")
+  NAMES+=("e2e smoke + Arabic flow (Playwright)"); STATUS+=("SKIP")
 fi
 
 echo
