@@ -480,6 +480,17 @@ def update_user(
     if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
         db.add(SalaryHistory(user_id=u.id, old_salary=u.salary, new_salary=money_float(D(data["salary"])), reason=salary_reason, changed_by=current_user.id))
     changes = [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
+    # Pay and privilege changes get their own audit entries (warning level) so they can be found
+    # and filtered without reading every USER_UPDATED line.
+    if "role" in data and data["role"] != u.role:
+        log_audit(db, "USER_ROLE_CHANGED", "user", str(u.id),
+                  f"{current_user.username} changed the role of {u.username}: {u.role} -> {data['role']}",
+                  user=current_user, severity="warning")
+    if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
+        log_audit(db, "USER_SALARY_CHANGED", "user", str(u.id),
+                  f"{current_user.username} changed the salary of {u.username}: {u.salary or 0} -> {data['salary']}"
+                  + (f" ({salary_reason})" if salary_reason else ""),
+                  user=current_user, severity="warning")
     for k, v in data.items():
         setattr(u, k, v)
     detail = f"Updated user {u.username}" + (": " + "; ".join(changes) if changes else f": {', '.join(sorted(data)) or 'no field changes'}")
