@@ -10,12 +10,12 @@ from ..database import WRITE_LOCK, get_db
 from ..models import User, WorkSession
 from ..permissions import permissions_for
 from ..security import (
-    check_login_rate_limit, check_login_throttles, is_token_revoked, revoke_token, clear_failed_logins, clear_login_throttles, login_keys, record_failed_logins, create_access_token, decode_token, get_current_user,
-    log_audit, record_failed_login,
+    check_login_throttles, is_token_revoked, revoke_token, clear_login_throttles, login_keys, record_failed_logins, create_access_token, decode_token, get_current_user,
+    log_audit,
 )
 from ..services import get_settings_dict
 from ..sessions import (
-    close_session, device_id_of, get_active_session, open_session, session_row, session_settings, shared_mode_on,
+    close_session, device_id_of, open_session, session_row, session_settings, shared_mode_on,
     sweep, touch, verify_session_credential,
 )
 from .. import clock
@@ -97,7 +97,6 @@ def lock(payload: LockIn, request: Request, db: Session = Depends(get_db), curre
     now = clock.now()
     counted = now
     if payload.last_activity_at:
-        from datetime import timedelta
         counted = min(_naive(payload.last_activity_at) + timedelta(minutes=cfg["idle_grace_minutes"]), now)
     close_session(db, s, "lock", at=now, counted_end=counted, actor=current_user, request=request)
     db.commit()

@@ -21,12 +21,12 @@ PHARMACORE_ADMIN_PASSWORD=كلمة-سر-المالك
 
 ```bash
 docker compose up -d --build        # http://localhost:8080
-docker compose logs api | head -30  # لو سبت PHARMACORE_ADMIN_PASSWORD فاضي، كلمة سر المالك العشوائية بتتطبع هنا مرة واحدة
+docker compose logs api | head -30  # لو سبت PHARMACORE_ADMIN_PASSWORD فاضي، اللوج بيقول افتح التطبيق لتكمّل معالج الإعداد الأول (مفيش كلمة سر بتتطبع)
 ./deploy/smoke.sh http://localhost:8080   # تحقق سريع: health + واجهة + دخول admin — لازم يطبع SMOKE-OK
 # وبعدها كمّل docs/first-run-checklist.md قبل أول يوم شغل
 ```
 
-الافتراضي `PHARMACORE_DEMO_DATA=0`: فرع واحد وحساب مالك `admin` من غير بيانات تجريبية. للتجربة حط `PHARMACORE_DEMO_DATA=1`.
+الافتراضي `PHARMACORE_DEMO_DATA=0`: من غير بيانات تجريبية. لو ظبطت `PHARMACORE_ADMIN_PASSWORD`، أول تشغيل بيعمل فرع واحد وحساب مالك `admin` بالكلمة دي (تهيئة headless). لو سبتها فاضية، القاعدة بتفضل فاضية وأول ما تفتح التطبيق بيمشي معالج الإعداد الأول: اسم الصيدلية والفرع، حساب المالك، العملة والضريبة وساعات العمل (`/api/setup/bootstrap`، مرة واحدة وبعدها 409). للتجربة حط `PHARMACORE_DEMO_DATA=1`.
 
 ## HTTPS
 

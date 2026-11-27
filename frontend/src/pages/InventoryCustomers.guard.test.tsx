@@ -4,8 +4,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { InventoryPage } from './InventoryPage';
 import { CustomersPage } from './CustomersPage';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
 const BATCH = { id: 3, medicine_id: 5, branch_id: 1, batch_number: 'B1', quantity: 10, expiry_date: '2027-01-01', medicine_name_en: 'Panadol', medicine_name_ar: 'بنادول', name_en: 'Panadol', name_ar: 'بنادول' };
 const OVERVIEW = { valuation: {}, batches: [BATCH], reorder_suggestions: [], movements: [] };

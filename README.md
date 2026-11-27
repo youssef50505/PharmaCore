@@ -74,7 +74,7 @@ Only exist while `PHARMACORE_DEMO_DATA` is not `0`.
 | Variable | What it does |
 | :--- | :--- |
 | `PHARMACORE_DEMO_DATA` | `0` creates one branch and one `admin` account with no sample data. Default: demo data on. |
-| `PHARMACORE_ADMIN_PASSWORD` | Owner password when demo data is off. If empty, a random one is printed once in the server log. |
+| `PHARMACORE_ADMIN_PASSWORD` | Owner password when demo data is off (headless setup: one `admin` account, no wizard). If empty, the database stays empty and the first-run setup wizard in the UI creates the pharmacy and the owner account instead (`GET /api/setup/state`, `POST /api/setup/bootstrap`). Nothing is printed to the log except a line telling you to open the app. |
 | `PHARMACORE_SECRET_KEY` | JWT signing key, a long random string. If empty, a random key is created once in `backend/data/.secret_key`. |
 | `DATABASE_URL` | PostgreSQL URL for hosted use. SQLite on a serverless host is erased on restart. |
 | `PHARMACORE_CORS_ORIGINS` | Comma separated list of allowed browser origins. Default: the local Vite ports. |
@@ -88,7 +88,7 @@ frontend/ (React SPA)  --REST /api/* + JWT-->  backend/app (FastAPI)  -->  SQLAl
 ```
 
 - `backend/app/main.py` creates the app, CORS, routers and the automatic schema upgrades.
-- `backend/app/routers/` holds the endpoints in 19 modules: `core.py` (login, dashboard, medicines, POS), `operations.py` (inventory, suppliers, purchases, customers, drivers), `admin.py` (finance, staff, attendance, branches, notifications, backup, settings), `shifts.py` (shifts, drawer, cash-out requests), `attendance_report.py` (attendance and payroll sheets), plus advances, leaves, rota, returns, report extras, daily closing, owner KPIs, sessions, first-run setup, system status and the full-data export. Every route is listed in [docs/api-overview.md](docs/api-overview.md).
+- `backend/app/routers/` holds the endpoints in 26 modules, one per area: `core.py` (login, dashboard, medicines, POS), `operations.py` (inventory, suppliers, purchases, customers, drivers), `finance_api.py`, `users.py`, `attendance.py`, `branches.py`, `reports.py`, `notifications.py`, `backup_api.py`, `audit.py`, `settings_api.py`, `shifts.py`, `attendance_report.py`, plus advances, leaves, rota, returns, report extras, daily closing, owner KPIs, sessions, first-run setup, system status and the full-data export. Every route is listed in [docs/api-overview.md](docs/api-overview.md).
 - `permissions.py` is the single place where role rules live. `security.py` has JWT, password hashing and the audit log helper.
 - `frontend/src/pages/` has one file per screen; `i18n.ts` holds the Arabic and English helpers; `api.ts` wraps every request.
 - Money columns are exact `NUMERIC` (`Money` = 14,2 and `Price` = 14,4 in `models.py`), so SQL sums and comparisons do not drift. Money maths goes through the `Decimal` helpers in `app/services.py`; values read back through SQLAlchemy arrive as floats so the routers and the JSON API stay unchanged.

@@ -151,7 +151,8 @@ export function formatEGP(value: number | undefined | null, lang: Lang = 'en'): 
 export function formatPct(value: number | undefined | null, lang: Lang = 'en', withSign = false): string {
   const num = Number(value || 0);
   const body = Math.abs(num).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
-  const sign = num < 0 ? '-' : withSign ? '+' : '';
+  const rounded = Math.round(Math.abs(num) * 10) / 10;
+  const sign = num < 0 ? (rounded > 0 ? '-' : '') : withSign ? '+' : '';
   return lang === 'ar' ? `\u2066${sign}${body}٪\u2069` : `${sign}${body}%`;
 }
 

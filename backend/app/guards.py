@@ -15,14 +15,13 @@ covers unauthenticated abuse, so a generous burst limit plus strict serializatio
 right balance for a single-process deployment. The server is single-process (the backup
 scheduler and sweepers already assume that); on multi-worker deploys this still bounds
 each worker."""
-import os
 import threading
 import time
 from collections import deque
 
 from fastapi import Depends, HTTPException
 
-from .config_checks import env_float, env_int
+from .envvars import env_float, env_int
 from .models import User
 from .security import get_current_user
 
@@ -37,6 +36,11 @@ class ExpensiveOpGuard:
 
     def acquire(self, user_id: int) -> None:
         now = time.monotonic()
+        # forget users whose burst window has fully expired; their memory can no longer
+        # affect any decision and would otherwise sit there forever
+        expired = [uid for uid, dq in self._starts.items() if not dq or now - dq[-1] >= self.window_sec]
+        for uid in expired:
+            del self._starts[uid]
         starts = self._starts.setdefault(user_id, deque())
         while starts and now - starts[0] >= self.window_sec:
             starts.popleft()

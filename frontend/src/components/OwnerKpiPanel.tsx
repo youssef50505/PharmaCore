@@ -14,11 +14,11 @@ interface Kpi {
   shift_variance: { closed_shifts: number; net_difference: number; shifts_with_difference: number; worst_difference: number };
 }
 
-const Spark: React.FC<{ pts: { date: string; revenue: number }[] }> = ({ pts }) => {
+const Spark: React.FC<{ pts: { date: string; revenue: number }[]; label: string }> = ({ pts, label }) => {
   const w = 220, h = 48, max = Math.max(...pts.map((p) => p.revenue), 1);
   const xy = pts.map((p, i) => `${(i / Math.max(pts.length - 1, 1)) * w},${h - 4 - (p.revenue / max) * (h - 8)}`);
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-16" preserveAspectRatio="none" role="img" aria-label="7-day sales trend" direction="ltr">
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-16" preserveAspectRatio="none" role="img" aria-label={label} direction="ltr">
       <polyline points={xy.join(' ')} fill="none" stroke="#0f766e" strokeWidth="2" strokeLinejoin="round" />
       
     </svg>
@@ -37,8 +37,10 @@ export const OwnerKpiPanel: React.FC = () => {
 
   useEffect(() => {
     const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
-    apiRequest<Kpi>(`/api/kpi/owner${qs}`).then(setK).catch(() => setK(null));
-    apiRequest<any>(`/api/dashboard/summary${qs}`).then((r) => setLow(r?.kpis?.low_stock_count ?? null)).catch(() => setLow(null));
+    let stale = false;
+    apiRequest<Kpi>(`/api/kpi/owner${qs}`).then((r) => { if (!stale) setK(r); }).catch(() => { if (!stale) setK(null); });
+    apiRequest<any>(`/api/dashboard/summary${qs}`).then((r) => { if (!stale) setLow(r?.kpis?.low_stock_count ?? null); }).catch(() => { if (!stale) setLow(null); });
+    return () => { stale = true; };
   }, [selectedBranchId]);
 
   if (!k) return null;
@@ -70,13 +72,13 @@ export const OwnerKpiPanel: React.FC = () => {
             <span>{ar ? 'مبيعات آخر 7 أيام' : 'Sales, last 7 days'}</span>
             <span dir="ltr">{formatDayMonth(k.trend[0].date, lang)} → {formatDayMonth(k.trend[k.trend.length - 1].date, lang)}</span>
           </div>
-          <Spark pts={k.trend} />
+          <Spark pts={k.trend} label={ar ? 'اتجاه المبيعات آخر ٧ أيام' : '7-day sales trend'} />
         </div>
       )}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 gap-4">
         <div className={card}>
           <div className="text-xs text-slate-500 mb-2">{ar ? 'كاش مقابل كارت النهارده' : 'Cash vs card today'}</div>
-          <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden flex" role="img" aria-label={`cash ${formatPct(k.payment_split.cash_pct, lang)}`}>
+          <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden flex" role="img" aria-label={`${ar ? 'نقدي' : 'cash'} ${formatPct(k.payment_split.cash_pct, lang)}`}>
             <div className="bg-teal-600" style={{ width: `${k.payment_split.cash_pct}%` }} />
             <div className="bg-sky-500" style={{ width: `${k.payment_split.card_pct}%` }} />
           </div>

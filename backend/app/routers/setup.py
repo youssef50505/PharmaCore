@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .. import seed as seed_mod
-from ..database import WRITE_LOCK, Base, engine, get_db
+from ..database import WRITE_LOCK, Base, get_db
 from ..models import Branch, SystemSetting, User
 from ..security import hash_password, log_audit, require_roles
 from ..settings_rules import validate_settings

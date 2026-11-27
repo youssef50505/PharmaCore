@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCircle } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatDate, formatNum } from '../i18n';
 import { useSubmitGuard } from '../useSubmitGuard';
 import { useAbortSignal } from '../useAbortSignal';
 
@@ -102,21 +103,25 @@ export const InventoryPage: React.FC = () => {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'إجمالي العبوات النشطة' : 'Total Active Units'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{(val.total_active_units || 0).toLocaleString()}</div>
+          <div className="text-2xl font-extrabold text-slate-900 mt-1">{formatNum(val.total_active_units, lang)}</div>
           <div className="text-[11px] text-slate-400">{val.total_batches || 0} {lang === 'ar' ? 'تشغيلة' : 'active batches'}</div>
         </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-200">
-          <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'تقييم التكلفة' : 'Cost Valuation'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{money(val.cost_value)}</div>
-        </div>
+        {val.cost_value !== undefined && (
+          <div className="bg-white p-4 rounded-2xl border border-slate-200">
+            <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'تقييم التكلفة' : 'Cost Valuation'}</div>
+            <div className="text-2xl font-extrabold text-slate-900 mt-1">{money(val.cost_value)}</div>
+          </div>
+        )}
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'قيمة البيع المتوقعة' : 'Retail Valuation'}</div>
           <div className="text-2xl font-extrabold text-teal-700 mt-1">{money(val.retail_value)}</div>
         </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-200">
-          <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'هامش الربح المتوقع' : 'Potential Gross Profit'}</div>
-          <div className="text-2xl font-extrabold text-emerald-700 mt-1">{money(val.potential_profit)}</div>
-        </div>
+        {val.potential_profit !== undefined && (
+          <div className="bg-white p-4 rounded-2xl border border-slate-200">
+            <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'هامش الربح المتوقع' : 'Potential Gross Profit'}</div>
+            <div className="text-2xl font-extrabold text-emerald-700 mt-1">{money(val.potential_profit)}</div>
+          </div>
+        )}
       </div>
 
       {/* Tabs */}
@@ -371,7 +376,7 @@ export const InventoryPage: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {(data?.movements || []).map((mv: any) => (
                 <tr key={mv.id}>
-                  <td className="px-4 py-2.5 text-xs text-slate-500">{new Date(mv.created_at).toLocaleString()}</td>
+                  <td className="px-4 py-2.5 text-xs text-slate-500">{formatDate(mv.created_at, lang, true)}</td>
                   <td className="px-4 py-2.5">
                     <div className="font-semibold text-xs">{pick(mv.medicine_name_en, mv.medicine_name_ar)}</div>
                     <div className="text-[11px] font-mono text-slate-400">{mv.batch_number}</div>

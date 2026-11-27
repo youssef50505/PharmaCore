@@ -1575,6 +1575,8 @@ def download_sale_receipt_pdf(
     sale = db.query(Sale).options(joinedload(Sale.items)).filter(Sale.id == sale_id).first()
     if not sale:
         raise HTTPException(status_code=404, detail="Sale not found.")
+    if not in_own_branch(current_user, sale.branch_id):
+        raise HTTPException(status_code=404, detail="Sale not found.")  # another branch's receipt is not visible to staff
     settings = get_settings_dict(db)
     pdf_bytes = build_sale_receipt_pdf(sale, settings)
     return Response(

@@ -14,11 +14,12 @@ from .requestctx import RequestContextMiddleware, current_request_id
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
 from .idempotency import IdempotencyMiddleware
-from .routers import admin, advances, attendance_report, core, leaves, operations, owner_kpi, quick_switch, rota, session_hours, sessions_api, setup, shifts
+from .routers import advances, attendance, attendance_report, audit, backup_api, branches, core, finance_api, leaves, notifications, reports, settings_api, users, operations, owner_kpi, quick_switch, rota, session_hours, sessions_api, setup, shifts
 from .routers import daily_closing, data_export as data_export_router, system_status as system_status_router
 from .routers import report_extras, returns
 from .security import branch_scope
-from .config_checks import blocking_config_errors, deployment_warnings, env_int, strict_enabled
+from .config_checks import blocking_config_errors, deployment_warnings, strict_enabled
+from .envvars import env_int
 from .logging_setup import configure_logging
 from .system_status import record_server_error
 from .seed import _demo_enabled, seed_database
@@ -235,7 +236,15 @@ async def security_headers(request: Request, call_next):
 
 app.include_router(core.router, dependencies=[Depends(branch_scope)])
 app.include_router(operations.router, dependencies=[Depends(branch_scope)])
-app.include_router(admin.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(finance_api.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(users.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(attendance.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(reports.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(notifications.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(branches.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(audit.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(backup_api.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(settings_api.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
 app.include_router(system_status_router.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
 app.include_router(data_export_router.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
 app.include_router(returns.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)

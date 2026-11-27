@@ -3,9 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { IdleLock } from './IdleLock';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const user = { id: 7, username: 'sara', full_name_en: 'Sara', full_name_ar: 'سارة', role: 'pharmacist', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['pos'] } };
 
 const roster = { hasPin: false };

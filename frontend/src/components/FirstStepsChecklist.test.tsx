@@ -3,9 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { FirstStepsChecklist } from './FirstStepsChecklist';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const USER = { id: 1, username: 'owner', role: 'admin', full_name_en: 'O', full_name_ar: 'م', branch_id: 1, permissions: {} };
 
 function mock(over: { meds?: number; users?: number; shifts?: any[]; rev?: number }) {

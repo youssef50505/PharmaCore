@@ -1,6 +1,5 @@
 """Quick user switch for a shared pharmacy computer: PIN storage and switching without leaving the app."""
 import re
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field

@@ -3,9 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import SystemHealthPanel from './SystemHealthPanel';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const USER = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المالك', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '', permissions: {} };
 const STATUS = {
   generated_at: '2026-11-27T10:00:00', database: { engine: 'sqlite', size_mb: 1 }, last_backup: { filename: null, created_at: null, age_hours: null, count: 0 },

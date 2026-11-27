@@ -30,3 +30,9 @@ Line-by-line review. Status: reviewed / findings / fixed (PR) or left (reason). 
 | `routers/advances.py`, `routers/leaves.py` | reviewed (imports) | Unused imports removed. | refactored |
 
 Not changed on purpose (payroll data semantics, owner decision): a locked month's report is still recomputed live from current salary and attendance, and advance installments are not covered by the month lock.
+
+## Refactor: routers/admin.py split (behaviour unchanged)
+
+`routers/admin.py` was one file with independent sections. It is now one module per responsibility:
+finance_api.py, users.py, attendance.py, reports.py, notifications.py, branches.py, audit.py, backup_api.py, settings_api.py.
+OpenAPI JSON and the route list are byte-identical before and after. Other review docs that mention admin.py refer to these modules.
