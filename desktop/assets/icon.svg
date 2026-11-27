@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="PharmaCore ERP">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d9488"/>
+      <stop offset="52%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#083344"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#042f2e" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5eead4" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#0f766e" stop-opacity="0.25"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#02151a" flood-opacity="0.38"/>
+    </filter>
+  </defs>
+  <!-- Rounded Clinical Teal App Badge -->
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg)" stroke="url(#rim)" stroke-width="6"/>
+  <!-- Protective Clinical Shield -->
+  <path d="M256 72 L404 118 V248 C404 344 338 412 256 446 C174 412 108 344 108 248 V118 Z"
+        fill="url(#shield)" stroke="#5eead4" stroke-opacity="0.38" stroke-width="4"/>
+  <!-- Crisp White Pharmacy Cross -->
+  <g filter="url(#shadow)">
+    <rect x="220" y="132" width="72" height="204" rx="18" fill="#f8fcfc"/>
+    <rect x="154" y="198" width="204" height="72" rx="18" fill="#f8fcfc"/>
+  </g>
+  <!-- Stylized Mortar Bowl Accent -->
+  <path d="M188 358 H324 C320 382 296 396 256 396 C216 396 192 382 188 358 Z"
+        fill="#99f6e4" fill-opacity="0.92"/>
+</svg>
