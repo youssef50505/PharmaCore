@@ -1,5 +1,4 @@
-"""Tests for Shortage Radar, Chronic Refill Radar + WhatsApp bridge, ETA E-Receipt / ZATCA TLV QR, and migration 0014."""
-import base64
+"""Tests for Shortage Radar, Chronic Refill Radar + WhatsApp bridge, ETA e-receipt preview, and migration 0014."""
 import os
 import sys
 import tempfile
@@ -23,7 +22,8 @@ from sqlalchemy import create_engine, inspect, text  # noqa: E402
 
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
-from app.modules.finance.einvoice import build_eta_ereceipt_payload, encode_zatca_tlv  # noqa: E402
+from app.modules.finance.einvoice import build_sale_receipt  # noqa: E402
+from app.modules.finance.einvoice_config import load_config  # noqa: E402
 from app.core.errors import register_error_handlers  # noqa: E402
 from app.main import _apply_safe_sqlite_migrations  # noqa: E402
 from app.models import AuditLog, Branch, Customer, Medicine, Sale, SaleItem, SystemSetting, User  # noqa: E402
@@ -32,19 +32,6 @@ from app.modules.finance.api import einvoice_api
 from app.modules.inventory.api import shortages  # noqa: E402
 from app.core.security import branch_scope, hash_password  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-
-
-def _decode_tlv(b64_str: str) -> dict[int, str]:
-    raw = base64.b64decode(b64_str)
-    out: dict[int, str] = {}
-    i = 0
-    while i < len(raw):
-        tag = raw[i]
-        length = raw[i + 1]
-        val = raw[i + 2 : i + 2 + length].decode("utf-8")
-        out[tag] = val
-        i += 2 + length
-    return out
 
 
 def _build_test_app() -> FastAPI:
@@ -430,23 +417,8 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
         self.assertEqual(asst_ov["chronic_conditions"], "")
 
     # ------------------------------------------------------------------
-    # 4. ETA E-Receipt & ZATCA TLV QR
+    # 4. ETA e-receipt preview
     # ------------------------------------------------------------------
-    def test_zatca_tlv_roundtrip_with_arabic_utf8(self):
-        b64 = encode_zatca_tlv(
-            seller_name="صيدلية فارما كور",
-            tax_number="EG-774-552-901",
-            timestamp_iso="2026-11-27T14:30:00Z",
-            total_with_tax=114.0,
-            tax_amount=14.0,
-        )
-        decoded = _decode_tlv(b64)
-        self.assertEqual(decoded[1], "صيدلية فارما كور")
-        self.assertEqual(decoded[2], "EG-774-552-901")
-        self.assertEqual(decoded[3], "2026-11-27T14:30:00Z")
-        self.assertEqual(decoded[4], "114.00")
-        self.assertEqual(decoded[5], "14.00")
-
     def test_einvoice_endpoints_rbac_branch_scope_and_payload(self):
         # Delivery & assistant cannot access einvoice endpoints
         for role in ("delivery", "assistant"):
@@ -462,6 +434,7 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
         body = st.json()
         self.assertFalse(body["configured"])
         self.assertTrue(body["tax_id_set"])
+        self.assertIn("PHARMACORE_ETA_CLIENT_ID", body["missing"])
         self.assertGreaterEqual(body["counts"]["pending_config"], 1)
         self.assertEqual(body["counts"]["queued"], 0)
 
@@ -474,53 +447,62 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
             403,
         )
 
-        # Payload for sale in own branch
+        # Without ETA settings the preview says what is missing instead of inventing values
         pr = self.call("pharmacist", "GET", f"/api/einvoice/sales/{self.sale_b1_id}/payload")
         self.assertEqual(pr.status_code, 200, pr.text)
         pdata = pr.json()
         self.assertEqual(pdata["sale_id"], self.sale_b1_id)
         self.assertEqual(pdata["invoice_number"], "INV-TEST-0001")
-        self.assertEqual(len(pdata["eta_uuid"]), 64)
-        self.assertEqual(pdata["eta_status"], "pending_config")
+        self.assertFalse(pdata["ready"])
+        self.assertTrue(any("eta_pos_serial" in p for p in pdata["problems"]))
+        self.assertIsNone(pdata["payload"])
 
-        # Verify canonical ETA v1.2 keys and QR TLV decoding
-        eta = pdata["payload"]
-        for key in (
-            "header",
-            "documentType",
-            "seller",
-            "buyer",
-            "itemData",
-            "totalSales",
-            "netAmount",
-            "taxTotals",
-            "totalAmount",
-            "paymentMethod",
-        ):
-            self.assertIn(key, eta)
-        self.assertEqual(eta["documentType"]["typeVersion"], "1.2")
-        self.assertEqual(eta["header"]["uuid"], pdata["eta_uuid"])
-        self.assertEqual(eta["itemData"][0]["itemType"], "EGS")
-        self.assertEqual(eta["itemData"][0]["itemCode"], "EG-100001-0001")
-        self.assertEqual(eta["totalAmount"], 114.0)
-        self.assertEqual(eta["netAmount"], 100.0)
-
-        tlv = _decode_tlv(pdata["qr_tlv"])
-        self.assertEqual(tlv[2], "EG-774-552-901")
-        self.assertEqual(tlv[4], "114.00")
-        self.assertEqual(tlv[5], "14.00")
-
-        # Deterministic UUID across repeated calls + direct helper call
+        eta_settings = {
+            "eta_pos_serial": "POS-TEST-1",
+            "eta_branch_code": "0",
+            "eta_branch_governorate": "Ismailia",
+            "eta_branch_region_city": "Ismailia",
+            "eta_branch_street": "Main street",
+            "eta_branch_building": "12",
+        }
         db = SessionLocal()
         try:
-            sale = db.query(Sale).filter(Sale.id == self.sale_b1_id).first()
-            direct = build_eta_ereceipt_payload(
-                sale,
-                {r.key: r.value for r in db.query(SystemSetting).all()},
-            )
-            self.assertEqual(direct["header"]["uuid"], pdata["eta_uuid"])
+            for k, v in eta_settings.items():
+                db.merge(SystemSetting(key=k, value=v))
+            db.commit()
         finally:
             db.close()
+        try:
+            pr = self.call("pharmacist", "GET", f"/api/einvoice/sales/{self.sale_b1_id}/payload")
+            pdata = pr.json()
+            self.assertTrue(pdata["ready"], pdata)
+            self.assertEqual(pdata["problems"], [])
+            self.assertEqual(len(pdata["eta_uuid"]), 64)
+            eta = pdata["payload"]
+            self.assertEqual(eta["documentType"], {"receiptType": "SR", "typeVersion": "1.2"})
+            self.assertEqual(eta["header"]["uuid"], pdata["eta_uuid"])
+            self.assertEqual(eta["itemData"][0]["itemType"], "EGS")
+            self.assertEqual(eta["itemData"][0]["itemCode"], "EG-100001-0001")
+            self.assertEqual(eta["totalAmount"], 114.0)
+            self.assertEqual(eta["netAmount"], 100.0)
+            self.assertEqual(eta["taxTotals"], [{"taxType": "T1", "amount": 14.0}])
+            self.assertIn("#Total:114.000,IssuerRIN:774552901", pdata["qr_content"])
+
+            db = SessionLocal()
+            try:
+                sale = db.query(Sale).filter(Sale.id == self.sale_b1_id).first()
+                settings = {r.key: r.value for r in db.query(SystemSetting).all()}
+                direct = build_sale_receipt(sale, load_config(settings, sale.branch), settings, previous_uuid="")
+                self.assertEqual(direct["header"]["uuid"], pdata["eta_uuid"])
+            finally:
+                db.close()
+        finally:
+            db = SessionLocal()
+            try:
+                db.query(SystemSetting).filter(SystemSetting.key.in_(list(eta_settings))).delete(synchronize_session=False)
+                db.commit()
+            finally:
+                db.close()
 
 
 if __name__ == "__main__":

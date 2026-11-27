@@ -22,8 +22,8 @@ Reviewed on `main` at the time of writing. Items marked **owner** need a decisio
 | 7 | No linter or formatter (no ruff, eslint, prettier) and no pre-commit | Add ruff and eslint to CI as non-blocking first, then block on new errors |
 | 8 | Backend tests must run one file per process because each file sets its own database before importing the app. Slow and unusual | Move to a shared `conftest.py` with a per-test database fixture, then run `pytest backend/tests` once |
 | 9 | No dependency automation or audit | Add Dependabot (pip, npm, actions) and `npm audit` / `pip-audit` as a weekly job |
-| 10 | No LICENSE | **owner**: choose. For a private commercial product, a proprietary "all rights reserved" notice is the usual choice |
-| 11 | Version drift: API reports 1.0.1, `package.json` 1.0.0, README said v1.0 | Single source of truth for the version, shown in Settings |
+| 10 | No LICENSE | **owner**: choose, tracked in [OWNER-DECISIONS.md](OWNER-DECISIONS.md) item 1. For a private commercial product, a proprietary "all rights reserved" notice is the usual choice |
+| 11 | ~~Version drift: API reported 1.0.1, `package.json` 1.0.0, README said v1.0~~ | Done: everything is 2.0.0 and `backend/tests/test_version_consistency.py` fails on drift |
 | 12 | ~~`docs/setup-local.md` told people to run `pytest tests/` as one command~~ | Done: now the per-file loop |
 | 13 | ~~`frontend/screenshot*.mjs` hard-coded `/downloads` and the admin password~~ | Done: moved to `frontend/qa/`, output defaults to the current folder, password from `PHARMACORE_QA_PASSWORD` |
 | 14 | Only a Windows start script | Add `start.sh` or a `Makefile` with `make dev`, `make test` |

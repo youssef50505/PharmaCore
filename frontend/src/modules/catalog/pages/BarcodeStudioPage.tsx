@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { printPage } from '@/shared/lib/print';
 import JsBarcode from 'jsbarcode';
 import QRCode from 'qrcode';
 import { ScanBarcode, Printer, ShoppingCart, Search } from 'lucide-react';
@@ -126,7 +127,7 @@ export const BarcodeStudioPage: React.FC = () => {
               </div>
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200">
                 <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'رمز QR الداخلي' : 'INTERNAL QR CODE'}</div>
-                {qrDataUrl && <img src={qrDataUrl} alt="Medicine QR" className="w-32 h-32" />}
+                {qrDataUrl && <img src={qrDataUrl} alt={pick('Medicine QR', 'QR الدواء')} className="w-32 h-32" />}
               </div>
             </div>
 
@@ -161,7 +162,7 @@ export const BarcodeStudioPage: React.FC = () => {
                   className="w-16 px-2 py-1.5 rounded-lg border border-slate-200 text-xs text-center"
                 />
                 <button
-                  onClick={() => window.print()}
+                  onClick={() => printPage(lang)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />

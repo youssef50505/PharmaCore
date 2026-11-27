@@ -16,7 +16,7 @@ A full pharmacy management system, bilingual (Arabic RTL / English LTR), priced 
 المطلوب: Python 3.11+ و Node.js 20.19+ أو 22.12+ (ده اللي Vite 8 بيطلبه؛ الـ CI بيستخدم Node 22).
 
 ```bash
-git clone https://github.com/kerolosmichelle/PharmaCore.git
+git clone https://github.com/youssef50505/PharmaCore.git
 cd PharmaCore
 
 # الترمينال الأول: الـ API على http://127.0.0.1:8000
@@ -40,7 +40,7 @@ Detailed guides live in [`docs/`](docs/): the list is at the end of this file.
 Requirements: Python 3.11+, Node.js 20.19+ or 22.12+ (what Vite 8 requires; CI uses Node 22).
 
 ```bash
-git clone https://github.com/kerolosmichelle/PharmaCore.git
+git clone https://github.com/youssef50505/PharmaCore.git
 cd PharmaCore
 
 # Terminal 1: API on http://127.0.0.1:8000 (interactive docs at /docs)

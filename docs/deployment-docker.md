@@ -7,7 +7,7 @@
 ## الخطوات
 
 ```bash
-git clone https://github.com/kerolosmichelle/PharmaCore.git && cd PharmaCore
+git clone https://github.com/youssef50505/PharmaCore.git && cd PharmaCore
 cp .env.example .env
 ```
 

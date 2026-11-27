@@ -1,7 +1,7 @@
 """Catalog import: GTIN and official price on medicines, import run log, price history.
 
-Revision ID: 0015_catalog_import
-Revises: 0014_pharmacy_innovations
+Revision ID: 0016_catalog_import
+Revises: 0015_shift_corrections
 Create Date: 2026-11-27
 
 New nullable columns and two new tables only: no existing data changes. Idempotent like 0014.
@@ -9,8 +9,8 @@ New nullable columns and two new tables only: no existing data changes. Idempote
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0015_catalog_import"
-down_revision = "0014_pharmacy_innovations"
+revision = "0016_catalog_import"
+down_revision = "0015_shift_corrections"
 branch_labels = None
 depends_on = None
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import multiprocessing
+import os
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -58,6 +59,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=18420,
         help="TCP port for the HTTP server (default: 18420)",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help="Uvicorn worker processes for the LAN server PC (default: WEB_CONCURRENCY or 1)",
     )
     parser.add_argument(
         "--log-level",
@@ -120,9 +127,34 @@ def run_safe_upgrade(check_only: bool = False) -> int:
     return safe_upgrade.main(argv)
 
 
-def run_server(host: str, port: int, log_level: str) -> int:
+def resolve_workers(cli_value: int | None, environ=None) -> int:
+    """Worker count: --workers wins, then WEB_CONCURRENCY, else 1. Never below 1."""
+    if cli_value is not None:
+        return max(1, cli_value)
+    raw = (environ if environ is not None else os.environ).get("WEB_CONCURRENCY", "")
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 1
+
+
+def run_server(host: str, port: int, log_level: str, workers: int = 1) -> int:
     _ensure_import_path()
     import uvicorn
+
+    if workers > 1:
+        # Several workers need an import string; each one boots under the
+        # PostgreSQL advisory lock so they do not race on a fresh database.
+        uvicorn.run(
+            "app.main:app",
+            host=host,
+            port=port,
+            log_level=log_level,
+            access_log=False,
+            workers=workers,
+        )
+        return 0
+
     from app.main import app
 
     uvicorn.run(
@@ -143,7 +175,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_health_check()
     if args.safe_upgrade:
         return run_safe_upgrade(check_only=args.check)
-    return run_server(host=args.host, port=args.port, log_level=args.log_level)
+    return run_server(
+        host=args.host,
+        port=args.port,
+        log_level=args.log_level,
+        workers=resolve_workers(args.workers),
+    )
 
 
 if __name__ == "__main__":
