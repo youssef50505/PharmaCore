@@ -68,6 +68,8 @@ EXACT: dict[str, str] = {
     # advances
     "Advance not found.": "السلفة غير موجودة.",
     "Advance is not active.": "السلفة دي مش نشطة.",
+    "Advance amount is too small.": "مبلغ السلفة صغير جداً (أقل حاجة ٠٫٠١ جنيه).",
+    "Too many installments for this amount (each must be at least 0.01).": "عدد الأقساط كبير على المبلغ ده (القسط لازم يكون ٠٫٠١ جنيه على الأقل).",
     "Invalid month.": "الشهر غير صحيح.",
     "No installment in that month.": "مفيش قسط في الشهر ده.",
     "That month is already skipped.": "الشهر ده متأجل بالفعل.",
