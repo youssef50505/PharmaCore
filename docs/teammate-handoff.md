@@ -13,3 +13,11 @@ Items in other lanes. Nothing here was changed in code.
 
 ## 3. `POST /api/users` without `branch_id` returns 400
 - The UI always sends `branch_id`, so only API callers hit it. Suggested fix: default to the creator's branch when the pharmacy has one branch. Low priority.
+
+## 4. Sales are accepted with no open shift, so they miss every shift closing (bigger, POS/shifts owners)
+- Reproduced on fresh Postgres: with no open shift, an assistant posted `POST /api/sales` and got INV-2026-1064. Shift figures (`GET /api/shifts/current`, close, handover) come from the shift time window, so a sale outside any shift is in no drawer count and no daily closing. The cash is real but nobody counts it.
+- The POS page shows no "no open shift" warning (nothing found by searching `frontend/src` for it).
+- Suggested fix, owner's choice: (a) POS shows a clear banner "مفيش شيفت مفتوح" with an Open shift button, or (b) the server rejects cash sales without an open shift in that branch (409 `no_open_shift`), or (c) both. (a) is safe and small.
+
+## 5. Stale error text when opening a shift
+- `backend/app/routers/shifts.py:253` says only the owner, shift manager or pharmacist opens a shift, but `close_shift`/open is allowed for every working role since #120 (`backend/app/permissions.py:75`). The message is only reached when an owner override denies it, so say "you do not have permission to open a shift" instead.
