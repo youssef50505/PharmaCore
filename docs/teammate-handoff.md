@@ -160,6 +160,15 @@ Western digits on purpose - the browser renders input values itself, and the use
 
 Import line for each file: `import { formatDate, formatNum, formatPct } from '../i18n';` (only the ones used).
 
+## Search in medicines, customers and POS (found in the search review, nothing changed)
+Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backend/app/search.py` (`normalize_query`, `escape_like`) and `frontend/src/searchText.ts` (`matchesSearch`).
+- `GET /api/medicines` (`core.py:559`, `list_medicines`) and `GET /api/customers` (`operations.py:1219`): `search` goes into `ILIKE '%...%'` unescaped, so `%` and `_` typed by a person are wildcards ("50%" matches everything starting with 50). Use `escape_like(normalize_query(search))` with `escape="\\"`.
+- Same endpoints: no Arabic-Indic digit handling, so a barcode or phone typed as ٠١٠١٢٣ finds nothing. `normalize_query` fixes the query side. Phone numbers stored with spaces or `+20` also do not match a plain digit query.
+- Same endpoints: no Arabic letter folding, so "ايبوبروفين" does not find "إيبوبروفين". Needs either a normalized search column (migration) or client-side matching with `matchesSearch`.
+- `list_medicines` returns every match with all batches joined and no limit. Fine for a small catalogue, slow for a large one: add a `limit` and paging, or a lighter list shape for the search dropdown.
+- `POSPage.tsx:316` (`filteredMeds`) and `:333` (`custMatches`): client-side `toLowerCase().includes()` on the full list, so the same Arabic folding gap applies, and `m.barcode.includes(q)` does not accept Arabic-Indic digits. Replace with `matchesSearch(...)` per field. A stale-response race does not exist there (filter is local), but the medicine and customer lists are only as fresh as the last load.
+- `CustomersPage.tsx` / `MedicinesPage.tsx` `search` state: not checked for stale responses when it triggers a server call. If it does, use the same load-counter pattern as `SecurityBackupPage.tsx` (`loadSeq`).
+
 ## Realtime and freshness findings (not changed, need a decision)
 - No optimistic locking anywhere: two people editing the same record (branch, employee, expense, medicine) means the last save silently wins. A fix needs a version or `updated_at` column and an `If-Match` style check, so it is a stored-data change. Not done.
 - Dashboard, Inventory and Customers pages load once on open and never refetch after another user's change; only the bell badge is now refreshed (focus and every 60 s). Those pages belong to teammate areas (inventory, customers) or are large; a shared "refetch on focus" hook would fix them.
