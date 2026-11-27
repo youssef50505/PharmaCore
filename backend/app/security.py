@@ -207,11 +207,54 @@ def get_current_user_even_if_locked(
     return _user_from_token(credentials, db, False)
 
 
+_DENIED_SEEN: dict = {}
+_DENIED_WINDOW_SEC = 600  # one row per user and endpoint per 10 minutes
+_DENIED_HOURLY_CAP = 60   # and never more than this many rows per hour overall
+_DENIED_HOUR: list = [0.0, 0]
+
+
+def reset_denied_limiter() -> None:
+    _DENIED_SEEN.clear()
+    _DENIED_HOUR[:] = [0.0, 0]
+
+
+def log_denied(user: User, request: Optional[Request], need: str) -> None:
+    """Record a 403 on a role/permission guard as one low-noise audit row. Rate limited so a
+    script hammering an endpoint cannot flood the table. Uses its own session (the request is
+    about to fail) and never raises."""
+    try:
+        now = time.monotonic()
+        path = request.url.path if request else ""
+        key = (user.id, request.method if request else "", path)
+        last = _DENIED_SEEN.get(key)
+        if last is not None and now - last < _DENIED_WINDOW_SEC:
+            return
+        if now - _DENIED_HOUR[0] > 3600:
+            _DENIED_HOUR[:] = [now, 0]
+        if _DENIED_HOUR[1] >= _DENIED_HOURLY_CAP:
+            return
+        if len(_DENIED_SEEN) > 5000:
+            _DENIED_SEEN.clear()
+        _DENIED_SEEN[key] = now
+        _DENIED_HOUR[1] += 1
+        db = SessionLocal()
+        try:
+            log_audit(db, "ACCESS_DENIED", "endpoint", path[:60],
+                      f"{user.username} ({user.role}) was refused {request.method if request else ''} {path}: needs {need}"[:480],
+                      user=user, severity="info", request=request)
+            db.commit()
+        finally:
+            db.close()
+    except Exception:  # auditing a refusal must never change the refusal
+        pass
+
+
 def require_roles(allowed_roles: Iterable[str]):
     allowed = set(allowed_roles)
 
-    def checker(current_user: User = Depends(get_current_user)) -> User:
+    def checker(request: Request, current_user: User = Depends(get_current_user)) -> User:
         if not (effective_roles(current_user) & allowed):
+            log_denied(current_user, request, "role " + "/".join(sorted(allowed)))
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Permission denied. Required role: {', '.join(sorted(allowed))}",
@@ -225,8 +268,9 @@ def require_capability(capability: str):
     """Permission-based guard: the role default plus the user's own allow/deny overrides.
     Use this instead of require_roles where the owner can grant the permission per employee."""
 
-    def checker(current_user: User = Depends(get_current_user)) -> User:
+    def checker(request: Request, current_user: User = Depends(get_current_user)) -> User:
         if not permissions_for(current_user).get(capability, False):
+            log_denied(current_user, request, "permission " + capability)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Permission denied. Required permission: {capability}",

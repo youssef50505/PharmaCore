@@ -1948,6 +1948,7 @@ AUDIT_GROUPS = {
     "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "SUPPLIER_RETURN", "PO_", "ADVANCE_", "PAYROLL_BONUS"),
     "drivers": ("DRIVER_",),
     "attendance": ("ATTENDANCE_",),
+    "denied": ("ACCESS_DENIED",),
 }
 
 

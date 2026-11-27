@@ -32,6 +32,10 @@ const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   DATA_EXPORTED: { en: 'Full data export', ar: 'تصدير كل البيانات' },
   DATABASE_RESTORED: { en: 'Backup restored', ar: 'استعادة نسخة' },
   STOCK_TRANSFER: { en: 'Stock transfer', ar: 'تحويل مخزون' },
+  ACCESS_DENIED: { en: 'Access refused', ar: 'محاولة دخول مرفوضة' },
+  USER_DEACTIVATED: { en: 'Employee deactivated', ar: 'إيقاف موظف' },
+  USER_REACTIVATED: { en: 'Employee reactivated', ar: 'إعادة تفعيل موظف' },
+  USER_BRANCH_CHANGED: { en: 'Employee moved branch', ar: 'نقل موظف لفرع آخر' },
   SYSTEM_INITIALIZED: { en: 'System initialized', ar: 'تهيئة النظام' },
 };
 const actionLabel = (action: string, ar: boolean) => {
@@ -44,6 +48,10 @@ const PAGE_SIZE = 50;
 export const SecurityBackupPage: React.FC = () => {
   const { lang, notify, branches, pick } = useApp();
   const ar = lang === 'ar';
+  const branchName = (id?: number | null) => {
+    const b = id ? branches.find((x) => x.id === id) : null;
+    return b ? pick(b.name_en, b.name_ar) : '-';
+  };
   const [logs, setLogs] = useState<any[]>([]);
   const [backups, setBackups] = useState<any[]>([]);
   const [fGroup, setFGroup] = useState('');
@@ -260,6 +268,7 @@ export const SecurityBackupPage: React.FC = () => {
             <option value="staff">{lang === 'ar' ? 'الموظفين والدخول' : 'Staff and logins'}</option>
             <option value="sessions">{lang === 'ar' ? 'جلسات الجهاز (دخول/تبديل/قفل)' : 'Device sessions (login/switch/lock)'}</option>
             <option value="cashouts">{lang === 'ar' ? 'مصروفات الدرج وموافقات المالك' : 'Drawer cash-outs and approvals'}</option>
+            <option value="denied">{lang === 'ar' ? 'محاولات مرفوضة' : 'Refused attempts'}</option>
             <option value="money">{lang === 'ar' ? 'المصروفات والموردين' : 'Money'}</option>
           </select>
           <select value={fAction} onChange={(e) => setFAction(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white max-w-[150px]">
@@ -288,6 +297,7 @@ export const SecurityBackupPage: React.FC = () => {
               <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الوقت' : 'Time'}</th>
               <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'المستخدم' : 'User'}</th>
               <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الإجراء' : 'Action'}</th>
+              <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
               <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'التفاصيل' : 'Details'}</th>
               <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'الجلسة / IP' : 'Session / IP'}</th>
             </tr>
@@ -302,12 +312,13 @@ export const SecurityBackupPage: React.FC = () => {
                     {actionLabel(l.action, ar)}
                   </span>
                 </td>
+                <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap hidden md:table-cell">{branchName(l.branch_id)}</td>
                 <td className="px-4 py-2.5 text-slate-600 hidden md:table-cell">{l.details}</td>
                 <td className="px-4 py-2.5 font-mono text-slate-400 hidden md:table-cell">{l.session_id ? <span className="text-teal-700 font-bold" dir="ltr">#{l.session_id} </span> : null}{l.ip_address}</td>
               </tr>
             ))}
             {logs.length === 0 && (
-              <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-400">{lang === 'ar' ? 'لا توجد سجلات مطابقة' : 'No matching records'}</td></tr>
+              <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-400">{lang === 'ar' ? 'لا توجد سجلات مطابقة' : 'No matching records'}</td></tr>
             )}
           </tbody>
         </table>
@@ -346,6 +357,10 @@ export const SecurityBackupPage: React.FC = () => {
                   <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${sevBadge(detail.severity)}`}>{actionLabel(detail.action, ar)}</span>
                   <span className="ms-2 font-mono text-[11px] text-slate-400" dir="ltr">{detail.action}</span>
                 </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] font-bold text-slate-400">{lang === 'ar' ? 'الفرع' : 'Branch'}</dt>
+                <dd className="font-semibold text-slate-800">{branchName(detail.branch_id)}</dd>
               </div>
               <div>
                 <dt className="text-[11px] font-bold text-slate-400">{lang === 'ar' ? 'الخطورة' : 'Severity'}</dt>
