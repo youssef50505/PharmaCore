@@ -36,3 +36,11 @@ Status: reviewed = read in full. PR = fix merged. Left = reason given.
 | config_checks.py / envvars.py | refactor | `env_int`/`env_float` moved to `envvars.py` (one responsibility per module). |
 | config_checks, safe_upgrade, diagnostics | reviewed | clean |
 | unused imports | fixed | alerts, attribution, backups, diagnostics, go_live, guards, idempotency, integrity, models, payslip, permissions, requestctx, services, session_hours. `data_export` keeps `models` import on purpose (registers tables). |
+
+## Cleanup round 4 (no behaviour change)
+| File | Status | Notes |
+|---|---|---|
+| go_live.py | reviewed, refactor | The two copies of the default-password scan and the two identical default lists are now one `_on_known_password`. Left: owner checks use the hard-coded "admin" role (role-migration list). |
+| system_status.py | reviewed | clean |
+| data_export.py | reviewed | clean (streams rows, REPEATABLE READ on PostgreSQL, temp file removed on failure) |
+| i18n.py | reviewed | clean |

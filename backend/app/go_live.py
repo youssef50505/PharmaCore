@@ -22,6 +22,20 @@ DOCS = Path(__file__).resolve().parent.parent.parent / "docs"
 KNOWN_BAD_PASSWORDS = sorted(WEAK_VALUES | {"admin", "admin1234", "123456"})
 
 
+def _on_known_password(users) -> list[str]:
+    """Usernames (sorted) whose password is one of KNOWN_BAD_PASSWORDS. An unreadable hash is skipped."""
+    bad = []
+    for u in users:
+        for pw in KNOWN_BAD_PASSWORDS:
+            try:
+                if verify_password(pw, u.password_hash):
+                    bad.append(u.username)
+                    break
+            except Exception:
+                break
+    return sorted(bad)
+
+
 def _item(key: str, label: str, status: str, detail: str) -> dict:
     return {"key": key, "label": label, "status": status, "detail": detail}
 
@@ -48,17 +62,9 @@ def check_demo_off(db: Session) -> dict:
 
 
 def check_default_passwords(db: Session) -> dict:
-    bad = []
-    for u in db.query(User).filter(User.is_active.is_(True)).all():
-        for pw in KNOWN_BAD_PASSWORDS:
-            try:
-                if verify_password(pw, u.password_hash):
-                    bad.append(u.username)
-                    break
-            except Exception:
-                break
+    bad = _on_known_password(db.query(User).filter(User.is_active.is_(True)).all())
     if bad:
-        return _item("default_passwords", "No active user has a default password", "FAIL", "users still on a known password: " + ", ".join(sorted(bad)))
+        return _item("default_passwords", "No active user has a default password", "FAIL", "users still on a known password: " + ", ".join(bad))
     return _item("default_passwords", "No active user has a default password", "PASS", "checked against %d known defaults" % len(KNOWN_BAD_PASSWORDS))
 
 
@@ -105,9 +111,6 @@ def summarize(items: list[dict]) -> dict:
 
 # ---- owner-facing first-day checklist (same data as the go-live script, plus staff and branches) ----
 
-OWNER_DEFAULTS = sorted(WEAK_VALUES | {"admin", "admin1234", "123456"})
-
-
 def _step(key, ar, en, ok, detail_ar, detail_en, fix_ar, fix_en, page=None):
     return {"key": key, "label_ar": ar, "label_en": en, "status": "PASS" if ok else "FAIL",
             "detail_ar": detail_ar, "detail_en": detail_en, "fix_ar": "" if ok else fix_ar, "fix_en": "" if ok else fix_en,
@@ -120,15 +123,7 @@ def first_day_checklist(db: Session, env: dict) -> dict:
     from .backups import list_backup_files
 
     admins = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).all()
-    weak = []
-    for u in admins:
-        for pw in OWNER_DEFAULTS:
-            try:
-                if verify_password(pw, u.password_hash):
-                    weak.append(u.username)
-                    break
-            except Exception:
-                break
+    weak = _on_known_password(admins)
     key = (env.get("PHARMACORE_SECRET_KEY") or "").strip()
     key_ok = len(key) >= 32 and key.lower() not in WEAK_VALUES
     backups = list_backup_files()
