@@ -35,6 +35,7 @@ from ..security import (
     clear_failed_logins,
     create_access_token,
     get_current_user,
+    in_own_branch,
     hash_password,
     needs_rehash,
     log_audit,
@@ -1423,6 +1424,9 @@ def refund_sale(
     current_user: User = Depends(require_roles(["admin", "pharmacist", "cashier"])),
 ):
     with WRITE_LOCK:
+        owner = db.query(Sale.branch_id).filter(Sale.id == sale_id).first()
+        if owner and not in_own_branch(current_user, owner[0]):
+            raise HTTPException(status_code=404, detail="Sale not found.")  # another branch's invoice is not visible to staff
         # Atomic compare-and-swap prevents concurrent double-refund stock inflation!
         res = db.execute(
             update(Sale)
