@@ -110,21 +110,23 @@ def _drawer_variance(db: Session, start: datetime, end: datetime, branch_id: Opt
 
 def _low_stock_count(db: Session, branch_id: Optional[int], today) -> int:
     """Medicines at or below their minimum stock (same rule as the low-stock alert)."""
-    meds = {m.id: m for m in db.query(Medicine).filter(Medicine.is_active == True).all()}  # noqa: E712
-    if not meds:
-        return 0
-    q = db.query(MedicineBatch.branch_id, MedicineBatch.medicine_id, func.sum(MedicineBatch.quantity)).filter(
-        MedicineBatch.medicine_id.in_(meds.keys()),
-        MedicineBatch.quantity > 0,
-        MedicineBatch.status == "active",
-        MedicineBatch.expiry_date > today,
+    # One joined query on (id, min_stock) pairs: no Medicine objects and no 50k-item IN list.
+    q = (
+        db.query(MedicineBatch.branch_id, MedicineBatch.medicine_id, func.sum(MedicineBatch.quantity), Medicine.min_stock)
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .filter(
+            Medicine.is_active == True,  # noqa: E712
+            MedicineBatch.quantity > 0,
+            MedicineBatch.status == "active",
+            MedicineBatch.expiry_date > today,
+        )
     )
     if branch_id:
         q = q.filter(MedicineBatch.branch_id == branch_id)
     avail = {}
-    for bid, mid, qty in q.group_by(MedicineBatch.branch_id, MedicineBatch.medicine_id).all():
-        avail[(bid, mid)] = avail.get((bid, mid), 0) + int(qty or 0)
-    return sum(1 for (bid, mid), qty in avail.items() if qty <= meds[mid].min_stock)
+    for bid, mid, qty, min_stock in q.group_by(MedicineBatch.branch_id, MedicineBatch.medicine_id, Medicine.min_stock).all():
+        avail[(bid, mid)] = (int(qty or 0), min_stock)
+    return sum(1 for qty, min_stock in avail.values() if qty <= min_stock)
 
 
 def _expiry_counts(db: Session, branch_id: Optional[int], today, near_days: int) -> dict:

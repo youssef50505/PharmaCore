@@ -878,7 +878,9 @@ def reports_analytics(
     sales_q = in_period(db.query(Sale).filter(Sale.status == "completed"))
     if branch_id:
         sales_q = sales_q.filter(Sale.branch_id == branch_id)
-    sales = sales_q.all()
+    # Only the three columns the totals and the daily series need: loading whole Sale rows made
+    # the all-time report hydrate every sale as an ORM object (seconds at 200k sales).
+    sales = sales_q.with_entities(Sale.total_amount, Sale.total_cost, Sale.created_at).all()
 
     med_perf_q = in_period(
         db.query(

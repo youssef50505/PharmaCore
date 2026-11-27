@@ -49,6 +49,36 @@ class OwnerDigestTests(unittest.TestCase):
         self.assertIn("count", d["pending_approvals"])
         self.assertIsInstance(d["low_stock_count"], int)
 
+    def test_low_stock_count_rule(self):
+        """A medicine is low when its sellable stock in a branch is at or below min_stock; expired
+        batches are not stock and inactive medicines are skipped. Guards the one-query rewrite."""
+        from datetime import date, timedelta
+        from app.models import Medicine, MedicineBatch
+        before = self.c.get("/api/kpi/owner-digest", headers=self.h["admin"]).json()["low_stock_count"]
+        db = SessionLocal()
+        try:
+            def med(tag, min_stock, active=True):
+                m = Medicine(name_en=tag, name_ar=tag, barcode="LS" + tag, purchase_price=1, selling_price=2,
+                             min_stock=min_stock, is_active=active)
+                db.add(m)
+                db.flush()
+                return m
+
+            def batch(m, qty, days):
+                db.add(MedicineBatch(medicine_id=m.id, branch_id=1, batch_number="b" + m.barcode, quantity=qty,
+                                     initial_quantity=qty, purchase_price=1, status="active",
+                                     expiry_date=date.today() + timedelta(days=days)))
+
+            batch(med("low", 5), 3, 200)
+            batch(med("ok", 5), 50, 200)
+            batch(med("expiredstock", 5), 40, -10)
+            batch(med("inactive", 5, active=False), 1, 200)
+            db.commit()
+        finally:
+            db.close()
+        after = self.c.get("/api/kpi/owner-digest", headers=self.h["admin"]).json()["low_stock_count"]
+        self.assertEqual(after - before, 1)
+
     def test_weekly_period_and_branch_filter(self):
         r = self.c.get("/api/kpi/owner-digest?period=weekly&branch_id=1", headers=self.h["admin"])
         self.assertEqual(r.status_code, 200)

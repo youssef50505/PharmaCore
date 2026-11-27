@@ -66,3 +66,15 @@ From the first-customer onboarding pass: a scratch DB with demo data off, walked
 ## 15. English leftovers in the Arabic UI (small copy)
 - `frontend/src/pages/MedicinesPage.tsx`: the category filter dropdown shows "All" instead of "كل الفئات" (see also #1 for the empty-state copy).
 - `frontend/src/pages/EmployeesPage.tsx`: the shift/rota label renders "Full Day (09:00 - 18:00)" in English on the employee row.
+
+# Performance findings at 50k medicines / 200k sales (PostgreSQL)
+
+Full table in docs/performance-review.md. Both items are in the medicines/stock code, so reported, not changed.
+
+## 16. Dashboard and product-movement load every active medicine as an ORM object
+- `core.py` `_dashboard_data` (`db.query(Medicine).filter(is_active).all()`) and `/api/reports/product-movement` build per-medicine stats in Python. At 50k medicines the dashboard takes about 1.2 s and product-movement 1.4 s, most of it hydrating Medicine rows (database time is 0.4 s and 0.35 s).
+- Suggested fix: compute total medicines, low-stock and near-expiry counts in SQL from the batch aggregate joined to `medicines.min_stock`, and fetch only the few rows the response lists. The owner digest already does this for its low-stock count (see `_low_stock_count` in `owner_kpi.py`).
+
+## 17. `GET /api/medicines` and `GET /api/expirations` are unpaginated: 8.3 s / 62 MB and 5.2 s / 35 MB at 50k medicines
+- Same family as #9 and #12, now measured at a large catalog. A pharmacy with 50k SKUs would wait 8 seconds for the medicines page and download 62 MB.
+- Suggested fix: server-side `limit`/`offset` (or cursor) plus search and filters in the query.
