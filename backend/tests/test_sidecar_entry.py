@@ -170,7 +170,13 @@ class SidecarEntryTests(unittest.TestCase):
 
                 with eng.connect() as conn:
                     version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
-                self.assertEqual(version, "0015_shift_corrections")
+                from alembic.config import Config
+                from alembic.script import ScriptDirectory
+
+                head = ScriptDirectory.from_config(
+                    Config(str(BACKEND_ROOT / "alembic.ini"))
+                ).get_current_head()
+                self.assertEqual(version, head)
             finally:
                 eng.dispose()
 
