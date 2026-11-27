@@ -6,6 +6,7 @@ import { useApp } from '../context/AppContext';
 import { formatDate } from '../i18n';
 import { useSubmitGuard } from '../useSubmitGuard';
 import { useAbortSignal } from '../useAbortSignal';
+import { RefillRadarPanel } from '../components/RefillRadarPanel';
 
 export const CustomersPage: React.FC = () => {
   const { lang, pick, money, notify } = useApp();
@@ -165,6 +166,8 @@ export const CustomersPage: React.FC = () => {
           </div>
         ))}
       </div>
+
+      <RefillRadarPanel />
 
       {/* Add Customer Modal */}
       {modalOpen && (

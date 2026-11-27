@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCircle } from 'lucide-react';
+import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCircle, ClipboardList } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { formatDate, formatNum } from '../i18n';
 import { useSubmitGuard } from '../useSubmitGuard';
 import { useAbortSignal } from '../useAbortSignal';
+import { ShortageModal } from '../components/ShortageModal';
 
 export const InventoryPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify, setPage } = useApp();
   const [data, setData] = useState<any>(null);
   const [tab, setTab] = useState<'batches' | 'adjust' | 'stocktake' | 'reorder' | 'movements'>('batches');
+  const [shortageOpen, setShortageOpen] = useState(false);
   const [counts, setCounts] = useState<Record<number, string>>({});
   const [adjForm, setAdjForm] = useState({
     batch_id: '',
@@ -149,6 +151,14 @@ export const InventoryPage: React.FC = () => {
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setShortageOpen(true)}
+          className="px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 transition cursor-pointer"
+        >
+          <ClipboardList className="w-4 h-4" />
+          {lang === 'ar' ? 'سجل النواقص' : 'Shortage Radar'}
+        </button>
       </div>
 
       {/* Tab Content */}
@@ -394,6 +404,13 @@ export const InventoryPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+      )}
+
+      {shortageOpen && (
+        <ShortageModal
+          onClose={() => setShortageOpen(false)}
+          branchId={selectedBranchId}
+        />
       )}
     </div>
   );

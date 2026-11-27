@@ -12,17 +12,23 @@ import {
   Loader2,
   Keyboard,
   AlertTriangle,
+  ArrowLeftRight,
+  ClipboardList,
 } from 'lucide-react';
 import { apiRequest, fetchAllMedicines } from '../api';
 import { useApp } from '../context/AppContext';
 import { formatDate, formatPct } from '../i18n';
 import { matchesSearch, normalizeSearch } from '../searchText';
+import { parseGs1Barcode } from '../gs1Parser';
 import { MedicineItem, SaleRecord } from '../types';
 import { MedImage } from '../components/MedImage';
 import { ReturnInvoice } from '../components/ReturnInvoice';
 import { POSSalesHistoryTable } from '../components/pos/POSSalesHistoryTable';
 import { POSReturnModal } from '../components/pos/POSReturnModal';
 import { POSReceiptModal } from '../components/pos/POSReceiptModal';
+import { AlternativesModal, AlternativeMedicine } from '../components/pos/AlternativesModal';
+import { ClinicalAlertsBanner, ClinicalAlert } from '../components/pos/ClinicalAlertsBanner';
+import { ShortageModal } from '../components/ShortageModal';
 import {
   Unit,
   WALLET_FEE_PCT,
@@ -146,6 +152,13 @@ export const POSPage: React.FC = () => {
     }
   });
   const [showHeld, setShowHeld] = useState(false);
+  const [altMedicineId, setAltMedicineId] = useState<number | null>(null);
+  const [altReplaceLid, setAltReplaceLid] = useState<string | null>(null);
+  const [clinicalAlerts, setClinicalAlerts] = useState<ClinicalAlert[]>([]);
+  const [clinicalLoading, setClinicalLoading] = useState(false);
+  const [shortageOpen, setShortageOpen] = useState(false);
+  const [shortageSeed, setShortageSeed] = useState<{ itemName?: string; medicineId?: number | null }>({});
+  const [receiptQrDataUrl, setReceiptQrDataUrl] = useState('');
   const snapshot = () => ({ cart, customerId, invoiceDiscount, notes, walkName, walkPhone, addr, orderType, driverId, redeemPoints, paymentMethod, amountPaid });
   const applySnap = (sn: any) => {
     const d = sn || {};
@@ -242,6 +255,75 @@ export const POSPage: React.FC = () => {
     apiRequest<Record<string, string>>('/api/settings').then(setShop).catch(() => {});
   }, [receiptSale]);
 
+  // Real-time Clinical Safety Guardrails (DDI, duplicate active ingredient, patient allergy/chronic)
+  const cartMedKey = cart.map((l) => l.medicine.id).join(',');
+  useEffect(() => {
+    if (cart.length === 0) {
+      setClinicalAlerts([]);
+      setClinicalLoading(false);
+      return;
+    }
+    const ctl = new AbortController();
+    const timer = window.setTimeout(() => {
+      setClinicalLoading(true);
+      apiRequest<{ alerts: ClinicalAlert[] }>('/api/clinical/check', {
+        method: 'POST',
+        signal: ctl.signal,
+        body: JSON.stringify({
+          medicine_ids: cart.map((l) => l.medicine.id),
+          customer_id: customerId ? Number(customerId) : null,
+        }),
+      })
+        .then((res) => {
+          if (!ctl.signal.aborted && Array.isArray(res?.alerts)) setClinicalAlerts(res.alerts);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!ctl.signal.aborted) setClinicalLoading(false);
+        });
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+      ctl.abort();
+    };
+  }, [cartMedKey, customerId]);
+
+  // Generate ETA / ZATCA TLV QR on receipt view (lazy-loads qrcode only when viewing receipt)
+  useEffect(() => {
+    if (!receiptSale || !user || !['admin', 'pharmacist'].includes(user.role)) {
+      setReceiptQrDataUrl('');
+      return;
+    }
+    const ctl = new AbortController();
+    apiRequest<{ qr_tlv?: string }>(`/api/einvoice/sales/${receiptSale.id}/payload`, { signal: ctl.signal })
+      .then(async (res) => {
+        if (!res?.qr_tlv || ctl.signal.aborted) return;
+        const QRCode = (await import('qrcode')).default;
+        const url = await QRCode.toDataURL(res.qr_tlv, { width: 112, margin: 1 });
+        if (!ctl.signal.aborted) setReceiptQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!ctl.signal.aborted) setReceiptQrDataUrl('');
+      });
+    return () => ctl.abort();
+  }, [receiptSale?.id, user?.role]);
+
+  const handleSelectAlternative = (alt: AlternativeMedicine) => {
+    const med = medicines.find((m) => m.id === alt.id);
+    if (!med) {
+      notify(L('هذا البديل غير متاح في مخزون الفرع الحالي', 'Alternative not available in current branch stock'), 'info');
+      return;
+    }
+    if (altReplaceLid) {
+      setCart((prev) => prev.map((l) => (l.lid === altReplaceLid ? { ...l, medicine: med, boxes: stripsOk(med) ? 0 : 1, strips: stripsOk(med) ? 1 : 0, tabs: 0, discount: 0 } : l)));
+    } else {
+      addToCart(med, insertAt);
+      closeSearch();
+    }
+    setAltMedicineId(null);
+    setAltReplaceLid(null);
+  };
+
   useEffect(() => {
     localStorage.setItem('pharmacore_held_carts', JSON.stringify(held));
   }, [held]);
@@ -331,16 +413,22 @@ export const POSPage: React.FC = () => {
     }
   }, [posQuickBarcode, medicines]);
 
-  // Search results (also used for the product cards)
+  // Search results (also used for the product cards), with Arabic normalization + GS1 2D GTIN matching
   const filteredMeds = useMemo(() => {
-    if (!search.trim()) return medicines;
+    const q = search.trim();
+    if (!q) return medicines;
+    const gs1 = parseGs1Barcode(q);
+    if (gs1.isGs1 && (gs1.ean13 || gs1.gtin)) {
+      const byGs1 = medicines.filter((m) => m.barcode === gs1.ean13 || m.barcode === gs1.gtin);
+      if (byGs1.length > 0) return byGs1;
+    }
     return medicines.filter(
       (m) =>
-        matchesSearch(m.name_en, search) ||
-        matchesSearch(m.name_ar, search) ||
-        matchesSearch(m.brand_name, search) ||
-        matchesSearch(m.active_ingredient, search) ||
-        matchesSearch(m.barcode, search)
+        matchesSearch(m.name_en, q) ||
+        matchesSearch(m.name_ar, q) ||
+        matchesSearch(m.brand_name, q) ||
+        matchesSearch(m.active_ingredient, q) ||
+        matchesSearch(m.barcode, q)
     );
   }, [medicines, search]);
 
@@ -426,8 +514,24 @@ export const POSPage: React.FC = () => {
       closeSearch();
     } else if (e.key === 'Enter' && search.trim()) {
       e.preventDefault();
+      const gs1 = parseGs1Barcode(search);
+      if (gs1.isGs1 && gs1.isExpired) {
+        notify(
+          L(
+            `محظور البيع: العبوة منتهية الصلاحية حسب باركود GS1 (${gs1.expiryDate})`,
+            `Blocked: Expired pack detected in GS1 2D barcode (${gs1.expiryDate})`
+          ),
+          'error'
+        );
+        return;
+      }
       const qNorm = normalizeSearch(search);
-      const exact = medicines.find((m) => m.barcode === search.trim() || normalizeSearch(m.barcode) === qNorm);
+      const exact = medicines.find(
+        (m) =>
+          m.barcode === search.trim() ||
+          normalizeSearch(m.barcode) === qNorm ||
+          (gs1.isGs1 && (m.barcode === gs1.ean13 || m.barcode === gs1.gtin))
+      );
       const pickMed = exact || filteredMeds[hi] || filteredMeds[0];
       if (pickMed) {
         pickMedicine(pickMed);
@@ -584,6 +688,14 @@ export const POSPage: React.FC = () => {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => { setShortageSeed({}); setShortageOpen(true); }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+          >
+            <ClipboardList className="w-4 h-4 text-teal-700" />
+            {L('سجل النواقص', 'Shortages')}
+          </button>
           <button onClick={() => setShowHeld((s) => !s)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold cursor-pointer">
             <PlayCircle className="w-4 h-4" />
             {L('فواتير معلّقة', 'Held')} ({held.length}) F7
@@ -804,34 +916,73 @@ export const POSPage: React.FC = () => {
                 </div>
                 <div className="max-h-[55vh] overflow-y-auto divide-y divide-slate-100">
                   {search.trim() === '' && <div className="text-center text-xs text-slate-400 py-8">{L('اكتب اسم الدواء أو الباركود. ↑ ↓ للتنقل، Enter للإضافة، Esc للإغلاق', 'Type a name or barcode. Arrows to move, Enter to add, Esc to close')}</div>}
-                  {search.trim() !== '' && filteredMeds.length === 0 && <div className="text-center text-xs text-slate-400 py-8">{L('مفيش نتائج', 'No results')}</div>}
+                  {search.trim() !== '' && filteredMeds.length === 0 && (
+                    <div className="text-center py-8 space-y-2.5">
+                      <div className="text-xs text-slate-400">{L('مفيش نتائج', 'No results')}</div>
+                      <button
+                        type="button"
+                        onClick={() => { setShortageSeed({ itemName: search.trim(), medicineId: null }); setShortageOpen(true); }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <ClipboardList className="w-3.5 h-3.5" />
+                        {L('تسجيل في سجل النواقص', 'Log to Shortage Radar')}
+                      </button>
+                    </div>
+                  )}
                   {search.trim() !== '' && filteredMeds.slice(0, 30).map((med, i) => {
                     const out = med.available_quantity <= 0 && (med.available_tablets || 0) <= 0;
                     const active = i === hi;
                     return (
-                      <button
+                      <div
                         key={med.id}
-                        disabled={out}
                         ref={active ? (el) => el?.scrollIntoView?.({ block: 'nearest' }) : undefined}
-                        onClick={() => pickMedicine(med)}
-                        className={`w-full flex items-center gap-3 px-3 py-2 text-start ${active ? 'bg-teal-50' : 'bg-white hover:bg-slate-50'} ${out ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                        className={`flex items-center gap-2 px-3 py-2 ${active ? 'bg-teal-50' : 'bg-white hover:bg-slate-50'}`}
                       >
-                        <MedImage src={med.image_url} name={med.name_en} size={44} />
-                        <div className="flex-1 min-w-0">
-                          <div className="font-bold text-sm text-slate-900 truncate">{pick(med.name_en, med.name_ar)} <span className="font-normal text-slate-500 text-xs">{med.strength}</span></div>
-                          <div className="text-[11px] text-slate-400 truncate">{med.active_ingredient} • {med.nearest_batch_number || '-'} • {expiryText(med)}</div>
-                        </div>
-                        <div className="text-end">
-                          <div className="font-extrabold text-teal-700 text-sm">{money(med.selling_price)}</div>
-                          <div className={`text-[11px] font-bold ${out ? 'text-rose-600' : med.is_low_stock ? 'text-amber-700' : 'text-emerald-700'}`}>{out ? L('نفد', 'Out') : `${med.available_quantity} ${L('علبة', 'box')}`}</div>
-                        </div>
-                      </button>
+                        <button
+                          type="button"
+                          disabled={out}
+                          onClick={() => pickMedicine(med)}
+                          className={`flex-1 min-w-0 flex items-center gap-3 text-start ${out ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'}`}
+                        >
+                          <MedImage src={med.image_url} name={med.name_en} size={44} />
+                          <div className="flex-1 min-w-0">
+                            <div className="font-bold text-sm text-slate-900 truncate">{pick(med.name_en, med.name_ar)} <span className="font-normal text-slate-500 text-xs">{med.strength}</span></div>
+                            <div className="text-[11px] text-slate-400 truncate">{med.active_ingredient} • {med.nearest_batch_number || '-'} • {expiryText(med)}</div>
+                          </div>
+                          <div className="text-end shrink-0">
+                            <div className="font-extrabold text-teal-700 text-sm">{money(med.selling_price)}</div>
+                            <div className={`text-[11px] font-bold ${out ? 'text-rose-600' : med.is_low_stock ? 'text-amber-700' : 'text-emerald-700'}`}>{out ? L('نفد', 'Out') : `${med.available_quantity} ${L('علبة', 'box')}`}</div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setAltReplaceLid(null); setAltMedicineId(med.id); }}
+                          title={L('البدائل بالمادة الفعالة', 'Smart alternatives')}
+                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-[11px] font-bold cursor-pointer"
+                        >
+                          <ArrowLeftRight className="w-3.5 h-3.5" />
+                          {L('بدائل', 'Alt')}
+                        </button>
+                        {out && (
+                          <button
+                            type="button"
+                            onClick={() => { setShortageSeed({ itemName: pick(med.name_en, med.name_ar), medicineId: med.id }); setShortageOpen(true); }}
+                            title={L('تسجيل ناقص', 'Log shortage')}
+                            className="shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold cursor-pointer"
+                          >
+                            <ClipboardList className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
               </div>
             </div>
           )}
+
+          {/* Clinical Safety Guardrails */}
+          <ClinicalAlertsBanner alerts={clinicalAlerts} loading={clinicalLoading} />
 
           {/* Invoice lines grid */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -970,9 +1121,19 @@ export const POSPage: React.FC = () => {
                       </td>
                       <td className="px-2 py-1.5 text-center text-slate-600">{Math.floor((poolTablets(line.medicine) - lineTabs(line)) / tabsPerBox(line.medicine))} {L('علبة', 'Box')}{tabsPerBox(line.medicine) > 1 && (poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine) > 0 ? ` +${(poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine)} ${L('قرص', 'tab')}` : ''}</td>
                       <td className="px-2 py-1.5 text-center">
-                        <button onClick={(e) => { e.stopPropagation(); removeLine(line.lid); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            title={L('البدائل بالمادة الفعالة', 'Alternatives')}
+                            onClick={(e) => { e.stopPropagation(); setAltReplaceLid(line.lid); setAltMedicineId(line.medicine.id); }}
+                            className="p-1 text-slate-400 hover:text-teal-700 cursor-pointer"
+                          >
+                            <ArrowLeftRight className="w-4 h-4" />
+                          </button>
+                          <button type="button" onClick={(e) => { e.stopPropagation(); removeLine(line.lid); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                     {insertAt === idx + 1 && searchOpen && (<tr className="bg-amber-50"><td colSpan={12} className="px-3 py-2 text-xs text-amber-700">{L('اختار الصنف الجديد...', 'Pick the new item...')}</td></tr>)}
@@ -1098,7 +1259,37 @@ export const POSPage: React.FC = () => {
       <POSReturnModal sale={returnSale} onClose={() => setReturnSale(null)} onDone={loadData} />
 
       {/* Printable Receipt Modal */}
-      <POSReceiptModal sale={receiptSale} shop={shop} onClose={() => setReceiptSale(null)} />
+      <POSReceiptModal
+        sale={receiptSale}
+        shop={shop}
+        onClose={() => setReceiptSale(null)}
+        qrSlot={
+          receiptQrDataUrl ? (
+            <div className="text-center">
+              <img src={receiptQrDataUrl} alt="ETA E-Receipt QR" className="w-24 h-24 mx-auto rounded" />
+              <div className="text-[9px] font-mono text-slate-400 mt-0.5">ETA / TLV QR</div>
+            </div>
+          ) : undefined
+        }
+      />
+
+      {/* Smart Generics / Alternatives Modal */}
+      <AlternativesModal
+        medicineId={altMedicineId}
+        branchId={activeBranchId}
+        onClose={() => { setAltMedicineId(null); setAltReplaceLid(null); }}
+        onSelect={handleSelectAlternative}
+      />
+
+      {/* Shortage Radar Modal */}
+      {shortageOpen && (
+        <ShortageModal
+          onClose={() => setShortageOpen(false)}
+          initialItemName={shortageSeed.itemName}
+          initialMedicineId={shortageSeed.medicineId ?? null}
+          branchId={activeBranchId}
+        />
+      )}
     </div>
   );
 };

@@ -16,7 +16,7 @@ from .attribution import SessionAttributionMiddleware
 from .idempotency import IdempotencyMiddleware
 from .routers import advances, attendance, attendance_report, audit, backup_api, branches, core, finance_api, leaves, notifications, reports, settings_api, users, operations, owner_kpi, quick_switch, rota, session_hours, sessions_api, setup, shifts
 from .routers import daily_closing, data_export as data_export_router, system_status as system_status_router
-from .routers import report_extras, returns
+from .routers import report_extras, returns, clinical_api, shortages, einvoice_api
 from .security import branch_scope
 from .config_checks import blocking_config_errors, deployment_warnings, strict_enabled
 from .envvars import env_int
@@ -267,6 +267,9 @@ app.include_router(rota.router, dependencies=[Depends(branch_scope)], responses=
 app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
 app.include_router(session_hours.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
 app.include_router(owner_kpi.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(clinical_api.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(shortages.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(einvoice_api.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
 # Public first-run wizard + demo reset: no auth, no branch scope (there is no user yet).
 app.include_router(setup.router)
 
