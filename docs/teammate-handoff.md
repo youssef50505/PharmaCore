@@ -203,3 +203,9 @@ Shared fix already on main: `apiRequest` times out, passes caller aborts through
 - The upload is read fully (`await file.read()`) before the 5 MB check, so a huge body is held in memory first. Read in chunks or cap with a Content-Length/body limit (Caddy already caps /api at 20 MB).
 - `float()` accepts `nan` and `inf`, and they pass the `< 0` checks, so a CSV can store a NaN or infinite price. Reject non-finite values.
 - No file-type check beyond UTF-8 decoding; fine for CSV, but there is no row-count cap.
+
+## N+1 in the customer list (customers area, traced 27 Nov)
+- `GET /api/customers` (`app/routers/operations.py`, the loop that serializes each customer) runs `SELECT count(sales.id), coalesce(sum(sales.total_amount), 0.0) WHERE customer_id = ?` once per returned customer. Statement count grows with the number of rows, not with a page size.
+- Measured: one customer returned = 1 aggregate statement; 20,005 customers with no search term = the request never finished in 110 s on PostgreSQL 16.2 (see `docs/database-load-and-search.md`).
+- Fix belongs to the customers owner: one `GROUP BY customer_id` aggregate for the whole page, then map by id. I did not touch it.
+- Correction for whoever reads the first version of `docs/database-load-and-search.md`: the "68 duplicate aggregate statements on `/api/sales`" line was a measurement artifact (an earlier load test still had requests in flight in the same log window). A clean trace shows `/api/sales` has no such loop. The doc is corrected in the same PR that added this note.
