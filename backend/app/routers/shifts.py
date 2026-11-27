@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Optional
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
@@ -104,7 +104,9 @@ def _figures(db: Session, shift: Shift) -> dict:
     supplier_cash = sum(
         (D(p.amount) for p in db.query(SupplierPayment).filter(
             SupplierPayment.payment_method == "cash", SupplierPayment.paid_at >= start,
-            SupplierPayment.paid_at <= end).all()),
+            SupplierPayment.paid_at <= end,
+            # rows written before the branch column existed (NULL) keep counting everywhere until backfilled
+            or_(SupplierPayment.branch_id == shift.branch_id, SupplierPayment.branch_id.is_(None))).all()),
         Decimal("0"),
     )
     expected = money_round(opening + cash_sales - refunds_cash - expenses_cash - supplier_cash)

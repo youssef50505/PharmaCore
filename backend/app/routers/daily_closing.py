@@ -9,6 +9,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
@@ -59,7 +60,10 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     expenses = eq.all()
     expenses_total = sum((D(e.amount) for e in expenses), Decimal("0"))
     expenses_cash = sum((D(e.amount) for e in expenses if e.payment_method == "cash"), Decimal("0"))
-    sup = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi).all()
+    spq = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi)
+    if branch_id:
+        spq = spq.filter(or_(SupplierPayment.branch_id == branch_id, SupplierPayment.branch_id.is_(None)))
+    sup = spq.all()
     supplier_total = sum((D(p.amount) for p in sup), Decimal("0"))
     supplier_cash = sum((D(p.amount) for p in sup if p.payment_method == "cash"), Decimal("0"))
 
