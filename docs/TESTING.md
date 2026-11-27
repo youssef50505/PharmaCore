@@ -49,3 +49,20 @@ PHARMACORE_TEST_PG=postgresql+psycopg2://postgres@localhost:55432/pharmacore_smo
 ```
 
 The database is dropped and recreated on every run; never point it at real data. Create the cluster with UTF8 encoding (`initdb -E UTF8 --locale=C.UTF-8`), otherwise seeding Arabic data fails.
+
+## Whole backend suite on PostgreSQL (opt-in)
+
+The same `PHARMACORE_TEST_PG` variable switches the ENTIRE suite to one shared scratch Postgres database. `tests/conftest.py` binds the SQLAlchemy engine before any test module import, so the per-file sqlite paths are ignored and sqlite stays the default when the variable is unset.
+
+```bash
+cd backend
+createdb -h localhost -p 55432 -U postgres pharmacore_suite   # scratch only, never real data
+PHARMACORE_TEST_PG=postgresql+psycopg2://postgres@localhost:55432/pharmacore_suite \
+  python -m pytest tests/ -q
+```
+
+Notes:
+
+- One-process only in this mode: all files share the database, so the conftest per-module isolation (backup dir reset, login-throttle clear) is what keeps files independent — same contract as a one-process sqlite run.
+- Dialect differences this mode exists to catch: varchar length enforcement, case-sensitive `LIKE`, stricter type coercion, real foreign keys under concurrency.
+- Known PG-only failures that belong to a feature lane are listed in `docs/teammate-handoff.md`, not fixed in test code.

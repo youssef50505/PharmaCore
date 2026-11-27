@@ -16,8 +16,20 @@ import tempfile
 from pathlib import Path
 
 _SESSION_TMP = Path(tempfile.mkdtemp(prefix="pharmacore_suite_"))
-os.environ.setdefault("DATABASE_URL", f"sqlite:///{(_SESSION_TMP / 'suite.db').as_posix()}")
+_PG_URL = os.environ.get("PHARMACORE_TEST_PG")
+if _PG_URL:
+    # PostgreSQL mode (opt-in, same convention as tests/test_smoke_postgres.py):
+    # the whole suite shares one scratch PG database. Bind the engine NOW,
+    # before any test module import — modules overwrite DATABASE_URL with their
+    # own sqlite paths at import time, which only matters if the engine is not
+    # created yet. Point PHARMACORE_TEST_PG at scratch data only.
+    os.environ["DATABASE_URL"] = _PG_URL
+else:
+    os.environ.setdefault("DATABASE_URL", f"sqlite:///{(_SESSION_TMP / 'suite.db').as_posix()}")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+if _PG_URL:
+    import app.database as _pg_engine_bind  # noqa: F401,E402
 
 import pytest  # noqa: E402
 

@@ -91,11 +91,16 @@ def reset_demo_data(
     pharmacy database (demo mode off) this always refuses."""
     if not seed_mod._demo_enabled():
         raise HTTPException(status_code=403, detail="demo_reset_unavailable")
+    actor_name = current_user.username
     with WRITE_LOCK:
         for table in reversed(Base.metadata.sorted_tables):
             db.execute(table.delete())
         db.commit()
         seed_mod.seed_database(db)
-        log_audit(db, "DEMO_DATA_RESET", "settings", details="demo dataset restored", user=current_user)
+        # the wipe deleted current_user's row; after commit the ORM instance is expired and
+        # re-seeding gives the admin a NEW id on PostgreSQL (sqlite may silently reuse the
+        # rowid), so refreshing it raises ObjectDeletedError. Log as the re-seeded counterpart.
+        actor = db.query(User).filter_by(username=actor_name).first()
+        log_audit(db, "DEMO_DATA_RESET", "settings", details="demo dataset restored", user=actor, username=actor_name)
         db.commit()
     return {"status": "ok"}

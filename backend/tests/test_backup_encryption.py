@@ -59,9 +59,11 @@ class BackupEncryptionTests(unittest.TestCase):
     def test_backup_is_encrypted_when_key_is_set(self):
         name = self._create()
         self.addCleanup(self._cleanup, name)
-        self.assertTrue(name.endswith(".db.enc"), name)
+        plain_ext = ".db" if _dbm.IS_SQLITE else ".dump"
+        self.assertTrue(name.endswith(plain_ext + ".enc"), name)
         raw = (_dbm.BACKUP_DIR / name).read_bytes()
-        self.assertNotEqual(raw[:16], b"SQLite format 3\x00", "encrypted backup leaks the SQLite header")
+        plain_magic = b"SQLite format 3\x00" if _dbm.IS_SQLITE else b"PGDMP"
+        self.assertFalse(raw.startswith(plain_magic), "encrypted backup leaks the plain database header")
 
     def test_encrypted_backup_restores_end_to_end(self):
         users = self.client.get("/api/users", headers=self.admin).json()
@@ -99,8 +101,11 @@ class BackupEncryptionTests(unittest.TestCase):
         self.addCleanup(self._cleanup, name)
         r = self.client.get(f"/api/security/backup/download/{name}", headers=self.admin)
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.content[:16], b"SQLite format 3\x00")
-        self.assertIn(".db", r.headers.get("Content-Disposition", ""))
+        if _dbm.IS_SQLITE:
+            self.assertEqual(r.content[:16], b"SQLite format 3\x00")
+        else:
+            self.assertTrue(r.content.startswith(b"PGDMP"), r.content[:8])
+        self.assertIn(".db" if _dbm.IS_SQLITE else ".dump", r.headers.get("Content-Disposition", ""))
 
 
 if __name__ == "__main__":

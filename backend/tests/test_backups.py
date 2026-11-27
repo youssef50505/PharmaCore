@@ -65,7 +65,10 @@ class BackupTests(unittest.TestCase):
             self.assertIn(name, self._list())
             r = self.client.get(f"/api/security/backup/download/{name}", headers=self.admin)
             self.assertEqual(r.status_code, 200, r.text)
-            self.assertTrue(r.content.startswith(b"SQLite format 3"))
+            if _dbm.IS_SQLITE:
+                self.assertTrue(r.content.startswith(b"SQLite format 3"))
+            else:  # postgres backups are pg_dump custom format
+                self.assertTrue(r.content.startswith(b"PGDMP"), r.content[:8])
             for path in ("/api/security/backups", f"/api/security/backup/download/{name}"):
                 self.assertEqual(self.client.get(path, headers=self.cashier).status_code, 403)
             self.assertEqual(self.client.post("/api/security/backup", headers=self.cashier).status_code, 403)

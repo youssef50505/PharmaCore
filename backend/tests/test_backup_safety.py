@@ -63,7 +63,11 @@ class BackupSafetyTests(unittest.TestCase):
         body = r.json()
         self.assertEqual(body["integrity"], "ok")
         self.assertIn("users", body["tables"])
-        self.assertGreaterEqual(body["counts"]["users"], 6)
+        if _dbm.IS_SQLITE:
+            self.assertGreaterEqual(body["counts"]["users"], 6)
+        else:
+            # a pg_dump custom backup lists tables but carries no row counts
+            self.assertEqual(body["counts"], {})
         self.assertIn("audit_logs", body["tables"])
 
     def test_dry_run_rejects_a_corrupt_file(self):
