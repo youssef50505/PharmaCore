@@ -53,10 +53,12 @@ docker compose exec -T db pg_restore -U pharmacore -d pharmacore --clean --if-ex
 ## تحديث نسخة جديدة
 
 ```bash
-git pull && docker compose up -d --build
+git pull
+docker compose run --rm api python -m app.safe_upgrade   # نسخة احتياطية أولا ثم ترحيلات Alembic
+docker compose up -d --build
 ```
 
-التعديلات على الجداول بتتطبق تلقائيا عند التشغيل (لحد ما نضيف Alembic، شوف P0-4).
+تعديلات الجداول بقت بـ Alembic (`backend/migrations`، شوف docs/migrations.md). أمر `safe_upgrade` بياخد نسخة احتياطية قبل أي ترحيل، وبيقف من غير ما يغير حاجة لو الترحيل فشل، وقاعدة قديمة من قبل Alembic بتتعلّم baseline الأول. شغّله قبل `up` في كل تحديث (الاختبار `tests/test_safe_upgrade.py`).
 
 ## ملاحظات
 

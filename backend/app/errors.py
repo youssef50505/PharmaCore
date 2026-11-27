@@ -89,6 +89,24 @@ async def integrity_exception_handler(request: Request, exc: IntegrityError):
     )
 
 
+# Documented on every owner-router include in main.py (FastAPI additional-responses docs). Every
+# endpoint behind those routers requires a bearer token (401) and most are role/capability gated
+# (403); the JSON error body is always {"detail": str, "request_id": str} (+ "errors" on 422).
+_ERROR_BODY = {
+    "application/json": {
+        "schema": {
+            "type": "object",
+            "properties": {"detail": {"type": "string"}, "request_id": {"type": "string"}},
+            "required": ["detail", "request_id"],
+        }
+    }
+}
+AUTH_ERROR_RESPONSES = {
+    401: {"description": "Missing, expired or invalid bearer token.", "content": _ERROR_BODY},
+    403: {"description": "Authenticated, but this account may not do this (role, capability or branch scope).", "content": _ERROR_BODY},
+}
+
+
 def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(IntegrityError, integrity_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)

@@ -35,7 +35,10 @@ _AR_DAY_NAMES = {
 EXACT: dict[str, str] = {
     "Another request changed this at the same time (duplicate or already used). Refresh and try again.":
         "حد تاني غيّر ده في نفس اللحظة (مكرر أو مستخدم بالفعل). حدّث الصفحة وجرب تاني.",
-    # shifts
+    "Another export is running right now. Try again in a moment.":
+        "في تصدير شغال دلوقتي. جرب تاني بعد لحظة.",
+    "Too many exports in a short time. Please wait and try again.":
+        "تصدير كتير في وقت قصير. استنى شوية وجرب تاني.",
     "This shift is already closed.": "الشفت ده مقفول بالفعل.",
     "This shift is closed.": "الشفت ده مقفول.",
     "This shift is not closed.": "الشفت ده لسه مفتوح.",

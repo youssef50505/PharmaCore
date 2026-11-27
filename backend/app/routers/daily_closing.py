@@ -9,9 +9,11 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
+from ..guards import export_guard_dependency
 from ..models import AuditLog, Branch, Expense, Sale, Shift, SupplierPayment, User
 from ..permissions import can_see_expected_cash
 from ..security import get_current_user
@@ -59,7 +61,10 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     expenses = eq.all()
     expenses_total = sum((D(e.amount) for e in expenses), Decimal("0"))
     expenses_cash = sum((D(e.amount) for e in expenses if e.payment_method == "cash"), Decimal("0"))
-    sup = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi).all()
+    spq = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi)
+    if branch_id:
+        spq = spq.filter(or_(SupplierPayment.branch_id == branch_id, SupplierPayment.branch_id.is_(None)))
+    sup = spq.all()
     supplier_total = sum((D(p.amount) for p in sup), Decimal("0"))
     supplier_cash = sum((D(p.amount) for p in sup if p.payment_method == "cash"), Decimal("0"))
 
@@ -156,7 +161,7 @@ def daily_closing_export(
     lang: str = Query(default="en", pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-):
+    _guard: None = Depends(export_guard_dependency)):
     _owner(current_user)
     d = build_closing(db, day or date.today(), _branch(db, branch_id))
     ar = lang == "ar"

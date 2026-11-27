@@ -6,6 +6,7 @@ import { SkeletonList } from '../components/Skeleton';
 import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil, IdCard } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { localIsoDate } from '../localDate';
 import { useSubmitGuard } from '../useSubmitGuard';
 
 const WEEK_DAYS = [
@@ -187,7 +188,7 @@ export const EmployeesPage: React.FC = () => {
   };
   const [leaveUser, setLeaveUser] = useState<any>(null);
   const [leaves, setLeaves] = useState<any[]>([]);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localIsoDate();
   const [leaveForm, setLeaveForm] = useState({ date_from: today, date_to: today, kind: 'vacation', hours: 2, note: '' });
   const LEAVE_KINDS = [
     { id: 'vacation', en: 'Vacation', ar: 'أجازة' },

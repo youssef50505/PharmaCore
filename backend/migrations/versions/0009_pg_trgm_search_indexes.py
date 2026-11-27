@@ -1,20 +1,20 @@
 """pg_trgm GIN indexes for medicine and customer search (PostgreSQL only).
 
-Revision ID: 0006_pg_trgm_search_indexes
-Revises: 0005_bonus_unique_idempotency
+Revision ID: 0009_pg_trgm_search_indexes
+Revises: 0008_cash_out_expense_fk
 
 Upgrade creates the pg_trgm extension and 9 indexes (medicines: name_en, name_ar, brand_name, active_ingredient,
 barcode; customers: name_en, name_ar, phone, address). No stored data is changed. It fails with a clear error, and
 changes nothing, if the server has no pg_trgm. Safe to run twice. SQLite: does nothing.
-Rollback: `alembic downgrade 0005_bonus_unique_idempotency` drops the 9 indexes (the extension is kept).
+Rollback: `alembic downgrade 0008_cash_out_expense_fk` drops the 9 indexes (the extension is kept).
 Note: build time grows with table size; take a backup first (docs/migrations.md).
 """
 from alembic import op
 
 from app import search_indexes
 
-revision = "0006_pg_trgm_search_indexes"
-down_revision = "0005_bonus_unique_idempotency"
+revision = "0009_pg_trgm_search_indexes"
+down_revision = "0008_cash_out_expense_fk"
 branch_labels = None
 depends_on = None
 

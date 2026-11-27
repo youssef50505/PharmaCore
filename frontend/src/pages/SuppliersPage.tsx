@@ -6,6 +6,7 @@ import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, Rotate
 import { apiRequest, fetchAllMedicines } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
+import { localIsoDate } from '../localDate';
 
 const PO_STATUS_AR: Record<string, string> = { pending: 'معلق', ordered: 'مطلوب', partial: 'استلام جزئي', received: 'مستلم', cancelled: 'ملغي' };
 
@@ -201,7 +202,7 @@ export const SuppliersPage: React.FC = () => {
         name: pick(it.medicine_name_en, it.medicine_name_ar),
         quantity_received: it.quantity_ordered,
         batch_number: `B${new Date().getFullYear()}-${it.medicine_id}${Math.floor(10 + Math.random() * 89)}`,
-        expiry_date: new Date(Date.now() + 450 * 86400000).toISOString().slice(0, 10),
+        expiry_date: localIsoDate(new Date(Date.now() + 450 * 86400000)),
       }))
     );
   };

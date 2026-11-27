@@ -23,7 +23,16 @@ have an `updated_at` column, so most tables have no version to compare against.
 - The screen sends the tag it showed; on 412 it shows the message and refreshes the list so the next save starts from the current version.
 - Strong tags in the JSON body, not an `ETag` response header, so no CORS exposure is needed.
 
+## Users, employees, expenses (second step)
+- Same pattern through one helper, `backend/app/concurrency.py` (`make_etag`, `if_match_ok`). Branches now use it too.
+- The tag is a keyed HMAC (SECRET_KEY) of the editable fields, not a plain hash. A manager can read the tag of an employee, and an unkeyed
+  hash of a short salary field could be brute-forced offline to reveal it. A test checks the tag does not match a plain hash of the fields.
+- Endpoints: `PUT /api/users/{id}` (employees are users), `PUT` and `DELETE /api/finance/expenses/{id}`. Lists return `etag` per row.
+- Frontend: `frontend/src/api.ts` keeps the tag of each record from the last list load and sends it as `If-Match` on PUT/PATCH/DELETE of that record.
+  The tag stays after a 412, so retrying from a stale screen is refused again until the list is reloaded. No page file needed changes.
+- PostgreSQL: run on a real local PostgreSQL (pgserver) with `PHARMACORE_TEST_PG`. Both etag test files pass (11 tests). With the process lock
+  removed on purpose, the simultaneous-save tests still pass, so the row lock (`FOR UPDATE`) alone gives one 200 and five 412.
+
 ## Not done / next
-- Only branches. Same pattern fits users, employees, expenses. Tables that already have `updated_at` (payroll bonus) could use it directly.
-- PostgreSQL row locking was written to the documented behaviour but not run here (no PostgreSQL in this sandbox). Run `PHARMACORE_TEST_PG=... ./scripts/verify.sh` before relying on it with several workers.
+- Payroll bonus can use its `updated_at` directly. Teammate areas (medicines, customers, stock) are not touched.
 - `tests/test_system_status.py::test_migration_states` fails on current main in this sandbox too (migration list order); unrelated to this change.

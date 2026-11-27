@@ -9,7 +9,7 @@ from sqlalchemy import inspect, text
 from starlette.concurrency import run_in_threadpool
 
 from .backups import run_scheduled_backup_if_due
-from .errors import register_error_handlers
+from .errors import AUTH_ERROR_RESPONSES, register_error_handlers
 from .requestctx import RequestContextMiddleware, current_request_id
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
@@ -80,7 +80,7 @@ def _apply_safe_sqlite_migrations():
         "sales": [("idempotency_key", "VARCHAR(120)"), ("wallet_fee", "FLOAT DEFAULT 0"), ("customer_name", "VARCHAR(140) DEFAULT ''"), ("customer_phone", "VARCHAR(40) DEFAULT ''"), ("customer_address", "VARCHAR(255) DEFAULT ''"), ("order_type", "VARCHAR(20) DEFAULT 'pickup'"), ("driver_id", "INTEGER"), ("driver_name", "VARCHAR(140) DEFAULT ''"), ("session_id", "INTEGER")],
         "shifts": [("difference_reason", "VARCHAR(255) DEFAULT ''"), ("reopened_by", "INTEGER"), ("reopened_at", "TIMESTAMP"), ("reopen_reason", "VARCHAR(255) DEFAULT ''"), ("opened_session_id", "INTEGER"), ("closed_session_id", "INTEGER")],
         "expenses": [("session_id", "INTEGER")],
-        "supplier_payments": [("session_id", "INTEGER")],
+        "supplier_payments": [("session_id", "INTEGER"), ("branch_id", "INTEGER")],
         "stock_movements": [("session_id", "INTEGER")],
         "audit_logs": [("session_id", "INTEGER"), ("branch_id", "INTEGER")],
         "attendance": [("source", "VARCHAR(12) DEFAULT 'manual'"), ("session_id", "INTEGER")],
@@ -233,20 +233,20 @@ async def security_headers(request: Request, call_next):
 
 app.include_router(core.router, dependencies=[Depends(branch_scope)])
 app.include_router(operations.router, dependencies=[Depends(branch_scope)])
-app.include_router(admin.router, dependencies=[Depends(branch_scope)])
-app.include_router(system_status_router.router, dependencies=[Depends(branch_scope)])
-app.include_router(data_export_router.router, dependencies=[Depends(branch_scope)])
-app.include_router(shifts.router, dependencies=[Depends(branch_scope)])
-app.include_router(daily_closing.router, dependencies=[Depends(branch_scope)])
-app.include_router(report_extras.router, dependencies=[Depends(branch_scope)])
-app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)])
-app.include_router(sessions_api.router, dependencies=[Depends(branch_scope)])
-app.include_router(leaves.router, dependencies=[Depends(branch_scope)])
-app.include_router(advances.router, dependencies=[Depends(branch_scope)])
-app.include_router(rota.router, dependencies=[Depends(branch_scope)])
-app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)])
-app.include_router(session_hours.router, dependencies=[Depends(branch_scope)])
-app.include_router(owner_kpi.router, dependencies=[Depends(branch_scope)])
+app.include_router(admin.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(system_status_router.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(data_export_router.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(shifts.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(daily_closing.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(report_extras.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(sessions_api.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(leaves.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(advances.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(rota.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(session_hours.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
+app.include_router(owner_kpi.router, dependencies=[Depends(branch_scope)], responses=AUTH_ERROR_RESPONSES)
 # Public first-run wizard + demo reset: no auth, no branch scope (there is no user yet).
 app.include_router(setup.router)
 
@@ -265,7 +265,12 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     )
 
 
-@app.get("/api/health")
+@app.get(
+    "/api/health",
+    responses={
+        503: {"description": "The database is unreachable; the process is up but cannot serve data."},
+    },
+)
 def health():
     """Liveness + a real database check, so a broken DB cannot hide behind a static 200."""
     from sqlalchemy import text

@@ -176,7 +176,7 @@ Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backen
 - ✅ FIXED (escape). `GET /api/medicines` and `GET /api/customers`: `search` went into `ILIKE '%...%'` unescaped, so `%` and `_` typed by a person are wildcards ("50%" matches everything starting with 50). Use `escape_like(normalize_query(search))` with `escape="\\"`.
 - ✅ FIXED (digits, via `normalize_query`; still open: phone numbers stored with spaces or `+20`). Same endpoints: there was no Arabic-Indic digit handling, so a barcode or phone typed as ٠١٠١٢٣ finds nothing. `normalize_query` fixes the query side. Phone numbers stored with spaces or `+20` also do not match a plain digit query.
 - Same endpoints: no Arabic letter folding, so "ايبوبروفين" does not find "إيبوبروفين". Needs either a normalized search column (migration) or client-side matching with `matchesSearch`.
-- ✅ FIXED. `list_medicines` now pages: `limit` (default 100, max 500) and `offset`, ordered by name then id, total in the `X-Total-Count` header. Medicines page has "عرض المزيد"; POS, branches, suppliers and barcode pages read all pages through `fetchAllMedicines` (`frontend/src/api.ts`). pg_trgm indexes: migration 0006, see `docs/performance-review.md`.
+- ✅ FIXED. `list_medicines` now pages: `limit` (default 100, max 500) and `offset`, ordered by name then id, total in the `X-Total-Count` header. Medicines page has "عرض المزيد"; POS, branches, suppliers and barcode pages read all pages through `fetchAllMedicines` (`frontend/src/api.ts`). pg_trgm indexes: migration 0009, see `docs/performance-review.md`.
 - `POSPage.tsx:316` (`filteredMeds`) and `:333` (`custMatches`): client-side `toLowerCase().includes()` on the full list, so the same Arabic folding gap applies, and `m.barcode.includes(q)` does not accept Arabic-Indic digits. Replace with `matchesSearch(...)` per field. A stale-response race does not exist there (filter is local), but the medicine and customer lists are only as fresh as the last load.
 - `CustomersPage.tsx` / `MedicinesPage.tsx` `search` state: not checked for stale responses when it triggers a server call. If it does, use the same load-counter pattern as `SecurityBackupPage.tsx` (`loadSeq`).
 
@@ -196,10 +196,26 @@ Shared fix already on main: `apiRequest` times out, passes caller aborts through
 
 ## Date logic findings (reports audit)
 
-- `new Date().toISOString().slice(0, 10)` (or `.slice(0, 7)`) gives the UTC day. In Egypt (UTC+2, UTC+3 in summer time) it returns yesterday between 00:00 and 02:00/03:00, and the previous month on the 1st. Use `localIsoDate()` / `localIsoMonth()` from `frontend/src/localDate.ts`. Already fixed on the Reports page. Still present in: `AdvancesPage.tsx` (advance_date default), `EmployeesPage.tsx` (today), `HoursPage.tsx` (default month, so the hours page opens on last month during the first hours of the 1st), `MedicinesPage.tsx` and `SuppliersPage.tsx` (expiry defaults, harmless).
+- `new Date().toISOString().slice(0, 10)` (or `.slice(0, 7)`) gives the UTC day. In Egypt (UTC+2, UTC+3 in summer time) it returns yesterday between 00:00 and 02:00/03:00, and the previous month on the 1st. Use `localIsoDate()` / `localIsoMonth()` from `frontend/src/localDate.ts`. FIXED on the Reports, Advances, Employees, Hours, Medicines and Suppliers pages (guarded by `localDate.test.ts`).
 - Analytics `most_sold` / `least_sold` / category `units` add `SaleItem.quantity` across units, so a tablet sale counts like a whole box. Ranking is skewed toward loose-tablet products. Needs a decision on the unit shown (boxes plus loose tablets, as the product movement card does).
+
+## Medicines CSV import: 500 errors and bad values (FIXED, owner opened this area)
+Fixed in `import_medicines_csv`: duplicate barcodes in the file give a 400 naming both rows, non-finite or huge prices give a 400 with the row, existing barcodes are looked up in batches of 500, and the upload is read in 256 KB chunks with a hard 5 MB cap. Tests: `backend/tests/test_medicines_csv_import.py`. The list below is the original finding.
+`POST /api/medicines/import/csv` in `backend/app/routers/core.py` (`import_medicines_csv`). Reproduced on a fresh sqlite DB with the owner token:
+- Same barcode twice in one file: the lookup `db.query(Medicine).filter(barcode == ...)` does not see the first row (the session has autoflush off), so both rows are added and the commit raises `IntegrityError`. The client gets an unhandled 500 and nothing is imported. Fix: remember barcodes already seen in the file (dict barcode -> Medicine) and update that object, or `db.flush()` after each add.
+- `purchase_price` = `nan`: `float("nan")` passes the `< 0` check, then the commit fails with a NOT NULL `IntegrityError` (500). Fix: reject with `math.isfinite`.
+- `selling_price` = `inf`: accepted, returns 200 and stores infinity. Same `math.isfinite` fix.
+- One query per row (`.first()` inside the loop): a 5 MB file is tens of thousands of queries. Fix: load existing barcodes once with `WHERE barcode IN (...)`.
+- The size check runs after `await file.read()`, so the whole upload is in memory before the 5 MB check. Low risk behind a proxy limit, but a streaming read with a cap is safer.
+- Updating an existing medicine skips `strip()` on `name_ar` / `active_ingredient` fallbacks only when the cell is empty; fine. Errors give a row number, which is good; keep that.
 
 ## Found by the backup/upload review (teammate area: medicines CSV import, `POST /api/medicines/import/csv`)
 - The upload is read fully (`await file.read()`) before the 5 MB check, so a huge body is held in memory first. Read in chunks or cap with a Content-Length/body limit (Caddy already caps /api at 20 MB).
 - `float()` accepts `nan` and `inf`, and they pass the `< 0` checks, so a CSV can store a NaN or infinite price. Reject non-finite values.
 - No file-type check beyond UTF-8 decoding; fine for CSV, but there is no row-count cap.
+
+## N+1 in the customer list (customers area, traced 27 Nov)
+- `GET /api/customers` (`app/routers/operations.py`, the loop that serializes each customer) runs `SELECT count(sales.id), coalesce(sum(sales.total_amount), 0.0) WHERE customer_id = ?` once per returned customer. Statement count grows with the number of rows, not with a page size.
+- Measured: one customer returned = 1 aggregate statement; 20,005 customers with no search term = the request never finished in 110 s on PostgreSQL 16.2 (see `docs/database-load-and-search.md`).
+- Fix belongs to the customers owner: one `GROUP BY customer_id` aggregate for the whole page, then map by id. I did not touch it.
+- Correction for whoever reads the first version of `docs/database-load-and-search.md`: the "68 duplicate aggregate statements on `/api/sales`" line was a measurement artifact (an earlier load test still had requests in flight in the same log window). A clean trace shows `/api/sales` has no such loop. The doc is corrected in the same PR that added this note.

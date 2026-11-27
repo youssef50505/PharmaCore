@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from pydantic import BaseModel
@@ -17,12 +17,15 @@ from ..backups import (
     encrypt_backup, inspect_backup, list_backup_files, live_sqlite_path, materialize_backup,
     pg_dump_to, pg_restore_from, pg_tools_available,
 )
+from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
+from ..guards import export_guard_dependency
 from ..dedupe import pg_serialize, window_start
 from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
     Attendance,
     AuditLog,
     Branch,
+    CashOutRequest,
     Customer,
     Expense,
     Medicine,
@@ -57,6 +60,7 @@ from ..permissions import (
     CAPABILITIES,
     OVERRIDE_KEYS,
     ROLES,
+    can_see_expected_cash,
     can_see_profit,
     effective_roles,
     is_owner,
@@ -76,6 +80,7 @@ from ..services import (
     build_excel_report,
     build_pdf_report,
     money_float,
+    money_round,
     next_sequence_number,
     sanitize_csv_cell,
 )
@@ -217,6 +222,7 @@ def finance_summary(
                 "payment_method": e.payment_method,
                 "expense_date": e.expense_date.isoformat(),
                 "reference_no": e.reference_no,
+                "etag": expense_etag(e),
             }
             for e in expenses[:100]
         ],
@@ -240,6 +246,31 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
         raise HTTPException(status_code=400, detail="Expense date is in the future")
 
 
+def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exclude_id: Optional[int] = None) -> None:
+    """Staff with the finance capability follow the same cash-out approval limit as the shift drawer.
+
+    Cash above the limit (this person's cash expenses on that date plus this one) must go through the shift
+    cash-out request so the owner approves it. The owner, who sees the expected cash, is never limited.
+    """
+    from .shifts import _cash_out_threshold  # lazy: shifts imports this module's helpers elsewhere
+    if payload.payment_method != "cash" or payload.category == "supplier_payment" or can_see_expected_cash(user):
+        return
+    limit = _cash_out_threshold(db)
+    if limit <= 0:
+        return
+    day = payload.expense_date or date.today()
+    q = db.query(Expense).filter(Expense.recorded_by == user.id, Expense.payment_method == "cash",
+                                 Expense.category != "supplier_payment", Expense.expense_date == day)
+    if exclude_id:
+        q = q.filter(Expense.id != exclude_id)
+    already = sum((D(e.amount) for e in q.all()), Decimal("0"))
+    if already + money_round(D(payload.amount)) > limit:
+        raise HTTPException(
+            status_code=403,
+            detail=f"المصروف النقدي أعلى من حد الموافقة ({limit:.2f} جنيه). سجّله كطلب سحب من الدرج ليوافق عليه المالك. (Cash above the approval limit: send it as a shift cash-out request.)",
+        )
+
+
 @router.post("/api/finance/expenses")
 def create_expense(
     payload: ExpenseCreate,
@@ -259,6 +290,7 @@ def create_expense(
                .order_by(Expense.id.desc()).first())
         if dup:
             return {"id": dup.id, "amount": dup.amount}
+        _enforce_cash_threshold(db, payload, current_user)
         exp = Expense(
             branch_id=payload.branch_id,
             category=payload.category,
@@ -276,17 +308,33 @@ def create_expense(
         return {"id": exp.id, "amount": exp.amount}
 
 
+_EXPENSE_EDITABLE = ("branch_id", "category", "description", "amount", "payment_method", "expense_date", "reference_no")
+
+
+def expense_etag(e: Expense) -> str:
+    return make_etag(e, _EXPENSE_EDITABLE)
+
+
 @router.put("/api/finance/expenses/{expense_id}")
 def update_expense(
     expense_id: int,
     payload: ExpenseCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("finance")),
+    if_match: Optional[str] = Header(default=None),
 ):
-    exp = db.query(Expense).filter(Expense.id == expense_id).first()
+    with WRITE_LOCK:
+        return _update_expense_locked(expense_id, payload, db, current_user, if_match)
+
+
+def _update_expense_locked(expense_id, payload, db, current_user, if_match):
+    exp = db.query(Expense).filter(Expense.id == expense_id).with_for_update().first()
     if not exp or exp.category == "supplier_payment" or not in_own_branch(current_user, exp.branch_id):
         raise HTTPException(status_code=404, detail="Expense not found")
+    if not if_match_ok(if_match, expense_etag(exp)):
+        raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
     _check_expense(db, payload, keep_branch_id=exp.branch_id)
+    _enforce_cash_threshold(db, payload, current_user, exclude_id=exp.id)
     before = f"{exp.category} {exp.amount:.2f} {exp.expense_date}"
     exp.branch_id = payload.branch_id
     exp.category = payload.category
@@ -297,7 +345,7 @@ def update_expense(
     exp.reference_no = payload.reference_no
     log_audit(db, "EXPENSE_UPDATED", "expense", str(exp.id), f"{before} -> {exp.category} {exp.amount:.2f} {exp.expense_date}", user=current_user)
     db.commit()
-    return {"id": exp.id, "amount": exp.amount}
+    return {"id": exp.id, "amount": exp.amount, "etag": expense_etag(exp)}
 
 
 @router.delete("/api/finance/expenses/{expense_id}")
@@ -305,11 +353,20 @@ def delete_expense(
     expense_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("finance")),
+    if_match: Optional[str] = Header(default=None),
 ):
-    exp = db.query(Expense).filter(Expense.id == expense_id).first()
+    with WRITE_LOCK:
+        return _delete_expense_locked(expense_id, db, current_user, if_match)
+
+
+def _delete_expense_locked(expense_id, db, current_user, if_match):
+    exp = db.query(Expense).filter(Expense.id == expense_id).with_for_update().first()
     if not exp or exp.category == "supplier_payment" or not in_own_branch(current_user, exp.branch_id):
         raise HTTPException(status_code=404, detail="Expense not found")
+    if not if_match_ok(if_match, expense_etag(exp)):
+        raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
     log_audit(db, "EXPENSE_DELETED", "expense", str(exp.id), f"{exp.category} {exp.amount:.2f} {exp.expense_date} {exp.description}", user=current_user)
+    db.query(CashOutRequest).filter(CashOutRequest.expense_id == exp.id).update({"expense_id": None})
     db.delete(exp)
     db.commit()
     return {"deleted": True}
@@ -370,6 +427,7 @@ def list_users(
                 "overtime_limit_hours": u.overtime_limit_hours if current_user.role == "admin" else None,
                 "overtime_multiplier": u.overtime_multiplier if current_user.role == "admin" else None,
                 "is_active": u.is_active,
+                "etag": user_etag(u),
                 **employment_view(u, current_user),
                 # Flags a non-admin account without a branch so the owner can fix it from the staff page.
                 "needs_branch": u.branch_id is None and not is_owner(u),
@@ -454,16 +512,33 @@ def salary_history(
     ]
 
 
+_USER_EDITABLE = ("full_name_en", "full_name_ar", "email", "phone", "role", "branch_id", "salary", "shift_schedule", "weekly_off",
+                  "overtime_limit_hours", "overtime_multiplier", "is_active", "hire_date", "termination_date", "contract_type",
+                  "contract_end_date", "contract_notes")
+
+
+def user_etag(u: User) -> str:
+    return make_etag(u, _USER_EDITABLE)
+
+
 @router.put("/api/users/{user_id}")
 def update_user(
     user_id: int,
     payload: UserUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("manage_staff")),
+    if_match: Optional[str] = Header(default=None),
 ):
-    u = db.query(User).filter(User.id == user_id).first()
+    with WRITE_LOCK:  # tag check and write are one step (row lock on PostgreSQL, process lock on SQLite)
+        return _update_user_locked(user_id, payload, db, current_user, if_match)
+
+
+def _update_user_locked(user_id, payload, db, current_user, if_match):
+    u = db.query(User).filter(User.id == user_id).with_for_update().first()
     if not u:
         raise HTTPException(status_code=404, detail="User not found.")
+    if not if_match_ok(if_match, user_etag(u)):
+        raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
     data = payload.model_dump(exclude_unset=True)
     if "role" in data and not valid_role(data["role"]):
         raise HTTPException(status_code=400, detail="Unknown role.")
@@ -538,12 +613,15 @@ def update_user(
         log_audit(db, "USER_BRANCH_CHANGED", "user", str(u.id),
                   f"{current_user.username} moved {u.username}: branch {u.branch_id} -> {data['branch_id']}",
                   user=current_user, severity="warning")
+    if data.get("is_active") is False and u.is_active:
+        # Deactivation ends every earlier token for good, so reactivating later cannot revive one.
+        u.token_version = int(u.token_version or 0) + 1
     for k, v in data.items():
         setattr(u, k, v)
     detail = f"Updated user {u.username}" + (": " + "; ".join(changes) if changes else f": {', '.join(sorted(data)) or 'no field changes'}")
     log_audit(db, "USER_UPDATED", "user", str(u.id), detail, user=current_user)
     db.commit()
-    return {"id": u.id, "username": u.username, "is_active": u.is_active}
+    return {"id": u.id, "username": u.username, "is_active": u.is_active, "etag": user_etag(u)}
 
 
 @router.put("/api/users/{user_id}/permissions")
@@ -952,7 +1030,8 @@ def reports_analytics(
             SaleItem.medicine_id,
             SaleItem.medicine_name_en,
             SaleItem.medicine_name_ar,
-            func.sum(SaleItem.quantity).label("qty"),
+            func.sum(case((func.coalesce(SaleItem.unit, "box") == "box", SaleItem.quantity), else_=0)).label("box_qty"),
+            func.sum(case((func.coalesce(SaleItem.unit, "box") == "box", 0), else_=SaleItem.quantity)).label("loose_qty"),
             func.sum(SaleItem.line_total).label("revenue"),
             func.sum(SaleItem.line_total - SaleItem.unit_cost * SaleItem.quantity).label("profit"),
         )
@@ -962,17 +1041,31 @@ def reports_analytics(
     if branch_id:
         med_perf_q = med_perf_q.filter(Sale.branch_id == branch_id)
 
-    med_rows = [
-        {
+    # Units are counted in the smallest sellable unit: a tablet when the medicine can be split, otherwise a box.
+    # Loose sales (strip/tablet) are stored in tablets, box sales in boxes, so boxes are converted with tablets per box.
+    tpb_by_med = {
+        mid: max(1, spb or 1) * max(1, tps or 1)
+        for mid, spb, tps in db.query(Medicine.id, Medicine.strips_per_box, Medicine.tablets_per_strip).all()
+    }
+
+    def smallest_units(medicine_id, box_qty, loose_qty) -> tuple[int, str]:
+        tpb = tpb_by_med.get(medicine_id, 1)
+        if tpb > 1:
+            return int(box_qty or 0) * tpb + int(loose_qty or 0), "tablet"
+        return int(box_qty or 0) + int(loose_qty or 0), "box"
+
+    med_rows = []
+    for r in med_perf_q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar).all():
+        units, unit_label = smallest_units(r.medicine_id, r.box_qty, r.loose_qty)
+        med_rows.append({
             "medicine_id": r.medicine_id,
             "name_en": r.medicine_name_en,
             "name_ar": r.medicine_name_ar,
-            "units_sold": int(r.qty or 0),
+            "units_sold": units,
+            "unit": unit_label,
             "revenue": money_float(D(r.revenue or 0)),
             "profit": money_float(D(r.profit or 0)),
-        }
-        for r in med_perf_q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar).all()
-    ]
+        })
 
     most_sold = sorted(med_rows, key=lambda x: x["units_sold"], reverse=True)[:8]
     least_sold = sorted(med_rows, key=lambda x: x["units_sold"])[:8]
@@ -1006,7 +1099,13 @@ def reports_analytics(
         db.query(
             Medicine.category,
             func.sum(SaleItem.line_total).label("revenue"),
-            func.sum(SaleItem.quantity).label("units"),
+            func.sum(
+                case(
+                    (func.coalesce(SaleItem.unit, "box") == "box",
+                     SaleItem.quantity * func.coalesce(func.nullif(Medicine.strips_per_box, 0), 1) * func.coalesce(func.nullif(Medicine.tablets_per_strip, 0), 1)),
+                    else_=SaleItem.quantity,
+                )
+            ).label("units"),
             func.sum(SaleItem.line_total - SaleItem.unit_cost * SaleItem.quantity).label("profit"),
         )
         .join(SaleItem, SaleItem.medicine_id == Medicine.id)
@@ -1265,7 +1364,7 @@ def export_report(
     lang: str = Query(default="en", pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-):
+    _guard: None = Depends(export_guard_dependency)):
     if report_type == "notifications":
         pass  # the log is scoped per user (role, branch, muted types) by visible_notifications below
     elif report_type == "attendance":
@@ -1528,13 +1627,10 @@ def export_report(
             rows = [r[:6] for r in rows]
             money_cols, text_cols = [], [2, 3]
     elif report_type == "financial":
-        expenses = (
-            db.query(Expense)
-            .options(joinedload(Expense.branch))
-            .filter(Expense.category != "supplier_payment")
-            .order_by(Expense.expense_date.desc())
-            .all()
-        )
+        eq = db.query(Expense).options(joinedload(Expense.branch)).filter(Expense.category != "supplier_payment")
+        if branch_id:
+            eq = eq.filter(Expense.branch_id == branch_id)
+        expenses = eq.order_by(Expense.expense_date.desc()).all()
         headers = ["Date", "Branch", "Category", "Description", "Method", "Amount (EGP)"]
         money_cols, text_cols = [5], [0]
         rows = [
@@ -1556,6 +1652,13 @@ def export_report(
         )
         if branch_id:
             q = q.filter(PurchaseOrder.branch_id == branch_id)
+        if date_from or date_to:
+            p_start, p_end = date_from or date.min, date_to or date.today()
+            if p_start > p_end:
+                raise HTTPException(status_code=400, detail="date_from must be before date_to")
+            q = q.filter(PurchaseOrder.created_at >= datetime.combine(p_start, datetime.min.time()),
+                         PurchaseOrder.created_at < datetime.combine(p_end + timedelta(days=1), datetime.min.time()))
+            att_title = f"{p_start.isoformat()} {'إلى' if ar else 'to'} {p_end.isoformat()}"
         headers = ["PO Number", "Order Date", "Supplier", "Branch", "Status", "Total (EGP)", "Paid (EGP)", "Remaining (EGP)"]
         money_cols, text_cols = [5, 6, 7], [0, 1]
         rows = [
@@ -1569,8 +1672,16 @@ def export_report(
                 f"{p.paid_amount:.2f}",
                 f"{money_float(D(p.total_amount) - D(p.paid_amount)):.2f}",
             ]
-            for p in q.limit(500).all()
+            for p in q.limit(SALES_EXPORT_CAP).all()
         ]
+        po_n, po_total, po_paid = q.order_by(None).with_entities(
+            func.count(PurchaseOrder.id), func.coalesce(func.sum(PurchaseOrder.total_amount), 0.0), func.coalesce(func.sum(PurchaseOrder.paid_amount), 0.0)).one()
+        if po_n:
+            rows.append(["TOTAL" if not ar else "الإجمالي", f"{po_n} " + ("أمر" if ar else "orders"), "", "", "",
+                         f"{money_float(D(po_total)):.2f}", f"{money_float(D(po_paid)):.2f}", f"{money_float(D(po_total) - D(po_paid)):.2f}"])
+            if po_n > SALES_EXPORT_CAP:
+                rows.append([f"Showing the latest {SALES_EXPORT_CAP} of {po_n} orders; the total covers all of them" if not ar
+                             else f"معروض آخر {SALES_EXPORT_CAP} من {po_n} أمر، والإجمالي يشمل الكل", "", "", "", "", "", "", ""])
     else:
         sups = db.query(Supplier).all()
         headers = ["Supplier", "Contact", "Phone", "Payment Terms", "Balance Due (EGP)"]
@@ -1707,18 +1818,7 @@ _BRANCH_EDITABLE = ("name_en", "name_ar", "code", "address", "phone", "manager_n
 
 
 def branch_etag(b: Branch) -> str:
-    """Strong entity tag from the fields a person can edit (no schema change). It changes exactly when an edit
-    would show up in the form, and not when sales or stock figures move."""
-    raw = json.dumps([getattr(b, k) for k in _BRANCH_EDITABLE], ensure_ascii=False, separators=(",", ":"))
-    return '"' + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16] + '"'
-
-
-def if_match_ok(header: Optional[str], current: str) -> bool:
-    """RFC 9110 13.1.1: If-Match uses strong comparison; `*` matches any existing record; a W/ tag never matches."""
-    if header is None:
-        return True
-    parts = [p.strip() for p in header.split(",") if p.strip()]
-    return "*" in parts or current in parts
+    return make_etag(b, _BRANCH_EDITABLE)
 
 
 @router.get("/api/branches")
@@ -2139,7 +2239,7 @@ def export_audit_logs(
     limit: int = Query(default=5000, ge=1, le=20000),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
-):
+    _guard: None = Depends(export_guard_dependency)):
     """Download the audit trail (same filters as the viewer) as CSV or Excel. Admin only."""
     logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None, session_id).limit(limit).all()
     ar = lang == "ar"
