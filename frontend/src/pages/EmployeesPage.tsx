@@ -400,7 +400,7 @@ export const EmployeesPage: React.FC = () => {
                       {isAdmin && (
                         <td className="px-4 py-3 text-end text-xs font-semibold">
                           <div>{money(u.salary)}</div>
-                          <div className="flex items-center justify-end gap-1 mt-1 font-normal">
+                          <div className="flex flex-wrap items-center justify-end gap-1 mt-1 font-normal">
                             <input
                               type="number" min={0} step={1}
                               defaultValue={u.overtime_limit_hours ?? ''}
@@ -410,7 +410,7 @@ export const EmployeesPage: React.FC = () => {
                                 const v = e.target.value === '' ? null : Number(e.target.value);
                                 if (v !== (u.overtime_limit_hours ?? null)) update(u, { overtime_limit_hours: v }, ar ? 'تم تحديث حد الإضافي' : 'Overtime limit updated');
                               }}
-                              className="w-16 px-1.5 py-0.5 rounded-lg border border-slate-200 text-[11px]"
+                              className="w-24 px-1.5 py-0.5 rounded-lg border border-slate-200 text-[11px]"
                             />
                             <input
                               type="number" min={0} step={0.05}
@@ -421,7 +421,7 @@ export const EmployeesPage: React.FC = () => {
                                 const v = e.target.value === '' ? null : Number(e.target.value);
                                 if (v !== (u.overtime_multiplier ?? null)) update(u, { overtime_multiplier: v }, ar ? 'تم تحديث مضاعف الإضافي' : 'Overtime multiplier updated');
                               }}
-                              className="w-16 px-1.5 py-0.5 rounded-lg border border-slate-200 text-[11px]"
+                              className="w-24 px-1.5 py-0.5 rounded-lg border border-slate-200 text-[11px]"
                             />
                           </div>
                         </td>
