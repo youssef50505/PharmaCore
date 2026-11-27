@@ -90,8 +90,16 @@ jobs:
         working-directory: frontend
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
-      - run: npx playwright test
+      # The visual baselines are the pages as seeded. Run the screenshots first, on a fresh demo
+      # database, so the specs that sell, refund and correct things cannot change what they show.
+      - name: Visual screenshots (fresh demo database)
         working-directory: frontend
+        run: |
+          rm -f /tmp/pharmacore-e2e.db
+          npx playwright test --project=visual
+      - name: End-to-end specs
+        working-directory: frontend
+        run: npx playwright test --project=e2e
       - name: Playwright report (only when a test failed)
         if: failure()
         uses: actions/upload-artifact@v4
