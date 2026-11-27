@@ -8,6 +8,7 @@ import { ProfitLoss } from '../components/ProfitLoss';
 import { LoadError } from '../components/LoadError';
 import { SkeletonList } from '../components/Skeleton';
 import { ProductMovement } from '../components/ProductMovement';
+import { localIsoDate, localIsoMonth } from '../localDate';
 
 const REPORT_EXPORTS = [
   { id: 'sales', en: 'Sales & Profit Report', ar: 'تقرير المبيعات والأرباح' },
@@ -31,11 +32,11 @@ export const ReportsPage: React.FC = () => {
   const [anFrom, setAnFrom] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 29);
-    return d.toISOString().slice(0, 10);
+    return localIsoDate(d);
   });
-  const [anTo, setAnTo] = useState(new Date().toISOString().slice(0, 10));
+  const [anTo, setAnTo] = useState(localIsoDate());
   const canViewStaff = !!user?.permissions?.view_staff;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localIsoDate();
   const monthStart = `${today.slice(0, 8)}01`;
   const [empFrom, setEmpFrom] = useState(monthStart);
   const [empTo, setEmpTo] = useState(today);
@@ -83,8 +84,8 @@ export const ReportsPage: React.FC = () => {
     const end = new Date();
     const start = new Date();
     start.setDate(end.getDate() - (n - 1));
-    setAnFrom(start.toISOString().slice(0, 10));
-    setAnTo(end.toISOString().slice(0, 10));
+    setAnFrom(localIsoDate(start));
+    setAnTo(localIsoDate(end));
   };
 
   const delta = (key: string) => {
@@ -108,12 +109,12 @@ export const ReportsPage: React.FC = () => {
     apiRequest(`/api/reports/employee-sales?${qs.toString()}`).then(setEmpData).catch((e) => notify(e.message, 'error'));
   }, [canViewStaff, empFrom, empTo, selectedBranchId]);
 
-  const [attMonth, setAttMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [attMonth, setAttMonth] = useState(() => localIsoMonth());
   const dl = async (type: string, fmt: 'pdf' | 'xlsx') => {
     try {
       const qs = new URLSearchParams({ report_type: type, fmt, lang });
       if (type === 'attendance') qs.set('month', attMonth);
-      if (type === 'daily_profit') {
+      if (type === 'daily_profit' || type === 'sales') {
         qs.set('date_from', anFrom);
         qs.set('date_to', anTo);
       }

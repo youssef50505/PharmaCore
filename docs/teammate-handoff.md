@@ -160,6 +160,17 @@ Western digits on purpose - the browser renders input values itself, and the use
 
 Import line for each file: `import { formatDate, formatNum, formatPct } from '../i18n';` (only the ones used).
 
+# API contract pass findings (medicines/stock/customers lanes)
+
+From the API contract audit (frontend calls vs backend endpoints). The wildcard-search and unpaginated-list findings overlap the search review below; keeping only what it does not cover.
+
+## A. `GET /api/customers` runs one stats query per customer (N+1)
+- `backend/app/routers/operations.py:1232` runs a `count/sum(Sale)` query inside the per-customer loop and returns the full list with no limit.
+- Suggested fix: one grouped query (`GROUP BY customer_id`) joined onto the customer list, plus a limit if the list can grow.
+
+## B. Measured response size for the unpaginated medicines list
+- 20 demo medicines = 29.9 KB per `/api/medicines` call (~1.5 KB per medicine with batches joined). At 5,000 medicines that is ~7.5 MB on every MedicinesPage/POS load.
+
 ## Search in medicines, customers and POS (found in the search review, nothing changed)
 Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backend/app/search.py` (`normalize_query`, `escape_like`) and `frontend/src/searchText.ts` (`matchesSearch`).
 - `GET /api/medicines` (`core.py:559`, `list_medicines`) and `GET /api/customers` (`operations.py:1219`): `search` goes into `ILIKE '%...%'` unescaped, so `%` and `_` typed by a person are wildcards ("50%" matches everything starting with 50). Use `escape_like(normalize_query(search))` with `escape="\\"`.
@@ -175,3 +186,7 @@ Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backen
 
 ## Drawer and refund hooks in POS core (done by lane C, #388)
 - `core.py` `refund_sale` (`POST /api/sales/{id}/refund`): added one check at the top, staff (not owner) get 404 for a sale outside their branch, using `in_own_branch`. Before, the router branch guard could not see the sale id in the path, so a pharmacist of one branch could refund another branch's invoice. Nothing else in the POS refund changed.
+## Date logic findings (reports audit)
+
+- `new Date().toISOString().slice(0, 10)` (or `.slice(0, 7)`) gives the UTC day. In Egypt (UTC+2, UTC+3 in summer time) it returns yesterday between 00:00 and 02:00/03:00, and the previous month on the 1st. Use `localIsoDate()` / `localIsoMonth()` from `frontend/src/localDate.ts`. Already fixed on the Reports page. Still present in: `AdvancesPage.tsx` (advance_date default), `EmployeesPage.tsx` (today), `HoursPage.tsx` (default month, so the hours page opens on last month during the first hours of the 1st), `MedicinesPage.tsx` and `SuppliersPage.tsx` (expiry defaults, harmless).
+- Analytics `most_sold` / `least_sold` / category `units` add `SaleItem.quantity` across units, so a tablet sale counts like a whole box. Ranking is skewed toward loose-tablet products. Needs a decision on the unit shown (boxes plus loose tablets, as the product movement card does).
