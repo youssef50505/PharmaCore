@@ -1,0 +1,118 @@
+"""Alembic: upgrading an empty database builds the same tables as the application, and head is the latest revision."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_alembic_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'mig.db').as_posix()}"
+BACKEND = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BACKEND))
+
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from alembic.script import ScriptDirectory  # noqa: E402
+from sqlalchemy import create_engine, inspect, text  # noqa: E402
+
+from app.database import Base, engine  # noqa: E402
+from app import models  # noqa: E402,F401
+
+
+def cfg() -> Config:
+    c = Config(str(BACKEND / "alembic.ini"))
+    c.set_main_option("script_location", str(BACKEND / "migrations"))
+    return c
+
+
+class MigrationTests(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def test_single_head_is_the_latest_revision(self):
+        heads = ScriptDirectory.from_config(cfg()).get_heads()
+        self.assertEqual(heads, ["0012_money_numeric_rest"])
+
+    def test_upgrade_creates_all_application_tables(self):
+        # Migrate a private, empty database. The app engine is shared with other test modules when
+        # the whole suite runs in one process and already holds data, which is not what this checks.
+        own = create_engine(f"sqlite:///{(TMP / 'private_mig.db').as_posix()}")
+        try:
+            c = cfg()
+            with own.begin() as conn:
+                c.attributes["connection"] = conn
+                command.upgrade(c, "head")
+            have = set(inspect(own).get_table_names())
+            want = set(Base.metadata.tables.keys())
+            self.assertTrue(want <= have, f"missing tables: {sorted(want - have)}")
+            with own.connect() as conn:
+                self.assertEqual(conn.execute(text("SELECT version_num FROM alembic_version")).scalar(), "0012_money_numeric_rest")
+            self._check_weekly_off(own)
+        finally:
+            own.dispose()
+
+    def _check_weekly_off(self, engine):
+        # 0002 widened users.weekly_off: the whole seven-day comma list must fit
+        weekly_off_len = inspect(engine).get_columns("users")
+        weekly_off_len = [c for c in weekly_off_len if c["name"] == "weekly_off"][0]["type"].length
+        self.assertGreaterEqual(weekly_off_len, 120)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class Migration0005Tests(unittest.TestCase):
+    def _db(self, name):
+        return create_engine(f"sqlite:///{(TMP / name).as_posix()}")
+
+    def test_aborts_on_duplicate_bonuses_and_changes_nothing(self):
+        own = self._db("dup_bonus.db")
+        try:
+            c = cfg()
+            with own.begin() as conn:
+                c.attributes["connection"] = conn
+                command.upgrade(c, "0004_one_open_shift_rota_guard")
+                conn.execute(text("DROP INDEX uq_payroll_bonus_user_month"))
+                conn.execute(text("DROP TABLE idempotency_keys"))
+                conn.execute(text("INSERT INTO users (id, username, full_name_en, full_name_ar, password_hash, role, token_version) VALUES (1,'u','U','U','x','admin',0)"))
+                for _ in range(2):
+                    conn.execute(text("INSERT INTO payroll_bonuses (user_id, month, amount, note) VALUES (1,'2026-10',100,'')"))
+            with self.assertRaises(Exception) as cm:
+                with own.begin() as conn:
+                    c.attributes["connection"] = conn
+                    command.upgrade(c, "head")
+            self.assertIn("duplicate rows", str(cm.exception))
+            self.assertIn("user 1 month 2026-10", str(cm.exception))
+            with own.connect() as conn:
+                self.assertEqual(conn.execute(text("SELECT COUNT(*) FROM payroll_bonuses")).scalar(), 2)
+                self.assertEqual(conn.execute(text("SELECT version_num FROM alembic_version")).scalar(), "0004_one_open_shift_rota_guard")
+            self.assertNotIn("idempotency_keys", inspect(own).get_table_names())
+        finally:
+            own.dispose()
+
+    def test_upgrade_then_downgrade_keeps_data(self):
+        own = self._db("roundtrip.db")
+        try:
+            c = cfg()
+            with own.begin() as conn:
+                c.attributes["connection"] = conn
+                command.upgrade(c, "0004_one_open_shift_rota_guard")
+                conn.execute(text("DROP INDEX uq_payroll_bonus_user_month"))
+                conn.execute(text("DROP TABLE idempotency_keys"))
+                conn.execute(text("INSERT INTO users (id, username, full_name_en, full_name_ar, password_hash, role, token_version) VALUES (1,'u','U','U','x','admin',0)"))
+                conn.execute(text("INSERT INTO payroll_bonuses (user_id, month, amount, note) VALUES (1,'2026-10',100,'')"))
+                command.upgrade(c, "head")
+            names = {i["name"] for i in inspect(own).get_indexes("payroll_bonuses")}
+            self.assertIn("uq_payroll_bonus_user_month", names)
+            self.assertIn("idempotency_keys", inspect(own).get_table_names())
+            with own.begin() as conn:
+                c.attributes["connection"] = conn
+                command.downgrade(c, "0004_one_open_shift_rota_guard")
+            self.assertNotIn("idempotency_keys", inspect(own).get_table_names())
+            self.assertNotIn("uq_payroll_bonus_user_month", {i["name"] for i in inspect(own).get_indexes("payroll_bonuses")})
+            with own.connect() as conn:
+                self.assertEqual(conn.execute(text("SELECT amount FROM payroll_bonuses")).scalar(), 100)
+        finally:
+            own.dispose()

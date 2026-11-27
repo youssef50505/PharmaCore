@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -20,16 +20,28 @@ import {
   Menu,
   X,
   Clock,
+  KeyRound,
+  ArrowLeftRight,
+  Hash,
+  FileText,
+  CircleHelp,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../api';
-import { PageId, Role } from '../types';
+import { ChangePasswordModal } from './ChangePasswordModal';
+import { SwitchUserModal } from './SwitchUserModal';
+import { SetPinModal } from './SetPinModal';
+import { HelpGuideModal } from './HelpGuideModal';
+import { PageId } from '../types';
+import { IdleLock } from './IdleLock';
+import { PinNudge } from './PinNudge';
+import { WhoIsOn } from './WhoIsOn';
+import { NotificationBell } from './NotificationBell';
 
 interface NavItem {
   id: PageId;
   icon: React.ComponentType<{ className?: string }>;
   labelKey: string;
-  roles?: Role[];
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -38,15 +50,20 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'medicines', icon: Pill, labelKey: 'nav_medicines' },
   { id: 'inventory', icon: Boxes, labelKey: 'nav_inventory' },
   { id: 'expirations', icon: CalendarClock, labelKey: 'nav_expirations' },
-  { id: 'suppliers', icon: Truck, labelKey: 'nav_suppliers', roles: ['admin', 'pharmacist', 'inventory_manager'] },
+  { id: 'suppliers', icon: Truck, labelKey: 'nav_suppliers' },
   { id: 'customers', icon: Users, labelKey: 'nav_customers' },
-  { id: 'finance', icon: Wallet, labelKey: 'nav_finance', roles: ['admin', 'pharmacist'] },
-  { id: 'employees', icon: UserCog, labelKey: 'nav_employees', roles: ['admin', 'pharmacist'] },
-  { id: 'reports', icon: BarChart3, labelKey: 'nav_reports', roles: ['admin', 'pharmacist', 'inventory_manager'] },
+  { id: 'finance', icon: Wallet, labelKey: 'nav_finance' },
+  { id: 'employees', icon: UserCog, labelKey: 'nav_employees' },
+  { id: 'reports', icon: BarChart3, labelKey: 'nav_reports' },
+  { id: 'digest', icon: FileText, labelKey: 'nav_digest' },
   { id: 'notifications', icon: Bell, labelKey: 'nav_notifications' },
   { id: 'barcodes', icon: QrCode, labelKey: 'nav_barcodes' },
   { id: 'branches', icon: Building2, labelKey: 'nav_branches' },
-  { id: 'security', icon: ShieldCheck, labelKey: 'nav_security', roles: ['admin'] },
+  { id: 'security', icon: ShieldCheck, labelKey: 'nav_security' },
+  { id: 'shifts', icon: Wallet, labelKey: 'nav_shifts' },
+  { id: 'hours', icon: Clock, labelKey: 'nav_hours' },
+  { id: 'advances', icon: Wallet, labelKey: 'nav_advances' },
+  { id: 'rota', icon: CalendarClock, labelKey: 'nav_rota' },
   { id: 'settings', icon: Settings, labelKey: 'nav_settings' },
 ];
 
@@ -67,8 +84,27 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     notify,
   } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pinOpen, setPinOpen] = useState(false);
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  // The idle lock screen asks for the switch screen with this event.
+  useEffect(() => {
+    const open = () => setSwitchOpen(true);
+    window.addEventListener('pharmacore:switch-user', open);
+    return () => window.removeEventListener('pharmacore:switch-user', open);
+  }, []);
 
-  const allowedNav = NAV_ITEMS.filter((item) => !item.roles || (user && item.roles.includes(user.role)));
+  // Escape closes the mobile drawer
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [mobileOpen]);
+
+  const allowedPages = user?.permissions?.pages;
+  const allowedNav = NAV_ITEMS.filter((item) => !allowedPages || allowedPages.includes(item.id));
 
   const handleAttendanceToggle = async () => {
     try {
@@ -86,6 +122,18 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      <a
+        href="#main-content"
+        onClick={(e) => {
+          e.preventDefault();
+          const m = document.getElementById('main-content');
+          m?.focus();
+          m?.scrollIntoView();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-[200] focus:px-4 focus:py-2 focus:rounded-xl focus:bg-teal-700 focus:text-white focus:text-sm focus:font-bold focus:shadow-lg"
+      >
+        {lang === 'ar' ? 'تخطي إلى المحتوى' : 'Skip to content'}
+      </a>
       {/* Mobile Backdrop */}
       {mobileOpen && (
         <div
@@ -111,6 +159,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </div>
           </div>
           <button
+            aria-label={lang === 'ar' ? 'إغلاق القائمة' : 'Close menu'}
             className="lg:hidden p-1.5 rounded-lg hover:bg-slate-800 text-slate-400"
             onClick={() => setMobileOpen(false)}
           >
@@ -118,13 +167,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+        <nav aria-label={lang === 'ar' ? 'القائمة الرئيسية' : 'Main navigation'} className="flex-1 overflow-y-auto p-3 space-y-1">
           {allowedNav.map((item) => {
             const Icon = item.icon;
             const active = page === item.id;
             return (
               <button
                 key={item.id}
+                aria-current={active ? 'page' : undefined}
                 onClick={() => {
                   setPage(item.id);
                   setMobileOpen(false);
@@ -160,8 +210,42 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 <div className="text-[11px] text-teal-400 truncate">{t(`role_${user.role}`)}</div>
               </div>
               <button
+                onClick={() => setSwitchOpen(true)}
+                title={lang === 'ar' ? 'تبديل المستخدم' : 'Switch user'}
+                aria-label={lang === 'ar' ? 'تبديل المستخدم' : 'Switch user'}
+                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+              >
+                <ArrowLeftRight className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setPinOpen(true)}
+                title={lang === 'ar' ? 'الرقم السري للتبديل' : 'Quick-switch PIN'}
+                aria-label={lang === 'ar' ? 'الرقم السري للتبديل' : 'Quick-switch PIN'}
+                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+              >
+                <Hash className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setPwOpen(true)}
+                title={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
+                aria-label={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
+                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setHelpOpen(true)}
+                title={lang === 'ar' ? 'دليل البدء السريع' : 'Quick-start guide'}
+                aria-label={lang === 'ar' ? 'دليل البدء السريع' : 'Quick-start guide'}
+                data-testid="help-open"
+                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+              >
+                <CircleHelp className="w-4 h-4" />
+              </button>
+              <button
                 onClick={logout}
                 title={t('logout')}
+                aria-label={t('logout')}
                 className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
@@ -170,6 +254,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
         )}
       </aside>
+      <IdleLock />
+      <PinNudge />
+      {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} />}
+      {pinOpen && <SetPinModal onClose={() => setPinOpen(false)} />}
+      {helpOpen && <HelpGuideModal onClose={() => setHelpOpen(false)} />}
+      {switchOpen && <SwitchUserModal onClose={() => setSwitchOpen(false)} />}
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
@@ -178,18 +268,23 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
+              aria-label={lang === 'ar' ? 'فتح القائمة' : 'Open menu'}
+              aria-expanded={mobileOpen}
               className="lg:hidden p-2 rounded-xl border border-slate-200 hover:bg-slate-100"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <h2 className="text-lg font-bold text-slate-900 truncate">
+            <h2 className="text-sm sm:text-lg font-bold leading-tight text-slate-900 line-clamp-2 sm:truncate">
               {t(`nav_${page}`)}
             </h2>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <WhoIsOn />
             {/* Branch Filter */}
+            {page !== 'pos' && (!allowedPages || allowedPages.includes('dashboard')) && branches.length > 1 && (
             <select
+              aria-label={t('allBranches')}
               value={selectedBranchId ?? ''}
               onChange={(e) => setSelectedBranchId(e.target.value ? Number(e.target.value) : null)}
               className="hidden sm:block text-xs font-semibold bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-slate-700 outline-none focus:border-teal-600 whitespace-nowrap max-w-[190px] shrink-0"
@@ -201,9 +296,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 </option>
               ))}
             </select>
+            )}
 
             {/* Quick POS Button */}
-            {page !== 'pos' && (
+            {page !== 'pos' && (!allowedPages || allowedPages.includes('pos')) && (
               <button
                 onClick={() => setPage('pos')}
                 className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition cursor-pointer"
@@ -217,23 +313,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             <button
               onClick={handleAttendanceToggle}
               title={t('checkInOut')}
+              aria-label={t('checkInOut')}
               className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
             >
               <Clock className="w-4 h-4" />
             </button>
 
             {/* Notifications Bell */}
-            <button
-              onClick={() => setPage('notifications')}
-              className="relative p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
-            >
-              <Bell className="w-4 h-4" />
-              {unreadNotifications > 0 && (
-                <span className="absolute -top-1 -end-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
-                  {unreadNotifications > 9 ? '9+' : unreadNotifications}
-                </span>
-              )}
-            </button>
+            {(!allowedPages || allowedPages.includes('notifications')) && <NotificationBell />}
 
             {/* Language / RTL Switch */}
             <button
@@ -247,10 +334,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 p-4 lg:p-6 overflow-x-hidden max-w-[1600px] w-full mx-auto">
+        <main id="main-content" tabIndex={-1} className="outline-none flex-1 p-4 lg:p-6 overflow-x-hidden max-w-[1600px] w-full mx-auto">
           {children}
         </main>
       </div>
     </div>
   );
 };
+

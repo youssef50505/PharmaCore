@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest';
+import { formatDate, formatDateTime, formatHoursMin, formatTime } from './dateFormat';
+
+describe('dateFormat', () => {
+  const d = new Date(2026, 10, 25, 14, 5);
+  it('uses Arabic-Indic digits in Arabic and Latin in English', () => {
+    expect(formatDate(d, 'ar')).not.toMatch(/[0-9]/);
+    expect(formatTime(d, 'ar')).not.toMatch(/[0-9]/);
+    expect(formatDate(d, 'en')).toBe('25/11/2026');
+    expect(formatTime(d, 'en')).toBe('14:05');
+    expect(formatDateTime(d, 'en')).toBe('25/11/2026 14:05');
+  });
+  it('returns a dash for empty or invalid values', () => {
+    expect(formatDate(null, 'ar')).toBe('-');
+    expect(formatTime('nope', 'en')).toBe('-');
+    expect(formatDateTime('', 'en')).toBe('-');
+  });
+});
+
+describe('formatHoursMin', () => {
+  it('rounds to whole minutes first: 1.9999 hours is 2h 00m, never 1h 60m', () => {
+    expect(formatHoursMin(1.9999, 'en')).toBe('2h 00m');
+    expect(formatHoursMin(7.0833, 'en')).toBe('7h 05m');
+  });
+  it('uses Arabic-Indic digits and Arabic unit letters in Arabic', () => {
+    expect(formatHoursMin(1.5, 'ar')).toBe('١س ٣٠د');
+  });
+  it('treats missing, zero and negative values as zero', () => {
+    expect(formatHoursMin(undefined, 'en')).toBe('0h 00m');
+    expect(formatHoursMin(0, 'en')).toBe('0h 00m');
+    expect(formatHoursMin(-2, 'en')).toBe('0h 00m');
+  });
+});

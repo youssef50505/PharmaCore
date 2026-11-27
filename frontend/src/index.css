@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+/* Self-hosted fonts: the app must render identically with no internet (pharmacy PC). */
+@import "@fontsource/cairo/400.css";
+@import "@fontsource/cairo/500.css";
+@import "@fontsource/cairo/600.css";
+@import "@fontsource/cairo/700.css";
+@import "@fontsource/cairo/800.css";
+@import "@fontsource/plus-jakarta-sans/400.css";
+@import "@fontsource/plus-jakarta-sans/500.css";
+@import "@fontsource/plus-jakarta-sans/600.css";
+@import "@fontsource/plus-jakarta-sans/700.css";
+@import "@fontsource/plus-jakarta-sans/800.css";
+
 @layer base {
   body {
     font-family: 'Plus Jakarta Sans', 'Cairo', system-ui, -apple-system, sans-serif;
@@ -9,6 +21,20 @@
   html[dir="rtl"] {
     font-family: 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
+}
+
+/* Visible keyboard focus on every interactive element (mouse clicks do not trigger it) */
+:focus-visible {
+  outline: 2px solid #0f766e;
+  outline-offset: 2px;
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline-offset: 0;
+}
+aside :focus-visible {
+  outline-color: #5eead4;
 }
 
 /* Custom sleek scrollbar */
@@ -27,19 +53,52 @@
   background: #94a3b8;
 }
 
-/* Print styling for receipts and barcode labels */
+/* Print styling for receipts, slips and barcode labels: keep only the print area,
+   in normal flow so long content paginates instead of clipping to one page. */
 @media print {
-  body * {
-    visibility: hidden;
-  }
-  .print-area,
-  .print-area * {
-    visibility: visible;
+  body *:not(:has(.print-area)):not(.print-area):not(.print-area *) {
+    display: none !important;
   }
   .print-area {
-    position: absolute;
-    inset: 0;
     width: 100%;
+    margin: 0 auto; /* centred when a max-width caps it (closing slip on A4), no effect on full-width areas */
     background: white;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
+  .print-area > * {
+    break-inside: avoid;
+  }
+  /* Receipts/slips can sit inside fixed/scrollable containers (e.g. modals);
+     flatten their ancestors so print paginates instead of clipping. */
+  body *:has(.print-area) {
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+}
+
+/* Owner close summary prints on A4; receipts and slips keep the printer default. */
+.a4-slip { page: a4; }
+@page a4 { size: A4; margin: 12mm; }
+
+/* Recharts renders nothing inside RTL documents unless its wrapper is LTR */
+.recharts-wrapper { direction: ltr; }
+
+/* Contrast (WCAG AA 4.5:1): the light-grey and light-teal text utilities fall short on white and slate-50
+   cards. Darken them inside the page area only; the dark sidebar keeps its own palette. */
+main .text-slate-400 {
+  color: #64748b;
+}
+main .text-teal-600 {
+  color: #0f766e;
+}
+/* Timestamps and hints that are dimmed with opacity-60 stay readable on tinted cards */
+main .opacity-60 {
+  opacity: 0.85;
+}
+/* Active sidebar item: white on teal-600 is 3.7:1, teal-700 is 5.5:1 */
+aside nav .bg-teal-600 {
+  background-color: #0f766e;
 }

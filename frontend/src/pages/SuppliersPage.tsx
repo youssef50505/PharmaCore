@@ -1,12 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Truck, Plus, PackageCheck, CreditCard, X } from 'lucide-react';
-import { apiRequest } from '../api';
+import { formatNum } from '../i18n';
+import { useSubmitGuard } from '../useSubmitGuard';
+import { DialogBox } from '../components/DialogBox';
+import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock } from 'lucide-react';
+import { apiRequest, fetchAllMedicines } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
 
+const PO_STATUS_AR: Record<string, string> = { pending: 'معلق', ordered: 'مطلوب', partial: 'استلام جزئي', received: 'مستلم', cancelled: 'ملغي' };
+
 export const SuppliersPage: React.FC = () => {
-  const { lang, pick, money, branches, selectedBranchId, notify } = useApp();
-  const [tab, setTab] = useState<'orders' | 'suppliers'>('orders');
+  const { user, lang, pick, money, branches, selectedBranchId, notify } = useApp();
+  const guard = useSubmitGuard();
+  const [tab, setTab] = useState<'orders' | 'suppliers' | 'aging'>('orders');
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
@@ -15,6 +21,11 @@ export const SuppliersPage: React.FC = () => {
   const [poModal, setPoModal] = useState(false);
   const [paySupplier, setPaySupplier] = useState<any>(null);
   const [receivePO, setReceivePO] = useState<any>(null);
+  const [editSupplierId, setEditSupplierId] = useState<number | null>(null);
+  const [statement, setStatement] = useState<any>(null);
+  const [aging, setAging] = useState<any>(null);
+  const [returnForm, setReturnForm] = useState({ batch_id: '', quantity: 1, reason: '' });
+  const canManage = ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || '');
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
   const [payForm, setPayForm] = useState({ amount: 1000, payment_method: 'bank_transfer', reference_no: '', notes: '' });
@@ -27,74 +38,165 @@ export const SuppliersPage: React.FC = () => {
   const [receiveLines, setReceiveLines] = useState<any[]>([]);
 
   const load = async () => {
-    const [sups, pos, meds] = await Promise.all([
-      apiRequest<any[]>('/api/suppliers'),
+    const [sups, pos, meds, agingData] = await Promise.all([
+      apiRequest<any[]>('/api/suppliers?include_inactive=true'),
       apiRequest<any[]>(`/api/purchases${selectedBranchId ? `?branch_id=${selectedBranchId}` : ''}`),
-      apiRequest<MedicineItem[]>('/api/medicines'),
+      fetchAllMedicines<MedicineItem>(),
+      canManage ? apiRequest<any>('/api/purchases/payables-aging').catch(() => null) : Promise.resolve(null),
     ]);
     setSuppliers(sups);
     setOrders(pos);
     setMedicines(meds);
+    if (agingData) setAging(agingData);
   };
 
   useEffect(() => {
     load();
   }, [selectedBranchId]);
 
-  const handleAddSupplier = async (e: React.FormEvent) => {
+  const blankSupForm = { name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' };
+
+  const handleSaveSupplier = (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      await apiRequest('/api/suppliers', { method: 'POST', body: JSON.stringify(supForm) });
-      notify('Supplier added');
-      setSupModal(false);
-      setSupForm({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        if (editSupplierId) {
+          await apiRequest(`/api/suppliers/${editSupplierId}`, { method: 'PUT', body: JSON.stringify(supForm) });
+          notify(lang === 'ar' ? 'تم تحديث المورد' : 'Supplier updated');
+        } else {
+          await apiRequest('/api/suppliers', { method: 'POST', body: JSON.stringify(supForm) });
+          notify(lang === 'ar' ? 'تمت إضافة المورد' : 'Supplier added');
+        }
+        setSupModal(false);
+        setEditSupplierId(null);
+        setSupForm(blankSupForm);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
-  const handlePaySupplier = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiRequest('/api/suppliers/payments', {
-        method: 'POST',
-        body: JSON.stringify({ supplier_id: paySupplier.id, ...payForm, amount: Number(payForm.amount) }),
-      });
-      notify('Supplier payment recorded');
-      setPaySupplier(null);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+  const openEditSupplier = (sup: any) => {
+    setEditSupplierId(sup.id);
+    setSupForm({
+      name_en: sup.name_en, name_ar: sup.name_ar, contact_person: sup.contact_person || '',
+      phone: sup.phone || '', email: sup.email || '', address: sup.address || '',
+      payment_terms: sup.payment_terms || 'Net 30',
+    });
+    setSupModal(true);
   };
 
-  const handleCreatePO = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleDeactivate = async (sup: any) => {
+    if (!window.confirm(lang === 'ar' ? `إيقاف ${pick(sup.name_en, sup.name_ar)}؟` : `Deactivate ${pick(sup.name_en, sup.name_ar)}?`)) return;
     try {
-      const cleanItems = poForm.items
-        .filter((i) => i.medicine_id)
-        .map((i) => ({
-          medicine_id: Number(i.medicine_id),
-          quantity_ordered: Number(i.quantity_ordered),
-          unit_cost: Number(i.unit_cost),
-        }));
-      await apiRequest('/api/purchases', {
-        method: 'POST',
-        body: JSON.stringify({
-          supplier_id: Number(poForm.supplier_id),
-          branch_id: Number(poForm.branch_id),
-          notes: poForm.notes,
-          items: cleanItems,
-        }),
-      });
-      notify('Purchase order created');
-      setPoModal(false);
+      await apiRequest(`/api/suppliers/${sup.id}/deactivate`, { method: 'POST' });
+      notify(lang === 'ar' ? 'تم إيقاف المورد' : 'Supplier deactivated');
       load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    } catch (err: any) { notify(err.message, 'error'); }
   };
+
+  const handleReactivate = async (sup: any) => {
+    try {
+      await apiRequest(`/api/suppliers/${sup.id}/reactivate`, { method: 'POST' });
+      notify(lang === 'ar' ? 'تم إعادة تفعيل المورد' : 'Supplier reactivated');
+      load();
+    } catch (err: any) { notify(err.message, 'error'); }
+  };
+
+  const openStatement = async (sup: any) => {
+    try {
+      const [st, prices] = await Promise.all([
+        apiRequest<any>(`/api/suppliers/${sup.id}/statement`),
+        apiRequest<any[]>(`/api/suppliers/${sup.id}/price-history`),
+      ]);
+      const [notes, batches] = canManage
+        ? await Promise.all([
+            apiRequest<any[]>(`/api/suppliers/${sup.id}/credit-notes`),
+            apiRequest<any[]>(`/api/suppliers/${sup.id}/returnable-batches`),
+          ])
+        : [[], []];
+      setStatement({ ...st, price_history: prices.slice(0, 12), credit_notes: notes, batches });
+      setReturnForm({ batch_id: '', quantity: 1, reason: '' });
+    } catch (err: any) { notify(err.message, 'error'); }
+  };
+
+  const handleReturn = (e: React.FormEvent) => {
+    e.preventDefault();
+    return guard(async () => {
+      try {
+        const r: any = await apiRequest(`/api/suppliers/${statement.supplier_id}/returns`, {
+          method: 'POST',
+          body: JSON.stringify({ batch_id: Number(returnForm.batch_id), quantity: Number(returnForm.quantity), reason: returnForm.reason }),
+        });
+        notify(lang === 'ar' ? `إشعار دائن ${r.credit_number}: ${money(r.amount)}` : `${r.credit_number}: ${money(r.amount)}`);
+        await openStatement({ id: statement.supplier_id });
+        load();
+      } catch (err: any) { notify(err.message, 'error'); }
+    });
+  };
+
+  const handleCancelPO = async (po: any) => {
+    if (!window.confirm(lang === 'ar'
+      ? `إلغاء أمر الشراء ${po.po_number}؟ سيتم إرجاع التشغيلات المستلمة التي لم تُستخدم.`
+      : `Cancel purchase order ${po.po_number}? Untouched received batches will be returned.`)) return;
+    try {
+      await apiRequest(`/api/purchases/${po.id}/cancel`, { method: 'POST' });
+      notify(lang === 'ar' ? 'تم إلغاء أمر الشراء' : 'Purchase order cancelled');
+      load();
+    } catch (err: any) { notify(err.message, 'error'); }
+  };
+
+  const handlePaySupplier = (e: React.FormEvent) => {
+    e.preventDefault();
+    return guard(async () => {
+      try {
+        await apiRequest('/api/suppliers/payments', {
+          method: 'POST',
+          body: JSON.stringify({ supplier_id: paySupplier.id, ...payForm, amount: Number(payForm.amount) }),
+        });
+        notify(lang === 'ar' ? 'تم تسجيل دفعة المورد' : 'Supplier payment recorded');
+        setPaySupplier(null);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
+  };
+
+  const handleCreatePO = (e: React.FormEvent) => {
+    e.preventDefault();
+    return guard(async () => {
+      try {
+        const cleanItems = poForm.items
+          .filter((i) => i.medicine_id)
+          .map((i) => ({
+            medicine_id: Number(i.medicine_id),
+            quantity_ordered: Number(i.quantity_ordered),
+            unit_cost: Number(i.unit_cost),
+          }));
+        await apiRequest('/api/purchases', {
+          method: 'POST',
+          body: JSON.stringify({
+            supplier_id: Number(poForm.supplier_id),
+            branch_id: Number(poForm.branch_id),
+            notes: poForm.notes,
+            items: cleanItems,
+          }),
+        });
+        notify(lang === 'ar' ? 'تم إنشاء أمر الشراء' : 'Purchase order created');
+        setPoModal(false);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
+  };
+
+  const updateReceiveLine = (idx: number, patch: Record<string, unknown>) =>
+    setReceiveLines((lines) => lines.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
+  const updatePoItem = (idx: number, patch: Record<string, unknown>) =>
+    setPoForm((f) => ({ ...f, items: f.items.map((it, i) => (i === idx ? { ...it, ...patch } : it)) }));
 
   const openReceive = (po: any) => {
     setReceivePO(po);
@@ -104,31 +206,34 @@ export const SuppliersPage: React.FC = () => {
         name: pick(it.medicine_name_en, it.medicine_name_ar),
         quantity_received: it.quantity_ordered,
         batch_number: `B${new Date().getFullYear()}-${it.medicine_id}${Math.floor(10 + Math.random() * 89)}`,
-        expiry_date: new Date(Date.now() + 450 * 86400000).toISOString().slice(0, 10),
+        // left empty on purpose: the date printed on the pack must be typed, never guessed
+        expiry_date: '',
       }))
     );
   };
 
-  const handleReceiveSubmit = async (e: React.FormEvent) => {
+  const handleReceiveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      await apiRequest(`/api/purchases/${receivePO.id}/receive`, {
-        method: 'POST',
-        body: JSON.stringify({
-          items: receiveLines.map((l) => ({
-            item_id: l.item_id,
-            quantity_received: Number(l.quantity_received),
-            batch_number: l.batch_number,
-            expiry_date: l.expiry_date,
-          })),
-        }),
-      });
-      notify('Purchase order received & stock batches created!');
-      setReceivePO(null);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        await apiRequest(`/api/purchases/${receivePO.id}/receive`, {
+          method: 'POST',
+          body: JSON.stringify({
+            items: receiveLines.map((l) => ({
+              item_id: l.item_id,
+              quantity_received: Number(l.quantity_received),
+              batch_number: l.batch_number,
+              expiry_date: l.expiry_date,
+            })),
+          }),
+        });
+        notify(lang === 'ar' ? 'تم استلام أمر الشراء وإنشاء تشغيلات المخزون!' : 'Purchase order received & stock batches created!');
+        setReceivePO(null);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   return (
@@ -139,26 +244,43 @@ export const SuppliersPage: React.FC = () => {
             onClick={() => setTab('orders')}
             className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'orders' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
           >
-            {lang === 'ar' ? 'أوامر الشراء' : 'Purchase Orders'} ({orders.length})
+            {lang === 'ar' ? 'أوامر الشراء' : 'Purchase Orders'} ({formatNum(orders.length, lang)})
           </button>
           <button
             onClick={() => setTab('suppliers')}
             className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'suppliers' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
           >
-            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({suppliers.length})
+            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({formatNum(suppliers.length, lang)})
           </button>
+          {canManage && (
+            <button
+              onClick={() => setTab('aging')}
+              className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'aging' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
+            >
+              {lang === 'ar' ? 'أعمار المديونية' : 'Payables Aging'}
+              {aging && aging.overdue_total > 0 && (
+                <span className="ms-1.5 px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px]">{money(aging.overdue_total)}</span>
+              )}
+            </button>
+          )}
         </div>
 
         <div className="flex gap-2">
           <button
-            onClick={() => setSupModal(true)}
+            onClick={() => { setEditSupplierId(null); setSupForm(blankSupForm); setSupModal(true); }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
           >
             <Truck className="w-4 h-4" />
             {lang === 'ar' ? 'مورد جديد' : 'New Supplier'}
           </button>
           <button
-            onClick={() => setPoModal(true)}
+            onClick={() => {
+              setPoForm({
+                ...poForm,
+                branch_id: selectedBranchId || branches.find((b) => b.is_main)?.id || branches[0]?.id || 1,
+              });
+              setPoModal(true);
+            }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -177,10 +299,10 @@ export const SuppliersPage: React.FC = () => {
                     <span className="font-mono font-bold text-teal-700">{po.po_number}</span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
-                        po.status === 'received' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        po.status === 'received' ? 'bg-emerald-100 text-emerald-800' : po.status === 'cancelled' ? 'bg-slate-200 text-slate-500' : 'bg-amber-100 text-amber-800'
                       }`}
                     >
-                      {po.status}
+                      {lang === 'ar' ? (PO_STATUS_AR[po.status] || po.status) : po.status}
                     </span>
                   </div>
                   <div className="text-xs text-slate-600 mt-1">
@@ -189,16 +311,25 @@ export const SuppliersPage: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-3">
                   <div className="text-end">
-                    <div className="text-sm font-extrabold text-slate-900">{money(po.total_amount)}</div>
-                    <div className="text-[11px] text-slate-400">Paid: {money(po.paid_amount)}</div>
+                    <div className="text-sm whitespace-nowrap font-extrabold text-slate-900">{money(po.total_amount)}</div>
+                    <div className="text-[11px] whitespace-nowrap text-slate-400">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(po.paid_amount)}</div>
                   </div>
-                  {po.status !== 'received' && (
+                  {po.status !== 'received' && po.status !== 'cancelled' && (
                     <button
                       onClick={() => openReceive(po)}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                     >
                       <PackageCheck className="w-4 h-4" />
                       {lang === 'ar' ? 'استلام وإضافة للمخزون' : 'Receive into Stock'}
+                    </button>
+                  )}
+                  {po.status !== 'received' && po.status !== 'cancelled' && canManage && (
+                    <button
+                      onClick={() => handleCancelPO(po)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold cursor-pointer"
+                    >
+                      <XCircle className="w-4 h-4" />
+                      {lang === 'ar' ? 'إلغاء الأمر' : 'Cancel PO'}
                     </button>
                   )}
                 </div>
@@ -208,7 +339,7 @@ export const SuppliersPage: React.FC = () => {
                   <div key={it.id} className="p-2.5 rounded-xl bg-slate-50 text-xs flex justify-between">
                     <div>
                       <div className="font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
-                      <div className="text-[11px] text-slate-400">Qty: {it.quantity_ordered} × {money(it.unit_cost)}</div>
+                      <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'الكمية' : 'Qty'}: {formatNum(it.quantity_ordered, lang)} × {money(it.unit_cost)}</div>
                     </div>
                     <div className="font-bold">{money(it.line_total)}</div>
                   </div>
@@ -217,19 +348,111 @@ export const SuppliersPage: React.FC = () => {
             </div>
           ))}
         </div>
+      ) : tab === 'aging' ? (
+        <div className="space-y-3">
+          {(!aging || aging.suppliers.length === 0) && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-400">
+              {lang === 'ar' ? 'لا توجد مديونيات مستحقة للموردين' : 'No outstanding supplier payables'}
+            </div>
+          )}
+          {aging?.suppliers.map((e: any) => (
+            <div key={e.supplier_id} className="bg-white rounded-2xl border border-slate-200 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                <div>
+                  <span className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</span>
+                  <span className="ms-2 text-xs text-slate-400">{e.payment_terms}</span>
+                </div>
+                <div className="text-end">
+                  <div className="text-sm font-extrabold text-slate-900">{money(e.balance_due)}</div>
+                  {e.overdue_total > 0 && (
+                    <div className="text-[11px] font-bold text-rose-600">
+                      {lang === 'ar' ? 'متأخر' : 'Overdue'}: {money(e.overdue_total)} ({e.max_days_overdue} {lang === 'ar' ? 'يوم' : 'days'})
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 mt-3 text-[11px] font-bold">
+                {[
+                  ['current', lang === 'ar' ? 'غير مستحق' : 'Current', 'bg-emerald-50 text-emerald-700'],
+                  ['1-30', '1-30', 'bg-amber-50 text-amber-700'],
+                  ['31-60', '31-60', 'bg-orange-50 text-orange-700'],
+                  ['61-90', '61-90', 'bg-rose-50 text-rose-700'],
+                  ['90+', '90+', 'bg-rose-100 text-rose-800'],
+                ].map(([k, label, cls]: any) => (
+                  <span key={k} className={`px-2.5 py-1.5 rounded-lg ${cls}`}>
+                    {label}: {money(e.buckets[k] || 0)}
+                  </span>
+                ))}
+              </div>
+              {e.overdue_pos.length > 0 && (
+                <div className="mt-3 space-y-1.5">
+                  {e.overdue_pos.map((p: any) => (
+                    <div key={p.po_number} className="flex flex-wrap justify-between gap-2 p-2.5 rounded-xl bg-rose-50/60 text-xs">
+                      <span className="font-mono font-bold text-teal-700">{p.po_number}</span>
+                      <span className="text-slate-500">{lang === 'ar' ? 'استحقاق' : 'Due'}: {p.due_date}</span>
+                      <span className="font-bold text-rose-600">{p.days_overdue} {lang === 'ar' ? 'يوم تأخير' : 'days overdue'}</span>
+                      <span className="font-bold">{money(p.outstanding)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {suppliers.map((s) => (
-            <div key={s.id} className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-3">
+            <div key={s.id} className={`bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-3 ${s.is_active === false ? 'opacity-60' : ''}`}>
               <div>
                 <div className="flex items-start justify-between">
                   <div>
                     <h3 className="font-bold text-slate-900">{pick(s.name_en, s.name_ar)}</h3>
                     <div className="text-xs text-slate-500">{s.contact_person} • {s.phone}</div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{s.payment_terms}</span>
+                  <div className="flex items-center gap-1.5">
+                    {s.is_active === false && (
+                      <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 text-[11px] font-bold">{lang === 'ar' ? 'موقوف' : 'Inactive'}</span>
+                    )}
+                    <span className="px-2.5 py-1 rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{s.payment_terms}</span>
+                  </div>
                 </div>
                 <div className="text-xs text-slate-500 mt-2">{s.address}</div>
+                <div className="flex flex-wrap gap-2 mt-3">
+                  <button
+                    onClick={() => openStatement(s)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-600 cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    {lang === 'ar' ? 'كشف حساب' : 'Statement'}
+                  </button>
+                  {canManage && s.is_active !== false && (
+                    <>
+                      <button
+                        onClick={() => openEditSupplier(s)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-600 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        {lang === 'ar' ? 'تعديل' : 'Edit'}
+                      </button>
+                      <button
+                        onClick={() => handleDeactivate(s)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-[11px] font-bold text-rose-600 cursor-pointer"
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                        {lang === 'ar' ? 'إيقاف' : 'Deactivate'}
+                      </button>
+                    </>
+                  )}
+                  {canManage && s.is_active === false && (
+                    <button
+                      onClick={() => handleReactivate(s)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 hover:bg-emerald-50 text-[11px] font-bold text-emerald-700 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      {lang === 'ar' ? 'إعادة تفعيل' : 'Reactivate'}
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
                 <div>
@@ -259,50 +482,50 @@ export const SuppliersPage: React.FC = () => {
       {/* New Supplier Modal */}
       {supModal && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
+          <DialogBox onClose={() => { setSupModal(false); setEditSupplierId(null); }} labelledBy="sup-dlg-1" className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">Add Supplier</h3>
-              <button onClick={() => setSupModal(false)}><X className="w-5 h-5" /></button>
+              <h3 id="sup-dlg-1" className="font-bold">{editSupplierId ? (lang === 'ar' ? 'تعديل مورد' : 'Edit Supplier') : (lang === 'ar' ? 'مورد جديد' : 'Add Supplier')}</h3>
+              <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => { setSupModal(false); setEditSupplierId(null); }}><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={handleAddSupplier} className="grid grid-cols-2 gap-3 text-sm">
-              <input required placeholder="English Name *" value={supForm.name_en} onChange={(e) => setSupForm({ ...supForm, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input required placeholder="الاسم بالعربية *" value={supForm.name_ar} onChange={(e) => setSupForm({ ...supForm, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Contact Person" value={supForm.contact_person} onChange={(e) => setSupForm({ ...supForm, contact_person: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Phone" value={supForm.phone} onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Email" value={supForm.email} onChange={(e) => setSupForm({ ...supForm, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Payment Terms (e.g. Net 30)" value={supForm.payment_terms} onChange={(e) => setSupForm({ ...supForm, payment_terms: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Address" value={supForm.address} onChange={(e) => setSupForm({ ...supForm, address: e.target.value })} className="col-span-2 px-3 py-2 rounded-xl border border-slate-200" />
+            <form onSubmit={handleSaveSupplier} className="grid grid-cols-2 gap-3 text-sm">
+              <input aria-label={lang === 'ar' ? 'الاسم بالإنجليزية' : 'English Name'} required placeholder={lang === 'ar' ? 'الاسم بالإنجليزية *' : 'English Name *'} value={supForm.name_en} onChange={(e) => setSupForm({ ...supForm, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label="الاسم بالعربية" required placeholder="الاسم بالعربية *" value={supForm.name_ar} onChange={(e) => setSupForm({ ...supForm, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'جهة الاتصال' : 'Contact Person'} placeholder={lang === 'ar' ? 'جهة الاتصال' : 'Contact Person'} value={supForm.contact_person} onChange={(e) => setSupForm({ ...supForm, contact_person: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'التليفون' : 'Phone'} placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={supForm.phone} onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'البريد الإلكتروني' : 'Email'} placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'Email'} value={supForm.email} onChange={(e) => setSupForm({ ...supForm, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'شروط الدفع (مثال: صافي 30 يوم)' : 'Payment Terms (e.g. Net 30)'} placeholder={lang === 'ar' ? 'شروط الدفع (مثال: صافي 30 يوم)' : 'Payment Terms (e.g. Net 30)'} value={supForm.payment_terms} onChange={(e) => setSupForm({ ...supForm, payment_terms: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'العنوان' : 'Address'} placeholder={lang === 'ar' ? 'العنوان' : 'Address'} value={supForm.address} onChange={(e) => setSupForm({ ...supForm, address: e.target.value })} className="col-span-2 px-3 py-2 rounded-xl border border-slate-200" />
               <div className="col-span-2 flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setSupModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Save Supplier</button>
+                <button type="button" onClick={() => { setSupModal(false); setEditSupplierId(null); }} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'حفظ المورد' : 'Save Supplier'}</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
         </div>
       )}
 
       {/* New PO Modal */}
       {poModal && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[88vh] overflow-y-auto p-6 shadow-2xl">
+          <DialogBox onClose={() => setPoModal(false)} labelledBy="sup-dlg-2" className="bg-white rounded-3xl w-full max-w-2xl max-h-[88vh] overflow-y-auto p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">Create Purchase Order</h3>
-              <button onClick={() => setPoModal(false)}><X className="w-5 h-5" /></button>
+              <h3 id="sup-dlg-2" className="font-bold">{lang === 'ar' ? 'إنشاء أمر شراء' : 'Create Purchase Order'}</h3>
+              <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setPoModal(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleCreatePO} className="space-y-4 text-sm">
               <div className="grid grid-cols-2 gap-3">
-                <select required value={poForm.supplier_id} onChange={(e) => setPoForm({ ...poForm, supplier_id: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                  <option value="">-- Select Supplier --</option>
+                <select aria-label={lang === 'ar' ? 'المورد' : 'Supplier'} required value={poForm.supplier_id} onChange={(e) => setPoForm({ ...poForm, supplier_id: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  <option value="">{lang === 'ar' ? '-- اختر المورد --' : '-- Select Supplier --'}</option>
                   {suppliers.map((s) => <option key={s.id} value={s.id}>{pick(s.name_en, s.name_ar)}</option>)}
                 </select>
-                <select value={poForm.branch_id} onChange={(e) => setPoForm({ ...poForm, branch_id: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                <select aria-label={lang === 'ar' ? 'الفرع' : 'Branch'} value={poForm.branch_id} onChange={(e) => setPoForm({ ...poForm, branch_id: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                   {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
                 </select>
               </div>
               <div className="space-y-2">
                 {poForm.items.map((item, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                    <select
+                    <select aria-label={lang === 'ar' ? 'الدواء' : 'Medicine'}
                       required
                       value={item.medicine_id}
                       onChange={(e) => {
@@ -313,31 +536,23 @@ export const SuppliersPage: React.FC = () => {
                       }}
                       className="col-span-6 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
                     >
-                      <option value="">-- Medicine --</option>
+                      <option value="">{lang === 'ar' ? '-- الدواء --' : '-- Medicine --'}</option>
                       {medicines.map((m) => <option key={m.id} value={m.id}>{pick(m.name_en, m.name_ar)}</option>)}
                     </select>
-                    <input
+                    <input aria-label={lang === 'ar' ? 'الكمية' : 'Quantity'}
                       type="number"
                       min={1}
                       value={item.quantity_ordered}
-                      onChange={(e) => {
-                        const next = [...poForm.items];
-                        next[idx].quantity_ordered = Number(e.target.value);
-                        setPoForm({ ...poForm, items: next });
-                      }}
-                      placeholder="Qty"
+                      onChange={(e) => updatePoItem(idx, { quantity_ordered: Number(e.target.value) })}
+                      placeholder={lang === 'ar' ? 'الكمية' : 'Qty'}
                       className="col-span-3 px-2.5 py-2 rounded-xl border border-slate-200 text-xs"
                     />
-                    <input
+                    <input aria-label={lang === 'ar' ? 'التكلفة' : 'Unit cost'}
                       type="number"
                       step="0.01"
                       value={item.unit_cost}
-                      onChange={(e) => {
-                        const next = [...poForm.items];
-                        next[idx].unit_cost = Number(e.target.value);
-                        setPoForm({ ...poForm, items: next });
-                      }}
-                      placeholder="Cost"
+                      onChange={(e) => updatePoItem(idx, { unit_cost: Number(e.target.value) })}
+                      placeholder={lang === 'ar' ? 'التكلفة' : 'Cost'}
                       className="col-span-3 px-2.5 py-2 rounded-xl border border-slate-200 text-xs"
                     />
                   </div>
@@ -347,104 +562,196 @@ export const SuppliersPage: React.FC = () => {
                   onClick={() => setPoForm({ ...poForm, items: [...poForm.items, { medicine_id: '', quantity_ordered: 15, unit_cost: 40 }] })}
                   className="text-xs font-bold text-teal-700 hover:underline cursor-pointer"
                 >
-                  + Add another item
+                  {lang === 'ar' ? '+ إضافة صنف آخر' : '+ Add another item'}
                 </button>
               </div>
-              <input placeholder="Order Notes" value={poForm.notes} onChange={(e) => setPoForm({ ...poForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'ملاحظات الأمر' : 'Order Notes'} placeholder={lang === 'ar' ? 'ملاحظات الأمر' : 'Order Notes'} value={poForm.notes} onChange={(e) => setPoForm({ ...poForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setPoModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Create Order</button>
+                <button type="button" onClick={() => setPoModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'إنشاء الأمر' : 'Create Order'}</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
         </div>
       )}
 
       {/* Receive PO Modal */}
       {receivePO && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-2xl p-6 shadow-2xl">
+          <DialogBox onClose={() => setReceivePO(null)} labelledBy="sup-dlg-3" className="bg-white rounded-3xl w-full max-w-2xl p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">Receive {receivePO.po_number} into Stock</h3>
-              <button onClick={() => setReceivePO(null)}><X className="w-5 h-5" /></button>
+              <h3 id="sup-dlg-3" className="font-bold">{lang === 'ar' ? `استلام ${receivePO.po_number} وإضافته للمخزون` : `Receive ${receivePO.po_number} into Stock`}</h3>
+              <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setReceivePO(null)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleReceiveSubmit} className="space-y-3 text-xs">
               {receiveLines.map((l, idx) => (
                 <div key={l.item_id} className="grid grid-cols-12 gap-2 items-center p-3 rounded-xl bg-slate-50">
                   <div className="col-span-4 font-bold">{l.name}</div>
-                  <input
+                  <input aria-label={lang === 'ar' ? 'الكمية المستلمة' : 'Quantity received'}
                     type="number"
                     min={1}
                     value={l.quantity_received}
-                    onChange={(e) => {
-                      const next = [...receiveLines];
-                      next[idx].quantity_received = Number(e.target.value);
-                      setReceiveLines(next);
-                    }}
+                    onChange={(e) => updateReceiveLine(idx, { quantity_received: Number(e.target.value) })}
                     className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white"
                   />
-                  <input
+                  <input aria-label={lang === 'ar' ? 'رقم التشغيلة' : 'Batch number'}
                     required
                     value={l.batch_number}
-                    onChange={(e) => {
-                      const next = [...receiveLines];
-                      next[idx].batch_number = e.target.value;
-                      setReceiveLines(next);
-                    }}
-                    placeholder="Batch #"
+                    onChange={(e) => updateReceiveLine(idx, { batch_number: e.target.value })}
+                    placeholder={lang === 'ar' ? 'رقم التشغيلة' : 'Batch #'}
                     className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-mono"
                   />
-                  <input
+                  <input aria-label={lang === 'ar' ? 'تاريخ الانتهاء' : 'Expiry date'}
                     type="date"
                     required
                     value={l.expiry_date}
-                    onChange={(e) => {
-                      const next = [...receiveLines];
-                      next[idx].expiry_date = e.target.value;
-                      setReceiveLines(next);
-                    }}
+                    onChange={(e) => updateReceiveLine(idx, { expiry_date: e.target.value })}
                     className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 bg-white"
                   />
                 </div>
               ))}
               <div className="flex justify-end gap-2 pt-3">
-                <button type="button" onClick={() => setReceivePO(null)} className="px-4 py-2 rounded-xl border border-slate-200 font-bold">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold">Confirm Receipt & Create Batches</button>
+                <button type="button" onClick={() => setReceivePO(null)} className="px-4 py-2 rounded-xl border border-slate-200 font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold">{lang === 'ar' ? 'تأكيد الاستلام وإنشاء التشغيلات' : 'Confirm Receipt & Create Batches'}</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
         </div>
       )}
 
       {/* Supplier Payment Modal */}
       {paySupplier && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
+          <DialogBox onClose={() => setPaySupplier(null)} labelledBy="sup-dlg-4" className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">Pay {pick(paySupplier.name_en, paySupplier.name_ar)}</h3>
-              <button onClick={() => setPaySupplier(null)}><X className="w-5 h-5" /></button>
+              <h3 id="sup-dlg-4" className="font-bold">{lang === 'ar' ? `سداد دفعة: ${pick(paySupplier.name_en, paySupplier.name_ar)}` : `Pay ${pick(paySupplier.name_en, paySupplier.name_ar)}`}</h3>
+              <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setPaySupplier(null)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handlePaySupplier} className="space-y-3 text-sm">
               <div>
-                <label className="text-xs font-semibold text-slate-600">Amount (EGP)</label>
-                <input type="number" step="0.01" required value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'المبلغ (ج.م)' : 'Amount (EGP)'}</label>
+                <input aria-label={lang === 'ar' ? 'المبلغ' : 'Amount'} type="number" step="0.01" required value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600">Payment Method</label>
-                <select value={payForm.payment_method} onChange={(e) => setPayForm({ ...payForm, payment_method: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                  <option value="bank_transfer">Bank Transfer</option>
-                  <option value="cash">Cash</option>
-                  <option value="cheque">Cheque</option>
-                  <option value="instapay">InstaPay</option>
+                <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'طريقة الدفع' : 'Payment Method'}</label>
+                <select aria-label={lang === 'ar' ? 'طريقة الدفع' : 'Payment method'} value={payForm.payment_method} onChange={(e) => setPayForm({ ...payForm, payment_method: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  <option value="bank_transfer">{lang === 'ar' ? 'تحويل بنكي' : 'Bank Transfer'}</option>
+                  <option value="cash">{lang === 'ar' ? 'نقدي' : 'Cash'}</option>
+                  <option value="cheque">{lang === 'ar' ? 'شيك' : 'Cheque'}</option>
+                  <option value="instapay">{lang === 'ar' ? 'إنستاباي' : 'InstaPay'}</option>
                 </select>
               </div>
-              <input placeholder="Reference Number" value={payForm.reference_no} onChange={(e) => setPayForm({ ...payForm, reference_no: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'الرقم المرجعي' : 'Reference Number'} placeholder={lang === 'ar' ? 'الرقم المرجعي' : 'Reference Number'} value={payForm.reference_no} onChange={(e) => setPayForm({ ...payForm, reference_no: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setPaySupplier(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Confirm Payment</button>
+                <button type="button" onClick={() => setPaySupplier(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'تأكيد الدفع' : 'Confirm Payment'}</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
+        </div>
+      )}
+
+      {/* Supplier Statement Modal */}
+      {statement && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <DialogBox onClose={() => setStatement(null)} labelledBy="sup-dlg-5" className="bg-white rounded-3xl w-full max-w-2xl max-h-[88vh] overflow-y-auto p-6 shadow-2xl">
+            <div className="flex justify-between items-center mb-4">
+              <h3 id="sup-dlg-5" className="font-bold">{lang === 'ar' ? 'كشف حساب' : 'Statement'}: {pick(statement.name_en, statement.name_ar)}</h3>
+              <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setStatement(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center text-xs">
+              <div className="p-3 rounded-xl bg-slate-50">
+                <div className="text-slate-400">{lang === 'ar' ? 'إجمالي المشتريات' : 'Total Purchased'}</div>
+                <div className="font-extrabold text-sm mt-1">{money(statement.total_purchased)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50">
+                <div className="text-slate-400">{lang === 'ar' ? 'إجمالي المدفوع' : 'Total Paid'}</div>
+                <div className="font-extrabold text-sm mt-1">{money(statement.total_paid)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50">
+                <div className="text-slate-400">{lang === 'ar' ? 'الرصيد المستحق' : 'Balance Due'}</div>
+                <div className={`font-extrabold text-sm mt-1 ${statement.balance_due > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{money(statement.balance_due)}</div>
+              </div>
+            </div>
+            <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'أوامر الشراء' : 'Purchase Orders'} ({formatNum(statement.purchase_orders.length, lang)})</h4>
+            <div className="space-y-1.5">
+              {statement.purchase_orders.map((p: any) => (
+                <div key={p.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
+                  <span className="font-mono font-bold text-teal-700">{p.po_number}</span>
+                  <span className="text-slate-500">{p.order_date}</span>
+                  <span className="uppercase font-bold text-[11px]">{lang === 'ar' ? (PO_STATUS_AR[p.status] || p.status) : p.status}</span>
+                  <span className="font-bold">{money(p.total_amount)}</span>
+                  <span className="text-slate-500">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(p.paid_amount)}</span>
+                </div>
+              ))}
+              {statement.purchase_orders.length === 0 && (
+                <div className="text-xs text-slate-400">{lang === 'ar' ? 'لا توجد أوامر شراء' : 'No purchase orders'}</div>
+              )}
+            </div>
+            <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'المدفوعات' : 'Payments'} ({formatNum(statement.payments.length, lang)})</h4>
+            <div className="space-y-1.5">
+              {statement.payments.map((p: any) => (
+                <div key={p.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
+                  <span className="text-slate-500">{p.paid_at ? p.paid_at.slice(0, 10) : ''}</span>
+                  <span className="uppercase">{p.payment_method}</span>
+                  <span className="font-mono">{p.reference_no}</span>
+                  <span className="font-bold text-emerald-700">{money(p.amount)}</span>
+                </div>
+              ))}
+              {statement.payments.length === 0 && (
+                <div className="text-xs text-slate-400">{lang === 'ar' ? 'لا توجد مدفوعات' : 'No payments yet'}</div>
+              )}
+            </div>
+            {canManage && (
+              <>
+                <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'مرتجع للمورد (إشعار دائن)' : 'Return to Supplier (Credit Note)'}</h4>
+                {statement.batches && statement.batches.length > 0 ? (
+                  <form onSubmit={handleReturn} className="grid grid-cols-12 gap-2 text-xs">
+                    <select aria-label={lang === 'ar' ? 'التشغيلة' : 'Batch'} required value={returnForm.batch_id} onChange={(e) => setReturnForm({ ...returnForm, batch_id: e.target.value })} className="col-span-12 sm:col-span-5 px-2.5 py-2 rounded-xl border border-slate-200 bg-white">
+                      <option value="">{lang === 'ar' ? '-- اختر التشغيلة --' : '-- Select batch --'}</option>
+                      {statement.batches.map((b: any) => (
+                        <option key={b.batch_id} value={b.batch_id}>
+                          {pick(b.medicine_name_en, b.medicine_name_ar)} • {b.batch_number} • {formatNum(b.quantity, lang)}
+                        </option>
+                      ))}
+                    </select>
+                    <input aria-label={lang === 'ar' ? 'الكمية' : 'Quantity'} type="number" min={1} required value={returnForm.quantity} onChange={(e) => setReturnForm({ ...returnForm, quantity: Number(e.target.value) })} className="col-span-4 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200" />
+                    <input aria-label={lang === 'ar' ? 'السبب' : 'Reason'} required placeholder={lang === 'ar' ? 'السبب' : 'Reason'} value={returnForm.reason} onChange={(e) => setReturnForm({ ...returnForm, reason: e.target.value })} className="col-span-8 sm:col-span-3 px-2.5 py-2 rounded-xl border border-slate-200" />
+                    <button type="submit" className="col-span-12 sm:col-span-2 px-3 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer">{lang === 'ar' ? 'مرتجع' : 'Return'}</button>
+                  </form>
+                ) : (
+                  <div className="text-xs text-slate-400">{lang === 'ar' ? 'لا توجد تشغيلات متاحة للإرجاع' : 'No returnable stock from this supplier'}</div>
+                )}
+                {statement.credit_notes && statement.credit_notes.length > 0 && (
+                  <div className="space-y-1.5 mt-3">
+                    {statement.credit_notes.map((n: any) => (
+                      <div key={n.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-rose-50/60 text-xs">
+                        <span className="font-mono font-bold text-rose-700">{n.credit_number}</span>
+                        <span className="font-semibold">{pick(n.medicine_name_en, n.medicine_name_ar)} × {formatNum(n.quantity, lang)}</span>
+                        <span className="text-slate-500">{n.reason}</span>
+                        <span className="font-bold">{money(n.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+            {statement.price_history && statement.price_history.length > 0 && (
+              <>
+                <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'سجل أسعار الشراء' : 'Purchase Price History'}</h4>
+                <div className="space-y-1.5">
+                  {statement.price_history.map((h: any, i: number) => (
+                    <div key={i} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
+                      <span className="font-semibold">{pick(h.medicine_name_en, h.medicine_name_ar)}</span>
+                      <span className="font-mono text-teal-700">{h.po_number}</span>
+                      <span className="text-slate-500">{h.order_date}</span>
+                      <span className="font-bold">{money(h.unit_cost)}</span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </DialogBox>
         </div>
       )}
     </div>

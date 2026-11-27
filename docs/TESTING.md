@@ -1,0 +1,118 @@
+# Running the gates locally
+
+While GitHub Actions is unavailable (billing), these are the local gates a PR must pass before merging. Run them on the PR branch after merging current `main` into it.
+
+## One command: scripts/verify.sh
+
+```bash
+./scripts/verify.sh
+```
+
+runs every gate below and prints a PASS/FAIL summary at the end (exit code 0 only when everything passed):
+
+1. backend pytest on sqlite, one file per process
+2. backend full suite on PostgreSQL, only when `PHARMACORE_TEST_PG` is set (see below)
+3. frontend `tsc --noEmit`, `vitest run`, `npm run build`, bundle budget
+4. smoke e2e (`e2e/smoke.spec.ts` English + `e2e/arabic.spec.ts` Arabic/RTL core owner flow + `e2e/a11y.spec.ts` real-keyboard dialog accessibility, fresh throwaway sqlite db, `CI=true`)
+5. visual regression baselines (`e2e/visual.spec.ts`)
+
+### Bundle size budget
+
+Pages are code-split per route (`React.lazy` in App.tsx), so the entry chunk is what a login pays for and each page loads on demand. `scripts/check-bundle-budget.mjs` runs after the build in verify.sh and fails when any of these move past the budget (gzipped JS, ~15% headroom over the sizes when the budget was set):
+
+- entry chunk: 110 KB (was 326 KB before splitting, 93 KB after)
+- largest chunk: 130 KB (currently the recharts chart chunk at 97.5 KB, loads only with the reports page)
+- all JS combined: 400 KB
+
+To change a threshold, edit the constants at the top of `scripts/check-bundle-budget.mjs` and justify the change in the PR.
+### Visual regression baselines
+
+`e2e/visual.spec.ts` snapshots the key owner pages (login, dashboard, shifts, hours/payroll, security) in Arabic RTL at mobile (390x844) and desktop (1280x800), committed under `frontend/e2e/visual.spec.ts-snapshots/`. Comparison tolerance: `maxDiffPixelRatio: 0.02`. Volatile regions are masked, not compared: the dashboard's seed-relative KPI amounts/percentages/chart, the security audit log table (every login appends a row), the hours month input, toast areas.
+
+After an intentional UI change, regenerate and review the baselines:
+
+```bash
+cd frontend
+rm -f /tmp/pharmacore-e2e.db
+CI=true E2E_DATABASE_URL=sqlite:////tmp/pharmacore-e2e.db npx playwright test e2e/visual.spec.ts --update-snapshots
+git diff --stat e2e/visual.spec.ts-snapshots   # review what changed before committing
+```
+
+Baselines are environment-specific (system fonts shape the pixels): regenerate them if the test runner moves to a different machine or OS, and expect CI (ubuntu-latest) to need its own set the first time Actions runs again.
+
+Useful options:
+
+```bash
+./scripts/verify.sh --skip-e2e            # skip the Playwright gate
+PHARMACORE_TEST_PG=postgresql+psycopg2://postgres@localhost:55432/pharmacore_suite \
+  ./scripts/verify.sh                     # also run the full suite on Postgres
+```
+
+Per-gate logs land in a `verify-logs.*` directory under /tmp, printed at the end on failure. Paste the summary block into the PR before merging.
+
+The sections below describe each gate in detail and how to run it by hand.
+
+## Backend (pytest)
+
+Each test file owns its own throwaway SQLite database, so run one file per process. Running the whole directory in one process can cross-contaminate files.
+
+```bash
+cd backend
+pip install -r requirements-dev.txt   # requirements.txt + pytest + httpx
+fail=0
+for f in tests/test_*.py; do
+  python -m pytest "$f" -q > /tmp/be-one.log 2>&1 || { echo "FAIL $f"; fail=1; }
+done
+echo "BACKEND-RESULT: $fail"      # must print 0
+```
+
+## Frontend (typecheck, unit tests, build)
+
+```bash
+cd frontend
+npm ci
+npx tsc --noEmit        # typecheck
+npx vitest run          # unit tests
+npm run build           # production build
+```
+
+## End-to-end (Playwright)
+
+The Playwright config boots its own backend (port 8000) and frontend (port 5173). Always use a fresh database file, otherwise leftover data masks failures. `CI=true` is what CI sets: it allows one retry and stops Playwright from reusing an already running server, so you test what CI tests.
+
+```bash
+cd frontend
+CI=true E2E_DATABASE_URL=sqlite:////tmp/pharmacore-e2e.db npx playwright test
+# delete /tmp/pharmacore-e2e.db first if it exists
+```
+
+## PostgreSQL smoke (opt-in)
+
+`tests/test_smoke_postgres.py` covers the main flows against a real Postgres: login, shift open, cash sale (FEFO), shift close, payroll month report, and a real `pg_dump` backup. It is skipped unless `PHARMACORE_TEST_PG` points at a scratch database (same convention as `tests/test_backup_postgres.py`):
+
+```bash
+cd backend
+export PATH=<postgres bin dir>:$PATH          # pg_dump must match the server major version
+createdb -h localhost -p 55432 -U postgres pharmacore_smoke
+PHARMACORE_TEST_PG=postgresql+psycopg2://postgres@localhost:55432/pharmacore_smoke \
+  python -m pytest tests/test_smoke_postgres.py -q
+```
+
+The database is dropped and recreated on every run; never point it at real data. Create the cluster with UTF8 encoding (`initdb -E UTF8 --locale=C.UTF-8`), otherwise seeding Arabic data fails.
+
+## Whole backend suite on PostgreSQL (opt-in)
+
+The same `PHARMACORE_TEST_PG` variable switches the ENTIRE suite to one shared scratch Postgres database. `tests/conftest.py` binds the SQLAlchemy engine before any test module import, so the per-file sqlite paths are ignored and sqlite stays the default when the variable is unset.
+
+```bash
+cd backend
+createdb -h localhost -p 55432 -U postgres pharmacore_suite   # scratch only, never real data
+PHARMACORE_TEST_PG=postgresql+psycopg2://postgres@localhost:55432/pharmacore_suite \
+  python -m pytest tests/ -q
+```
+
+Notes:
+
+- One-process only in this mode: all files share the database, so the conftest per-module isolation (backup dir reset, login-throttle clear) is what keeps files independent — same contract as a one-process sqlite run.
+- Dialect differences this mode exists to catch: varchar length enforcement, case-sensitive `LIKE`, stricter type coercion, real foreign keys under concurrency.
+- Known PG-only failures that belong to a feature lane are listed in `docs/teammate-handoff.md`, not fixed in test code.

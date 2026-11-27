@@ -1,0 +1,212 @@
+"""Daily closing: one page for the owner with the day's sales, returns, expenses, the drawer counts of every shift
+and a reconciliation of the counted cash against what the system recorded.
+
+Owner only: the expected drawer amount and the variances are exactly what the blind close hides from everyone else.
+All money is Decimal; floats appear only in the JSON output."""
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from sqlalchemy import or_
+from sqlalchemy.orm import Session, joinedload
+
+from ..database import get_db
+from ..guards import export_guard_dependency
+from ..models import AuditLog, Branch, Expense, Sale, SaleReturn, Shift, SupplierPayment, User
+from ..permissions import can_see_expected_cash
+from ..security import get_current_user
+from ..services import D, build_excel_report, build_pdf_report, money_float, money_round
+from .shifts import _figures, _name
+from .. import clock
+
+router = APIRouter()
+
+AR_METHODS = {"cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي"}
+
+
+def _day_bounds(day: date) -> tuple[datetime, datetime]:
+    lo = datetime.combine(day, datetime.min.time())
+    return lo, lo + timedelta(days=1)
+
+
+def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
+    lo, hi = _day_bounds(day)
+
+    sq = db.query(Sale).filter(Sale.created_at >= lo, Sale.created_at < hi, Sale.status.in_(("completed", "refunded")))
+    if branch_id:
+        sq = sq.filter(Sale.branch_id == branch_id)
+    sales = sq.all()
+    by_method: dict[str, Decimal] = {}
+    for s in sales:
+        by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
+    gross = sum(by_method.values(), Decimal("0"))
+
+    # returns are counted on the day the money went back, which may differ from the invoice day
+    ref_ids = [int(r[0]) for r in db.query(AuditLog.entity_id).filter(
+        AuditLog.action == "SALE_REFUNDED", AuditLog.created_at >= lo, AuditLog.created_at < hi).all() if str(r[0]).isdigit()]
+    refunded = []
+    if ref_ids:
+        rq = db.query(Sale).filter(Sale.id.in_(ref_ids))
+        if branch_id:
+            rq = rq.filter(Sale.branch_id == branch_id)
+        refunded = rq.all()
+    refunds_total = sum((D(s.total_amount) for s in refunded), Decimal("0"))
+    refunds_cash = sum((D(s.total_amount) for s in refunded if s.payment_method == "cash"), Decimal("0"))
+    # partial and stand-alone returns (return invoices) count on the day they were made
+    retq = db.query(SaleReturn).filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
+    if branch_id:
+        retq = retq.filter(SaleReturn.branch_id == branch_id)
+    returns_rows = retq.all()
+    refunds_total += sum((D(r.refund_amount) for r in returns_rows), Decimal("0"))
+    refunds_cash += sum((D(r.refund_amount) for r in returns_rows if r.refund_method == "cash"), Decimal("0"))
+    cash_sales = by_method.get("cash", Decimal("0"))
+
+    eq = db.query(Expense).filter(Expense.created_at >= lo, Expense.created_at < hi, Expense.category != "supplier_payment")
+    if branch_id:
+        eq = eq.filter(Expense.branch_id == branch_id)
+    expenses = eq.all()
+    expenses_total = sum((D(e.amount) for e in expenses), Decimal("0"))
+    expenses_cash = sum((D(e.amount) for e in expenses if e.payment_method == "cash"), Decimal("0"))
+    spq = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi)
+    if branch_id:
+        spq = spq.filter(or_(SupplierPayment.branch_id == branch_id, SupplierPayment.branch_id.is_(None)))
+    sup = spq.all()
+    supplier_total = sum((D(p.amount) for p in sup), Decimal("0"))
+    supplier_cash = sum((D(p.amount) for p in sup if p.payment_method == "cash"), Decimal("0"))
+
+    shq = (
+        db.query(Shift)
+        .options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer))
+        .filter(Shift.opened_at >= lo, Shift.opened_at < hi)
+    )
+    if branch_id:
+        shq = shq.filter(Shift.branch_id == branch_id)
+    shifts = shq.order_by(Shift.opened_at).all()
+    rows, exp_sum, cnt_sum, var_sum, open_count = [], Decimal("0"), Decimal("0"), Decimal("0"), 0
+    for sh in shifts:
+        closed = sh.status == "closed"
+        expected = D(sh.expected_cash) if closed and sh.expected_cash is not None else D(_figures(db, sh)["expected_cash"])
+        row = {
+            "id": sh.id, "branch_id": sh.branch_id, "branch_name_en": sh.branch.name_en if sh.branch else "",
+            "branch_name_ar": sh.branch.name_ar if sh.branch else "", "status": sh.status,
+            "opened_at": sh.opened_at.isoformat() if sh.opened_at else None,
+            "closed_at": sh.closed_at.isoformat() if sh.closed_at else None,
+            "opened_by": _name(sh.opener), "closed_by": _name(sh.closer),
+            "opening_cash": money_float(D(sh.opening_cash)), "expected_cash": money_float(expected),
+            "counted_cash": None, "difference": None, "reason": sh.difference_reason or "",
+        }
+        if closed and sh.counted_cash is not None:
+            counted = D(sh.counted_cash)
+            diff = money_round(counted - expected)
+            row["counted_cash"], row["difference"] = money_float(counted), money_float(diff)
+            exp_sum += expected
+            cnt_sum += counted
+            var_sum += diff
+        else:
+            open_count += 1
+        rows.append(row)
+
+    # cash that the system recorded on this day but outside every shift window never reached a drawer count
+    def in_shift(ts: Optional[datetime], bid: int) -> bool:
+        return any(sh.branch_id == bid and ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max) for sh in shifts)
+
+    cash_sales_out = sum((D(s.total_amount) for s in sales if s.payment_method == "cash" and not in_shift(s.created_at, s.branch_id)), Decimal("0"))
+    cash_exp_out = sum((D(e.amount) for e in expenses if e.payment_method == "cash" and not in_shift(e.created_at, e.branch_id)), Decimal("0"))
+
+    net_cash_recorded = cash_sales - refunds_cash - expenses_cash - supplier_cash
+    return {
+        "day": day.isoformat(),
+        "branch_id": branch_id,
+        "sales": {
+            "invoices": len(sales), "gross": money_float(gross),
+            "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(by_method.items())],
+        },
+        "returns": {"count": len(refunded) + len(returns_rows), "total": money_float(refunds_total), "cash": money_float(refunds_cash)},
+        "expenses": {"count": len(expenses), "total": money_float(expenses_total), "cash": money_float(expenses_cash),
+                     "supplier_payments_total": money_float(supplier_total), "supplier_payments_cash": money_float(supplier_cash)},
+        "net_sales": money_float(gross - refunds_total),
+        "shifts": rows,
+        "reconciliation": {
+            "closed_shifts": len(rows) - open_count, "open_shifts": open_count,
+            "expected_cash": money_float(exp_sum), "counted_cash": money_float(cnt_sum), "variance": money_float(var_sum),
+            "net_cash_recorded": money_float(net_cash_recorded),
+            "cash_sales_outside_shifts": money_float(cash_sales_out),
+            "cash_expenses_outside_shifts": money_float(cash_exp_out),
+            "balanced": open_count == 0 and var_sum == 0 and cash_sales_out == 0 and cash_exp_out == 0 and bool(rows),
+        },
+    }
+
+
+def _owner(user: User) -> None:
+    if not can_see_expected_cash(user):
+        raise HTTPException(status_code=403, detail="This report is for the owner only.")
+
+
+def _branch(db: Session, branch_id: Optional[int]) -> Optional[int]:
+    if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
+        raise HTTPException(status_code=400, detail="Branch not found.")
+    return branch_id
+
+
+@router.get("/api/finance/daily-closing")
+def daily_closing(
+    day: Optional[date] = Query(default=None),
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _owner(current_user)
+    return build_closing(db, day or clock.today(), _branch(db, branch_id))
+
+
+@router.get("/api/finance/daily-closing/export")
+def daily_closing_export(
+    day: Optional[date] = Query(default=None),
+    branch_id: Optional[int] = Query(default=None),
+    fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
+    lang: str = Query(default="en", pattern="^(en|ar)$"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _guard: None = Depends(export_guard_dependency)):
+    _owner(current_user)
+    d = build_closing(db, day or clock.today(), _branch(db, branch_id))
+    ar = lang == "ar"
+    t = (lambda en, a: a if ar else en)
+    m = lambda x: f"{x:.2f}"  # noqa: E731
+    pm = lambda k: AR_METHODS.get(k, k) if ar else k  # noqa: E731
+    rows: list[list[str]] = [[t("Sales (gross)", "المبيعات (قبل المرتجعات)"), m(d["sales"]["gross"]), str(d["sales"]["invoices"])]]
+    rows += [[f"  {pm(x['method'])}", m(x["amount"]), ""] for x in d["sales"]["by_method"]]
+    rows += [
+        [t("Returns", "المرتجعات"), m(d["returns"]["total"]), str(d["returns"]["count"])],
+        [t("Net sales", "صافي المبيعات"), m(d["net_sales"]), ""],
+        [t("Expenses", "المصروفات"), m(d["expenses"]["total"]), str(d["expenses"]["count"])],
+        [t("Supplier payments", "دفعات الموردين"), m(d["expenses"]["supplier_payments_total"]), ""],
+    ]
+    for sh in d["shifts"]:
+        who = (sh["closed_by"]["ar"] or sh["closed_by"]["en"]) if ar else sh["closed_by"]["en"]
+        name = (sh["branch_name_ar"] or sh["branch_name_en"]) if ar else sh["branch_name_en"]
+        if sh["status"] == "closed":
+            rows.append([f"{t('Shift', 'شيفت')} #{sh['id']} {name}: {t('expected', 'المتوقع')} {m(sh['expected_cash'])} / {t('counted', 'المعدود')} {m(sh['counted_cash'])} / {t('closed by', 'قفل بواسطة')} {who}", m(sh["difference"]), sh["reason"]])
+        else:
+            rows.append([f"{t('Shift', 'شيفت')} #{sh['id']} {name}: {t('still open', 'لسه مفتوح')}", "", ""])
+    r = d["reconciliation"]
+    rows += [
+        [t("Expected drawer cash (closed shifts)", "المتوقع في الدرج (الشيفتات المقفولة)"), m(r["expected_cash"]), ""],
+        [t("Counted drawer cash", "المعدود في الدرج"), m(r["counted_cash"]), ""],
+        [t("Variance", "الفرق"), m(r["variance"]), ""],
+        [t("Cash sales outside any shift", "مبيعات كاش خارج أي شيفت"), m(r["cash_sales_outside_shifts"]), ""],
+        [t("Cash expenses outside any shift", "مصروفات كاش خارج أي شيفت"), m(r["cash_expenses_outside_shifts"]), ""],
+    ]
+    headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)"), t("Count / note", "العدد / ملاحظة")]
+    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
+    title = f"فارما كور: الإغلاق اليومي {d['day']}" if ar else f"PharmaCore Daily Closing {d['day']}"
+    subtitle = (f"تاريخ الإصدار: {stamp} | أصدره: {current_user.full_name_ar or current_user.full_name_en}" if ar
+                else f"Generated on {stamp} | by {current_user.full_name_en}")
+    if fmt == "pdf":
+        return Response(content=build_pdf_report(title, subtitle, headers, rows, lang=lang), media_type="application/pdf",
+                        headers={"Content-Disposition": f"attachment; filename=pharmacore_daily_closing_{d['day']}.pdf"})
+    data = build_excel_report("الإغلاق اليومي" if ar else "daily_closing", headers, rows, lang=lang, money_cols=[], text_cols=[0, 1, 2])
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename=pharmacore_daily_closing_{d['day']}.xlsx"})

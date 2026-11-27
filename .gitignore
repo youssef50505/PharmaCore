@@ -11,7 +11,8 @@ backend/backups/*.db
 .env
 
 # Node / Frontend
-frontend/node_modules/
+frontend/node_modules
+node_modules
 frontend/dist/
 *.log
 
@@ -21,3 +22,29 @@ Thumbs.db
 .vscode/
 .idea/
 upload_to_github.bat
+backend/data/.secret_key
+
+# Playwright
+test-results/
+frontend/test-results/
+frontend/playwright-report/
+
+# QA sweep output
+frontend/qa-shots/
+
+# Env files (keep the example)
+.env.*
+!.env.example
+
+# Python tooling
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# TypeScript incremental build cache (see docs/repo-review.md)
+*.tsbuildinfo
+
+# Local runtime data
+backend/data/
+backend/backups/
+coverage/

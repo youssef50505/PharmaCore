@@ -1,0 +1,73 @@
+import React from 'react';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import { AppProvider } from '../context/AppContext';
+import { HoursPage } from './HoursPage';
+import { json } from '../test/helpers';
+
+
+function setup(checkedIn: boolean) {
+  const user = {
+    id: 9, username: 'delivery', full_name_en: 'Del', full_name_ar: 'د', role: 'delivery', branch_id: 1,
+    branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '', permissions: { pages: ['hours'] },
+  };
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+    if (url.includes('/api/attendance/me')) {
+      return Promise.resolve(json(200, { checked_in_now: checkedIn, days_worked: 3, total_hours: 12.5, records: [] }));
+    }
+    return Promise.resolve(json(200, []));
+  }));
+  localStorage.setItem('pharmacore_token', 'tok');
+  localStorage.setItem('pharmacore_lang', 'en');
+  render(<AppProvider><HoursPage /></AppProvider>);
+}
+
+describe('HoursPage check-in toggle', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('offers check-in when the employee is out', async () => {
+    setup(false);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Check in' })).toBeInTheDocument());
+  });
+
+  it('offers check-out when the employee is in, with a named month picker', async () => {
+    setup(true);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Check out' })).toBeInTheDocument());
+    expect(screen.getByLabelText('Month')).toBeInTheDocument();
+  });
+});
+
+describe('HoursPage payroll advance columns', () => {
+  beforeEach(() => localStorage.clear());
+
+  const render_ = (employees: any[], role: string) => {
+    const user = { id: 1, username: 'u', full_name_en: 'U', full_name_ar: 'ي', role, branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '', permissions: { pages: ['hours'], view_staff: true } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/attendance/review')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/attendance/report')) return Promise.resolve(json(200, { month: '2026-03', grace_minutes: 10, employees }));
+      if (url.includes('/api/attendance/me')) return Promise.resolve(json(200, { checked_in_now: false, days_worked: 0, total_hours: 0, records: [] }));
+      return Promise.resolve(json(200, { mode: false, on_now: [], count: 0, rows: [], days: [], sessions: [] }));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'en');
+    render(<AppProvider><HoursPage /></AppProvider>);
+  };
+  const base = { user_id: 5, name_en: 'Mona', name_ar: 'منى', role: 'cashier', schedule: 'Morning (09:00 - 17:00)', schedule_known: true, weekly_off: 'Friday', days_worked: 20, hours: 160, late_count: 0, late_minutes: 0, late_days: [], early_leave_count: 0, early_leave_minutes: 0, early_days: [], absent_count: 0, absent_days: [], overtime_count: 0, overtime_minutes: 0, overtime_days: [], unclosed_days: [], leave_count: 0, leave_days: [], permission_count: 0, permission_hours: 0, permission_days: [] };
+
+  it('shows the advance deduction and net pay for the owner', async () => {
+    render_([{ ...base, total_pay: 5000, advance_deduction: 300, advance_outstanding: 600, pay_after_advances: 4700 }], 'admin');
+    expect(await screen.findByText('Advance')).toBeInTheDocument();
+    expect(screen.getByText('Net after advances')).toBeInTheDocument();
+    expect(screen.getByText('-300')).toBeInTheDocument();
+    expect(screen.getByText('4,700')).toBeInTheDocument();
+  });
+
+  it('shows no advance columns when the report carries none (shift manager)', async () => {
+    render_([{ ...base }], 'shift_manager');
+    await waitFor(() => expect(screen.getByText('Absent')).toBeInTheDocument());
+    expect(screen.queryByText('Advance')).toBeNull();
+    expect(screen.queryByText('Net after advances')).toBeNull();
+  });
+});

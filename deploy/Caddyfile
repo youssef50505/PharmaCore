@@ -1,0 +1,18 @@
+# Automatic HTTPS (Let's Encrypt). DOMAIN must point at this server (DNS A record) and ports 80/443 must be open.
+{$DOMAIN} {
+  encode gzip
+  # HSTS for one year. includeSubDomains is left out on purpose: add it only once every subdomain of
+  # this domain is served over HTTPS too, otherwise the browser refuses their plain-HTTP version.
+  header Strict-Transport-Security "max-age=31536000"
+  # API traffic goes straight to the API: Caddy overwrites any X-Forwarded-For the client sent, so the API sees the
+  # real client address (audit log, PIN throttle). Through the web container it would see only that container.
+  handle /api/* {
+    request_body {
+      max_size 20MB
+    }
+    reverse_proxy api:8000
+  }
+  handle {
+    reverse_proxy web:80
+  }
+}

@@ -1,14 +1,17 @@
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from ..search import escape_like, normalize_query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import func, or_, update
 from sqlalchemy.orm import Session, joinedload
 
+from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from ..database import WRITE_LOCK, get_db
 from ..models import (
     Branch,
     Customer,
+    Driver,
     Expense,
     Medicine,
     MedicineBatch,
@@ -18,9 +21,11 @@ from ..models import (
     Sale,
     StockMovement,
     Supplier,
+    SupplierCreditNote,
     SupplierPayment,
     User,
 )
+from ..permissions import can_purchase, can_see_profit, has_role, permissions_for
 from ..schemas import (
     CustomerCreate,
     CustomerUpdate,
@@ -30,11 +35,32 @@ from ..schemas import (
     StocktakeItemIn,
     SupplierCreate,
     SupplierPaymentIn,
+    SupplierReturnIn,
+    SupplierUpdate,
 )
-from ..security import get_current_user, log_audit, require_roles
-from ..services import D, money_float, money_round, next_sequence_number
+from ..security import get_current_user, in_own_branch, log_audit, require_roles
+from ..services import D, get_settings_dict, money_float, money_round, next_sequence_number, payment_terms_days
+from .. import clock
 
 router = APIRouter()
+
+
+def require_page(page: str):
+    """Read guard: the caller's role (plus the owner's per-employee overrides) must own this menu page.
+    Stock cost, expiry value and supplier money sit behind these pages; delivery and assistants have none of them."""
+
+    def checker(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> User:
+        if page not in permissions_for(current_user, get_settings_dict(db))["pages"]:
+            raise HTTPException(status_code=403, detail=f"Permission denied. No access to the {page} page.")
+        return current_user
+
+    return checker
+
+
+def _require_own_branch(user: User, branch_id) -> None:
+    """Objects found by id carry their own branch; the router-level branch guard cannot see it."""
+    if not in_own_branch(user, branch_id):
+        raise HTTPException(status_code=403, detail="Permission denied. This belongs to another branch.")
 
 
 # =========================
@@ -44,9 +70,9 @@ router = APIRouter()
 def inventory_overview(
     branch_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_page("inventory")),
 ):
-    today = date.today()
+    today = clock.today()
     q = (
         db.query(MedicineBatch)
         .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
@@ -95,14 +121,17 @@ def inventory_overview(
         movements_q = movements_q.filter(StockMovement.branch_id == branch_id)
     movements = movements_q.limit(50).all()
 
+    valuation = {
+        "total_active_units": total_units,
+        "total_batches": len(active_batches),
+        "retail_value": retail_valuation,
+    }
+    if can_see_profit(current_user):  # stock cost value and profit are owner-only, like on the dashboard
+        valuation["cost_value"] = cost_valuation
+        valuation["potential_profit"] = money_float(D(retail_valuation) - D(cost_valuation))
+
     return {
-        "valuation": {
-            "total_active_units": total_units,
-            "total_batches": len(active_batches),
-            "cost_value": cost_valuation,
-            "retail_value": retail_valuation,
-            "potential_profit": money_float(D(retail_valuation) - D(cost_valuation)),
-        },
+        "valuation": valuation,
         "reorder_suggestions": reorder_suggestions,
         "batches": [
             {
@@ -152,7 +181,7 @@ def adjust_inventory(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
 ):
-    today = date.today()
+    today = clock.today()
     with WRITE_LOCK:
         if payload.batch_id:
             batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).first()
@@ -165,6 +194,9 @@ def adjust_inventory(
             )
         if not batch:
             raise HTTPException(status_code=404, detail="Matching batch not found in this branch.")
+        _require_own_branch(current_user, batch.branch_id)
+        if batch.medicine_id != payload.medicine_id or batch.branch_id != payload.branch_id:
+            raise HTTPException(status_code=400, detail="This batch does not belong to that medicine and branch.")
 
         if payload.movement_type == "adjustment_in":
             if batch.status in ("expired", "disposed", "returned") or batch.expiry_date <= today:
@@ -233,10 +265,14 @@ def apply_stocktake(
 ):
     results = []
     with WRITE_LOCK:
+        found = {b.id: b for b in db.query(MedicineBatch).filter(MedicineBatch.id.in_({i.batch_id for i in items})).all()}
+        for item in items:  # check everything first so a bad row does not leave a half-applied count
+            if item.batch_id not in found:
+                raise HTTPException(status_code=404, detail=f"Batch #{item.batch_id} not found.")
+            if not in_own_branch(current_user, found[item.batch_id].branch_id):
+                raise HTTPException(status_code=403, detail="You can only count stock in your own branch.")
         for item in items:
-            batch = db.query(MedicineBatch).filter(MedicineBatch.id == item.batch_id).first()
-            if not batch:
-                continue
+            batch = found[item.batch_id]
             diff = item.physical_quantity - batch.quantity
             if diff == 0:
                 continue
@@ -266,9 +302,9 @@ def apply_stocktake(
 def list_expirations(
     branch_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_page("expirations")),
 ):
-    today = date.today()
+    today = clock.today()
     q = (
         db.query(MedicineBatch)
         .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
@@ -336,6 +372,8 @@ def handle_expired_batch(
         batch = db.query(MedicineBatch).filter(MedicineBatch.id == batch_id).first()
         if not batch:
             raise HTTPException(status_code=404, detail="Batch not found.")
+        if not in_own_branch(current_user, batch.branch_id):
+            raise HTTPException(status_code=404, detail="Batch not found.")  # another branch's stock is not visible to staff
         qty = batch.quantity
         if qty <= 0:
             raise HTTPException(status_code=400, detail="Batch already has zero stock.")
@@ -364,7 +402,7 @@ def handle_expired_batch(
                     description=f"Expired batch disposal ({batch.batch_number}, {qty} units)",
                     amount=money_float(loss_val),
                     payment_method="internal",
-                    expense_date=date.today(),
+                    expense_date=clock.today(),
                     recorded_by=current_user.id,
                 )
             )
@@ -381,12 +419,45 @@ def handle_expired_batch(
 # =========================
 # 7. SUPPLIERS & PURCHASING
 # =========================
-@router.get("/api/suppliers")
-def list_suppliers(
+def require_purchase_access(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+) -> User:
+    """Create and receive purchase orders: purchasing staff, plus assistants when the owner enables it in settings."""
+    if not can_purchase(current_user, get_settings_dict(db)):
+        raise HTTPException(status_code=403, detail="Permission denied. You do not have purchasing access.")
+    return current_user
+
+
+_SUPPLIER_EDITABLE = ("name_en", "name_ar", "contact_person", "phone", "email", "address", "tax_id", "payment_terms")
+# debt_balance is left out of the customer tag: sales and payments move it all day and would raise false conflicts.
+_CUSTOMER_EDITABLE = ("name_en", "name_ar", "phone", "email", "address", "allergies", "chronic_conditions", "notes", "next_refill_date")
+
+
+def supplier_etag(s) -> str:
+    return make_etag(s, _SUPPLIER_EDITABLE)
+
+
+def customer_etag(c) -> str:
+    return make_etag(c, _CUSTOMER_EDITABLE)
+
+
+def _row_with_etag(obj, etag: str) -> dict:
+    row = {col.name: getattr(obj, col.name) for col in obj.__table__.columns}
+    row["etag"] = etag
+    return row
+
+
+@router.get("/api/suppliers")
+def list_suppliers(
+    include_inactive: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page("suppliers")),
 ):
-    suppliers = db.query(Supplier).filter(Supplier.is_active == True).order_by(Supplier.name_en.asc()).all()
+    q = db.query(Supplier)
+    if not (include_inactive and has_role(current_user, "admin", "inventory_manager")):
+        q = q.filter(Supplier.is_active == True)
+    suppliers = q.order_by(Supplier.name_en.asc()).all()
     out = []
     for s in suppliers:
         po_count = db.query(func.count(PurchaseOrder.id)).filter(PurchaseOrder.supplier_id == s.id).scalar() or 0
@@ -398,6 +469,7 @@ def list_suppliers(
         out.append(
             {
                 "id": s.id,
+                "etag": supplier_etag(s),
                 "name_en": s.name_en,
                 "name_ar": s.name_ar,
                 "contact_person": s.contact_person,
@@ -406,6 +478,7 @@ def list_suppliers(
                 "address": s.address,
                 "tax_id": s.tax_id,
                 "payment_terms": s.payment_terms,
+                "is_active": s.is_active,
                 "balance_due": money_float(D(s.balance_due)),
                 "po_count": po_count,
                 "total_purchased": money_float(D(total_purchased)),
@@ -429,11 +502,415 @@ def create_supplier(
     return sup
 
 
+@router.put("/api/suppliers/{supplier_id}")
+def update_supplier(
+    supplier_id: int,
+    payload: SupplierUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    if_match: Optional[str] = Header(default=None),
+):
+    with WRITE_LOCK:
+        sup = db.query(Supplier).filter(Supplier.id == supplier_id).with_for_update().first()
+        if not sup:
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+        if not if_match_ok(if_match, supplier_etag(sup)):
+            raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
+        changes = payload.model_dump(exclude_unset=True)
+        for k, v in changes.items():
+            setattr(sup, k, v)
+        if changes:
+            log_audit(db, "SUPPLIER_UPDATED", "supplier", str(sup.id), f"Updated {', '.join(sorted(changes))}", user=current_user)
+        db.commit()
+        db.refresh(sup)
+        return _row_with_etag(sup, supplier_etag(sup))
+
+
+@router.post("/api/suppliers/{supplier_id}/deactivate")
+def deactivate_supplier(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    with WRITE_LOCK:
+        sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+        if not sup:
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+        if not sup.is_active:
+            raise HTTPException(status_code=400, detail="Supplier is already deactivated.")
+        if D(sup.balance_due) > Decimal("0"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Settle the outstanding balance ({sup.balance_due:.2f} EGP) before deactivating this supplier.",
+            )
+        sup.is_active = False
+        log_audit(db, "SUPPLIER_DEACTIVATED", "supplier", str(sup.id), f"Deactivated {sup.name_en}", user=current_user, severity="warning")
+        db.commit()
+        return {"status": "deactivated"}
+
+
+@router.post("/api/suppliers/{supplier_id}/reactivate")
+def reactivate_supplier(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    if sup.is_active:
+        raise HTTPException(status_code=400, detail="Supplier is already active.")
+    sup.is_active = True
+    log_audit(db, "SUPPLIER_REACTIVATED", "supplier", str(sup.id), f"Reactivated {sup.name_en}", user=current_user)
+    db.commit()
+    return {"status": "active"}
+
+
+@router.get("/api/suppliers/{supplier_id}/payments")
+def list_supplier_payments(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page("suppliers")),
+):
+    sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    pays = (
+        db.query(SupplierPayment)
+        .filter(SupplierPayment.supplier_id == supplier_id)
+        .order_by(SupplierPayment.paid_at.desc())
+        .all()
+    )
+    out = []
+    for p in pays:
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == p.purchase_order_id).first() if p.purchase_order_id else None
+        payer = db.query(User).filter(User.id == p.paid_by).first() if p.paid_by else None
+        out.append(
+            {
+                "id": p.id,
+                "amount": money_float(D(p.amount)),
+                "payment_method": p.payment_method,
+                "reference_no": p.reference_no,
+                "notes": p.notes,
+                "paid_at": p.paid_at.isoformat() if p.paid_at else None,
+                "paid_by_name": payer.full_name_en if payer else "",
+                "purchase_order_id": p.purchase_order_id,
+                "po_number": po.po_number if po else None,
+            }
+        )
+    return out
+
+
+@router.post("/api/suppliers/{supplier_id}/returns")
+def return_to_supplier(
+    supplier_id: int,
+    payload: SupplierReturnIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),  # supplier money stays owner-only (owner decision)
+):
+    """Return stock (recall, overstock, damaged) to the supplier that delivered it and issue a credit note."""
+    with WRITE_LOCK:
+        sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+        if not sup:
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+        batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).first()
+        if not batch:
+            raise HTTPException(status_code=404, detail="Batch not found.")
+        if batch.supplier_id != sup.id:
+            raise HTTPException(status_code=400, detail="This batch was not supplied by this supplier.")
+        if batch.status != "active":
+            raise HTTPException(status_code=400, detail=f"Batch is {batch.status}; only active batches can be returned.")
+        if payload.quantity > batch.quantity:
+            raise HTTPException(status_code=400, detail=f"Only {batch.quantity} units are in stock for this batch.")
+        amount = money_round(D(payload.quantity) * D(batch.purchase_price))
+        bal = D(sup.balance_due)
+        applied = min(amount, bal) if bal > Decimal("0") else Decimal("0")
+        batch.quantity -= payload.quantity
+        if batch.quantity == 0:
+            batch.status = "returned"
+        seq_val = next_sequence_number(db, "credit_note", start_at=0)
+        cn = SupplierCreditNote(
+            credit_number=f"CN-{clock.today().year}-{seq_val:04d}",
+            supplier_id=sup.id,
+            batch_id=batch.id,
+            purchase_order_id=batch.purchase_order_id,
+            medicine_id=batch.medicine_id,
+            quantity=payload.quantity,
+            amount=money_float(amount),
+            applied_amount=money_float(applied),
+            reason=payload.reason.strip(),
+            created_by=current_user.id,
+        )
+        db.add(cn)
+        db.add(
+            StockMovement(
+                medicine_id=batch.medicine_id,
+                batch_id=batch.id,
+                branch_id=batch.branch_id,
+                movement_type="return_supplier",
+                quantity_change=-payload.quantity,
+                unit_cost=batch.purchase_price,
+                reference_type="SUPPLIER_RETURN",
+                reference_id=sup.id,
+                reason=f"Returned to {sup.name_en}: {payload.reason.strip()}",
+                user_id=current_user.id,
+            )
+        )
+        sup.balance_due = money_float(bal - applied)
+        log_audit(db, "SUPPLIER_RETURN", "supplier", str(sup.id),
+                  f"{cn.credit_number}: {payload.quantity} units of batch {batch.batch_number}, credit {float(amount):.2f} EGP",
+                  user=current_user, severity="warning")
+        db.commit()
+        return {
+            "credit_number": cn.credit_number,
+            "amount": money_float(amount),
+            "applied_to_balance": money_float(applied),
+            "unapplied_credit": money_float(amount - applied),
+            "new_balance_due": sup.balance_due,
+        }
+
+
+@router.get("/api/suppliers/{supplier_id}/returnable-batches")
+def returnable_batches(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+):
+    if not db.query(Supplier.id).filter(Supplier.id == supplier_id).first():
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    batches = (
+        db.query(MedicineBatch)
+        .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch))
+        .filter(MedicineBatch.supplier_id == supplier_id, MedicineBatch.status == "active", MedicineBatch.quantity > 0)
+        .order_by(MedicineBatch.expiry_date.asc())
+        .all()
+    )
+    return [
+        {
+            "batch_id": b.id,
+            "batch_number": b.batch_number,
+            "medicine_name_en": b.medicine.name_en if b.medicine else "",
+            "medicine_name_ar": b.medicine.name_ar if b.medicine else "",
+            "branch_name_en": b.branch.name_en if b.branch else "",
+            "quantity": b.quantity,
+            "expiry_date": b.expiry_date.isoformat(),
+            "unit_cost": money_float(D(b.purchase_price)),
+        }
+        for b in batches
+    ]
+
+
+@router.get("/api/suppliers/{supplier_id}/credit-notes")
+def list_credit_notes(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),  # supplier money stays owner-only (owner decision)
+):
+    if not db.query(Supplier.id).filter(Supplier.id == supplier_id).first():
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    notes = (db.query(SupplierCreditNote).filter(SupplierCreditNote.supplier_id == supplier_id)
+             .order_by(SupplierCreditNote.created_at.desc(), SupplierCreditNote.id.desc()).all())
+    out = []
+    for n in notes:
+        med = db.query(Medicine).filter(Medicine.id == n.medicine_id).first() if n.medicine_id else None
+        out.append({
+            "id": n.id, "credit_number": n.credit_number, "quantity": n.quantity,
+            "amount": money_float(D(n.amount)), "applied_amount": money_float(D(n.applied_amount)),
+            "unapplied_credit": money_float(D(n.amount) - D(n.applied_amount)),
+            "reason": n.reason, "medicine_name_en": med.name_en if med else "",
+            "medicine_name_ar": med.name_ar if med else "",
+            "created_at": n.created_at.isoformat() if n.created_at else None,
+        })
+    return out
+
+
+@router.get("/api/suppliers/{supplier_id}/statement")
+def supplier_statement(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page("suppliers")),
+):
+    sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    pos = (
+        db.query(PurchaseOrder)
+        .filter(PurchaseOrder.supplier_id == supplier_id)
+        .order_by(PurchaseOrder.created_at.desc())
+        .all()
+    )
+    pays = (
+        db.query(SupplierPayment)
+        .filter(SupplierPayment.supplier_id == supplier_id)
+        .order_by(SupplierPayment.paid_at.desc())
+        .all()
+    )
+    total_purchased = sum((D(p.total_amount) for p in pos if p.status != "cancelled"), Decimal("0"))
+    total_paid = sum((D(p.amount) for p in pays), Decimal("0"))
+    return {
+        "supplier_id": sup.id,
+        "name_en": sup.name_en,
+        "name_ar": sup.name_ar,
+        "payment_terms": sup.payment_terms,
+        "is_active": sup.is_active,
+        "balance_due": money_float(D(sup.balance_due)),
+        "total_purchased": money_float(total_purchased),
+        "total_paid": money_float(total_paid),
+        "purchase_orders": [
+            {
+                "id": p.id,
+                "po_number": p.po_number,
+                "status": p.status,
+                "order_date": p.order_date.isoformat() if p.order_date else None,
+                "total_amount": money_float(D(p.total_amount)),
+                "paid_amount": money_float(D(p.paid_amount)),
+            }
+            for p in pos
+        ],
+        "payments": [
+            {
+                "id": p.id,
+                "amount": money_float(D(p.amount)),
+                "payment_method": p.payment_method,
+                "reference_no": p.reference_no,
+                "paid_at": p.paid_at.isoformat() if p.paid_at else None,
+                "purchase_order_id": p.purchase_order_id,
+            }
+            for p in pays
+        ],
+    }
+
+
+BUCKET_KEYS = ("current", "1-30", "31-60", "61-90", "90+")
+
+
+def _po_received_value(po) -> Decimal:
+    """What the pharmacy actually owes for a PO: received quantity x unit cost, never the ordered quantity."""
+    return sum((money_round(D(i.quantity_received) * D(i.unit_cost)) for i in po.items), Decimal("0"))
+
+
+def _payables_aging(db: Session) -> list:
+    """Per-supplier payable buckets by due date (receipt date + payment terms).
+    On-account payments are allocated to the oldest open POs first (FIFO)."""
+    today = clock.today()
+    out = []
+    for sup in db.query(Supplier).filter(Supplier.is_active == True).all():
+        bal = D(sup.balance_due)
+        if bal <= Decimal("0"):
+            continue
+        days = payment_terms_days(sup.payment_terms)
+        pos = (
+            db.query(PurchaseOrder)
+            .options(joinedload(PurchaseOrder.items))
+            .filter(PurchaseOrder.supplier_id == sup.id, PurchaseOrder.status.in_(["received", "partial"]))
+            .order_by(PurchaseOrder.order_date.asc())
+            .all()
+        )
+        buckets = {k: Decimal("0") for k in BUCKET_KEYS}
+        overdue_pos = []
+        max_overdue = 0
+        remaining = bal
+        for p in pos:
+            po_outstanding = max(_po_received_value(p) - D(p.paid_amount), Decimal("0"))
+            if po_outstanding <= Decimal("0") or remaining <= Decimal("0"):
+                continue
+            owed = min(po_outstanding, remaining)
+            remaining -= owed
+            base = p.received_date or p.order_date or today
+            due = base + timedelta(days=days)
+            od = (today - due).days
+            if od <= 0:
+                buckets["current"] += owed
+            elif od <= 30:
+                buckets["1-30"] += owed
+            elif od <= 60:
+                buckets["31-60"] += owed
+            elif od <= 90:
+                buckets["61-90"] += owed
+            else:
+                buckets["90+"] += owed
+            if od > 0:
+                max_overdue = max(max_overdue, od)
+                overdue_pos.append(
+                    {"po_number": p.po_number, "due_date": due.isoformat(), "days_overdue": od, "outstanding": money_float(owed)}
+                )
+        # balance not allocatable to a received/partial PO (e.g. goods not received yet) is not overdue
+        buckets["current"] += max(remaining, Decimal("0"))
+        entry = {
+            "supplier_id": sup.id,
+            "name_en": sup.name_en,
+            "name_ar": sup.name_ar,
+            "payment_terms": sup.payment_terms,
+            "balance_due": money_float(bal),
+            "buckets": {k: money_float(v) for k, v in buckets.items()},
+            "overdue_total": money_float(bal - buckets["current"]),
+            "max_days_overdue": max_overdue,
+            "overdue_pos": overdue_pos,
+        }
+        out.append(entry)
+    out.sort(key=lambda e: e["balance_due"], reverse=True)
+    return out
+
+
+@router.get("/api/purchases/payables-aging")
+def payables_aging(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),  # supplier money stays owner-only (owner decision)
+):
+    aging = _payables_aging(db)
+    overdue_suppliers = [e for e in aging if e["overdue_total"] > 0]
+    overdue_total = sum((D(e["overdue_total"]) for e in overdue_suppliers), Decimal("0"))
+    if overdue_suppliers:
+        # one shared overdue notification (same one the background scan keeps fresh), and only when the owner left the rule on
+        from ..alerts import _payables, rule_enabled
+        if rule_enabled(get_settings_dict(db), "payables"):
+            _payables(db)
+            db.commit()
+    return {
+        "as_of": clock.today().isoformat(),
+        "overdue_total": money_float(overdue_total),
+        "suppliers": aging,
+    }
+
+
+@router.get("/api/suppliers/{supplier_id}/price-history")
+def supplier_price_history(
+    supplier_id: int,
+    medicine_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page("suppliers")),
+):
+    sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    q = (
+        db.query(PurchaseOrderItem, PurchaseOrder)
+        .join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id)
+        .options(joinedload(PurchaseOrderItem.medicine))
+        .filter(PurchaseOrder.supplier_id == supplier_id, PurchaseOrder.status != "cancelled")
+    )
+    if medicine_id:
+        q = q.filter(PurchaseOrderItem.medicine_id == medicine_id)
+    rows = q.order_by(PurchaseOrder.order_date.desc(), PurchaseOrder.id.desc()).limit(300).all()
+    return [
+        {
+            "medicine_id": it.medicine_id,
+            "medicine_name_en": it.medicine.name_en if it.medicine else "",
+            "medicine_name_ar": it.medicine.name_ar if it.medicine else "",
+            "unit_cost": money_float(D(it.unit_cost)),
+            "quantity_ordered": it.quantity_ordered,
+            "po_number": po.po_number,
+            "order_date": po.order_date.isoformat() if po.order_date else None,
+        }
+        for it, po in rows
+    ]
+
+
 @router.get("/api/purchases")
 def list_purchase_orders(
     branch_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_page("suppliers")),
 ):
     q = (
         db.query(PurchaseOrder)
@@ -488,13 +965,13 @@ def list_purchase_orders(
 def create_purchase_order(
     payload: PurchaseOrderCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+    current_user: User = Depends(require_purchase_access),
 ):
     if not payload.items:
         raise HTTPException(status_code=400, detail="Purchase order must contain at least one item.")
     with WRITE_LOCK:
         seq_val = next_sequence_number(db, "po", start_at=102)
-        po_number = f"PO-{date.today().year}-{seq_val:04d}"
+        po_number = f"PO-{clock.today().year}-{seq_val:04d}"
         total = money_float(sum((D(i.quantity_ordered) * D(i.unit_cost) for i in payload.items), Decimal("0")))
 
         po = PurchaseOrder(
@@ -504,8 +981,8 @@ def create_purchase_order(
             status="pending",
             total_amount=total,
             paid_amount=0.0,
-            order_date=date.today(),
-            expected_date=payload.expected_date or (date.today() + timedelta(days=3)),
+            order_date=clock.today(),
+            expected_date=payload.expected_date or (clock.today() + timedelta(days=3)),
             notes=payload.notes,
             created_by=current_user.id,
             items=[
@@ -540,13 +1017,16 @@ def receive_purchase_order(
     po_id: int,
     payload: ReceivePORequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+    current_user: User = Depends(require_purchase_access),
 ):
-    today = date.today()
+    today = clock.today()
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="Nothing to receive: add at least one item.")
     with WRITE_LOCK:
-        po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == po_id).first()
+        po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == po_id).with_for_update(of=PurchaseOrder).first()
         if not po:
             raise HTTPException(status_code=404, detail="Purchase order not found.")
+        _require_own_branch(current_user, po.branch_id)
         if po.status in ("received", "cancelled"):
             raise HTTPException(status_code=400, detail=f"Cannot receive purchase order with status '{po.status}'.")
 
@@ -568,6 +1048,24 @@ def receive_purchase_order(
                 raise HTTPException(status_code=400, detail="Cannot receive an already-expired medicine batch.")
             if rec.manufacture_date and rec.expiry_date <= rec.manufacture_date:
                 raise HTTPException(status_code=400, detail="Expiry date must be after manufacture date.")
+            bn = rec.batch_number.strip()
+            if not bn:
+                raise HTTPException(status_code=400, detail="Batch number cannot be empty.")
+            dup = (
+                db.query(MedicineBatch)
+                .filter(
+                    MedicineBatch.medicine_id == it.medicine_id,
+                    MedicineBatch.branch_id == po.branch_id,
+                    MedicineBatch.batch_number == bn,
+                    MedicineBatch.status == "active",
+                )
+                .first()
+            )
+            if dup:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Batch '{bn}' already exists for this medicine at this branch. Use the supplier's exact batch number or correct the existing batch.",
+                )
 
             med = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
             old_purchase_price = D(med.purchase_price) if med else Decimal("0")
@@ -586,7 +1084,7 @@ def receive_purchase_order(
             )
 
             it.quantity_received += rec.quantity_received
-            it.batch_number = rec.batch_number.strip()
+            it.batch_number = bn
             it.manufacture_date = rec.manufacture_date
             it.expiry_date = rec.expiry_date
 
@@ -595,7 +1093,7 @@ def receive_purchase_order(
                 branch_id=po.branch_id,
                 supplier_id=po.supplier_id,
                 purchase_order_id=po.id,
-                batch_number=rec.batch_number.strip(),
+                batch_number=bn,
                 manufacture_date=rec.manufacture_date,
                 expiry_date=rec.expiry_date,
                 quantity=rec.quantity_received,
@@ -627,7 +1125,7 @@ def receive_purchase_order(
                 margin_ratio = (old_selling_price / old_purchase_price) if old_purchase_price > Decimal("0") else Decimal("1.25")
                 suggested_sell = money_round(new_purchase_price * margin_ratio)
                 updated_default = False
-                if rec.update_default_selling_price and current_user.role in ("admin", "pharmacist"):
+                if rec.update_default_selling_price and has_role(current_user, "admin", "pharmacist"):
                     med.selling_price = money_float(D(rec.new_default_selling_price) if rec.new_default_selling_price is not None else suggested_sell)
                     updated_default = True
                 price_changes.append(
@@ -648,7 +1146,7 @@ def receive_purchase_order(
         if all_fully_received:
             po.received_date = today
 
-        sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).first()
+        sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().first()
         if sup:
             sup.balance_due = money_float(D(sup.balance_due) + received_total_value)
 
@@ -676,11 +1174,17 @@ def cancel_purchase_order(
     current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
 ):
     with WRITE_LOCK:
-        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).with_for_update().first()
         if not po:
             raise HTTPException(status_code=404, detail="Purchase order not found.")
+        _require_own_branch(current_user, po.branch_id)
         if po.status == "cancelled":
             raise HTTPException(status_code=400, detail="Purchase order is already cancelled.")
+        if D(po.paid_amount) > Decimal("0"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot cancel PO {po.po_number}: {po.paid_amount:.2f} EGP was already paid to the supplier. Return the goods to the supplier instead so the credit is recorded.",
+            )
 
         linked_batches = db.query(MedicineBatch).filter(MedicineBatch.purchase_order_id == po.id).all()
         for b in linked_batches:
@@ -711,7 +1215,7 @@ def cancel_purchase_order(
                     )
                 )
         if reversed_val > Decimal("0"):
-            sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).first()
+            sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().first()
             if sup:
                 sup.balance_due = money_float(max(Decimal("0"), D(sup.balance_due) - reversed_val))
 
@@ -725,17 +1229,41 @@ def cancel_purchase_order(
 def record_supplier_payment(
     payload: SupplierPaymentIn,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    current_user: User = Depends(require_roles(["admin"])),  # supplier money stays owner-only (owner decision)
 ):
     with WRITE_LOCK:
-        sup = db.query(Supplier).filter(Supplier.id == payload.supplier_id).first()
+        sup = db.query(Supplier).filter(Supplier.id == payload.supplier_id).with_for_update().first()
         if not sup:
             raise HTTPException(status_code=404, detail="Supplier not found.")
         amt = money_round(D(payload.amount))
-        if amt > D(sup.balance_due) and D(sup.balance_due) > Decimal("0"):
+        if amt <= Decimal("0"):
+            raise HTTPException(status_code=400, detail="Payment amount must be at least 0.01 EGP.")
+        bal = D(sup.balance_due)
+        if bal <= Decimal("0"):
+            raise HTTPException(status_code=400, detail="This supplier has no outstanding balance to pay.")
+        if amt > bal:
             raise HTTPException(status_code=400, detail=f"Payment exceeds supplier balance due ({sup.balance_due:.2f} EGP).")
+        po = None
+        if payload.purchase_order_id:
+            po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == payload.purchase_order_id).with_for_update(of=PurchaseOrder).first()
+            if not po:
+                raise HTTPException(status_code=404, detail="Purchase order not found.")
+            if po.supplier_id != sup.id:
+                raise HTTPException(status_code=400, detail="This purchase order belongs to a different supplier.")
+            if po.status not in ("received", "partial"):
+                raise HTTPException(status_code=400, detail=f"Cannot pay against purchase order {po.po_number}: nothing was received on it (status '{po.status}').")
+            po_open = _po_received_value(po) - D(po.paid_amount)
+            if amt > po_open:
+                raise HTTPException(status_code=400, detail=f"Payment exceeds what is still owed on {po.po_number} ({float(max(po_open, Decimal('0'))):.2f} EGP). Pay on account without a PO for the rest.")
 
+        pay_branch = payload.branch_id or current_user.branch_id
+        if pay_branch is None:
+            main_b = db.query(Branch).filter(Branch.is_main == True).first()
+            pay_branch = main_b.id if main_b else None
+        if pay_branch is not None and not db.query(Branch.id).filter(Branch.id == pay_branch).first():
+            raise HTTPException(status_code=404, detail="Branch not found.")
         pay = SupplierPayment(
+            branch_id=pay_branch,
             supplier_id=payload.supplier_id,
             purchase_order_id=payload.purchase_order_id,
             amount=money_float(amt),
@@ -746,10 +1274,8 @@ def record_supplier_payment(
         )
         db.add(pay)
         sup.balance_due = money_float(max(Decimal("0"), D(sup.balance_due) - amt))
-        if payload.purchase_order_id:
-            po = db.query(PurchaseOrder).filter(PurchaseOrder.id == payload.purchase_order_id).first()
-            if po:
-                po.paid_amount = money_float(D(po.paid_amount) + amt)
+        if po is not None:
+            po.paid_amount = money_float(D(po.paid_amount) + amt)
 
         log_audit(db, "SUPPLIER_PAYMENT", "supplier", str(sup.id), f"Paid {float(amt):.2f} EGP to {sup.name_en}", user=current_user)
         db.commit()
@@ -762,32 +1288,47 @@ def record_supplier_payment(
 @router.get("/api/customers")
 def list_customers(
     search: str = Query(default=""),
+    limit: Optional[int] = Query(default=None, ge=1, le=1000),  # no limit = the whole list, which the POS picker filters client side
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     q = db.query(Customer).filter(Customer.is_active == True)
-    if search.strip():
-        like = f"%{search.strip()}%"
-        q = q.filter(
-            or_(
-                Customer.name_en.ilike(like),
-                Customer.name_ar.ilike(like),
-                Customer.phone.ilike(like),
-            )
-        )
-    customers = q.order_by(Customer.name_en.asc()).all()
-    can_view_clinical = current_user.role in ("admin", "pharmacist")
+    term = normalize_query(search)
+    if term:
+        like = f"%{escape_like(term)}%"
+        import re as _re
+        conds = [c.ilike(like, escape="\\") for c in (Customer.name_en, Customer.name_ar, Customer.phone, Customer.address)]
+        # Customer code = sequential number (the id: 1, 2, 3...): searching "7" finds customer #7 exactly
+        m_code = _re.match(r"^\s*#?0*(\d+)\s*$", term, _re.I)
+        if m_code:
+            conds.append(Customer.id == int(m_code.group(1)))
+        q = q.filter(or_(*conds))
+    # id as the tie-breaker keeps pages stable when two customers share a name
+    customers = q.order_by(Customer.name_en.asc(), Customer.id.asc()).offset(offset)
+    customers = (customers.limit(limit) if limit else customers).all()
+    can_view_clinical = has_role(current_user, "admin", "pharmacist")
+
+    # one grouped query for the whole page instead of a count+sum per customer
+    ids = [c.id for c in customers]
+    totals = {}
+    for i in range(0, len(ids), 500):  # chunks keep the IN list under SQLite's bind-variable limit
+        for cid, n, t in (
+            db.query(Sale.customer_id, func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
+            .filter(Sale.customer_id.in_(ids[i:i + 500]), Sale.status == "completed")
+            .group_by(Sale.customer_id)
+            .all()
+        ):
+            totals[cid] = (n, t)
 
     out = []
     for c in customers:
-        stats = (
-            db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
-            .filter(Sale.customer_id == c.id, Sale.status == "completed")
-            .first()
-        )
+        stats = totals.get(c.id, (0, 0))
         out.append(
             {
                 "id": c.id,
+                "etag": customer_etag(c),
+                "code": str(c.id),
                 "name_en": c.name_en,
                 "name_ar": c.name_ar,
                 "phone": c.phone,
@@ -829,12 +1370,20 @@ def update_customer(
     payload: CustomerUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    if_match: Optional[str] = Header(default=None),
 ):
-    cust = db.query(Customer).filter(Customer.id == customer_id).first()
+    with WRITE_LOCK:
+        return _update_customer_locked(customer_id, payload, db, current_user, if_match)
+
+
+def _update_customer_locked(customer_id, payload, db, current_user, if_match):
+    cust = db.query(Customer).filter(Customer.id == customer_id).with_for_update().first()
     if not cust:
         raise HTTPException(status_code=404, detail="Customer not found.")
+    if not if_match_ok(if_match, customer_etag(cust)):
+        raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
     data = payload.model_dump(exclude_unset=True)
-    if current_user.role not in ("admin", "pharmacist"):
+    if not has_role(current_user, "admin", "pharmacist"):
         if "debt_balance" in data:
             raise HTTPException(status_code=403, detail="Only administrators or pharmacists can modify customer debt balances.")
         data.pop("allergies", None)
@@ -845,7 +1394,7 @@ def update_customer(
     log_audit(db, "CUSTOMER_UPDATED", "customer", str(cust.id), f"Updated fields: {', '.join(data.keys())}", user=current_user)
     db.commit()
     db.refresh(cust)
-    return cust
+    return _row_with_etag(cust, customer_etag(cust))
 
 
 @router.get("/api/customers/{customer_id}/purchases")
@@ -877,3 +1426,61 @@ def customer_purchases(
         }
         for s in sales
     ]
+
+
+
+# =========================
+# DELIVERY DRIVERS
+# =========================
+from pydantic import BaseModel as _BM
+
+
+class _DriverIn(_BM):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+def _driver_out(d: Driver) -> dict:
+    return {"id": d.id, "name": d.name, "phone": d.phone or "", "is_active": bool(d.is_active)}
+
+
+@router.get("/api/drivers")
+def list_drivers(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return [_driver_out(d) for d in db.query(Driver).order_by(Driver.is_active.desc(), Driver.name.asc()).all()]
+
+
+@router.post("/api/drivers")
+def create_driver(payload: _DriverIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    if not has_role(current_user, "admin", "pharmacist"):
+        raise HTTPException(status_code=403, detail="Only administrators or pharmacists can manage drivers.")
+    name = (payload.name or "").strip()
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="اسم السائق مطلوب.")
+    d = Driver(name=name[:140], phone=(payload.phone or "").strip()[:40], is_active=True)
+    db.add(d)
+    db.commit()
+    db.refresh(d)
+    log_audit(db, "DRIVER_CREATED", "driver", str(d.id), f"{d.name} {d.phone}", user=current_user)
+    db.commit()
+    return _driver_out(d)
+
+
+@router.put("/api/drivers/{driver_id}")
+def update_driver(driver_id: int, payload: _DriverIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    if not has_role(current_user, "admin", "pharmacist"):
+        raise HTTPException(status_code=403, detail="Only administrators or pharmacists can manage drivers.")
+    d = db.query(Driver).filter(Driver.id == driver_id).first()
+    if not d:
+        raise HTTPException(status_code=404, detail="Driver not found.")
+    if payload.name is not None and len(payload.name.strip()) >= 2:
+        d.name = payload.name.strip()[:140]
+    if payload.phone is not None:
+        d.phone = payload.phone.strip()[:40]
+    if payload.is_active is not None:
+        d.is_active = payload.is_active
+    db.commit()
+    db.refresh(d)
+    log_audit(db, "DRIVER_UPDATED", "driver", str(d.id), f"{d.name} {d.phone} active={d.is_active}", user=current_user)
+    db.commit()
+    return _driver_out(d)

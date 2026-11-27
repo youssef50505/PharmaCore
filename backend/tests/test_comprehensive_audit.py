@@ -32,7 +32,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 import app.database as db_mod
-import app.routers.admin as admin_router_mod
+import app.routers.backup_api as backup_router_mod
 from app.database import Base, SessionLocal, engine
 from app.models import (
     AuditLog,
@@ -52,12 +52,12 @@ from app.models import (
 )
 from app.seed import seed_database
 from app.main import app
+from app import clock
 
 # Redirect backup paths strictly to temp directory so production backups are never touched
 db_mod.DB_PATH = TEST_DB_PATH
 db_mod.BACKUP_DIR = TEST_BACKUP_DIR
-admin_router_mod.DB_PATH = TEST_DB_PATH
-admin_router_mod.BACKUP_DIR = TEST_BACKUP_DIR
+backup_router_mod.BACKUP_DIR = TEST_BACKUP_DIR
 
 import asyncio
 import uvicorn
@@ -284,7 +284,7 @@ class ComprehensivePharmacyAuditTests(unittest.TestCase):
                 "medicine_id": med_id,
                 "branch_id": 1,
                 "batch_number": "EXP-TEST-01",
-                "expiry_date": (date.today() - timedelta(days=5)).isoformat(),
+                "expiry_date": (clock.today() - timedelta(days=5)).isoformat(),
                 "quantity": 10,
                 "purchase_price": 20.0,
             },
@@ -679,8 +679,13 @@ class ComprehensivePharmacyAuditTests(unittest.TestCase):
         fname = json.loads(bk)["filename"]
         before_count = len(json.loads(SERVER.req("/api/security/backups", token=self.admin_tok)[1]))
 
+        # Restore requires the exact filename echoed back as confirmation.
         st_r, r_body = SERVER.req(f"/api/security/restore/{fname}", "POST", {}, token=self.admin_tok)
+        self.assertEqual(st_r, 409, r_body)
+        st_r, r_body = SERVER.req(f"/api/security/restore/{fname}", "POST", {"confirm": fname}, token=self.admin_tok)
         self.assertEqual(st_r, 200, r_body)
+        # A restore ends every earlier session: sign in again for the tests that follow.
+        type(self).admin_tok = SERVER.login("admin", "admin123")
         after_count = len(json.loads(SERVER.req("/api/security/backups", token=self.admin_tok)[1]))
         self.assertGreater(after_count, before_count, "BUG: Restore overwrote live DB without creating a pre-restore safety backup!")
 
@@ -707,7 +712,7 @@ class ComprehensivePharmacyAuditTests(unittest.TestCase):
         """Insert 500 extra medicines + batches and measure API response times under 10 concurrent clients."""
         db = SessionLocal()
         try:
-            today = date.today()
+            today = clock.today()
             new_meds = []
             for i in range(500):
                 new_meds.append(

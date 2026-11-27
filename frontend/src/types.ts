@@ -1,4 +1,15 @@
-export type Role = 'admin' | 'pharmacist' | 'cashier' | 'inventory_manager';
+export type Role = 'admin' | 'pharmacist' | 'assistant' | 'delivery';
+
+export interface Permissions {
+  pages: string[];
+  see_profit: boolean;
+  close_shift: boolean;
+  see_expected_cash: boolean;
+  manage_staff: boolean;
+  view_staff: boolean;
+  purchases: boolean;
+  finance: boolean;
+}
 
 export interface AuthUser {
   id: number;
@@ -10,6 +21,7 @@ export interface AuthUser {
   branch_name_en: string;
   branch_name_ar: string;
   email: string;
+  permissions?: Permissions;
 }
 
 export interface BranchItem {
@@ -22,6 +34,7 @@ export interface BranchItem {
   manager_name: string;
   is_main: boolean;
   is_active: boolean;
+  etag?: string;
   total_sales: number;
   total_transactions: number;
   active_stock_units: number;
@@ -60,6 +73,9 @@ export interface MedicineItem {
   min_stock: number;
   storage_requirements: string;
   image_url: string;
+  strips_per_box: number;
+  tablets_per_strip: number;
+  available_tablets: number;
   requires_prescription: boolean;
   is_active: boolean;
   available_quantity: number;
@@ -97,6 +113,14 @@ export interface SaleRecord {
   loyalty_points_earned: number;
   loyalty_points_redeemed: number;
   notes: string;
+  customer_name?: string;
+  customer_phone?: string;
+  customer_address?: string;
+  customer_code?: string;
+  order_type?: string;
+  driver_id?: number | null;
+  driver_name?: string;
+  wallet_fee?: number;
   created_at: string;
   items: {
     id: number;
@@ -105,10 +129,12 @@ export interface SaleRecord {
     medicine_name_ar: string;
     batch_number: string;
     quantity: number;
+    unit?: string;
     unit_price: number;
     unit_cost: number;
     discount_amount: number;
     line_total: number;
+    returned_quantity?: number;
   }[];
 }
 
@@ -121,6 +147,7 @@ export interface NotificationItem {
   category: string;
   severity: 'critical' | 'warning' | 'info';
   is_read: boolean;
+  branch_id?: number | null;
   created_at: string;
 }
 
@@ -134,9 +161,16 @@ export type PageId =
   | 'customers'
   | 'finance'
   | 'employees'
+  | 'shifts'
+  | 'hours'
+  | 'advances'
+  | 'rota'
   | 'reports'
   | 'notifications'
   | 'barcodes'
   | 'branches'
   | 'security'
-  | 'settings';
+  | 'settings'
+  | 'digest';
+
+

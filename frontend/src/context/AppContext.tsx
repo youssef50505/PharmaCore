@@ -1,7 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiRequest, getStoredToken, setStoredToken } from '../api';
+import { apiRequest, clearEtags, getStoredToken, setActiveUserId, setStoredToken } from '../api';
 import { formatEGP, Lang, pickLang, translate } from '../i18n';
 import { AuthUser, BranchItem, PageId } from '../types';
+import { restoreDrafts, stashDrafts } from '../userDrafts';
 
 interface Toast {
   id: number;
@@ -27,17 +28,26 @@ interface AppContextValue {
   refreshGlobal: () => Promise<void>;
   loginSuccess: (token: string, user: AuthUser) => void;
   logout: () => void;
+  switchUser: (userId: number, cred: { pin?: string; password?: string }) => Promise<void>;
   notify: (message: string, type?: 'success' | 'error' | 'info') => void;
   posQuickBarcode: string | null;
   setPosQuickBarcode: (code: string | null) => void;
 }
+
+// First page a user may open (the delivery role has only "hours").
+const firstPage = (u: AuthUser | null): PageId => {
+  const pages = u?.permissions?.pages;
+  if (!pages || pages.includes('dashboard')) return 'dashboard';
+  return (pages[0] as PageId) || 'hours';
+};
 
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') as Lang) || 'en');
+  // Arabic-first product: a brand-new browser starts in Arabic; the toggle persists per browser.
+  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar'));
   const [page, setPage] = useState<PageId>('dashboard');
   const [branches, setBranches] = useState<BranchItem[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
@@ -91,6 +101,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const me = await apiRequest<AuthUser>('/api/auth/me');
         setUser(me);
+        setPage(firstPage(me));
         await refreshGlobal();
       } catch {
         setStoredToken(null);
@@ -102,26 +113,104 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     init();
 
     const onUnauthorized = () => {
-      setUser(null);
+      setUser((prev) => {
+        stashDrafts(prev?.id);
+        return null;
+      });
+    };
+    // Another tab switched the person on this shared device: show who is really logged in now.
+    const onMismatch = async () => {
+      try {
+        const me = await apiRequest<AuthUser>('/api/auth/me');
+        setActiveUserId(me.id);
+        setUser(me);
+        setPage(firstPage(me));
+        notify(translate(localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar', 'user_changed_notice'), 'error');
+      } catch {
+        setUser(null);
+      }
     };
     window.addEventListener('pharmacore:unauthorized', onUnauthorized);
-    return () => window.removeEventListener('pharmacore:unauthorized', onUnauthorized);
-  }, [refreshGlobal]);
+    window.addEventListener('pharmacore:user-mismatch', onMismatch);
+    return () => {
+      window.removeEventListener('pharmacore:unauthorized', onUnauthorized);
+      window.removeEventListener('pharmacore:user-mismatch', onMismatch);
+    };
+  }, [refreshGlobal, notify]);
+
+  useEffect(() => {
+    setActiveUserId(user ? user.id : null);
+  }, [user]);
+
+  // Keep the bell badge and branch figures fresh: poll once a minute while the tab is visible, and
+  // refetch the moment the tab gets focus or becomes visible again (a cashier leaves the tab open all day).
+  const signedIn = !!user;
+  useEffect(() => {
+    if (!signedIn) return;
+    const tick = () => { if (!document.hidden) refreshGlobal(); };
+    const onVisible = () => { if (!document.hidden) refreshGlobal(); };
+    const id = window.setInterval(tick, 60_000);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    // signed out in another tab: this tab must not keep showing a session that is gone
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'pharmacore_token' && !e.newValue) window.dispatchEvent(new Event('pharmacore:unauthorized'));
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [signedIn, refreshGlobal]);
 
   const loginSuccess = useCallback(
     (token: string, u: AuthUser) => {
       setStoredToken(token);
+      restoreDrafts(u.id);
       setUser(u);
-      setPage('dashboard');
+      setPage(firstPage(u));
+      setSelectedBranchId(null);
+      clearEtags();
+      refreshGlobal();
+    },
+    [refreshGlobal]
+  );
+
+  const userRef = React.useRef<AuthUser | null>(null);
+  userRef.current = user;
+
+  const switchUser = useCallback(
+    async (userId: number, cred: { pin?: string; password?: string }) => {
+      const res = await apiRequest<{ access_token: string; user: AuthUser }>('/api/auth/switch', {
+        method: 'POST',
+        body: JSON.stringify({ user_id: userId, ...cred }),
+      });
+      stashDrafts(userRef.current?.id);
+      setStoredToken(res.access_token);
+      restoreDrafts(res.user.id);
+      setUser(res.user);
+      setPage(firstPage(res.user));
+      setSelectedBranchId(null);
+      clearEtags();
       refreshGlobal();
     },
     [refreshGlobal]
   );
 
   const logout = useCallback(() => {
+    stashDrafts(userRef.current?.id);
+    // Tell the server so the work session (and the counted hours) ends now, not at the idle sweep.
+    const token = getStoredToken();
+    if (token) {
+      fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(() => {});
+    }
     setStoredToken(null);
     setUser(null);
     setPage('dashboard');
+    setSelectedBranchId(null);
+    clearEtags();
   }, []);
 
   const t = useCallback((k: string) => translate(lang, k), [lang]);
@@ -148,6 +237,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshGlobal,
         loginSuccess,
         logout,
+        switchUser,
         notify,
         posQuickBarcode,
         setPosQuickBarcode,
@@ -155,10 +245,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     >
       {children}
       {/* Global Toast Stack */}
-      <div className="fixed bottom-4 end-4 z-50 flex flex-col gap-2 max-w-sm">
+      <div role="status" aria-live="polite" className="fixed bottom-4 end-4 z-50 flex flex-col gap-2 max-w-sm">
         {toasts.map((toast) => (
           <div
             key={toast.id}
+            role={toast.type === 'error' ? 'alert' : undefined}
             className={`px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white transition-all ${
               toast.type === 'error'
                 ? 'bg-rose-600'

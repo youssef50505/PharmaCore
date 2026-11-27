@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+import os
 import random
 from sqlalchemy.orm import Session
 from .models import (
@@ -17,18 +18,44 @@ from .models import (
     SequenceCounter,
     StockMovement,
     Supplier,
+    SupplierPayment,
     SystemSetting,
     User,
 )
 from .security import hash_password
+from . import clock
+
+
+def _demo_enabled() -> bool:
+    return os.getenv("PHARMACORE_DEMO_DATA", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _seed_minimal(db: Session):
+    """Headless production start: one main branch and one owner account, only when
+    PHARMACORE_ADMIN_PASSWORD is set explicitly. Without it the database stays empty and the
+    first-run wizard (POST /api/setup/bootstrap, see docs/security-production.md) creates the
+    pharmacy, branch and owner from the UI - no generated passwords in logs."""
+    pwd = os.getenv("PHARMACORE_ADMIN_PASSWORD", "").strip()
+    if not pwd:
+        print("[PharmaCore] Fresh production database: open the app to complete the first-run setup wizard.", flush=True)
+        return
+    branch = Branch(name_en="Main Branch", name_ar="الفرع الرئيسي", code="BR-MAIN-01", is_main=True)
+    db.add(branch)
+    db.flush()
+    db.add(User(username="admin", full_name_en="Owner", full_name_ar="المدير العام", password_hash=hash_password(pwd),
+                role="admin", branch_id=branch.id, shift_schedule="Full Day (09:00 - 18:00)"))
+    db.commit()
 
 
 def seed_database(db: Session):
     if db.query(Branch).first():
         return
+    if not _demo_enabled():
+        _seed_minimal(db)
+        return
 
-    today = date.today()
-    now = datetime.now()
+    today = clock.today()
+    now = clock.now()
 
     # 1. Branches
     branches = [
@@ -97,7 +124,7 @@ def seed_database(db: Session):
             email="omar@pharmacore.eg",
             phone="01001234503",
             password_hash=hash_password("cash123"),
-            role="cashier",
+            role="assistant",
             branch_id=b_main.id,
             salary=7500.0,
             shift_schedule="Evening (16:00 - 00:00)",
@@ -109,7 +136,7 @@ def seed_database(db: Session):
             email="mona@pharmacore.eg",
             phone="01001234504",
             password_hash=hash_password("inv123"),
-            role="inventory_manager",
+            role="pharmacist",
             branch_id=b_maadi.id,
             salary=10500.0,
             shift_schedule="Morning (08:30 - 16:30)",
@@ -118,6 +145,18 @@ def seed_database(db: Session):
     db.add_all(users)
     db.flush()
     u_admin, u_pharma, u_cashier, u_inv = users
+    db.add_all([
+        User(username="shift", full_name_en="Dr. Omar Fathy", full_name_ar="د. عمر فتحي", email="omar@pharmacore.eg",
+             phone="01001234505", password_hash=hash_password("shift123"), role="pharmacist",
+             branch_id=b_main.id, salary=15000.0, shift_schedule="Morning (09:00 - 17:00)"),
+        User(username="assistant", full_name_en="Nour Ali", full_name_ar="نور علي", email="nour@pharmacore.eg",
+             phone="01001234506", password_hash=hash_password("assist123"), role="assistant",
+             branch_id=b_main.id, salary=7500.0, shift_schedule="Evening (15:00 - 23:00)"),
+        User(username="delivery", full_name_en="Karim Samir", full_name_ar="كريم سمير", email="karim@pharmacore.eg",
+             phone="01001234507", password_hash=hash_password("deliver123"), role="delivery",
+             branch_id=b_main.id, salary=5000.0, shift_schedule="Evening (15:00 - 23:00)"),
+    ])
+    db.flush()
 
     # 3. Suppliers
     suppliers = [
@@ -130,7 +169,7 @@ def seed_database(db: Session):
             address="Smart Village, Giza, Egypt",
             tax_id="EG-204-889-110",
             payment_terms="Net 30",
-            balance_due=14850.0,
+            balance_due=6836.0,
         ),
         Supplier(
             name_en="United Company of Pharmacists (UCP)",
@@ -471,7 +510,7 @@ def seed_database(db: Session):
         supplier_id=s_ibn.id,
         branch_id=b_main.id,
         status="received",
-        total_amount=14850.0,
+        total_amount=14836.0,
         paid_amount=8000.0,
         order_date=today - timedelta(days=10),
         expected_date=today - timedelta(days=7),
@@ -502,7 +541,7 @@ def seed_database(db: Session):
         supplier_id=s_ucp.id,
         branch_id=b_main.id,
         status="pending",
-        total_amount=12250.0,
+        total_amount=12430.0,
         paid_amount=0.0,
         order_date=today - timedelta(days=1),
         expected_date=today + timedelta(days=2),
@@ -515,6 +554,18 @@ def seed_database(db: Session):
         ],
     )
     db.add_all([po1, po2])
+    db.flush()
+    db.add(
+        SupplierPayment(
+            supplier_id=s_ibn.id,
+            purchase_order_id=po1.id,
+            amount=8000.0,
+            payment_method="bank_transfer",
+            reference_no="TRF-IBN-0101",
+            notes=f"Partial payment for PO-{today.year}-0101",
+            paid_by=u_admin.id,
+        )
+    )
 
     # 9. Operating Expenses
     expenses = [
@@ -533,7 +584,7 @@ def seed_database(db: Session):
                 branch_id=u.branch_id or b_main.id,
                 work_date=today,
                 check_in=now,
-                shift_name="Morning" if u.role != "cashier" else "Evening",
+                shift_name="Morning" if u.username != "cashier" else "Evening",
                 status="present",
             )
         )
@@ -625,8 +676,15 @@ def seed_database(db: Session):
         "phone": "19011",
         "tax_number": "EG-774-552-901",
         "default_language": "en",
+        # Shared single-device mode (session-based attendance). See docs/shared-device-sessions-contract.md
+        "shared_device_mode": "false",        # one computer: login = check-in, logout/switch/idle = check-out
+        "session_pin_required": "false",      # ask for the user's PIN on switch/unlock (lane B)
+        "session_idle_lock_minutes": "10",    # lock the counted session after this much idle time
+        "session_idle_grace_minutes": "2",    # counted up to last activity + grace on idle close
+        "session_max_hours": "14",            # longer open session is treated as a forgotten logout
     }
     for k, v in default_settings.items():
         db.add(SystemSetting(key=k, value=v))
 
     db.commit()
+

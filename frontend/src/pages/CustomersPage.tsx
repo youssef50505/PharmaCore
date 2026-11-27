@@ -1,7 +1,11 @@
+import { na } from '../na';
 import React, { useEffect, useState } from 'react';
-import { Search, Plus, Award, Shield, Calendar, History, X } from 'lucide-react';
+import { Search, Plus, Award, Shield, Calendar, History, X, MapPin } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatDate } from '../i18n';
+import { useSubmitGuard } from '../useSubmitGuard';
+import { useAbortSignal } from '../useAbortSignal';
 
 export const CustomersPage: React.FC = () => {
   const { lang, pick, money, notify } = useApp();
@@ -10,9 +14,10 @@ export const CustomersPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [historyCust, setHistoryCust] = useState<any>(null);
   const [purchases, setPurchases] = useState<any[]>([]);
+  const guard = useSubmitGuard();
+  const nextSignal = useAbortSignal();
   const [form, setForm] = useState({
     name_en: '',
-    name_ar: '',
     phone: '',
     email: '',
     address: '',
@@ -23,35 +28,48 @@ export const CustomersPage: React.FC = () => {
   });
 
   const load = async () => {
+    const signal = nextSignal();
     const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
-    const data = await apiRequest<any[]>(`/api/customers${qs}`);
-    setCustomers(data);
+    try {
+      const data = await apiRequest<any[]>(`/api/customers${qs}`, { signal });
+      if (!signal.aborted) setCustomers(data);
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted) return;
+      notify(err.message, 'error');
+    }
   };
 
   useEffect(() => {
     load();
   }, [search]);
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    return guard(async () => {
     try {
       await apiRequest('/api/customers', {
         method: 'POST',
-        body: JSON.stringify({ ...form, next_refill_date: form.next_refill_date || null }),
+        body: JSON.stringify({ ...form, email: form.email.trim() || 'N/A', allergies: form.allergies.trim() || 'N/A', chronic_conditions: form.chronic_conditions.trim() || 'N/A', notes: form.notes.trim() || 'N/A', next_refill_date: form.next_refill_date || null }),
       });
       notify('Customer added');
       setModalOpen(false);
-      setForm({ name_en: '', name_ar: '', phone: '', email: '', address: '', allergies: '', chronic_conditions: '', notes: '', next_refill_date: '' });
+      setForm({ name_en: '', phone: '', email: '', address: '', allergies: '', chronic_conditions: '', notes: '', next_refill_date: '' });
       load();
     } catch (err: any) {
       notify(err.message, 'error');
     }
+    });
   };
 
   const openHistory = async (c: any) => {
     setHistoryCust(c);
-    const rows = await apiRequest<any[]>(`/api/customers/${c.id}/purchases`);
-    setPurchases(rows);
+    setPurchases([]);
+    try {
+      const rows = await apiRequest<any[]>(`/api/customers/${c.id}/purchases`);
+      setPurchases(rows);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
   };
 
   return (
@@ -62,7 +80,7 @@ export const CustomersPage: React.FC = () => {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={lang === 'ar' ? 'بحث باسم العميل أو رقم الهاتف...' : 'Search customers by name or phone...'}
+            placeholder={lang === 'ar' ? 'بحث بكود العميل أو الاسم أو التليفون أو العنوان...' : 'Search by code, name, phone or address...'}
             className="w-full ps-10 pe-4 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:border-teal-600"
           />
         </div>
@@ -81,13 +99,17 @@ export const CustomersPage: React.FC = () => {
             <div>
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="font-bold text-slate-900">{pick(c.name_en, c.name_ar)}</h3>
-                  <div className="text-xs font-mono text-slate-500 mt-0.5">{c.phone}</div>
+                  <h3 className="font-bold text-slate-900">{(c.name_en || c.name_ar)}</h3>
+                  <div className="text-xs font-mono text-slate-500 mt-0.5"><span className="inline-block px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 font-bold me-1.5">{c.code}</span>{c.phone}</div>
                 </div>
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
                   <Award className="w-3.5 h-3.5" />
                   {c.loyalty_points} pts
                 </span>
+              </div>
+              <div className="mt-2 flex items-start gap-1.5 text-xs font-semibold text-slate-700" dir="auto">
+                <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0 text-teal-700" />
+                {c.address ? c.address : <span className="text-rose-600">{lang === 'ar' ? 'لا يوجد عنوان، من فضلك أضفه' : 'No address on file'}</span>}
               </div>
 
               <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1.5 text-xs">
@@ -95,16 +117,18 @@ export const CustomersPage: React.FC = () => {
                   <Shield className="w-3.5 h-3.5 text-teal-600" />
                   {lang === 'ar' ? 'البيانات الصحية (محمية بالصلاحيات)' : 'Clinical Profile (Role-Protected)'}
                 </div>
-                <div><span className="text-slate-400">Allergies:</span> <span className="font-medium text-rose-700">{c.allergies || 'None'}</span></div>
-                <div><span className="text-slate-400">Chronic:</span> <span className="font-medium text-slate-700">{c.chronic_conditions || 'None'}</span></div>
+                <div><span className="text-slate-400">Allergies:</span> <span className="font-medium text-rose-700">{na(c.allergies)}</span></div>
+                <div><span className="text-slate-400">Chronic:</span> <span className="font-medium text-slate-700">{na(c.chronic_conditions)}</span></div>
               </div>
 
-              {c.next_refill_date && (
-                <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 text-xs font-semibold">
-                  <Calendar className="w-3.5 h-3.5" />
-                  {lang === 'ar' ? `موعد إعادة الصرف: ${c.next_refill_date}` : `Next Refill: ${c.next_refill_date}`}
-                </div>
-              )}
+              <div className="mt-2 text-xs text-slate-600 space-y-0.5">
+                <div><span className="text-slate-400">{lang === 'ar' ? 'الإيميل' : 'Email'}:</span> <span className="font-medium" dir="ltr">{na(c.email)}</span></div>
+                <div><span className="text-slate-400">{lang === 'ar' ? 'ملاحظات' : 'Notes'}:</span> <span className="font-medium">{na(c.notes)}</span></div>
+              </div>
+              <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 text-xs font-semibold">
+                <Calendar className="w-3.5 h-3.5" />
+                {lang === 'ar' ? `موعد إعادة الصرف: ${na(c.next_refill_date)}` : `Next Refill: ${na(c.next_refill_date)}`}
+              </div>
             </div>
 
             <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
@@ -133,14 +157,13 @@ export const CustomersPage: React.FC = () => {
               <button onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSave} className="grid grid-cols-2 gap-3 text-sm">
-              <input required placeholder="English Name *" value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="الاسم بالعربية" value={form.name_ar} onChange={(e) => setForm({ ...form, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required dir="auto" placeholder="اسم العميل (بالعربي) *" value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder="Phone Number *" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required dir="auto" placeholder="العنوان بالتفصيل (الشارع، المنطقة، المدينة) *" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
               <input placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder="Allergies (e.g. Penicillin)" value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder="Chronic Conditions" value={form.chronic_conditions} onChange={(e) => setForm({ ...form, chronic_conditions: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input type="date" value={form.next_refill_date} onChange={(e) => setForm({ ...form, next_refill_date: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder="Address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <div className="col-span-2 flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">Save Customer</button>
@@ -155,7 +178,7 @@ export const CustomersPage: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl w-full max-w-xl max-h-[80vh] overflow-y-auto p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">{pick(historyCust.name_en, historyCust.name_ar)} — Purchases</h3>
+              <h3 className="font-bold">{(historyCust.name_en || historyCust.name_ar)} — Purchases</h3>
               <button onClick={() => setHistoryCust(null)}><X className="w-5 h-5" /></button>
             </div>
             <div className="space-y-3">
@@ -165,7 +188,7 @@ export const CustomersPage: React.FC = () => {
                     <span className="font-mono text-teal-700">{p.invoice_number}</span>
                     <span>{money(p.total_amount)}</span>
                   </div>
-                  <div className="text-slate-400 mt-0.5">{new Date(p.created_at).toLocaleString()} • {p.payment_method.toUpperCase()}</div>
+                  <div className="text-slate-400 mt-0.5">{formatDate(p.created_at, lang, true)} • {p.payment_method.toUpperCase()}</div>
                   <div className="mt-2 space-y-1">
                     {p.items.map((it: any, i: number) => (
                       <div key={i} className="flex justify-between text-slate-600">
@@ -184,3 +207,4 @@ export const CustomersPage: React.FC = () => {
     </div>
   );
 };
+

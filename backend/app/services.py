@@ -1,20 +1,33 @@
 import io
-from datetime import date, datetime
+import re
+from pathlib import Path
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+import arabic_reshaper
+from bidi.algorithm import get_display
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
+from . import clock
 from .database import IS_SQLITE
 from .models import Medicine, MedicineBatch, Sale, SequenceCounter, SystemSetting
 
 TWOPLACES = Decimal("0.01")
+
+
+def payment_terms_days(terms: str) -> int:
+    """'Net 30' -> 30, 'Net 45' -> 45, 'Cash on Delivery' -> 0 (due on receipt)."""
+    m = re.search(r"(\d+)", terms or "")
+    return int(m.group(1)) if m else 0
 
 
 def D(val) -> Decimal:
@@ -32,10 +45,14 @@ def money_float(val: Decimal) -> float:
     return float(money_round(val))
 
 
+_PLAIN_NUMBER = re.compile(r"^[+-]?\d+(\.\d+)?$")
+
+
 def sanitize_csv_cell(value) -> str:
-    """Mitigate CSV / Excel Formula Injection (OWASP recommendation)."""
+    """Mitigate CSV / Excel Formula Injection (OWASP): prefix a cell that starts with = + - @ TAB CR with a
+    single quote. Plain numbers such as -50.00 are left alone, so negative amounts stay numbers in Excel."""
     s = str(value if value is not None else "")
-    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r") and not _PLAIN_NUMBER.match(s):
         return f"'{s}"
     return s
 
@@ -60,8 +77,18 @@ def get_settings_dict(db: Session) -> dict[str, str]:
     return {r.key: r.value for r in rows}
 
 
+MEDICINE_EDITABLE = ("name_en", "name_ar", "brand_name", "active_ingredient", "barcode", "category", "manufacturer", "dosage_form",
+                     "strength", "package_size", "purchase_price", "selling_price", "min_stock", "storage_requirements", "image_url",
+                     "requires_prescription", "strips_per_box", "tablets_per_strip", "is_active")
+
+
+def medicine_etag(med: Medicine) -> str:
+    from .concurrency import make_etag
+    return make_etag(med, MEDICINE_EDITABLE)
+
+
 def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
-    today = date.today()
+    today = clock.today()
     all_batches = med.batches or []
     if branch_id:
         batches = [b for b in all_batches if b.branch_id == branch_id]
@@ -85,6 +112,7 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
 
     return {
         "id": med.id,
+        "etag": medicine_etag(med),
         "name_en": med.name_en,
         "name_ar": med.name_ar,
         "brand_name": med.brand_name,
@@ -107,6 +135,13 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "min_stock": med.min_stock,
         "storage_requirements": med.storage_requirements,
         "image_url": med.image_url,
+        "strips_per_box": med.strips_per_box or 1,
+        "tablets_per_strip": med.tablets_per_strip or 1,
+        "available_tablets": sum(
+            b.quantity * tablets_per_box(med) + (b.loose_units or 0)
+            for b in batches
+            if b.status == "active" and b.expiry_date > today and (b.quantity > 0 or (b.loose_units or 0) > 0)
+        ),
         "requires_prescription": med.requires_prescription,
         "is_active": med.is_active,
         "available_quantity": available_qty,
@@ -137,11 +172,81 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
     }
 
 
+def tablets_per_box(med) -> int:
+    return max(1, med.strips_per_box or 1) * max(1, med.tablets_per_strip or 1)
+
+
+def unit_size(med, unit: str) -> int:
+    """How many tablets one selling unit holds. Raises ValueError for a unit this medicine cannot be sold in."""
+    tpb = tablets_per_box(med)
+    if unit == "box":
+        return tpb
+    if unit == "strip":
+        if (med.strips_per_box or 1) <= 1:
+            raise ValueError("This medicine is not sold by strip.")
+        return max(1, med.tablets_per_strip or 1)
+    if unit == "tablet":
+        if tpb <= 1:
+            raise ValueError("This medicine is not sold by tablet.")
+        return 1
+    raise ValueError("Unknown unit.")
+
+
+def allocate_fefo_tablets(
+    db: Session, med, branch_id: int, tablets_needed: int
+) -> List[Tuple[MedicineBatch, int]]:
+    """FEFO allocation in tablets. Opened boxes (loose tablets) are used first inside each batch."""
+    today = clock.today()
+    tpb = tablets_per_box(med)
+    q = (
+        db.query(MedicineBatch)
+        .filter(
+            MedicineBatch.medicine_id == med.id,
+            MedicineBatch.branch_id == branch_id,
+            MedicineBatch.status == "active",
+            MedicineBatch.expiry_date > today,
+        )
+        .order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc())
+    )
+    if not IS_SQLITE:
+        q = q.with_for_update()
+    batches = [b for b in q.all() if b.quantity > 0 or (b.loose_units or 0) > 0]
+    total = sum(b.quantity * tpb + (b.loose_units or 0) for b in batches)
+    if total < tablets_needed:
+        raise ValueError(
+            f"Insufficient non-expired stock (requested {tablets_needed} tablets, available {total}). Expired batches are blocked."
+        )
+    out: List[Tuple[MedicineBatch, int]] = []
+    remaining = tablets_needed
+    for b in batches:
+        if remaining <= 0:
+            break
+        take = min(b.quantity * tpb + (b.loose_units or 0), remaining)
+        out.append((b, take))
+        remaining -= take
+    return out
+
+
+def deduct_tablets(batch: MedicineBatch, tablets: int, tpb: int) -> None:
+    total = batch.quantity * tpb + (batch.loose_units or 0)
+    if tablets > total:
+        raise ValueError("Concurrent stock change detected: insufficient non-expired batch quantity.")
+    total -= tablets
+    batch.quantity = total // tpb
+    batch.loose_units = total % tpb
+
+
+def restore_tablets(batch: MedicineBatch, tablets: int, tpb: int) -> None:
+    total = batch.quantity * tpb + (batch.loose_units or 0) + tablets
+    batch.quantity = total // tpb
+    batch.loose_units = total % tpb
+
+
 def allocate_fefo_batches(
     db: Session, medicine_id: int, branch_id: int, qty_needed: int
 ) -> List[Tuple[MedicineBatch, int]]:
     """Allocate stock strictly from non-expired active batches ordered by earliest expiry (FEFO)."""
-    today = date.today()
+    today = clock.today()
     q = (
         db.query(MedicineBatch)
         .filter(
@@ -176,7 +281,7 @@ def allocate_fefo_batches(
 
 def atomic_deduct_batch(db: Session, batch_id: int, qty: int) -> None:
     """Atomic conditional stock deduction preventing negative quantities even under contention."""
-    today = date.today()
+    today = clock.today()
     res = db.execute(
         update(MedicineBatch)
         .where(
@@ -191,31 +296,79 @@ def atomic_deduct_batch(db: Session, batch_id: int, qty: int) -> None:
         raise ValueError("Concurrent stock change detected: insufficient non-expired batch quantity.")
 
 
-def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]]) -> bytes:
+_FONT_DIR = Path(__file__).resolve().parent / "fonts"
+_FONT_READY: Optional[bool] = None
+
+
+def _register_fonts() -> bool:
+    """Register a font with Arabic and Latin glyphs. False when the files are missing."""
+    global _FONT_READY
+    if _FONT_READY is None:
+        try:
+            pdfmetrics.registerFont(TTFont("PCSans", str(_FONT_DIR / "DejaVuSans.ttf")))
+            pdfmetrics.registerFont(TTFont("PCSans-Bold", str(_FONT_DIR / "DejaVuSans-Bold.ttf")))
+            pdfmetrics.registerFontFamily("PCSans", normal="PCSans", bold="PCSans-Bold")
+            _FONT_READY = True
+        except Exception:
+            _FONT_READY = False
+    return _FONT_READY
+
+
+def shape_ar(text: str) -> str:
+    """Join Arabic letters and put mixed Arabic/Latin text into visual order for the PDF."""
+    text = str(text)
+    if not re.search(r"[\u0600-\u06FF]", text):
+        return text
+    # Keep dates, times and amounts as one left-to-right run so 2026-11-27 does not flip.
+    text = re.sub(r"\d[\d:\-/.,]*", lambda m: "\u200e" + m.group() + "\u200e", text)
+    # Force an RTL paragraph: with auto detection, a string that starts with a number
+    # (e.g. "3 مرة، 25 دقيقة") resolves LTR and the units end up before their numbers.
+    return get_display(arabic_reshaper.reshape(text), base_dir="R").replace("\u200e", "")
+
+
+def _escape(text: str) -> str:
+    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en") -> bytes:
+    use_font = _register_fonts()
+    rtl = lang == "ar" and use_font
+    base_font = "PCSans" if use_font else "Helvetica"
+    bold_font = "PCSans-Bold" if use_font else "Helvetica-Bold"
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=28, rightMargin=28, topMargin=32, bottomMargin=28)
+    wide = len(headers) >= 9  # payroll/attendance sheets: landscape and smaller type so headers do not wrap
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4) if wide else A4, leftMargin=28, rightMargin=28, topMargin=32, bottomMargin=28)
     styles = getSampleStyleSheet()
+    align = TA_RIGHT if rtl else TA_LEFT
+    title_style = ParagraphStyle("t", parent=styles["Title"], fontName=bold_font, alignment=TA_RIGHT if rtl else TA_CENTER)
+    sub_style = ParagraphStyle("s", parent=styles["Normal"], fontName=base_font, alignment=align)
+    cell_style = ParagraphStyle("c", parent=styles["Normal"], fontName=base_font, fontSize=7.5 if wide else 8.5, leading=10 if wide else 11, alignment=align)
+    head_style = ParagraphStyle("h", parent=cell_style, fontName=bold_font, fontSize=7.5 if wide else 9, textColor=colors.white)
+
+    def fmt(x) -> str:
+        return _escape(shape_ar(x) if rtl else x)
+
     elements = [
-        Paragraph(f"<b>{title}</b>", styles["Title"]),
-        Paragraph(subtitle, styles["Normal"]),
+        Paragraph(f"<b>{fmt(title)}</b>" if not use_font else fmt(title), title_style),
+        Paragraph(fmt(subtitle), sub_style),
         Spacer(1, 14),
     ]
-
-    data = [headers] + rows
-    table = Table(data, repeatRows=1)
+    head = [Paragraph(fmt(h), head_style) for h in headers]
+    body = [[Paragraph(fmt(c), cell_style) for c in r] for r in rows]
+    if rtl:
+        head.reverse()
+        for r in body:
+            r.reverse()
+    table = Table([head] + body, repeatRows=1)
     table.setStyle(
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f766e")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("FONTSIZE", (0, 0), (-1, 0), 9),
-                ("FONTSIZE", (0, 1), (-1, -1), 8.5),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
                 ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ("LEFTPADDING", (0, 0), (-1, -1), 3 if wide else 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 3 if wide else 6),
                 ("TOPPADDING", (0, 0), (-1, -1), 5),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
             ]
@@ -254,10 +407,29 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
     return build_pdf_report(f"{pharmacy_name} — Sales Receipt", subtitle, headers, rows)
 
 
-def build_excel_report(sheet_name: str, headers: List[str], rows: List[List]) -> bytes:
+def _as_number(x):
+    """'1234.50' -> Decimal-exact float so Excel can sum it. Anything else stays text."""
+    if isinstance(x, str) and re.fullmatch(r"-?\d+(\.\d+)?", x.strip()):
+        return float(Decimal(x.strip()))
+    return x
+
+
+def build_excel_report(
+    sheet_name: str,
+    headers: List[str],
+    rows: List[List],
+    lang: str = "en",
+    money_cols: Optional[List[int]] = None,
+    text_cols: Optional[List[int]] = None,
+) -> bytes:
+    """money_cols are formatted #,##0.00. text_cols (barcodes, batch numbers, invoice numbers) stay text."""
+    money_cols = money_cols or []
+    text_cols = text_cols or []
     wb = Workbook()
     ws = wb.active
     ws.title = sheet_name[:31]
+    if lang == "ar":
+        ws.sheet_view.rightToLeft = True
 
     header_fill = PatternFill(start_color="0F766E", end_color="0F766E", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True)
@@ -268,9 +440,21 @@ def build_excel_report(sheet_name: str, headers: List[str], rows: List[List]) ->
         cell.fill = header_fill
         cell.font = header_font
         cell.alignment = Alignment(horizontal="center")
+    ws.freeze_panes = "A2"
 
     for r in rows:
-        ws.append([sanitize_csv_cell(x) if isinstance(x, str) else x for x in r])
+        out = []
+        for i, x in enumerate(r):
+            if isinstance(x, str):
+                num = _as_number(x) if i not in text_cols else x
+                x = num if not isinstance(num, str) else sanitize_csv_cell(x)
+            out.append(x)
+        ws.append(out)
+    for i in money_cols:
+        for row in ws.iter_rows(min_row=2, min_col=i + 1, max_col=i + 1):
+            for c in row:
+                if isinstance(c.value, (int, float)):
+                    c.number_format = "#,##0.00"
 
     for col in ws.columns:
         max_len = max((len(str(c.value or "")) for c in col), default=10)

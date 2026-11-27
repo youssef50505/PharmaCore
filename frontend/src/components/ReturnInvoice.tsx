@@ -1,0 +1,225 @@
+import React, { useEffect, useState } from 'react';
+import { Search, Trash2 } from 'lucide-react';
+import { apiRequest } from '../api';
+import { useApp } from '../context/AppContext';
+import { MedicineItem } from '../types';
+
+// Return invoice: the customer brings back any items, no old invoice needed.
+type Line = {
+  med: MedicineItem;
+  unit: 'box' | 'tablet';
+  qty: number;
+  price: string;
+  batchId: string; // batch id, or 'new'
+  batchNumber: string;
+  expiry: string;
+};
+
+const METHODS: { id: string; en: string; ar: string }[] = [
+  { id: 'cash', en: 'Cash', ar: 'كاش' },
+  { id: 'card', en: 'Visa', ar: 'فيزا' },
+  { id: 'instapay', en: 'InstaPay', ar: 'انستاباي' },
+  { id: 'wallet', en: 'Wallet', ar: 'محفظة' },
+];
+
+/** First thing wrong with the return lines, or null. Checked before the request so the cashier gets a clear message. */
+export function lineProblem(lines: { price: string; batchId: string; batchNumber: string; expiry: string }[]): { ar: string; en: string } | null {
+  for (const l of lines) {
+    const price = Number(l.price);
+    if (l.price.trim() === '' || !Number.isFinite(price) || price < 0) return { ar: 'السعر لازم يكون رقم صحيح من صفر أو أكتر', en: 'Price must be a number, zero or more' };
+    if (l.batchId === 'new' && (!l.batchNumber.trim() || !l.expiry)) return { ar: 'الباتش الجديد محتاج رقم باتش وتاريخ صلاحية', en: 'A new batch needs a batch number and an expiry date' };
+  }
+  return null;
+}
+
+export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> = ({ branchId, onDone }) => {
+  const { lang, notify, money, user } = useApp();
+  const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+  const canPrice = !!user && ['admin', 'shift_manager', 'pharmacist'].includes(user.role);
+
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState<MedicineItem[]>([]);
+  const [lines, setLines] = useState<Line[]>([]);
+  const [method, setMethod] = useState('cash');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (query.trim().length < 2) { setFound([]); return; }
+    let stale = false; // a slower answer for an older query must not replace the newer one
+    const t = setTimeout(() => {
+      apiRequest(`/api/medicines?branch_id=${branchId}&search=${encodeURIComponent(query.trim())}`)
+        .then((rows: MedicineItem[]) => { if (!stale) setFound(rows.slice(0, 8)); })
+        .catch(() => { if (!stale) setFound([]); });
+    }, 250);
+    return () => { stale = true; clearTimeout(t); };
+  }, [query, branchId]);
+
+  const tpb = (m: MedicineItem) => Math.max(1, (m.strips_per_box || 1) * (m.tablets_per_strip || 1));
+  const priceFor = (m: MedicineItem, unit: string) => (unit === 'tablet' ? m.selling_price / tpb(m) : m.selling_price);
+  const batchesOf = (m: MedicineItem) =>
+    (m.batches || []).filter((b) => b.branch_id === branchId && b.status === 'active' && b.days_left > 0);
+
+  const addMed = (m: MedicineItem) => {
+    const bs = batchesOf(m);
+    // newest expiry first is the usual batch a returned box came from
+    const pick = [...bs].sort((a, b) => (a.expiry_date < b.expiry_date ? 1 : -1))[0];
+    setLines((ls) => [
+      ...ls,
+      { med: m, unit: 'box', qty: 1, price: String(m.selling_price), batchId: pick ? String(pick.id) : 'new', batchNumber: '', expiry: '' },
+    ]);
+    setQuery('');
+    setFound([]);
+  };
+
+  const change = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, k) => (k === i ? { ...l, ...patch } : l)));
+  const total = lines.reduce((s, l) => s + (Number(l.price) || 0) * l.qty, 0);
+
+  const submit = async () => {
+    if (!lines.length) { notify(L('ضيف صنف للمرتجع', 'Add an item to return'), 'error'); return; }
+    const problem = lineProblem(lines);
+    if (problem) { notify(L(problem.ar, problem.en), 'error'); return; }
+    setBusy(true);
+    try {
+      const items = lines.map((l) => ({
+        medicine_id: l.med.id,
+        quantity: l.qty,
+        unit: l.unit,
+        unit_price: Number(l.price),
+        ...(l.batchId === 'new' ? { batch_number: l.batchNumber, expiry_date: l.expiry || undefined } : { batch_id: Number(l.batchId) }),
+      }));
+      const res = await apiRequest('/api/returns', {
+        method: 'POST',
+        body: JSON.stringify({ branch_id: branchId, items, refund_method: method, reason }),
+      });
+      notify(L(`تم المرتجع ${res.return_number} - رجّع ${money(res.refund_amount)}`, `Return ${res.return_number} saved - refund ${money(res.refund_amount)}`), 'success');
+      setLines([]);
+      setReason('');
+      onDone && onDone();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4">
+        <div className="flex items-center justify-between mb-2">
+          <h3 className="font-bold text-slate-900">{L('فاتورة مرتجع', 'Return invoice')}</h3>
+          <span className="text-xs text-slate-500">{L('ضيف أي صنف الزبون رجّعه، مش لازم فاتورة قديمة.', 'Add any item the customer brings back. No old invoice needed.')}</span>
+        </div>
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute top-3 start-3" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={L('ابحث بالاسم أو الباركود', 'Search by name or barcode')}
+            className="w-full border border-slate-300 rounded-xl ps-9 pe-3 py-2.5 text-sm"
+          />
+          {found.length > 0 && (
+            <div className="absolute z-20 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
+              {found.map((m) => (
+                <button key={m.id} onClick={() => addMed(m)} className="w-full text-start px-3 py-2 hover:bg-teal-50 flex justify-between text-sm cursor-pointer">
+                  <span>{lang === 'ar' ? m.name_ar || m.name_en : m.name_en}<span className="text-slate-400 text-xs"> {m.strength} {m.dosage_form}</span></span>
+                  <span className="font-semibold text-teal-700">{money(m.selling_price)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 text-xs text-slate-500">
+            <tr>
+              <th className="px-3 py-2 text-start">{L('الصنف', 'Item')}</th>
+              <th className="px-3 py-2 text-start">{L('الوحدة', 'Unit')}</th>
+              <th className="px-3 py-2 text-start">{L('الكمية', 'Qty')}</th>
+              <th className="px-3 py-2 text-start">{L('سعر الاسترداد', 'Refund price')}</th>
+              <th className="px-3 py-2 text-start">{L('الباتش / الصلاحية', 'Batch / Expiry')}</th>
+              <th className="px-3 py-2 text-end">{L('الإجمالي', 'Total')}</th>
+              <th className="px-3 py-2" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {lines.length === 0 && (
+              <tr><td colSpan={7} className="px-3 py-10 text-center text-slate-400">{L('ابحث عن الصنف وضيفه', 'Search for the item and add it')}</td></tr>
+            )}
+            {lines.map((l, i) => (
+              <tr key={i}>
+                <td className="px-3 py-2 font-semibold">{lang === 'ar' ? l.med.name_ar || l.med.name_en : l.med.name_en}</td>
+                <td className="px-3 py-2">
+                  <select
+                    value={l.unit}
+                    onChange={(e) => {
+                      const unit = e.target.value as 'box' | 'tablet';
+                      const p = priceFor(l.med, unit);
+                      change(i, { unit, price: String(Math.round(p * 100) / 100) });
+                    }}
+                    className="border border-slate-300 rounded-lg px-2 py-1 text-xs"
+                  >
+                    <option value="box">{L('علبة', 'Box')}</option>
+                    <option value="tablet">{L('قرص', 'Tablet')}</option>
+                  </select>
+                </td>
+                <td className="px-3 py-2">
+                  <input type="number" min={1} value={l.qty} onChange={(e) => change(i, { qty: Math.max(1, Math.floor(Number(e.target.value)) || 1) })} className="w-16 border border-slate-300 rounded-lg px-2 py-1 text-center" />
+                </td>
+                <td className="px-3 py-2">
+                  <input
+                    type="number" min={0} step="0.01" value={l.price} disabled={!canPrice}
+                    title={canPrice ? '' : L('تعديل السعر للصيدلي أو المدير بس', 'Only the pharmacist or owner can change the price')}
+                    onChange={(e) => change(i, { price: e.target.value })}
+                    className="w-24 border border-slate-300 rounded-lg px-2 py-1 disabled:bg-slate-100 disabled:text-slate-500"
+                  />
+                </td>
+                <td className="px-3 py-2">
+                  <select value={l.batchId} onChange={(e) => change(i, { batchId: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1 text-xs max-w-[180px]">
+                    {batchesOf(l.med).map((b) => (
+                      <option key={b.id} value={b.id}>{b.batch_number} - {b.expiry_date}</option>
+                    ))}
+                    <option value="new">{L('باتش جديد...', 'New batch...')}</option>
+                  </select>
+                  {l.batchId === 'new' && (
+                    <div className="flex gap-1 mt-1">
+                      <input value={l.batchNumber} onChange={(e) => change(i, { batchNumber: e.target.value })} placeholder={L('رقم الباتش', 'Batch no.')} className="w-24 border border-slate-300 rounded-lg px-2 py-1 text-xs" />
+                      <input type="date" value={l.expiry} onChange={(e) => change(i, { expiry: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1 text-xs" />
+                    </div>
+                  )}
+                </td>
+                <td className="px-3 py-2 text-end font-bold">{money((Number(l.price) || 0) * l.qty)}</td>
+                <td className="px-3 py-2 text-end">
+                  <button onClick={() => setLines(lines.filter((_, k) => k !== i))} className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer"><Trash2 className="w-4 h-4" /></button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-2">
+          <div className="text-xs font-semibold text-slate-500">{L('طريقة رد الفلوس', 'Refund method')}</div>
+          <div className="inline-flex rounded-xl bg-slate-100 p-1">
+            {METHODS.map((m) => (
+              <button key={m.id} onClick={() => setMethod(m.id)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${method === m.id ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-600'}`}>
+                {lang === 'ar' ? m.ar : m.en}
+              </button>
+            ))}
+          </div>
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={L('سبب المرتجع (اختياري)', 'Reason (optional)')} className="block w-72 border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+        </div>
+        <div className="text-end">
+          <div className="text-xs text-slate-500">{L('إجمالي المرتجع', 'Total refund')}</div>
+          <div className="text-2xl font-extrabold text-slate-900">{money(total)}</div>
+          <button onClick={submit} disabled={busy || !lines.length} className="mt-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer">
+            {L('تأكيد المرتجع', 'Confirm return')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

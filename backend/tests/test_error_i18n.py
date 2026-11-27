@@ -1,0 +1,126 @@
+"""Arabic error details for owner-owned routers (app/i18n.py + errors.py hook).
+
+English stays the default; Arabic only when the request asks for it via
+Accept-Language / X-UI-Lang. Status codes never change, and machine-code details
+the frontend pattern-matches keep working.
+"""
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_i18n_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'i18n.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.i18n import EXACT, translate_detail  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Shift, ShiftMember  # noqa: E402
+from app.seed import seed_database  # noqa: E402
+from support import login_headers  # noqa: E402
+
+AR = {"Accept-Language": "ar"}
+
+# Static details that are protocol codes, not user-facing sentences: never translated.
+SKIP_STRINGS = {
+    "attendance_managed_by_sessions",
+    "session_row_use_sessions_correct",
+    "muted must be a list of: ",
+}
+COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
+                   # admin.py was split into these; together they are the old admin.py surface
+                   "users.py", "backup_api.py", "settings_api.py", "audit.py", "branches.py", "finance_api.py",
+                   "notifications.py", "attendance.py", "reports.py"]
+
+
+def _has_arabic(s: str) -> bool:
+    return any("؀" <= ch <= "ۿ" for ch in s)
+
+
+class ErrorI18nTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            db.query(ShiftMember).delete()
+            db.query(Shift).delete()
+            db.commit()
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.h = login_headers(cls.c, {"admin": ("admin", "admin123"), "shift_manager": ("shift", "shift123")})
+
+    def test_english_is_the_default(self):
+        r = self.c.post("/api/shifts/999999/handover", json={"to_user_id": 1, "counted_cash": 0}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.json()["detail"], "Shift not found.")
+
+    def test_arabic_detail_on_accept_language(self):
+        r = self.c.post("/api/shifts/999999/handover", json={"to_user_id": 1, "counted_cash": 0}, headers={**self.h["admin"], **AR})
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.json()["detail"], "الشفت غير موجود.")
+
+    def test_arabic_detail_on_x_ui_lang(self):
+        r = self.c.post("/api/shifts/999999/handover", json={"to_user_id": 1, "counted_cash": 0}, headers={**self.h["admin"], "X-UI-Lang": "ar"})
+        self.assertEqual(r.json()["detail"], "الشفت غير موجود.")
+
+    def test_close_cycle_arabic_and_reason_prefix(self):
+        h = {**self.h["shift_manager"], **AR}
+        r = self.c.post("/api/shifts/open", json={"opening_cash": 100}, headers=h)
+        self.assertEqual(r.status_code, 200, r.text)
+        sid = r.json()["shift"]["id"] if "shift" in r.json() else r.json()["id"]
+        # wrong count -> 409, protocol prefix must survive translation
+        r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 50}, headers=h)
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertTrue(r.json()["detail"].startswith("reason_required"), r.json())
+        self.assertIn("الدرج", r.json()["detail"])
+        # with a reason it closes
+        r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 50, "difference_reason": "test reason"}, headers=h)
+        self.assertEqual(r.status_code, 200, r.text)
+        # closing again with a different count -> already closed, in Arabic (an identical repeat is the #325 double-submit replay)
+        r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 51, "difference_reason": "test reason"}, headers=h)
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["detail"], "الشفت ده مقفول بالفعل.")
+        # and in English without the header
+        r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 51, "difference_reason": "test reason"}, headers=self.h["shift_manager"])
+        self.assertEqual(r.json()["detail"], "This shift is already closed.")
+
+    def test_fstring_detail_translated(self):
+        r = self.c.post(
+            "/api/leaves",
+            json={"user_id": 1, "date_from": "2026-01-01", "date_to": "2026-04-30", "kind": "vacation"},
+            headers={**self.h["admin"], **AR},
+        )
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertIn("62", r.json()["detail"])
+        self.assertTrue(_has_arabic(r.json()["detail"]), r.json())
+
+    def test_machine_codes_pass_through(self):
+        for code in ("session_locked", "active_user_mismatch", "attendance_managed_by_sessions"):
+            self.assertEqual(translate_detail(code), code)
+        self.assertTrue(translate_detail("reason_required: the drawer does not match, write the reason.").startswith("reason_required"))
+
+    def test_catalog_covers_every_static_detail(self):
+        """Every plain English detail="..." in a covered router has an Arabic translation."""
+        routers_dir = Path(__file__).resolve().parent.parent / "app" / "routers"
+        missing = set()
+        for name in COVERED_ROUTERS:
+            src = (routers_dir / name).read_text(encoding="utf-8")
+            for s in re.findall(r'detail="([^"]+)"', src):
+                if _has_arabic(s) or s in SKIP_STRINGS:
+                    continue
+                if s not in EXACT:
+                    missing.add(f"{name}: {s}")
+        self.assertEqual(missing, set(), "missing Arabic translations:\n" + "\n".join(sorted(missing)))
+
+
+if __name__ == "__main__":
+    unittest.main()

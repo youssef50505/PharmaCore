@@ -1,0 +1,108 @@
+"""Owner KPI: today vs yesterday vs same day last week, payment split, top staff, shift variance. Owner only, read only."""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_kpi_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'kpi.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Sale, SaleItem, Shift, User  # noqa: E402
+from app.seed import seed_database  # noqa: E402
+from app import clock
+from support import login_headers  # noqa: E402
+
+
+def sale(db, n, user, when, total, method="cash", status="completed"):
+    db.add(Sale(invoice_number=f"K-{n}", branch_id=user.branch_id, cashier_id=user.id, subtotal=total, total_amount=total,
+                total_cost=total * 0.6, amount_paid=total, payment_method=method, status=status, created_at=when))
+
+
+class OwnerKpiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            db.query(SaleItem).delete()
+            db.query(Sale).delete()
+            cash = db.query(User).filter(User.username == "cashier").first()
+            ph = db.query(User).filter(User.username == "pharmacist").first()
+            cls.cash_id = cash.id
+            now = clock.now().replace(hour=12, minute=0, second=0, microsecond=0)
+            sale(db, 1, cash, now, 100, "cash")
+            sale(db, 2, cash, now, 50, "card")
+            sale(db, 3, ph, now, 250, "cash")
+            sale(db, 4, ph, now, 999, "cash", status="refunded")   # not counted
+            sale(db, 5, cash, now - timedelta(days=1), 200, "cash")  # yesterday
+            sale(db, 6, cash, now - timedelta(days=7), 80, "card")   # same day last week
+            admin = db.query(User).filter(User.role == "admin").first()
+            db.add(Shift(branch_id=admin.branch_id, opened_by=admin.id, opened_at=now - timedelta(hours=8), opening_cash=100,
+                         closed_by=admin.id, closed_at=now - timedelta(hours=1), expected_cash=500, counted_cash=490, difference=-10, status="closed"))
+            db.add(Shift(branch_id=admin.branch_id, opened_by=admin.id, opened_at=now - timedelta(days=1), opening_cash=100,
+                         closed_by=admin.id, closed_at=now - timedelta(days=1, hours=-6), expected_cash=300, counted_cash=305, difference=5, status="closed"))
+            db.commit()
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.h = login_headers(cls.c, {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123")})
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def test_numbers(self):
+        r = self.c.get("/api/kpi/owner", headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        d = r.json()
+        self.assertEqual(d["today"]["revenue"], 400.0)
+        self.assertEqual(d["today"]["invoices"], 3)
+        self.assertEqual(d["today"]["avg_ticket"], 133.33)
+        self.assertEqual(d["yesterday"]["revenue"], 200.0)
+        self.assertEqual(d["last_week"]["revenue"], 80.0)
+        self.assertEqual(d["vs_yesterday_pct"], 100.0)
+        self.assertEqual(d["vs_last_week_pct"], 400.0)
+        self.assertEqual(d["payment_split"]["cash"], 350.0)
+        self.assertEqual(d["payment_split"]["card"], 50.0)
+        self.assertEqual(d["payment_split"]["cash_pct"], 87.5)
+        top = d["top_staff"]
+        self.assertEqual(top[0]["total"], 250.0)  # pharmacist
+        self.assertEqual(top[1]["user_id"], self.cash_id)
+        self.assertEqual(top[1]["total"], 150.0)
+        sv = d["shift_variance"]
+        self.assertEqual(sv["closed_shifts"], 2)
+        self.assertEqual(sv["net_difference"], -5.0)
+        self.assertEqual(sv["shifts_with_difference"], 2)
+        self.assertEqual(sv["worst_difference"], -10.0)
+
+    def test_trend_and_refunds(self):
+        d = self.c.get("/api/kpi/owner", headers=self.h["admin"]).json()
+        trend = d["trend"]
+        self.assertEqual(len(trend), 7)
+        self.assertEqual(trend[-1]["revenue"], 400.0)       # today is the last point
+        self.assertEqual(trend[-2]["revenue"], 200.0)       # yesterday
+        self.assertEqual(trend[0]["revenue"], 0.0)          # 6 days ago; the 80 sale is 7 days ago, outside the window
+        self.assertEqual(d["refunds"]["today_count"], 1)
+        self.assertEqual(d["refunds"]["today_amount"], 999.0)
+
+    def test_zero_baseline_has_no_percent(self):
+        r = self.c.get("/api/kpi/owner", params={"branch_id": 99999}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(r.json()["vs_yesterday_pct"])
+        self.assertEqual(r.json()["today"]["revenue"], 0)
+
+    def test_owner_only(self):
+        self.assertEqual(self.c.get("/api/kpi/owner", headers=self.h["cashier"]).status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()
