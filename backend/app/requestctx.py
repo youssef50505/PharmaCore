@@ -6,6 +6,7 @@ rid. Error responses embed the same id as `request_id`, so a screenshot of a toa
 or an error body is enough to find the request in the server log.
 """
 import logging
+import os
 import time
 import uuid
 from contextvars import ContextVar
@@ -15,6 +16,9 @@ logger = logging.getLogger("pharmacore")
 _request_id: ContextVar[str] = ContextVar("request_id", default="")
 
 _SKIP_LOG = ("/api/health",)
+
+# requests slower than this get a WARNING line (same format) instead of INFO; tests override the attr
+SLOW_MS = float(os.getenv("PHARMACORE_SLOW_MS", "2000"))
 
 
 def current_request_id() -> str:
@@ -53,4 +57,7 @@ class RequestContextMiddleware:
             path = scope.get("path", "")
             if path not in _SKIP_LOG:
                 ms = (time.perf_counter() - t0) * 1000
-                logger.info("%s %s -> %s (%.0fms) rid=%s", scope.get("method", "?"), path, status[0], ms, rid)
+                if ms >= SLOW_MS:
+                    logger.warning("slow request: %s %s -> %s (%.0fms) rid=%s", scope.get("method", "?"), path, status[0], ms, rid)
+                else:
+                    logger.info("%s %s -> %s (%.0fms) rid=%s", scope.get("method", "?"), path, status[0], ms, rid)

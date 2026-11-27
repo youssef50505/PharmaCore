@@ -13,6 +13,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
+from ..guards import export_guard_dependency
 from ..models import AuditLog, Branch, Expense, Sale, Shift, SupplierPayment, User
 from ..permissions import can_see_expected_cash
 from ..security import get_current_user
@@ -160,7 +161,7 @@ def daily_closing_export(
     lang: str = Query(default="en", pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-):
+    _guard: None = Depends(export_guard_dependency)):
     _owner(current_user)
     d = build_closing(db, day or date.today(), _branch(db, branch_id))
     ar = lang == "ar"
