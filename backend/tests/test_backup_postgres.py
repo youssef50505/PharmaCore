@@ -46,11 +46,13 @@ class PgBackupUnitTests(unittest.TestCase):
         self.assertEqual(out, dest_holder["path"])
         out.unlink()
 
-    def test_pg_url_drops_sqlalchemy_driver_suffix(self):
+    def test_pg_conn_drops_driver_suffix_and_keeps_password_out_of_the_url(self):
         from sqlalchemy.engine import make_url
         fake = mock.Mock(url=make_url("postgresql+psycopg2://u:p@db:5432/x"))
         with mock.patch.object(backups, "engine", fake):
-            self.assertEqual(backups._pg_url(), "postgresql://u:p@db:5432/x")
+            url, env = backups._pg_conn()
+        self.assertEqual(url, "postgresql://u@db:5432/x")
+        self.assertEqual(env["PGPASSWORD"], "p")
 
     def test_pg_restore_drops_existing_objects(self):
         with mock.patch.object(backups.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:

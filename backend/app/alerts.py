@@ -6,7 +6,7 @@ Each rule can be switched off in Settings. A rule keeps one unread notification 
 from __future__ import annotations
 
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 

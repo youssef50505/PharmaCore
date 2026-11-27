@@ -28,3 +28,11 @@ Status: reviewed = read in full. PR = fix merged. Left = reason given.
 | payslip.py | yes | clean | - |
 | security.py | yes | `branch_scope` checks only top-level `*branch_id` keys of JSON bodies (nested ids rely on each endpoint's own check); hard-coded `"admin"` in a few spots | left: endpoints verified in the authz hunt (#358); owner-role migration |
 | requestctx.py, errors.py, session_hooks.py, dedupe.py, search.py, search_indexes.py | yes | clean | - |
+
+## Cleanup round 3 (no behaviour change)
+| File | Status | Notes |
+|---|---|---|
+| backups.py | reviewed, fixed | Removed dead `_pg_url` (test now covers `_pg_conn`, which keeps the password out of the URL); table names are quote-escaped in `inspect_backup`. Left: `pg_restore --list` parsing by column index is brittle. |
+| config_checks.py / envvars.py | refactor | `env_int`/`env_float` moved to `envvars.py` (one responsibility per module). |
+| config_checks, safe_upgrade, diagnostics | reviewed | clean |
+| unused imports | fixed | alerts, attribution, backups, diagnostics, go_live, guards, idempotency, integrity, models, payslip, permissions, requestctx, services, session_hours. `data_export` keeps `models` import on purpose (registers tables). |

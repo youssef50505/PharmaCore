@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app.config_checks import env_float, env_int  # noqa: E402
+from app.envvars import env_float, env_int  # noqa: E402
 
 
 class EnvVarTypes(unittest.TestCase):

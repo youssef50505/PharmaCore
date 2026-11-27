@@ -6,8 +6,7 @@ rid. Error responses embed the same id as `request_id`, so a screenshot of a toa
 or an error body is enough to find the request in the server log.
 """
 import logging
-import os
-from .config_checks import env_float
+from .envvars import env_float
 import time
 import uuid
 from contextvars import ContextVar
