@@ -84,6 +84,15 @@ export const IdleLock: React.FC = () => {
     if (cfg.on && !cfg.pinRequired) setMode('password');
   }, [cfg.on, cfg.pinRequired]);
 
+  // someone else switched in (from the lock screen or elsewhere): the lock belongs to the
+  // previous person's session, so drop it for the new person
+  const userId = user?.id;
+  useEffect(() => {
+    setLocked(false);
+    setSecret('');
+    setErr('');
+  }, [userId]);
+
   if (!cfg.on || !user || !locked) return null;
 
   const unlock = async (e: React.FormEvent) => {
@@ -158,8 +167,8 @@ export const IdleLock: React.FC = () => {
             <button type="button" onClick={() => window.dispatchEvent(new Event('pharmacore:switch-user'))} className="inline-flex items-center gap-1 text-slate-500 hover:text-teal-700 cursor-pointer">
               <UserRoundCog className="w-3.5 h-3.5" />{ar ? 'تبديل المستخدم' : 'Switch user'}
             </button>
-            <button type="button" onClick={logout} className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 cursor-pointer">
-              <LogOut className="w-3.5 h-3.5" />{t('logout')}
+            <button type="button" onClick={logout} title={ar ? 'تسجيل خروج وإيقاف احتساب ساعاتك' : 'Sign out and stop counting your hours'} className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 cursor-pointer">
+              <LogOut className="w-3.5 h-3.5" />{ar ? 'إنهاء شغلي' : 'End my work'}
             </button>
           </span>
         </div>

@@ -42,12 +42,24 @@ from ..schemas import (
     UserCreate,
     UserUpdate,
 )
-from ..permissions import OVERRIDE_KEYS, can_see_profit, effective_roles, is_owner, parse_override_list, permissions_for, valid_role
+from ..permissions import (
+    ALL_PAGES,
+    CAPABILITIES,
+    OVERRIDE_KEYS,
+    ROLES,
+    can_see_profit,
+    effective_roles,
+    is_owner,
+    parse_override_list,
+    permissions_for,
+    valid_role,
+)
 from ..settings_rules import audit_summary, validate_settings
 from ..alerts import MUTABLE_CATEGORIES, get_muted, scan_alerts, scan_if_due, set_muted, visible_notifications as _visible_notifications
 from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
 from ..services import (
     D,
+    get_settings_dict,
     allocate_fefo_batches,
     atomic_deduct_batch,
     build_excel_report,
@@ -402,9 +414,15 @@ def update_user(
         u.token_version = int(u.token_version or 0) + 1  # an admin reset ends the user's earlier sessions too
         u.pin_hash = ""  # and the quick-switch PIN: the person sets a new one
         u.pin_set_at = None
+        log_audit(db, "PASSWORD_RESET", "user", str(u.id),
+                  f"{current_user.username} reset the password for {u.username}; all sessions and the PIN were ended.",
+                  user=current_user, severity="warning")
+    watched = ("role", "branch_id", "is_active", "salary")
+    changes = [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
     for k, v in data.items():
         setattr(u, k, v)
-    log_audit(db, "USER_UPDATED", "user", str(u.id), f"Updated user {u.username}", user=current_user)
+    detail = f"Updated user {u.username}" + (": " + "; ".join(changes) if changes else f": {', '.join(sorted(data)) or 'no field changes'}")
+    log_audit(db, "USER_UPDATED", "user", str(u.id), detail, user=current_user)
     db.commit()
     return {"id": u.id, "username": u.username, "is_active": u.is_active}
 
@@ -620,6 +638,8 @@ def toggle_my_attendance(
     else:
         rec.check_out = None
         action = "reopened"
+    log_audit(db, f"ATTENDANCE_{action.upper()}", "user", str(current_user.id),
+              f"{current_user.username} {action} at {now:%H:%M}", user=current_user)
     db.commit()
     return {"action": action, "timestamp": now.isoformat()}
 
@@ -1712,6 +1732,7 @@ AUDIT_GROUPS = {
     "sessions": ("SESSION_",),
     "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "PO_"),
     "drivers": ("DRIVER_",),
+    "attendance": ("ATTENDANCE_",),
 }
 
 
@@ -2000,3 +2021,17 @@ def update_settings(
     log_audit(db, "SETTINGS_UPDATED", "settings", details=audit_summary(old, clean)[:480], user=current_user)
     db.commit()
     return {"status": "updated"}
+
+
+@router.get("/api/security/role-matrix")
+def role_matrix(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Read-only matrix of every role's pages and capabilities (drives the Settings view). Admin only."""
+    settings = get_settings_dict(db)
+    return {
+        "pages": ALL_PAGES,
+        "capabilities": list(CAPABILITIES),
+        "roles": {role: permissions_for(role, settings) for role in ROLES},
+    }

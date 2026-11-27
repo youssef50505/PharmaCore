@@ -130,3 +130,19 @@
 | `POST /api/shifts/{id}/handover` | تسليم الدرج (blind) | المسؤول عن الشيفت |
 | `PUT /api/auth/pin` / `GET /api/auth/switch-roster` / `POST /api/auth/switch` | PIN وتبديل المستخدم السريع | أي مستخدم |
 | `POST /api/security/restore/{filename}` | لازم body فيه `confirm` باسم الملف | admin |
+
+## إضافات (#81 - #155)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `POST /api/auth/logout` | إنهاء جلسة العمل | أي مستخدم |
+| `/api/sessions/{heartbeat,lock,unlock,current,close}` و `GET /api/sessions` | جلسات العمل (وضع الجهاز المشترك) | أي مستخدم |
+| `GET /api/attendance/on-now` | مين شغال دلوقتي | `view_staff` |
+| `GET /api/reports/expiry-by-branch` | قيمة المنتهي والقريب من الانتهاء لكل فرع | admin, inventory_manager |
+| `GET /api/security/audit-logs/export` | تصدير سجل التدقيق CSV/Excel (وفلتر `branch_id`, `session_id`) | admin |
+| `GET/PUT /api/notifications/preferences` | كتم أنواع تنبيهات لنفسك | أي مستخدم |
+| `/api/advances` | سلف الموظفين وأقساطها | admin |
+| `report_type=notifications` في `/api/reports/export` | تصدير سجل التنبيهات | حسب الدور والفرع |
+
+ملاحظات: أخطاء 401 ممكن تكون `session_locked` (الشاشة مقفولة، ما تمسحش الـ token) أو `session_closed`. كتابة من شاشة مستخدم قديم بترجع 409 `active_user_mismatch`.
+

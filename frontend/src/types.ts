@@ -161,6 +161,7 @@ export type PageId =
   | 'employees'
   | 'shifts'
   | 'hours'
+  | 'advances'
   | 'reports'
   | 'notifications'
   | 'barcodes'

@@ -27,6 +27,7 @@ test('lock screen then switch user with a PIN', async ({ page, request }) => {
     });
     await expect(page.getByText('الشاشة مقفولة')).toBeVisible();
     await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/lock-screen-ar.png` : undefined });
+    await expect(page.getByRole('button', { name: 'إنهاء شغلي' })).toBeVisible();
 
     await page.getByRole('button', { name: 'تبديل المستخدم' }).last().click();
     const dialog = page.getByRole('dialog', { name: 'تبديل المستخدم' });
