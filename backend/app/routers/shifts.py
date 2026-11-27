@@ -5,23 +5,24 @@ Expected cash = opening cash + cash sales made during the shift - cash refunds p
 Only the owner sees the expected amount before closing. Shift manager and pharmacist count the drawer blind
 and the owner sees the difference afterwards. Any role that works a shift can close it (the owner can deny individuals).
 """
-from ..attribution import current_session_id
-from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
+from ..attribution import current_session_id
 from ..database import WRITE_LOCK, get_db
 from ..dedupe import pg_serialize, window_start
-from ..models import AuditLog, Branch, CashOutRequest, Expense, Sale, SaleReturn, Shift, ShiftHandover, ShiftMember, SupplierPayment, User
+from ..models import (
+    AuditLog, Branch, CashOutRequest, Expense, Sale, SaleReturn, Shift, ShiftHandover, ShiftMember, SupplierPayment, SystemSetting, User,
+    WorkSession,
+)
 from ..permissions import can_close_shift, can_manage_drawer, can_see_expected_cash, can_see_shift_figures
 from ..schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
 from ..security import get_current_user, log_audit
 from ..sessions import close_session, shared_mode_on
-from ..models import SystemSetting, WorkSession
 from ..services import D, money_float, money_round
 from .. import clock
 
@@ -161,8 +162,12 @@ def _by_person(db: Session, shift: Shift) -> list:
                                       Expense.created_at <= end, Expense.category != "supplier_payment").all():
         if e.recorded_by:
             row(e.recorded_by, e.session_id)["cash_expenses"] += D(e.amount)
+    for rt in db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "cash",
+                                          SaleReturn.created_at >= start, SaleReturn.created_at <= end).all():
+        row(rt.user_id, None)["cash_refunds"] += D(rt.refund_amount)
     for p in db.query(SupplierPayment).filter(SupplierPayment.payment_method == "cash", SupplierPayment.paid_at >= start,
-                                              SupplierPayment.paid_at <= end).all():
+                                              SupplierPayment.paid_at <= end,
+                                              or_(SupplierPayment.branch_id == shift.branch_id, SupplierPayment.branch_id.is_(None))).all():
         if p.paid_by:
             row(p.paid_by, p.session_id)["cash_supplier_payments"] += D(p.amount)
     users = {u.id: u for u in db.query(User).filter(User.id.in_(list(acc))).all()} if acc else {}
@@ -647,7 +652,7 @@ def shift_cash_out_void(
             raise HTTPException(status_code=400, detail="This shift is already closed.")
         if not (can_see_expected_cash(current_user) or (can_close_shift(current_user) and exp.recorded_by == current_user.id)):
             raise HTTPException(status_code=403, detail="Only the person who recorded it or the owner can cancel it.")
-        if exp.category == "supplier_payment" or exp.created_at < shift.opened_at:
+        if exp.category == "supplier_payment" or exp.payment_method != "cash" or exp.created_at < shift.opened_at:
             raise HTTPException(status_code=400, detail="This record does not belong to the open shift.")
         log_audit(db, "SHIFT_CASH_OUT_VOIDED", "expense", str(exp.id), f"Shift {shift.id}: {exp.description} {exp.amount:.2f} EGP",
                   user=current_user, severity="warning")
