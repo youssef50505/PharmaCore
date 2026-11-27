@@ -16,6 +16,9 @@
 - [ ] `PHARMACORE_SECRET_KEY` قيمة عشوائية طويلة، مش المفتاح الافتراضي (شوف docs/env-vars.md).
 - [ ] `PHARMACORE_DEMO_DATA=0` — مفيش بيانات تجريبية في صيدلية حقيقية.
 - [ ] لو شغال بدومين: `PHARMACORE_CORS_ORIGINS` فيها الدومين بس، مش `*`.
+- [ ] الـ reverse proxy (nginx / Caddy / Cloudflare) شغال على HTTPS وبيضيف `Strict-Transport-Security` (HSTS)، مثلاً `max-age=31536000; includeSubDomains`. فعّله بعد ما تتأكد إن HTTPS شغال كويس، لأن المتصفح بيفتكره المدة كلها. الـ API نفسه مش بيضيف HSTS.
+- [ ] الـ proxy بيضيف `Content-Security-Policy` للواجهة (الـ API بيرجع JSON بس). نقطة بداية: `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'`. جرّبها في وضع `Content-Security-Policy-Report-Only` الأول وبعدين شغّلها فعلي.
+- [ ] الـ API بيضيف لوحده `X-Content-Type-Options: nosniff` و`X-Frame-Options: DENY` و`Referrer-Policy: same-origin`، ما تكررهمش في الـ proxy بقيم مختلفة.
 
 ## 3. النسخ الاحتياطي
 

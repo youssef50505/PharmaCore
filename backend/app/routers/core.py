@@ -66,6 +66,34 @@ router = APIRouter()
 # =========================
 # 1. AUTHENTICATION
 # =========================
+FAILED_LOGIN_NOTE_WINDOW = timedelta(minutes=15)
+FAILED_LOGIN_NOTE_CAP = 20  # per window, across all usernames, so spraying names cannot flood the bell
+
+
+def _notify_failed_login(db: Session, uname: str) -> None:
+    """One owner notification per username per window, and a global cap per window.
+    Every failure is still written to the audit log; this only keeps the bell readable."""
+    since = datetime.now() - FAILED_LOGIN_NOTE_WINDOW
+    base = db.query(Notification).filter(Notification.category == "security", Notification.created_at >= since,
+                                         Notification.title_en == "Failed Login Attempt")
+    msg = f"Failed authentication attempt for username '{uname}'."
+    if base.filter(Notification.message_en == msg).first() is not None:
+        return
+    if base.count() >= FAILED_LOGIN_NOTE_CAP:
+        return
+    db.add(
+        Notification(
+            title_en="Failed Login Attempt",
+            title_ar="محاولة تسجيل دخول فاشلة",
+            message_en=msg,
+            message_ar=f"فشلت محاولة تسجيل الدخول لاسم المستخدم '{uname}'.",
+            category="security",
+            severity="warning",
+        )
+    )
+
+
+
 @router.post("/api/auth/login")
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
     uname = payload.username.strip()
@@ -87,16 +115,7 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
             severity="warning",
             request=request,
         )
-        db.add(
-            Notification(
-                title_en="Failed Login Attempt",
-                title_ar="محاولة تسجيل دخول فاشلة",
-                message_en=f"Failed authentication attempt for username '{uname}'.",
-                message_ar=f"فشلت محاولة تسجيل الدخول لاسم المستخدم '{uname}'.",
-                category="security",
-                severity="warning",
-            )
-        )
+        _notify_failed_login(db, uname)
         db.commit()
         raise HTTPException(status_code=401, detail="Invalid username or password.")
 
