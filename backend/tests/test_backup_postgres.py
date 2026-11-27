@@ -1,0 +1,116 @@
+"""PostgreSQL backup path: pg_dump/pg_restore integration in app.backups (subprocess mocked),
+plus an opt-in real end-to-end test when PHARMACORE_TEST_PG points at a scratch database."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_pg_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'pg.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app import backups  # noqa: E402
+from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.seed import seed_database  # noqa: E402
+
+TOC = """;
+; Archive created at 2026-11-27
+;
+2128; 0 0 TABLE public users postgres
+2129; 0 0 TABLE public medicines postgres
+2130; 0 0 TABLE public audit_logs postgres
+"""
+
+
+class PgBackupUnitTests(unittest.TestCase):
+    def test_create_backup_uses_pg_dump_custom_format(self):
+        dest_holder = {}
+
+        def fake_run(cmd, **kwargs):
+            self.assertEqual(cmd[0], "pg_dump")
+            self.assertIn("--format=custom", cmd)
+            dest = Path(cmd[cmd.index("--file") + 1])
+            dest.write_bytes(b"PGDMP fake")
+            dest_holder["path"] = dest
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(backups, "IS_SQLITE", False), \
+             mock.patch.object(backups.shutil, "which", return_value="/usr/bin/pg_dump"), \
+             mock.patch.object(backups.subprocess, "run", side_effect=fake_run):
+            out = backups.create_backup_file()
+        self.assertTrue(out.name.endswith(".dump"), out.name)
+        self.assertTrue(out.name.startswith(backups.BACKUP_PREFIX))
+        self.assertEqual(out, dest_holder["path"])
+        out.unlink()
+
+    def test_pg_restore_drops_existing_objects(self):
+        with mock.patch.object(backups.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            backups.pg_restore_from(Path("/tmp/x.dump"))
+        cmd = run.call_args[0][0]
+        self.assertEqual(cmd[0], "pg_restore")
+        for flag in ("--clean", "--if-exists", "--no-owner"):
+            self.assertIn(flag, cmd)
+
+    def test_pg_inspect_reads_the_table_of_contents(self):
+        with mock.patch.object(backups.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 0, TOC, "")):
+            report = backups.inspect_backup(Path("/tmp/any.dump"))
+        self.assertEqual(report["integrity"], "ok")
+        self.assertIn("users", report["tables"])
+        self.assertIn("medicines", report["tables"])
+
+    def test_pg_inspect_rejects_a_broken_archive(self):
+        with mock.patch.object(backups.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 1, "", "pg_restore: error")):
+            with self.assertRaises(ValueError):
+                backups.inspect_backup(Path("/tmp/bad.dump"))
+
+    def test_pg_dump_failure_is_a_clear_error(self):
+        with mock.patch.object(backups, "IS_SQLITE", False), \
+             mock.patch.object(backups.shutil, "which", return_value="/usr/bin/pg_dump"), \
+             mock.patch.object(backups.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 1, "", "connection refused")):
+            with self.assertRaises(RuntimeError) as ctx:
+                backups.create_backup_file()
+        self.assertIn("connection refused", str(ctx.exception))
+
+
+@unittest.skipUnless(os.environ.get("PHARMACORE_TEST_PG"), "set PHARMACORE_TEST_PG to a scratch postgres URL")
+class PgBackupIntegrationTests(unittest.TestCase):
+    """Real end-to-end: backup, mutate, restore on a scratch PostgreSQL database."""
+
+    def test_backup_and_restore_roundtrip(self):
+        from sqlalchemy import create_engine, text
+        url = os.environ["PHARMACORE_TEST_PG"]
+        eng = create_engine(url, future=True)
+        Base.metadata.create_all(bind=eng)
+        from sqlalchemy.orm import sessionmaker
+        S = sessionmaker(bind=eng)
+        db = S()
+        seed_database(db)
+        db.close()
+        with eng.connect() as c:
+            n0 = c.execute(text("SELECT COUNT(*) FROM users")).scalar()
+        with mock.patch.object(backups, "IS_SQLITE", False), \
+             mock.patch.object(backups.engine, "url", eng.url):
+            dest = backups.create_backup_file()
+            self.assertTrue(dest.name.endswith(".dump"))
+            report = backups.inspect_backup(dest)
+            self.assertIn("users", report["tables"])
+            with eng.connect() as c:
+                c.execute(text("UPDATE users SET is_active=false"))
+                c.commit()
+            backups.pg_restore_from(dest)
+            dest.unlink()
+        with eng.connect() as c:
+            n1 = c.execute(text("SELECT COUNT(*) FROM users")).scalar()
+            active = c.execute(text("SELECT COUNT(*) FROM users WHERE is_active")).scalar()
+        self.assertEqual(n0, n1)
+        self.assertGreater(active, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
