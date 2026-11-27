@@ -1,6 +1,7 @@
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import List, Optional
+from ..search import escape_like, normalize_query
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, update
 from sqlalchemy.orm import Session, joinedload
@@ -1226,12 +1227,13 @@ def list_customers(
     current_user: User = Depends(get_current_user),
 ):
     q = db.query(Customer).filter(Customer.is_active == True)
-    if search.strip():
-        like = f"%{search.strip()}%"
+    term = normalize_query(search)
+    if term:
+        like = f"%{escape_like(term)}%"
         import re as _re
-        conds = [Customer.name_en.ilike(like), Customer.name_ar.ilike(like), Customer.phone.ilike(like), Customer.address.ilike(like)]
+        conds = [c.ilike(like, escape="\\") for c in (Customer.name_en, Customer.name_ar, Customer.phone, Customer.address)]
         # Customer code = sequential number (the id: 1, 2, 3...): searching "7" finds customer #7 exactly
-        m_code = _re.match(r"^\s*#?0*(\d+)\s*$", search.strip(), _re.I)
+        m_code = _re.match(r"^\s*#?0*(\d+)\s*$", term, _re.I)
         if m_code:
             conds.append(Customer.id == int(m_code.group(1)))
         q = q.filter(or_(*conds))

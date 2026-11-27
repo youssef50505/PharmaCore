@@ -214,6 +214,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Total-Count"],
 )
 
 app.add_middleware(IdempotencyMiddleware)  # inside the attribution check: a stale screen is refused first

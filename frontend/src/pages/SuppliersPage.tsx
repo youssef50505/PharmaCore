@@ -3,7 +3,7 @@ import { formatNum } from '../i18n';
 import { useSubmitGuard } from '../useSubmitGuard';
 import { DialogBox } from '../components/DialogBox';
 import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock } from 'lucide-react';
-import { apiRequest } from '../api';
+import { apiRequest, fetchAllMedicines } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
 
@@ -41,7 +41,7 @@ export const SuppliersPage: React.FC = () => {
     const [sups, pos, meds, agingData] = await Promise.all([
       apiRequest<any[]>('/api/suppliers?include_inactive=true'),
       apiRequest<any[]>(`/api/purchases${selectedBranchId ? `?branch_id=${selectedBranchId}` : ''}`),
-      apiRequest<MedicineItem[]>('/api/medicines'),
+      fetchAllMedicines<MedicineItem>(),
       canManage ? apiRequest<any>('/api/purchases/payables-aging').catch(() => null) : Promise.resolve(null),
     ]);
     setSuppliers(sups);
