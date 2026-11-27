@@ -24,6 +24,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
+from . import clock
 from .database import IS_SQLITE
 from .models import Medicine, MedicineBatch, Sale, SequenceCounter, SystemSetting
 
@@ -88,7 +89,7 @@ def medicine_etag(med: Medicine) -> str:
 
 
 def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
-    today = date.today()
+    today = clock.today()
     all_batches = med.batches or []
     if branch_id:
         batches = [b for b in all_batches if b.branch_id == branch_id]
@@ -196,7 +197,7 @@ def allocate_fefo_tablets(
     db: Session, med, branch_id: int, tablets_needed: int
 ) -> List[Tuple[MedicineBatch, int]]:
     """FEFO allocation in tablets. Opened boxes (loose tablets) are used first inside each batch."""
-    today = date.today()
+    today = clock.today()
     tpb = tablets_per_box(med)
     q = (
         db.query(MedicineBatch)
@@ -246,7 +247,7 @@ def allocate_fefo_batches(
     db: Session, medicine_id: int, branch_id: int, qty_needed: int
 ) -> List[Tuple[MedicineBatch, int]]:
     """Allocate stock strictly from non-expired active batches ordered by earliest expiry (FEFO)."""
-    today = date.today()
+    today = clock.today()
     q = (
         db.query(MedicineBatch)
         .filter(
@@ -281,7 +282,7 @@ def allocate_fefo_batches(
 
 def atomic_deduct_batch(db: Session, batch_id: int, qty: int) -> None:
     """Atomic conditional stock deduction preventing negative quantities even under contention."""
-    today = date.today()
+    today = clock.today()
     res = db.execute(
         update(MedicineBatch)
         .where(
