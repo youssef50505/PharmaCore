@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import math
 import os
 import secrets
 import time
@@ -118,9 +119,10 @@ def check_login_rate_limit(key: str, free: int | None = None, base: int | None =
             db.delete(row)
             db.commit()
             return
-        wait = _delay_for(row.failures, free, base, cap) - (now - row.last_failure)
+        delay = _delay_for(row.failures, free, base, cap)
+        wait = delay - max(0.0, now - row.last_failure)
         if wait > 0:
-            secs = int(wait) + 1
+            secs = max(1, math.ceil(wait))
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=f"Too many failed attempts. Try again in {secs} seconds.",

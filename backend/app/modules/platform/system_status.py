@@ -3,6 +3,7 @@
 Server errors are kept in the audit log (action SERVER_ERROR) so the 24 hour count survives a restart.
 """
 import logging
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
@@ -87,6 +88,12 @@ def _errors(db: Session) -> dict:
     }
 
 
+def _migrations_root() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parents[3]
+
+
 def migration_state() -> dict:
     """Compare the revision stored in the database with the newest revision in backend/migrations.
 
@@ -94,7 +101,7 @@ def migration_state() -> dict:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
-    root = Path(__file__).resolve().parents[3]
+    root = _migrations_root()
     cfg = Config()
     cfg.set_main_option("script_location", str(root / "migrations"))
     script = ScriptDirectory.from_config(cfg)

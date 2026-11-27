@@ -1,5 +1,6 @@
 import io
 import re
+import sys
 from pathlib import Path
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
@@ -305,7 +306,13 @@ def atomic_deduct_batch(db: Session, batch_id: int, qty: int) -> None:
         raise ValueError("Concurrent stock change detected: insufficient non-expired batch quantity.")
 
 
-_FONT_DIR = Path(__file__).resolve().parent / "fonts"
+def _resolve_font_dir() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS) / "app" / "shared" / "fonts"
+    return Path(__file__).resolve().parent / "fonts"
+
+
+_FONT_DIR = _resolve_font_dir()
 _FONT_READY: Optional[bool] = None
 
 
@@ -313,9 +320,10 @@ def _register_fonts() -> bool:
     """Register a font with Arabic and Latin glyphs. False when the files are missing."""
     global _FONT_READY
     if _FONT_READY is None:
+        font_dir = _resolve_font_dir() if (getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")) else _FONT_DIR
         try:
-            pdfmetrics.registerFont(TTFont("PCSans", str(_FONT_DIR / "DejaVuSans.ttf")))
-            pdfmetrics.registerFont(TTFont("PCSans-Bold", str(_FONT_DIR / "DejaVuSans-Bold.ttf")))
+            pdfmetrics.registerFont(TTFont("PCSans", str(font_dir / "DejaVuSans.ttf")))
+            pdfmetrics.registerFont(TTFont("PCSans-Bold", str(font_dir / "DejaVuSans-Bold.ttf")))
             pdfmetrics.registerFontFamily("PCSans", normal="PCSans", bold="PCSans-Bold")
             _FONT_READY = True
         except Exception:

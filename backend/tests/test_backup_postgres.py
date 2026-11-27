@@ -112,6 +112,8 @@ class PgBackupUnitTests(unittest.TestCase):
 
         with mock.patch.object(backups.subprocess, "run", side_effect=fake_run):
             backups.pg_dump_to(dest)
+        if sys.platform == "win32":
+            self.skipTest("POSIX 0o077 mode bits not enforced on Windows NTFS")
         self.assertEqual(stat.S_IMODE(dest.stat().st_mode) & 0o077, 0)
 
     def test_pg_inspect_reads_the_table_of_contents(self):

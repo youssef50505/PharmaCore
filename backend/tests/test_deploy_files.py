@@ -2,6 +2,7 @@
 non-root user with a healthcheck, data, backups and the database each have a named volume, and the CI workflow installs
 what each job runs and stays bounded, and the web server sends one set of security headers."""
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -108,6 +109,8 @@ class ShellScripts(unittest.TestCase):
     """The one-command gates and the deploy smoke script must at least parse: neither runs in CI."""
 
     def test_scripts_parse(self):
+        if shutil.which("bash") is None:
+            self.skipTest("bash not installed on this host")
         for script in ("scripts/verify.sh", "deploy/smoke.sh"):
             result = subprocess.run(["bash", "-n", str(ROOT / script)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, f"{script} does not parse: {result.stderr.strip()}")
@@ -124,6 +127,8 @@ class ShellScripts(unittest.TestCase):
                                   capture_output=True, text=True, env=env, timeout=120)
 
     def test_verify_exits_zero_only_when_every_gate_passed(self):
+        if shutil.which("bash") is None:
+            self.skipTest("bash not installed on this host")
         ok = self.run_verify(0)
         self.assertIn("ALL GATES PASSED", ok.stdout)
         self.assertEqual(ok.returncode, 0, ok.stdout[-800:] + ok.stderr[-800:])
