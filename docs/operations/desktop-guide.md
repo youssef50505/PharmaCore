@@ -209,6 +209,21 @@ Egyptian and international pharmaceutical packs carry **GS1 DataMatrix 2D** barc
 
 ---
 
+### 4.4 Raw ESC/POS Engine (Direct Byte Printing)
+
+The receipt path described in 4.1 renders HTML in a hidden Chromium window and hands it to the Windows driver. That is the right default: Chromium shapes Arabic correctly and the driver handles fonts. Two things it cannot do reliably, however, are controlling the cutter and getting predictable dot geometry on cheap clone printers. `desktop/src/hardware/escpos.ts` therefore adds a pure ESC/POS byte builder, and `desktop/src/hardware/escposEmulator.ts` a matching decoder.
+
+| Module | Responsibility |
+| :--- | :--- |
+| `hardware/escpos.ts` | `EscPosBuilder` — initialise, code page (Windows-1256 Arabic), alignment, bold, underline, font/size multipliers, text, feeds, full/partial cut, cash-drawer kick, QR code (`GS ( k`, model 2), 1D barcodes (`GS k`, EAN13 / CODE128 / CODE39) and raster bitmaps (`GS v 0`). Also exposes paper geometry: 80mm = 48 font-A columns, 58mm = 32. |
+| `hardware/escposEmulator.ts` | `emulateEscPos(bytes)` — decodes a byte stream back into lines (with their alignment, style and code page), cuts, drawer kicks, QR payloads, barcodes, raster blocks and feeds. `validateEscPos` reports lines wider than the paper and unmodelled command bytes. |
+| `hardware/printer.ts` | `printRawEscPos(bytes, { deviceName, copies, documentName })` — Windows spooler **RAW** datatype via `winspool.drv` (`OpenPrinter` / `StartDocPrinter` / `WritePrinter`), Linux/macOS via `lp -o raw`. Copies are capped at 10 and the payload is never reinterpreted as text. |
+
+**Why the emulator matters in production:** every printing behaviour is asserted without hardware in `desktop/tests/escpos.test.ts` — Arabic text round-trips through Windows-1256, two-column rows pad to exactly 48 or 32 columns, the cutter fires after the expected line, the drawer pulse is exactly `1B 70 00 19 FA`, and a QR payload survives the four-command `GS ( k` sequence. A pilot printer that misbehaves can be diagnosed by capturing the bytes and running them through the emulator, instead of guessing.
+
+**Arabic code page numbers are firmware-specific.** `CODE_PAGE_WPC1256` (31) matches the Epson TM family; most Xprinter / Rongta / Goojprt clones use 20 (`CODE_PAGE_WPC1256_CLONE`). Check the printer's command manual before switching a site to the raw path, and keep the HTML path as the default for receipts that must render Arabic shaping correctly.
+
+
 ## 5. Operational Safety, Upgrades & Maintenance
 
 ### Auto-Upgrade Safety (`--safe-upgrade`)
@@ -228,6 +243,12 @@ Upgrading PharmaCore to a newer release never risks corrupting an existing pharm
 - A run that stays healthy for 2 minutes resets the crash counter, so rare crashes weeks apart never add up to a permanent error.
 - If something else already answers on the local port at start, the desktop reports the port conflict instead of showing a healthy engine that is not its own.
 - If repeated crashes exceed the retry budget within the watchdog window, the supervisor halts auto-restarts (preventing CPU thrashing) and presents a bilingual recovery screen with one-click **Restart Engine**, **Open Logs Folder**, and **Switch to LAN Mode** actions.
+
+### Quit, Tray and Engine Alerts
+
+- Quitting (tray **Quit**, menu, or OS shutdown) waits for the engine to stop before the app exits (10 s limit), so the engine is never killed mid-write or left running as an orphan that holds the database and the port.
+- Closing the window only hides it to the tray. If the engine falls into the error state while the window is hidden, a desktop notification says why; clicking it brings the window back. The tray menu also shows the reason on a second line.
+- **Restart Engine** from the tray or menu after a failed start reloads the app as soon as the engine is healthy (before, the window stayed on the splash screen).
 
 ### Rotating Logs & Diagnostics
 
