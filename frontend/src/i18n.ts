@@ -152,3 +152,8 @@ export function formatPct(value: number | undefined | null, lang: Lang = 'en'): 
   const body = Math.abs(num).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
   return lang === 'ar' ? `\u2066${num < 0 ? '-' : ''}${body}٪\u2069` : `${num < 0 ? '-' : ''}${body}%`;
 }
+
+/** Plain number in the same digit style as formatEGP (Arabic-Indic digits in the Arabic UI). Use it for counts, quantities and amounts without a currency. */
+export function formatNum(value: number | undefined | null, lang: Lang = 'en', maxFractionDigits = 0): string {
+  return Number(value || 0).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { maximumFractionDigits: maxFractionDigits });
+}
