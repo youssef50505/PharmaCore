@@ -56,3 +56,4 @@ frontend/qa-shots/
 backend/data/
 backend/backups/
 coverage/
+backend/venv-link
