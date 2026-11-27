@@ -120,7 +120,10 @@ class SystemStatusTests(unittest.TestCase):
             conn.execute(text("INSERT INTO alembic_version VALUES ('0001_baseline')"))
         st = migration_state()
         self.assertEqual(st["state"], "pending")
-        self.assertEqual(st["pending"], [head])
+        # every revision after the baseline is pending, newest last; no hardcoded revision ids
+        self.assertTrue(st["pending"])
+        self.assertEqual(st["pending"][-1], head)
+        self.assertNotIn("0001_baseline", st["pending"])
         with engine.begin() as conn:
             conn.execute(text("UPDATE alembic_version SET version_num = :h"), {"h": head})
         self.assertEqual(migration_state()["state"], "up_to_date")
