@@ -8,7 +8,7 @@ import { DAY_AR, DAY_EN, RotaSlot, WEEK_ORDER } from '../components/MyRota';
 export const RotaPage: React.FC = () => {
   const { lang, notify } = useApp();
   const nextSignal = useAbortSignal();
-  const mountSignal = useMountSignal();
+  const getMountSignal = useMountSignal();
   const ar = lang === 'ar';
   const [users, setUsers] = useState<any[]>([]);
   const [slots, setSlots] = useState<RotaSlot[]>([]);
@@ -27,7 +27,7 @@ export const RotaPage: React.FC = () => {
   };
   useEffect(() => {
     load();
-    apiRequest<any[]>('/api/users', { signal: mountSignal }).then((u) => setUsers(u.filter((x) => x.is_active !== false))).catch((e) => { if (e?.name !== 'AbortError') setUsers([]); });
+    apiRequest<any[]>('/api/users', { signal: getMountSignal() }).then((u) => setUsers(u.filter((x) => x.is_active !== false))).catch((e) => { if (e?.name !== 'AbortError') setUsers([]); });
   }, []);
 
   const add = async () => {

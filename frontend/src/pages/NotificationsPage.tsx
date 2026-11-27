@@ -9,7 +9,7 @@ import { SkeletonList } from '../components/Skeleton';
 export const NotificationsPage: React.FC = () => {
   const { lang, pick, refreshGlobal, notify, branches } = useApp();
   const nextSignal = useAbortSignal();
-  const mountSignal = useMountSignal();
+  const getMountSignal = useMountSignal();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -66,7 +66,7 @@ export const NotificationsPage: React.FC = () => {
 
   useEffect(() => {
     load();
-    apiRequest<{ muted: string[] }>('/api/notifications/preferences', { signal: mountSignal }).then((p) => setMuted(Array.isArray(p?.muted) ? p.muted : [])).catch(() => {});
+    apiRequest<{ muted: string[] }>('/api/notifications/preferences', { signal: getMountSignal() }).then((p) => setMuted(Array.isArray(p?.muted) ? p.muted : [])).catch(() => {});
   }, [branchId]);
 
   const toggleMute = async (c: string) => {

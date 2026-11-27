@@ -19,7 +19,7 @@ const isResponsible = (shift: any, id: number) => !!(shift?.members || []).find(
 export const ShiftsPage: React.FC = () => {
   const { user, lang, money, pick, notify, selectedBranchId } = useApp();
   const nextSignal = useAbortSignal();
-  const mountSignal = useMountSignal();
+  const getMountSignal = useMountSignal();
   const ar = lang === 'ar';
   const fmtDT = (v: string | null) => (v ? new Date(v).toLocaleString(ar ? 'ar-EG' : [], { dateStyle: 'short', timeStyle: 'short' }) : '-');
   const isOwner = !!user?.permissions?.see_expected_cash;
@@ -68,7 +68,7 @@ export const ShiftsPage: React.FC = () => {
   useEffect(() => {
     // only roles that may list staff ask for the list (the others would get 403)
     if (!user?.permissions?.view_staff || !user?.permissions?.close_shift) return;
-    apiRequest<any[]>('/api/users', { signal: mountSignal }).then((u) => setStaff(u.filter((x) => x.is_active !== false))).catch((e) => { if (e?.name !== 'AbortError') setStaff([]); });
+    apiRequest<any[]>('/api/users', { signal: getMountSignal() }).then((u) => setStaff(u.filter((x) => x.is_active !== false))).catch((e) => { if (e?.name !== 'AbortError') setStaff([]); });
   }, [user?.permissions?.view_staff, user?.permissions?.close_shift]);
 
   const busyRef = useRef(false);
