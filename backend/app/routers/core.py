@@ -66,6 +66,7 @@ from ..services import (
     sanitize_csv_cell,
     serialize_medicine,
 )
+from .. import clock
 
 router = APIRouter()
 
@@ -80,7 +81,7 @@ FAILED_LOGIN_NOTE_CAP = 20  # per window, across all usernames, so spraying name
 def _notify_failed_login(db: Session, uname: str) -> None:
     """One owner notification per username per window, and a global cap per window.
     Every failure is still written to the audit log; this only keeps the bell readable."""
-    since = datetime.now() - FAILED_LOGIN_NOTE_WINDOW
+    since = clock.now() - FAILED_LOGIN_NOTE_WINDOW
     base = db.query(Notification).filter(Notification.category == "security", Notification.created_at >= since,
                                          Notification.title_en == "Failed Login Attempt")
     msg = f"Failed authentication attempt for username '{uname}'."
@@ -133,7 +134,7 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     if needs_rehash(user.password_hash):
         # Upgrade an older, cheaper hash now that we hold the correct password.
         user.password_hash = hash_password(payload.password)
-    user.last_login = datetime.now()
+    user.last_login = clock.now()
     log_audit(
         db,
         action="LOGIN_SUCCESS",
@@ -348,7 +349,7 @@ def _shift_results(db: Session, current_user: User, limit: int = 7) -> list:
         q = q.filter(Shift.branch_id == current_user.branch_id)
     out = []
     for s in q.limit(limit).all():
-        end = s.closed_at or datetime.now()
+        end = s.closed_at or clock.now()
         sales = (
             db.query(Sale)
             .filter(
@@ -376,7 +377,7 @@ def _shift_results(db: Session, current_user: User, limit: int = 7) -> list:
 
 def _my_sales_dashboard(db: Session, current_user: User, period: str) -> dict:
     """Own-sales dashboard for the counter roles: only what this employee sold, never profit or cost."""
-    today = date.today()
+    today = clock.today()
     today_start = datetime.combine(today, datetime.min.time())
     sales_q = db.query(Sale).filter(Sale.status == "completed", Sale.cashier_id == current_user.id)
     today_sales = sales_q.filter(Sale.created_at >= today_start).all()
@@ -393,11 +394,11 @@ def _my_sales_dashboard(db: Session, current_user: User, period: str) -> dict:
 
 def _my_shift_dashboard(db: Session, current_user: User, period: str) -> dict:
     """Shift manager dashboard: sales totals of his own shifts only. No profit, cost or stock figures."""
-    today = date.today()
+    today = clock.today()
     today_start = datetime.combine(today, datetime.min.time())
     shifts = db.query(Shift).filter(Shift.id.in_(_own_shift_ids(db, current_user) or [0])).all()
     windows = [
-        and_(Sale.branch_id == s.branch_id, Sale.created_at >= s.opened_at, Sale.created_at <= (s.closed_at or datetime.now()))
+        and_(Sale.branch_id == s.branch_id, Sale.created_at >= s.opened_at, Sale.created_at <= (s.closed_at or clock.now()))
         for s in shifts if s.opened_at
     ]
     sales_q = db.query(Sale).filter(Sale.status == "completed", or_(*windows) if windows else false())
@@ -415,7 +416,7 @@ def _my_shift_dashboard(db: Session, current_user: User, period: str) -> dict:
 
 
 def _dashboard_data(branch_id, period, db, current_user):
-    today = date.today()
+    today = clock.today()
     today_start = datetime.combine(today, datetime.min.time())
 
     sales_q = db.query(Sale).filter(Sale.status == "completed")

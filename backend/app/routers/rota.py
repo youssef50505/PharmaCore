@@ -15,6 +15,7 @@ from ..dedupe import pg_serialize
 from ..models import Attendance, Leave, RotaEntry, User
 from ..session_hours import _union_seconds
 from ..security import get_current_user, log_audit, require_roles
+from .. import clock
 
 router = APIRouter()
 owner_only = require_roles(["admin"])
@@ -62,7 +63,7 @@ def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:
 
 
 def _monday(d: Optional[date]) -> date:
-    d = d or date.today()
+    d = d or clock.today()
     return d - timedelta(days=d.weekday())
 
 
@@ -284,12 +285,12 @@ def compare_rows(db: Session, month: Optional[str], grace: int = 10) -> dict:
     Days of approved full-day leave are not scheduled. Late and early flags compare the first check-in with the
     first slot start of the day and the last check-out with the last slot end. A shift that is over with no
     check-in is absent. Only days up to now count toward 'scheduled so far' and the flags."""
-    today = date.today()
+    today = clock.today()
     y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
     if not 1 <= m <= 12:
         raise HTTPException(status_code=400, detail="Invalid month.")
     first, last = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
-    now = datetime.now()
+    now = clock.now()
     entries = db.query(RotaEntry).options(joinedload(RotaEntry.user)).filter(RotaEntry.user_id.in_(
         [u.id for u in db.query(User).filter(User.is_active == True)] or [0])).all()  # noqa: E712
     by_user: dict[int, list[RotaEntry]] = {}

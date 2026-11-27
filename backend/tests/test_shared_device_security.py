@@ -26,6 +26,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import AuditLog, Branch, SystemSetting, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 USERS = {
     "admin": ("admin", "admin123"),
@@ -302,7 +303,7 @@ class SharedDeviceSecurityTests(unittest.TestCase):
         h2 = {"Authorization": f"Bearer {r.json()['access_token']}"}
         r = self.c.post(
             f"/api/sessions/{sid}/close",
-            json={"ended_at": datetime.now().isoformat()},
+            json={"ended_at": clock.now().isoformat()},
             headers=h2,
         )
         self.assertIn(r.status_code, (403, 404), r.text)

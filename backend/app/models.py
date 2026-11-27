@@ -17,11 +17,12 @@ from sqlalchemy import (
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import relationship
 from .database import Base
+from . import clock
 from . import db_constraints
 
 
 def local_now() -> datetime:
-    return datetime.now()
+    return clock.now()
 
 
 class SequenceCounter(Base):
@@ -132,7 +133,7 @@ class Attendance(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
-    work_date = Column(Date, default=date.today)
+    work_date = Column(Date, default=clock.today)
     check_in = Column(DateTime, nullable=True)
     check_out = Column(DateTime, nullable=True)
     shift_name = Column(String(60), default="Morning")
@@ -283,7 +284,7 @@ class PurchaseOrder(Base):
     status = Column(String(30), default="pending")  # pending, partial, received, cancelled
     total_amount = Column(Float, default=0.0)
     paid_amount = Column(Float, default=0.0)
-    order_date = Column(Date, default=date.today)
+    order_date = Column(Date, default=clock.today)
     expected_date = Column(Date, nullable=True)
     received_date = Column(Date, nullable=True)
     notes = Column(Text, default="")
@@ -448,7 +449,7 @@ class Expense(Base):
     description = Column(String(255), nullable=False)
     amount = Column(Float, nullable=False)
     payment_method = Column(String(40), default="cash")
-    expense_date = Column(Date, default=date.today, index=True)
+    expense_date = Column(Date, default=clock.today, index=True)
     reference_no = Column(String(80), default="")
     recorded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)

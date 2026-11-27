@@ -16,6 +16,7 @@ from . import database as _dbm
 from .integrity import build_report
 from .models import AuditLog, Branch, User
 from .system_status import SERVER_ERROR_ACTION, build_status
+from . import clock
 
 # Shown with their value: none of these can hold a secret.
 PLAIN_FLAGS = (
@@ -55,7 +56,7 @@ def _recent_errors(db: Session) -> list[dict]:
 
 
 def _counts(db: Session) -> dict:
-    since = datetime.now() - timedelta(hours=24)
+    since = clock.now() - timedelta(hours=24)
     return {
         "users": db.query(func.count(User.id)).scalar() or 0,
         "active_users": db.query(func.count(User.id)).filter(User.is_active.is_(True)).scalar() or 0,
@@ -76,7 +77,7 @@ def build_bundle(db: Session, app_version: str, cors_origins: list[str]) -> dict
     status = build_status(db)
     return {
         "bundle": "pharmacore-diagnostics",
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "generated_at": clock.now().isoformat(timespec="seconds"),
         "note": "No passwords, keys, database URL, customer or sales data. Safe to send to support.",
         "versions": _versions(app_version),
         "config": _config(cors_origins),

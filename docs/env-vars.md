@@ -13,6 +13,7 @@
 | `PHARMACORE_STRICT_CONFIG` | `0` | `1` = السيرفر يرفض يشتغل لو الإعداد مش آمن (سر ضعيف، ديمو شغال، كلمة سر مالك ضعيفة، لوج DEBUG). طبّق `docs/production-checklist.md` الأول وبعدين فعّلها. |
 | `PHARMACORE_BACKUP_KEY` | فاضي (بدون تشفير) | لو متعيّن: النسخ الاحتياطية بتتشفّر، والاسترجاع مستحيل بدونها. خزّنها في مكان آمن خارج السيرفر. |
 | `PHARMACORE_DB_CONNECT_TIMEOUT` / `_POOL_TIMEOUT` / `_POOL_RECYCLE` / `_POOL_SIZE` / `_MAX_OVERFLOW` | `10` / `30` / `1800` / `10` / `20` | PostgreSQL فقط. ثواني الاتصال، ثواني الانتظار على الـ pool، عمر الاتصال، حجم الـ pool، والزيادة المسموحة. الأسماء الكاملة: `PHARMACORE_DB_CONNECT_TIMEOUT` وهكذا. شوف docs/resilience-review.md. |
+| `PHARMACORE_TZ` | `Africa/Cairo` | منطقة التوقيت اللي بتتخزن بيها كل الأوقات وبتتحسب بيها حدود اليوم (شيفتات، إقفال يومي، تقارير). اسم IANA. شوف [timezone.md](timezone.md). |
 | `PHARMACORE_LOG_LEVEL` | `INFO` | مستوى اللوج: `DEBUG` أو `INFO` أو `WARNING` أو `ERROR`. |
 | `PHARMACORE_SESSION_SWEEP_SECONDS` | `60` | كل قد إيه (بالثواني) يتقفل السيشن الخامل على الأجهزة المشتركة. |
 

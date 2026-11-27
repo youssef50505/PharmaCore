@@ -97,6 +97,17 @@ The router-level `branch_scope` guard only checks a `branch_id` in the query str
 ## 21. Not probed (no branch-2 data in the demo seed to test against)
 - `POST /api/purchases/{po_id}/receive` and `/cancel`, `PUT /api/medicines/{id}` (medicines are global by design), `/api/suppliers/*` (global), customers (global). Worth a look when the POS/stock lane next touches them: purchase orders carry a `branch_id`, so receive/cancel should use the same check.
 
+# Timezone change (Africa/Cairo): lines left for the teammate areas
+
+The new `app/clock.py` (`clock.now()`, `clock.today()`, zone from `PHARMACORE_TZ`, default Africa/Cairo) replaced `datetime.now()` / `date.today()` everywhere except the teammate areas below. On a UTC server these still use the server date, which is wrong between 00:00 and 02:00 Cairo time (03:00 in summer). Please switch them to `clock.today()` / `clock.now()` in your own PRs:
+
+## 22. Medicines, stock, POS, expirations still on `date.today()` / `datetime.now()`
+- `routers/core.py`: `set_medicine_image` (image cache-buster), `create_medicine` (default expiry, batch status, batch number, manufacture date), `add_medicine_batch` (expired vs active), `create_sale` (`INV-<year>` number, non-expired batch filter).
+- `routers/operations.py`: `inventory_overview`, `adjust_inventory`, `list_expirations`, `handle_expired_batch`, `return_to_supplier`.
+- `routers/admin.py`: `expiry_by_branch`, `create_stock_transfer`.
+- `services.py`: `serialize_medicine`, `allocate_fefo_batches`, `allocate_fefo_tablets`, `atomic_deduct_batch` (batch expiry comparisons).
+- The model defaults (`created_at`, `order_date`, ...) already go through `clock`, so rows written by these areas get Cairo timestamps; only the date comparisons above are affected.
+- Frontend: `MedicinesPage.tsx` and `SuppliersPage.tsx` build default expiry dates from `new Date().toISOString()` (UTC date). Use `localIsoDate()` from `src/localDate.ts`.
 ## Authorization findings in teammate areas (auth bug hunt, read-only, not fixed)
 
 Probe: every route called with each role (admin, shift_manager, pharmacist, assistant, delivery, inventory_manager). The `delivery` role has pages only dashboard and hours, but these endpoints answer 200 for it (they only check "logged in"):

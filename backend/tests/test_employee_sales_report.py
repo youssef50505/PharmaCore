@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 LOGINS = {
     "admin": ("admin", "admin123"),
@@ -81,7 +82,7 @@ class EmployeeSalesReportTests(unittest.TestCase):
         self.assertEqual(r.status_code, 403)
 
     def test_period_filter_and_validation(self):
-        today = date.today()
+        today = clock.today()
         start = today - timedelta(days=7)
         d = self.get("admin", f"/api/reports/employee-sales?date_from={start}&date_to={today}").json()
         self.assertEqual(d["date_from"], start.isoformat())

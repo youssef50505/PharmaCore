@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.database import Base, SessionLocal, engine  # noqa: E402
+from app import clock  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Shift, ShiftMember, Supplier, SupplierPayment, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
@@ -46,7 +47,7 @@ class SupplierPaymentBranchTests(unittest.TestCase):
         db = SessionLocal()
         try:
             owner = db.query(User).filter(User.username == "inventory").first()
-            sh = Shift(branch_id=cls.other, opened_by=owner.id, opening_cash=1000, status="open", opened_at=datetime.now())
+            sh = Shift(branch_id=cls.other, opened_by=owner.id, opening_cash=1000, status="open", opened_at=clock.now())
             db.add(sh)
             db.flush()
             db.add(ShiftMember(shift_id=sh.id, user_id=owner.id, is_responsible=True))
@@ -96,7 +97,7 @@ class SupplierPaymentBranchTests(unittest.TestCase):
         from datetime import date
         self.c.post("/api/suppliers/payments", headers=self.h["admin"],
                     json={"supplier_id": self.sup, "amount": 70, "payment_method": "cash", "branch_id": self.other})
-        d = date.today().isoformat()
+        d = clock.today().isoformat()
         get = lambda b: self.c.get(f"/api/finance/daily-closing?day={d}&branch_id={b}", headers=self.h["admin"]).json()["expenses"]
         self.assertGreaterEqual(get(self.other)["supplier_payments_cash"], 70)
         self.assertEqual(get(self.main)["supplier_payments_cash"], 0)

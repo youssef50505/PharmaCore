@@ -12,6 +12,7 @@ from ..permissions import has_role
 from ..security import get_current_user, log_audit, require_capability
 from ..session_hours import daily_hours
 from .. import sessions as S
+from .. import clock
 
 router = APIRouter()
 
@@ -39,7 +40,7 @@ def _visible_users(db: Session, me: User, user_id: Optional[int]) -> list[User]:
 
 
 def _session_row(s: WorkSession, now: Optional[datetime] = None) -> dict:
-    now = now or datetime.now()
+    now = now or clock.now()
     end = s.counted_end if s.status != "open" else now
     secs = max(((end or now) - s.started_at).total_seconds(), 0)
     return {
@@ -63,7 +64,7 @@ def attendance_daily(
     """Hours per person per day for a month. Owner: everyone, shift manager: own branch, everyone else: only themselves."""
     S.sweep(db)
     db.commit()
-    today = date.today()
+    today = clock.today()
     y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
     if not 1 <= m <= 12:
         raise HTTPException(status_code=400, detail="Invalid month.")
@@ -111,7 +112,7 @@ def correct_session(
         raise HTTPException(status_code=403, detail="You can only correct sessions in your own branch.")
     new_start = payload.started_at or s.started_at
     new_end = payload.ended_at
-    now = datetime.now()
+    now = clock.now()
     if new_start > now or new_end > now + timedelta(minutes=5):
         raise HTTPException(status_code=400, detail="Session times cannot be in the future.")
     if new_end <= new_start:
@@ -150,11 +151,11 @@ def who_is_on_now(
     old manual check-in today (flagged source=manual) so both ways of counting show in one list."""
     S.sweep(db)
     db.commit()
-    now = datetime.now()
+    now = clock.now()
     sq = db.query(WorkSession).options(joinedload(WorkSession.user)).filter(WorkSession.status == "open")
     aq = db.query(Attendance).options(joinedload(Attendance.user)).filter(
         Attendance.source != "session", Attendance.check_in.isnot(None), Attendance.check_out.is_(None),
-        Attendance.work_date == date.today())
+        Attendance.work_date == clock.today())
     if current_user.role != "admin":
         sq = sq.filter(WorkSession.branch_id == current_user.branch_id)
         aq = aq.filter(Attendance.branch_id == current_user.branch_id)

@@ -17,6 +17,7 @@ from app.main import app  # noqa: E402
 from app.models import Attendance, AuditLog, SystemSetting, User, WorkSession  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 from app import sessions as S  # noqa: E402
+from app import clock
 
 
 class SessionHoursTests(unittest.TestCase):
@@ -32,7 +33,7 @@ class SessionHoursTests(unittest.TestCase):
             db.commit()
             cls.cashier = db.query(User).filter(User.username == "cashier").first().id
             cls.admin = db.query(User).filter(User.role == "admin").first().id
-            cls.day = date.today() - timedelta(days=2)
+            cls.day = clock.today() - timedelta(days=2)
             d = cls.day
             c = db.get(User, cls.cashier)
             a = db.get(User, cls.admin)
@@ -107,7 +108,7 @@ class SessionHoursTests(unittest.TestCase):
         r = self.c.post(f"/api/sessions/{self.forgot_id}/correct", json={"ended_at": end, "reason": "x"}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 422)
         # future refused, before start refused
-        fut = (datetime.now() + timedelta(days=1)).isoformat()
+        fut = (clock.now() + timedelta(days=1)).isoformat()
         self.assertEqual(self.c.post(f"/api/sessions/{self.forgot_id}/correct", json={"ended_at": fut, "reason": "test ok"}, headers=self.h["admin"]).status_code, 400)
         early = datetime.combine(self.day, time(7, 0)).isoformat()
         self.assertEqual(self.c.post(f"/api/sessions/{self.forgot_id}/correct", json={"ended_at": early, "reason": "test ok"}, headers=self.h["admin"]).status_code, 400)
@@ -157,15 +158,15 @@ class OnNowTests(unittest.TestCase):
             db.commit()
             c = db.query(User).filter(User.username == "cashier").first()
             cls.cashier = c.id
-            now = datetime.now()
+            now = clock.now()
             ses = S.open_session(db, c, "pc1", now=now - timedelta(minutes=90))
             ses.last_activity_at = now - timedelta(minutes=1)  # active, so the idle sweep leaves it open
             # a person on the old manual check-in (no session) is listed too, flagged manual
             ph = db.query(User).filter(User.role == "pharmacist").first()
             cls.pharm = ph.id
-            db.add(Attendance(user_id=ph.id, branch_id=ph.branch_id, work_date=date.today(),
+            db.add(Attendance(user_id=ph.id, branch_id=ph.branch_id, work_date=clock.today(),
                               check_in=now - timedelta(minutes=30), source="manual"))
-            db.add(Attendance(user_id=ph.id, branch_id=ph.branch_id, work_date=date.today(),
+            db.add(Attendance(user_id=ph.id, branch_id=ph.branch_id, work_date=clock.today(),
                               check_in=now - timedelta(minutes=10), source="manual"))
             db.commit()
         finally:
@@ -206,8 +207,8 @@ class ReportUnionTests(unittest.TestCase):
             db.query(Attendance).delete()
             db.commit()
             u = db.query(User).filter(User.username == "cashier").first()
-            d = date.today().replace(day=1)
-            if d == date.today():
+            d = clock.today().replace(day=1)
+            if d == clock.today():
                 d = (d - timedelta(days=1)).replace(day=1)
             db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d, source="session",
                               check_in=datetime.combine(d, time(9, 0)), check_out=datetime.combine(d, time(13, 0))))

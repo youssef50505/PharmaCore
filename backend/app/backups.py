@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from . import database as _db
 from .database import IS_SQLITE, SessionLocal, engine
 from .security import log_audit
+from . import clock
 
 BACKUP_PREFIX = "pharmacore_backup_"
 SAFETY_PREFIX = "pre_restore_safety_"
@@ -223,7 +224,7 @@ def consistent_backup(src_path: Path, dst_path: Path) -> None:
 
 def create_backup_file() -> Path:
     """Snapshot the live database into BACKUP_DIR and return the new file's path."""
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    ts = clock.now().strftime("%Y%m%d_%H%M%S_%f")
     if IS_SQLITE:
         src = live_sqlite_path()
         if src is None or not src.exists():

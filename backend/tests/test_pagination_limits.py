@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.database import Base, SessionLocal, engine  # noqa: E402
+from app import clock  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, Branch, EmployeeAdvance, Leave, Medicine, StockTransfer, User, WorkSession  # noqa: E402
 from app.seed import seed_database  # noqa: E402
@@ -34,31 +35,31 @@ class PaginationTests(unittest.TestCase):
             cls.admin_id = admin.id
             cls.branch_id = db.query(Branch).first().id
             cls.med_id = db.query(Medicine).first().id
-            today = date.today()
+            today = clock.today()
             # enough rows to page through on every endpoint under test
             for i in range(5):
                 db.add(Attendance(user_id=cls.admin_id, branch_id=cls.branch_id,
                                   work_date=today - timedelta(days=i + 1),
-                                  check_in=datetime.now(), status="present"))
+                                  check_in=clock.now(), status="present"))
                 db.add(Leave(user_id=cls.admin_id, branch_id=cls.branch_id,
                              date_from=today - timedelta(days=i + 1), date_to=today - timedelta(days=i + 1),
                              kind="vacation"))
                 db.add(EmployeeAdvance(user_id=cls.admin_id, amount=100.0 + i,
                                        advance_date=today - timedelta(days=i + 1), installments=1))
                 db.add(WorkSession(user_id=cls.admin_id, branch_id=cls.branch_id,
-                                   started_at=datetime.now() - timedelta(hours=i + 2),
-                                   last_activity_at=datetime.now() - timedelta(hours=i + 1),
-                                   ended_at=datetime.now() - timedelta(hours=i + 1),
+                                   started_at=clock.now() - timedelta(hours=i + 2),
+                                   last_activity_at=clock.now() - timedelta(hours=i + 1),
+                                   ended_at=clock.now() - timedelta(hours=i + 1),
                                    status="closed"))
                 db.add(StockTransfer(transfer_number=f"PAG-T-{i}", from_branch_id=cls.branch_id,
                                      to_branch_id=cls.branch_id, medicine_id=cls.med_id,
                                      quantity=1, created_by=cls.admin_id,
-                                     created_at=datetime.now() - timedelta(minutes=i)))
+                                     created_at=clock.now() - timedelta(minutes=i)))
             # two rows sharing one work_date: proves the id tiebreak keeps pages from overlapping
             for j in range(2):
                 db.add(Attendance(user_id=cls.admin_id, branch_id=cls.branch_id,
                                   work_date=today - timedelta(days=10),
-                                  check_in=datetime.now(), status="present"))
+                                  check_in=clock.now(), status="present"))
             db.commit()
         finally:
             db.close()
@@ -110,7 +111,7 @@ class PaginationTests(unittest.TestCase):
             base = date(2021, 1, 1)
             db.add_all([
                 Attendance(user_id=self.admin_id, branch_id=self.branch_id,
-                           work_date=base + timedelta(days=i), check_in=datetime.now(), status="present",
+                           work_date=base + timedelta(days=i), check_in=clock.now(), status="present",
                            notes="size-budget row")
                 for i in range(MAX_PAGE + 50)
             ])

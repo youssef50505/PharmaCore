@@ -18,6 +18,7 @@ from ..sessions import (
     close_session, device_id_of, get_active_session, open_session, session_row, session_settings, shared_mode_on,
     sweep, touch, verify_session_credential,
 )
+from .. import clock
 
 router = APIRouter()
 MANAGER_ROLES = ("admin", "shift_manager")
@@ -34,8 +35,7 @@ class UnlockIn(BaseModel):
 
 
 def _naive(v: datetime) -> datetime:
-    from datetime import timezone
-    return v.astimezone(timezone.utc).replace(tzinfo=None) if v.tzinfo else v
+    return clock.to_local_naive(v)
 
 
 def _my_session(db: Session, request: Request, user: User) -> Optional[WorkSession]:
@@ -84,7 +84,7 @@ def heartbeat(request: Request, db: Session = Depends(get_db), current_user: Use
         touch(db, s)
         db.commit()
     cfg = session_settings(db)
-    return {"status": s.status if s else "no_session", "idle_lock_minutes": cfg["idle_lock_minutes"], "server_time": datetime.now().isoformat()}
+    return {"status": s.status if s else "no_session", "idle_lock_minutes": cfg["idle_lock_minutes"], "server_time": clock.now().isoformat()}
 
 
 @router.post("/api/sessions/lock")
@@ -93,7 +93,7 @@ def lock(payload: LockIn, request: Request, db: Session = Depends(get_db), curre
     if s is None:
         raise HTTPException(status_code=409, detail="no_session")
     cfg = session_settings(db)
-    now = datetime.now()
+    now = clock.now()
     counted = now
     if payload.last_activity_at:
         from datetime import timedelta

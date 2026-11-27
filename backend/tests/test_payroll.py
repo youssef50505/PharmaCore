@@ -7,6 +7,7 @@ from app.database import Base, SessionLocal, engine
 from app.main import app
 from app.models import Attendance, User
 from app.seed import seed_database
+from app import clock
 
 
 class PayrollTests(unittest.TestCase):
@@ -26,7 +27,7 @@ class PayrollTests(unittest.TestCase):
             u.overtime_multiplier = 1.5
             # 3 days x 10 hours this month = 30 hours -> 10 overtime
             for i in range(3):
-                d = date.today().replace(day=1) + timedelta(days=i)
+                d = clock.today().replace(day=1) + timedelta(days=i)
                 db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d,
                                   check_in=datetime.combine(d, time(9, 0)),
                                   check_out=datetime.combine(d, time(19, 0))))
@@ -45,7 +46,7 @@ class PayrollTests(unittest.TestCase):
         engine.dispose()
 
     def _row(self, role="admin"):
-        month = date.today().strftime("%Y-%m")
+        month = clock.today().strftime("%Y-%m")
         data = self.c.get(f"/api/attendance/report?month={month}", headers=self.h[role]).json()
         return next(e for e in data["employees"] if e["user_id"] == self.uid)
 

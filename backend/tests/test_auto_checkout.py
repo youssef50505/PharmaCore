@@ -7,6 +7,7 @@ from app.database import Base, SessionLocal, engine
 from app.main import app
 from app.models import Attendance, AuditLog, Notification, SystemSetting, User
 from app.seed import seed_database
+from app import clock
 
 
 class AutoCheckoutTests(unittest.TestCase):
@@ -22,13 +23,13 @@ class AutoCheckoutTests(unittest.TestCase):
             db.commit()
             u = db.query(User).filter(User.username == "delivery").first()
             u.shift_schedule = "Morning (09:00 - 17:00)"
-            day = date.today() - timedelta(days=1)
+            day = clock.today() - timedelta(days=1)
             cls.stale = Attendance(user_id=u.id, branch_id=u.branch_id, work_date=day,
                                    check_in=datetime.combine(day, time(9, 5)), check_out=None)
             # Dated tomorrow so it stays inside its shift window no matter what
             # time of day the suite runs (CI runs in UTC, evenings there are past 17:00).
-            cls.fresh = Attendance(user_id=u.id, branch_id=u.branch_id, work_date=date.today() + timedelta(days=1),
-                                   check_in=datetime.now(), check_out=None)
+            cls.fresh = Attendance(user_id=u.id, branch_id=u.branch_id, work_date=clock.today() + timedelta(days=1),
+                                   check_in=clock.now(), check_out=None)
             db.add_all([cls.stale, cls.fresh])
             db.commit()
             cls.stale_id = cls.stale.id
@@ -75,7 +76,7 @@ class AutoCheckoutTests(unittest.TestCase):
         try:
             u = db.query(User).filter(User.username == "cashier").first()
             u.shift_schedule = "Evening (16:00 - 00:00)"
-            day = date.today() - timedelta(days=2)
+            day = clock.today() - timedelta(days=2)
             row = Attendance(user_id=u.id, branch_id=u.branch_id, work_date=day,
                              check_in=datetime.combine(day, time(16, 2)), check_out=None)
             db.add(row)

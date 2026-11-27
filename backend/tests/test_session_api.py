@@ -19,6 +19,7 @@ from app.main import app  # noqa: E402
 from app.models import Attendance, AuditLog, SystemSetting, WorkSession  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 from app import sessions as S  # noqa: E402
+from app import clock
 
 
 class SessionApiTests(unittest.TestCase):
@@ -126,8 +127,8 @@ class SessionApiTests(unittest.TestCase):
         j, h = self.login("cashier", "cash123")
         db = SessionLocal()
         s = db.get(WorkSession, j["session"]["id"])
-        s.last_activity_at = datetime.now() - timedelta(minutes=30)
-        s.started_at = datetime.now() - timedelta(minutes=45)
+        s.last_activity_at = clock.now() - timedelta(minutes=30)
+        s.started_at = clock.now() - timedelta(minutes=45)
         db.commit(); db.close()
         r = self.c.get("/api/auth/me", headers=h)
         self.assertEqual((r.status_code, r.json()["detail"]), (401, "session_closed"))
@@ -212,7 +213,7 @@ class SessionApiTests(unittest.TestCase):
         db = SessionLocal()
         from app.models import User
         u = db.query(User).filter(User.username == "cashier").first()
-        t = datetime.now() - timedelta(hours=30)
+        t = clock.now() - timedelta(hours=30)
         s = S.open_session(db, u, "pc1", now=t)
         s.last_activity_at = t + timedelta(hours=5)
         db.commit()
@@ -221,7 +222,7 @@ class SessionApiTests(unittest.TestCase):
         db.commit(); db.refresh(s)
         self.assertEqual((s.end_reason, s.needs_review), ("forgotten", True))
         self.assertEqual(s.counted_end, t + timedelta(hours=5, minutes=2))
-        self.assertEqual(S.sessions_minutes(db, u.id, t.date(), datetime.now().date()), 5 * 60 + 2)
+        self.assertEqual(S.sessions_minutes(db, u.id, t.date(), clock.now().date()), 5 * 60 + 2)
         db.close()
 
     def test_parallel_logins_same_user_same_device_leave_one_open_session(self):
