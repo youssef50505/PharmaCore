@@ -4,6 +4,7 @@ import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { formatNum } from '../i18n';
 import SystemHealthPanel from '../components/SystemHealthPanel';
+import { FirstDayChecklist } from '../components/FirstDayChecklist';
 
 const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   LOGIN_SUCCESS: { en: 'Login', ar: 'تسجيل دخول' },
@@ -203,6 +204,8 @@ export const SecurityBackupPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <FirstDayChecklist refreshKey={backups.length} />
 
       <SystemHealthPanel refreshKey={backups.length} />
 

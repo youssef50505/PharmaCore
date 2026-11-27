@@ -1,4 +1,5 @@
 import json
+import os
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
@@ -7,6 +8,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User
 from ..diagnostics import build_bundle
+from ..go_live import first_day_checklist
 from ..security import log_audit, require_roles
 from ..integrity import build_report
 from ..system_status import build_status
@@ -41,3 +43,9 @@ def diagnostics_bundle(request: Request, db: Session = Depends(get_db), current_
     name = f"pharmacore-diagnostics-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
     return Response(content=json.dumps(bundle, ensure_ascii=False, indent=2), media_type="application/json",
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@router.get("/api/admin/first-day")
+def first_day(db: Session = Depends(get_db), current_user: User = Depends(require_roles(["admin"]))):
+    """Owner-only, read-only checklist for a new installation (same checks as scripts/go_live_check.py, plus staff and branches)."""
+    return first_day_checklist(db, dict(os.environ))
