@@ -23,15 +23,29 @@ def _api_version() -> str:
     return found.group(1)
 
 
+RC_SUFFIX = re.compile(r"-rc\d+$")
+
+
 def test_every_component_reports_the_same_version():
+    """Backend and frontend must match exactly. The desktop version may carry a `-rcN` suffix
+    (X.Y.Z-rcN) so release candidates can be superseded by the final release; X.Y.Z must still match."""
     versions = {
         "backend/app/main.py": _api_version(),
         "frontend/package.json": _package_version("frontend/package.json"),
-        "desktop/package.json": _package_version("desktop/package.json"),
     }
-    assert len(set(versions.values())) == 1, f"version drift: {versions}"
+    desktop = _package_version("desktop/package.json")
     for name, value in versions.items():
         assert SEMVER.match(value), f"{name} is not semver: {value!r}"
+    assert len(set(versions.values())) == 1, f"version drift: {versions}"
+    assert SEMVER.match(RC_SUFFIX.sub("", desktop)), f"desktop/package.json is not semver or X.Y.Z-rcN: {desktop!r}"
+    assert RC_SUFFIX.sub("", desktop) == versions["backend/app/main.py"], (
+        f"version drift: desktop {desktop!r} vs {versions}"
+    )
+
+
+def test_rc_suffix_only_allowed_on_desktop():
+    assert RC_SUFFIX.sub("", "2.0.0-rc1") == "2.0.0"
+    assert not SEMVER.match("2.0.0-rc1")
 
 
 def test_version_is_2_0_0():
