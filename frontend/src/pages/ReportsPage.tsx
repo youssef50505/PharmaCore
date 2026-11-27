@@ -114,7 +114,7 @@ export const ReportsPage: React.FC = () => {
     try {
       const qs = new URLSearchParams({ report_type: type, fmt, lang });
       if (type === 'attendance') qs.set('month', attMonth);
-      if (type === 'daily_profit' || type === 'sales') {
+      if (type === 'daily_profit' || type === 'sales' || type === 'purchases') {
         qs.set('date_from', anFrom);
         qs.set('date_to', anTo);
       }
@@ -444,7 +444,7 @@ export const ReportsPage: React.FC = () => {
               <div key={m.medicine_id} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(m.name_en, m.name_ar)}</div>
-                  <div className="text-slate-500">{m.units_sold} {lang === 'ar' ? 'وحدة' : 'units'} • {lang === 'ar' ? 'الإيراد:' : 'Rev:'} {money(m.revenue)}</div>
+                  <div className="text-slate-500">{m.units_sold} {m.unit === 'tablet' ? (lang === 'ar' ? 'قرص' : 'tablets') : (lang === 'ar' ? 'علبة' : 'boxes')} • {lang === 'ar' ? 'الإيراد:' : 'Rev:'} {money(m.revenue)}</div>
                 </div>
                 <div className="font-extrabold text-emerald-700">{money(m.profit)}</div>
               </div>

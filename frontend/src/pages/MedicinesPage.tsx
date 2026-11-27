@@ -18,6 +18,7 @@ import { MedicineItem } from '../types';
 import { MedImage, shrinkImage } from '../components/MedImage';
 import { useSubmitGuard } from '../useSubmitGuard';
 import { useAbortSignal } from '../useAbortSignal';
+import { localIsoDate } from '../localDate';
 
 const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
 const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel', 'Cream', 'Drops', 'Solution', 'Suppository'];
@@ -63,13 +64,13 @@ export const MedicinesPage: React.FC = () => {
     requires_prescription: false,
     initial_quantity: 20,
     batch_number: '',
-    expiry_date: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+    expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
   });
 
   const [batchForm, setBatchForm] = useState({
     branch_id: selectedBranchId || branches[0]?.id || 1,
     batch_number: '',
-    expiry_date: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+    expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
     quantity: 30,
     purchase_price: 0,
   });
@@ -121,7 +122,7 @@ export const MedicinesPage: React.FC = () => {
       requires_prescription: false,
       initial_quantity: 25,
       batch_number: `B${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`,
-      expiry_date: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+      expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
     });
     setModalOpen(true);
   };
@@ -445,7 +446,7 @@ export const MedicinesPage: React.FC = () => {
                               setBatchForm({
                                 branch_id: selectedBranchId || branches[0]?.id || 1,
                                 batch_number: `B${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`,
-                                expiry_date: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+                                expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
                                 quantity: 30,
                                 purchase_price: m.purchase_price,
                               });
