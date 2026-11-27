@@ -33,7 +33,7 @@ class ShiftCashOut(BaseModel):
     """Money taken out of the drawer during the shift (e.g. an electricity bill)."""
     category: str = "utilities"
     description: str = Field(min_length=3, max_length=255)
-    amount: float = Field(gt=0, le=1_000_000)
+    amount: float = Field(gt=0, le=1_000_000, allow_inf_nan=False)
     reference_no: str = Field(default="", max_length=80)
 
 

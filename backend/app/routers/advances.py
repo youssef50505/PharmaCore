@@ -19,7 +19,7 @@ MAX_INSTALLMENTS = 60
 
 class AdvanceCreate(BaseModel):
     user_id: int
-    amount: float = Field(gt=0, le=10_000_000)
+    amount: float = Field(gt=0, le=10_000_000, allow_inf_nan=False)
     advance_date: date
     installments: int = Field(default=1, ge=1, le=MAX_INSTALLMENTS)
     note: str = Field(default="", max_length=255)

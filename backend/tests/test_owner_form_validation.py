@@ -1,0 +1,99 @@
+"""Server-side limits on owner-owned forms: lengths match the columns, money is bounded and finite,
+text is trimmed, Arabic-Indic digits in numbers are rejected with an Arabic 422 (never a 500)."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_val_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'val.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import security as sec  # noqa: E402
+from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.seed import seed_database  # noqa: E402
+
+
+class FormValidationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+        finally:
+            db.close()
+        cls.c = TestClient(app, raise_server_exceptions=False)
+        sec.clear_failed_logins("login:admin")
+        r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    def user(self, **kw):
+        d = {"username": "newemp", "password": "longenough1", "full_name_en": "New Emp", "full_name_ar": "موظف جديد", "role": "pharmacist", "branch_id": 1}
+        d.update(kw)
+        return d
+
+    def assert_422(self, r):
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertTrue(any("\u0600" <= ch <= "\u06ff" for ch in r.json()["detail"]), r.text)
+
+    def test_user_create_limits(self):
+        for kw in (
+            {"full_name_en": "x" * 121},
+            {"full_name_ar": "ع" * 121},
+            {"full_name_en": "   "},
+            {"username": "u" * 61},
+            {"username": "bad name!"},
+            {"email": "e" * 121},
+            {"phone": "1" * 41},
+            {"salary": 1e12},
+            {"salary": -1},
+            {"shift_schedule": "s" * 121},
+        ):
+            self.assert_422(self.c.post("/api/users", headers=self.h, json=self.user(**kw)))
+
+    def test_user_update_limits(self):
+        for kw in ({"full_name_en": "x" * 121}, {"salary": 1e12}, {"overtime_multiplier": 1000}, {"overtime_limit_hours": 10000}, {"phone": "1" * 41}, {"email": "e" * 121}, {"full_name_ar": " "}):
+            self.assert_422(self.c.put("/api/users/2", headers=self.h, json=kw))
+
+    def test_arabic_digits_and_infinity(self):
+        self.assert_422(self.c.put("/api/users/2", headers=self.h, json={"salary": "٥٠٠٠"}))
+        r = self.c.post("/api/advances", headers=self.h, content='{"user_id":2,"amount":1e999,"advance_date":"2026-01-01"}')
+        self.assert_422(r)
+
+    def test_new_messages_are_arabic(self):
+        from app.errors import _MESSAGES
+        self.assertIn("string_pattern_mismatch", _MESSAGES)
+        r = self.c.post("/api/users", headers=self.h, json=self.user(username="bad name!"))
+        self.assertIn("الصيغة", r.json()["detail"])
+
+    def test_branch_limits(self):
+        base = {"name_en": "B", "name_ar": "ف", "code": "ZZ1"}
+        for kw in ({"name_en": "x" * 121}, {"code": "c" * 31}, {"address": "a" * 256}, {"phone": "1" * 41}, {"manager_name": "m" * 121}, {"name_ar": "   "}, {"code": "a b"}):
+            self.assert_422(self.c.post("/api/branches", headers=self.h, json={**base, **kw}))
+        for kw in ({"address": "a" * 256}, {"name_en": "x" * 121}):
+            self.assert_422(self.c.patch("/api/branches/1", headers=self.h, json=kw))
+
+    def test_shift_and_expense_money(self):
+        self.assert_422(self.c.post("/api/shifts/open", headers=self.h, json={"opening_cash": 1e12}))
+        self.assert_422(self.c.post("/api/finance/expenses", headers=self.h, json={"branch_id": 1, "category": "c" * 61, "description": "x", "amount": 5}))
+        self.assert_422(self.c.post("/api/finance/expenses", headers=self.h, json={"branch_id": 1, "category": "rent", "description": "x" * 256, "amount": 5}))
+        self.assert_422(self.c.post("/api/finance/expenses", headers=self.h, json={"branch_id": 1, "category": "rent", "description": "x", "amount": 1e12}))
+
+    def test_bonus_and_leave(self):
+        self.assert_422(self.c.put("/api/payroll/bonus", headers=self.h, json={"user_id": 2, "month": "2026-01", "amount": 1e12}))
+        self.assert_422(self.c.put("/api/payroll/bonus", headers=self.h, json={"user_id": 2, "month": "2026-01", "amount": 5, "note": "n" * 300}))
+
+    def test_trimmed_names_saved(self):
+        r = self.c.post("/api/users", headers=self.h, json=self.user(username="trimmed1", full_name_en="  Padded Name  "))
+        self.assertIn(r.status_code, (200, 201), r.text)
+        self.assertEqual(r.json().get("full_name_en", "Padded Name"), "Padded Name")
+
+
+if __name__ == "__main__":
+    unittest.main()

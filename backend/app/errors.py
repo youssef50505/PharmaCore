@@ -23,6 +23,8 @@ _MESSAGES = {
     "greater_than_equal": "القيمة أقل من الحد المسموح",
     "less_than": "القيمة أكبر من الحد المسموح",
     "less_than_equal": "القيمة أكبر من الحد المسموح",
+    "string_pattern_mismatch": "الصيغة غير صحيحة (أحرف غير مسموحة)",
+    "finite_number": "يجب أن تكون القيمة رقمًا محدودًا",
     "date_parsing": "صيغة التاريخ غير صحيحة",
     "date_from_datetime_parsing": "صيغة التاريخ غير صحيحة",
     "datetime_parsing": "صيغة التاريخ والوقت غير صحيحة",
