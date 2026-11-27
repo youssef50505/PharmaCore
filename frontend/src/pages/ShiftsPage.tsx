@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Wallet, PlayCircle, Lock, Repeat, Printer, ReceiptText } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
@@ -67,7 +67,11 @@ export const ShiftsPage: React.FC = () => {
     apiRequest<any[]>('/api/users').then((u) => setStaff(u.filter((x) => x.is_active !== false))).catch(() => setStaff([]));
   }, [user?.permissions?.view_staff, user?.permissions?.close_shift]);
 
+  const busyRef = useRef(false);
   const act = async (fn: () => Promise<any>, okIn: string | ((r: any) => string), extra?: (r: any) => string) => {
+    // ref guard: a second activation in the same tick (double-click, Enter key) must not fire twice
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const res = await fn();
@@ -92,6 +96,7 @@ export const ShiftsPage: React.FC = () => {
         notify(ar ? 'الدرج مش مطابق. اكتب السبب.' : 'The drawer does not match. Write the reason.', 'error');
       } else notify(e.message, 'error');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -125,7 +130,7 @@ export const ShiftsPage: React.FC = () => {
                 {ar ? 'الكاش في الدرج عند الفتح (ج.م)' : 'Cash in the drawer at opening (EGP)'}
                 <input max={100000000} inputMode="decimal" type="number" min={0} step="0.01" value={opening} onChange={(e) => setOpening(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
               </label>
-              <button disabled={busy} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: Number(opening || 0), branch_id: cur?.branch_id, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+              <button disabled={busy} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: Number(opening || 0), branch_id: cur?.branch_id, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
                 <PlayCircle className="w-4 h-4" />{ar ? 'فتح الشفت' : 'Open shift'}
               </button>
               {staff.length > 0 && (
@@ -311,7 +316,7 @@ export const ShiftsPage: React.FC = () => {
                         <td className="py-1.5 text-slate-500">{c.reference_no ? `${ar ? 'إيصال' : 'Receipt'} ${c.reference_no}` : (ar ? 'بدون إيصال' : 'no receipt')}</td>
                         <td className="py-1.5 text-slate-500">{pick(c.by.en, c.by.ar)}</td>
                         <td className="py-1.5 text-end font-bold text-rose-600">{money(c.amount)}</td>
-                        <td className="py-1.5 text-end">{(isOwner || c.by_id === user?.id) && <button onClick={() => window.confirm(ar ? 'إلغاء التسجيل ده؟' : 'Cancel this entry?') && act(() => apiRequest(`/api/shifts/${shift.id}/cash-out/${c.id}`, { method: 'DELETE' }), ar ? 'اتلغى' : 'Cancelled')} className="text-[11px] font-bold text-rose-600 cursor-pointer">{ar ? 'إلغاء' : 'Cancel'}</button>}</td>
+                        <td className="py-1.5 text-end">{(isOwner || c.by_id === user?.id) && <button disabled={busy} onClick={() => window.confirm(ar ? 'إلغاء التسجيل ده؟' : 'Cancel this entry?') && act(() => apiRequest(`/api/shifts/${shift.id}/cash-out/${c.id}`, { method: 'DELETE' }), ar ? 'اتلغى' : 'Cancelled')} className="text-[11px] font-bold text-rose-600 disabled:opacity-50 cursor-pointer">{ar ? 'إلغاء' : 'Cancel'}</button>}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -452,9 +457,9 @@ export const ShiftsPage: React.FC = () => {
                     <td className="px-4 py-2 whitespace-nowrap text-end text-slate-600">{money((h.cash_outs || []).reduce((a: number, c: any) => a + c.amount, 0))}</td>
                     <td className="px-4 py-2 text-slate-600">{h.difference_reason || '-'}{h.reopen_reason ? ` • ${ar ? 'اتفتح تاني: ' : 'reopened: '}${h.reopen_reason}` : ''}</td>
                     <td className="px-4 py-2 text-end">
-                      <button className="text-[11px] font-bold text-teal-700 cursor-pointer me-2" data-testid="print-a4" onClick={() => act(async () => { const r = await apiRequest<any>(`/api/shifts/${h.id}/summary`); setSlip(r); return r; }, ar ? 'ملخص القفل جاهز للطباعة' : 'Close summary ready to print')}>{ar ? 'ملخص A4' : 'A4 summary'}</button>
+                      <button disabled={busy} className="text-[11px] font-bold text-teal-700 disabled:opacity-50 cursor-pointer me-2" data-testid="print-a4" onClick={() => act(async () => { const r = await apiRequest<any>(`/api/shifts/${h.id}/summary`); setSlip(r); return r; }, ar ? 'ملخص القفل جاهز للطباعة' : 'Close summary ready to print')}>{ar ? 'ملخص A4' : 'A4 summary'}</button>
                       {h.can_reopen && (
-                        <button className="text-[11px] font-bold text-rose-600 cursor-pointer" onClick={() => {
+                        <button disabled={busy} className="text-[11px] font-bold text-rose-600 disabled:opacity-50 cursor-pointer" onClick={() => {
                           const r = window.prompt(ar ? 'سبب إعادة فتح الشفت المقفول (إجباري):' : 'Reason for reopening this locked shift (required):');
                           if (r && r.trim().length >= 5) act(() => apiRequest(`/api/shifts/${h.id}/reopen`, { method: 'POST', body: JSON.stringify({ reason: r.trim() }) }), ar ? 'اتفتح الشفت' : 'Shift reopened');
                         }}>{ar ? 'إعادة فتح' : 'Reopen'}</button>
