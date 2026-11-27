@@ -330,6 +330,22 @@ class SharedDeviceFlowTests(unittest.TestCase):
             db.close()
         self.assertIn("SESSION_AUTO_CLOSED", audit_actions("SESSION"))
 
+    def test_10b_timer_sweep_closes_idle_sessions_without_any_api_call(self):
+        _, h = self.login("assistant")
+        last_activity = datetime.now() - timedelta(minutes=30)
+        sid = self.backdate_session("assistant", started_at=datetime.now() - timedelta(minutes=45), last_activity_at=last_activity)
+        from app.sessions import run_sweep_once
+        self.assertGreaterEqual(run_sweep_once(), 1)
+        WorkSession = _work_session_cls()
+        db = SessionLocal()
+        try:
+            row = db.query(WorkSession).filter(WorkSession.id == sid).first()
+            self.assertEqual((row.status, row.end_reason), ("closed", "idle_timeout"))
+            self.assertLess(abs((row.counted_end - (last_activity + timedelta(minutes=2))).total_seconds()), 5)
+        finally:
+            db.close()
+        self.assertEqual(run_sweep_once(), 0)  # nothing left, second run is a no-op
+
     def test_11_forgotten_session_needs_review(self):
         _, h = self.login("cashier")
         # lane A: forgotten = quiet past the idle limit AND older than max hours

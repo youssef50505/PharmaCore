@@ -8,10 +8,12 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const user = { id: 7, username: 'sara', full_name_en: 'Sara', full_name_ar: 'سارة', role: 'pharmacist', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['pos'] } };
 
+const roster = { hasPin: false };
 function setup(settings: Record<string, string>) {
   const fn = vi.fn((url: string, init?: RequestInit) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
     if (url.includes('/api/settings')) return Promise.resolve(json(200, settings));
+    if (url.includes('/api/auth/switch-roster')) return Promise.resolve(json(200, [{ id: 7, has_pin: roster.hasPin }]));
     if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { members: [{ id: 7, is_responsible: true }] } }));
     if (url.includes('/api/sessions/lock')) return Promise.resolve(json(200, { status: 'locked' }));
     if (url.includes('/api/sessions/unlock')) return Promise.resolve(json(200, { access_token: 'new-tok' }));
@@ -96,6 +98,31 @@ describe('IdleLock', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/Invalid credentials/);
     expect(screen.getByTestId('lock-screen')).toBeTruthy();
     expect(localStorage.getItem('pharmacore_token')).toBe('tok');
+  });
+
+  it('optional PIN: starts in PIN mode for someone who set one, password mode otherwise', async () => {
+    roster.hasPin = true;
+    setup({ shared_device_mode: 'true', session_pin_required: 'false', session_idle_lock_minutes: '1' });
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
+    await flush();
+    expect(screen.getByLabelText('PIN')).toBeTruthy();
+    roster.hasPin = false;
+  });
+
+  it('shows the wrong-secret error in Arabic on the Arabic UI', async () => {
+    roster.hasPin = true;
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const fn = setup({ shared_device_mode: 'true', session_pin_required: 'false', session_idle_lock_minutes: '1' });
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
+    await flush();
+    fn.mockImplementationOnce(() => Promise.resolve(json(401, { detail: 'Invalid credentials.' })));
+    fireEvent.change(screen.getByLabelText('PIN'), { target: { value: '0000' } });
+    await act(async () => { fireEvent.submit(screen.getByTestId('lock-screen').querySelector('form')!); });
+    await flush();
+    expect(screen.getByRole('alert').textContent).toBe('الـ PIN غلط. جرّب تاني.');
+    roster.hasPin = false;
   });
 
   it('drops the lock screen when another person switches in', async () => {
