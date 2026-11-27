@@ -12,7 +12,7 @@ from .backups import run_scheduled_backup_if_due
 from .errors import register_error_handlers
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
-from .routers import admin, advances, attendance_report, core, leaves, operations, quick_switch, rota, session_hours, sessions_api, setup, shifts
+from .routers import admin, advances, attendance_report, core, leaves, operations, owner_kpi, quick_switch, rota, session_hours, sessions_api, setup, shifts
 from .security import branch_scope
 from .config_checks import deployment_warnings
 from .seed import _demo_enabled, seed_database
@@ -151,6 +151,7 @@ app.include_router(advances.router, dependencies=[Depends(branch_scope)])
 app.include_router(rota.router, dependencies=[Depends(branch_scope)])
 app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)])
 app.include_router(session_hours.router, dependencies=[Depends(branch_scope)])
+app.include_router(owner_kpi.router, dependencies=[Depends(branch_scope)])
 # Public first-run wizard + demo reset: no auth, no branch scope (there is no user yet).
 app.include_router(setup.router)
 
