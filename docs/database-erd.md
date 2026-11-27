@@ -2,9 +2,7 @@
 
 كل اللي هنا متولّد من `backend/app/models.py` بالأمر `python scripts/erd.py`، مش مرسوم بالإيد، فلو موديل اتغيّر شغّل الأمر تاني وهيتحدّث الـ dot والصور والجداول.
 
-عدد الجداول **36**، علاقات FK **80**، قيود unique **2**، فهارس صريحة **92**.
-
-> **ملاحظة (نوفمبر 2026):** العواميد اللي كانت مكتوبة تحت كـ «مش معرّفة» بقت نوعين: عشرة منهم اتعرّفوا `ForeignKey` في `models.py` بـ `ON DELETE RESTRICT` (جلسة العمل والفرع والسواق)، و`cash_out_requests.expense_id` اتعرف `ON DELETE SET NULL` لأن مسح المصروف في `app/routers/shifts.py` سلوك مقصود. الترحيلات `0006` و`0007` بتضيف نفس القيود على قواعد قديمة، وبتتخطى اللي موجود أصلاً لأن `0001_baseline` بيبني الـ schema من الموديلات. اللي فاضل من غير تعريف أربعة أعمدة مش مفاتيح أصلاً (`suppliers.tax_id`، `audit_logs.entity_id`، `work_sessions.device_id`، `stock_movements.reference_id`)، وخامس `idempotency_keys.user_id` جاي من جدول `0005` ومحتاج قرار من صاحبه.
+عدد الجداول **39**، علاقات FK **88**، قيود unique **2**، فهارس صريحة **101**.
 
 ## الصور حسب المنطقة
 
@@ -87,6 +85,7 @@ erDiagram
   purchase_orders ||--o{ supplier_payments : "purchase_order_id"
   users ||--o{ supplier_payments : "paid_by"
   work_sessions ||--o{ supplier_payments : "session_id"
+  branches ||--o{ supplier_payments : "branch_id"
   shifts ||--o{ cash_out_requests : "shift_id"
   branches ||--o{ cash_out_requests : "branch_id"
   users ||--o{ cash_out_requests : "requested_by"
@@ -96,6 +95,9 @@ erDiagram
   sales ||--o{ sale_items : "sale_id"
   medicines ||--o{ sale_items : "medicine_id"
   medicine_batches ||--o{ sale_items : "batch_id"
+  sales ||--o{ sale_returns : "sale_id"
+  branches ||--o{ sale_returns : "branch_id"
+  users ||--o{ sale_returns : "user_id"
   shifts ||--o{ shift_handovers : "shift_id"
   users ||--o{ shift_handovers : "from_user_id"
   users ||--o{ shift_handovers : "to_user_id"
@@ -116,6 +118,10 @@ erDiagram
   purchase_orders ||--o{ supplier_credit_notes : "purchase_order_id"
   medicines ||--o{ supplier_credit_notes : "medicine_id"
   users ||--o{ supplier_credit_notes : "created_by"
+  sale_returns ||--o{ sale_return_items : "return_id"
+  sale_items ||--o{ sale_return_items : "sale_item_id"
+  medicines ||--o{ sale_return_items : "medicine_id"
+  medicine_batches ||--o{ sale_return_items : "batch_id"
 ```
 
 ## علاقات FK وسلوك الحذف
@@ -173,6 +179,7 @@ erDiagram
 | supplier_payments | purchase_order_id | purchase_orders.id | NO ACTION |
 | supplier_payments | paid_by | users.id | NO ACTION |
 | supplier_payments | session_id | work_sessions.id | RESTRICT |
+| supplier_payments | branch_id | branches.id | NO ACTION |
 | cash_out_requests | shift_id | shifts.id | NO ACTION |
 | cash_out_requests | branch_id | branches.id | NO ACTION |
 | cash_out_requests | requested_by | users.id | NO ACTION |
@@ -182,6 +189,9 @@ erDiagram
 | sale_items | sale_id | sales.id | NO ACTION |
 | sale_items | medicine_id | medicines.id | NO ACTION |
 | sale_items | batch_id | medicine_batches.id | NO ACTION |
+| sale_returns | sale_id | sales.id | NO ACTION |
+| sale_returns | branch_id | branches.id | NO ACTION |
+| sale_returns | user_id | users.id | NO ACTION |
 | shift_handovers | shift_id | shifts.id | NO ACTION |
 | shift_handovers | from_user_id | users.id | NO ACTION |
 | shift_handovers | to_user_id | users.id | NO ACTION |
@@ -202,6 +212,10 @@ erDiagram
 | supplier_credit_notes | purchase_order_id | purchase_orders.id | NO ACTION |
 | supplier_credit_notes | medicine_id | medicines.id | NO ACTION |
 | supplier_credit_notes | created_by | users.id | NO ACTION |
+| sale_return_items | return_id | sale_returns.id | NO ACTION |
+| sale_return_items | sale_item_id | sale_items.id | NO ACTION |
+| sale_return_items | medicine_id | medicines.id | NO ACTION |
+| sale_return_items | batch_id | medicine_batches.id | NO ACTION |
 
 ## قيود unique
 
@@ -219,93 +233,102 @@ erDiagram
 | customers | ix_customers_phone | phone | unique |
 | drivers | ix_drivers_id | id |  |
 | idempotency_keys | ix_idempotency_keys_id | id |  |
-| idempotency_keys | ix_idempotency_keys_expires_at | expires_at |  |
 | idempotency_keys | uq_idempotency_user_key | user_id, key | unique |
+| idempotency_keys | ix_idempotency_keys_expires_at | expires_at |  |
 | medicines | ix_medicines_name_ar | name_ar |  |
 | medicines | ix_medicines_category | category |  |
-| medicines | ix_medicines_name_en | name_en |  |
 | medicines | ix_medicines_active_ingredient | active_ingredient |  |
+| medicines | ix_medicines_name_en | name_en |  |
 | medicines | ix_medicines_id | id |  |
 | medicines | ix_medicines_barcode | barcode | unique |
+| revoked_tokens | ix_revoked_tokens_expires_at | expires_at |  |
 | suppliers | ix_suppliers_id | id |  |
 | notifications | ix_notifications_id | id |  |
 | notifications | ix_notifications_created_at | created_at |  |
 | users | ix_users_id | id |  |
 | users | ix_users_username | username | unique |
-| employee_advances | ix_employee_advances_user_id | user_id |  |
 | employee_advances | ix_employee_advances_id | id |  |
+| employee_advances | ix_employee_advances_user_id | user_id |  |
 | leaves | ix_leaves_id | id |  |
 | leaves | ix_leaves_user_id | user_id |  |
-| payroll_bonuses | ix_payroll_bonuses_user_id | user_id |  |
 | payroll_bonuses | ix_payroll_bonuses_month | month |  |
 | payroll_bonuses | uq_payroll_bonus_user_month | user_id, month | unique |
 | payroll_bonuses | ix_payroll_bonuses_id | id |  |
-| purchase_orders | ix_purchase_orders_id | id |  |
+| payroll_bonuses | ix_payroll_bonuses_user_id | user_id |  |
 | purchase_orders | ix_purchase_orders_po_number | po_number | unique |
-| rota_entries | ix_rota_entries_id | id |  |
+| purchase_orders | ix_purchase_orders_id | id |  |
 | rota_entries | ix_rota_entries_user_id | user_id |  |
+| rota_entries | ix_rota_entries_id | id |  |
 | salary_history | ix_salary_history_id | id |  |
 | salary_history | ix_salary_history_user_id | user_id |  |
+| work_sessions | ix_work_sessions_id | id |  |
 | work_sessions | ix_work_sessions_status | status |  |
 | work_sessions | ix_work_sessions_started_at | started_at |  |
-| work_sessions | ix_work_sessions_id | id |  |
 | work_sessions | ix_work_sessions_user_id | user_id |  |
 | work_sessions | ix_work_sessions_branch_id | branch_id |  |
 | advance_installments | ix_advance_installments_id | id |  |
 | advance_installments | ix_advance_installments_advance_id | advance_id |  |
 | advance_installments | ix_advance_installments_period | period |  |
+| attendance | ix_attendance_id | id |  |
 | attendance | ix_attendance_session_id | session_id |  |
 | attendance | ix_attendance_user_date | user_id, work_date |  |
-| attendance | ix_attendance_id | id |  |
-| audit_logs | ix_audit_logs_action | action |  |
-| audit_logs | ix_audit_logs_session_id | session_id |  |
-| audit_logs | ix_audit_logs_created_at | created_at |  |
 | audit_logs | ix_audit_logs_id | id |  |
-| expenses | ix_expenses_expense_date | expense_date |  |
+| audit_logs | ix_audit_logs_session_id | session_id |  |
+| audit_logs | ix_audit_logs_action | action |  |
+| audit_logs | ix_audit_logs_created_at | created_at |  |
+| expenses | ix_expenses_session_id | session_id |  |
 | expenses | ix_expenses_branch_id | branch_id |  |
 | expenses | ix_expenses_id | id |  |
-| expenses | ix_expenses_session_id | session_id |  |
-| medicine_batches | ix_medicine_batches_id | id |  |
+| expenses | ix_expenses_expense_date | expense_date |  |
 | medicine_batches | ix_medicine_batches_medicine_id | medicine_id |  |
-| medicine_batches | ix_medicine_batches_batch_number | batch_number |  |
 | medicine_batches | ix_medicine_batches_expiry_date | expiry_date |  |
+| medicine_batches | ix_medicine_batches_batch_number | batch_number |  |
 | medicine_batches | ix_medicine_batches_branch_id | branch_id |  |
+| medicine_batches | ix_medicine_batches_id | id |  |
 | purchase_order_items | ix_purchase_order_items_id | id |  |
 | sales | ix_sales_idempotency_key | idempotency_key | unique |
-| sales | ix_sales_branch_id | branch_id |  |
 | sales | ix_sales_session_id | session_id |  |
-| sales | ix_sales_invoice_number | invoice_number | unique |
-| sales | ix_sales_id | id |  |
+| sales | ix_sales_branch_id | branch_id |  |
 | sales | ix_sales_created_at | created_at |  |
+| sales | ix_sales_id | id |  |
+| sales | ix_sales_invoice_number | invoice_number | unique |
 | sales | ix_sales_cashier_id | cashier_id |  |
 | sales | ix_sales_status | status |  |
+| shifts | ix_shifts_id | id |  |
+| shifts | ix_shifts_branch_id | branch_id |  |
 | shifts | uq_shifts_one_open_per_branch | branch_id | unique |
 | shifts | ix_shifts_status | status |  |
 | shifts | ix_shifts_opened_at | opened_at |  |
-| shifts | ix_shifts_id | id |  |
-| shifts | ix_shifts_branch_id | branch_id |  |
-| supplier_payments | ix_supplier_payments_id | id |  |
 | supplier_payments | ix_supplier_payments_session_id | session_id |  |
-| cash_out_requests | ix_cash_out_requests_id | id |  |
+| supplier_payments | ix_supplier_payments_branch_id | branch_id |  |
+| supplier_payments | ix_supplier_payments_id | id |  |
 | cash_out_requests | ix_cash_out_requests_shift_id | shift_id |  |
+| cash_out_requests | ix_cash_out_requests_id | id |  |
 | cash_out_requests | ix_cash_out_requests_status | status |  |
-| sale_items | ix_sale_items_sale_id | sale_id |  |
 | sale_items | ix_sale_items_medicine_id | medicine_id |  |
 | sale_items | ix_sale_items_id | id |  |
-| shift_handovers | ix_shift_handovers_created_at | created_at |  |
-| shift_handovers | ix_shift_handovers_shift_id | shift_id |  |
+| sale_items | ix_sale_items_sale_id | sale_id |  |
+| sale_returns | ix_sale_returns_created_at | created_at |  |
+| sale_returns | ix_sale_returns_sale_id | sale_id |  |
+| sale_returns | ix_sale_returns_id | id |  |
+| sale_returns | ix_sale_returns_branch_id | branch_id |  |
 | shift_handovers | ix_shift_handovers_id | id |  |
-| shift_members | ix_shift_members_id | id |  |
-| shift_members | ix_shift_members_user_id | user_id |  |
+| shift_handovers | ix_shift_handovers_shift_id | shift_id |  |
+| shift_handovers | ix_shift_handovers_created_at | created_at |  |
 | shift_members | ix_shift_members_shift_id | shift_id |  |
+| shift_members | ix_shift_members_user_id | user_id |  |
+| shift_members | ix_shift_members_id | id |  |
 | stock_movements | ix_stock_movements_medicine_id | medicine_id |  |
 | stock_movements | ix_stock_movements_branch_id | branch_id |  |
 | stock_movements | ix_stock_movements_session_id | session_id |  |
-| stock_movements | ix_stock_movements_id | id |  |
 | stock_movements | ix_stock_movements_created_at | created_at |  |
+| stock_movements | ix_stock_movements_id | id |  |
 | stock_transfers | ix_stock_transfers_id | id |  |
-| supplier_credit_notes | ix_supplier_credit_notes_credit_number | credit_number | unique |
 | supplier_credit_notes | ix_supplier_credit_notes_id | id |  |
+| supplier_credit_notes | ix_supplier_credit_notes_credit_number | credit_number | unique |
+| sale_return_items | ix_sale_return_items_id | id |  |
+| sale_return_items | ix_sale_return_items_return_id | return_id |  |
+| sale_return_items | ix_sale_return_items_sale_item_id | sale_item_id |  |
 
 ## أعمدة بتشاور على صفوف من غير FK
 

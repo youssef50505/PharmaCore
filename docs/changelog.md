@@ -652,3 +652,9 @@
 
 ## #449 — تسجيل تحميل الـ audit log
 - تحميل سجل المراجعة (CSV أو Excel) بيكتب صف `AUDIT_LOG_EXPORTED` (المستخدم، الصيغة، عدد الصفوف، IP). والحد في اكتشاف النشاط موثق في `docs/shared-device-sessions-contract.md`.
+
+## #452 — متابعة الوثايق بعد دفعة الفلوس والمرتجعات
+- `docs/database-erd.md` والصور اتجددوا من `scripts/erd.py`: 39 جدول، 88 FK، 101 فهرس (جداول `sale_returns` و`revoked_tokens` الجديدة، وأعمدة الفلوس بقت `Numeric`).
+- `docs/architecture-gaps.md`: بند 1.1 «الفلوس Float» اتقفل — `Money = Numeric(14, 2)` و`Price = Numeric(14, 4)` في `models.py` والترحيل `0011_money_numeric`، والخطوات في `docs/migrations.md`.
+- `docs/api-overview.md`: مرتجع جزئي (`POST /api/sales/{sale_id}/returns`، `POST /api/returns`، `GET /api/returns`) و`GET /api/suppliers/{id}/returnable-batches`.
+- `docs/security-production.md`: إبطال الـ token عند الخروج من `revoked_tokens` (0010) وتنضيف الصفوف المنتهية.
