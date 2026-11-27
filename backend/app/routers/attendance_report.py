@@ -14,8 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..database import get_db
-from ..models import Attendance, Leave, PayrollBonus, Sale, SystemSetting, User, WorkSession
+from pydantic import BaseModel, Field
+from ..database import WRITE_LOCK, get_db
+from ..models import Attendance, Leave, PayrollBonus, PayrollMonthLock, Sale, SystemSetting, User, WorkSession
 from ..schemas import PayrollBonusIn
 from ..security import get_current_user, log_audit, require_roles
 from ..session_hours import _union_seconds
@@ -295,6 +296,8 @@ def set_payroll_bonus(
     current_user: User = Depends(require_roles(["admin"])),
 ):
     """The owner's manual monthly bonus for an employee (optional, reviewed at month end)."""
+    if db.get(PayrollMonthLock, payload.month):
+        raise HTTPException(status_code=409, detail="payroll_month_locked")
     u = db.query(User).filter(User.id == payload.user_id, User.is_active == True).first()  # noqa: E712
     if not u:
         raise HTTPException(status_code=404, detail="Employee not found.")
@@ -320,6 +323,53 @@ def set_payroll_bonus(
               details=action_details, user=current_user)
     db.commit()
     return {"status": "ok", "user_id": payload.user_id, "month": payload.month, "amount": b.amount, "note": b.note}
+
+
+class PayrollLockIn(BaseModel):
+    month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    note: str = Field(default="", max_length=255)
+
+
+def _month_ok(month: str) -> None:
+    if not 1 <= int(month[5:7]) <= 12:
+        raise HTTPException(status_code=422, detail="Invalid month.")
+
+
+@router.get("/api/payroll/locks")
+def list_payroll_locks(db: Session = Depends(get_db), current_user: User = Depends(require_roles(["admin"]))):
+    rows = db.query(PayrollMonthLock).order_by(PayrollMonthLock.month.desc()).all()
+    return [{"month": r.month, "locked_at": r.locked_at.isoformat() if r.locked_at else None, "locked_by": r.locked_by, "note": r.note} for r in rows]
+
+
+@router.post("/api/payroll/lock")
+def lock_payroll_month(payload: PayrollLockIn, db: Session = Depends(get_db), current_user: User = Depends(require_roles(["admin"]))):
+    """Close a finished month: its bonuses stop changing. Only past months can be locked."""
+    _month_ok(payload.month)
+    if payload.month >= date.today().strftime("%Y-%m"):
+        raise HTTPException(status_code=409, detail="month_not_finished")
+    with WRITE_LOCK:
+        if db.get(PayrollMonthLock, payload.month):
+            raise HTTPException(status_code=409, detail="payroll_month_locked")
+        db.add(PayrollMonthLock(month=payload.month, locked_by=current_user.id, note=payload.note))
+        log_audit(db, "PAYROLL_MONTH_LOCKED", "payroll_month", payload.month, details=f"Payroll {payload.month} locked. {payload.note}".strip(), user=current_user)
+        db.commit()
+    return {"status": "locked", "month": payload.month}
+
+
+@router.post("/api/payroll/unlock")
+def unlock_payroll_month(payload: PayrollLockIn, db: Session = Depends(get_db), current_user: User = Depends(require_roles(["admin"]))):
+    """Reopen a locked month. A written reason is required and goes to the audit log."""
+    _month_ok(payload.month)
+    if not payload.note.strip():
+        raise HTTPException(status_code=422, detail="reason_required")
+    with WRITE_LOCK:
+        row = db.get(PayrollMonthLock, payload.month)
+        if not row:
+            raise HTTPException(status_code=404, detail="not_locked")
+        db.delete(row)
+        log_audit(db, "PAYROLL_MONTH_UNLOCKED", "payroll_month", payload.month, details=f"Payroll {payload.month} unlocked: {payload.note}", user=current_user, severity="warning")
+        db.commit()
+    return {"status": "unlocked", "month": payload.month}
 
 
 @router.get("/api/payroll/payslips")
