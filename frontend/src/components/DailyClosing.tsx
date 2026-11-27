@@ -22,7 +22,11 @@ export const DailyClosing: React.FC = () => {
     if (user?.role !== 'admin') return;
     const qs = new URLSearchParams({ day });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
-    apiRequest(`/api/finance/daily-closing?${qs.toString()}`).then(setD).catch((e) => notify(e.message, 'error'));
+    const ctl = new AbortController();
+    apiRequest(`/api/finance/daily-closing?${qs.toString()}`, { signal: ctl.signal })
+      .then(setD)
+      .catch((e) => { if (e?.name !== 'AbortError' && !ctl.signal.aborted) notify(e.message, 'error'); });
+    return () => ctl.abort();
   }, [user?.role, day, selectedBranchId]);
 
   if (user?.role !== 'admin' || !d) return null;

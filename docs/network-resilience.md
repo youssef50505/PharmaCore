@@ -41,3 +41,13 @@ Scope: `frontend/src/api.ts` (shared fetch), `useSubmitGuard`, non-teammate page
 ## Local gate note
 
 `tests/test_system_status.py::test_migration_states` fails on plain `origin/main` too (migration list now includes 0002), not related to this change.
+
+## Round 3: effect cleanup (stale responses)
+
+Problem: pages started fetches in effects and never cancelled them. Leaving a screen, or changing a filter quickly, let an old response land after a newer one (stale data) or set state on an unmounted screen.
+
+Decision: `useAbortSignal()` returns `next()`, which aborts the previous request and aborts on unmount. `useMountSignal()` covers one-time lookups. Applied to Notifications, Settings, Finance (and its DailyClosing panel), Shifts, Rota and Advances. AbortError is ignored, not shown to the user. Test: `PagesCancel.test.tsx` fails if a page leaves an un-aborted request after unmount.
+
+Left alone: AppContext's global unread-count refresh (shared app state, outside this change).
+
+Sources: react.dev "Synchronizing with Effects" (fetching, cleanup, ignore stale results); MDN AbortController.
