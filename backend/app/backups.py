@@ -69,6 +69,34 @@ def list_backup_files() -> list[Path]:
     return sorted(_backup_dir().glob("*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
 
 
+def inspect_backup(path: Path) -> dict:
+    """Deep-check a snapshot without touching the live database: SQLite header, PRAGMA
+    integrity_check, core tables, and row counts. Raises ValueError with an Arabic-safe
+    message when the file cannot serve as a restore source."""
+    with open(path, "rb") as fh:
+        header = fh.read(16)
+    if header != b"SQLite format 3\x00":
+        raise ValueError("Backup file is corrupted or not a valid SQLite database.")
+    try:
+        conn = sqlite3.connect(str(path))
+    except sqlite3.DatabaseError:
+        raise ValueError("Backup file is corrupted or not a valid SQLite database.")
+    try:
+        try:
+            integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+        except sqlite3.DatabaseError as exc:
+            raise ValueError(f"Backup file failed its integrity check: {exc}")
+        if integrity != "ok":
+            raise ValueError(f"Backup file failed its integrity check: {integrity}")
+        tables = sorted(r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"))
+        if "users" not in tables or "medicines" not in tables:
+            raise ValueError("Backup file is incomplete (missing core pharmacy tables).")
+        counts = {t: conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables}
+    finally:
+        conn.close()
+    return {"integrity": "ok", "tables": tables, "counts": counts}
+
+
 def prune_backups(keep_last: int) -> list[str]:
     """Delete the oldest snapshots beyond keep_last. Returns the deleted filenames."""
     deleted = []

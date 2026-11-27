@@ -270,9 +270,7 @@ def sync_weekly_off(payload: SyncIn, request: Request, db: Session = Depends(get
     return {"weekly_off": emp.weekly_off, "removed": len(gone)}
 
 
-@router.get("/api/rota/compare")
-def compare_with_actual(month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"), grace: int = Query(default=10, ge=0, le=120),
-                        db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
+def compare_rows(db: Session, month: Optional[str], grace: int = 10) -> dict:
     """Scheduled hours from the rota against the hours actually worked, per employee, for one month.
     Days of approved full-day leave are not scheduled. Late and early flags compare the first check-in with the
     first slot start of the day and the last check-out with the last slot end. A shift that is over with no
@@ -353,3 +351,9 @@ def compare_with_actual(month: Optional[str] = Query(default=None, pattern=r"^\d
         })
     out.sort(key=lambda r: r["name_en"])
     return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
+
+
+@router.get("/api/rota/compare")
+def compare_with_actual(month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"), grace: int = Query(default=10, ge=0, le=120),
+                        db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
+    return compare_rows(db, month, grace)
