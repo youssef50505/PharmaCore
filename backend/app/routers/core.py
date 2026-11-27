@@ -1068,6 +1068,9 @@ def medicine_history(
 # =========================
 # 4. POINT OF SALE (POS)
 # =========================
+SALE_PAYMENT_METHODS = ("cash", "card", "instapay", "wallet", "credit")
+
+
 @router.post("/api/sales")
 def create_sale(
     payload: SaleCreate,
@@ -1077,6 +1080,11 @@ def create_sale(
 ):
     if not payload.items:
         raise HTTPException(status_code=400, detail="Cart cannot be empty.")
+    if payload.payment_method not in SALE_PAYMENT_METHODS:
+        raise HTTPException(status_code=400, detail="Payment method must be cash, card, instapay, wallet or credit.")
+    if payload.payment_method == "credit" and not payload.customer_id:
+        # an unpaid credit sale is booked as the customer's debt; with no customer the money is simply lost
+        raise HTTPException(status_code=400, detail="A credit sale needs a registered customer.")
 
     idem_key = (idempotency_key_header or payload.idempotency_key or "").strip() or None
 
@@ -1318,7 +1326,8 @@ def create_sale(
                             user_id=current_user.id,
                         )
                     )
-            for batch, take_qty in (allocs if unit == "box" else []):
+            box_disc_done = Decimal("0")
+            for box_i, (batch, take_qty) in enumerate(allocs if unit == "box" else []):
                 try:
                     atomic_deduct_batch(db, batch.id, take_qty)
                 except ValueError as exc:
@@ -1328,7 +1337,11 @@ def create_sale(
                 unit_cost = D(batch.purchase_price if batch.purchase_price is not None else med.purchase_price)
                 unit_sell = D(batch.selling_price) if (pricing_policy == "batch_price" and batch.selling_price is not None) else D(med.selling_price)
                 total_cost += money_round(unit_cost * D(take_qty))
-                portion_discount = money_round(item_disc * (D(take_qty) / D(item_in.quantity)))
+                if box_i == len(allocs) - 1:
+                    portion_discount = item_disc - box_disc_done  # the last batch takes the rounding rest, so lines add up to the invoice
+                else:
+                    portion_discount = money_round(item_disc * (D(take_qty) / D(item_in.quantity)))
+                box_disc_done += portion_discount
                 line_total = max(Decimal("0"), money_round(unit_sell * D(take_qty) - portion_discount))
 
                 db.add(

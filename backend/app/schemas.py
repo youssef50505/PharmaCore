@@ -115,8 +115,8 @@ class BatchCreate(_Base):
 
 class SaleItemIn(_Base):
     medicine_id: int
-    quantity: int = Field(gt=0)
-    discount_amount: float = Field(default=0.0, ge=0)
+    quantity: int = Field(gt=0, le=100_000)
+    discount_amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     unit: str = "box"  # box, strip or tablet
 
 
@@ -124,10 +124,10 @@ class SaleCreate(_Base):
     branch_id: int
     customer_id: Optional[int] = None
     items: List[SaleItemIn]
-    discount_amount: float = Field(default=0.0, ge=0)
+    discount_amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     tax_rate: float = Field(default=0.0, ge=0, le=100)
     payment_method: str = "cash"
-    amount_paid: float = Field(ge=0)
+    amount_paid: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     redeem_loyalty_points: int = Field(default=0, ge=0)
     idempotency_key: Optional[str] = None
     notes: str = ""
@@ -411,7 +411,7 @@ class ShiftHandoverIn(_Base):
 
 class ReturnLine(_Base):
     sale_item_id: int
-    quantity: int = Field(gt=0)
+    quantity: int = Field(gt=0, le=100000)
 
 
 class SaleReturnCreate(_Base):
@@ -421,9 +421,9 @@ class SaleReturnCreate(_Base):
 
 class ReturnInvoiceLine(_Base):
     medicine_id: int
-    quantity: int = Field(gt=0)
+    quantity: int = Field(gt=0, le=100000)
     unit: str = "box"  # box or tablet
-    unit_price: Optional[float] = Field(default=None, ge=0)  # empty = current price
+    unit_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # empty = current price
     batch_id: Optional[int] = None  # put it back in this batch
     batch_number: Optional[str] = None  # or open a new batch with these two
     expiry_date: Optional[date] = None
