@@ -172,6 +172,33 @@ export const ShiftsPage: React.FC = () => {
                   </div>
                 </div>
               )}
+              {isOwner && (shift.by_person || []).length > 0 && (
+                <div className="rounded-2xl border border-slate-200 overflow-x-auto" data-testid="drawer-by-person">
+                  <div className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-50">{ar ? 'حركة الدرج حسب الشخص' : 'Drawer movement by person'}</div>
+                  <table className="w-full text-xs">
+                    <thead className="text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2 text-start">{ar ? 'الموظف' : 'Person'}</th>
+                        <th className="px-3 py-2 text-end">{ar ? 'كاش مبيعات' : 'Cash sales'}</th>
+                        <th className="px-3 py-2 text-end">{ar ? 'مرتجعات' : 'Refunds'}</th>
+                        <th className="px-3 py-2 text-end">{ar ? 'مصروفات' : 'Expenses'}</th>
+                        <th className="px-3 py-2 text-end">{ar ? 'الصافي' : 'Net'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {shift.by_person.map((p: any) => (
+                        <tr key={p.user_id}>
+                          <td className="px-3 py-2 font-bold whitespace-nowrap">{pick(p.name.en, p.name.ar)} <span className="text-slate-400 font-mono" dir="ltr">{p.session_ids.map((x: number) => `#${x}`).join(' ')}</span></td>
+                          <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_sales)}</td>
+                          <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_refunds)}</td>
+                          <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_expenses + p.cash_supplier_payments)}</td>
+                          <td className="px-3 py-2 text-end font-bold whitespace-nowrap">{money(p.net)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </>
           )}
 

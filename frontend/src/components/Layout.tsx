@@ -59,6 +59,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'shifts', icon: Wallet, labelKey: 'nav_shifts' },
   { id: 'hours', icon: Clock, labelKey: 'nav_hours' },
   { id: 'advances', icon: Wallet, labelKey: 'nav_advances' },
+  { id: 'rota', icon: CalendarClock, labelKey: 'nav_rota' },
   { id: 'settings', icon: Settings, labelKey: 'nav_settings' },
 ];
 
