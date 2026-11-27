@@ -62,3 +62,7 @@ git pull && docker compose up -d --build
 
 - الـ API بيشتغل worker واحد افتراضيا (`WEB_CONCURRENCY=1`). زوّدها بس مع PostgreSQL.
 - الـ healthcheck: `GET /api/health` بيرجع 200 لو قاعدة البيانات شغالة و503 لو لا.
+
+## تحديث النسخة وتعديلات قاعدة البيانات
+
+قبل `docker compose up -d --build` بنسخة جديدة شغّل `docker compose run --rm api python -m app.safe_upgrade` (بياخد نسخة احتياطية الأول ويقف من غير ما يمسح حاجة لو في بيانات تكسر قاعدة جديدة). الـ API مش بيشغل migrations لوحده. التفاصيل في [migrations.md](migrations.md).
