@@ -414,9 +414,15 @@ def update_user(
         u.token_version = int(u.token_version or 0) + 1  # an admin reset ends the user's earlier sessions too
         u.pin_hash = ""  # and the quick-switch PIN: the person sets a new one
         u.pin_set_at = None
+        log_audit(db, "PASSWORD_RESET", "user", str(u.id),
+                  f"{current_user.username} reset the password for {u.username}; all sessions and the PIN were ended.",
+                  user=current_user, severity="warning")
+    watched = ("role", "branch_id", "is_active", "salary")
+    changes = [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
     for k, v in data.items():
         setattr(u, k, v)
-    log_audit(db, "USER_UPDATED", "user", str(u.id), f"Updated user {u.username}", user=current_user)
+    detail = f"Updated user {u.username}" + (": " + "; ".join(changes) if changes else f": {', '.join(sorted(data)) or 'no field changes'}")
+    log_audit(db, "USER_UPDATED", "user", str(u.id), detail, user=current_user)
     db.commit()
     return {"id": u.id, "username": u.username, "is_active": u.is_active}
 
@@ -632,6 +638,8 @@ def toggle_my_attendance(
     else:
         rec.check_out = None
         action = "reopened"
+    log_audit(db, f"ATTENDANCE_{action.upper()}", "user", str(current_user.id),
+              f"{current_user.username} {action} at {now:%H:%M}", user=current_user)
     db.commit()
     return {"action": action, "timestamp": now.isoformat()}
 
@@ -1724,6 +1732,7 @@ AUDIT_GROUPS = {
     "sessions": ("SESSION_",),
     "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "PO_"),
     "drivers": ("DRIVER_",),
+    "attendance": ("ATTENDANCE_",),
 }
 
 

@@ -3,7 +3,7 @@
 Expected cash = opening cash + cash sales made during the shift - cash refunds paid during the shift
                 - cash expenses - cash supplier payments recorded during the shift.
 Only the owner sees the expected amount before closing. Shift manager and pharmacist count the drawer blind
-and the owner sees the difference afterwards. Assistant, cashier and delivery cannot close a shift.
+and the owner sees the difference afterwards. Any role that works a shift can close it (the owner can deny individuals).
 """
 from ..attribution import current_session_id
 from datetime import datetime
@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
 from ..models import AuditLog, Branch, Expense, Sale, Shift, ShiftHandover, ShiftMember, SupplierPayment, User
-from ..permissions import can_close_shift, can_see_expected_cash
+from ..permissions import can_close_shift, can_manage_drawer, can_see_expected_cash, can_see_shift_figures
 from ..schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
 from ..security import get_current_user, log_audit
 from ..sessions import close_session, shared_mode_on
@@ -168,7 +168,7 @@ def _out(db: Session, shift: Shift, user: User, with_figures: bool = True) -> di
         "handovers": [_handover_out(h, owner) for h in _handovers(db, shift)],
         "can_reopen": owner and shift.status == "closed",
     }
-    if can_close_shift(user) and with_figures:
+    if can_see_shift_figures(user) and with_figures:
         fig = _figures(db, shift)
         if not owner:
             for k in ("expected_cash", "cash_sales", "cash_refunds", "cash_expenses", "cash_supplier_payments"):
@@ -432,7 +432,7 @@ def shift_cash_out(
     current_user: User = Depends(get_current_user),
 ):
     """Record money paid out of the drawer. It lowers the expected cash, so the closing count does not show a shortage."""
-    if not can_close_shift(current_user):
+    if not can_manage_drawer(current_user):
         raise HTTPException(status_code=403, detail="You are not allowed to record drawer payments.")
     if payload.category not in CASH_OUT_CATEGORIES:
         raise HTTPException(status_code=400, detail="Unknown category.")
