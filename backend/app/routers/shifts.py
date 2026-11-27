@@ -638,6 +638,8 @@ def shift_cash_out_void(
             raise HTTPException(status_code=400, detail="This record does not belong to the open shift.")
         log_audit(db, "SHIFT_CASH_OUT_VOIDED", "expense", str(exp.id), f"Shift {shift.id}: {exp.description} {exp.amount:.2f} EGP",
                   user=current_user, severity="warning")
+        # an approved request must not keep pointing at a payment that no longer exists
+        db.query(CashOutRequest).filter(CashOutRequest.expense_id == exp.id).update({"expense_id": None})
         db.delete(exp)
         db.commit()
     return {"ok": True}
