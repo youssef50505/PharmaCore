@@ -219,6 +219,7 @@ class Medicine(Base):
     requires_prescription = Column(Boolean, default=False)
     strips_per_box = Column(Integer, default=1)      # strips in one box (1 = not sold by strip)
     tablets_per_strip = Column(Integer, default=1)   # tablets/capsules in one strip (tablets per box if strips_per_box = 1)
+    egs_tax_code = Column(String(60), default="")    # ETA EGS/GS1 tax code (e.g. EG-100001-...)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=local_now)
     updated_at = Column(DateTime, default=local_now, onupdate=local_now)
@@ -428,6 +429,8 @@ class Sale(Base):
     order_type = Column(String(20), default="pickup")
     driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="RESTRICT"), nullable=True)
     driver_name = Column(String(140), default="")
+    eta_uuid = Column(String(80), default="", index=True)
+    eta_status = Column(String(20), default="pending_config")
     created_at = Column(DateTime, default=local_now, index=True)
 
     branch = relationship("Branch")
@@ -781,6 +784,29 @@ class CashOutRequest(Base):
     created_at = Column(DateTime, default=local_now)
 
     requester = relationship("User", foreign_keys=[requested_by])
+
+
+class ShortageRequest(Base):
+    """Out-of-stock / shortage demand log (سجل النواقص) with customer callback tracking."""
+    __tablename__ = "shortage_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=True)
+    item_name = Column(String(160), nullable=False)
+    customer_name = Column(String(140), default="")
+    customer_phone = Column(String(40), default="")
+    requested_qty = Column(Integer, default=1, nullable=False)
+    notes = Column(String(255), default="")
+    status = Column(String(20), default="open", index=True)  # open, ordered, fulfilled, cancelled
+    recorded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
+    created_at = Column(DateTime, default=local_now, index=True)
+    fulfilled_at = Column(DateTime, nullable=True)
+
+    branch = relationship("Branch")
+    medicine = relationship("Medicine")
+    recorder = relationship("User", foreign_keys=[recorded_by])
 
 
 def _rota_constraint_ddl(target, connection, **kw):
