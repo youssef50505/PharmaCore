@@ -19,6 +19,7 @@ import { apiDownload, apiRequest, fetchAllMedicines } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem, SaleRecord } from '../types';
 import { MedImage } from '../components/MedImage';
+import { ReturnInvoice } from '../components/ReturnInvoice';
 import { na } from '../na';
 
 type Unit = 'box' | 'strip' | 'tablet';
@@ -106,7 +107,7 @@ export const POSPage: React.FC = () => {
 
   const activeBranchId = selectedBranchId || user?.branch_id || branches[0]?.id || 1;
   const activeBranch = branches.find((b) => b.id === activeBranchId);
-  const [tab, setTab] = useState<'register' | 'history'>('register');
+  const [tab, setTab] = useState<'register' | 'history' | 'return'>('register');
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
   const [salesHistory, setSalesHistory] = useState<SaleRecord[]>([]);
@@ -136,6 +137,9 @@ export const POSPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [checkoutKey, setCheckoutKey] = useState(() => `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [receiptSale, setReceiptSale] = useState<SaleRecord | null>(null);
+  const [returnSale, setReturnSale] = useState<SaleRecord | null>(null);
+  const [returnQty, setReturnQty] = useState<Record<number, number>>({});
+  const [returnReason, setReturnReason] = useState('');
   const [held, setHeld] = useState<HeldCart[]>(() => {
     try {
       return JSON.parse(localStorage.getItem('pharmacore_held_carts') || '[]');
@@ -489,11 +493,40 @@ export const POSPage: React.FC = () => {
     }
   };
 
-  const handleRefund = async (saleId: number) => {
-    if (!confirm(L('تأكيد استرداد الفاتورة وإعادة الكميات للمخزون؟', 'Refund this invoice and restore stock batches?'))) return;
+  // Return invoice: pick how much of each line goes back
+  const openReturn = (sale: SaleRecord) => {
+    setReturnSale(sale);
+    setReturnQty({});
+    setReturnReason('');
+  };
+
+  const returnRefund = returnSale
+    ? (() => {
+        // the customer paid total_amount (invoice discount and tax included): each line returns its share of that
+        const linesSum = returnSale.items.reduce((a, it) => a + it.line_total, 0);
+        return returnSale.items.reduce((sum, it) => {
+          const q = returnQty[it.id] || 0;
+          return sum + (it.quantity && linesSum ? (returnSale.total_amount * (it.line_total / linesSum) * q) / it.quantity : 0);
+        }, 0);
+      })()
+    : 0;
+
+  const submitReturn = async () => {
+    if (!returnSale) return;
+    const lines = Object.entries(returnQty)
+      .filter(([, q]) => q > 0)
+      .map(([id, q]) => ({ sale_item_id: Number(id), quantity: q }));
+    if (lines.length === 0) {
+      notify(L('اختار كمية للمرتجع', 'Pick a quantity to return'), 'error');
+      return;
+    }
     try {
-      await apiRequest(`/api/sales/${saleId}/refund`, { method: 'POST' });
-      notify(L('تم استرداد الفاتورة وإعادة المخزون', 'Sale refunded and stock restored'), 'info');
+      await apiRequest(`/api/sales/${returnSale.id}/returns`, {
+        method: 'POST',
+        body: JSON.stringify({ items: lines, reason: returnReason }),
+      });
+      notify(L('تم تسجيل المرتجع وإرجاع الكميات للمخزون', 'Return saved and stock restored'), 'info');
+      setReturnSale(null);
       loadData();
     } catch (err: any) {
       notify(err.message, 'error');
@@ -584,6 +617,15 @@ export const POSPage: React.FC = () => {
             <ReceiptText className="w-4 h-4" />
             {L('سجل الفواتير والمرتجعات', 'Sales History & Refunds')}
           </button>
+          {user && user.role !== 'delivery' && (
+            <button
+              onClick={() => setTab('return')}
+              className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-2 cursor-pointer ${tab === 'return' ? 'bg-rose-600 text-white' : 'text-slate-600'}`}
+            >
+              <RotateCcw className="w-4 h-4" />
+              {L('فاتورة مرتجع', 'New Return')}
+            </button>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button onClick={() => setShowHeld((s) => !s)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold cursor-pointer">
@@ -664,7 +706,9 @@ export const POSPage: React.FC = () => {
         </div>
       )}
 
-      {tab === 'register' ? (
+      {tab === 'return' ? (
+        <ReturnInvoice branchId={activeBranchId} onDone={loadData} />
+      ) : tab === 'register' ? (
         <div className="space-y-3">
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
@@ -1117,11 +1161,11 @@ export const POSPage: React.FC = () => {
                         >
                           <FileDown className="w-4 h-4" />
                         </button>
-                        {s.status === 'completed' && user && ['admin', 'pharmacist'].includes(user.role) && (
+                        {s.status === 'completed' && user && ['admin', 'shift_manager', 'pharmacist', 'assistant'].includes(user.role) && (
                           <button
-                            onClick={() => handleRefund(s.id)}
+                            onClick={() => openReturn(s)}
                             className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer"
-                            title="Authorized Refund"
+                            title={L('مرتجع', 'Return items')}
                           >
                             <RotateCcw className="w-4 h-4" />
                           </button>
@@ -1132,6 +1176,62 @@ export const POSPage: React.FC = () => {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Return invoice dialog */}
+      {returnSale && (
+        <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-1">
+              <h3 className="font-bold text-slate-900">{L('مرتجع فاتورة', 'Return items')} {returnSale.invoice_number}</h3>
+              <button onClick={() => setReturnSale(null)} className="p-1 rounded-lg hover:bg-slate-100"><X className="w-4 h-4" /></button>
+            </div>
+            <p className="text-xs text-slate-500 mb-4">{L('اختار الكمية اللي هترجع من كل صنف.', 'Choose how much of each item comes back.')}</p>
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {returnSale.items.map((it) => {
+                const left = it.quantity - (it.returned_quantity || 0);
+                return (
+                  <div key={it.id} className="flex items-center justify-between gap-3 border border-slate-200 rounded-xl px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold truncate">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {L('اتباع', 'Sold')} {it.quantity} {it.unit === 'tablet' ? L('قرص', 'tabs') : L('علبة', 'box')}
+                        {!!it.returned_quantity && ` - ${L('مرتجع قبل كده', 'returned before')} ${it.returned_quantity}`}
+                      </div>
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={left}
+                      disabled={left === 0}
+                      value={returnQty[it.id] || 0}
+                      onChange={(e) => {
+                        const v = Math.max(0, Math.min(left, Number(e.target.value) || 0));
+                        setReturnQty({ ...returnQty, [it.id]: v });
+                      }}
+                      className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-center text-sm"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <input
+              value={returnReason}
+              onChange={(e) => setReturnReason(e.target.value)}
+              placeholder={L('سبب المرتجع (اختياري)', 'Reason (optional)')}
+              className="mt-3 w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+            />
+            <div className="mt-4 flex items-center justify-between">
+              <div className="text-sm">
+                {L('المبلغ المسترد', 'Refund')}: <b>{money(returnRefund)}</b>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={() => setReturnSale(null)} className="px-4 py-2 rounded-xl text-sm text-slate-600 hover:bg-slate-100 cursor-pointer">{L('إلغاء', 'Cancel')}</button>
+                <button onClick={submitReturn} className="px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer">{L('تأكيد المرتجع', 'Confirm return')}</button>
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -29,9 +29,18 @@ test('admin can refund a completed sale and stock is restored', async ({ page })
   await navItem(page, 'Point of Sale (POS)').click();
   await page.getByRole('button', { name: 'Sales History & Refunds' }).click();
 
-  await page.getByTitle('Authorized Refund').first().click();
+  await page.getByTitle('Return items').first().click();
+  // the dialog lists every line; give everything back so the invoice becomes refunded
+  const qtyInputs = page.locator('input[type=number][max]');
+  const n = await qtyInputs.count();
+  for (let i = 0; i < n; i++) {
+    const max = await qtyInputs.nth(i).getAttribute('max');
+    await qtyInputs.nth(i).fill(max || '1');
+  }
+  await page.screenshot({ path: '/tmp/e2e-shots/return-dialog.png' });
+  await page.getByRole('button', { name: 'Confirm return' }).click();
 
-  await expect(page.getByText('Sale refunded and stock restored')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Return saved and stock restored')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('refunded', { exact: true }).first()).toBeVisible();
 });
 
