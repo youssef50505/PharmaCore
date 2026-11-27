@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, FileSpreadsheet, X, Archive } from 'lucide-react';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatNum } from '../i18n';
 import SystemHealthPanel from '../components/SystemHealthPanel';
 
 const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
@@ -119,8 +120,8 @@ export const SecurityBackupPage: React.FC = () => {
     try {
       const res = await apiRequest<{ filename: string; size_kb: number }>('/api/security/backup', { method: 'POST' });
       notify(lang === 'ar'
-        ? `تم إنشاء نسخة احتياطية: ${res.filename} (${res.size_kb} ك.ب)`
-        : `Database backup created: ${res.filename} (${res.size_kb} KB)`);
+        ? `تم إنشاء نسخة احتياطية: ${res.filename} (${formatNum(res.size_kb, lang)} ك.ب)`
+        : `Database backup created: ${res.filename} (${formatNum(res.size_kb, lang)} KB)`);
       load();
     } catch (err: any) {
       notify(err.message, 'error');
@@ -216,7 +217,7 @@ export const SecurityBackupPage: React.FC = () => {
               <div key={b.filename} className="p-3 rounded-xl bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
                   <div className="font-mono font-bold text-slate-800">{b.filename}</div>
-                  <div className="text-slate-400">{b.size_kb} KB • <span dir="ltr">{new Date(b.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></div>
+                  <div className="text-slate-400">{formatNum(b.size_kb, lang)} {lang === 'ar' ? 'ك.ب' : 'KB'} • <span dir="ltr">{new Date(b.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></div>
                 </div>
                 <div className="flex gap-2">
                   <button

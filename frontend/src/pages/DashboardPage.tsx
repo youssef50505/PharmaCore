@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { formatNum } from '../i18n';
+import { formatDate, formatNum } from '../i18n';
 import {
   TrendingUp,
   DollarSign,
@@ -388,7 +388,7 @@ export const DashboardPage: React.FC = () => {
                 {(data?.shift_results || []).map((s: any) => (
                   <tr key={s.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3 text-xs font-medium text-slate-700">
-                      {s.opened_at ? new Date(s.opened_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-'}
+                      {s.opened_at ? formatDate(s.opened_at, lang, true) : '-'}
                     </td>
                     <td className="px-4 py-3 text-xs font-medium text-slate-700">{pick(s.opened_by_en, s.opened_by_ar)}</td>
                     <td className="px-4 py-3">

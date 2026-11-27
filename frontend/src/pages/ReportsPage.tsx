@@ -3,6 +3,7 @@ import { FileDown, FileSpreadsheet } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line, Legend } from 'recharts';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatNum, formatPct } from '../i18n';
 import { ProfitLoss } from '../components/ProfitLoss';
 import { LoadError } from '../components/LoadError';
 import { SkeletonList } from '../components/Skeleton';
@@ -70,7 +71,7 @@ export const ReportsPage: React.FC = () => {
     if (v === null || v === undefined) return <span className="text-slate-400">-</span>;
     return (
       <span className={`font-bold ${v >= 0 ? 'text-emerald-700' : 'text-rose-700'}`} dir="ltr">
-        {v >= 0 ? '▲' : '▼'} {Math.abs(v).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%
+        {v >= 0 ? '▲' : '▼'} {formatPct(v, lang)}
       </span>
     );
   };
@@ -274,14 +275,14 @@ export const ReportsPage: React.FC = () => {
                     <td className="px-4 py-3 text-end font-bold text-teal-700 whitespace-nowrap">{money(b.total_sales)}</td>
                     <td className="px-4 py-3 text-end text-xs">{pctBadge(b.sales_change_pct)}</td>
                     {b.total_profit !== undefined && <td className="px-4 py-3 text-end text-xs font-semibold text-indigo-700 whitespace-nowrap">{money(b.total_profit)}</td>}
-                    {b.margin_pct !== undefined && <td className="px-4 py-3 text-end text-xs" dir="ltr">{b.margin_pct.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%</td>}
-                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{b.invoices}</td>
+                    {b.margin_pct !== undefined && <td className="px-4 py-3 text-end text-xs" dir="ltr">{formatPct(b.margin_pct, lang)}</td>}
+                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{formatNum(b.invoices, lang)}</td>
                     <td className="px-4 py-3 text-end text-xs text-slate-600 whitespace-nowrap">{money(b.avg_ticket)}</td>
                     <td className="px-4 py-3">
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                         <div className="h-full bg-teal-600" style={{ width: `${Math.min(100, b.share_pct)}%` }} />
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-1">{b.share_pct.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%</div>
+                      <div className="text-[11px] text-slate-500 mt-1">{formatPct(b.share_pct, lang)}</div>
                     </td>
                   </tr>
                 ))}

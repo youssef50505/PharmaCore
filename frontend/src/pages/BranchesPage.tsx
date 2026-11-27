@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Building2, ArrowLeftRight, Plus, X } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatNum } from '../i18n';
 import { BranchItem, MedicineItem } from '../types';
 import { Skeleton } from '../components/Skeleton';
 import { DialogBox } from '../components/DialogBox';
@@ -124,7 +125,7 @@ export const BranchesPage: React.FC = () => {
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'المخزون المتاح' : 'Active Stock'}</div>
-                <div className="font-extrabold text-slate-900">{b.active_stock_units.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')} {lang === 'ar' ? 'عبوة' : 'units'}</div>
+                <div className="font-extrabold text-slate-900">{formatNum(b.active_stock_units, lang)} {lang === 'ar' ? 'عبوة' : 'units'}</div>
               </div>
             </div>
           </div>

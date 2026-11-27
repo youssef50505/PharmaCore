@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Printer, TrendingUp, TrendingDown, Wallet, PackageX, CalendarClock, Stamp, Banknote } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
-import { formatEGP } from '../i18n';
+import { formatDate, formatEGP, formatNum } from '../i18n';
 import { SkeletonList } from '../components/Skeleton';
 import { LoadError } from '../components/LoadError';
 
@@ -93,8 +93,8 @@ export const OwnerDigestPage: React.FC = () => {
         <div className="print-area space-y-4">
           <div className="text-xs text-slate-500">
             {ar
-              ? `ملخص ${period === 'daily' ? 'يوم' : 'أسبوع'} ${data.date_from}${data.date_from !== data.date_to ? ` إلى ${data.date_to}` : ''}`
-              : `${period === 'daily' ? 'Day' : 'Week'} digest ${data.date_from}${data.date_from !== data.date_to ? ` to ${data.date_to}` : ''}`}
+              ? `ملخص ${period === 'daily' ? 'يوم' : 'أسبوع'} ${formatDate(data.date_from, lang)}${data.date_from !== data.date_to ? ` إلى ${formatDate(data.date_to, lang)}` : ''}`
+              : `${period === 'daily' ? 'Day' : 'Week'} digest ${formatDate(data.date_from, lang)}${data.date_from !== data.date_to ? ` to ${formatDate(data.date_to, lang)}` : ''}`}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -115,8 +115,8 @@ export const OwnerDigestPage: React.FC = () => {
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
                 {ar
-                  ? `${data.sales.invoices} فاتورة • متوسط الفاتورة ${formatEGP(data.sales.avg_ticket, lang)}`
-                  : `${data.sales.invoices} invoices • avg ticket ${formatEGP(data.sales.avg_ticket, lang)}`}
+                  ? `${formatNum(data.sales.invoices, lang)} فاتورة • متوسط الفاتورة ${formatEGP(data.sales.avg_ticket, lang)}`
+                  : `${formatNum(data.sales.invoices, lang)} invoices • avg ticket ${formatEGP(data.sales.avg_ticket, lang)}`}
               </div>
             </div>
 
