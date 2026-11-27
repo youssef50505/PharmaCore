@@ -6,6 +6,7 @@ import { SkeletonList } from '../components/Skeleton';
 import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil, IdCard } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatHoursMin, formatTime } from '../dateFormat';
 import { localIsoDate } from '../localDate';
 import { useSubmitGuard } from '../useSubmitGuard';
 
@@ -51,8 +52,6 @@ const ROLE_ORDER = ['admin', 'pharmacist', 'assistant', 'delivery'];
 // Permission keys the owner can allow or deny per employee (same keys as the backend).
 const CAP_KEYS = ['see_profit', 'close_shift', 'see_expected_cash', 'manage_staff', 'view_staff', 'purchases', 'finance'];
 const PAGE_KEYS = ['dashboard', 'pos', 'medicines', 'inventory', 'expirations', 'suppliers', 'customers', 'finance', 'employees', 'shifts', 'hours', 'reports', 'notifications', 'barcodes', 'branches', 'security', 'settings'];
-const fmtTime = (v: string | null) => (v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-');
-const fmtHours = (h: number) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
 
 export const EmployeesPage: React.FC = () => {
   const { user, lang, t, pick, money, branches, notify } = useApp();
@@ -556,9 +555,9 @@ export const EmployeesPage: React.FC = () => {
               <tr key={a.id}>
                 <td className="px-4 py-2.5 font-semibold">{pick(a.user_name_en, a.user_name_ar)} <span className="text-slate-400 font-normal">{t(`role_${a.role}`)}</span></td>
                 <td className="px-4 py-2.5 whitespace-nowrap">{a.work_date}</td>
-                <td className="px-4 py-2.5 font-mono whitespace-nowrap">{fmtTime(a.check_in)}</td>
-                <td className="px-4 py-2.5 font-mono whitespace-nowrap">{a.open ? (ar ? 'شغال الآن' : 'Working now') : fmtTime(a.check_out)}</td>
-                <td className="px-4 py-2.5 text-end font-bold whitespace-nowrap">{fmtHours(a.hours)}</td>
+                <td className="px-4 py-2.5 font-mono whitespace-nowrap">{formatTime(a.check_in, lang)}</td>
+                <td className="px-4 py-2.5 font-mono whitespace-nowrap">{a.open ? (ar ? 'شغال الآن' : 'Working now') : formatTime(a.check_out, lang)}</td>
+                <td className="px-4 py-2.5 text-end font-bold whitespace-nowrap">{formatHoursMin(a.hours, lang)}</td>
                 {isAdmin && (
                   <td className="px-4 py-2.5 text-end">
                     <button onClick={() => openAttEdit(a)} title={ar ? 'تصحيح المواعيد' : 'Correct times'} className="max-lg:min-h-[44px] max-lg:min-w-[44px] p-1.5 min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer">

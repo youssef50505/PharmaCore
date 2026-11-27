@@ -3,7 +3,7 @@ import { FileDown, FileSpreadsheet } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line, Legend } from 'recharts';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
-import { formatNum, formatPct } from '../i18n';
+import { formatDayMonth, formatNum, formatPct } from '../i18n';
 import { ProfitLoss } from '../components/ProfitLoss';
 import { LoadError } from '../components/LoadError';
 import { SkeletonList } from '../components/Skeleton';
@@ -62,13 +62,19 @@ export const ReportsPage: React.FC = () => {
   useEffect(() => {
     if (!isOwner || !anFrom || !anTo || anFrom > anTo) return;
     const qs = new URLSearchParams({ date_from: anFrom, date_to: anTo });
-    apiRequest(`/api/reports/branch-comparison?${qs.toString()}`).then(setBranchCmp).catch((e) => notify(e.message, 'error'));
+    const ctl = new AbortController();
+    apiRequest(`/api/reports/branch-comparison?${qs.toString()}`, { signal: ctl.signal })
+      .then(setBranchCmp)
+      .catch((e) => { if (e?.name !== 'AbortError') notify(e.message, 'error'); });
+    return () => ctl.abort();
   }, [isOwner, anFrom, anTo]);
 
   const canSeeCost = ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || '');
   useEffect(() => {
     if (!canSeeCost) return;
-    apiRequest('/api/reports/expiry-by-branch').then(setExpiryBr).catch(() => {});
+    const ctl = new AbortController();
+    apiRequest('/api/reports/expiry-by-branch', { signal: ctl.signal }).then(setExpiryBr).catch(() => {});
+    return () => ctl.abort();
   }, [canSeeCost]);
 
   const pctBadge = (v: number | null | undefined) => {
@@ -96,7 +102,7 @@ export const ReportsPage: React.FC = () => {
     const up = v >= 0;
     return (
       <div className={`text-[11px] font-bold mt-1 ${up ? 'text-emerald-700' : 'text-rose-700'}`} dir="ltr">
-        {up ? '▲' : '▼'} {Math.abs(v).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%
+        {up ? '▲' : '▼'} {formatPct(Math.abs(v), lang)}
         <span className="font-normal text-slate-500" dir={lang === 'ar' ? 'rtl' : 'ltr'}> {lang === 'ar' ? 'عن الفترة السابقة' : 'vs previous period'}</span>
       </div>
     );
@@ -106,7 +112,11 @@ export const ReportsPage: React.FC = () => {
     if (!canViewStaff) return;
     const qs = new URLSearchParams({ date_from: empFrom, date_to: empTo });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
-    apiRequest(`/api/reports/employee-sales?${qs.toString()}`).then(setEmpData).catch((e) => notify(e.message, 'error'));
+    const ctl = new AbortController();
+    apiRequest(`/api/reports/employee-sales?${qs.toString()}`, { signal: ctl.signal })
+      .then(setEmpData)
+      .catch((e) => { if (e?.name !== 'AbortError') notify(e.message, 'error'); });
+    return () => ctl.abort();
   }, [canViewStaff, empFrom, empTo, selectedBranchId]);
 
   const [attMonth, setAttMonth] = useState(() => localIsoMonth());
@@ -236,7 +246,7 @@ export const ReportsPage: React.FC = () => {
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data?.daily || []}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-              <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(v: string) => v.slice(5)} />
+              <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(v: string) => formatDayMonth(v, lang)} />
               <YAxis tick={{ fontSize: 11 }} />
               <Tooltip />
               <Legend />
