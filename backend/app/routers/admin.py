@@ -23,6 +23,7 @@ from ..models import (
     MedicineBatch,
     Notification,
     PurchaseOrder,
+    SalaryHistory,
     Sale,
     SaleItem,
     StockMovement,
@@ -388,9 +389,30 @@ def create_user(
     )
     db.add(u)
     db.flush()
+    if u.salary:
+        db.add(SalaryHistory(user_id=u.id, old_salary=None, new_salary=u.salary, reason="Starting salary", changed_by=current_user.id))
     log_audit(db, "USER_CREATED", "user", str(u.id), f"Created user {u.username} ({u.role})", user=current_user)
     db.commit()
     return {"id": u.id, "username": u.username}
+
+
+@router.get("/api/users/{user_id}/salary-history")
+def salary_history(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_capability("manage_staff")),
+):
+    if not is_owner(current_user):
+        raise HTTPException(status_code=403, detail="فقط المالك يقدر يشوف تاريخ المرتبات.")
+    if not db.query(User.id).filter(User.id == user_id).first():
+        raise HTTPException(status_code=404, detail="User not found.")
+    rows = db.query(SalaryHistory).filter(SalaryHistory.user_id == user_id).order_by(SalaryHistory.id.desc()).all()
+    names = {x.id: x.username for x in db.query(User).filter(User.id.in_({r.changed_by for r in rows if r.changed_by})).all()} if rows else {}
+    return [
+        {"id": r.id, "old_salary": r.old_salary, "new_salary": r.new_salary, "reason": r.reason or "",
+         "changed_by": names.get(r.changed_by, ""), "changed_at": r.changed_at.isoformat() if r.changed_at else None}
+        for r in rows
+    ]
 
 
 @router.put("/api/users/{user_id}")
@@ -446,6 +468,11 @@ def update_user(
                   f"{current_user.username} reset the password for {u.username}; all sessions and the PIN were ended.",
                   user=current_user, severity="warning")
     watched = ("role", "branch_id", "is_active", "salary") + EMPLOYMENT_FIELDS
+    salary_reason = (data.pop("salary_reason", None) or "").strip()
+    if "salary" in data and data["salary"] is not None and not is_owner(current_user):
+        raise HTTPException(status_code=403, detail="فقط المالك يقدر يغيّر المرتب.")
+    if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
+        db.add(SalaryHistory(user_id=u.id, old_salary=u.salary, new_salary=money_float(D(data["salary"])), reason=salary_reason, changed_by=current_user.id))
     changes = [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
     for k, v in data.items():
         setattr(u, k, v)

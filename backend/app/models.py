@@ -85,6 +85,19 @@ class User(Base):
     branch = relationship("Branch")
 
 
+class SalaryHistory(Base):
+    """One row per salary change (owner-only). The first row is the starting salary (old_salary is null)."""
+    __tablename__ = "salary_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    old_salary = Column(Float, nullable=True)
+    new_salary = Column(Float, nullable=False)
+    reason = Column(String(255), default="")
+    changed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    changed_at = Column(DateTime, default=local_now)
+
+
 class Leave(Base):
     """Approved time off for an employee: vacation, sick, permission (hours) or unpaid.
     A leave day is not an absence; the attendance report shows it as leave instead."""
