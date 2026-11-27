@@ -25,6 +25,7 @@ from ..models import (
     Shift,
     ShiftMember,
     StockMovement,
+    Supplier,
     User,
 )
 from ..search import escape_like, normalize_query
@@ -948,10 +949,10 @@ def _update_medicine_locked(medicine_id, payload, db, current_user, if_match):
     price_changes = [
         f"{f}: {getattr(med, f, None)} -> {update_data[f]}"
         for f in ("selling_price", "purchase_price")
-        if f in update_data and getattr(med, f, None) != update_data[f]
+        if f in update_data and D(getattr(med, f, None)) != money_round(D(update_data[f]))
     ]
     for k, v in update_data.items():
-        setattr(med, k, v)
+        setattr(med, k, money_float(D(v)) if k in ("purchase_price", "selling_price") else v)
     if price_changes:
         log_audit(db, "MEDICINE_PRICE_CHANGED", "medicine", str(med.id), f"{med.name_en}: " + "; ".join(price_changes), user=current_user, severity="warning")
 
@@ -991,11 +992,22 @@ def add_medicine_batch(
         raise HTTPException(status_code=404, detail="Medicine not found.")
     if payload.manufacture_date and payload.expiry_date <= payload.manufacture_date:
         raise HTTPException(status_code=400, detail="Expiry date must be after manufacture date.")
+    if not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
+        raise HTTPException(status_code=404, detail="Branch not found.")
+    if payload.supplier_id is not None and not db.query(Supplier.id).filter(Supplier.id == payload.supplier_id).first():
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    if db.query(MedicineBatch.id).filter(
+        MedicineBatch.medicine_id == payload.medicine_id,
+        MedicineBatch.branch_id == payload.branch_id,
+        MedicineBatch.batch_number == payload.batch_number,
+        MedicineBatch.status == "active",
+    ).first():
+        raise HTTPException(status_code=400, detail=f"Batch '{payload.batch_number}' already exists for this medicine at this branch.")
     batch = MedicineBatch(
         medicine_id=payload.medicine_id,
         branch_id=payload.branch_id,
         supplier_id=payload.supplier_id,
-        batch_number=payload.batch_number.strip(),
+        batch_number=payload.batch_number,
         manufacture_date=payload.manufacture_date,
         expiry_date=payload.expiry_date,
         quantity=payload.quantity,
