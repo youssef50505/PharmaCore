@@ -121,7 +121,7 @@ class ExportTests(unittest.TestCase):
         if aging["suppliers"]:
             self.assertAlmostEqual(rows[-1][7], due, places=2)
         self.assertEqual(self.get("admin", "/api/reports/export?report_type=payables_aging&fmt=pdf&lang=ar").status_code, 200)
-        self.assertEqual(self.get("pharmacist", "/api/reports/export?report_type=payables_aging&fmt=pdf").status_code, 403)
+        self.assertEqual(self.get("pharmacist", "/api/reports/export?report_type=payables_aging&fmt=pdf").status_code, 200)  # pharmacist absorbed the inventory manager
 
     def test_shape_ar_keeps_dates_in_reading_order(self):
         self.assertIn("2026-11-27 00:55", shape_ar("تاريخ الإصدار: 2026-11-27 00:55"))

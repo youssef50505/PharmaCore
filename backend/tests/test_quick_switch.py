@@ -195,7 +195,7 @@ class QuickSwitchTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         hd = {"Authorization": f"Bearer {r.json()['access_token']}"}
         self.assertEqual(self.client.post("/api/auth/switch", json={"user_id": rows["admin"]["id"]}, headers=hd).status_code, 400)
-        self.assertEqual(self.client.post("/api/auth/switch", json={"user_id": rows["shift_manager"]["id"]}, headers=hd).status_code, 400)
+        self.assertEqual(self.client.post("/api/auth/switch", json={"user_id": rows["pharmacist"]["id"]}, headers=hd).status_code, 400)  # pharmacist holds the drawer now
         # setting on: a tap is refused, and once a PIN exists the password no longer works for switching
         self.set_setting("true")
         h, _ = self.login("admin")
@@ -224,8 +224,8 @@ class QuickSwitchTests(unittest.TestCase):
             db.close()
         try:
             h, admin = self.login("admin")
-            self.set_pin("pharmacist", "5937")
-            pid = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["role"] == "pharmacist")
+            pu = self.set_pin("pharmacist", "5937")
+            pid = pu["id"]
             r = self.client.post("/api/auth/switch", json={"user_id": pid, "pin": "5937"}, headers=h)
             self.assertEqual(r.status_code, 200, r.text)
             db = SessionLocal()
@@ -282,8 +282,8 @@ class QuickSwitchTests(unittest.TestCase):
             self.assertEqual(self.client.get("/api/auth/me", headers=h).status_code, 401)  # locked: normal API refused
             roster = self.client.get("/api/auth/switch-roster", headers=h)
             self.assertEqual(roster.status_code, 200, roster.text)
-            self.set_pin("pharmacist", "5937")
-            pid = next(x["id"] for x in roster.json() if x["role"] == "pharmacist")
+            pu = self.set_pin("pharmacist", "5937")
+            pid = pu["id"]
             r = self.client.post("/api/auth/switch", json={"user_id": pid, "pin": "5937"}, headers=h)
             self.assertEqual(r.status_code, 200, r.text)
             self.assertIsNotNone(r.json()["session"])

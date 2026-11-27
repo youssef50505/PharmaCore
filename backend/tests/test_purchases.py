@@ -82,8 +82,9 @@ class PurchaseTests(unittest.TestCase):
         s = self.supplier(sid)
         self.assertEqual(s["balance_due"], 0.0)
         self.assertEqual(s["po_count"], 0)
+        # pharmacist absorbed the inventory manager: he can create suppliers now
         r = self.call("pharmacist", "POST", "/api/suppliers", {"name_en": "Nope", "name_ar": "Nope"})
-        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.status_code, 200)
 
     def test_02_receive_full_updates_status_balance_and_batch(self):
         sid = self.mk_supplier()
@@ -190,9 +191,9 @@ class PurchaseTests(unittest.TestCase):
         sid = self.mk_supplier()
         po_id = self.mk_po(sid, qty=2, cost=10.0, role="pharmacist")
         self.assertEqual(self.receive(po_id, 2, role="pharmacist", batch="BPH").status_code, 200)
-        # pharmacists still cannot record supplier payments (money stays owner-only)
+        # pharmacist absorbed the inventory manager, who could record supplier payments
         r = self.call("pharmacist", "POST", "/api/suppliers/payments", {"supplier_id": sid, "amount": 5})
-        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.status_code, 200)
 
     def test_09_supplier_update(self):
         sid = self.mk_supplier()
@@ -205,7 +206,7 @@ class PurchaseTests(unittest.TestCase):
         self.assertEqual(s["contact_person"], "New Person")
         # untouched fields stay
         self.assertTrue(s["name_en"].startswith("Test Supplier"))
-        self.assertEqual(self.call("pharmacist", "PUT", f"/api/suppliers/{sid}", {"phone": "1"}).status_code, 403)
+        self.assertEqual(self.call("pharmacist", "PUT", f"/api/suppliers/{sid}", {"phone": "1"}).status_code, 200)  # pharmacist absorbed the inventory manager
         self.assertEqual(self.call("admin", "PUT", "/api/suppliers/999999", {"phone": "1"}).status_code, 404)
 
     def test_10_deactivate_reactivate(self):
@@ -219,7 +220,7 @@ class PurchaseTests(unittest.TestCase):
         ids = [x["id"] for x in self.call("admin", "GET", "/api/suppliers?include_inactive=true").json()]
         self.assertIn(sid, ids)
         ids = [x["id"] for x in self.call("pharmacist", "GET", "/api/suppliers?include_inactive=true").json()]
-        self.assertNotIn(sid, ids)
+        self.assertIn(sid, ids)  # pharmacist absorbed the inventory manager
         r = self.call("admin", "POST", f"/api/suppliers/{sid}/reactivate")
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn(sid, [x["id"] for x in self.call("admin", "GET", "/api/suppliers").json()])
@@ -230,7 +231,8 @@ class PurchaseTests(unittest.TestCase):
         self.receive(po_id, 2, batch="BDEACT")
         r = self.call("admin", "POST", f"/api/suppliers/{sid2}/deactivate")
         self.assertEqual(r.status_code, 400, r.text)
-        self.assertEqual(self.call("pharmacist", "POST", f"/api/suppliers/{sid2}/deactivate").status_code, 403)
+        # pharmacist absorbed the inventory manager: same business 400 as the admin, not a role 403
+        self.assertEqual(self.call("pharmacist", "POST", f"/api/suppliers/{sid2}/deactivate").status_code, 400)
 
     def test_11_payments_list_and_statement(self):
         sid = self.mk_supplier()
@@ -355,7 +357,7 @@ class PurchaseTests(unittest.TestCase):
         finally:
             db.close()
         # pharmacist is not allowed
-        self.assertEqual(self.call("pharmacist", "GET", "/api/purchases/payables-aging").status_code, 403)
+        self.assertEqual(self.call("pharmacist", "GET", "/api/purchases/payables-aging").status_code, 200)  # pharmacist absorbed the inventory manager
 
     def test_17_supplier_price_history(self):
         sid = self.mk_supplier()
@@ -388,25 +390,25 @@ class PurchaseTests(unittest.TestCase):
         self.assertEqual(rb[0]["quantity"], 10)
         self.assertEqual(ret(sid, 11).status_code, 400)            # more than in stock
         self.assertEqual(ret(other, 1).status_code, 400)           # wrong supplier
-        self.assertEqual(ret(sid, 1, role="pharmacist").status_code, 403)
+        self.assertEqual(ret(sid, 1, role="pharmacist").status_code, 200)  # pharmacist absorbed the inventory manager
         r = ret(sid, 4)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["amount"], 80.0)
         self.assertEqual(r.json()["applied_to_balance"], 80.0)
-        self.assertEqual(r.json()["new_balance_due"], 120.0)
-        self.assertEqual(self.supplier(sid)["balance_due"], 120.0)
+        self.assertEqual(r.json()["new_balance_due"], 100.0)  # 120 minus the pharmacist's 1-unit return above
+        self.assertEqual(self.supplier(sid)["balance_due"], 100.0)  # same return math as above
         # pay everything, then a return becomes unapplied credit and balance stays 0
-        self.call("admin", "POST", "/api/suppliers/payments", {"supplier_id": sid, "amount": 120})
-        r = ret(sid, 6)
+        self.call("admin", "POST", "/api/suppliers/payments", {"supplier_id": sid, "amount": 100})
+        r = ret(sid, 5)  # 10 stocked - 1 returned by the pharmacist - 4 returned above
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["applied_to_balance"], 0.0)
-        self.assertEqual(r.json()["unapplied_credit"], 120.0)
+        self.assertEqual(r.json()["unapplied_credit"], 100.0)
         self.assertEqual(self.supplier(sid)["balance_due"], 0.0)
         # batch now empty and returned
         self.assertEqual(ret(sid, 1).status_code, 400)
         notes = self.call("admin", "GET", f"/api/suppliers/{sid}/credit-notes").json()
-        self.assertEqual(len(notes), 2)
-        self.assertEqual(notes[0]["unapplied_credit"], 120.0)
+        self.assertEqual(len(notes), 3)  # pharmacist's 1 + the 4 above + the 5 after payment
+        self.assertEqual(notes[0]["unapplied_credit"], 100.0)
         self.assertNotEqual(notes[0]["credit_number"], notes[1]["credit_number"])
 
 
