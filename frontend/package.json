@@ -19,7 +19,7 @@
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "recharts": "^2.15.3"
+    "recharts": "^3.11.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
