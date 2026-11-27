@@ -49,6 +49,8 @@ def _leave_dict(l: Leave, user: Optional[User] = None) -> dict:
 def list_leaves(
     month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
     user_id: Optional[int] = Query(default=None),
+    limit: int = Query(default=500, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("view_staff")),
 ):
@@ -63,7 +65,7 @@ def list_leaves(
             raise HTTPException(status_code=400, detail="Invalid month.")
         first, last = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
         q = q.filter(Leave.date_from <= last, Leave.date_to >= first)
-    return [_leave_dict(l) for l in q.order_by(Leave.date_from.desc()).limit(500).all()]
+    return [_leave_dict(l) for l in q.order_by(Leave.date_from.desc(), Leave.id.desc()).offset(offset).limit(limit).all()]
 
 
 @router.post("/api/leaves")

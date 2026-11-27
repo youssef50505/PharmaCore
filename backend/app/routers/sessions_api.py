@@ -164,6 +164,8 @@ def list_sessions(
     user_id: Optional[int] = None,
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
+    limit: int = Query(default=500, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -182,5 +184,5 @@ def list_sessions(
         q = q.filter(WorkSession.started_at >= datetime.combine(date_from, time.min))
     if date_to:
         q = q.filter(WorkSession.started_at < datetime.combine(date_to + timedelta(days=1), time.min))
-    rows = [session_row(s) for s in q.order_by(WorkSession.id.desc()).limit(500).all()]
+    rows = [session_row(s) for s in q.order_by(WorkSession.id.desc()).offset(offset).limit(limit).all()]
     return {"sessions": rows, "total_minutes": sum(r["minutes"] for r in rows)}
