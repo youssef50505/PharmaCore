@@ -551,6 +551,9 @@ def shift_cash_out(
         raise HTTPException(status_code=403, detail="You are not allowed to record drawer payments.")
     if payload.category not in CASH_OUT_CATEGORIES:
         raise HTTPException(status_code=400, detail="Unknown category.")
+    amount = money_round(D(payload.amount))  # what is stored is what is compared with the limit
+    if amount < Decimal("0.01"):
+        raise HTTPException(status_code=400, detail="Amount must be at least 0.01.")
     with WRITE_LOCK:
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
@@ -562,17 +565,17 @@ def shift_cash_out(
         pg_serialize(db, f"cashout:{shift.id}")
         limit = _cash_out_threshold(db)
         since = window_start()
-        if limit > 0 and not can_see_expected_cash(current_user) and D(payload.amount) > limit:
+        if limit > 0 and not can_see_expected_cash(current_user) and amount > limit:
             dup_req = (db.query(CashOutRequest)
                        .filter(CashOutRequest.shift_id == shift.id, CashOutRequest.requested_by == current_user.id, CashOutRequest.status == "pending",
                                CashOutRequest.category == payload.category, CashOutRequest.description == payload.description.strip(),
-                               CashOutRequest.amount == money_float(D(payload.amount)), CashOutRequest.reference_no == payload.reference_no.strip(),
+                               CashOutRequest.amount == money_float(amount), CashOutRequest.reference_no == payload.reference_no.strip(),
                                CashOutRequest.created_at >= since).first())
             if dup_req:
                 return {"pending": True, "request_id": dup_req.id, "amount": dup_req.amount, "threshold": money_float(limit),
                         "cash_outs": _cash_outs(db, shift), "requests": _requests_out(db, shift, current_user)}
             req = CashOutRequest(shift_id=shift.id, branch_id=shift.branch_id, category=payload.category,
-                                 description=payload.description.strip(), amount=money_float(D(payload.amount)),
+                                 description=payload.description.strip(), amount=money_float(amount),
                                  reference_no=payload.reference_no.strip(), requested_by=current_user.id,
                                  session_id=current_session_id(), created_at=datetime.now())
             db.add(req)
@@ -585,12 +588,12 @@ def shift_cash_out(
                     "cash_outs": _cash_outs(db, shift), "requests": _requests_out(db, shift, current_user)}
         dup_exp = (db.query(Expense)
                    .filter(Expense.branch_id == shift.branch_id, Expense.category == payload.category, Expense.description == payload.description.strip(),
-                           Expense.amount == money_float(D(payload.amount)), Expense.reference_no == payload.reference_no.strip(),
+                           Expense.amount == money_float(amount), Expense.reference_no == payload.reference_no.strip(),
                            Expense.recorded_by == current_user.id, Expense.payment_method == "cash", Expense.created_at >= since).first())
         if dup_exp:  # double-click or retry: report the cash-out the first request recorded
             return {"id": dup_exp.id, "amount": dup_exp.amount, "cash_outs": _cash_outs(db, shift), "requests": _requests_out(db, shift, current_user)}
         exp = Expense(branch_id=shift.branch_id, category=payload.category, description=payload.description.strip(),
-                      amount=money_float(D(payload.amount)), payment_method="cash", reference_no=payload.reference_no.strip(),
+                      amount=money_float(amount), payment_method="cash", reference_no=payload.reference_no.strip(),
                       recorded_by=current_user.id, session_id=current_session_id(), created_at=datetime.now())
         db.add(exp)
         db.flush()
