@@ -224,7 +224,7 @@ load work in the same day (`#433`, `#436`):
 | Search indexes | **Done.** `0009_pg_trgm_search_indexes` adds GIN trigram indexes; the same `ILIKE` code now runs on an index scan instead of the 50 ms seq scan measured in section 3. |
 | Search escaping / Arabic digits | **Done.** The medicines search now uses `escape_like` and `normalize_query`, so `%` and `_` are literal and Arabic-Indic digits match ASCII ones. |
 | `/api/customers` pagination | **Still open.** The endpoint takes no `limit`/`offset` and still runs one aggregate query per returned customer (section 2.1), so the 20,005-customer case from section 2 still never finishes. Logged for the customers owner in `docs/teammate-handoff.md`. |
-| Analytics default window | **Still open.** `/api/reports/analytics` without dates still covers all time; `#439` made it load 3 columns instead of whole `Sale` rows (3.54 s to 1.60 s in `docs/performance-review.md`). |
+| Analytics default window | **Done.** `/api/reports/analytics` without dates covers the last 90 days (with the previous-period comparison and daily series); `all_time=true` keeps the old all-time totals. The previous-period totals also load 3 columns instead of whole `Sale` rows. SQLite, 200k sales over a year, best of 3 on a laptop: 1.33 s all-time, 0.79 s for the 90-day default (the previous-period ORM load was 1.0 s of it). Not measured on PG: no PG server in this sandbox. |
 | `WEB_CONCURRENCY` / `WRITE_LOCK` | **Documented, not changed.** `docs/deployment-docker.md` and `#436` cover the deployment shape; the per-process lock caveat in section 5 still stands. |
 
 The numbers in `docs/performance-review.md` were measured with the same seed script and a different
