@@ -180,7 +180,7 @@ export const FinancePage: React.FC = () => {
         <div className="bg-white p-3 rounded-2xl border border-slate-200">
           <div className="font-semibold text-slate-500">{lang === 'ar' ? 'مرتبات لم تسجل في الفترة' : 'Payroll not recorded'}</div>
           <div className="text-lg font-extrabold mt-1 text-amber-700">{M(pnl.payroll_not_recorded)}</div>
-          <div className="text-slate-400">{lang === 'ar' ? 'الصافي بعدها: ' : 'Net after it: '}{M(pnl.net_profit_after_unrecorded_payroll)}</div>
+          <div className="text-slate-400">{lang === 'ar' ? 'مقدرة ومحسومة في الصافي. قبلها: ' : 'Estimated, already deducted in net profit. Before it: '}{M(pnl.net_profit_before_estimated_payroll)}</div>
         </div>
         <div className="bg-white p-3 rounded-2xl border border-slate-200">
           <div className="font-semibold text-slate-500">{lang === 'ar' ? 'دفعات الموردين' : 'Supplier payments'}</div>
