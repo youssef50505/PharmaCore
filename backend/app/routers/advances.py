@@ -28,12 +28,12 @@ class AdvanceCreate(BaseModel):
 
 
 class SkipIn(BaseModel):
-    period: str = Field(pattern=r"^\d{4}-\d{2}$")
+    period: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     reason: str = Field(default="", max_length=255)
 
 
 class SettleIn(BaseModel):
-    period: str = Field(pattern=r"^\d{4}-\d{2}$")
+    period: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
 class CancelIn(BaseModel):
@@ -75,6 +75,9 @@ def create_advance(payload: AdvanceCreate, request: Request, db: Session = Depen
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found.")
     total = money_round(D(payload.amount))
+    each_check = money_round(total / payload.installments)
+    if each_check <= 0 or total - each_check * (payload.installments - 1) <= 0:
+        raise HTTPException(status_code=400, detail="The amount is too small for that many installments.")
     with WRITE_LOCK:
         pg_serialize(db, f"advance:{current_user.id}:{emp.id}")
         # A double-click or a retry within a few seconds returns the advance the first request made.
