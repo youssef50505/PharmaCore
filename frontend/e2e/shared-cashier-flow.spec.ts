@@ -34,7 +34,7 @@ test('cashier flow on a shared device: sell, switch, sell, close shift', async (
       await page.getByRole('button', { name: /بحث F2/ }).click();
       const scan = page.getByPlaceholder(/امسح الباركود/);
       await scan.fill('Panadol');
-      const firstResult = page.locator('div.divide-y > button').first();
+      const firstResult = page.locator('div.divide-y > div > button.flex-1').first();
       await expect(firstResult).toBeVisible();  // search is debounced: wait for the result, not for a fixed time
       await firstResult.click();
       await expect(page.getByText('أصناف الفاتورة (1)')).toBeVisible();
