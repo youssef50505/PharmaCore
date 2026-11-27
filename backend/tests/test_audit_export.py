@@ -70,6 +70,8 @@ class AuditViewerTests(unittest.TestCase):
             u = db.query(User).filter(User.username == "pharmacist").first()
             log_audit(db, "SHIFT_CASH_OUT_REQUESTED", "cash_out_request", "1", "waiting 500", user=u)
             log_audit(db, "SALE_COMPLETED", "sale", "9", "other", user=u)
+            for a in ("SUPPLIER_RETURN", "ADVANCE_CREATED", "PAYROLL_BONUS_SET"):
+                log_audit(db, a, "x", "1", "money row", user=u)
             db.commit()
         finally:
             db.close()
@@ -77,6 +79,9 @@ class AuditViewerTests(unittest.TestCase):
         self.assertIn('"IP","Session"', csv)
         self.assertIn("SHIFT_CASH_OUT_REQUESTED", csv)
         self.assertNotIn("SALE_COMPLETED", csv)
+        money = self.c.get("/api/security/audit-logs/export?fmt=csv&group=money", headers=self.h["admin"]).content.decode("utf-8")
+        for a in ("SUPPLIER_RETURN", "ADVANCE_CREATED", "PAYROLL_BONUS_SET"):
+            self.assertIn(a, money)
         none_csv = self.c.get("/api/security/audit-logs/export?fmt=csv&session_id=999999", headers=self.h["admin"]).content.decode("utf-8")
         self.assertIn("No records found", none_csv)
 
