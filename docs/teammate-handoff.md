@@ -108,7 +108,6 @@ Probe: every route called with each role (admin, shift_manager, pharmacist, assi
 
 Suggested fix: `require_roles([...])` matching ROLE_PAGES (delivery gets none of these). `GET /api/medicines/{id}/image` is public on purpose (img tags).
 
-Also in my lane, not fixed (low risk): POST /api/notifications/scan can be run by any logged-in user.
 
 ## Test files I had to update in #259 (4-role migration)
 
@@ -118,3 +117,43 @@ These files were written for the old 7 roles and broke when retired roles starte
 - `backend/tests/test_data_protection.py`: the no-op PUT on user `inventory` now sends `role="pharmacist"` (the seeded user's post-migration role) instead of `inventory_manager`.
 
 If the roles change again, these spots assume the current 4 roles.
+
+POST /api/notifications/scan was open to any logged-in user; fixed in #373 (`require_roles(["admin", "pharmacist", "inventory_manager"])`).
+
+## Hard-coded "admin" role checks (for the owner-role migration)
+
+`role == "admin"` / `!= "admin"` (44 spots) must also accept "owner" (use `is_owner`). Files and lines (as of this commit):
+permissions.py 123,126; go_live.py 123,138; routers/leaves.py 56,92,127; session_hours.py 26,90,107,155; shifts.py 43,349,427,488,493,555,647; attendance_report.py 101,135,139,247-250; sessions_api.py 147,173 (plus MANAGER_ROLES tuple); admin.py 338,360,363,364,374,479,481,560,561,689,788,1685,1844; quick_switch.py 63,108,125,126. Also `User.role == "admin"` counts in admin.py (last-owner guard) and the `require_roles(["admin"])` lists.
+
+## Western digits still showing in the Arabic UI (POS, customers, inventory, medicines lanes)
+
+From lane F's a11y sweep. These pages format numbers and dates with the browser default, so an Arabic user sees
+`1,234` and `27/11/2026` instead of `١٬٢٣٤` and `٢٧‏/١١`. Everywhere else in the app already uses the helpers in
+`frontend/src/i18n.ts`, and none of these four pages imports them yet:
+
+- `formatNum(value, lang, maxFractionDigits = 0)` - counts, quantities, amounts without currency
+- `formatPct(value, lang, withSign = false)` - percents (Arabic: `١٪`, left-to-right isolated)
+- `formatDate(value, lang, withTime = false)` - dates and date+time
+- `formatEGP(value, lang)` - money (the pages already call a `money()` wrapper around this)
+
+Each spot is a one-line change, so it fits the next a11y pass in those lanes. Line numbers are from `main` at
+f2f8e1b; if they have moved, search for the snippet in the third column.
+
+| File:line | Current | Replace with |
+| --- | --- | --- |
+| `POSPage.tsx:1089` (invoice history date) | `new Date(s.created_at).toLocaleString()` | `formatDate(s.created_at, lang, true)` |
+| `POSPage.tsx:1159` (receipt date) | `new Date(receiptSale.created_at).toLocaleString()` | `formatDate(receiptSale.created_at, lang, true)` |
+| `POSPage.tsx:654` (held carts time) | `new Date(h.at).toLocaleTimeString()` | `formatDate(h.at, lang, true)` |
+| `POSPage.tsx:968` (max discount label) | `{cap}%` | `formatPct(cap, lang)` |
+| `POSPage.tsx:982` (over-limit message) | `` `الخصم ${discountPct.toFixed(1)}% أعلى من المسموح (${cap}%)` `` and the English twin | build both with `formatPct(discountPct, lang)` and `formatPct(cap, lang)` |
+| `POSPage.tsx:1051` (wallet fee label) | the `L('رسوم المحفظة (${WALLET_FEE_PCT}%)', ...)` string | `formatPct(WALLET_FEE_PCT, lang)` inside both the Arabic and English string |
+| `CustomersPage.tsx:173` (purchase date) | `new Date(p.created_at).toLocaleString()` | `formatDate(p.created_at, lang, true)` |
+| `InventoryPage.tsx:90` (total active units) | `(val.total_active_units \|\| 0).toLocaleString()` | `formatNum(val.total_active_units, lang)` |
+| `InventoryPage.tsx:359` (movement date) | `new Date(mv.created_at).toLocaleString()` | `formatDate(mv.created_at, lang, true)` |
+| `MedicinesPage.tsx:378` (margin percent) | `{m.margin_percent}%` | `formatPct(m.margin_percent, lang)` |
+| `MedicinesPage.tsx:723` (movement date) | `new Date(mv.created_at).toLocaleString()` | `formatDate(mv.created_at, lang, true)` |
+
+Not part of the list: number inputs (for example the per-line discount percent field at `POSPage.tsx:932`) keep
+Western digits on purpose - the browser renders input values itself, and the user types them.
+
+Import line for each file: `import { formatDate, formatNum, formatPct } from '../i18n';` (only the ones used).

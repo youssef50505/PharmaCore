@@ -287,9 +287,18 @@ class PurchaseTests(unittest.TestCase):
         ibn = next(s for s in self.call("admin", "GET", "/api/suppliers").json() if "Ibnsina" in s["name_en"])
         st = self.call("admin", "GET", f"/api/suppliers/{ibn['id']}/statement").json()
         self.assertEqual(st["total_paid"], 8000.0)
-        self.assertEqual(st["balance_due"], 6850.0)
+        self.assertEqual(st["balance_due"], 6836.0)
         self.assertEqual(st["purchase_orders"][0]["paid_amount"], 8000.0)
         self.assertEqual(len(st["payments"]), 1)
+
+    def test_12b_seed_po_totals_match_line_items(self):
+        db = SessionLocal()
+        try:
+            for po in db.query(PurchaseOrder).all():
+                lines = sum(i.quantity_ordered * i.unit_cost for i in po.items)
+                self.assertAlmostEqual(po.total_amount, lines, places=2, msg=po.po_number)
+        finally:
+            db.close()
 
     def test_13_purchases_export_report(self):
         r = self.call("admin", "GET", "/api/reports/export?report_type=purchases&fmt=pdf")

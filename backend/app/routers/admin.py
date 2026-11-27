@@ -1641,7 +1641,7 @@ def put_notification_preferences(
 @router.post("/api/notifications/scan")
 def scan_notifications_now(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
 ):
     """Run the alert rules now (low stock, expiry, overdue payables, shift cash difference)."""
     return {"status": "ok", "created": scan_alerts(db)}

@@ -51,7 +51,7 @@ test('supplier statement opens and deactivate rules are enforced', async ({ page
   await modal.locator('button:has(svg.lucide-x)').first().click();
   await expect(modal).toHaveCount(0);
 
-  // a supplier with an outstanding balance cannot be deactivated (seeded balance: 6,850 EGP)
+  // a supplier with an outstanding balance cannot be deactivated (seeded balance: 6,836 EGP)
   await ibnCard.getByRole('button', { name: 'Deactivate' }).click();
   await expect(page.getByText(/Settle the outstanding balance/)).toBeVisible({ timeout: 15_000 });
 
