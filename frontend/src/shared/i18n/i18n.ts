@@ -168,11 +168,4 @@ export function formatDayMonth(value: string | Date, lang: Lang = 'en'): string 
   return d.toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB', { month: 'numeric', day: 'numeric' });
 }
 
-/** Date in the same digit style as formatEGP: ar-EG (Arabic-Indic digits) in the Arabic UI.
- * Accepts an ISO date ('2026-11-27'), a datetime string, or a Date. */
-export function formatDate(value: string | Date | undefined | null, lang: Lang = 'en', withTime = false): string {
-  if (!value) return '-';
-  const raw = value instanceof Date ? value : new Date(typeof value === 'string' && value.length === 10 ? `${value}T00:00:00` : value);
-  if (isNaN(raw.getTime())) return String(value);
-  return raw.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB', withTime ? { dateStyle: 'short', timeStyle: 'short' } : { dateStyle: 'short' });
-}
+export { formatDate } from '@/shared/i18n/dateFormat';
