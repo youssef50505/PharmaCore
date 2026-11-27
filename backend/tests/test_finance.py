@@ -64,7 +64,7 @@ class FinanceTests(unittest.TestCase):
     def test_net_profit_and_period(self):
         s = self.summary("?days=365")
         p = s["pnl"]
-        self.assertAlmostEqual(p["net_profit"], round(p["gross_profit"] - p["operating_expenses"], 2), places=2)
+        self.assertAlmostEqual(p["net_profit"], round(p["gross_profit"] - p["operating_expenses"] - p["payroll_not_recorded"], 2), places=2)
         self.assertIn("payroll_not_recorded", p)
         self.assertIn("cash_net", p)
         self.assertEqual(s["period_days"], 365)
@@ -76,7 +76,7 @@ class FinanceTests(unittest.TestCase):
     def test_branch_breakdown_sums(self):
         s = self.summary("?days=365")
         self.assertAlmostEqual(sum(b["revenue"] for b in s["branches"]), s["pnl"]["revenue"], places=2)
-        self.assertAlmostEqual(sum(b["net_profit"] for b in s["branches"]), s["pnl"]["net_profit"], places=2)
+        self.assertAlmostEqual(sum(b["net_profit"] for b in s["branches"]), s["pnl"]["net_profit_before_estimated_payroll"], places=2)
         bid = s["branches"][0]["branch_id"]
         one = self.summary(f"?days=365&branch_id={bid}")
         self.assertAlmostEqual(one["pnl"]["revenue"], s["branches"][0]["revenue"], places=2)
