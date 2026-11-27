@@ -24,7 +24,7 @@ Honest scope note: the middle and end of `POSPage.tsx`, the lower part of `Setti
 ## Reviewed, left (reason)
 | File | Finding | Reason |
 |---|---|---|
-| POSPage | 1342-line monolith; pure money and unit helpers should move to `posMath.ts` with unit tests | too large for the time window; behavior-preserving refactor still to do |
+| POSPage | 1342-line monolith | partly done: pure money and unit maths (totals, wallet fee, line discount split) moved to `posMath.ts` with 13 unit tests, no behavior change, dead `remaining = 0` removed (this PR). The component itself (about 1300 lines of state, handlers and JSX) is still one file; splitting it needs more POS component tests first |
 | POSPage | unit prices rounded per unit, so 3 strips can total 9.99 against a 10.00 box (1 piaster) | the server computes its own price; needs an owner decision |
 | POSPage | `notify()` called inside `setCart` updaters (double toast under StrictMode); settings refetched on every `receiptSale` change | not changed without POS tests |
 | DashboardPage | a failed refresh is silent while old data is shown | needs a UX decision |
@@ -36,6 +36,7 @@ Honest scope note: the middle and end of `POSPage.tsx`, the lower part of `Setti
 AdvancesPage, RotaPage, NotificationsPage, HoursPage (after #504), ShiftsPage, ExpirationsPage, InventoryPage, CustomersPage, MedicinesPage (render code partial).
 
 ## Refactors (behavior unchanged)
+- POS: `posMath.ts` holds the pure money and unit maths; the sale payload split is one tested function.
 - `formatHoursMin` and `csvCell` are shared helpers, removing four local copies.
 - Suppliers and Branches use small `update…` helpers instead of mutating state objects in place.
 - Settings, SecurityBackup and Finance use `useSubmitGuard`.
