@@ -449,6 +449,7 @@ def reopen_shift(
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
             raise HTTPException(status_code=404, detail="Shift not found.")
+        pg_serialize(db, f"shift-open:{shift.branch_id}")  # same key as open_shift: a reopen races an open of the same branch
         if shift.status != "closed":
             raise HTTPException(status_code=400, detail="This shift is not closed.")
         if db.query(Shift.id).filter(Shift.branch_id == shift.branch_id, Shift.status == "open").first():
