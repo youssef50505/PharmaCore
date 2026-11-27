@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.database import BACKUP_DIR, Base, SessionLocal, engine  # noqa: E402
+import app.database as _dbm  # noqa: E402
+from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
@@ -41,7 +42,7 @@ class BackupSafetyTests(unittest.TestCase):
 
     def _cleanup(self, *names):
         for n in names:
-            p = BACKUP_DIR / n
+            p = _dbm.BACKUP_DIR / n
             if p.exists():
                 p.unlink()
 
@@ -67,7 +68,7 @@ class BackupSafetyTests(unittest.TestCase):
 
     def test_dry_run_rejects_a_corrupt_file(self):
         bad = "pharmacore_backup_20990101_000000_000000.db"
-        (BACKUP_DIR / bad).write_bytes(b"SQLite format 3\x00" + b"\x00" * 2048)
+        (_dbm.BACKUP_DIR / bad).write_bytes(b"SQLite format 3\x00" + b"\x00" * 2048)
         self.addCleanup(self._cleanup, bad)
         r = self.client.post(f"/api/security/restore/{bad}/dry-run", headers=self.admin)
         self.assertEqual(r.status_code, 400, r.text)

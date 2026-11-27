@@ -68,6 +68,8 @@ class ShiftTests(unittest.TestCase):
         return r.json()
 
     def test_cash_out_keeps_variance_zero(self):
+        # approval flow has its own test (test_cashout_approval.py); here every cash-out is direct
+        self.call("admin", "PUT", "/api/settings", {"settings": {"cash_out_approval_threshold": "0"}})
         sid = self.call("shift_manager", "POST", "/api/shifts/open", {"opening_cash": 1000}).json()["id"]
         # cashier / assistant cannot record drawer payments
         for role in ("cashier", "assistant", "delivery"):

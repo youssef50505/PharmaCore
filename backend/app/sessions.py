@@ -223,6 +223,18 @@ def enforce_session(db: Session, sid: int) -> None:
         raise HTTPException(status_code=401, detail="session_closed")
     if s.status == "locked":
         raise HTTPException(status_code=401, detail="session_locked")
+    # The shared sweep above is throttled, so check this token's own session every time: a session that sat idle
+    # past the limit must be closed at last activity + grace, not revived by this request (that would count the idle gap as work).
+    cfg = session_settings(db)
+    if cfg["shared_device_mode"] and cfg["idle_lock_minutes"] and now - s.last_activity_at > timedelta(minutes=cfg["idle_lock_minutes"]):
+        grace = timedelta(minutes=cfg["idle_grace_minutes"])
+        longest = timedelta(hours=cfg["max_hours"]) if cfg["max_hours"] else None
+        if longest and now - s.started_at > longest:
+            close_session(db, s, "forgotten", at=now, counted_end=s.last_activity_at + grace, needs_review=True)
+        else:
+            close_session(db, s, "idle_timeout", at=now, counted_end=s.last_activity_at + grace)
+        db.commit()
+        raise HTTPException(status_code=401, detail="session_closed")
     if (now - s.last_activity_at).total_seconds() >= 20:
         s.last_activity_at = now
         db.commit()
