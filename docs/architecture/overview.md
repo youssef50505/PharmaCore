@@ -6,7 +6,7 @@ shipped either as a Docker/PostgreSQL deployment or as an Electron desktop app w
 > Architecture maps: [Backend Architecture Map](../../backend/app/ARCHITECTURE_MAP.md) and
 > [Frontend Architecture Map](../../frontend/src/ARCHITECTURE_MAP.md). Historical notes:
 > [architecture.md](architecture.md) (original flat layout), [architecture-gaps](../architecture-gaps.md),
-> and the product [software factory blueprint](../software-factory-blueprint.md).
+> and the product [software factory blueprint](../product/software-factory-blueprint.md).
 
 ## System context
 

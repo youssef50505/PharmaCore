@@ -189,23 +189,24 @@ class HighLoadDbTests(unittest.TestCase):
         self.assertGreaterEqual(int(mmap), 0)
 
     def test_advisory_write_lock_sqlite_and_postgres(self):
-        # SQLite path: enters WRITE_LOCK so another thread cannot acquire it non-blocking
-        db = SessionLocal()
-        try:
-            acquired_in_thread = []
-            with advisory_write_lock(db, 987654):
-                def _probe():
-                    got = WRITE_LOCK.acquire(blocking=False)
-                    acquired_in_thread.append(got)
-                    if got:
-                        WRITE_LOCK.release()
+        # SQLite path (SQLite engine only): enters WRITE_LOCK so another thread cannot acquire it non-blocking
+        if IS_SQLITE:
+            db = SessionLocal()
+            try:
+                acquired_in_thread = []
+                with advisory_write_lock(db, 987654):
+                    def _probe():
+                        got = WRITE_LOCK.acquire(blocking=False)
+                        acquired_in_thread.append(got)
+                        if got:
+                            WRITE_LOCK.release()
 
-                t = threading.Thread(target=_probe)
-                t.start()
-                t.join()
-            self.assertEqual(acquired_in_thread, [False])
-        finally:
-            db.close()
+                    t = threading.Thread(target=_probe)
+                    t.start()
+                    t.join()
+                self.assertEqual(acquired_in_thread, [False])
+            finally:
+                db.close()
 
         # PostgreSQL path: calls pg_advisory_xact_lock(:k)
         mock_db = MagicMock()

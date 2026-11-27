@@ -25,7 +25,8 @@ import {
   DesktopReceiptMargins,
   DesktopScannerSample,
 } from '../shared/types';
-import { discoverLanServers, httpHealthCheck } from '../sidecar/health';
+import { discoverLanServers } from '../server/discovery';
+import { httpHealthCheck } from '../sidecar/health';
 import { SidecarManager } from '../sidecar/manager';
 import { DesktopUpdater } from '../updater/autoUpdater';
 import { WindowManager } from '../window/windowManager';
