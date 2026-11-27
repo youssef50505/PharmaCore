@@ -21,6 +21,9 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
 BACKEND = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BACKEND))
+
+from app.pg_restore_errors import restore_failure  # noqa: E402
 
 
 def tool(name: str) -> str:
@@ -33,6 +36,11 @@ def libpq(url) -> str:
 
 def run(cmd: list[str], timeout: int = 900) -> None:
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if Path(cmd[0]).name == "pg_restore":
+        failure = restore_failure(p.returncode, p.stderr or "")
+        if failure:
+            raise SystemExit(f"FAIL {failure}")
+        return
     if p.returncode != 0:
         tail = (p.stderr or "").strip().splitlines()[-1:] or ["unknown error"]
         raise SystemExit(f"FAIL {Path(cmd[0]).name}: {tail[0]}")

@@ -12,9 +12,11 @@ test('role dashboards render role-specific content', async ({ page }) => {
   await expect(page.getByText('My sales today')).toBeVisible({ timeout: 15_000 });
   await signOut(page);
 
-  // shift manager sees shift results on the dashboard
-  await login(page, 'shift', 'shift123');
-  await expect(page.getByText('Shift results')).toBeVisible({ timeout: 15_000 });
+  // the pharmacist (which absorbed the old shift-manager role when roles became four)
+  // also gets the own-sales dashboard, and never the owner's cost figures
+  await login(page, 'pharmacist', 'pharma123');
+  await expect(page.getByText('My sales today')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Stock Cost Value')).toHaveCount(0);
   await signOut(page);
 
   // delivery sees the hours summary instead of sales figures

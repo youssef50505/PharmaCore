@@ -260,7 +260,7 @@ export const ReportsPage: React.FC = () => {
       </div>
 
       {/* Branch comparison (owner) */}
-      {isOwner && branchCmp && branchCmp.branches.length > 1 && (
+      {isOwner && (branchCmp?.branches?.length ?? 0) > 1 && (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
           <div className="p-5 border-b border-slate-100">
             <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'مقارنة الفروع' : 'Branch Comparison'}</h3>
@@ -318,7 +318,7 @@ export const ReportsPage: React.FC = () => {
         </div>
       )}
 
-      {canSeeCost && expiryBr && expiryBr.branches.length > 0 && (
+      {canSeeCost && (expiryBr?.branches?.length ?? 0) > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
           <div className="p-5 border-b border-slate-100">
             <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'قيمة الصلاحية المعرضة للخسارة حسب الفرع' : 'Expiry Value at Risk by Branch'}</h3>

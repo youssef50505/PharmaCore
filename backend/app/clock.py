@@ -44,3 +44,8 @@ def to_local_naive(v: datetime) -> datetime:
 
 def utc_now_aware() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def from_timestamp(ts: float) -> datetime:
+    """A file or epoch timestamp as naive wall-clock time in the app timezone (not the server's)."""
+    return datetime.fromtimestamp(ts, APP_TZ).replace(tzinfo=None)

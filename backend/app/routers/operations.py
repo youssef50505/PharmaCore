@@ -66,6 +66,100 @@ def _require_own_branch(user: User, branch_id) -> None:
 # =========================
 # 5. INVENTORY MANAGEMENT
 # =========================
+def _batch_sell_price(b: MedicineBatch):
+    """The batch's own selling price, falling back to the medicine's default."""
+    return b.selling_price if b.selling_price is not None else (b.medicine.selling_price if b.medicine else 0)
+
+
+def _stock_valuation(active_batches: list, user: User) -> dict:
+    """Units and retail value for everyone; cost value and profit only for who may see profit (as on the dashboard)."""
+    cost_value = money_float(sum((D(b.quantity) * D(b.purchase_price) for b in active_batches), Decimal("0")))
+    retail_value = money_float(sum((D(b.quantity) * D(_batch_sell_price(b)) for b in active_batches), Decimal("0")))
+    valuation = {
+        "total_active_units": sum(b.quantity for b in active_batches),
+        "total_batches": len(active_batches),
+        "retail_value": retail_value,
+    }
+    if can_see_profit(user):
+        valuation["cost_value"] = cost_value
+        valuation["potential_profit"] = money_float(D(retail_value) - D(cost_value))
+    return valuation
+
+
+def _reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> list:
+    """Active medicines at or under their minimum stock, with a suggested order size and its estimated cost."""
+    suggestions = []
+    for m in db.query(Medicine).options(joinedload(Medicine.batches)).filter(Medicine.is_active == True).all():
+        sellable = [b for b in m.batches if (not branch_id or b.branch_id == branch_id) and b.status == "active" and b.expiry_date > today]
+        available = sum(b.quantity for b in sellable)
+        if available > m.min_stock:
+            continue
+        suggested_qty = max(m.min_stock * 2 - available, 10)
+        suggestions.append(
+            {
+                "medicine_id": m.id,
+                "name_en": m.name_en,
+                "name_ar": m.name_ar,
+                "barcode": m.barcode,
+                "available_quantity": available,
+                "min_stock": m.min_stock,
+                "suggested_order_qty": suggested_qty,
+                "estimated_cost": money_float(D(suggested_qty) * D(m.purchase_price)),
+            }
+        )
+    return suggestions
+
+
+def _overview_batch_row(b: MedicineBatch, today: date) -> dict:
+    return {
+        "id": b.id,
+        "medicine_id": b.medicine_id,
+        "medicine_name_en": b.medicine.name_en if b.medicine else "",
+        "medicine_name_ar": b.medicine.name_ar if b.medicine else "",
+        "barcode": b.medicine.barcode if b.medicine else "",
+        "branch_id": b.branch_id,
+        "branch_name_en": b.branch.name_en if b.branch else "",
+        "branch_name_ar": b.branch.name_ar if b.branch else "",
+        "supplier_name": b.supplier.name_en if b.supplier else "",
+        "batch_number": b.batch_number,
+        "manufacture_date": b.manufacture_date.isoformat() if b.manufacture_date else None,
+        "expiry_date": b.expiry_date.isoformat(),
+        "days_left": (b.expiry_date - today).days,
+        "quantity": b.quantity,
+        "initial_quantity": b.initial_quantity,
+        "purchase_price": b.purchase_price,
+        "selling_price": _batch_sell_price(b),
+        "status": "expired" if (b.expiry_date <= today and b.status == "active") else b.status,
+    }
+
+
+def _movement_row(mv: StockMovement) -> dict:
+    return {
+        "id": mv.id,
+        "medicine_name_en": mv.medicine.name_en if mv.medicine else "",
+        "medicine_name_ar": mv.medicine.name_ar if mv.medicine else "",
+        "batch_number": mv.batch.batch_number if mv.batch else "",
+        "branch_name_en": mv.branch.name_en if mv.branch else "",
+        "movement_type": mv.movement_type,
+        "quantity_change": mv.quantity_change,
+        "unit_cost": mv.unit_cost,
+        "reason": mv.reason,
+        "user_name": mv.user.full_name_en if mv.user else "System",
+        "created_at": mv.created_at.isoformat(),
+    }
+
+
+def _recent_movements(db: Session, branch_id: Optional[int], limit: int = 50) -> list:
+    q = (
+        db.query(StockMovement)
+        .options(joinedload(StockMovement.medicine), joinedload(StockMovement.branch), joinedload(StockMovement.user), joinedload(StockMovement.batch))
+        .order_by(StockMovement.created_at.desc())
+    )
+    if branch_id:
+        q = q.filter(StockMovement.branch_id == branch_id)
+    return q.limit(limit).all()
+
+
 @router.get("/api/inventory/overview")
 def inventory_overview(
     branch_id: Optional[int] = Query(default=None),
@@ -81,97 +175,13 @@ def inventory_overview(
     if branch_id:
         q = q.filter(MedicineBatch.branch_id == branch_id)
     batches = q.all()
-
     active_batches = [b for b in batches if b.status == "active" and b.quantity > 0 and b.expiry_date > today]
-    total_units = sum(b.quantity for b in active_batches)
-    cost_valuation = money_float(sum((D(b.quantity) * D(b.purchase_price) for b in active_batches), Decimal("0")))
-    retail_valuation = money_float(
-        sum(
-            (D(b.quantity) * D(b.selling_price if b.selling_price is not None else (b.medicine.selling_price if b.medicine else 0)) for b in active_batches),
-            Decimal("0"),
-        )
-    )
-
-    meds = db.query(Medicine).options(joinedload(Medicine.batches)).filter(Medicine.is_active == True).all()
-    reorder_suggestions = []
-    for m in meds:
-        m_batches = [b for b in m.batches if (not branch_id or b.branch_id == branch_id) and b.status == "active" and b.expiry_date > today]
-        avail = sum(b.quantity for b in m_batches)
-        if avail <= m.min_stock:
-            suggested_qty = max(m.min_stock * 2 - avail, 10)
-            reorder_suggestions.append(
-                {
-                    "medicine_id": m.id,
-                    "name_en": m.name_en,
-                    "name_ar": m.name_ar,
-                    "barcode": m.barcode,
-                    "available_quantity": avail,
-                    "min_stock": m.min_stock,
-                    "suggested_order_qty": suggested_qty,
-                    "estimated_cost": money_float(D(suggested_qty) * D(m.purchase_price)),
-                }
-            )
-
-    movements_q = (
-        db.query(StockMovement)
-        .options(joinedload(StockMovement.medicine), joinedload(StockMovement.branch), joinedload(StockMovement.user), joinedload(StockMovement.batch))
-        .order_by(StockMovement.created_at.desc())
-    )
-    if branch_id:
-        movements_q = movements_q.filter(StockMovement.branch_id == branch_id)
-    movements = movements_q.limit(50).all()
-
-    valuation = {
-        "total_active_units": total_units,
-        "total_batches": len(active_batches),
-        "retail_value": retail_valuation,
-    }
-    if can_see_profit(current_user):  # stock cost value and profit are owner-only, like on the dashboard
-        valuation["cost_value"] = cost_valuation
-        valuation["potential_profit"] = money_float(D(retail_valuation) - D(cost_valuation))
 
     return {
-        "valuation": valuation,
-        "reorder_suggestions": reorder_suggestions,
-        "batches": [
-            {
-                "id": b.id,
-                "medicine_id": b.medicine_id,
-                "medicine_name_en": b.medicine.name_en if b.medicine else "",
-                "medicine_name_ar": b.medicine.name_ar if b.medicine else "",
-                "barcode": b.medicine.barcode if b.medicine else "",
-                "branch_id": b.branch_id,
-                "branch_name_en": b.branch.name_en if b.branch else "",
-                "branch_name_ar": b.branch.name_ar if b.branch else "",
-                "supplier_name": b.supplier.name_en if b.supplier else "",
-                "batch_number": b.batch_number,
-                "manufacture_date": b.manufacture_date.isoformat() if b.manufacture_date else None,
-                "expiry_date": b.expiry_date.isoformat(),
-                "days_left": (b.expiry_date - today).days,
-                "quantity": b.quantity,
-                "initial_quantity": b.initial_quantity,
-                "purchase_price": b.purchase_price,
-                "selling_price": b.selling_price if b.selling_price is not None else (b.medicine.selling_price if b.medicine else 0),
-                "status": "expired" if (b.expiry_date <= today and b.status == "active") else b.status,
-            }
-            for b in batches
-        ],
-        "movements": [
-            {
-                "id": mv.id,
-                "medicine_name_en": mv.medicine.name_en if mv.medicine else "",
-                "medicine_name_ar": mv.medicine.name_ar if mv.medicine else "",
-                "batch_number": mv.batch.batch_number if mv.batch else "",
-                "branch_name_en": mv.branch.name_en if mv.branch else "",
-                "movement_type": mv.movement_type,
-                "quantity_change": mv.quantity_change,
-                "unit_cost": mv.unit_cost,
-                "reason": mv.reason,
-                "user_name": mv.user.full_name_en if mv.user else "System",
-                "created_at": mv.created_at.isoformat(),
-            }
-            for mv in movements
-        ],
+        "valuation": _stock_valuation(active_batches, current_user),
+        "reorder_suggestions": _reorder_suggestions(db, branch_id, today),
+        "batches": [_overview_batch_row(b, today) for b in batches],
+        "movements": [_movement_row(mv) for mv in _recent_movements(db, branch_id)],
     }
 
 
