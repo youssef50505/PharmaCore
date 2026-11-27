@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { app } from 'electron';
 import { exportBackupToDisk } from './backup/localBackup';
+import { followEngineStatus } from './lifecycle/lanMonitor';
 import { createShutdown } from './lifecycle/shutdown';
 import { createEngineAlertHandler } from './window/notifier';
 import { ConfigStore, getActiveApiTarget } from './config/store';
@@ -8,6 +9,7 @@ import { buildTestReceiptHtml, openCashDrawer, printReceiptHtml } from './hardwa
 import { registerIpcHandlers } from './ipc/handlers';
 import { RotatingFileLogger, resolveLogFilePath } from './logging/logger';
 import { LoopbackServer } from './server/loopback';
+import { ServerMonitor } from './server/serverMonitor';
 import { SidecarManager } from './sidecar/manager';
 import { DesktopUpdater } from './updater/autoUpdater';
 import { setupApplicationMenu } from './window/menu';
@@ -22,6 +24,7 @@ if (!app.requestSingleInstanceLock()) {
   let sidecar: SidecarManager | null = null;
   let loopback: LoopbackServer | null = null;
   let tray: TrayManager | null = null;
+  let serverMonitor: ServerMonitor | null = null;
 
   app.on('second-instance', () => windowManager?.showAndFocus());
 
@@ -50,7 +53,10 @@ if (!app.requestSingleInstanceLock()) {
       backendLogger,
     });
 
+    // Watches the LAN server only while this PC is a terminal; the proxy answers fast when it is down.
+    serverMonitor = new ServerMonitor({ getTarget: () => getActiveApiTarget(configStore.loadConfig()) });
     loopback = new LoopbackServer({
+      monitor: serverMonitor,
       frontendDist,
       getApiTarget: () => getActiveApiTarget(configStore.loadConfig()),
       onError: (err) => desktopLogger.error(`Loopback server error: ${err.message}`),
@@ -90,8 +96,10 @@ if (!app.requestSingleInstanceLock()) {
       hasTray: () => Boolean(tray?.active),
     });
 
+    const followMonitor = followEngineStatus(serverMonitor);
     const onEngineAlert = createEngineAlertHandler(() => windowManager?.showAndFocus());
     sidecar.onStatusChange((status) => {
+      followMonitor(status);
       onEngineAlert(status);
       windowManager?.sendStatus(status);
       tray?.updateStatus(status);
@@ -129,6 +137,7 @@ if (!app.requestSingleInstanceLock()) {
 
   const shutdown = createShutdown({
     steps: [
+      { name: 'monitor', run: () => serverMonitor?.stop() },
       { name: 'engine', run: () => sidecar?.stop() },
       { name: 'loopback', run: () => loopback?.stop() },
       { name: 'tray', run: () => tray?.destroy() },

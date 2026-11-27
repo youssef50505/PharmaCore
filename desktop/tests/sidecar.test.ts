@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/config/store';
 import { RotatingFileLogger, resolveLogFilePath } from '../src/logging/logger';
 import { DesktopEngineStatus, UserDataDirs } from '../src/shared/types';
-import { discoverLanServers, httpHealthCheck } from '../src/sidecar/health';
+import { httpHealthCheck } from '../src/sidecar/health';
 import { SidecarManager } from '../src/sidecar/manager';
 
 class FakeChildProcess extends EventEmitter {
@@ -242,8 +242,8 @@ describe('SidecarManager binary resolution, env, safe_upgrade, and crash watchdo
   });
 });
 
-describe('Health check & LAN discovery', () => {
-  it('detects PharmaCore servers and filters out unrelated HTTP servers', async () => {
+describe('Engine health check', () => {
+  it('reads the system name from the health answer of any HTTP server', async () => {
     const pharmaServer = http.createServer((req, res) => {
       if (req.url === '/api/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -271,12 +271,8 @@ describe('Health check & LAN discovery', () => {
     expect(check.ok).toBe(true);
     expect(check.system).toBe('PharmaCore v1.0.1');
 
-    const discovered = await discoverLanServers(8000, {
-      hosts: [otherUrl, pharmaUrl],
-      timeoutMs: 1000,
-    });
-    expect(discovered).toHaveLength(1);
-    expect(discovered[0].url).toBe(pharmaUrl);
-    expect(discovered[0].system).toBe('PharmaCore v1.0.1');
+    // The unrelated server answers HTTP 200 too: engine health only proves the port answers.
+    // Telling PharmaCore apart from look-alikes is discovery's job (tests/discovery.test.ts).
+    expect((await httpHealthCheck(otherUrl, 2000)).system).toBe('Unrelated Router UI');
   });
 });
