@@ -74,7 +74,7 @@ Only exist while `PHARMACORE_DEMO_DATA` is not `0`.
 | Shift manager | `shift` | `shift123` |
 | Pharmacist | `pharmacist` | `pharma123` |
 | Assistant | `assistant` | `assist123` |
-| Cashier | `cashier` | `cash123` |
+| Assistant (cashier login) | `cashier` | `cash123` |
 | Inventory manager | `inventory` | `inv123` |
 | Delivery | `delivery` | `deliver123` |
 
