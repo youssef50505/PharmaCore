@@ -177,3 +177,92 @@ def delete_slot(entry_id: int, request: Request, db: Session = Depends(get_db), 
     db.delete(e)
     db.commit()
     return {"deleted": True}
+
+
+class CopyIn(BaseModel):
+    # copy one employee's whole week to another employee, or one day of an employee to other days
+    from_user_id: int
+    to_user_id: Optional[int] = None
+    from_weekday: Optional[int] = Field(default=None, ge=0, le=6)
+    to_weekdays: list[int] = Field(default_factory=list, max_length=6)
+    replace: bool = False
+
+
+@router.post("/api/rota/copy")
+def copy_slots(payload: CopyIn, request: Request, db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
+    """Employee to employee: `to_user_id` (their slots must not overlap, or pass replace=true to clear them first).
+    Day to days: `from_weekday` + `to_weekdays` for the same employee (replace=true clears those target days first)."""
+    src_user = db.query(User).filter(User.id == payload.from_user_id, User.is_active == True).first()  # noqa: E712
+    if not src_user:
+        raise HTTPException(status_code=404, detail="Employee not found.")
+    src = db.query(RotaEntry).filter(RotaEntry.user_id == src_user.id).all()
+    if payload.to_user_id is not None:
+        if payload.to_user_id == src_user.id or payload.from_weekday is not None:
+            raise HTTPException(status_code=422, detail="Choose a different employee, or days of the same employee, not both.")
+        target = db.query(User).filter(User.id == payload.to_user_id, User.is_active == True).first()  # noqa: E712
+        if not target:
+            raise HTTPException(status_code=404, detail="Employee not found.")
+        if not src:
+            raise HTTPException(status_code=422, detail="Nothing to copy.")
+        if payload.replace:
+            db.query(RotaEntry).filter(RotaEntry.user_id == target.id).delete()
+            db.flush()
+        pairs = [(target.id, s.weekday, s) for s in src]
+        label = f"{src_user.username} -> {target.username}"
+    else:
+        if payload.from_weekday is None or not payload.to_weekdays or any(not 0 <= d <= 6 for d in payload.to_weekdays):
+            raise HTTPException(status_code=422, detail="Give from_weekday and to_weekdays.")
+        day = [s for s in src if s.weekday == payload.from_weekday]
+        if not day:
+            raise HTTPException(status_code=422, detail="Nothing to copy.")
+        targets = [d for d in dict.fromkeys(payload.to_weekdays) if d != payload.from_weekday]
+        if payload.replace:
+            db.query(RotaEntry).filter(RotaEntry.user_id == src_user.id, RotaEntry.weekday.in_(targets)).delete(synchronize_session=False)
+            db.flush()
+        pairs = [(src_user.id, d, s) for d in targets for s in day]
+        label = f"{src_user.username}: {DAY_NAMES[payload.from_weekday]} -> {','.join(DAY_NAMES[d] for d in targets)}"
+    made = 0
+    for uid, wd, s in pairs:
+        try:
+            _check_overlap(db, uid, wd, s.start_time, s.end_time)
+        except HTTPException:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=f"Copy would overlap an existing slot on {DAY_NAMES[wd]}. Use replace to clear the target first.")
+        db.add(RotaEntry(user_id=uid, weekday=wd, start_time=s.start_time, end_time=s.end_time, note=s.note, created_by=current_user.id))
+        db.flush()
+        made += 1
+    log_audit(db, "ROTA_COPIED", "rota_entry", "", f"{label}: {made} slot(s), replace={payload.replace}.", user=current_user, request=request)
+    db.commit()
+    return {"copied": made}
+
+
+class SyncIn(BaseModel):
+    user_id: int
+    direction: str = Field(pattern="^(rota_to_off|off_to_rota)$")
+
+
+@router.post("/api/rota/sync-weekly-off")
+def sync_weekly_off(payload: SyncIn, request: Request, db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
+    """rota_to_off: the employee's weekly day off becomes every weekday with no slot (needs at least one slot and one free day).
+    off_to_rota: delete the slots that fall on the employee's current weekly day off."""
+    emp = db.query(User).filter(User.id == payload.user_id, User.is_active == True).first()  # noqa: E712
+    if not emp:
+        raise HTTPException(status_code=404, detail="Employee not found.")
+    slots = db.query(RotaEntry).filter(RotaEntry.user_id == emp.id).all()
+    if payload.direction == "rota_to_off":
+        worked = {s.weekday for s in slots}
+        free = [d for d in range(7) if d not in worked]
+        if not worked or not free:
+            raise HTTPException(status_code=422, detail="The rota needs at least one slot and at least one free day.")
+        old = emp.weekly_off
+        emp.weekly_off = ",".join(DAY_NAMES[d] for d in free)
+        log_audit(db, "ROTA_SYNC_WEEKLY_OFF", "user", str(emp.id), f"{emp.username}: weekly off {old} -> {emp.weekly_off} (from rota).", user=current_user, request=request)
+        db.commit()
+        return {"weekly_off": emp.weekly_off, "removed": 0}
+    off = _off_days(emp)
+    gone = [s for s in slots if s.weekday in off]
+    for s in gone:
+        db.delete(s)
+    log_audit(db, "ROTA_SYNC_WEEKLY_OFF", "user", str(emp.id), f"{emp.username}: removed {len(gone)} slot(s) on weekly off {emp.weekly_off}.", user=current_user, request=request)
+    db.commit()
+    return {"weekly_off": emp.weekly_off, "removed": len(gone)}

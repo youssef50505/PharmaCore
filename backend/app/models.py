@@ -63,6 +63,12 @@ class User(Base):
     overtime_limit_hours = Column(Float, nullable=True)
     overtime_multiplier = Column(Float, nullable=True)
     is_active = Column(Boolean, default=True)
+    # Employment record (owner-only): hire/termination dates and contract terms.
+    hire_date = Column(Date, nullable=True)
+    termination_date = Column(Date, nullable=True)
+    contract_type = Column(String(30), default="")  # permanent | fixed_term | probation | part_time | ""
+    contract_end_date = Column(Date, nullable=True)
+    contract_notes = Column(String(500), default="")
     # Per-employee permission overrides on top of the role: JSON lists of keys
     # (capabilities like "see_profit" or pages like "page:finance"). Deny beats allow.
     perm_allow = Column(Text, default="[]")
@@ -493,6 +499,22 @@ class LoginThrottle(Base):
     key = Column(String(190), primary_key=True)
     failures = Column(Integer, default=0)
     last_failure = Column(Float, default=0.0)
+
+
+class PayrollBonus(Base):
+    """Manual monthly bonus the owner adds after reviewing an employee's month. Optional, never automatic."""
+    __tablename__ = "payroll_bonuses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    month = Column(String(7), nullable=False, index=True)  # "2026-11"
+    amount = Column(Float, nullable=False, default=0.0)
+    note = Column(String(255), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+    updated_at = Column(DateTime, default=local_now, onupdate=local_now)
+
+    user = relationship("User", foreign_keys=[user_id])
 
 
 class SystemSetting(Base):

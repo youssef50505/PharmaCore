@@ -146,3 +146,16 @@
 
 ملاحظات: أخطاء 401 ممكن تكون `session_locked` (الشاشة مقفولة، ما تمسحش الـ token) أو `session_closed`. كتابة من شاشة مستخدم قديم بترجع 409 `active_user_mismatch`.
 
+## إضافات (#157 - #207)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/security/role-matrix` | مصفوفة الأدوار والصفحات والقدرات من القواعد الحية | admin |
+| `POST /api/advances/settle` | تسوية أقساط السلف بعد المرتبات (`period`) | admin |
+| `GET/POST /api/rota`، `PUT/DELETE /api/rota/{id}` | جدول المناوبات الأسبوعي (تداخل = 409) | admin |
+| `GET /api/rota/mine` | مناوباتي | أي مستخدم |
+| `GET /api/branches/transfers` | بيرجع تحويلات فرع المستخدم بس لغير المالك | أي مستخدم |
+| `GET /api/health` | بيفحص قاعدة البيانات فعلا | عام |
+
+أخطاء 422 بترجع `detail` نص عربي و`errors` (الحقل، النوع، الرسالة).
+

@@ -14,6 +14,7 @@ const dict: Record<string, { en: string; ar: string }> = {
   demoAccounts: { en: 'Quick Demo Roles (Click to fill)', ar: 'حسابات تجريبية سريعة (اضغط للتعبئة)' },
   // Navigation
   nav_shifts: { en: 'Shift & Cash Drawer', ar: 'الشفت والدرج' },
+  nav_rota: { en: 'Shift Rota', ar: 'جدول المناوبات' },
   nav_advances: { en: 'Advances & Loans', ar: 'السلف والقروض' },
   nav_hours: { en: 'My Hours', ar: 'ساعات عملي' },
   nav_dashboard: { en: 'Dashboard', ar: 'لوحة التحكم' },

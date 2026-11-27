@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '../context/AppContext';
-import { LoginView } from './LoginView';
+import { LoginView, loginErrorText } from './LoginView';
 import { getStoredToken } from '../api';
 
 const ADMIN_USER = {
@@ -76,5 +76,34 @@ describe('LoginView', () => {
 
     expect(screen.getByDisplayValue('cashier')).toBeInTheDocument();
     expect(screen.getByDisplayValue('cash123')).toBeInTheDocument();
+  });
+
+  it('labels the fields, toggles password visibility and focuses the username', async () => {
+    const user = userEvent.setup();
+    renderLogin();
+    const pw = screen.getByLabelText(/password|كلمة المرور/i, { selector: 'input' });
+    expect(pw).toHaveAttribute('type', 'password');
+    expect(pw).toHaveAttribute('autocomplete', 'current-password');
+    expect(document.activeElement).toBe(screen.getByLabelText(/username|اسم المستخدم/i));
+    await user.click(screen.getByRole('button', { name: /show password|إظهار كلمة المرور/i }));
+    expect(pw).toHaveAttribute('type', 'text');
+  });
+
+  it('announces a failed login as an alert', async () => {
+    const user = userEvent.setup();
+    (fetch as any).mockResolvedValueOnce(jsonResponse(401, { detail: 'Invalid username or password.' }));
+    renderLogin();
+    await user.click(screen.getByRole('button', { name: /sign in/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid username or password.');
+  });
+});
+
+describe('loginErrorText', () => {
+  it('speaks Arabic when the screen is Arabic and leaves English alone', () => {
+    expect(loginErrorText('Invalid username or password.', true)).toBe('اسم المستخدم أو كلمة المرور غلط.');
+    expect(loginErrorText('Too many failed attempts. Try again in 42 seconds.', true)).toContain('42');
+    expect(loginErrorText('Failed to fetch', true)).toContain('مفيش اتصال');
+    expect(loginErrorText('Account is deactivated. Contact administrator.', true)).toContain('موقوف');
+    expect(loginErrorText('Invalid username or password.', false)).toBe('Invalid username or password.');
   });
 });
