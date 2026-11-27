@@ -44,6 +44,7 @@ so they stay at the `docs/` root until those references are updated.
 
 ## compliance/
 - [ETA e-receipt](compliance/eta-ereceipt.md): scope, builder, configuration, what the owner must supply, sandbox checks
+- [EPTTS design](compliance/eptts-design.md): pharmacy track and trace, what EDA publishes, scan flow, owner decisions
 
 ## Assets
 - [erd/](erd/): ERD images per area
