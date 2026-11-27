@@ -1029,6 +1029,7 @@ _AR_HEADERS = {
     "Late (min)": "التأخير (د)", "Early Leave (min)": "انصراف مبكر (د)", "Overtime (min)": "إضافي (د)",
     "Leave (days)": "إجازات (أيام)", "Absent (days)": "غياب (أيام)", "Missing Checkout": "بدون انصراف",
     "Session Hours": "ساعات الجلسات", "Manual Hours": "ساعات الحضور اليدوي", "Forgotten Logouts": "خروج منسي",
+    "Rota Scheduled (h)": "مجدول (ساعة)", "Rota Diff (h)": "الفرق (ساعة)", "Rota Late (days)": "أيام التأخير", "Rota Absent (days)": "أيام الغياب",
     "Invoices": "الفواتير", "Sales (EGP)": "المبيعات (ج.م)", "Margin %": "هامش الربح %",
     "Payment Terms": "شروط الدفع", "Not due (EGP)": "غير مستحق (ج.م)", "1-30 days (EGP)": "1-30 يوم (ج.م)",
     "31-60 days (EGP)": "31-60 يوم (ج.م)", "61-90 days (EGP)": "61-90 يوم (ج.م)", "90+ days (EGP)": "أكثر من 90 يوم (ج.م)",
@@ -1161,6 +1162,13 @@ def expiry_by_branch(
     }
 
 
+
+def _rota_cells(e: dict) -> list[str]:
+    """Rota columns of the attendance export (owner only); "-" for an employee with no rota slots."""
+    if e.get("rota_scheduled_hours") is None:
+        return ["-", "-", "-", "-"]
+    return [f"{e['rota_scheduled_hours']:.2f}", f"{e['rota_difference']:+.2f}", str(e["rota_late_count"]), str(e["rota_absent_count"])]
+
 @router.get("/api/reports/export")
 def export_report(
     report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging|notifications)$"),
@@ -1207,6 +1215,9 @@ def export_report(
         headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout", "Session Hours", "Manual Hours", "Forgotten Logouts"]
         text_cols = [1, 2, 10]
         emps = rep["employees"]
+        with_rota = bool(emps) and "rota_difference" in emps[0]  # owner only
+        if with_rota:
+            headers += ["Rota Scheduled (h)", "Rota Diff (h)", "Rota Late (days)", "Rota Absent (days)"]
         rows = [
             [
                 (e["name_ar"] or e["name_en"]) if ar else e["name_en"],
@@ -1223,7 +1234,7 @@ def export_report(
                 f"{e['session_hours']:.2f}",
                 f"{e['manual_hours']:.2f}",
                 str(e["needs_review_count"]),
-            ]
+            ] + (_rota_cells(e) if with_rota else [])
             for e in emps
         ]
         if emps:
@@ -1240,7 +1251,8 @@ def export_report(
                 f"{sum(e['session_hours'] for e in emps):.2f}",
                 f"{sum(e['manual_hours'] for e in emps):.2f}",
                 str(sum(e["needs_review_count"] for e in emps)),
-            ])
+            ] + ([f"{sum(e['rota_scheduled_hours'] or 0 for e in emps):.2f}", f"{sum(e['rota_difference'] or 0 for e in emps):+.2f}",
+                  str(sum(e['rota_late_count'] or 0 for e in emps)), str(sum(e['rota_absent_count'] or 0 for e in emps))] if with_rota else []))
     elif report_type == "notifications":
         d_start, d_end = _period(30, date_from, date_to)
         att_title = f"{d_start.isoformat()} {'إلى' if ar else 'to'} {d_end.isoformat()}"
