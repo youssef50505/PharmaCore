@@ -6,7 +6,7 @@
 |---|---|---|
 | `DATABASE_URL` | SQLite في `backend/data/pharmacore.db` | رابط قاعدة البيانات. للإنتاج: `postgresql://user:password@host:5432/pharmacore`. |
 | `PHARMACORE_DEMO_DATA` | `1` محليا | `0` = فرع واحد وحساب مالك بس بدون بيانات تجريبية. حطها `1` للتجربة، و`0` لأي صيدلية حقيقية. |
-| `PHARMACORE_ADMIN_PASSWORD` | فاضي | كلمة سر حساب المالك `admin` عند أول تشغيل. لو سبتها فاضية بتتولّد عشوائية وبتتطبع مرة واحدة في اللوج. |
+| `PHARMACORE_ADMIN_PASSWORD` | فاضي | كلمة سر حساب المالك `admin` عند أول تشغيل (تهيئة headless). لو سبتها فاضية: مفيش حساب بيتعمل خالص، والقاعدة تفضل فاضية لحد ما تفتح التطبيق وتكمّل معالج الإعداد الأول (`GET /api/setup/state` ثم `POST /api/setup/bootstrap`). مفيش كلمة سر عشوائية بتتطبع في اللوج. |
 | `PHARMACORE_SECRET_KEY` | مفتاح تطوير ثابت | مفتاح توقيع الجلسات (JWT). **لازم** قيمة عشوائية طويلة في الإنتاج: `python -c "import secrets;print(secrets.token_urlsafe(48))"`. تغييره بيلغي كل الجلسات المفتوحة. |
 | `PHARMACORE_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | origins المتصفح المسموح لها تنادي الـ API، مفصولة بفواصل. مع HTTPS: `https://pharmacy.example.com`. |
 | `PHARMACORE_LOG_FORMAT` | `text` | `json` = سطر JSON واحد لكل رسالة في اللوج (ts, level, logger, message, request_id, exception) عشان Loki أو Datadog أو CloudWatch. `PHARMACORE_LOG_LEVEL` بيتحكم في المستوى زي الأول. |

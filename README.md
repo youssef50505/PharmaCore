@@ -74,7 +74,7 @@ Only exist while `PHARMACORE_DEMO_DATA` is not `0`.
 | Variable | What it does |
 | :--- | :--- |
 | `PHARMACORE_DEMO_DATA` | `0` creates one branch and one `admin` account with no sample data. Default: demo data on. |
-| `PHARMACORE_ADMIN_PASSWORD` | Owner password when demo data is off. If empty, a random one is printed once in the server log. |
+| `PHARMACORE_ADMIN_PASSWORD` | Owner password when demo data is off (headless setup: one `admin` account, no wizard). If empty, the database stays empty and the first-run setup wizard in the UI creates the pharmacy and the owner account instead (`GET /api/setup/state`, `POST /api/setup/bootstrap`). Nothing is printed to the log except a line telling you to open the app. |
 | `PHARMACORE_SECRET_KEY` | JWT signing key, a long random string. If empty, a random key is created once in `backend/data/.secret_key`. |
 | `DATABASE_URL` | PostgreSQL URL for hosted use. SQLite on a serverless host is erased on restart. |
 | `PHARMACORE_CORS_ORIGINS` | Comma separated list of allowed browser origins. Default: the local Vite ports. |
