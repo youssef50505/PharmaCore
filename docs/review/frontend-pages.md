@@ -17,6 +17,7 @@ Honest scope note: the middle and end of `POSPage.tsx`, the lower part of `Setti
 | Finance | CSV export did not neutralise formulas; PDF export dropped `lang` and `branch_id` and had no catch; expense branch default had the same ids problem; save used a flag not a guard | fixed #523 |
 | OwnerDigest | no abort: a slow older answer could overwrite a newer period or branch | fixed #523 |
 | BarcodeStudio | no load error handling; old barcode stayed visible for an invalid one; copies field became NaN when cleared; raw quantity and date | fixed #523 |
+| POS | `loadData` had no error handling (unhandled rejection; after a sale a failed reload would look like the sale failed) and a slow answer for a previous branch could replace the current branch's stock | fixed (POS load PR) |
 | Medicines, Inventory, Customers, Expirations, POS return | submit guards, paged loader | fixed earlier (#422, #453, #455) |
 
 | EmployeesPage | update, resetPin, removeLeave and the two toggles unguarded; English fallback "load failed" in the Arabic UI (salary blank = 0 was checked: already handled) | fixed #524 |
@@ -26,7 +27,7 @@ Honest scope note: the middle and end of `POSPage.tsx`, the lower part of `Setti
 |---|---|---|
 | POSPage | 1342-line monolith | partly done: pure money and unit maths (totals, wallet fee, line discount split) moved to `posMath.ts` with 13 unit tests, no behavior change, dead `remaining = 0` removed (this PR). The component itself (about 1300 lines of state, handlers and JSX) is still one file; splitting it needs more POS component tests first |
 | POSPage | unit prices rounded per unit, so 3 strips can total 9.99 against a 10.00 box (1 piaster) | the server computes its own price; needs an owner decision |
-| POSPage | `notify()` called inside `setCart` updaters (double toast under StrictMode); settings refetched on every `receiptSale` change | not changed without POS tests |
+| POSPage | `notify()` called inside `setCart` updaters (double toast, development StrictMode only); settings refetched on every `receiptSale` change | not changed without POS tests |
 | DashboardPage | a failed refresh is silent while old data is shown | needs a UX decision |
 | SecurityBackupPage | audit detail drawer has no dialog semantics | note only |
 | SuppliersPage | batch number is pre-filled with a random value | kept: the field is required and editable; owner may want it blank too |
