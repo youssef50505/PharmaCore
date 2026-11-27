@@ -50,7 +50,7 @@ def _weak_pin(pin: str) -> bool:
 
 
 # Anyone who can close the drawer, see expected cash or manage staff is never switchable by a plain tap.
-SENSITIVE_CAPS = ("close_shift", "see_expected_cash", "manage_staff")
+SENSITIVE_CAPS = ("manage_drawer", "see_expected_cash", "manage_staff")
 
 
 def _pin_required(db: Session) -> bool:
