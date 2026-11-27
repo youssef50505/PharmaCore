@@ -80,9 +80,21 @@ export const IdleLock: React.FC = () => {
     };
   }, [locked, user]);
 
+  // PIN is the quick way. When it is optional, start with it only for people who actually set one.
+  const [hasPin, setHasPin] = useState(false);
   useEffect(() => {
-    if (cfg.on && !cfg.pinRequired) setMode('password');
-  }, [cfg.on, cfg.pinRequired]);
+    if (!locked || !user) return;
+    let alive = true;
+    apiRequest<any[]>('/api/auth/switch-roster')
+      .then((rows) => alive && setHasPin(!!rows?.find((r) => r.id === user.id)?.has_pin))
+      .catch(() => alive && setHasPin(false));
+    return () => {
+      alive = false;
+    };
+  }, [locked, user]);
+  useEffect(() => {
+    if (cfg.on && !cfg.pinRequired) setMode(hasPin ? 'pin' : 'password');
+  }, [cfg.on, cfg.pinRequired, hasPin]);
 
   // someone else switched in (from the lock screen or elsewhere): the lock belongs to the
   // previous person's session, so drop it for the new person
@@ -109,7 +121,9 @@ export const IdleLock: React.FC = () => {
       setSecret('');
       notify(ar ? 'تم فتح القفل' : 'Unlocked', 'info');
     } catch (ex: any) {
-      setErr(ex.message || (ar ? 'تعذر فتح القفل' : 'Could not unlock'));
+      const m = String(ex?.message || '');
+      if (ar && /invalid credentials/i.test(m)) setErr(mode === 'pin' ? 'الـ PIN غلط. جرّب تاني.' : 'كلمة المرور غلط. جرّب تاني.');
+      else setErr(m || (ar ? 'تعذر فتح القفل' : 'Could not unlock'));
     } finally {
       setBusy(false);
     }
