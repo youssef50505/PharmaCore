@@ -324,6 +324,7 @@ class SupplierPayment(Base):
     notes = Column(String(255), default="")
     paid_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     session_id = Column(Integer, nullable=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True, index=True)  # drawer the cash came from
     paid_at = Column(DateTime, default=local_now)
 
     supplier = relationship("Supplier")

@@ -15,8 +15,8 @@ describe('localDate', () => {
     expect(localIsoDate(new Date(2026, 2, 3, 12))).toBe('2026-03-03');
   });
 
-  it('the Reports page never builds a date from toISOString (UTC day bug)', () => {
-    const src = readFileSync(join(process.cwd(), 'src/pages/ReportsPage.tsx'), 'utf8');
+  it.each(['ReportsPage', 'AdvancesPage', 'EmployeesPage', 'HoursPage', 'MedicinesPage', 'SuppliersPage'])('%s never builds a calendar date from toISOString (UTC day bug)', (page) => {
+    const src = readFileSync(join(process.cwd(), `src/pages/${page}.tsx`), 'utf8');
     expect(src).not.toMatch(/toISOString\(\)\.slice/);
   });
 });

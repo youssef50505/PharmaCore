@@ -13,8 +13,30 @@ from alembic import command  # noqa: E402
 from sqlalchemy import inspect, text  # noqa: E402
 
 from app import database as dbm, db_constraints as dc, safe_upgrade as su  # noqa: E402
-from app.database import Base, engine  # noqa: E402
+from app.database import Base  # noqa: E402
 from app import models  # noqa: E402,F401
+from sqlalchemy import create_engine  # noqa: E402
+
+# One-process runs: app.database was imported by whichever test file ran first, so its engine may
+# point at another file's database. Give this module its own engine and swap it in everywhere
+# the old one was imported by name; tearDownModule puts the old one back.
+_ORIGINAL = dbm.engine
+engine = create_engine(f"sqlite:///{(TMP / 'app.db').as_posix()}", connect_args={"check_same_thread": False})
+_PATCHED = []
+
+
+def setUpModule():
+    for mod in list(sys.modules.values()):
+        if mod is not None and getattr(mod, "engine", None) is _ORIGINAL and mod.__name__.split(".")[0] in ("app", "migrations", "env"):
+            _PATCHED.append(mod)
+            mod.engine = engine
+
+
+def tearDownModule():
+    engine.dispose()
+    for mod in _PATCHED:
+        mod.engine = _ORIGINAL
+    _PATCHED.clear()
 
 BACKUPS = TMP / "backups"
 BACKUPS.mkdir()
