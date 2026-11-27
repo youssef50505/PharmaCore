@@ -82,15 +82,15 @@ Full table in docs/performance-review.md. Both items are in the medicines/stock 
 
 The router-level `branch_scope` guard only checks a `branch_id` in the query string or JSON body. Anything addressed by id in the URL needs its own check on the object's branch. In the owner areas I fixed this (PR for this audit; helper `in_own_branch` in `security.py`). These are in the POS/stock code, so reported, not changed. All three reproduced on the demo data with the seeded branch-1 pharmacist:
 
-## 18. `POST /api/sales/{sale_id}/refund` refunds another branch's sale (HIGH)
+## 18. `POST /api/sales/{sale_id}/refund` refunded another branch's sale (already done: `in_own_branch` guard in `refund_sale`)
 - A branch-1 pharmacist refunded sale 8, which belongs to branch 2 (200 OK). It flips the sale to refunded and puts stock back into branch 2.
 - Fix: after loading the sale, `if not in_own_branch(current_user, sale.branch_id): raise 404`. Do it before the compare-and-swap UPDATE (add `Sale.branch_id == ...` to the WHERE for non-owners).
 
-## 19. `POST /api/expirations/{batch_id}/action` disposes or returns another branch's batch (HIGH)
+## 19. `POST /api/expirations/{batch_id}/action` disposed another branch's batch (already done: `in_own_branch` guard in `handle_expired_batch`)
 - A branch-1 pharmacist disposed branch 2's batch (18 units zeroed, loss recorded). `handle_expired_batch` in `operations.py` loads the batch by id with no branch check.
 - Fix: same `in_own_branch(current_user, batch.branch_id)` check right after the batch is loaded (404).
 
-## 20. `GET /api/sales/{sale_id}/receipt/pdf` prints any branch's receipt
+## 20. `GET /api/sales/{sale_id}/receipt/pdf` printed any branch's receipt (already done: 404 for another branch in `download_sale_receipt_pdf`)
 - Any logged-in user gets the PDF of any sale by id (customer name, phone, address, items). Fix: same check, 404.
 
 ## 21. Not probed (no branch-2 data in the demo seed to test against)
