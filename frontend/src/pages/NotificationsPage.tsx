@@ -105,6 +105,7 @@ export const NotificationsPage: React.FC = () => {
     try {
       await apiRequest('/api/notifications/read-all', { method: 'POST' });
       await Promise.all([load(), refreshGlobal()]);
+      notify(lang === 'ar' ? 'تم تحديد كل التنبيهات كمقروءة' : 'All alerts marked as read');
     } catch {
       failed();
     }
@@ -122,6 +123,9 @@ export const NotificationsPage: React.FC = () => {
     if (g) g.items.push(n);
     else groups.push({ key: n.category, items: [n] });
   });
+  const unreadCount = items.filter((n) => !n.is_read).length;
+  const exportFailed = () =>
+    notify(lang === 'ar' ? 'تعذر تصدير الملف. جرّب تاني.' : 'Could not export the file. Try again.', 'error');
   const filtersActive = filter !== 'all' || category !== '' || branchId !== '';
 
   return (
@@ -132,6 +136,7 @@ export const NotificationsPage: React.FC = () => {
             <button
               key={f}
               onClick={() => setFilter(f)}
+              aria-pressed={filter === f}
               className={`px-3.5 py-1.5 min-h-10 rounded-lg text-xs font-bold capitalize cursor-pointer ${
                 filter === f ? 'bg-teal-700 text-white' : 'text-slate-600'
               }`}
@@ -175,7 +180,7 @@ export const NotificationsPage: React.FC = () => {
         {(['xlsx', 'pdf'] as const).map((f) => (
           <button
             key={f}
-            onClick={() => apiDownload(`/api/reports/export?report_type=notifications&fmt=${f}&lang=${lang}`, `pharmacore_notifications.${f}`).catch(() => {})}
+            onClick={() => apiDownload(`/api/reports/export?report_type=notifications&fmt=${f}&lang=${lang}`, `pharmacore_notifications.${f}`).catch(exportFailed)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
           >
             <Download className="w-4 h-4 text-teal-700" />
@@ -191,10 +196,11 @@ export const NotificationsPage: React.FC = () => {
         </button>
         <button
           onClick={markAll}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+          disabled={unreadCount === 0}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <CheckCheck className="w-4 h-4 text-teal-700" />
-          {lang === 'ar' ? 'تحديد الكل كمقروء' : 'Mark All Read'}
+          {lang === 'ar' ? 'تحديد الكل كمقروء' : 'Mark All Read'}{unreadCount > 0 ? ` (${unreadCount.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')})` : ''}
         </button>
       </div>
 
@@ -282,7 +288,9 @@ export const NotificationsPage: React.FC = () => {
         {visible.length === 0 && (
           <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400 text-sm">
             <Bell className="w-8 h-8 mx-auto mb-2 opacity-40" />
-            {filtersActive
+            {filter === 'unread' && category === '' && branchId === ''
+              ? (lang === 'ar' ? 'مفيش تنبيهات غير مقروءة، كله تمام' : 'No unread alerts. All caught up.')
+              : filtersActive
               ? (lang === 'ar' ? 'مفيش تنبيهات مطابقة للفلاتر الحالية' : 'No alerts match the current filters')
               : (lang === 'ar' ? 'مفيش تنبيهات دلوقتي، كله تمام' : 'All caught up. No alerts here.')}
           </div>
