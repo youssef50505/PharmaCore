@@ -7,7 +7,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Sale, Shift, User
+from ..models import CashOutRequest, Medicine, MedicineBatch, Sale, Shift, User
+from ..services import get_settings_dict
 from ..security import require_roles
 
 router = APIRouter()
@@ -80,4 +81,100 @@ def owner_kpi(
         "vs_yesterday_pct": _pct(today["revenue"], yest["revenue"]),
         "vs_last_week_pct": _pct(today["revenue"], week["revenue"]),
         "payment_split": payment_split, "trend": trend, "refunds": refunds, "top_staff": top_staff, "shift_variance": shift_variance,
+    }
+
+
+def _range_sales(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
+    q = db.query(func.coalesce(func.sum(Sale.total_amount), 0.0), func.count(Sale.id)).filter(
+        Sale.status == "completed", Sale.created_at >= start, Sale.created_at < end)
+    if branch_id:
+        q = q.filter(Sale.branch_id == branch_id)
+    total, n = q.one()
+    total = round(float(total), 2)
+    return {"revenue": total, "invoices": int(n), "avg_ticket": round(total / n, 2) if n else 0.0}
+
+
+def _drawer_variance(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
+    q = db.query(Shift).filter(
+        Shift.status == "closed", Shift.difference.isnot(None), Shift.closed_at >= start, Shift.closed_at < end)
+    if branch_id:
+        q = q.filter(Shift.branch_id == branch_id)
+    diffs = [float(s.difference) for s in q.all()]
+    return {
+        "closed_shifts": len(diffs),
+        "net_difference": round(sum(diffs), 2),
+        "shifts_with_difference": sum(1 for d in diffs if abs(d) >= 0.01),
+        "worst_difference": min(diffs, key=lambda d: -abs(d)) if diffs else 0.0,
+    }
+
+
+def _low_stock_count(db: Session, branch_id: Optional[int], today) -> int:
+    """Medicines at or below their minimum stock (same rule as the low-stock alert)."""
+    meds = {m.id: m for m in db.query(Medicine).filter(Medicine.is_active == True).all()}  # noqa: E712
+    if not meds:
+        return 0
+    q = db.query(MedicineBatch.branch_id, MedicineBatch.medicine_id, func.sum(MedicineBatch.quantity)).filter(
+        MedicineBatch.medicine_id.in_(meds.keys()),
+        MedicineBatch.quantity > 0,
+        MedicineBatch.status == "active",
+        MedicineBatch.expiry_date > today,
+    )
+    if branch_id:
+        q = q.filter(MedicineBatch.branch_id == branch_id)
+    avail = {}
+    for bid, mid, qty in q.group_by(MedicineBatch.branch_id, MedicineBatch.medicine_id).all():
+        avail[(bid, mid)] = avail.get((bid, mid), 0) + int(qty or 0)
+    return sum(1 for (bid, mid), qty in avail.items() if qty <= meds[mid].min_stock)
+
+
+def _expiry_counts(db: Session, branch_id: Optional[int], today, near_days: int) -> dict:
+    q = db.query(func.count(MedicineBatch.id)).filter(
+        MedicineBatch.quantity > 0, MedicineBatch.status == "active")
+    if branch_id:
+        q = q.filter(MedicineBatch.branch_id == branch_id)
+    near = q.filter(MedicineBatch.expiry_date > today,
+                    MedicineBatch.expiry_date <= today + timedelta(days=near_days)).scalar() or 0
+    expired = q.filter(MedicineBatch.expiry_date <= today).scalar() or 0
+    return {"expiring_soon": int(near), "expired": int(expired), "near_days": near_days}
+
+
+@router.get("/api/kpi/owner-digest")
+def owner_digest(
+    period: str = Query(default="daily", pattern="^(daily|weekly)$"),
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Read-only daily/weekly digest for the owner: sales, drawer variance, low stock,
+    expiring soon, pending approvals. Drives the digest page/print view."""
+    days = 1 if period == "daily" else 7
+    today0 = datetime.combine(datetime.now().date(), time.min)
+    start = today0 - timedelta(days=days - 1)
+    end = today0 + timedelta(days=1)
+    today = today0.date()
+    settings = get_settings_dict(db)
+    try:
+        near_days = max(1, int(float(settings.get("near_expiry_days", 60))))
+    except (TypeError, ValueError):
+        near_days = 60
+
+    sales = _range_sales(db, start, end, branch_id)
+    prev = _range_sales(db, start - timedelta(days=days), start, branch_id)
+    drawer = _drawer_variance(db, start, end, branch_id)
+    cq = db.query(func.count(CashOutRequest.id), func.coalesce(func.sum(CashOutRequest.amount), 0.0)).filter(
+        CashOutRequest.status == "pending")
+    if branch_id:
+        cq = cq.filter(CashOutRequest.branch_id == branch_id)
+    pc, pa = cq.one()
+    return {
+        "period": period,
+        "date_from": start.date().isoformat(),
+        "date_to": today.isoformat(),
+        "sales": sales,
+        "prev_sales": prev,
+        "vs_prev_pct": _pct(sales["revenue"], prev["revenue"]),
+        "drawer_variance": drawer,
+        "low_stock_count": _low_stock_count(db, branch_id, today),
+        "expiry": _expiry_counts(db, branch_id, today, near_days),
+        "pending_approvals": {"count": int(pc), "total_amount": round(float(pa), 2)},
     }
