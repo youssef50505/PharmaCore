@@ -112,10 +112,21 @@ def clear_failed_logins(key: str):
             db.commit()
 
 
+# Hash format: "<scheme>$<salt>$<hex>". The scheme names the iteration count, so old hashes
+# (pbkdf2_sha256, 120k) keep verifying and are upgraded to the current scheme on the next login.
+LEGACY_SCHEME = "pbkdf2_sha256"
+CURRENT_SCHEME = "pbkdf2_sha256_600k"
+_ITERATIONS = {LEGACY_SCHEME: 120_000, CURRENT_SCHEME: 600_000}
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
-    return f"pbkdf2_sha256${salt}${dk.hex()}"
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), _ITERATIONS[CURRENT_SCHEME])
+    return f"{CURRENT_SCHEME}${salt}${dk.hex()}"
+
+
+def needs_rehash(stored_hash: str) -> bool:
+    return not (stored_hash or "").startswith(CURRENT_SCHEME + "$")
 
 
 # Verified in place of a missing account's hash, so the login attempt for an unknown
@@ -126,9 +137,10 @@ DUMMY_PASSWORD_HASH = hash_password(secrets.token_hex(16))
 def verify_password(password: str, stored_hash: str) -> bool:
     try:
         scheme, salt, hex_digest = stored_hash.split("$", 2)
-        if scheme != "pbkdf2_sha256":
+        iterations = _ITERATIONS.get(scheme)
+        if iterations is None:
             return False
-        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
         return hmac.compare_digest(dk.hex(), hex_digest)
     except Exception:
         return False

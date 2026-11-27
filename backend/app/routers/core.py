@@ -36,6 +36,7 @@ from ..security import (
     create_access_token,
     get_current_user,
     hash_password,
+    needs_rehash,
     log_audit,
     record_failed_login,
     require_roles,
@@ -103,6 +104,9 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         raise HTTPException(status_code=403, detail="Account is deactivated. Contact administrator.")
 
     clear_failed_logins(rate_key)
+    if needs_rehash(user.password_hash):
+        # Upgrade an older, cheaper hash now that we hold the correct password.
+        user.password_hash = hash_password(payload.password)
     user.last_login = datetime.now()
     log_audit(
         db,
