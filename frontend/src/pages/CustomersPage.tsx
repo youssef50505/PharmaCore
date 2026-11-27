@@ -3,6 +3,8 @@ import React, { useEffect, useState } from 'react';
 import { Search, Plus, Award, Shield, Calendar, History, X, MapPin } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { useSubmitGuard } from '../useSubmitGuard';
+import { useAbortSignal } from '../useAbortSignal';
 
 export const CustomersPage: React.FC = () => {
   const { lang, pick, money, notify } = useApp();
@@ -11,6 +13,8 @@ export const CustomersPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [historyCust, setHistoryCust] = useState<any>(null);
   const [purchases, setPurchases] = useState<any[]>([]);
+  const guard = useSubmitGuard();
+  const nextSignal = useAbortSignal();
   const [form, setForm] = useState({
     name_en: '',
     phone: '',
@@ -23,17 +27,24 @@ export const CustomersPage: React.FC = () => {
   });
 
   const load = async () => {
+    const signal = nextSignal();
     const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
-    const data = await apiRequest<any[]>(`/api/customers${qs}`);
-    setCustomers(data);
+    try {
+      const data = await apiRequest<any[]>(`/api/customers${qs}`, { signal });
+      if (!signal.aborted) setCustomers(data);
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted) return;
+      notify(err.message, 'error');
+    }
   };
 
   useEffect(() => {
     load();
   }, [search]);
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    return guard(async () => {
     try {
       await apiRequest('/api/customers', {
         method: 'POST',
@@ -46,12 +57,18 @@ export const CustomersPage: React.FC = () => {
     } catch (err: any) {
       notify(err.message, 'error');
     }
+    });
   };
 
   const openHistory = async (c: any) => {
     setHistoryCust(c);
-    const rows = await apiRequest<any[]>(`/api/customers/${c.id}/purchases`);
-    setPurchases(rows);
+    setPurchases([]);
+    try {
+      const rows = await apiRequest<any[]>(`/api/customers/${c.id}/purchases`);
+      setPurchases(rows);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
   };
 
   return (
