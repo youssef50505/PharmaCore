@@ -62,10 +62,10 @@ def get_active_session(db: Session, user_id: int, device_id: Optional[str] = Non
 
 
 def open_session(db: Session, user: User, device_id: str = "default", reason: str = "login", request=None, now: Optional[datetime] = None) -> WorkSession:
-    """Open a session for the user. Closes the same user's earlier open session on the same device first."""
+    """Open a session for the user. Closes the same user's earlier open sessions first — on every device,
+    so one person never counts twice at the same time (double check-in on two registers, unlock elsewhere)."""
     now = now or datetime.now()
-    prev = get_active_session(db, user.id, device_id)
-    if prev:
+    for prev in db.query(WorkSession).filter(WorkSession.user_id == user.id, WorkSession.status == "open").all():
         close_session(db, prev, "logout", at=now, actor=user, request=request)
     branch_id = user.branch_id
     if not branch_id:
@@ -77,7 +77,7 @@ def open_session(db: Session, user: User, device_id: str = "default", reason: st
     db.flush()
     action = {"login": "SESSION_OPENED", "switch": "SESSION_SWITCHED", "unlock": "SESSION_UNLOCKED"}.get(reason, "SESSION_OPENED")
     _audit(db, action, s, user, f"{user.username} started working ({reason})", request=request)
-    sync_attendance(db, s)
+    sync_attendance(db, s, now)
     return s
 
 
@@ -102,7 +102,7 @@ def close_session(db: Session, s: WorkSession, reason: str, at: Optional[datetim
               "switch": "SESSION_SWITCHED"}.get(reason, "SESSION_CLOSED")
     sev = "warning" if reason == "forgotten" else "info"
     _audit(db, action, s, actor, f"session ended: {reason}, counted until {end.isoformat(timespec='seconds')}", severity=sev, request=request)
-    sync_attendance(db, s)
+    sync_attendance(db, s, now)
     return s
 
 
@@ -135,7 +135,14 @@ def switch_session(db: Session, from_user: Optional[User], to_user: User, device
 
 def touch(db: Session, s: WorkSession, now: Optional[datetime] = None) -> None:
     if s.status == "open":
-        s.last_activity_at = now or datetime.now()
+        now = now or datetime.now()
+        s.last_activity_at = now
+        # Reports read the Attendance mirror, so keep it in step while the session runs: without
+        # this an open session that crosses midnight shows nothing for the new day until checkout.
+        from sqlalchemy import func
+        mirrored_day = db.query(func.max(Attendance.work_date)).filter(Attendance.session_id == s.id).scalar()
+        if mirrored_day is not None and mirrored_day < now.date():
+            sync_attendance(db, s, now)
 
 
 def sweep(db: Session, now: Optional[datetime] = None) -> int:
@@ -155,6 +162,11 @@ def sweep(db: Session, now: Optional[datetime] = None) -> int:
             n += 1
         elif idle and quiet > idle:
             close_session(db, s, "idle_timeout", at=now, counted_end=s.last_activity_at + grace)
+            n += 1
+        elif not idle and longest and quiet > longest:
+            # Idle lock disabled: without this, a missed check-out would count unlimited hours.
+            # Silence longer than max_hours counts as forgotten; active workers are untouched.
+            close_session(db, s, "forgotten", at=now, counted_end=s.last_activity_at + grace, needs_review=True)
             n += 1
     return n
 

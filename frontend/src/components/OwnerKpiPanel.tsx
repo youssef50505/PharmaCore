@@ -87,7 +87,7 @@ export const OwnerKpiPanel: React.FC = () => {
         </div>
         <div className={card}>
           <div className="text-xs text-slate-500 mb-2">{ar ? 'أعلى الموظفين مبيعا النهارده' : 'Top staff by sales today'}</div>
-          <ol className="space-y-1 text-sm">
+          <ol className="space-y-1 text-sm" data-testid="kpi-top-staff">
             {k.top_staff.length === 0 && <li className="text-slate-400 text-xs">{ar ? 'لسه مفيش مبيعات' : 'No sales yet'}</li>}
             {k.top_staff.map((s, i) => (
               <li key={s.user_id} className="flex justify-between gap-2"><span className="truncate">{formatNum(i + 1, lang)}. {ar ? s.name_ar || s.name_en : s.name_en}</span><b dir="ltr" className="inline-block">{money(s.total)}</b></li>

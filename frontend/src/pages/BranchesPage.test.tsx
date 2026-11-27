@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { BranchesPage } from './BranchesPage';
 
@@ -56,5 +56,14 @@ describe('BranchesPage', () => {
     setup('ar');
     expect(screen.getAllByRole('status', { name: 'جاري تحميل التحويلات' }).length).toBeGreaterThan(0);
     await screen.findByText('لا توجد تحويلات بين الفروع حتى الآن.');
+  });
+
+  it('blocks a transfer to the same branch with an Arabic hint', async () => {
+    setup('ar');
+    const to = await screen.findByLabelText('إلى فرع');
+    const from = screen.getByLabelText('من فرع');
+    fireEvent.change(to, { target: { value: String((from as HTMLSelectElement).value) } });
+    expect(await screen.findByText('اختار فرعين مختلفين للتحويل.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /تنفيذ التحويل/ })).toBeDisabled();
   });
 });
