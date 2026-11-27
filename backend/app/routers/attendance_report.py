@@ -257,6 +257,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             e["advance_lines"] = d["lines"]
             if "total_pay" in e:
                 e["pay_after_advances"] = round(e["total_pay"] - float(d["deduction"]), 2)
+                e["net_pay"] = round(e["total_pay"] + float(e.get("bonus_amount", 0)) - float(d["deduction"]), 2)
         from .rota import compare_rows  # owner only: scheduled-vs-actual from the weekly rota
         rota = {r["user_id"]: r for r in compare_rows(db, f"{y:04d}-{m:02d}", grace)["employees"]}
         for e in out:
@@ -316,3 +317,31 @@ def set_payroll_bonus(
               details=action_details, user=current_user)
     db.commit()
     return {"status": "ok", "user_id": payload.user_id, "month": payload.month, "amount": b.amount, "note": b.note}
+
+
+@router.get("/api/payroll/payslips")
+def payslips(
+    month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    user_id: Optional[int] = Query(default=None),
+    lang: str = Query(default="ar", pattern="^(ar|en)$"),
+    fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Owner only: A4 payslip PDF, one page per employee (or just `user_id`); fmt=xlsx gives the payroll sheet. Read only."""
+    from fastapi.responses import Response
+    from ..payslip import build_payslips_pdf
+    from ..services import get_settings_dict
+
+    rep = build_report(db, current_user, month, None, 10)
+    emps = [e for e in rep["employees"] if not user_id or e["user_id"] == user_id]
+    if user_id and not emps:
+        raise HTTPException(status_code=404, detail="Employee not found.")
+    if fmt == "xlsx":
+        from ..payslip import build_payslips_xlsx
+        return Response(content=build_payslips_xlsx(emps, rep["month"], lang),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="payroll-{rep["month"]}.xlsx"'})
+    pdf = build_payslips_pdf(emps, rep["month"], get_settings_dict(db), lang)
+    name = f"payslip-{rep['month']}" + (f"-{user_id}" if user_id else "") + ".pdf"
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
