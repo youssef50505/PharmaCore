@@ -1368,6 +1368,8 @@ def create_driver(payload: _DriverIn, db: Session = Depends(get_db), current_use
     db.add(d)
     db.commit()
     db.refresh(d)
+    log_audit(db, "DRIVER_CREATED", "driver", str(d.id), f"{d.name} {d.phone}", user=current_user)
+    db.commit()
     return _driver_out(d)
 
 
@@ -1386,4 +1388,6 @@ def update_driver(driver_id: int, payload: _DriverIn, db: Session = Depends(get_
         d.is_active = payload.is_active
     db.commit()
     db.refresh(d)
+    log_audit(db, "DRIVER_UPDATED", "driver", str(d.id), f"{d.name} {d.phone} active={d.is_active}", user=current_user)
+    db.commit()
     return _driver_out(d)

@@ -62,3 +62,26 @@ describe('ShiftsPage handover', () => {
     expect(document.body.textContent).not.toMatch(/Expected cash in the drawer/);
   });
 });
+
+describe('ShiftsPage close summary', () => {
+  it('shows which sessions ended when the shift is closed', async () => {
+    const shift = { id: 3, status: 'open', opened_at: new Date().toISOString(), opened_by: { en: 'A', ar: 'أ' }, branch_name_en: 'Main', branch_name_ar: 'ر', can_close: true,
+      members: [], handovers: [], figures: { sales_total: 0, invoices: 0, by_method: [] } };
+    const user = { id: 7, username: 'sm', full_name_en: 'T', full_name_ar: 'ت', role: 'shift_manager', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true } };
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/close')) return Promise.resolve(json(200, { id: 3, status: 'closed', invoices: 0, sessions_ended: [{ en: 'Mona', ar: 'منى' }] }));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift, can_open: true }));
+      return Promise.resolve(json(200, []));
+    }));
+    vi.stubGlobal('confirm', () => true);
+    localStorage.setItem('pharmacore_token', 'tok');
+    const { fireEvent } = await import('@testing-library/react');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+    await waitFor(() => screen.getByText('Close the shift'));
+    const input = document.querySelectorAll('input[type=number]')[document.querySelectorAll('input[type=number]').length - 1] as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Close shift' }));
+    await waitFor(() => expect(screen.getByTestId('close-summary').textContent).toMatch(/Mona/));
+  });
+});

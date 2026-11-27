@@ -17,7 +17,7 @@ const REPORT_EXPORTS = [
 ];
 
 export const ReportsPage: React.FC = () => {
-  const { user, lang, pick, money, selectedBranchId, notify } = useApp();
+  const { user, lang, pick, money, selectedBranchId, notify, t } = useApp();
   const [data, setData] = useState<any>(null);
   const [anFrom, setAnFrom] = useState(() => {
     const d = new Date();
@@ -32,6 +32,7 @@ export const ReportsPage: React.FC = () => {
   const [empTo, setEmpTo] = useState(today);
   const [empData, setEmpData] = useState<any>(null);
   const [branchCmp, setBranchCmp] = useState<any>(null);
+  const [expiryBr, setExpiryBr] = useState<any>(null);
   const isOwner = user?.role === 'admin';
 
   useEffect(() => {
@@ -46,6 +47,12 @@ export const ReportsPage: React.FC = () => {
     const qs = new URLSearchParams({ date_from: anFrom, date_to: anTo });
     apiRequest(`/api/reports/branch-comparison?${qs.toString()}`).then(setBranchCmp).catch((e) => notify(e.message, 'error'));
   }, [isOwner, anFrom, anTo]);
+
+  const canSeeCost = ['admin', 'inventory_manager'].includes(user?.role || '');
+  useEffect(() => {
+    if (!canSeeCost) return;
+    apiRequest('/api/reports/expiry-by-branch').then(setExpiryBr).catch(() => {});
+  }, [canSeeCost]);
 
   const pctBadge = (v: number | null | undefined) => {
     if (v === null || v === undefined) return <span className="text-slate-400">-</span>;
@@ -115,7 +122,7 @@ export const ReportsPage: React.FC = () => {
             <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-800">
                 {lang === 'ar' ? 'تقرير الحضور (شيت المرتبات)' : 'Attendance (payroll sheet)'}
-                <input type="month" value={attMonth} onChange={(e) => setAttMonth(e.target.value)} className="mt-1 block px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-normal" />
+                <input type="month" aria-label={lang === 'ar' ? 'الشهر' : 'Month'} value={attMonth} onChange={(e) => setAttMonth(e.target.value)} className="mt-1 block px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-normal" />
               </div>
               <div className="flex gap-1.5 shrink-0">
                 <button
@@ -171,9 +178,9 @@ export const ReportsPage: React.FC = () => {
               {lang === 'ar' ? `آخر ${n} يوم` : `Last ${n} days`}
             </button>
           ))}
-          <input type="date" value={anFrom} onChange={(e) => setAnFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+          <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={anFrom} onChange={(e) => setAnFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
           <span className="text-slate-400">→</span>
-          <input type="date" value={anTo} onChange={(e) => setAnTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+          <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={anTo} onChange={(e) => setAnTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
         </div>
       </div>
 
@@ -181,24 +188,24 @@ export const ReportsPage: React.FC = () => {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{lang === 'ar' ? 'إجمالي المبيعات' : 'Total Revenue'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{money(sum.total_sales)}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{money(sum.total_sales)}</div>
           {delta('total_sales')}
         </div>
         {sum.total_profit !== undefined && (
           <div className="bg-white p-4 rounded-2xl border border-slate-200">
             <div className="text-xs text-slate-500">{lang === 'ar' ? 'إجمالي الربح' : 'Gross Profit'}</div>
-            <div className="text-2xl font-extrabold text-teal-700 mt-1">{money(sum.total_profit)}</div>
+            <div className="text-xl sm:text-2xl font-extrabold text-teal-700 mt-1">{money(sum.total_profit)}</div>
             {delta('total_profit')}
           </div>
         )}
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{lang === 'ar' ? 'الفواتير المكتملة' : 'Completed Invoices'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{sum.total_transactions || 0}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{sum.total_transactions || 0}</div>
           {delta('total_transactions')}
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{lang === 'ar' ? 'متوسط الفاتورة' : 'Average Basket'}</div>
-          <div className="text-2xl font-extrabold text-indigo-700 mt-1">{money(sum.avg_ticket)}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-indigo-700 mt-1">{money(sum.avg_ticket)}</div>
           {delta('avg_ticket')}
         </div>
       </div>
@@ -236,26 +243,26 @@ export const ReportsPage: React.FC = () => {
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
-                  <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'المبيعات' : 'Sales'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'التغيير' : 'Change'}</th>
-                  {branchCmp.totals.total_profit !== undefined && <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الربح' : 'Profit'}</th>}
-                  {branchCmp.totals.total_profit !== undefined && <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الهامش' : 'Margin'}</th>}
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الفواتير' : 'Invoices'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'متوسط الفاتورة' : 'Avg invoice'}</th>
-                  <th className="px-4 py-3 text-start w-40">{lang === 'ar' ? 'الحصة' : 'Share'}</th>
+                  <th scope="col" className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'المبيعات' : 'Sales'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'التغيير' : 'Change'}</th>
+                  {branchCmp.totals.total_profit !== undefined && <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الربح' : 'Profit'}</th>}
+                  {branchCmp.totals.total_profit !== undefined && <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الهامش' : 'Margin'}</th>}
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الفواتير' : 'Invoices'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'متوسط الفاتورة' : 'Avg invoice'}</th>
+                  <th scope="col" className="px-4 py-3 text-start w-40">{lang === 'ar' ? 'الحصة' : 'Share'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {branchCmp.branches.map((b: any) => (
                   <tr key={b.branch_id}>
                     <td className="px-4 py-3 font-bold text-slate-900">{pick(b.name_en, b.name_ar)}</td>
-                    <td className="px-4 py-3 text-end font-bold text-teal-700">{money(b.total_sales)}</td>
+                    <td className="px-4 py-3 text-end font-bold text-teal-700 whitespace-nowrap">{money(b.total_sales)}</td>
                     <td className="px-4 py-3 text-end text-xs">{pctBadge(b.sales_change_pct)}</td>
-                    {b.total_profit !== undefined && <td className="px-4 py-3 text-end text-xs font-semibold text-indigo-700">{money(b.total_profit)}</td>}
+                    {b.total_profit !== undefined && <td className="px-4 py-3 text-end text-xs font-semibold text-indigo-700 whitespace-nowrap">{money(b.total_profit)}</td>}
                     {b.margin_pct !== undefined && <td className="px-4 py-3 text-end text-xs" dir="ltr">{b.margin_pct.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%</td>}
                     <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{b.invoices}</td>
-                    <td className="px-4 py-3 text-end text-xs text-slate-600">{money(b.avg_ticket)}</td>
+                    <td className="px-4 py-3 text-end text-xs text-slate-600 whitespace-nowrap">{money(b.avg_ticket)}</td>
                     <td className="px-4 py-3">
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                         <div className="h-full bg-teal-600" style={{ width: `${Math.min(100, b.share_pct)}%` }} />
@@ -275,6 +282,47 @@ export const ReportsPage: React.FC = () => {
                   <td className="px-4 py-3 text-end">{branchCmp.totals.invoices}</td>
                   <td></td>
                   <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {canSeeCost && expiryBr && expiryBr.branches.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="p-5 border-b border-slate-100">
+            <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'قيمة الصلاحية المعرضة للخسارة حسب الفرع' : 'Expiry Value at Risk by Branch'}</h3>
+            <p className="text-xs text-slate-500">
+              {lang === 'ar' ? `بسعر التكلفة: المنتهي وما ينتهي خلال ${expiryBr.near_expiry_days} يوم` : `At cost: expired stock and stock expiring within ${expiryBr.near_expiry_days} days`}
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-slate-500 text-xs">
+                <tr>
+                  <th scope="col" className="px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'منتهي' : 'Expired'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'قريب الانتهاء' : 'Near expiry'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الإجمالي' : 'Total'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {expiryBr.branches.map((b: any) => (
+                  <tr key={b.branch_id}>
+                    <td className="px-4 py-3 font-bold text-slate-800">{lang === 'ar' ? b.name_ar || b.name_en : b.name_en}</td>
+                    <td className="px-4 py-3 text-end text-rose-700">{money(b.expired_value)} <span className="text-slate-400 text-xs">({b.expired_batches})</span></td>
+                    <td className="px-4 py-3 text-end text-amber-700">{money(b.near_value)} <span className="text-slate-400 text-xs">({b.near_batches})</span></td>
+                    <td className="px-4 py-3 text-end font-bold">{money(b.total_at_risk)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="bg-slate-50 font-bold">
+                <tr>
+                  <td className="px-4 py-3">{lang === 'ar' ? 'الإجمالي' : 'Total'}</td>
+                  <td className="px-4 py-3 text-end text-rose-700">{money(expiryBr.totals.expired_value)}</td>
+                  <td className="px-4 py-3 text-end text-amber-700">{money(expiryBr.totals.near_value)}</td>
+                  <td className="px-4 py-3 text-end">{money(expiryBr.totals.total_at_risk)}</td>
                 </tr>
               </tfoot>
             </table>
@@ -311,21 +359,21 @@ export const ReportsPage: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center gap-2 text-xs">
-              <input type="date" value={empFrom} onChange={(e) => setEmpFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+              <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={empFrom} onChange={(e) => setEmpFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
               <span className="text-slate-400">→</span>
-              <input type="date" value={empTo} onChange={(e) => setEmpTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+              <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={empTo} onChange={(e) => setEmpTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
             </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
                 <tr>
-                  <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الموظف' : 'Employee'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الفواتير' : 'Invoices'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'متوسط الفاتورة' : 'Avg invoice'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الخصومات' : 'Discounts'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'المرتجعات' : 'Refunds'}</th>
-                  <th className="px-4 py-3 text-end">{lang === 'ar' ? 'صافي المبيعات' : 'Net sales'}</th>
+                  <th scope="col" className="px-4 py-3 text-start">{lang === 'ar' ? 'الموظف' : 'Employee'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الفواتير' : 'Invoices'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'متوسط الفاتورة' : 'Avg invoice'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الخصومات' : 'Discounts'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'المرتجعات' : 'Refunds'}</th>
+                  <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'صافي المبيعات' : 'Net sales'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -333,15 +381,15 @@ export const ReportsPage: React.FC = () => {
                   <tr key={e.user_id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3">
                       <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                      <div className="text-[11px] text-slate-400 uppercase">{e.role}</div>
+                      <div className="text-[11px] text-slate-400 uppercase">{t(`role_${e.role}`)}</div>
                     </td>
                     <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{e.transactions}</td>
-                    <td className="px-4 py-3 text-end text-xs font-semibold text-slate-600">{money(e.avg_ticket)}</td>
-                    <td className="px-4 py-3 text-end text-xs font-semibold text-amber-700">{money(e.discounts)}</td>
+                    <td className="px-4 py-3 text-end text-xs font-semibold text-slate-600 whitespace-nowrap">{money(e.avg_ticket)}</td>
+                    <td className="px-4 py-3 text-end text-xs font-semibold text-amber-700 whitespace-nowrap">{money(e.discounts)}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-rose-700">
                       {e.refunds_count} ({money(e.refunds_total)})
                     </td>
-                    <td className="px-4 py-3 text-end font-bold text-teal-700">{money(e.total)}</td>
+                    <td className="px-4 py-3 text-end font-bold text-teal-700 whitespace-nowrap">{money(e.total)}</td>
                   </tr>
                 ))}
                 {(!empData?.employees || empData.employees.length === 0) && (
@@ -389,7 +437,7 @@ export const ReportsPage: React.FC = () => {
               <div key={idx} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                  <div className="text-slate-400 uppercase">{e.role} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
+                  <div className="text-slate-400 uppercase">{t(`role_${e.role}`)} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
                 </div>
                 <div className="font-extrabold text-teal-700">{money(e.revenue)}</div>
               </div>

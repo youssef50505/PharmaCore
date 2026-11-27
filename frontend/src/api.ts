@@ -42,9 +42,13 @@ export async function apiRequest<T = any>(
     } catch {
       // not json
     }
-    if (code === 'session_locked') {
+    if (path === '/api/sessions/unlock') {
+      // a wrong PIN or password on the lock screen must not log the person out
+    } else if (code === 'session_locked') {
       // keep the token and the screen state (cart!): the lock screen takes over until the person unlocks
       window.dispatchEvent(new Event('pharmacore:session-locked'));
+    } else if (token && getStoredToken() !== token) {
+      // a request sent with the previous person's token (in flight during a user switch) must not sign the new person out
     } else {
       setStoredToken(null);
       window.dispatchEvent(new Event('pharmacore:unauthorized'));
@@ -65,6 +69,11 @@ export async function apiRequest<T = any>(
       // ignore json parse error
     }
     throw new Error(msg);
+  }
+
+  // someone started or stopped working (shift open/close/handover, switch, lock, logout): refresh the "who is on" chip now
+  if ((options.method || 'GET').toUpperCase() === 'POST' && /^\/api\/(shifts\/(open|\d+\/(close|reopen|handover))|auth\/(switch|logout)|sessions\/(lock|unlock))/.test(path)) {
+    window.dispatchEvent(new Event('pharmacore:sessions-changed'));
   }
 
   const contentType = res.headers.get('content-type') || '';

@@ -15,8 +15,18 @@ interface HoursData {
 
 const DAY_AR: Record<string, string> = { Saturday: 'السبت', Sunday: 'الأحد', Monday: 'الاثنين', Tuesday: 'الثلاثاء', Wednesday: 'الأربعاء', Thursday: 'الخميس', Friday: 'الجمعة' };
 const dayAr = (v: string) => (v || 'Friday').split(',').map((p) => DAY_AR[p.trim()] || p.trim()).join('، ');
-const fmtTime = (v: string | null) => (v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-');
-const fmtHours = (h: number) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
+const fmtTime = (v: string | null, ar: boolean) =>
+  v ? new Date(v).toLocaleTimeString(ar ? 'ar-EG' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '-';
+const fmtHours = (h: number, ar: boolean) =>
+  ar
+    ? `${Math.floor(h)}س ${String(Math.round((h % 1) * 60)).padStart(2, '0')}د`
+    : `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
+const SCHEDULE_AR: [RegExp, string][] = [[/^Full Day/, 'دوام كامل'], [/^Morning/, 'صباحي'], [/^Evening/, 'مسائي']];
+const scheduleLabel = (v: string, ar: boolean) => {
+  if (!ar) return v;
+  for (const [re, arWord] of SCHEDULE_AR) if (re.test(v)) return v.replace(re, arWord);
+  return v;
+};
 
 export const HoursPage: React.FC = () => {
   const { lang, user, notify, t } = useApp();
@@ -36,7 +46,7 @@ export const HoursPage: React.FC = () => {
   useEffect(() => {
     load();
     if (canReport) apiRequest<any>(`/api/attendance/report?month=${month}`).then(setReport).catch(() => setReport(null));
-  }, [month]);
+  }, [month, canReport]);
 
   const toggle = async () => {
     try {
@@ -70,7 +80,7 @@ export const HoursPage: React.FC = () => {
       <div className="grid grid-cols-2 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{ar ? 'إجمالي الساعات هذا الشهر' : 'Total hours this month'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{fmtHours(data?.total_hours || 0)}</div>
+          <div className="text-2xl font-extrabold text-slate-900 mt-1">{fmtHours(data?.total_hours || 0, ar)}</div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{ar ? 'أيام العمل' : 'Days worked'}</div>
@@ -82,19 +92,19 @@ export const HoursPage: React.FC = () => {
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500">
             <tr>
-              <th className="px-4 py-2.5 text-start">{ar ? 'اليوم' : 'Date'}</th>
-              <th className="px-4 py-2.5 text-start">{ar ? 'حضور' : 'In'}</th>
-              <th className="px-4 py-2.5 text-start">{ar ? 'انصراف' : 'Out'}</th>
-              <th className="px-4 py-2.5 text-end">{ar ? 'الساعات' : 'Hours'}</th>
+              <th scope="col" className="px-4 py-2.5 text-start">{ar ? 'اليوم' : 'Date'}</th>
+              <th scope="col" className="px-4 py-2.5 text-start">{ar ? 'حضور' : 'In'}</th>
+              <th scope="col" className="px-4 py-2.5 text-start">{ar ? 'انصراف' : 'Out'}</th>
+              <th scope="col" className="px-4 py-2.5 text-end">{ar ? 'الساعات' : 'Hours'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-xs">
             {(data?.records || []).map((r) => (
               <tr key={r.id}>
                 <td className="px-4 py-2.5 font-semibold">{r.work_date}</td>
-                <td className="px-4 py-2.5 font-mono">{fmtTime(r.check_in)}</td>
-                <td className="px-4 py-2.5 font-mono">{r.open ? (ar ? 'شغال الآن' : 'Working now') : fmtTime(r.check_out)}</td>
-                <td className="px-4 py-2.5 text-end font-bold">{fmtHours(r.hours)}</td>
+                <td className="px-4 py-2.5 font-mono">{fmtTime(r.check_in, ar)}</td>
+                <td className="px-4 py-2.5 font-mono">{r.open ? (ar ? 'شغال الآن' : 'Working now') : fmtTime(r.check_out, ar)}</td>
+                <td className="px-4 py-2.5 text-end font-bold">{fmtHours(r.hours, ar)}</td>
               </tr>
             ))}
             {data && data.records.length === 0 && (
@@ -113,16 +123,18 @@ export const HoursPage: React.FC = () => {
           <table className="w-full text-xs">
             <thead className="bg-slate-50 text-slate-500">
               <tr>
-                <th className="px-4 py-2 text-start">{ar ? 'الموظف' : 'Employee'}</th>
-                <th className="px-4 py-2 text-start">{ar ? 'الدوام' : 'Schedule'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'أيام' : 'Days'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'ساعات' : 'Hours'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'تأخير' : 'Late'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'انصراف مبكر' : 'Early leave'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'إضافي' : 'Overtime'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'إجازات' : 'Leave'}</th>
-                <th className="px-4 py-2 text-end">{ar ? 'غياب' : 'Absent'}</th>
-                {report.employees.some((e: any) => e.total_pay !== undefined) && <th className="px-4 py-2 text-end">{ar ? 'المرتب' : 'Pay'}</th>}
+                <th scope="col" className="px-4 py-2 text-start">{ar ? 'الموظف' : 'Employee'}</th>
+                <th scope="col" className="px-4 py-2 text-start">{ar ? 'الدوام' : 'Schedule'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'أيام' : 'Days'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'ساعات' : 'Hours'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'تأخير' : 'Late'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'انصراف مبكر' : 'Early leave'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'إضافي' : 'Overtime'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'إجازات' : 'Leave'}</th>
+                <th scope="col" className="px-4 py-2 text-end">{ar ? 'غياب' : 'Absent'}</th>
+                {report.employees.some((e: any) => e.total_pay !== undefined) && <th scope="col" className="px-4 py-2 text-end">{ar ? 'المرتب' : 'Pay'}</th>}
+                {report.employees.some((e: any) => e.advance_deduction !== undefined) && <th scope="col" className="px-4 py-2 text-end">{ar ? 'خصم سلف' : 'Advance'}</th>}
+                {report.employees.some((e: any) => e.pay_after_advances !== undefined) && <th scope="col" className="px-4 py-2 text-end">{ar ? 'الصافي بعد السلف' : 'Net after advances'}</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -132,14 +144,14 @@ export const HoursPage: React.FC = () => {
                     {ar ? e.name_ar : e.name_en}
                     <div className="text-[10px] font-normal text-slate-400">{ar ? `الإجازة: ${dayAr(e.weekly_off)}` : `Off: ${e.weekly_off}`}</div>
                   </td>
-                  <td className="px-4 py-2 text-slate-500">{e.schedule_known ? e.schedule : (ar ? 'غير محدد' : 'not set')}</td>
+                  <td className="px-4 py-2 text-slate-500">{e.schedule_known ? scheduleLabel(e.schedule, ar) : (ar ? 'غير محدد' : 'not set')}</td>
                   <td className="px-4 py-2 text-end">
                     {e.days_worked}
                     {e.unclosed_days?.length > 0 && (
                       <span className="text-amber-600" title={(ar ? 'أيام بدون تسجيل انصراف: ' : 'Days missing checkout: ') + e.unclosed_days.join(', ')}> ⚠{e.unclosed_days.length}</span>
                     )}
                   </td>
-                  <td className="px-4 py-2 text-end">{fmtHours(e.hours)}</td>
+                  <td className="px-4 py-2 text-end">{fmtHours(e.hours, ar)}</td>
                   <td className={`px-4 py-2 text-end ${e.late_count ? 'text-amber-700 font-bold' : ''}`}>{e.late_count ? `${e.late_count} (${e.late_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
                   <td className={`px-4 py-2 text-end ${e.early_leave_count ? 'text-amber-700 font-bold' : ''}`}>{e.early_leave_count ? `${e.early_leave_count} (${e.early_leave_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
                   <td className={`px-4 py-2 text-end ${e.overtime_count ? 'text-emerald-700 font-bold' : ''}`} title={(e.overtime_days || []).map((d: any) => `${d.date}: ${d.minutes}m`).join(', ')}>{e.schedule_known && e.overtime_count ? `${e.overtime_count} (${e.overtime_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
@@ -152,6 +164,15 @@ export const HoursPage: React.FC = () => {
                       {Math.round(e.total_pay).toLocaleString()}
                       {e.overtime_paid_hours > 0 && <div className="text-[10px] font-normal text-emerald-700">+{e.overtime_pay.toLocaleString()} {ar ? 'إضافي' : 'OT'}</div>}
                     </td>
+                  )}
+                  {e.advance_deduction !== undefined && (
+                    <td className={`px-4 py-2 text-end whitespace-nowrap ${e.advance_deduction ? 'text-rose-700 font-semibold' : 'text-slate-400'}`} title={e.advance_outstanding ? `${ar ? 'المتبقي' : 'Outstanding'}: ${e.advance_outstanding}` : ''}>
+                      {e.advance_deduction ? `-${Math.round(e.advance_deduction).toLocaleString()}` : '-'}
+                      {e.advance_outstanding > 0 && <div className="text-[10px] font-normal text-slate-500">{ar ? 'متبقي' : 'left'} {Math.round(e.advance_outstanding).toLocaleString()}</div>}
+                    </td>
+                  )}
+                  {e.pay_after_advances !== undefined && (
+                    <td className="px-4 py-2 text-end font-bold whitespace-nowrap">{Math.round(e.pay_after_advances).toLocaleString()}</td>
                   )}
                 </tr>
               ))}

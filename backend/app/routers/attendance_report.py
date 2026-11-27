@@ -14,8 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Attendance, Leave, SystemSetting, User
+from ..models import Attendance, Leave, SystemSetting, User, WorkSession
 from ..security import get_current_user
+from ..session_hours import _union_seconds
 
 router = APIRouter()
 DEFAULT_WEEKLY_OFF = {4}  # Python weekday(): Friday
@@ -118,6 +119,10 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     for a in recs:
         by_user.setdefault(a.user_id, {}).setdefault(a.work_date, []).append(a)
 
+    review_by_user: dict[int, int] = {}
+    for ws in db.query(WorkSession).filter(WorkSession.needs_review == True, WorkSession.started_at >= datetime.combine(first, time.min), WorkSession.started_at < datetime.combine(last + timedelta(days=1), time.min)).all():  # noqa: E712
+        review_by_user[ws.user_id] = review_by_user.get(ws.user_id, 0) + 1
+
     out = []
     for u in users:
         sched = parse_schedule(u.shift_schedule)
@@ -131,8 +136,10 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         permission_list = [{"date": d.isoformat(), "hours": h} for d, h in sorted(permission_hours_by_user.get(u.id, {}).items())]
         late_min = early_min = overtime_min = 0
         hours = 0.0
+        session_hours = manual_hours = 0.0
         for d, rows in days.items():
             sched_end = _day_bounds(d, *sched)[1] if sched else None
+            spans, sess_spans, man_spans = [], [], []
             for a in rows:
                 if not a.check_in:
                     continue
@@ -146,7 +153,13 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                     end = min(sched_end, cap) if sched_end else cap
                     if d.isoformat() not in unclosed_days:
                         unclosed_days.append(d.isoformat())
-                hours += max((end - a.check_in).total_seconds(), 0) / 3600
+                if end > a.check_in:
+                    spans.append((a.check_in, end))
+                    (sess_spans if a.source == "session" else man_spans).append((a.check_in, end))
+            # union per day: a manual check-in overlapping a session is counted once, not twice
+            hours += _union_seconds(spans) / 3600
+            session_hours += _union_seconds(sess_spans) / 3600
+            manual_hours += _union_seconds(man_spans) / 3600
         if sched:
             created = u.created_at.date() if u.created_at else first
             d = first
@@ -187,6 +200,9 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "schedule_known": sched is not None,
             "days_worked": len(days),
             "hours": round(hours, 2),
+            "session_hours": round(session_hours, 2),
+            "manual_hours": round(manual_hours, 2),
+            "needs_review_count": review_by_user.get(u.id, 0),
             "late_count": len(late_days),
             "late_minutes": late_min,
             "late_days": late_days,
@@ -207,6 +223,16 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "permission_days": permission_list,
             **(_pay_block(db, u, hours) if current_user.role == "admin" else {}),
         })
+    if current_user.role == "admin" and out:
+        from .advances import month_deductions  # owner only: advances are never shown to a shift manager
+        ded = month_deductions(db, [e["user_id"] for e in out], f"{y:04d}-{m:02d}")
+        for e in out:
+            d = ded[e["user_id"]]
+            e["advance_deduction"] = float(d["deduction"])
+            e["advance_outstanding"] = float(d["outstanding"])
+            e["advance_lines"] = d["lines"]
+            if "total_pay" in e:
+                e["pay_after_advances"] = round(e["total_pay"] - float(d["deduction"]), 2)
     return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
 
 

@@ -26,6 +26,7 @@ from ..models import (
 from ..permissions import can_see_profit, effective_roles, permissions_for
 from ..schemas import BatchCreate, LoginRequest, MedicineCreate, MedicineUpdate, SaleCreate
 from ..schemas import ChangePasswordRequest
+from ..sessions import device_id_of, login_session, shared_mode_on
 from ..alerts import visible_notifications
 from ..security import (
     DUMMY_PASSWORD_HASH,
@@ -108,12 +109,17 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         user=user,
         request=request,
     )
-    db.commit()
+    sess = None
+    with WRITE_LOCK:  # check-then-insert of the work session must be committed before the next login looks
+        if shared_mode_on(db):
+            sess = login_session(db, user, device_id_of(request), request=request)
+        db.commit()
 
-    token = create_access_token(user)
+    token = create_access_token(user, sess.id if sess else None)
     return {
         "access_token": token,
         "token_type": "bearer",
+        "session": ({"id": sess.id, "started_at": sess.started_at.isoformat(), "device_id": sess.device_id} if sess else None),
         "user": {
             "id": user.id,
             "username": user.username,
@@ -180,6 +186,10 @@ def dashboard_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    # Delivery gets an empty hours-view shell: the UI renders only his own attendance,
+    # so the pharmacy-wide numbers, stock value and customer names never leave the server.
+    if current_user.role == "delivery":
+        return {"role_view": "hours"}
     # Roles that work the counter get their own sales dashboard instead of the pharmacy-wide one.
     if current_user.role in ("pharmacist", "assistant", "cashier"):
         return _my_sales_dashboard(db, current_user, period)
@@ -1253,6 +1263,7 @@ def _serialize_sale(sale: Sale) -> dict:
         "customer_name_en": sale.customer.name_en if sale.customer else "Walk-in Customer",
         "customer_name_ar": sale.customer.name_ar if sale.customer else "عميل نقدي",
         "cashier_id": sale.cashier_id,
+        "session_id": sale.session_id,
         "cashier_name_en": sale.cashier.full_name_en if sale.cashier else "",
         "cashier_name_ar": sale.cashier.full_name_ar if sale.cashier else "",
         "subtotal": sale.subtotal,

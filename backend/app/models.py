@@ -554,3 +554,35 @@ class ShiftHandover(Base):
 
     from_user = relationship("User", foreign_keys=[from_user_id])
     to_user = relationship("User", foreign_keys=[to_user_id])
+
+
+class EmployeeAdvance(Base):
+    """Money advanced to an employee, repaid in monthly installments through payroll. Owner only."""
+    __tablename__ = "employee_advances"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    amount = Column(Float, nullable=False)
+    advance_date = Column(Date, nullable=False)
+    note = Column(String(255), default="")
+    installments = Column(Integer, nullable=False, default=1)
+    status = Column(String(12), default="active")  # active, settled, cancelled
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+    cancel_reason = Column(String(255), default="")
+
+    user = relationship("User", foreign_keys=[user_id])
+    schedule = relationship("AdvanceInstallment", back_populates="advance", order_by="AdvanceInstallment.period, AdvanceInstallment.id")
+
+
+class AdvanceInstallment(Base):
+    __tablename__ = "advance_installments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    advance_id = Column(Integer, ForeignKey("employee_advances.id"), nullable=False, index=True)
+    period = Column(String(7), nullable=False, index=True)   # YYYY-MM
+    amount = Column(Float, nullable=False)
+    status = Column(String(10), default="due")               # due, paid, skipped
+    skip_reason = Column(String(255), default="")
+
+    advance = relationship("EmployeeAdvance", back_populates="schedule")

@@ -96,7 +96,7 @@
 | `POST /api/sessions/lock` + `/unlock` | قفل/فتح الجلسة (الخمول أو يدوي) | أي مستخدم |
 | `GET /api/sessions/current` | مين شغال دلوقتي (المحتوى حسب الدور) | أي مستخدم |
 | `GET /api/sessions` | سجل الجلسات بالساعات (المالك الكل، مدير الشيفت فرعه، الباقي نفسه بس) | أي مستخدم |
-| `POST /api/sessions/{id}/close` | قفل جلسة منسية بوقت محدد (تصحيح، متسجل) | admin, shift_manager |
+| `POST /api/sessions/{id}/correct` | تصحيح نهاية جلسة منسية بوقت محدد (متسجل في الـ audit) | admin, shift_manager |
 
 ## الشيفتات (shifts.py)
 
@@ -123,7 +123,6 @@
 | `POST/GET/DELETE /api/leaves` | سجل الإجازات | حق `view_staff` / `manage_staff` |
 | `PUT /api/attendance/{id}` | تصحيح حضور/انصراف مسجل (مع audit) | `manage_staff` |
 | `GET /api/attendance/daily` / `review` | ساعات كل شخص يوميا، ومراجعة تسجيلات الخروج المنسية | حسب الدور |
-| `POST /api/sessions/{id}/correct` | تصحيح نهاية جلسة عمل بسبب | مالك/مدير شيفت |
 | `GET /api/reports/branch-comparison` | مقارنة الفروع | admin |
 | `GET /api/reports/analytics` | بيقبل `date_from` و `date_to` ويرجع مقارنة بالفترة السابقة | admin, pharmacist, inventory_manager |
 | `GET /api/reports/export` | `report_type` بقى فيه `attendance`, `purchases`, `daily_profit`, `payables_aging`، و `lang=ar|en` | حسب النوع |
@@ -131,3 +130,19 @@
 | `POST /api/shifts/{id}/handover` | تسليم الدرج (blind) | المسؤول عن الشيفت |
 | `PUT /api/auth/pin` / `GET /api/auth/switch-roster` / `POST /api/auth/switch` | PIN وتبديل المستخدم السريع | أي مستخدم |
 | `POST /api/security/restore/{filename}` | لازم body فيه `confirm` باسم الملف | admin |
+
+## إضافات (#81 - #155)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `POST /api/auth/logout` | إنهاء جلسة العمل | أي مستخدم |
+| `/api/sessions/{heartbeat,lock,unlock,current,close}` و `GET /api/sessions` | جلسات العمل (وضع الجهاز المشترك) | أي مستخدم |
+| `GET /api/attendance/on-now` | مين شغال دلوقتي | `view_staff` |
+| `GET /api/reports/expiry-by-branch` | قيمة المنتهي والقريب من الانتهاء لكل فرع | admin, inventory_manager |
+| `GET /api/security/audit-logs/export` | تصدير سجل التدقيق CSV/Excel (وفلتر `branch_id`, `session_id`) | admin |
+| `GET/PUT /api/notifications/preferences` | كتم أنواع تنبيهات لنفسك | أي مستخدم |
+| `/api/advances` | سلف الموظفين وأقساطها | admin |
+| `report_type=notifications` في `/api/reports/export` | تصدير سجل التنبيهات | حسب الدور والفرع |
+
+ملاحظات: أخطاء 401 ممكن تكون `session_locked` (الشاشة مقفولة، ما تمسحش الـ token) أو `session_closed`. كتابة من شاشة مستخدم قديم بترجع 409 `active_user_mismatch`.
+

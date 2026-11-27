@@ -173,7 +173,7 @@ class OnNowTests(unittest.TestCase):
         cls.c = TestClient(app)
         cls.h = {}
         for role, (u, p) in {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123")}.items():
-            r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
+            r = cls.c.post("/api/auth/login", json={"username": u, "password": p}, headers={"X-Device-Id": "pc1"})
             cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
     @classmethod
@@ -194,3 +194,46 @@ class OnNowTests(unittest.TestCase):
 
     def test_on_now_denied_for_cashier(self):
         self.assertEqual(self.c.get("/api/attendance/on-now", headers=self.h["cashier"]).status_code, 403)
+
+
+class ReportUnionTests(unittest.TestCase):
+    def test_report_does_not_double_count_overlapping_manual_and_session(self):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            db.query(Attendance).delete()
+            db.commit()
+            u = db.query(User).filter(User.username == "cashier").first()
+            d = date.today().replace(day=1)
+            if d == date.today():
+                d = (d - timedelta(days=1)).replace(day=1)
+            db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d, source="session",
+                              check_in=datetime.combine(d, time(9, 0)), check_out=datetime.combine(d, time(13, 0))))
+            db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d, source="manual",
+                              check_in=datetime.combine(d, time(12, 0)), check_out=datetime.combine(d, time(14, 0))))
+            db.commit()
+            from app.routers.attendance_report import build_report
+            admin = db.query(User).filter(User.role == "admin").first()
+            rep = build_report(db, admin, d.strftime("%Y-%m"), None, 10)
+            emp = [e for e in rep["employees"] if e["user_id"] == u.id][0]
+            self.assertEqual(emp["hours"], 5.0)
+            self.assertEqual((emp["session_hours"], emp["manual_hours"], emp["needs_review_count"]), (4.0, 2.0, 0))  # 09-14 union, not 4 + 2
+        finally:
+            db.close()
+
+
+class AttendancePdfLayoutTests(unittest.TestCase):
+    def test_wide_attendance_pdf_is_landscape_and_narrow_reports_stay_portrait(self):
+        from app.services import build_pdf_report
+        wide = build_pdf_report("t", "s", [f"h{i}" for i in range(14)], [["x"] * 14], lang="ar")
+        narrow = build_pdf_report("t", "s", ["a", "b", "c"], [["x"] * 3], lang="ar")
+        import re
+        def box(b):
+            m = re.search(rb"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)", b)
+            return float(m.group(1)), float(m.group(2))
+        w, h = box(wide)
+        self.assertGreater(w, h)
+        w, h = box(narrow)
+        self.assertLess(w, h)

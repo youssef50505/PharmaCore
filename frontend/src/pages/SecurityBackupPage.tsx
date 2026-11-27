@@ -1,36 +1,109 @@
-import React, { useEffect, useState } from 'react';
-import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, FileSpreadsheet, X } from 'lucide-react';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
+const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
+  LOGIN_SUCCESS: { en: 'Login', ar: 'تسجيل دخول' },
+  LOGIN_FAILED: { en: 'Failed login', ar: 'محاولة دخول فاشلة' },
+  LOGOUT: { en: 'Logout', ar: 'تسجيل خروج' },
+  PASSWORD_CHANGED: { en: 'Password changed', ar: 'تغيير كلمة السر' },
+  PIN_SET: { en: 'PIN set', ar: 'تعيين PIN' },
+  USER_CREATED: { en: 'User created', ar: 'إنشاء موظف' },
+  USER_UPDATED: { en: 'User updated', ar: 'تعديل موظف' },
+  USER_PERMISSIONS_UPDATED: { en: 'Permissions updated', ar: 'تعديل صلاحيات' },
+  SALE_CREATED: { en: 'Sale', ar: 'فاتورة بيع' },
+  SALE_REFUNDED: { en: 'Refund', ar: 'مرتجع' },
+  SHIFT_OPENED: { en: 'Shift opened', ar: 'فتح شفت' },
+  SHIFT_CLOSED: { en: 'Shift closed', ar: 'قفل شفت' },
+  SHIFT_REOPENED: { en: 'Shift reopened', ar: 'إعادة فتح شفت' },
+  SHIFT_HANDOVER: { en: 'Drawer handover', ar: 'تسليم درج' },
+  MEDICINE_PRICE_CHANGED: { en: 'Price change', ar: 'تغيير سعر' },
+  EXPENSE_RECORDED: { en: 'Expense recorded', ar: 'تسجيل مصروف' },
+  EXPENSE_UPDATED: { en: 'Expense updated', ar: 'تعديل مصروف' },
+  EXPENSE_DELETED: { en: 'Expense deleted', ar: 'حذف مصروف' },
+  SUPPLIER_PAYMENT: { en: 'Supplier payment', ar: 'دفعة مورد' },
+  PO_CREATED: { en: 'Purchase order', ar: 'أمر شراء' },
+  ATTENDANCE_CORRECTED: { en: 'Attendance corrected', ar: 'تصحيح حضور' },
+  BRANCH_CREATED: { en: 'Branch created', ar: 'إنشاء فرع' },
+  SETTINGS_UPDATED: { en: 'Settings updated', ar: 'تعديل إعدادات' },
+  DATABASE_BACKUP: { en: 'Backup created', ar: 'نسخة احتياطية' },
+  DATABASE_RESTORED: { en: 'Backup restored', ar: 'استعادة نسخة' },
+  STOCK_TRANSFER: { en: 'Stock transfer', ar: 'تحويل مخزون' },
+  SYSTEM_INITIALIZED: { en: 'System initialized', ar: 'تهيئة النظام' },
+};
+const actionLabel = (action: string, ar: boolean) => {
+  const hit = ACTION_LABELS[action];
+  return hit ? (ar ? hit.ar : hit.en) : action;
+};
+
+const PAGE_SIZE = 50;
+
 export const SecurityBackupPage: React.FC = () => {
-  const { lang, notify } = useApp();
+  const { lang, notify, branches, pick } = useApp();
+  const ar = lang === 'ar';
   const [logs, setLogs] = useState<any[]>([]);
   const [backups, setBackups] = useState<any[]>([]);
   const [fGroup, setFGroup] = useState('');
+  const [fAction, setFAction] = useState('');
+  const [fSeverity, setFSeverity] = useState('');
   const [fUser, setFUser] = useState('');
+  const [fBranch, setFBranch] = useState('');
   const [fQ, setFQ] = useState('');
   const [fFrom, setFFrom] = useState('');
   const [fTo, setFTo] = useState('');
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [detail, setDetail] = useState<any>(null);
 
-  const load = async () => {
-    const qs = new URLSearchParams({ limit: '150' });
+  const buildQs = (extra?: Record<string, string>) => {
+    const qs = new URLSearchParams();
     if (fGroup) qs.set('group', fGroup);
+    if (fAction) qs.set('action', fAction);
+    if (fSeverity) qs.set('severity', fSeverity);
     if (fUser) qs.set('username', fUser);
+    if (fBranch) qs.set('branch_id', fBranch);
     if (fQ) qs.set('q', fQ);
     if (fFrom) qs.set('date_from', fFrom);
     if (fTo) qs.set('date_to', fTo);
+    if (extra) Object.entries(extra).forEach(([k, v]) => qs.set(k, v));
+    return qs.toString();
+  };
+
+  const load = async () => {
     const [l, b] = await Promise.all([
-      apiRequest<any[]>(`/api/security/audit-logs?${qs.toString()}`),
+      apiRequest<any[]>(`/api/security/audit-logs?${buildQs({ limit: String(PAGE_SIZE) })}`),
       apiRequest<any[]>('/api/security/backups'),
     ]);
     setLogs(l);
+    setHasMore(l.length >= PAGE_SIZE);
     setBackups(b);
+  };
+
+  const loadMore = async () => {
+    if (!logs.length) return;
+    setLoadingMore(true);
+    try {
+      const older = await apiRequest<any[]>(`/api/security/audit-logs?${buildQs({ limit: String(PAGE_SIZE), before_id: String(logs[logs.length - 1].id) })}`);
+      setLogs((prev) => [...prev, ...older]);
+      setHasMore(older.length >= PAGE_SIZE);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setLoadingMore(false);
+    }
   };
 
   useEffect(() => {
     load();
-  }, [fGroup, fFrom, fTo]);
+  }, [fGroup, fAction, fSeverity, fBranch, fFrom, fTo]);
+
+  const knownActions = useMemo(() => {
+    const seen = new Set<string>();
+    logs.forEach((l) => seen.add(l.action));
+    Object.keys(ACTION_LABELS).forEach((a) => seen.add(a));
+    return [...seen].sort();
+  }, [logs]);
 
   const createBackup = async () => {
     try {
@@ -45,9 +118,9 @@ export const SecurityBackupPage: React.FC = () => {
   };
 
   const restoreBackup = async (filename: string) => {
-    if (!confirm(lang === 'ar'
-      ? `استعادة قاعدة البيانات من ${filename}؟ سيتم استبدال قاعدة البيانات الحالية بالكامل (مع الاحتفاظ بنسخة أمان).`
-      : `Restore database from ${filename}? The whole current database will be replaced (a safety copy is kept).`)) return;
+    if (!window.confirm(lang === 'ar'
+      ? `استعادة من ${filename}؟ هيتبدل كل قاعدة البيانات الحالية (بيتحفظ نسخة أمان).`
+      : `Restore ${filename}? The whole current database will be replaced (a safety copy is kept).`)) return;
     try {
       // The server asks for the exact filename back, so a restore can never fire by accident.
       await apiRequest(`/api/security/restore/${encodeURIComponent(filename)}`, {
@@ -60,6 +133,14 @@ export const SecurityBackupPage: React.FC = () => {
       notify(err.message, 'error');
     }
   };
+
+  const sevBadge = (s: string) =>
+    s === 'critical'
+      ? 'bg-rose-100 text-rose-800'
+      : s === 'warning'
+        ? 'bg-amber-100 text-amber-800'
+        : 'bg-slate-100 text-slate-700';
+  const sevLabel = (s: string) => (ar ? { info: 'معلومة', warning: 'تحذير', critical: 'حرج' }[s] ?? s : s);
 
   return (
     <div className="space-y-6">
@@ -122,9 +203,23 @@ export const SecurityBackupPage: React.FC = () => {
 
       {/* Audit Logs */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-        <div className="p-4 border-b border-slate-100 flex items-center gap-2 font-bold text-sm">
+        <div className="p-4 border-b border-slate-100 flex flex-wrap items-center gap-2 font-bold text-sm">
           <FileText className="w-4 h-4 text-teal-700" />
           {lang === 'ar' ? 'سجل التدقيق والنشاطات الأمنية' : 'System Audit Trail'}
+          <span className="ms-auto flex gap-1.5">
+            <button
+              onClick={() => apiDownload(`/api/security/audit-logs/export?${buildQs({ fmt: 'csv', lang })}`, 'pharmacore_audit_log.csv')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5" /> CSV
+            </button>
+            <button
+              onClick={() => apiDownload(`/api/security/audit-logs/export?${buildQs({ fmt: 'xlsx', lang })}`, 'pharmacore_audit_log.xlsx')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
+            </button>
+          </span>
         </div>
         <div className="p-3 border-b border-slate-100 flex flex-wrap gap-2 items-center text-xs">
           <select value={fGroup} onChange={(e) => setFGroup(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white">
@@ -134,10 +229,25 @@ export const SecurityBackupPage: React.FC = () => {
             <option value="shifts">{lang === 'ar' ? 'الشفتات' : 'Shifts'}</option>
             <option value="prices">{lang === 'ar' ? 'تغيير الأسعار' : 'Price changes'}</option>
             <option value="staff">{lang === 'ar' ? 'الموظفين والدخول' : 'Staff and logins'}</option>
-            <option value="money">{lang === 'ar' ? 'المصروفات والمشتريات' : 'Expenses and purchases'}</option>
+            <option value="sessions">{lang === 'ar' ? 'جلسات الجهاز (دخول/تبديل/قفل)' : 'Device sessions (login/switch/lock)'}</option>
+            <option value="money">{lang === 'ar' ? 'المصروفات والموردين' : 'Money'}</option>
           </select>
-          <input value={fUser} onChange={(e) => setFUser(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'اسم المستخدم' : 'Username'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-32" />
-          <input value={fQ} onChange={(e) => setFQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'بحث في التفاصيل' : 'Search details'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-44" />
+          <select value={fAction} onChange={(e) => setFAction(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white max-w-[150px]">
+            <option value="">{lang === 'ar' ? 'كل الإجراءات' : 'All actions'}</option>
+            {knownActions.map((a) => <option key={a} value={a}>{actionLabel(a, ar)}</option>)}
+          </select>
+          <select value={fSeverity} onChange={(e) => setFSeverity(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white">
+            <option value="">{lang === 'ar' ? 'كل المستويات' : 'All severities'}</option>
+            <option value="info">{ar ? 'معلومة' : 'Info'}</option>
+            <option value="warning">{ar ? 'تحذير' : 'Warning'}</option>
+            <option value="critical">{ar ? 'حرج' : 'Critical'}</option>
+          </select>
+          <select value={fBranch} onChange={(e) => setFBranch(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white">
+            <option value="">{lang === 'ar' ? 'كل الفروع' : 'All branches'}</option>
+            {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
+          </select>
+          <input value={fUser} onChange={(e) => setFUser(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'المستخدم' : 'Username'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-28" />
+          <input value={fQ} onChange={(e) => setFQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'بحث في التفاصيل' : 'Search details'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-36" />
           <input type="date" value={fFrom} onChange={(e) => setFFrom(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
           <input type="date" value={fTo} onChange={(e) => setFTo(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
           <button onClick={load} className="px-3 py-1.5 rounded-lg bg-teal-700 text-white font-bold cursor-pointer">{lang === 'ar' ? 'بحث' : 'Search'}</button>
@@ -148,27 +258,89 @@ export const SecurityBackupPage: React.FC = () => {
               <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الوقت' : 'Time'}</th>
               <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'المستخدم' : 'User'}</th>
               <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الإجراء' : 'Action'}</th>
-              <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'التفاصيل' : 'Details'}</th>
-              <th className="px-4 py-2.5 text-start">IP</th>
+              <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'التفاصيل' : 'Details'}</th>
+              <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'الجلسة / IP' : 'Session / IP'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {logs.map((l) => (
-              <tr key={l.id}>
-                <td className="px-4 py-2.5 text-slate-400"><span dir="ltr">{new Date(l.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></td>
-                <td className="px-4 py-2.5 font-mono font-bold text-slate-700">{l.username}</td>
-                <td className="px-4 py-2.5">
-                  <span className={`px-2 py-0.5 rounded-full font-bold ${l.severity === 'warning' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}`}>
-                    {l.action}
+              <tr key={l.id} onClick={() => setDetail(l)} className="hover:bg-slate-50 cursor-pointer">
+                <td className="px-4 py-2.5 text-slate-400 whitespace-nowrap"><span dir="ltr">{new Date(l.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></td>
+                <td className="px-4 py-2.5 font-mono font-bold text-slate-700 whitespace-nowrap">{l.username}</td>
+                <td className="px-4 py-2.5 whitespace-nowrap">
+                  <span className={`px-2 py-0.5 rounded-full font-bold ${sevBadge(l.severity)}`}>
+                    {actionLabel(l.action, ar)}
                   </span>
                 </td>
-                <td className="px-4 py-2.5 text-slate-600">{l.details}</td>
-                <td className="px-4 py-2.5 font-mono text-slate-400">{l.ip_address}</td>
+                <td className="px-4 py-2.5 text-slate-600 hidden md:table-cell">{l.details}</td>
+                <td className="px-4 py-2.5 font-mono text-slate-400 hidden md:table-cell">{l.session_id ? <span className="text-teal-700 font-bold" dir="ltr">#{l.session_id} </span> : null}{l.ip_address}</td>
               </tr>
             ))}
+            {logs.length === 0 && (
+              <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-400">{lang === 'ar' ? 'لا توجد سجلات مطابقة' : 'No matching records'}</td></tr>
+            )}
           </tbody>
         </table>
+        {hasMore && (
+          <div className="p-3 border-t border-slate-100 text-center">
+            <button onClick={loadMore} disabled={loadingMore} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold cursor-pointer disabled:opacity-50">
+              {loadingMore ? (ar ? 'جاري التحميل...' : 'Loading...') : (ar ? 'تحميل سجلات أقدم' : 'Load older records')}
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* Audit detail drawer */}
+      {detail && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex justify-end" onClick={() => setDetail(null)}>
+          <div className="bg-white w-full sm:max-w-md h-full overflow-y-auto p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="font-bold flex items-center gap-2">
+                <FileText className="w-4 h-4 text-teal-700" />
+                {lang === 'ar' ? 'تفاصيل السجل' : 'Audit record'}
+              </h3>
+              <button onClick={() => setDetail(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <dl className="space-y-3 text-sm">
+              <div>
+                <dt className="text-[11px] font-bold text-slate-400">{lang === 'ar' ? 'الوقت' : 'Time'}</dt>
+                <dd dir="ltr" className="font-semibold text-slate-800">{new Date(detail.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] font-bold text-slate-400">{lang === 'ar' ? 'المستخدم' : 'User'}</dt>
+                <dd className="font-mono font-bold text-slate-800">{detail.username}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] font-bold text-slate-400">{lang === 'ar' ? 'الإجراء' : 'Action'}</dt>
+                <dd>
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${sevBadge(detail.severity)}`}>{actionLabel(detail.action, ar)}</span>
+                  <span className="ms-2 font-mono text-[11px] text-slate-400" dir="ltr">{detail.action}</span>
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] font-bold text-slate-400">{lang === 'ar' ? 'الخطورة' : 'Severity'}</dt>
+                <dd className="font-semibold text-slate-800">{sevLabel(detail.severity)}</dd>
+              </div>
+              {(detail.entity_type || detail.entity_id) && (
+                <div>
+                  <dt className="text-[11px] font-bold text-slate-400">{lang === 'ar' ? 'العنصر' : 'Entity'}</dt>
+                  <dd className="font-mono text-xs text-slate-700" dir="ltr">{detail.entity_type}{detail.entity_id ? ` #${detail.entity_id}` : ''}</dd>
+                </div>
+              )}
+              {detail.details && (
+                <div>
+                  <dt className="text-[11px] font-bold text-slate-400">{lang === 'ar' ? 'التفاصيل' : 'Details'}</dt>
+                  <dd className="text-slate-700 whitespace-pre-wrap break-words">{detail.details}</dd>
+                </div>
+              )}
+              <div>
+                <dt className="text-[11px] font-bold text-slate-400">IP</dt>
+                <dd className="font-mono text-xs text-slate-500" dir="ltr">{detail.ip_address}</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

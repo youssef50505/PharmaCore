@@ -99,5 +99,16 @@ def _stamp(attr: str):
     return hook
 
 
-for _model in (Sale, Expense, SupplierPayment, StockMovement, AuditLog):
+def _stamp_audit(mapper, connection, target):
+    """Session lifecycle rows (login, switch, lock...) happen before a token with `sid` exists,
+    so they point at the session they are about instead."""
+    if target.session_id is None:
+        if (target.action or "").startswith("SESSION_") and target.entity_type == "work_session" and str(target.entity_id or "").isdigit():
+            target.session_id = int(target.entity_id)
+        else:
+            target.session_id = _session_id.get()
+
+
+event.listen(AuditLog, "before_insert", _stamp_audit)
+for _model in (Sale, Expense, SupplierPayment, StockMovement):
     event.listen(_model, "before_insert", _stamp("session_id"))
