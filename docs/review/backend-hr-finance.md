@@ -11,5 +11,7 @@ Line-by-line review. Status: reviewed / findings / fixed (PR) or left (reason). 
 | `routers/leaves.py` | reviewed | Permission rules, overlap, branch scope and audit are right. `?month=0000-05` crashed. | fixed: PR "Month bounds" |
 | `session_hours.py`, `routers/session_hours.py` | reviewed | Union of overlapping rows is correct. `?month=9999-12` overflowed. | fixed: PR "Month bounds" |
 | `routers/report_extras.py` (month bounds), `routers/admin.py` `/api/attendance/me` | reviewed | Same month crash. | fixed: PR "Month bounds" (new `monthcheck.py`, test `tests/test_month_bounds.py` covers 7 endpoints) |
+| `routers/admin.py` finance summary, expenses CRUD | reviewed | Period bounds, Decimal math, accrual vs cash view, duplicate-click guard, cash threshold, row lock plus ETag on edit and delete are right. No bug found. | clean |
+| `routers/admin.py` users (list, create, update, salary history) | reviewed | A manager with `manage_staff` could set a salary when creating an account and change overtime multiplier or limit on update (salary on update was already owner-only; these fields change pay and the manager cannot even see them). | fixed: PR "Staff pay fields" (403 for non-owner). Tests: `tests/test_staff_pay_fields.py` |
 
 Not changed on purpose (payroll data semantics, owner decision): a locked month's report is still recomputed live from current salary and attendance, and advance installments are not covered by the month lock.
