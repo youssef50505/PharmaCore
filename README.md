@@ -57,7 +57,7 @@ The first start seeds demo data and demo accounts. For a real pharmacy see Confi
 
 PharmaCore ships as a standalone Windows desktop application (Electron + bundled PyInstaller FastAPI engine) supporting both **Local Mode** (single-PC SQLite WAL in `%APPDATA%\PharmaCore ERP\data`) and **LAN Multi-POS Mode** (multiple counters connected to one PostgreSQL 16 pharmacy server), with silent 80mm/58mm thermal printing, ESC/POS cash drawer kick, GS1 2D barcode scanning, and USB backup export.
 
-- **Commercial Installer (Zero Python / Zero Node.js)**: Download `PharmaCore-ERP-Setup-*.exe` from the **Desktop Release (Windows x64)** workflow artifacts (built automatically on `v*` tags via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml)) and run the wizard — nothing else needs to be installed on the pharmacy PC.
+- **Commercial Installer (Zero Python / Zero Node.js)**: Download `PharmaCore-ERP-Setup-*.exe` from the project's GitHub **Releases** page (built, install-tested and published automatically on `v*` tags via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml)) and run the wizard — nothing else needs to be installed on the pharmacy PC.
 - **Run from Source on Windows**: After setting up `backend\.venv`, double-click [`start-desktop.bat`](start-desktop.bat) (verifies `.venv`, builds `frontend\dist` if needed, installs `desktop\node_modules` if needed, and starts Electron).
 
 Full packaging, LAN setup, hardware calibration, and safety guide: **[Desktop & Hardware Operations Guide](docs/operations/desktop-guide.md)**.

@@ -1,6 +1,6 @@
 {
   "name": "pharmacore-desktop",
-  "version": "2.0.0",
+  "version": "2.0.0-rc1",
   "description": "PharmaCore ERP Commercial Desktop Application (Electron + FastAPI + PostgreSQL 16 / SQLite WAL)",
   "author": "PharmaCore ERP",
   "main": "dist/main.js",
@@ -27,54 +27,8 @@
     "typescript": "^5.8.0",
     "vitest": "^5.1.2"
   },
-  "build": {
-    "appId": "com.pharmacore.desktop",
-    "productName": "PharmaCore ERP",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "assets/**/*",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "../frontend/dist",
-        "to": "frontend"
-      },
-      {
-        "from": "../backend",
-        "to": "backend",
-        "filter": [
-          "**/*",
-          "!.venv/**",
-          "!**/__pycache__/**",
-          "!data/*.db*",
-          "!backups/*",
-          "!tests/**"
-        ]
-      }
-    ],
-    "win": {
-      "icon": "assets/icon.ico",
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "installerIcon": "assets/icon.ico",
-      "uninstallerIcon": "assets/icon.ico",
-      "include": "build/installer.nsh"
-    }
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/youssef50505/PharmaCore.git"
   }
 }

@@ -7,7 +7,7 @@ import { registerIpcHandlers } from './ipc/handlers';
 import { RotatingFileLogger, resolveLogFilePath } from './logging/logger';
 import { LoopbackServer } from './server/loopback';
 import { SidecarManager } from './sidecar/manager';
-import { DesktopUpdater } from './updater/autoUpdater';
+import { DEFAULT_UPDATE_FEED_URL, DesktopUpdater } from './updater/autoUpdater';
 import { setupApplicationMenu } from './window/menu';
 import { TrayManager } from './window/tray';
 import { WindowManager } from './window/windowManager';
@@ -36,7 +36,7 @@ if (!app.requestSingleInstanceLock()) {
     const backendLogger = new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'backend') });
     desktopLogger.info(`Starting PharmaCore ERP Desktop v${appVersion} (packaged=${app.isPackaged})`);
 
-    const updater = new DesktopUpdater();
+    const updater = new DesktopUpdater({ defaultFeedUrl: DEFAULT_UPDATE_FEED_URL });
     sidecar = new SidecarManager({
       isPackaged: app.isPackaged,
       resourcesPath: process.resourcesPath,
