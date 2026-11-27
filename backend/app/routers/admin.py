@@ -1039,7 +1039,7 @@ _AR_TITLES = {
     "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
     "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
 }
-_AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام"}
+_AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام", "backup": "النسخ الاحتياطي", "purchase": "المشتريات"}
 _AR_SEVERITY = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
 _AR_VALUES = {
     "cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
