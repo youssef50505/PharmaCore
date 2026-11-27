@@ -71,7 +71,11 @@
 ## 3) أولوية متوسطة (P2)
 
 ### 3.1 طبقة الخدمات غير مكتملة (Layering)
-- **الوضع:** فيه فصل صحي للصلاحيات (dependencies) والإعدادات (settings module) والنسبة
+- **الوضع (محدّث):** `admin.py` اتفكّت في #512 لـ 9 ملفات بالمجال (`finance_api`, `users`,
+  `attendance`, `branches`, `reports`, `notifications`, `backup_api`, `audit`, `settings_api`)
+  بنفس المسارات. اللي لسه: `core.py` (20 مسار) و`operations.py` (29) كبار، ومنطق بيزنس لسه
+  جوه الـ routers.
+- **الوضع قبل #512:** فيه فصل صحي للصلاحيات (dependencies) والإعدادات (settings module) والنسبة
   (attribution middleware) والنسخ (backups module). لكن `admin.py` لوحده 2028 سطر فيهم 49 مسار،
   و`core.py` 1424 سطر (26)، و`operations.py` 1393 سطر (32) — منطق بيزنس كتير جوا الـ routers.
 - **الأثر:** صعوبة اختبار منطق معزول، وصعوبة إعادة استخدام (مثلاً منطق التقارير المالية
@@ -127,8 +131,8 @@
 1. `backend/app/services/` كمجلد package بدل `services.py` الملف الواحد — يبدأ بـ `finance.py`
    و`reports.py` (أعلى تكرار وحساسية). مفيش نقل للموجود؛ الاستيرادات القديمة تفضل شغالة
    (`from app import services` يفضل صالح بإعادة تصدير).
-2. تقسيم الـ god-routers بالمجال مش بالحجم: `admin.py` تتفك لـ `admin/users.py`, `admin/branches.py`...
-   تحت مجلد `routers/admin/` — بعد ما 3.1 (استخراج الخدمات) يقلل حجمها.
+2. تقسيم الـ god-routers بالمجال مش بالحجم: `admin.py` **اتفكّت فعلاً في #512** لملفات مستقلة
+   في `routers/` (مش تحت مجلد فرعي) والمسارات زي ما هي. اللي لسه: `core.py` و`operations.py`.
 3. الاختبارات تفضل مسطحة **لحد ما** 2.4 يتصلح (العزل في conftest) وCI يتحول من حلقة ملف-ملف
    لتشغيل سويت واحد — ساعتها `tests/sessions/`, `tests/shifts/`... تنظيم بالمجال يبقى آمن.
 4. الواجهة: `src/lib/` للمساعدات الخام (api, na, userDrafts) و`src/i18n/` للقاموس لما يكبر.
