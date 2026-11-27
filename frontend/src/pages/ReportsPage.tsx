@@ -76,13 +76,13 @@ export const ReportsPage: React.FC = () => {
   const delta = (key: string) => {
     const v = data?.change_pct?.[key];
     if (v === null || v === undefined) {
-      return <div className="text-[11px] text-slate-400 mt-1">{lang === 'ar' ? 'لا مقارنة (الفترة السابقة صفر)' : 'No comparison (previous period is zero)'}</div>;
+      return <div className="text-[11px] text-slate-500 mt-1">{lang === 'ar' ? 'لا مقارنة (الفترة السابقة صفر)' : 'No comparison (previous period is zero)'}</div>;
     }
     const up = v >= 0;
     return (
       <div className={`text-[11px] font-bold mt-1 ${up ? 'text-emerald-700' : 'text-rose-700'}`} dir="ltr">
         {up ? '▲' : '▼'} {Math.abs(v).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%
-        <span className="font-normal text-slate-400" dir={lang === 'ar' ? 'rtl' : 'ltr'}> {lang === 'ar' ? 'عن الفترة السابقة' : 'vs previous period'}</span>
+        <span className="font-normal text-slate-500" dir={lang === 'ar' ? 'rtl' : 'ltr'}> {lang === 'ar' ? 'عن الفترة السابقة' : 'vs previous period'}</span>
       </div>
     );
   };
@@ -313,8 +313,8 @@ export const ReportsPage: React.FC = () => {
                 {expiryBr.branches.map((b: any) => (
                   <tr key={b.branch_id}>
                     <td className="px-4 py-3 font-bold text-slate-800">{lang === 'ar' ? b.name_ar || b.name_en : b.name_en}</td>
-                    <td className="px-4 py-3 text-end text-rose-700">{money(b.expired_value)} <span className="text-slate-400 text-xs">({b.expired_batches})</span></td>
-                    <td className="px-4 py-3 text-end text-amber-700">{money(b.near_value)} <span className="text-slate-400 text-xs">({b.near_batches})</span></td>
+                    <td className="px-4 py-3 text-end text-rose-700">{money(b.expired_value)} <span className="text-slate-500 text-xs">({b.expired_batches})</span></td>
+                    <td className="px-4 py-3 text-end text-amber-700">{money(b.near_value)} <span className="text-slate-500 text-xs">({b.near_batches})</span></td>
                     <td className="px-4 py-3 text-end font-bold">{money(b.total_at_risk)}</td>
                   </tr>
                 ))}
@@ -386,7 +386,7 @@ export const ReportsPage: React.FC = () => {
                   <tr key={e.user_id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3">
                       <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                      <div className="text-[11px] text-slate-400 uppercase">{t(`role_${e.role}`)}</div>
+                      <div className="text-[11px] text-slate-500 uppercase">{t(`role_${e.role}`)}</div>
                     </td>
                     <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{e.transactions}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-slate-600 whitespace-nowrap">{money(e.avg_ticket)}</td>
@@ -398,7 +398,7 @@ export const ReportsPage: React.FC = () => {
                   </tr>
                 ))}
                 {(!empData?.employees || empData.employees.length === 0) && (
-                  <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-400">{lang === 'ar' ? 'مفيش مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
+                  <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'مفيش مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
                 )}
               </tbody>
               {empData?.employees?.length > 0 && (
@@ -427,7 +427,7 @@ export const ReportsPage: React.FC = () => {
               <div key={m.medicine_id} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(m.name_en, m.name_ar)}</div>
-                  <div className="text-slate-400">{m.units_sold} {lang === 'ar' ? 'وحدة' : 'units'} • {lang === 'ar' ? 'الإيراد:' : 'Rev:'} {money(m.revenue)}</div>
+                  <div className="text-slate-500">{m.units_sold} {lang === 'ar' ? 'وحدة' : 'units'} • {lang === 'ar' ? 'الإيراد:' : 'Rev:'} {money(m.revenue)}</div>
                 </div>
                 <div className="font-extrabold text-emerald-700">{money(m.profit)}</div>
               </div>
@@ -442,7 +442,7 @@ export const ReportsPage: React.FC = () => {
               <div key={idx} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                  <div className="text-slate-400 uppercase">{t(`role_${e.role}`)} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
+                  <div className="text-slate-500 uppercase">{t(`role_${e.role}`)} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
                 </div>
                 <div className="font-extrabold text-teal-700">{money(e.revenue)}</div>
               </div>
