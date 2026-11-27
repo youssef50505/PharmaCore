@@ -19,7 +19,7 @@ Running the workflow by hand (Actions, Run workflow) does the build and the inst
 
 ## Version numbers
 
-The installer of `v2.0.0-rc1` carries the number 2.0.0, the same as the final `v2.0.0`, so a pharmacy that installed the candidate is not offered the final 2.0.0 as an update (it is the same number); it is offered 2.0.1 and later. The app does compare pre-release numbers correctly (`2.0.0-rc1` < `2.0.0-rc2` < `2.0.0`) if a version with a suffix is ever used.
+Main keeps one product version (2.0.0). Tagging `v2.0.0-rc1` builds the installer as `2.0.0-rc1`: the workflow stamps the tag's version into `desktop/package.json` at build time only (nothing is committed). So the installer is `PharmaCore-ERP-Setup-2.0.0-rc1.exe`, and `latest.yml` says `2.0.0-rc1`. The app orders versions as `2.0.0-rc1` < `2.0.0-rc2` < `2.0.0`, so a pharmacy on a candidate is offered the final release.
 
 ## How installed apps find updates
 
