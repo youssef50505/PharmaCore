@@ -1,0 +1,59 @@
+"""System settings and the role matrix."""
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.models import SystemSetting, User
+from app.core.permissions import ALL_PAGES, CAPABILITIES, ROLES, permissions_for
+from app.schemas import SettingsUpdate
+from app.core.security import get_current_user, log_audit, require_roles
+from app.shared.services import get_settings_dict
+from app.modules.platform.settings_rules import audit_summary, validate_settings
+
+router = APIRouter()
+
+
+@router.get("/api/settings")
+def get_settings(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    rows = db.query(SystemSetting).all()
+    return {r.key: r.value for r in rows if not r.key.startswith("alert_mute_user_")}
+
+
+@router.put("/api/settings")
+def update_settings(
+    payload: SettingsUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    clean, errors = validate_settings(payload.settings)
+    if errors:
+        detail = "; ".join(f"{k}: {msg}" for k, msg in errors.items())
+        raise HTTPException(status_code=422, detail=f"Invalid settings. {detail}")
+    old = {r.key: r.value for r in db.query(SystemSetting).filter(SystemSetting.key.in_(list(clean.keys()))).all()}
+    for k, v in clean.items():
+        row = db.query(SystemSetting).filter(SystemSetting.key == k).first()
+        if row:
+            row.value = v
+        else:
+            db.add(SystemSetting(key=k, value=v))
+    log_audit(db, "SETTINGS_UPDATED", "settings", details=audit_summary(old, clean)[:480], user=current_user)
+    db.commit()
+    return {"status": "updated"}
+
+
+@router.get("/api/security/role-matrix")
+def role_matrix(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Read-only matrix of every role's pages and capabilities (drives the Settings view). Admin only."""
+    settings = get_settings_dict(db)
+    return {
+        "pages": ALL_PAGES,
+        "capabilities": list(CAPABILITIES),
+        "roles": {role: permissions_for(role, settings) for role in ROLES},
+    }

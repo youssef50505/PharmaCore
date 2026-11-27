@@ -12,11 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.database import Base, SessionLocal, engine  # noqa: E402
-from app import clock  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.core import clock  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Shift, ShiftMember, Supplier, SupplierPayment, User  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 class SupplierPaymentBranchTests(unittest.TestCase):
@@ -61,7 +61,7 @@ class SupplierPaymentBranchTests(unittest.TestCase):
         engine.dispose()
 
     def expected(self, sid):
-        from app.routers.shifts import _figures
+        from app.modules.pos.api.shifts import _figures
         db = SessionLocal()
         try:
             return _figures(db, db.query(Shift).filter(Shift.id == sid).first())["expected_cash"]

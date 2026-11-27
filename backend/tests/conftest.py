@@ -6,7 +6,7 @@ in-memory state (login throttle). This file makes a single-process run behave li
 per-file runs CI does:
 
 * the first import binds to a throwaway temporary database, never backend/data/pharmacore.db;
-* before every test module, the backup directory (in app.database and the admin router) is reset
+* before every test module, the backup directory (in app.core.database and the admin router) is reset
   to a temp folder, or to the module's own TEST_BACKUP_DIR if it declares one;
 * the DB-backed login throttle (login_throttle table) is cleared before every module.
 """
@@ -29,7 +29,7 @@ else:
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 if _PG_URL:
-    import app.database as _pg_engine_bind  # noqa: F401,E402
+    import app.core.database as _pg_engine_bind  # noqa: F401,E402
 
 import pytest  # noqa: E402
 
@@ -40,7 +40,7 @@ _DEFAULT_BACKUPS.mkdir(parents=True, exist_ok=True)
 def _clear_throttle():
     """The login throttle lives in the login_throttle table (DB-backed), so a shared one-process
     database would leak waits across modules. A module that tore its own database down has nothing to clear."""
-    import app.database as db_mod
+    import app.core.database as db_mod
     from app.models import LoginThrottle
 
     try:
@@ -56,7 +56,7 @@ def _reset_export_guard():
     """The export rate limit is per user id in process memory and every module seeds user 1,
     so one-process runs used to hit 429 in later modules. Fresh budget per module."""
     try:
-        from app.guards import export_guard
+        from app.core.guards import export_guard
         export_guard.reset()
     except Exception:
         pass
@@ -64,8 +64,8 @@ def _reset_export_guard():
 
 @pytest.fixture(scope="module", autouse=True)
 def _isolate_module_state(request):
-    import app.database as db_mod
-    import app.routers.backup_api as backup_api_mod
+    import app.core.database as db_mod
+    import app.modules.platform.api.backup_api as backup_api_mod
 
     target = getattr(request.module, "TEST_BACKUP_DIR", _DEFAULT_BACKUPS)
     Path(target).mkdir(parents=True, exist_ok=True)

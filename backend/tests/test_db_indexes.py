@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy import inspect, text  # noqa: E402
 
-from app.database import Base, engine  # noqa: E402
+from app.core.database import Base, engine  # noqa: E402
 from app.main import _apply_safe_sqlite_migrations  # noqa: E402
 
 EXPECTED = {

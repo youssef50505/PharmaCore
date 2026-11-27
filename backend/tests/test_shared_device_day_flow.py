@@ -14,14 +14,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import sessions as S  # noqa: E402
+from app.modules.auth import sessions as S  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, SystemSetting, User, WorkSession  # noqa: E402
-from app.seed import seed_database  # noqa: E402
-from app import clock
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.core import clock
 
 DEV = "counter-1"
 

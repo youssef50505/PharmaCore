@@ -31,8 +31,8 @@ class DrillOnPostgres(unittest.TestCase):
 
         os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
         sys.path.insert(0, str(BACKEND))
-        from app.database import Base
-        from app.seed import seed_database
+        from app.core.database import Base
+        from app.modules.platform.seed import seed_database
 
         url = os.environ["PHARMACORE_TEST_PG"]
         eng = create_engine(url, future=True)

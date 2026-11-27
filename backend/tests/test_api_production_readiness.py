@@ -13,11 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import requestctx  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
-from app.guards import export_guard  # noqa: E402
+from app.core import requestctx  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.guards import export_guard  # noqa: E402
 from app.main import app  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 class ProductionReadinessTests(unittest.TestCase):
@@ -83,7 +83,7 @@ class ProductionReadinessTests(unittest.TestCase):
         import time
         from collections import deque
 
-        from app.guards import ExpensiveOpGuard
+        from app.core.guards import ExpensiveOpGuard
         g = ExpensiveOpGuard("test", burst=2, window_sec=60)
         g._starts[111] = deque([time.monotonic() - 120])  # long expired
         g._starts[222] = deque([time.monotonic() - 10])   # still inside the window

@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 
 import app.main as main_mod  # noqa: E402
-from app.database import Base, engine  # noqa: E402
+from app.core.database import Base, engine  # noqa: E402
 
 
 class RequestContextTests(unittest.TestCase):

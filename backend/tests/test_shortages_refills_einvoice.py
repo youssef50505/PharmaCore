@@ -21,15 +21,17 @@ from fastapi import Depends, FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, inspect, text  # noqa: E402
 
-from app import clock  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
-from app.einvoice import build_eta_ereceipt_payload, encode_zatca_tlv  # noqa: E402
-from app.errors import register_error_handlers  # noqa: E402
+from app.core import clock  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.modules.finance.einvoice import build_eta_ereceipt_payload, encode_zatca_tlv  # noqa: E402
+from app.core.errors import register_error_handlers  # noqa: E402
 from app.main import _apply_safe_sqlite_migrations  # noqa: E402
 from app.models import AuditLog, Branch, Customer, Medicine, Sale, SaleItem, SystemSetting, User  # noqa: E402
-from app.routers import auth_api, einvoice_api, shortages  # noqa: E402
-from app.security import branch_scope, hash_password  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.auth.api import auth_api
+from app.modules.finance.api import einvoice_api
+from app.modules.inventory.api import shortages  # noqa: E402
+from app.core.security import branch_scope, hash_password  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 def _decode_tlv(b64_str: str) -> dict[int, str]:

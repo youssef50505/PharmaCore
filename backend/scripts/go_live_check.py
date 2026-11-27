@@ -16,8 +16,8 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND))
 
-from app import go_live as gl  # noqa: E402
-from app.database import IS_SQLITE, SessionLocal  # noqa: E402
+from app.modules.platform import go_live as gl  # noqa: E402
+from app.core.database import IS_SQLITE, SessionLocal  # noqa: E402
 
 
 def run_cmd(key: str, label: str, cmd: list[str], cwd: Path) -> dict:

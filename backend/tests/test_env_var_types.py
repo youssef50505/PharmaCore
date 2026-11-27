@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app.envvars import env_float, env_int  # noqa: E402
+from app.core.envvars import env_float, env_int  # noqa: E402
 
 
 class EnvVarTypes(unittest.TestCase):
@@ -54,7 +54,7 @@ class EnvVarTypes(unittest.TestCase):
         # even when parsing happens at module import.
         env = dict(os.environ, PHARMACORE_SLOW_MS="slow")
         r = subprocess.run(
-            [sys.executable, "-c", "import app.requestctx"], cwd=ROOT,
+            [sys.executable, "-c", "import app.core.requestctx"], cwd=ROOT,
             env=env, capture_output=True, text=True,
         )
         self.assertNotEqual(r.returncode, 0)

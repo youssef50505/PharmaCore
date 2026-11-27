@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.pg_restore_errors import restore_failure  # noqa: E402
+from app.modules.platform.pg_restore_errors import restore_failure  # noqa: E402
 
 SET_ERR = ('pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter "transaction_timeout"\n'
            "Command was: SET transaction_timeout = 0;\n")

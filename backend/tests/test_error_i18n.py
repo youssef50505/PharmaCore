@@ -17,11 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.database import Base, SessionLocal, engine  # noqa: E402
-from app.i18n import EXACT, translate_detail  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.i18n import EXACT, translate_detail  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Shift, ShiftMember  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
 
 AR = {"Accept-Language": "ar"}
@@ -110,10 +110,11 @@ class ErrorI18nTests(unittest.TestCase):
 
     def test_catalog_covers_every_static_detail(self):
         """Every plain English detail="..." in a covered router has an Arabic translation."""
-        routers_dir = Path(__file__).resolve().parent.parent / "app" / "routers"
+        app_dir = Path(__file__).resolve().parent.parent / "app"
         missing = set()
         for name in COVERED_ROUTERS:
-            src = (routers_dir / name).read_text(encoding="utf-8")
+            matches = [p for p in app_dir.rglob(name) if "api" in p.parts]
+            src = (matches[0] if matches else next(app_dir.rglob(name))).read_text(encoding="utf-8")
             for s in re.findall(r'detail="([^"]+)"', src):
                 if _has_arabic(s) or s in SKIP_STRINGS:
                     continue

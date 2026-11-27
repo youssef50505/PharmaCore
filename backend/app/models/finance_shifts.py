@@ -1,0 +1,132 @@
+from datetime import datetime
+from sqlalchemy import (
+    Column,
+    Integer,
+    String,
+    Float,
+    Numeric,
+    Boolean,
+    Date,
+    DateTime,
+    Text,
+    ForeignKey,
+    CheckConstraint,
+    Index,
+    event,
+    text,
+)
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.orm import relationship
+from app.core.database import Base
+from app.core import clock
+from app.core import db_constraints
+from app.models.base import Money, Price, local_now
+
+
+class Expense(Base):
+    __tablename__ = "expenses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    category = Column(String(60), nullable=False)
+    description = Column(String(255), nullable=False)
+    amount = Column(Money, nullable=False)
+    payment_method = Column(String(40), default="cash")
+    expense_date = Column(Date, default=clock.today, index=True)
+    reference_no = Column(String(80), default="")
+    recorded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
+    created_at = Column(DateTime, default=local_now)
+
+    branch = relationship("Branch")
+    recorder = relationship("User")
+
+
+class Shift(Base):
+    """A work shift with its cash drawer. One open shift per branch at a time."""
+    __tablename__ = "shifts"
+    __table_args__ = (
+        # At most one open shift per branch, enforced by the database (the app checks and locks first).
+        Index(db_constraints.SHIFT_INDEX, "branch_id", unique=True,
+              postgresql_where=text("status = 'open'"), sqlite_where=text("status = 'open'")),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    opened_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    opened_at = Column(DateTime, default=local_now, index=True)
+    opening_cash = Column(Money, nullable=False, default=0.0)
+    closed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    closed_at = Column(DateTime, nullable=True)
+    expected_cash = Column(Money, nullable=True)   # worked out by the system at close time
+    counted_cash = Column(Money, nullable=True)    # what the person counted in the drawer
+    difference = Column(Money, nullable=True)      # counted - expected
+    status = Column(String(20), default="open", index=True)  # open, closed
+    notes = Column(String(255), default="")
+    difference_reason = Column(String(255), default="")  # why the drawer was short or over
+    reopened_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    reopened_at = Column(DateTime, nullable=True)
+    reopen_reason = Column(String(255), default="")
+    opened_session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True)
+    closed_session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True)
+
+    branch = relationship("Branch")
+    opener = relationship("User", foreign_keys=[opened_by])
+    closer = relationship("User", foreign_keys=[closed_by])
+    members = relationship("ShiftMember", back_populates="shift", cascade="all, delete-orphan")
+
+
+class ShiftMember(Base):
+    """Staff working in a shift. The opener is the person responsible."""
+    __tablename__ = "shift_members"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shift_id = Column(Integer, ForeignKey("shifts.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    is_responsible = Column(Boolean, default=False)
+
+    shift = relationship("Shift", back_populates="members")
+    user = relationship("User")
+
+
+class ShiftHandover(Base):
+    """Drawer handover inside an open shift: the outgoing person counts blind, the next person takes responsibility."""
+    __tablename__ = "shift_handovers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shift_id = Column(Integer, ForeignKey("shifts.id"), nullable=False, index=True)
+    from_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    to_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    counted_cash = Column(Money, nullable=False, default=0.0)
+    expected_cash = Column(Money, nullable=False, default=0.0)  # owner only
+    difference = Column(Money, nullable=False, default=0.0)     # owner only
+    reason = Column(String(255), default="")
+    notes = Column(String(255), default="")
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    from_user = relationship("User", foreign_keys=[from_user_id])
+    to_user = relationship("User", foreign_keys=[to_user_id])
+
+
+class CashOutRequest(Base):
+    """A drawer cash-out above the owner's threshold. It becomes an Expense only when the owner approves it,
+    so nothing pending ever moves the expected cash."""
+    __tablename__ = "cash_out_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shift_id = Column(Integer, ForeignKey("shifts.id"), nullable=False, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
+    category = Column(String(60), nullable=False)
+    description = Column(String(255), nullable=False)
+    amount = Column(Money, nullable=False)
+    reference_no = Column(String(80), default="")
+    requested_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True)
+    status = Column(String(20), default="pending", index=True)  # pending, approved, rejected, cancelled, expired
+    decided_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    decision_note = Column(String(255), default="")
+    expense_id = Column(Integer, ForeignKey("expenses.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+
+    requester = relationship("User", foreign_keys=[requested_by])

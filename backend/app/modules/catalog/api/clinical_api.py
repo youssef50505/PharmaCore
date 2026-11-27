@@ -1,0 +1,230 @@
+"""Clinical Intelligence, Smart Alternatives/Generics, and GS1 2D Barcode API routes."""
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session, joinedload, selectinload
+
+from app.core import clock
+from app.modules.catalog.clinical import (
+    check_cart_safety,
+    normalize_ingredient,
+    normalize_strength,
+    split_ingredients,
+)
+from app.core.database import get_db
+from app.modules.catalog.gs1 import parse_gs1_barcode
+from app.models import Branch, Customer, Medicine, MedicineBatch, User
+from app.core.permissions import can_see_cost, is_owner
+from app.core.security import require_roles
+
+router = APIRouter()
+
+_CLINICAL_ROLES = ("admin", "pharmacist", "assistant")
+
+
+class ClinicalCheckRequest(BaseModel):
+    medicine_ids: list[int] = Field(default_factory=list, max_length=200)
+    customer_id: Optional[int] = None
+
+
+def _resolve_branch_id(db: Session, current_user: User, requested_branch_id: Optional[int]) -> Optional[int]:
+    if not is_owner(current_user):
+        if not current_user.branch_id:
+            raise HTTPException(status_code=403, detail="User is not assigned to a branch.")
+        if requested_branch_id is not None and requested_branch_id != current_user.branch_id:
+            raise HTTPException(status_code=403, detail="You can only work in your own branch.")
+        return current_user.branch_id
+    if requested_branch_id is not None:
+        return requested_branch_id
+    if current_user.branch_id is not None:
+        return current_user.branch_id
+    main_branch = (
+        db.query(Branch)
+        .filter(Branch.is_active == True)  # noqa: E712
+        .order_by(Branch.is_main.desc(), Branch.id.asc())
+        .first()
+    )
+    return main_branch.id if main_branch else None
+
+
+def _serialize_alternative(med: Medicine, branch_id: Optional[int], show_cost: bool, today) -> dict:
+    batches = med.batches or []
+    sellable_in_branch = [
+        b for b in batches
+        if (branch_id is None or b.branch_id == branch_id)
+        and b.status == "active"
+        and b.quantity > 0
+        and b.expiry_date > today
+    ]
+    sellable_in_branch.sort(key=lambda b: b.expiry_date)
+    available_boxes = sum(b.quantity for b in sellable_in_branch)
+    nearest_expiry = sellable_in_branch[0].expiry_date.isoformat() if sellable_in_branch else None
+
+    by_other: dict[int, dict] = {}
+    for b in batches:
+        if branch_id is not None and b.branch_id == branch_id:
+            continue
+        if b.status != "active" or b.quantity <= 0 or b.expiry_date <= today:
+            continue
+        br = b.branch
+        if br is not None and not br.is_active:
+            continue
+        entry = by_other.get(b.branch_id)
+        if entry is None:
+            entry = {
+                "branch_id": b.branch_id,
+                "branch_name_en": br.name_en if br else "",
+                "branch_name_ar": br.name_ar if br else "",
+                "available_boxes": 0,
+            }
+            by_other[b.branch_id] = entry
+        entry["available_boxes"] += b.quantity
+
+    other_branches = sorted(
+        by_other.values(),
+        key=lambda x: (-x["available_boxes"], x["branch_id"]),
+    )
+
+    data = {
+        "id": med.id,
+        "name_en": med.name_en,
+        "name_ar": med.name_ar,
+        "brand_name": med.brand_name,
+        "active_ingredient": med.active_ingredient,
+        "strength": med.strength,
+        "dosage_form": med.dosage_form,
+        "package_size": med.package_size,
+        "barcode": med.barcode,
+        "category": med.category,
+        "selling_price": float(med.selling_price or 0.0),
+        "requires_prescription": bool(med.requires_prescription),
+        "available_boxes": available_boxes,
+        "nearest_expiry": nearest_expiry,
+        "other_branches": other_branches,
+    }
+    if show_cost:
+        data["purchase_price"] = float(med.purchase_price or 0.0)
+    return data
+
+
+@router.get("/api/clinical/alternatives/{medicine_id}")
+def get_medicine_alternatives(
+    medicine_id: int,
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(_CLINICAL_ROLES)),
+):
+    effective_branch_id = _resolve_branch_id(db, current_user, branch_id)
+    show_cost = can_see_cost(current_user)
+    today = clock.today()
+
+    load_batches = selectinload(Medicine.batches).joinedload(MedicineBatch.branch)
+    source = (
+        db.query(Medicine)
+        .options(load_batches)
+        .filter(Medicine.id == medicine_id)
+        .first()
+    )
+    if not source:
+        raise HTTPException(status_code=404, detail="Medicine not found.")
+
+    candidates = (
+        db.query(Medicine)
+        .options(load_batches)
+        .filter(Medicine.is_active == True, Medicine.id != medicine_id)  # noqa: E712
+        .all()
+    )
+
+    src_norm_ing = normalize_ingredient(source.active_ingredient)
+    src_ing_set = set(split_ingredients(source.active_ingredient))
+    src_strength = normalize_strength(source.strength)
+    src_cat = (source.category or "").strip().lower()
+
+    exact_generics: list[dict] = []
+    therapeutic_peers: list[dict] = []
+
+    for cand in candidates:
+        cand_norm_ing = normalize_ingredient(cand.active_ingredient)
+        cand_ing_set = set(split_ingredients(cand.active_ingredient))
+        cand_strength = normalize_strength(cand.strength)
+
+        if src_norm_ing and cand_norm_ing == src_norm_ing and cand_strength == src_strength:
+            exact_generics.append(_serialize_alternative(cand, effective_branch_id, show_cost, today))
+        elif src_ing_set and (cand_ing_set & src_ing_set):
+            therapeutic_peers.append(_serialize_alternative(cand, effective_branch_id, show_cost, today))
+        elif not src_ing_set and src_cat and (cand.category or "").strip().lower() == src_cat:
+            therapeutic_peers.append(_serialize_alternative(cand, effective_branch_id, show_cost, today))
+
+    sort_key = lambda item: (0 if item["available_boxes"] > 0 else 1, item["selling_price"], item["id"])
+    exact_generics.sort(key=sort_key)
+    therapeutic_peers.sort(key=sort_key)
+
+    return {
+        "source": _serialize_alternative(source, effective_branch_id, show_cost, today),
+        "exact_generics": exact_generics,
+        "therapeutic_peers": therapeutic_peers[:10],
+    }
+
+
+@router.post("/api/clinical/check")
+def check_clinical_safety(
+    payload: ClinicalCheckRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(_CLINICAL_ROLES)),
+):
+    del current_user  # authenticated & role-checked via dependency
+    ids = [int(mid) for mid in dict.fromkeys(payload.medicine_ids)]
+    medicines: list[Medicine] = []
+    if ids:
+        by_id = {
+            m.id: m
+            for m in db.query(Medicine).filter(Medicine.id.in_(ids)).all()
+        }
+        medicines = [by_id[mid] for mid in ids if mid in by_id]
+
+    customer = None
+    if payload.customer_id is not None:
+        customer = db.query(Customer).filter(Customer.id == payload.customer_id).first()
+
+    alerts = check_cart_safety(medicines, customer)
+    summary = {
+        "critical": sum(1 for a in alerts if a["severity"] == "critical"),
+        "warning": sum(1 for a in alerts if a["severity"] == "warning"),
+        "info": sum(1 for a in alerts if a["severity"] == "info"),
+    }
+    return {"alerts": alerts, "summary": summary}
+
+
+@router.get("/api/clinical/parse-gs1")
+def parse_gs1_endpoint(
+    code: str = Query(..., min_length=1),
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(_CLINICAL_ROLES)),
+):
+    effective_branch_id = _resolve_branch_id(db, current_user, branch_id)
+    parsed = parse_gs1_barcode(code)
+
+    candidates = [c for c in (parsed["gtin"], parsed["ean13"], code.strip()) if c]
+    med = None
+    if candidates:
+        load_batches = selectinload(Medicine.batches).joinedload(MedicineBatch.branch)
+        rows = (
+            db.query(Medicine)
+            .options(load_batches)
+            .filter(Medicine.is_active == True, Medicine.barcode.in_(candidates))  # noqa: E712
+            .all()
+        )
+        by_barcode = {r.barcode: r for r in rows}
+        for c in candidates:
+            if c in by_barcode:
+                med = by_barcode[c]
+                break
+
+    med_summary = (
+        _serialize_alternative(med, effective_branch_id, can_see_cost(current_user), clock.today())
+        if med
+        else None
+    )
+    return {**parsed, "medicine": med_summary}

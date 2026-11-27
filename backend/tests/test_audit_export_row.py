@@ -11,11 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import AuditLog  # noqa: E402
-from app.seed import seed_database  # noqa: E402
-from app import security as sec  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.core import security as sec  # noqa: E402
 
 
 class AuditExportRowTests(unittest.TestCase):
@@ -35,7 +35,7 @@ class AuditExportRowTests(unittest.TestCase):
         engine.dispose()
 
     def test_export_is_audited(self):
-        from app.guards import export_guard
+        from app.core.guards import export_guard
         export_guard.reset()
         sec.clear_failed_logins("login:admin")
         r = self.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})

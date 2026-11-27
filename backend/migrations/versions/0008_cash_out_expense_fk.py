@@ -16,7 +16,7 @@ Revises: 0007_supplier_payment_branch
 from alembic import op
 import sqlalchemy as sa
 
-from app.migration_helpers import real_fk_name
+from app.core.migration_helpers import real_fk_name
 
 revision = "0008_cash_out_expense_fk"
 down_revision = "0007_supplier_payment_branch"

@@ -1,0 +1,105 @@
+import re
+from datetime import date, datetime
+from typing import List, Optional
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
+
+
+class SaleItemIn(_Base):
+    medicine_id: int
+    quantity: int = Field(gt=0, le=100_000)
+    discount_amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    unit: str = "box"  # box, strip or tablet
+
+
+class SaleCreate(_Base):
+    branch_id: int
+    customer_id: Optional[int] = None
+    items: List[SaleItemIn]
+    discount_amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    tax_rate: float = Field(default=0.0, ge=0, le=100)
+    payment_method: str = "cash"
+    amount_paid: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    redeem_loyalty_points: int = Field(default=0, ge=0)
+    idempotency_key: Optional[str] = None
+    notes: str = ""
+    customer_name: str = ""
+    customer_phone: str = ""
+    customer_address: str = ""
+    order_type: str = "pickup"
+    driver_id: Optional[int] = None
+
+
+class CustomerCreate(_Base):
+    name_en: str = Field(min_length=1)
+    name_ar: str = ""
+    phone: str = Field(min_length=4)
+    email: str = ""
+    address: str = Field(min_length=2)
+    allergies: str = ""
+    chronic_conditions: str = ""
+    notes: str = ""
+    next_refill_date: Optional[date] = None
+
+
+class CustomerUpdate(_Base):
+    name_en: Optional[str] = None
+    name_ar: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
+    allergies: Optional[str] = None
+    chronic_conditions: Optional[str] = None
+    notes: Optional[str] = None
+    debt_balance: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    next_refill_date: Optional[date] = None
+
+
+class ShiftOpen(_Base):
+    branch_id: Optional[int] = None
+    opening_cash: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    member_ids: list[int] = Field(default_factory=list)
+
+
+class ShiftReopen(_Base):
+    reason: str = Field(min_length=5, max_length=255)
+
+
+class ShiftClose(_Base):
+    counted_cash: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    notes: str = Field(default="", max_length=255)
+    difference_reason: str = Field(default="", max_length=255)
+
+
+class ShiftHandoverIn(_Base):
+    to_user_id: int
+    counted_cash: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    difference_reason: str = Field(default="", max_length=255)
+    notes: str = Field(default="", max_length=255)
+
+
+class ReturnLine(_Base):
+    sale_item_id: int
+    quantity: int = Field(gt=0, le=100000)
+
+
+class SaleReturnCreate(_Base):
+    items: List[ReturnLine] = Field(min_length=1)
+    reason: str = ""
+
+
+class ReturnInvoiceLine(_Base):
+    medicine_id: int
+    quantity: int = Field(gt=0, le=100000)
+    unit: str = "box"  # box or tablet
+    unit_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # empty = current price
+    batch_id: Optional[int] = None  # put it back in this batch
+    batch_number: Optional[str] = None  # or open a new batch with these two
+    expiry_date: Optional[date] = None
+
+
+class ReturnInvoiceCreate(_Base):
+    branch_id: Optional[int] = None
+    items: List[ReturnInvoiceLine] = Field(min_length=1)
+    refund_method: str = "cash"
+    reason: str = ""

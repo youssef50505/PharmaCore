@@ -10,9 +10,9 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_seedprod_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'seedprod.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import Branch, User  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 # Demo-only logins from app/seed.py's demo dataset (the login page tiles show some of these).
 DEMO_USERNAMES = {"pharmacist", "cashier", "inventory", "shift", "assistant", "delivery"}

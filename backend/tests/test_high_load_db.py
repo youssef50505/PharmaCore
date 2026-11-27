@@ -23,9 +23,9 @@ from alembic.script import ScriptDirectory  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, event, inspect, text  # noqa: E402
 
-from app import clock  # noqa: E402
-from app.concurrency import advisory_write_lock  # noqa: E402
-from app.database import (  # noqa: E402
+from app.core import clock  # noqa: E402
+from app.core.concurrency import advisory_write_lock  # noqa: E402
+from app.core.database import (
     Base,
     IS_SQLITE,
     PROCESS_WRITE_LOCK,
@@ -37,7 +37,7 @@ from app.database import (  # noqa: E402
 )
 from app.main import _apply_safe_sqlite_migrations, app  # noqa: E402
 from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, User  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
 
 

@@ -10,10 +10,10 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_golive_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'golive.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import go_live as gl  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.modules.platform import go_live as gl  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import Branch, SystemSetting, User  # noqa: E402
-from app.security import hash_password  # noqa: E402
+from app.core.security import hash_password  # noqa: E402
 
 TEST_BACKUP_DIR = TMP / "backups"
 GOOD_KEY = "k" * 40
@@ -79,7 +79,7 @@ class GoLiveTests(unittest.TestCase):
         self.db.add(SystemSetting(key="backup_auto_enabled", value="true"))
         self.db.commit()
         self.assertIn("no backup file", gl.check_backups(self.db)["detail"])
-        from app.backups import create_backup_file
+        from app.modules.platform.backups import create_backup_file
         create_backup_file()
         self.assertEqual(status(gl.check_backups(self.db)), "PASS")
         import time

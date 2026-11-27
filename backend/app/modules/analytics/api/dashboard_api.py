@@ -1,0 +1,423 @@
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import and_, case, false, func, or_
+from sqlalchemy.orm import Session, joinedload, selectinload
+
+from app.core import clock
+from app.modules.platform.alerts import visible_notifications
+from app.core.database import get_db
+from app.models import (
+    Medicine,
+    MedicineBatch,
+    Notification,
+    PurchaseOrder,
+    Sale,
+    SaleItem,
+    Shift,
+    ShiftMember,
+    User,
+)
+from app.core.permissions import can_see_profit
+from app.core.security import get_current_user
+from app.shared.services import D, money_float, serialize_medicine
+
+router = APIRouter()
+
+
+@router.get("/api/dashboard/summary")
+def dashboard_summary(
+    branch_id: Optional[int] = Query(default=None),
+    period: str = Query(default="daily", pattern="^(daily|weekly|monthly)$"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # Delivery gets an empty hours-view shell: the UI renders only his own attendance,
+    # so the pharmacy-wide numbers, stock value and customer names never leave the server.
+    if current_user.role == "delivery":
+        return {"role_view": "hours"}
+    # Roles that work the counter get their own sales dashboard instead of the pharmacy-wide one.
+    if current_user.role in ("pharmacist", "assistant", "cashier"):
+        return _my_sales_dashboard(db, current_user, period)
+    if current_user.role == "shift_manager" and not can_see_profit(current_user):
+        return _my_shift_dashboard(db, current_user, period)
+    data = _dashboard_data(branch_id, period, db, current_user)
+    data["role_view"] = {"admin": "owner", "shift_manager": "shift", "delivery": "hours"}.get(current_user.role, "stock")
+    if current_user.role == "shift_manager":
+        data["shift_results"] = _shift_results(db, current_user)
+    if not can_see_profit(current_user):
+        # Only the owner sees profit, cost and stock value.
+        for key in ("total_profit_today", "inventory_value_cost"):
+            data["kpis"].pop(key, None)
+        for row in data.get("sales_chart", []):
+            row.pop("profit", None)
+    return data
+
+
+def _sales_chart(sales_q, today: date, period: str, with_profit: bool = True) -> list:
+    """Revenue/transactions buckets for the chart. Profit rows only for the owner view.
+    One grouped query over the whole rendered range instead of a query per bucket."""
+    if period == "daily":
+        range_start = today - timedelta(days=13)
+    elif period == "weekly":
+        range_start = today - timedelta(days=41)
+    else:
+        range_start = (today.replace(day=1) - timedelta(days=150)).replace(day=1)
+    lo = datetime.combine(range_start, datetime.min.time())
+    hi = datetime.combine(today + timedelta(days=1), datetime.min.time())
+    rows = (
+        sales_q.with_entities(
+            func.date(Sale.created_at),
+            func.count(Sale.id),
+            func.coalesce(func.sum(Sale.total_amount), 0.0),
+            func.coalesce(func.sum(Sale.total_cost), 0.0),
+            func.coalesce(func.sum(Sale.tax_amount), 0.0),
+        )
+        .filter(Sale.created_at >= lo, Sale.created_at < hi)
+        .group_by(func.date(Sale.created_at))
+        .all()
+    )
+    daily = {str(r[0]): (int(r[1]), D(str(r[2])), D(str(r[3])), D(str(r[4]))) for r in rows}
+
+    def bucket(d0: date, d1: date):
+        n, amt, cost, tax = 0, Decimal("0"), Decimal("0"), Decimal("0")
+        d = d0
+        while d <= d1:
+            v = daily.get(d.isoformat())
+            if v:
+                n += v[0]
+                amt += v[1]
+                cost += v[2]
+                tax += v[3]
+            d += timedelta(days=1)
+        row = {"sales": money_float(amt), "transactions": n}
+        if with_profit:
+            row["profit"] = money_float(amt - tax - cost)  # tax collected is not profit
+        return row
+
+    chart_data = []
+    if period == "daily":
+        for i in range(13, -1, -1):
+            d = today - timedelta(days=i)
+            row = bucket(d, d)
+            row["label"] = d.strftime("%b %d")
+            chart_data.append(row)
+    elif period == "weekly":
+        for w in range(5, -1, -1):
+            end_d = today - timedelta(days=w * 7)
+            start_d = end_d - timedelta(days=6)
+            row = bucket(start_d, end_d)
+            row["label"] = f"{start_d.strftime('%b %d')}"
+            chart_data.append(row)
+    else:
+        for m_offset in range(5, -1, -1):
+            ref = today.replace(day=1) - timedelta(days=m_offset * 30)
+            m_start = ref.replace(day=1)
+            next_m = (m_start + timedelta(days=32)).replace(day=1)
+            row = bucket(m_start, next_m - timedelta(days=1))
+            row["label"] = m_start.strftime("%b %Y")
+            chart_data.append(row)
+    # keep the original key order: label first, then sales/transactions[/profit]
+    return [{"label": r.pop("label"), **r} for r in chart_data]
+
+
+def _recent_transactions(sales_q, limit: int = 8) -> list:
+    recent_sales = (
+        sales_q.options(joinedload(Sale.cashier), joinedload(Sale.customer), joinedload(Sale.branch))
+        .order_by(Sale.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": s.id,
+            "invoice_number": s.invoice_number,
+            "branch_name_en": s.branch.name_en if s.branch else "",
+            "branch_name_ar": s.branch.name_ar if s.branch else "",
+            "customer_name": s.customer.name_en if s.customer else "Walk-in",
+            "customer_name_ar": s.customer.name_ar if s.customer else "عميل نقدي",
+            "cashier_name": s.cashier.full_name_en if s.cashier else "",
+            "total_amount": s.total_amount,
+            "payment_method": s.payment_method,
+            "status": s.status,
+            "created_at": s.created_at.isoformat(),
+        }
+        for s in recent_sales
+    ]
+
+
+def _own_shift_ids(db: Session, user: User) -> list:
+    """Shifts this person opened or worked in as a member."""
+    opened = [r[0] for r in db.query(Shift.id).filter(Shift.opened_by == user.id).all()]
+    member = [r[0] for r in db.query(ShiftMember.shift_id).filter(ShiftMember.user_id == user.id).all()]
+    return sorted(set(opened) | set(member))
+
+
+def _shift_results(db: Session, current_user: User, limit: int = 7) -> list:
+    """Recent shifts the shift manager took part in, with their sales result.
+    Cash drawer figures (expected/counted/difference) stay owner-only on purpose."""
+    q = db.query(Shift).options(joinedload(Shift.opener)).order_by(Shift.opened_at.desc())
+    q = q.filter(Shift.id.in_(_own_shift_ids(db, current_user) or [0]))
+    if current_user.branch_id:
+        q = q.filter(Shift.branch_id == current_user.branch_id)
+    out = []
+    for s in q.limit(limit).all():
+        end = s.closed_at or clock.now()
+        cnt, total_amt = (
+            db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
+            .filter(
+                Sale.status == "completed",
+                Sale.branch_id == s.branch_id,
+                Sale.created_at >= s.opened_at,
+                Sale.created_at <= end,
+            )
+            .one()
+        )
+        out.append(
+            {
+                "id": s.id,
+                "status": s.status,
+                "opened_at": s.opened_at.isoformat() if s.opened_at else None,
+                "closed_at": s.closed_at.isoformat() if s.closed_at else None,
+                "opened_by_en": s.opener.full_name_en if s.opener else "",
+                "opened_by_ar": s.opener.full_name_ar if s.opener else "",
+                "sales_total": money_float(D(str(total_amt))),
+                "transactions": int(cnt or 0),
+            }
+        )
+    return out
+
+
+def _my_sales_dashboard(db: Session, current_user: User, period: str) -> dict:
+    """Own-sales dashboard for the counter roles: only what this employee sold, never profit or cost."""
+    today = clock.today()
+    today_start = datetime.combine(today, datetime.min.time())
+    sales_q = db.query(Sale).filter(Sale.status == "completed", Sale.cashier_id == current_user.id)
+    cnt, total_amt = (
+        sales_q.with_entities(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
+        .filter(Sale.created_at >= today_start)
+        .one()
+    )
+    return {
+        "role_view": "sales",
+        "kpis": {
+            "total_sales_today": money_float(D(str(total_amt))),
+            "transactions_today": int(cnt or 0),
+        },
+        "sales_chart": _sales_chart(sales_q, today, period, with_profit=False),
+        "recent_transactions": _recent_transactions(sales_q),
+    }
+
+
+def _my_shift_dashboard(db: Session, current_user: User, period: str) -> dict:
+    """Shift manager dashboard: sales totals of his own shifts only. No profit, cost or stock figures."""
+    today = clock.today()
+    today_start = datetime.combine(today, datetime.min.time())
+    shifts = db.query(Shift).filter(Shift.id.in_(_own_shift_ids(db, current_user) or [0])).all()
+    windows = [
+        and_(Sale.branch_id == s.branch_id, Sale.created_at >= s.opened_at, Sale.created_at <= (s.closed_at or clock.now()))
+        for s in shifts if s.opened_at
+    ]
+    sales_q = db.query(Sale).filter(Sale.status == "completed", or_(*windows) if windows else false())
+    cnt, total_amt = (
+        sales_q.with_entities(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
+        .filter(Sale.created_at >= today_start)
+        .one()
+    )
+    return {
+        "role_view": "shift",
+        "kpis": {
+            "total_sales_today": money_float(D(str(total_amt))),
+            "transactions_today": int(cnt or 0),
+        },
+        "sales_chart": _sales_chart(sales_q, today, period, with_profit=False),
+        "recent_transactions": _recent_transactions(sales_q),
+        "shift_results": _shift_results(db, current_user),
+    }
+
+
+def _dashboard_data(branch_id, period, db, current_user):
+    today = clock.today()
+    today_start = datetime.combine(today, datetime.min.time())
+
+    sales_q = db.query(Sale).filter(Sale.status == "completed")
+    if branch_id:
+        sales_q = sales_q.filter(Sale.branch_id == branch_id)
+
+    tx_cnt, s_amt, s_tax, s_cost = (
+        sales_q.with_entities(
+            func.count(Sale.id),
+            func.coalesce(func.sum(Sale.total_amount), 0.0),
+            func.coalesce(func.sum(Sale.tax_amount), 0.0),
+            func.coalesce(func.sum(Sale.total_cost), 0.0),
+        )
+        .filter(Sale.created_at >= today_start)
+        .one()
+    )
+    amt_d = D(str(s_amt))
+    total_sales_today = money_float(amt_d)
+    total_profit_today = money_float(amt_d - D(str(s_tax)) - D(str(s_cost)))
+    transactions_today = int(tx_cnt or 0)
+
+    # SQL aggregates over active medicines & sellable batches instead of loading all Medicine ORM rows.
+    total_medicines = int(db.query(func.count(Medicine.id)).filter(Medicine.is_active == True).scalar() or 0)
+
+    sellable_cond = and_(
+        MedicineBatch.status == "active",
+        MedicineBatch.quantity > 0,
+        MedicineBatch.expiry_date > today,
+        *([MedicineBatch.branch_id == branch_id] if branch_id else []),
+    )
+    total_stock_units = int(
+        db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .filter(Medicine.is_active == True, sellable_cond)
+        .scalar()
+        or 0
+    )
+
+    avail_expr = func.coalesce(func.sum(MedicineBatch.quantity), 0)
+    low_q = (
+        db.query(Medicine.id.label("med_id"), avail_expr.label("avail"))
+        .outerjoin(MedicineBatch, and_(MedicineBatch.medicine_id == Medicine.id, sellable_cond))
+        .filter(Medicine.is_active == True)
+        .group_by(Medicine.id, Medicine.min_stock)
+        .having(avail_expr <= Medicine.min_stock)
+    )
+    low_stock_count = int(db.query(func.count()).select_from(low_q.subquery()).scalar() or 0)
+    top_low_ids = [r.med_id for r in low_q.order_by(avail_expr.asc(), Medicine.id.asc()).limit(8).all()]
+
+    near_cutoff = today + timedelta(days=60)
+    near_med_ids = [
+        r[0]
+        for r in (
+            db.query(MedicineBatch.medicine_id)
+            .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+            .filter(Medicine.is_active == True, sellable_cond, MedicineBatch.expiry_date <= near_cutoff)
+            .group_by(MedicineBatch.medicine_id)
+            .order_by(func.min(MedicineBatch.expiry_date).asc(), MedicineBatch.medicine_id.asc())
+            .limit(6)
+            .all()
+        )
+    ]
+
+    alert_ids = list(set(top_low_ids) | set(near_med_ids))
+    if alert_ids:
+        meds_map = {
+            m.id: m
+            for m in db.query(Medicine)
+            .options(selectinload(Medicine.batches).joinedload(MedicineBatch.branch))
+            .filter(Medicine.id.in_(alert_ids))
+            .all()
+        }
+        low_stock_alerts = [serialize_medicine(meds_map[mid], branch_id) for mid in top_low_ids if mid in meds_map]
+        near_expiry_alerts = [serialize_medicine(meds_map[mid], branch_id) for mid in near_med_ids if mid in meds_map]
+    else:
+        low_stock_alerts = []
+        near_expiry_alerts = []
+
+    cnt_q = db.query(
+        func.coalesce(func.sum(case((or_(MedicineBatch.expiry_date <= today, MedicineBatch.status == "expired"), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(MedicineBatch.status == "active", MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= near_cutoff), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(MedicineBatch.status == "active", MedicineBatch.expiry_date > today), MedicineBatch.quantity * MedicineBatch.purchase_price), else_=0)), 0.0),
+    ).filter(MedicineBatch.quantity > 0)
+    if branch_id:
+        cnt_q = cnt_q.filter(MedicineBatch.branch_id == branch_id)
+    expired_batches_count, near_expiry_batches_count, inv_value = cnt_q.one()
+    inventory_value_cost = money_float(D(str(inv_value)))
+
+    po_q = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(["pending", "partial", "ordered"]))
+    if branch_id:
+        po_q = po_q.filter(PurchaseOrder.branch_id == branch_id)
+    pending_orders = po_q.count()
+
+    chart_data = _sales_chart(sales_q, today, period)
+
+    best_q = (
+        db.query(
+            SaleItem.medicine_id,
+            SaleItem.medicine_name_en,
+            SaleItem.medicine_name_ar,
+            func.sum(SaleItem.quantity).label("units_sold"),
+            func.sum(SaleItem.line_total).label("revenue"),
+        )
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.status == "completed")
+    )
+    if branch_id:
+        best_q = best_q.filter(Sale.branch_id == branch_id)
+    best_sellers = [
+        {
+            "medicine_id": r.medicine_id,
+            "name_en": r.medicine_name_en,
+            "name_ar": r.medicine_name_ar,
+            "units_sold": int(r.units_sold or 0),
+            "revenue": money_float(D(r.revenue or 0)),
+        }
+        for r in best_q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar)
+        .order_by(func.sum(SaleItem.quantity).desc())
+        .limit(7)
+        .all()
+    ]
+
+    recent_sales = (
+        sales_q.options(joinedload(Sale.cashier), joinedload(Sale.customer), joinedload(Sale.branch))
+        .order_by(Sale.created_at.desc())
+        .limit(8)
+        .all()
+    )
+
+    unread_notifications = visible_notifications(db, current_user).filter(Notification.is_read == False).count()
+    recent_alerts = visible_notifications(db, current_user).order_by(Notification.created_at.desc()).limit(5).all()
+
+    return {
+        "kpis": {
+            "total_sales_today": total_sales_today,
+            "total_profit_today": total_profit_today,
+            "transactions_today": transactions_today,
+            "total_medicines": total_medicines,
+            "total_stock_units": total_stock_units,
+            "inventory_value_cost": inventory_value_cost,
+            "low_stock_count": low_stock_count,
+            "expired_batches_count": int(expired_batches_count or 0),
+            "near_expiry_batches_count": int(near_expiry_batches_count or 0),
+            "pending_orders": pending_orders,
+            "unread_notifications": unread_notifications,
+        },
+        "sales_chart": chart_data,
+        "best_sellers": best_sellers,
+        "low_stock_alerts": low_stock_alerts,
+        "near_expiry_alerts": near_expiry_alerts,
+        "recent_transactions": [
+            {
+                "id": s.id,
+                "invoice_number": s.invoice_number,
+                "branch_name_en": s.branch.name_en if s.branch else "",
+                "branch_name_ar": s.branch.name_ar if s.branch else "",
+                "customer_name": s.customer.name_en if s.customer else "Walk-in",
+                "customer_name_ar": s.customer.name_ar if s.customer else "عميل نقدي",
+                "cashier_name": s.cashier.full_name_en if s.cashier else "",
+                "total_amount": s.total_amount,
+                "payment_method": s.payment_method,
+                "status": s.status,
+                "created_at": s.created_at.isoformat(),
+            }
+            for s in recent_sales
+        ],
+        "notifications": [
+            {
+                "id": n.id,
+                "title_en": n.title_en,
+                "title_ar": n.title_ar,
+                "message_en": n.message_en,
+                "message_ar": n.message_ar,
+                "category": n.category,
+                "severity": n.severity,
+                "is_read": n.is_read,
+                "created_at": n.created_at.isoformat(),
+            }
+            for n in recent_alerts
+        ],
+    }

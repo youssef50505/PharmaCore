@@ -5,11 +5,11 @@ from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError
 
-from app.database import Base, SessionLocal, engine
-from app import clock  # noqa: E402
+from app.core.database import Base, SessionLocal, engine
+from app.core import clock  # noqa: E402
 from app.main import app
 from app.models import Branch, Expense, IdempotencyKey, PayrollBonus, User
-from app.seed import seed_database
+from app.modules.platform.seed import seed_database
 
 
 class IdempotencyTests(unittest.TestCase):

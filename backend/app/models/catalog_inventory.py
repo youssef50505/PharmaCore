@@ -1,0 +1,162 @@
+from datetime import datetime
+from sqlalchemy import (
+    Column,
+    Integer,
+    String,
+    Float,
+    Numeric,
+    Boolean,
+    Date,
+    DateTime,
+    Text,
+    ForeignKey,
+    CheckConstraint,
+    Index,
+    event,
+    text,
+)
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.orm import relationship
+from app.core.database import Base
+from app.core import clock
+from app.core import db_constraints
+from app.models.base import Money, Price, local_now
+
+
+class Medicine(Base):
+    __tablename__ = "medicines"
+    __table_args__ = (
+        Index("ix_medicines_ingredient_strength", "active_ingredient", "strength"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    name_en = Column(String(160), nullable=False, index=True)
+    name_ar = Column(String(160), nullable=False, index=True)
+    brand_name = Column(String(120), default="")
+    active_ingredient = Column(String(180), default="", index=True)
+    barcode = Column(String(80), unique=True, nullable=False, index=True)
+    category = Column(String(80), default="General", index=True)
+    manufacturer = Column(String(120), default="")
+    dosage_form = Column(String(60), default="Tablet")
+    strength = Column(String(60), default="")
+    package_size = Column(String(80), default="")
+    purchase_price = Column(Price, nullable=False, default=0.0)
+    selling_price = Column(Price, nullable=False, default=0.0)
+    min_stock = Column(Integer, default=15)
+    storage_requirements = Column(String(160), default="Room temperature (15-25°C)")
+    image_url = Column(String(255), default="")
+    requires_prescription = Column(Boolean, default=False)
+    strips_per_box = Column(Integer, default=1)      # strips in one box (1 = not sold by strip)
+    tablets_per_strip = Column(Integer, default=1)   # tablets/capsules in one strip (tablets per box if strips_per_box = 1)
+    egs_tax_code = Column(String(60), default="")    # ETA EGS/GS1 tax code (e.g. EG-100001-...)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=local_now)
+    updated_at = Column(DateTime, default=local_now, onupdate=local_now)
+
+    batches = relationship("MedicineBatch", back_populates="medicine", cascade="all, delete-orphan")
+
+
+class MedicineImage(Base):
+    """Box photo of a medicine, stored as a small data URL (max ~100 KB) so no extra storage service is needed."""
+    __tablename__ = "medicine_images"
+
+    medicine_id = Column(Integer, ForeignKey("medicines.id", ondelete="CASCADE"), primary_key=True)
+    data_url = Column(Text, nullable=False)
+    updated_at = Column(DateTime, default=local_now, onupdate=local_now)
+
+
+class MedicineBatch(Base):
+    __tablename__ = "medicine_batches"
+    __table_args__ = (
+        CheckConstraint("quantity >= 0", name="ck_batch_quantity_non_negative"),
+        Index("ix_batches_branch_status_expiry", "branch_id", "status", "expiry_date"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    supplier_id = Column(Integer, ForeignKey("suppliers.id"), nullable=True)
+    purchase_order_id = Column(Integer, ForeignKey("purchase_orders.id"), nullable=True)
+    batch_number = Column(String(80), nullable=False, index=True)
+    manufacture_date = Column(Date, nullable=True)
+    expiry_date = Column(Date, nullable=False, index=True)
+    quantity = Column(Integer, nullable=False, default=0)
+    loose_units = Column(Integer, nullable=False, default=0)  # tablets left from an opened box (0 .. tablets_per_box-1)
+    initial_quantity = Column(Integer, nullable=False, default=0)
+    purchase_price = Column(Price, nullable=False, default=0.0)
+    selling_price = Column(Price, nullable=True)  # Per-batch selling price preservation
+    status = Column(String(30), default="active")  # active, expired, disposed, returned
+    created_at = Column(DateTime, default=local_now)
+
+    medicine = relationship("Medicine", back_populates="batches")
+    branch = relationship("Branch")
+    supplier = relationship("Supplier")
+
+
+class StockMovement(Base):
+    __tablename__ = "stock_movements"
+
+    id = Column(Integer, primary_key=True, index=True)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False, index=True)
+    batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    movement_type = Column(String(40), nullable=False)
+    quantity_change = Column(Integer, nullable=False)
+    unit_cost = Column(Price, default=0.0)
+    reference_type = Column(String(40), default="")
+    reference_id = Column(Integer, nullable=True)
+    reason = Column(String(255), default="")
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    medicine = relationship("Medicine")
+    batch = relationship("MedicineBatch")
+    branch = relationship("Branch")
+    user = relationship("User")
+
+
+class StockTransfer(Base):
+    __tablename__ = "stock_transfers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    transfer_number = Column(String(60), unique=True, nullable=False)
+    from_branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
+    to_branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False)
+    from_batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=True)
+    batch_number = Column(String(80), default="")
+    expiry_date = Column(Date, nullable=True)
+    quantity = Column(Integer, nullable=False)
+    status = Column(String(30), default="completed")
+    notes = Column(String(255), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+
+    from_branch = relationship("Branch", foreign_keys=[from_branch_id])
+    to_branch = relationship("Branch", foreign_keys=[to_branch_id])
+    medicine = relationship("Medicine")
+    creator = relationship("User")
+
+
+class ShortageRequest(Base):
+    """Out-of-stock / shortage demand log (سجل النواقص) with customer callback tracking."""
+    __tablename__ = "shortage_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=True)
+    item_name = Column(String(160), nullable=False)
+    customer_name = Column(String(140), default="")
+    customer_phone = Column(String(40), default="")
+    requested_qty = Column(Integer, default=1, nullable=False)
+    notes = Column(String(255), default="")
+    status = Column(String(20), default="open", index=True)  # open, ordered, fulfilled, cancelled
+    recorded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
+    created_at = Column(DateTime, default=local_now, index=True)
+    fulfilled_at = Column(DateTime, nullable=True)
+
+    branch = relationship("Branch")
+    medicine = relationship("Medicine")
+    recorder = relationship("User", foreign_keys=[recorded_by])

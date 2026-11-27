@@ -23,8 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy import DateTime, text, update, select  # noqa: E402
 
-from app import clock  # noqa: E402
-from app.database import IS_SQLITE, engine  # noqa: E402
+from app.core import clock  # noqa: E402
+from app.core.database import IS_SQLITE, engine  # noqa: E402
 from app.models import Base  # noqa: E402
 
 MARKER = "tz_shift_hours"

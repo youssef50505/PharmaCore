@@ -1,4 +1,4 @@
-"""app.safe_upgrade: backup first, then upgrade; a stopped migration leaves data alone and says so."""
+"""app.modules.platform.safe_upgrade: backup first, then upgrade; a stopped migration leaves data alone and says so."""
 import os
 import sys
 import tempfile
@@ -12,8 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from alembic import command  # noqa: E402
 from sqlalchemy import inspect, text  # noqa: E402
 
-from app import database as dbm, db_constraints as dc, safe_upgrade as su  # noqa: E402
-from app.database import Base  # noqa: E402
+from app.core import database as dbm, db_constraints as dc
+from app.modules.platform import safe_upgrade as su  # noqa: E402
+from app.core.database import Base  # noqa: E402
 from app import models  # noqa: E402,F401
 from sqlalchemy import create_engine  # noqa: E402
 
@@ -139,7 +140,7 @@ class SafeUpgradeTests(unittest.TestCase):
 
     def test_failed_backup_stops_before_any_change(self):
         self.legacy_db(stamp="0003_payroll_month_locks")
-        import app.safe_upgrade as mod
+        import app.modules.platform.safe_upgrade as mod
         orig = mod.create_backup_file
         mod.create_backup_file = lambda: (_ for _ in ()).throw(OSError("disk full"))
         try:

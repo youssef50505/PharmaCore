@@ -12,12 +12,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, AuditLog, SystemSetting, User, WorkSession  # noqa: E402
-from app.seed import seed_database  # noqa: E402
-from app import sessions as S  # noqa: E402
-from app import clock
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.modules.auth import sessions as S  # noqa: E402
+from app.core import clock
 from support import login_headers  # noqa: E402
 
 
@@ -213,7 +213,7 @@ class ReportUnionTests(unittest.TestCase):
             db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d, source="manual",
                               check_in=datetime.combine(d, time(12, 0)), check_out=datetime.combine(d, time(14, 0))))
             db.commit()
-            from app.routers.attendance_report import build_report
+            from app.modules.hr.api.attendance_report import build_report
             admin = db.query(User).filter(User.role == "admin").first()
             rep = build_report(db, admin, d.strftime("%Y-%m"), None, 10)
             emp = [e for e in rep["employees"] if e["user_id"] == u.id][0]
@@ -225,7 +225,7 @@ class ReportUnionTests(unittest.TestCase):
 
 class AttendancePdfLayoutTests(unittest.TestCase):
     def test_wide_attendance_pdf_is_landscape_and_narrow_reports_stay_portrait(self):
-        from app.services import build_pdf_report
+        from app.shared.services import build_pdf_report
         wide = build_pdf_report("t", "s", [f"h{i}" for i in range(14)], [["x"] * 14], lang="ar")
         narrow = build_pdf_report("t", "s", ["a", "b", "c"], [["x"] * 3], lang="ar")
         import re

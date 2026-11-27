@@ -14,11 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import security as sec  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core import security as sec  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import RotaEntry  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 def login(c, u, p):
@@ -90,7 +90,7 @@ class RaceRotaAcrossWorkersTests(RaceRotaTests):
     """Same bursts with the per-process WRITE_LOCK disabled, standing in for several PostgreSQL workers."""
 
     def run(self, result=None):
-        with mock.patch("app.routers.rota.WRITE_LOCK", contextlib.nullcontext(), create=True):
+        with mock.patch("app.modules.hr.api.rota.WRITE_LOCK", contextlib.nullcontext(), create=True):
             return super().run(result)
 
 

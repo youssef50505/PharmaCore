@@ -10,7 +10,7 @@ existing installations instead of `upgrade`. Every later schema change is a new 
 """
 from alembic import op
 
-from app.database import Base
+from app.core.database import Base
 from app import models  # noqa: F401
 
 revision = "0001_baseline"

@@ -15,11 +15,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import security as sec  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core import security as sec  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import AdvanceInstallment, AuditLog, EmployeeAdvance  # noqa: E402
-from app.seed import seed_database  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 def login(c, u, p):
@@ -116,7 +116,7 @@ class RaceAdvanceAcrossWorkersTests(RaceAdvanceTests):
     only the advisory lock stands between two skips."""
 
     def run(self, result=None):
-        with mock.patch("app.routers.advances.WRITE_LOCK", contextlib.nullcontext()):
+        with mock.patch("app.modules.hr.api.advances.WRITE_LOCK", contextlib.nullcontext()):
             return super().run(result)
 
 

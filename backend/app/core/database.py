@@ -1,0 +1,76 @@
+import os
+import threading
+from pathlib import Path
+from app.core.envvars import env_int
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker, declarative_base
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+DATA_DIR = Path(os.getenv("PHARMACORE_DATA_DIR") or (BASE_DIR / "data"))
+BACKUP_DIR = Path(os.getenv("PHARMACORE_BACKUP_DIR") or (BASE_DIR / "backups"))
+for _d in (DATA_DIR, BACKUP_DIR):
+    try:
+        _d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass  # read-only filesystem (e.g. Vercel serverless)
+
+DB_PATH = DATA_DIR / "pharmacore.db"
+DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DB_PATH.as_posix()}")
+
+IS_SQLITE = DATABASE_URL.startswith("sqlite")
+def engine_options(is_sqlite: bool) -> dict:
+    """Engine settings. PostgreSQL gets bounded connects and a recycled pool so a database restart,
+    a failover or an idle-killing firewall costs one retry instead of a wedged request: pool_pre_ping
+    replaces dead connections, pool_recycle retires old ones, connect_timeout and pool_timeout stop
+    a request from hanging forever when the database is down. Tunable by environment variable."""
+    if is_sqlite:
+        return {"connect_args": {"check_same_thread": False, "timeout": 30}, "pool_pre_ping": True}
+    return {
+        "connect_args": {"connect_timeout": env_int("PHARMACORE_DB_CONNECT_TIMEOUT", 10, minimum=1)},
+        "pool_pre_ping": True,
+        "pool_recycle": env_int("PHARMACORE_DB_POOL_RECYCLE", 1800, minimum=1),
+        "pool_size": env_int("PHARMACORE_DB_POOL_SIZE", 10, minimum=1),
+        "max_overflow": env_int("PHARMACORE_DB_MAX_OVERFLOW", 20, minimum=0),
+        "pool_timeout": env_int("PHARMACORE_DB_POOL_TIMEOUT", 30, minimum=1),
+    }
+
+
+engine = create_engine(DATABASE_URL, future=True, **engine_options(IS_SQLITE))
+
+# Process-wide write lock for SQLite atomic sections (PostgreSQL relies on SELECT FOR UPDATE)
+WRITE_LOCK = threading.RLock()
+
+
+class _NoopLock:
+    def __enter__(self):
+        return None
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+PROCESS_WRITE_LOCK = WRITE_LOCK if IS_SQLITE else _NoopLock()
+
+if IS_SQLITE:
+    @event.listens_for(engine, "connect")
+    def set_sqlite_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=15000")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA cache_size=-64000")
+        cursor.execute("PRAGMA temp_store=MEMORY")
+        cursor.execute("PRAGMA mmap_size=268435456")
+        cursor.close()
+
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
+Base = declarative_base()
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

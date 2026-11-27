@@ -18,7 +18,7 @@ Revises: 0005_bonus_unique_idempotency
 from alembic import op
 import sqlalchemy as sa
 
-from app.migration_helpers import real_fk_name
+from app.core.migration_helpers import real_fk_name
 
 revision = "0006_register_missing_fks"
 down_revision = "0005_bonus_unique_idempotency"

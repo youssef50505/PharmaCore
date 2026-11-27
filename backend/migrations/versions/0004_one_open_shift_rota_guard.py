@@ -16,7 +16,7 @@ Take a backup first. Rollback: `alembic downgrade 0003_payroll_month_locks` drop
 from alembic import op
 import sqlalchemy as sa
 
-from app import db_constraints as dc
+from app.core import db_constraints as dc
 
 revision = "0004_one_open_shift_rota_guard"
 down_revision = "0003_payroll_month_locks"

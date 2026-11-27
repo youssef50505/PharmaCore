@@ -12,7 +12,7 @@ Before this runs on real data: take a backup (docs/migrations.md), run it on a c
 `python scripts/money_totals.py` before and after. Rollback: `alembic downgrade 0011_money_numeric`
 (converts back to FLOAT, values stay as they are) or restore the backup.
 """
-from app.migration_helpers import convert_money_columns
+from app.core.migration_helpers import convert_money_columns
 
 revision = "0012_money_numeric_rest"
 down_revision = "0011_money_numeric"

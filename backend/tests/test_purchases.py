@@ -13,11 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine, MedicineBatch, Notification, PurchaseOrder, Supplier, SupplierPayment  # noqa: E402
-from app.seed import seed_database  # noqa: E402
-from app import clock
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.core import clock
 
 LOGINS = {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123"),
           "assistant": ("assistant", "assist123"), "cashier": ("cashier", "cash123")}
@@ -322,7 +322,7 @@ class PurchaseTests(unittest.TestCase):
         self.assertEqual(self.receive(po2, 3, batch="DUP-2").status_code, 200)
 
     def test_15_payment_terms_parsing(self):
-        from app.services import payment_terms_days
+        from app.shared.services import payment_terms_days
         self.assertEqual(payment_terms_days("Net 30"), 30)
         self.assertEqual(payment_terms_days("Net 45"), 45)
         self.assertEqual(payment_terms_days("Cash on Delivery"), 0)

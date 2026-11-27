@@ -23,7 +23,7 @@ from sqlalchemy.engine import make_url
 BACKEND = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND))
 
-from app.pg_restore_errors import restore_failure  # noqa: E402
+from app.modules.platform.pg_restore_errors import restore_failure  # noqa: E402
 
 
 def tool(name: str) -> str:

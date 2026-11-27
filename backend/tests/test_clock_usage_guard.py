@@ -1,4 +1,4 @@
-"""Backend code must use app.clock (pharmacy timezone), never the server clock.
+"""Backend code must use app.core.clock (pharmacy timezone), never the server clock.
 
 date.today() / datetime.now() follow the server timezone (UTC in Docker and Vercel), so between
 22:00 and 24:00 UTC (midnight to 2 AM in Cairo) they give the wrong day: expense dates, expiry
@@ -18,12 +18,12 @@ class ClockUsageGuard(unittest.TestCase):
         found = {}
         for p in sorted(APP.rglob("*.py")):
             rel = p.relative_to(APP).as_posix()
-            if rel == "clock.py":
+            if p.name == "clock.py":
                 continue
             hits = [i for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if PATTERN.search(line)]
             if hits:
                 found[rel] = hits
-        self.assertEqual(found, {}, "use app.clock.today()/now() instead (file: line numbers)")
+        self.assertEqual(found, {}, "use app.core.clock.today()/now() instead (file: line numbers)")
 
 
 if __name__ == "__main__":
