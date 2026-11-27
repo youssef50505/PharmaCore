@@ -85,6 +85,19 @@ class PgBackupUnitTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self._restore_with(1, "pg_restore: warning: errors ignored on restore: 1\n")
 
+    def test_pg_dump_file_is_owner_only(self):
+        import stat
+        dest = TMP / "dump_perm.dump"
+
+        def fake_run(cmd, **kw):
+            dest.write_bytes(b"PGDMP")
+            dest.chmod(0o644)  # what pg_dump leaves under a normal umask
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(backups.subprocess, "run", side_effect=fake_run):
+            backups.pg_dump_to(dest)
+        self.assertEqual(stat.S_IMODE(dest.stat().st_mode) & 0o077, 0)
+
     def test_pg_inspect_reads_the_table_of_contents(self):
         with mock.patch.object(backups.subprocess, "run",
                                return_value=subprocess.CompletedProcess([], 0, TOC, "")):

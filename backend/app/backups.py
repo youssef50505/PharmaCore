@@ -200,6 +200,10 @@ def pg_dump_to(dest: Path) -> None:
     """Consistent snapshot of the live PostgreSQL database (pg_dump custom format)."""
     url, env = _pg_conn()
     _run_pg(["pg_dump", "--format=custom", "--file", str(dest), url], env=env)
+    try:
+        os.chmod(dest, 0o600)  # a dump holds every record: server user only
+    except OSError:
+        pass
 
 
 def pg_restore_from(source: Path) -> None:
