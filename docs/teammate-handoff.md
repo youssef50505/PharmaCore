@@ -209,9 +209,9 @@ Also in my lane, not fixed (low risk): POST /api/notifications/scan can be run b
 
 # Money columns still FLOAT (medicines, stock, POS, customers lanes)
 
-`0005_money_numeric` converted the employee/finance money columns to NUMERIC. These stay `Float` because they belong to other lanes. Owner approved Float to Numeric for all money (so this is wanted, only the owner of these tables should do it).
+`0006_money_numeric` converted the employee/finance money columns to NUMERIC. These stay `Float` because they belong to other lanes. Owner approved Float to Numeric for all money (so this is wanted, only the owner of these tables should do it).
 
-How to convert them: in `backend/app/models.py` change `Column(Float, ...)` to `Column(Money, ...)` (2 decimals) or `Column(Price, ...)` (4 decimals, per-unit price or cost); add the `(table, column, scale)` rows to a new revision modelled on `migrations/versions/0005_money_numeric.py`; rehearse with `scripts/money_totals.py` before and after (totals must match), on SQLite and PostgreSQL, with a backup first. `asdecimal=False` keeps Python floats, so routers and the API do not change.
+How to convert them: in `backend/app/models.py` change `Column(Float, ...)` to `Column(Money, ...)` (2 decimals) or `Column(Price, ...)` (4 decimals, per-unit price or cost); add the `(table, column, scale)` rows to a new revision modelled on `migrations/versions/0006_money_numeric.py`; rehearse with `scripts/money_totals.py` before and after (totals must match), on SQLite and PostgreSQL, with a backup first. `asdecimal=False` keeps Python floats, so routers and the API do not change.
 
 | Table | Columns | Suggested type |
 |---|---|---|
