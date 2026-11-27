@@ -365,3 +365,11 @@
 
 ## #298 — أداء التقارير وموجز المالك
 - تسريع موجز المالك والتحليلات على البيانات الكبيرة + سكريبتات seed وقياس أداء.
+
+## #302 — صحة النظام (System Health)
+- `GET /api/admin/system-status` (المالك بس): حجم قاعدة البيانات، آخر نسخة احتياطية، عدد أخطاء السيرفر في آخر 24 ساعة، وحالة الـ migrations. أخطاء السيرفر بتتسجل في الـ audit بنوع `SERVER_ERROR` فالعدّاد بيفضل بعد إعادة التشغيل. لوحة المالك في صفحة الأمان.
+- `PHARMACORE_LOG_FORMAT=json` بيطلّع سطر JSON لكل لوج (ts, level, logger, message, request_id, exception) لأدوات زي Loki و Datadog و CloudWatch. الافتراضي نص عادي. `PHARMACORE_LOG_LEVEL` لمستوى اللوج.
+
+## #301 #300 — فحوصات الدمج المحلية
+- `scripts/verify.sh`: أمر واحد بيشغل كل الفحوصات: pytest ملف لكل process، ولو `PHARMACORE_TEST_PG` متظبط يشغل المجموعة على PostgreSQL، وبعدها frontend tsc و vitest و build، وسموك e2e. `--skip-e2e` يتخطى e2e. تفاصيل في `docs/TESTING.md`.
+- #300: مساعد login في e2e بيجبر الواجهة إنجليزي بعد ما الافتراضي بقى عربي.
