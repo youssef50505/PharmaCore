@@ -4,6 +4,9 @@ pydantic array."""
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from .requestctx import current_request_id
 
 _MESSAGES = {
     "missing": "هذا الحقل مطلوب",
@@ -51,8 +54,20 @@ def format_validation_errors(errors) -> dict:
 
 
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    return JSONResponse(status_code=422, content=format_validation_errors(exc.errors()))
+    content = format_validation_errors(exc.errors())
+    content["request_id"] = current_request_id()
+    return JSONResponse(status_code=422, content=content)
+
+
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    """Same JSON shape as the default handler, plus the request id for support lookups."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "request_id": current_request_id()},
+        headers=getattr(exc, "headers", None),
+    )
 
 
 def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)

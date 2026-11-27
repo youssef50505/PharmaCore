@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .backups import run_scheduled_backup_if_due
 from .errors import register_error_handlers
+from .requestctx import RequestContextMiddleware, current_request_id
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
 from .routers import admin, advances, attendance_report, core, leaves, operations, owner_kpi, quick_switch, rota, session_hours, sessions_api, setup, shifts
@@ -168,6 +169,7 @@ app.add_middleware(
 )
 
 app.add_middleware(SessionAttributionMiddleware)
+app.add_middleware(RequestContextMiddleware)
 app.include_router(core.router, dependencies=[Depends(branch_scope)])
 app.include_router(operations.router, dependencies=[Depends(branch_scope)])
 app.include_router(admin.router, dependencies=[Depends(branch_scope)])
@@ -192,8 +194,11 @@ register_error_handlers(app)
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Every API error answers JSON. The traceback goes to the server log, never to the client."""
-    logger.exception("unhandled error on %s %s", request.method, request.url.path)
-    return JSONResponse(status_code=500, content={"detail": "Internal server error. Please try again."})
+    logger.exception("unhandled error on %s %s rid=%s", request.method, request.url.path, current_request_id())
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "حصلت خطأ في السيرفر. حاول تاني. (Internal server error)", "request_id": current_request_id()},
+    )
 
 
 @app.get("/api/health")
