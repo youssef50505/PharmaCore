@@ -30,6 +30,10 @@ so they stay at the `docs/` root until those references are updated.
 - 📌 [Security and production](security-production.md)
 - Related: [Login throttle review](reviews/login-throttle-review.md)
 
+## governance/
+- 📌 [Owner decisions](OWNER-DECISIONS.md): the four open owner calls (LICENSE, code-signing certificate, default palette, ETA credentials) and what happens if they stay unanswered
+- [Contributing](../CONTRIBUTING.md): branch, PR and CI rules, including the protected `main` checks
+
 ## product/
 - [Features overview](product/features-overview.md), 📌 [Owner quick start](owner-quick-start.md) (linked from the in-app help)
 - 📌 [Clinical dataset: pharmacist review](product/clinical-dataset-review.md) (generated; interaction, look-alike, allergy and condition rules with sources and sign-off sheet)

@@ -9,7 +9,7 @@
 ## أول مرة: نزّل المشروع (clone)
 
 ```bash
-git clone https://github.com/kerolosmichelle/PharmaCore.git
+git clone https://github.com/youssef50505/PharmaCore.git
 cd PharmaCore
 ```
 

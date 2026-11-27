@@ -23,6 +23,7 @@ from app.models import (
     Sale,
     SaleReturn,
     Shift,
+    ShiftCorrection,
     ShiftHandover,
     ShiftMember,
     SupplierPayment,
@@ -45,6 +46,7 @@ from app.core import clock
 router = APIRouter()
 
 CASH_OUT_CATEGORIES = {"utilities", "maintenance", "other", "rent", "marketing", "supplies", "transport"}
+CORRECTION_TYPES = {"cash_adjustment", "drawer_short", "drawer_over", "other"}
 DEFAULT_CASH_OUT_THRESHOLD = "200"
 
 
@@ -54,6 +56,13 @@ class ShiftCashOut(BaseModel):
     description: str = Field(min_length=3, max_length=255)
     amount: float = Field(gt=0, le=1_000_000, allow_inf_nan=False)
     reference_no: str = Field(default="", max_length=80)
+
+
+class ShiftCorrectionIn(BaseModel):
+    """An owner's administrative correction on a closed shift: a signed cash amount and a written reason."""
+    correction_type: str = "cash_adjustment"
+    adjustment_amount: float = Field(ge=-1_000_000, le=1_000_000, allow_inf_nan=False)
+    reason: str = Field(min_length=3, max_length=255)
 
 
 def _branch_for(user: User, branch_id: Optional[int], db: Session) -> int:
@@ -453,6 +462,98 @@ def shift_summary(shift_id: int, db: Session = Depends(get_db), current_user: Us
     if shift.status != "closed":
         raise HTTPException(status_code=400, detail="The shift is still open.")
     return _slip(db, shift, _figures(db, shift), _name(shift.closer), True)
+
+
+def _correction_out(c: ShiftCorrection) -> dict:
+    return {
+        "id": c.id,
+        "shift_id": c.shift_id,
+        "correction_type": c.correction_type,
+        "adjustment_amount": money_float(D(c.adjustment_amount)),
+        "reason": c.reason,
+        "created_by": _name(c.creator),
+        "created_at": c.created_at.isoformat() if c.created_at else None,
+    }
+
+
+@router.get("/api/shifts/{shift_id}/corrections")
+def list_shift_corrections(shift_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Corrections recorded on a shift, newest first, with their net effect on the drawer."""
+    if not can_see_shift_figures(current_user):
+        raise HTTPException(status_code=403, detail="You are not allowed to see shift corrections.")
+    shift = db.query(Shift).filter(Shift.id == shift_id).first()
+    if not shift:
+        raise HTTPException(status_code=404, detail="Shift not found.")
+    if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
+        raise HTTPException(status_code=403, detail="This shift belongs to another branch.")
+    rows = (
+        db.query(ShiftCorrection)
+        .options(joinedload(ShiftCorrection.creator))
+        .filter(ShiftCorrection.shift_id == shift.id)
+        .order_by(ShiftCorrection.created_at.desc(), ShiftCorrection.id.desc())
+        .all()
+    )
+    net = sum((D(r.adjustment_amount) for r in rows), D(0))
+    return {
+        "shift_id": shift.id,
+        "status": shift.status,
+        "count": len(rows),
+        "net_adjustment": money_float(net),
+        "corrections": [_correction_out(r) for r in rows],
+    }
+
+
+@router.post("/api/shifts/{shift_id}/corrections")
+def add_shift_correction(
+    shift_id: int,
+    payload: ShiftCorrectionIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Owner only: record an administrative correction on a closed shift.
+
+    The shift's expected/counted/difference figures are never rewritten; the correction is an extra line so the
+    books can be explained later without reopening the shift (a reopen unlocks the drawer and clears the count).
+    """
+    if not can_see_expected_cash(current_user):
+        raise HTTPException(status_code=403, detail="Only the owner can record corrections on a closed shift.")
+    kind = (payload.correction_type or "cash_adjustment").strip()
+    if kind not in CORRECTION_TYPES:
+        raise HTTPException(status_code=400, detail=f"Unknown correction type. Use one of: {', '.join(sorted(CORRECTION_TYPES))}.")
+    reason = payload.reason.strip()
+    if len(reason) < 3:
+        raise HTTPException(status_code=400, detail="A correction needs a reason (at least 3 characters).")
+    with WRITE_LOCK:
+        shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
+        if not shift:
+            raise HTTPException(status_code=404, detail="Shift not found.")
+        if shift.status != "closed":
+            raise HTTPException(status_code=400, detail="Corrections apply to closed shifts only. Close the shift first.")
+        amount = money_float(D(payload.adjustment_amount))
+        correction = ShiftCorrection(
+            shift_id=shift.id,
+            branch_id=shift.branch_id,
+            correction_type=kind,
+            adjustment_amount=amount,
+            reason=reason,
+            created_by=current_user.id,
+            created_at=clock.now(),
+        )
+        db.add(correction)
+        db.flush()
+        log_audit(
+            db,
+            "SHIFT_CORRECTION_ADDED",
+            "shift",
+            str(shift.id),
+            f"{kind} {amount:+.2f} EGP on closed shift #{shift.id}: {reason}. "
+            f"Shift figures unchanged (expected {shift.expected_cash}, counted {shift.counted_cash}, difference {shift.difference}).",
+            user=current_user,
+            severity="warning",
+        )
+        db.commit()
+        db.refresh(correction)
+    return _correction_out(correction)
 
 
 @router.get("/api/shifts")
