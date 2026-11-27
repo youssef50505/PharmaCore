@@ -20,6 +20,7 @@ from ..models import (
     PurchaseOrder,
     Sale,
     SaleItem,
+    SaleReturn,
     Shift,
     ShiftMember,
     StockMovement,
@@ -1438,6 +1439,7 @@ def _serialize_sale(sale: Sale) -> dict:
                 "unit_cost": it.unit_cost,
                 "discount_amount": it.discount_amount,
                 "line_total": it.line_total,
+                "returned_quantity": sum(r.quantity for r in it.return_items),
             }
             for it in sale.items
         ],
@@ -1479,6 +1481,8 @@ def refund_sale(
         owner = db.query(Sale.branch_id).filter(Sale.id == sale_id).first()
         if owner and not in_own_branch(current_user, owner[0]):
             raise HTTPException(status_code=404, detail="Sale not found.")  # another branch's invoice is not visible to staff
+        if db.query(SaleReturn.id).filter(SaleReturn.sale_id == sale_id).first():
+            raise HTTPException(status_code=400, detail="This invoice already has returns. Use a return for the rest.")
         # Atomic compare-and-swap prevents concurrent double-refund stock inflation!
         res = db.execute(
             update(Sale)

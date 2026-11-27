@@ -13,7 +13,7 @@ from typing import Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .models import Sale, StockMovement
+from .models import Medicine, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement
 from .services import D
 
 ZERO = Decimal("0")
@@ -44,6 +44,8 @@ def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
         db.query(Sale.branch_id, Sale.payment_method, Sale.total_amount, Sale.tax_amount, Sale.total_cost)
         .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
         .filter(Sale.status == "refunded", day >= lo, day < hi)
+        # an invoice settled through returns is booked per return below (refund day = the day of each return)
+        .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists())
     )
     if branch_id:
         rq = rq.filter(Sale.branch_id == branch_id)
@@ -55,7 +57,41 @@ def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
         row["tax"] += D(str(tax))
         row["cost"] += D(str(cost))
     out.extend(agg.values())
+    out.extend(_return_effects(db, lo, hi, branch_id))
     return out
+
+
+def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """One negative row per branch and payment method for the returns made in [lo, hi).
+    Tax is the returned share of the sale's tax; cost is what the returned items cost."""
+    q = db.query(SaleReturn).filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
+    if branch_id:
+        q = q.filter(SaleReturn.branch_id == branch_id)
+    agg: dict[tuple, dict] = {}
+    for ret in q.all():
+        sale = db.query(Sale).filter(Sale.id == ret.sale_id).first() if ret.sale_id else None
+        amount = D(str(ret.refund_amount))
+        tax = ZERO
+        if sale is not None and D(str(sale.total_amount)) > 0:
+            tax = D(str(sale.tax_amount)) * amount / D(str(sale.total_amount))
+        cost = ZERO
+        for ri in ret.items:
+            if ri.sale_item_id:
+                it = db.query(SaleItem).filter(SaleItem.id == ri.sale_item_id).first()
+                cost += D(str(it.unit_cost if it else 0)) * D(ri.quantity)
+            else:
+                med = db.query(Medicine).filter(Medicine.id == ri.medicine_id).first()
+                per_unit = D(str(med.purchase_price or 0)) if med else ZERO
+                if med and (ri.unit or "box") == "tablet":
+                    per_unit = per_unit / D(max(1, (med.strips_per_box or 1) * (med.tablets_per_strip or 1)))
+                cost += per_unit * D(ri.quantity)
+        method = ret.refund_method or "cash"
+        row = agg.setdefault((ret.branch_id, method), {"branch_id": ret.branch_id, "payment_method": method, "sign": -1, "count": 0, "total": ZERO, "tax": ZERO, "cost": ZERO})
+        row["count"] += 1
+        row["total"] += amount
+        row["tax"] += tax
+        row["cost"] += cost
+    return list(agg.values())
 
 
 def totals(rows: list[dict]) -> dict:

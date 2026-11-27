@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
 from ..guards import export_guard_dependency
-from ..models import AuditLog, Branch, Expense, Sale, Shift, SupplierPayment, User
+from ..models import AuditLog, Branch, Expense, Sale, SaleReturn, Shift, SupplierPayment, User
 from ..permissions import can_see_expected_cash
 from ..security import get_current_user
 from ..services import D, build_excel_report, build_pdf_report, money_float, money_round
@@ -54,6 +54,13 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         refunded = rq.all()
     refunds_total = sum((D(s.total_amount) for s in refunded), Decimal("0"))
     refunds_cash = sum((D(s.total_amount) for s in refunded if s.payment_method == "cash"), Decimal("0"))
+    # partial and stand-alone returns (return invoices) count on the day they were made
+    retq = db.query(SaleReturn).filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
+    if branch_id:
+        retq = retq.filter(SaleReturn.branch_id == branch_id)
+    returns_rows = retq.all()
+    refunds_total += sum((D(r.refund_amount) for r in returns_rows), Decimal("0"))
+    refunds_cash += sum((D(r.refund_amount) for r in returns_rows if r.refund_method == "cash"), Decimal("0"))
     cash_sales = by_method.get("cash", Decimal("0"))
 
     eq = db.query(Expense).filter(Expense.created_at >= lo, Expense.created_at < hi, Expense.category != "supplier_payment")
@@ -116,7 +123,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "invoices": len(sales), "gross": money_float(gross),
             "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(by_method.items())],
         },
-        "returns": {"count": len(refunded), "total": money_float(refunds_total), "cash": money_float(refunds_cash)},
+        "returns": {"count": len(refunded) + len(returns_rows), "total": money_float(refunds_total), "cash": money_float(refunds_cash)},
         "expenses": {"count": len(expenses), "total": money_float(expenses_total), "cash": money_float(expenses_cash),
                      "supplier_payments_total": money_float(supplier_total), "supplier_payments_cash": money_float(supplier_cash)},
         "net_sales": money_float(gross - refunds_total),

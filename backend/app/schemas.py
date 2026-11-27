@@ -392,3 +392,30 @@ class ShiftHandoverIn(BaseModel):
     counted_cash: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     difference_reason: str = Field(default="", max_length=255)
     notes: str = Field(default="", max_length=255)
+
+
+class ReturnLine(BaseModel):
+    sale_item_id: int
+    quantity: int = Field(gt=0)
+
+
+class SaleReturnCreate(BaseModel):
+    items: List[ReturnLine] = Field(min_length=1)
+    reason: str = ""
+
+
+class ReturnInvoiceLine(BaseModel):
+    medicine_id: int
+    quantity: int = Field(gt=0)
+    unit: str = "box"  # box or tablet
+    unit_price: Optional[float] = Field(default=None, ge=0)  # empty = current price
+    batch_id: Optional[int] = None  # put it back in this batch
+    batch_number: Optional[str] = None  # or open a new batch with these two
+    expiry_date: Optional[date] = None
+
+
+class ReturnInvoiceCreate(BaseModel):
+    branch_id: Optional[int] = None
+    items: List[ReturnInvoiceLine] = Field(min_length=1)
+    refund_method: str = "cash"
+    reason: str = ""
