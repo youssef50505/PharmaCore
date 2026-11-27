@@ -45,8 +45,8 @@ class MoneyNumericTests(unittest.TestCase):
         """Medicines, stock, sales and customers money columns stay Float until their owner converts them
         (docs/teammate-handoff.md). Nothing else may stay Float."""
         left = {f"{t.name}.{c.name}" for t in Base.metadata.tables.values() for c in t.columns if isinstance(c.type, Float)}
-        teammate_tables = ("medicines.", "medicine_batches.", "stock_movements.", "purchase_order_items.", "customers.", "sales.", "sale_items.")
-        not_money = {"leaves.hours", "login_throttle.last_failure", "users.overtime_limit_hours", "users.overtime_multiplier"}
+        teammate_tables = ("medicines.", "medicine_batches.", "stock_movements.", "purchase_order_items.", "customers.", "sales.", "sale_items.", "sale_returns.", "sale_return_items.")
+        not_money = {"leaves.hours", "login_throttle.last_failure", "revoked_tokens.expires_at", "users.overtime_limit_hours", "users.overtime_multiplier"}
         stray = [c for c in left if c not in not_money and not c.startswith(teammate_tables)]
         self.assertEqual(stray, [])
 
