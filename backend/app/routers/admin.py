@@ -700,6 +700,13 @@ def _hours(a: Attendance) -> float:
     return round(max((end - a.check_in).total_seconds(), 0) / 3600, 2)
 
 
+def _naive_utc(v: Optional[datetime]) -> Optional[datetime]:
+    # The browser sends ISO strings with a timezone; stored values are naive (see the timezone work item).
+    if v is not None and v.tzinfo is not None:
+        return v.astimezone(timezone.utc).replace(tzinfo=None)
+    return v
+
+
 def _attendance_row(a: Attendance) -> dict:
     return {
         "id": a.id,
@@ -889,14 +896,6 @@ def correct_attendance(
         raise HTTPException(status_code=409, detail="attendance_managed_by_sessions: this row is mirrored from a work session. Correct the session instead (POST /api/sessions/{id}/correct).")
     if current_user.role != "admin" and a.branch_id != current_user.branch_id:
         raise HTTPException(status_code=403, detail="You can only correct attendance in your own branch.")
-    if a.source == "session":
-        raise HTTPException(status_code=409, detail="session_row_use_sessions_correct")
-    def _naive_utc(v: Optional[datetime]) -> Optional[datetime]:
-        # The browser sends ISO strings with a timezone; stored values are naive local time.
-        if v is not None and v.tzinfo is not None:
-            return v.astimezone(timezone.utc).replace(tzinfo=None)
-        return v
-
     new_in = _naive_utc(payload.check_in) if payload.check_in is not None else a.check_in
     new_out = _naive_utc(payload.check_out) if payload.check_out is not None else a.check_out
     if new_in is None:
@@ -907,9 +906,8 @@ def correct_attendance(
     if new_out and new_out <= new_in:
         raise HTTPException(status_code=400, detail="Check-out must be after check-in.")
     day_start = datetime.combine(a.work_date, datetime.min.time())
-    if not (day_start - timedelta(hours=12) <= new_in <= day_start + timedelta(hours=36)):
-        raise HTTPException(status_code=400, detail="Times must belong to the record's day (night shifts may end the next morning).")
-    if new_out and new_out > day_start + timedelta(hours=36):
+    latest = day_start + timedelta(hours=36)
+    if not (day_start - timedelta(hours=12) <= new_in <= latest) or (new_out and new_out > latest):
         raise HTTPException(status_code=400, detail="Times must belong to the record's day (night shifts may end the next morning).")
     old = f"{a.check_in} -> {a.check_out}"
     a.check_in, a.check_out = new_in, new_out
@@ -1031,7 +1029,7 @@ def _sales_totals(db: Session, start: datetime, end: datetime, branch_id: Option
         q = q.filter(Sale.branch_id == branch_id)
     sales = q.all()
     total = sum((D(s.total_amount) for s in sales), Decimal("0"))
-    profit = sum((D(s.total_amount) - D(s.total_cost) for s in sales), Decimal("0"))
+    profit = sum((D(s.total_amount) - D(s.tax_amount) - D(s.total_cost) for s in sales), Decimal("0"))
     return {"sales": total, "profit": profit, "count": len(sales)}
 
 
@@ -1062,7 +1060,7 @@ def reports_analytics(
         sales_q = sales_q.filter(Sale.branch_id == branch_id)
     # Only the three columns the totals and the daily series need: loading whole Sale rows made
     # the all-time report hydrate every sale as an ORM object (seconds at 200k sales).
-    sales = sales_q.with_entities(Sale.total_amount, Sale.total_cost, Sale.created_at).all()
+    sales = sales_q.with_entities(Sale.total_amount, Sale.tax_amount, Sale.total_cost, Sale.created_at).all()
 
     med_perf_q = in_period(
         db.query(
@@ -1164,7 +1162,7 @@ def reports_analytics(
     ]
 
     total_sales_dec = sum((D(s.total_amount) for s in sales), Decimal("0"))
-    total_profit_dec = sum((D(s.total_amount) - D(s.total_cost) for s in sales), Decimal("0"))
+    total_profit_dec = sum((D(s.total_amount) - D(s.tax_amount) - D(s.total_cost) for s in sales), Decimal("0"))
 
     result = {
         "summary": {
@@ -1191,7 +1189,7 @@ def reports_analytics(
             row = daily.get(s.created_at.date())
             if row is not None:
                 row["sales"] += D(s.total_amount)
-                row["profit"] += D(s.total_amount) - D(s.total_cost)
+                row["profit"] += D(s.total_amount) - D(s.tax_amount) - D(s.total_cost)
                 row["invoices"] += 1
         prev_avg = prev["sales"] / D(prev["count"]) if prev["count"] else Decimal("0")
         cur_avg = total_sales_dec / D(len(sales)) if sales else Decimal("0")
@@ -1255,7 +1253,7 @@ _AR_HEADERS = {
     "Payment Terms": "شروط الدفع", "Not due (EGP)": "غير مستحق (ج.م)", "1-30 days (EGP)": "1-30 يوم (ج.م)",
     "31-60 days (EGP)": "31-60 يوم (ج.م)", "61-90 days (EGP)": "61-90 يوم (ج.م)", "90+ days (EGP)": "أكثر من 90 يوم (ج.م)",
     "Total Due (EGP)": "إجمالي المستحق (ج.م)",
-    "Contact": "المسؤول", "Phone": "الهاتف", "Payment Terms": "شروط الدفع", "Balance Due (EGP)": "المستحق (ج.م)",
+    "Contact": "المسؤول", "Phone": "الهاتف", "Balance Due (EGP)": "المستحق (ج.م)",
 }
 _AR_TITLES = {
     "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
@@ -1583,7 +1581,7 @@ def export_report(
                 nm(s.cashier, "full_name_en", "full_name_ar"),
                 val(s.payment_method),
                 f"{s.total_amount:.2f}",
-                f"{money_float(D(s.total_amount) - D(s.total_cost)):.2f}",
+                f"{money_float(D(s.total_amount) - D(s.tax_amount) - D(s.total_cost)):.2f}",
                 val(s.status),
             ]
             for s in q.limit(SALES_EXPORT_CAP).all()
