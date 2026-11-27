@@ -7,12 +7,12 @@ Method: `pip list --outdated` on the pinned set, `npm outdated`, `npm audit`, `p
 
 | Item | From | To | Security fix | Risk | PR |
 | --- | --- | --- | --- | --- | --- |
-| FastAPI + Starlette | older | 0.165.0 + 1.7.0 | Yes (14 Starlette advisories to 0) | Medium, full suite passed | #350 (old fork) |
+| FastAPI + Starlette | previous pins | 0.165.0 + 1.7.0 | Yes (14 Starlette advisories to 0) | Medium, full suite passed | #350 (old fork) |
 | Backend minors | see requirements.txt | cryptography 50.0.2, PyJWT 2.15.1, psycopg2-binary 2.9.13, python-multipart 0.0.34, SQLAlchemy 2.0.58, pydantic 2.14.4, uvicorn 0.54.0 | Partly (patch releases) | Low | #361 (old fork) |
-| Vite + plugin-react | 7 | 8 / 6 | No | Medium, build and e2e checked | #364 (old fork) |
-| lucide-react | 0.x | 1.x | No | Low, icon names checked by build | #5 |
+| Vite + plugin-react | 6 / 4 | 8 / 6 | No | Medium, build and e2e checked | #364 (old fork) |
+| lucide-react | 0.511 | 1.x | No | Low, icon names checked by build | #5 |
 | recharts | 2 | 3 | No | Medium, about +28 KB bundle | #6 |
-| TypeScript | 5 | 7 | No | Low, added `src/vite-env.d.ts` | #7 |
+| TypeScript | 5.8 | 7 | No | Low, added `src/vite-env.d.ts` | #7 |
 | reportlab | 4.4 | 5.1.2 | No | Medium, Arabic payslip PDF compared pixel for pixel, identical | #9 |
 | Python runtime (CI, backend Docker) | 3.11 | 3.12 | No | Low | #8 |
 
