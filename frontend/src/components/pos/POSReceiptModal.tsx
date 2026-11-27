@@ -4,6 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { formatDate, formatNum } from '../../i18n';
 import { na } from '../../na';
 import { SaleRecord } from '../../types';
+import { getDesktopBridge } from '../../desktop';
 
 const RECEIPT_PAY_LABELS: Record<string, { ar: string; en: string }> = {
   cash: { ar: 'نقدي', en: 'Cash' },
@@ -39,9 +40,25 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   const payInfo = RECEIPT_PAY_LABELS[sale.payment_method];
   const payLabel = payInfo ? L(payInfo.ar, payInfo.en) : sale.payment_method;
 
-  const triggerPrint = () => {
-    if (onPrint) onPrint(copies);
-    else window.print();
+  const triggerPrint = async () => {
+    if (onPrint) {
+      onPrint(copies);
+      return;
+    }
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      try {
+        const cfg = await bridge.getConfig();
+        if (cfg.silentPrint) {
+          const res = await bridge.printSilent({ deviceName: cfg.printerName || undefined, copies });
+          if (res.ok) return;
+          notify(res.error || L('تعذرت الطباعة الصامتة، جاري فتح نافذة الطباعة', 'Silent print failed, opening dialog'), 'info');
+        }
+      } catch {
+        // fall back to window.print()
+      }
+    }
+    window.print();
   };
 
   return (

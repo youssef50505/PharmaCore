@@ -1,0 +1,68 @@
+{
+  "name": "pharmacore-desktop",
+  "version": "2.0.0",
+  "description": "PharmaCore ERP Commercial Desktop Application (Electron + FastAPI + PostgreSQL 16 / SQLite WAL)",
+  "main": "dist/main.js",
+  "private": true,
+  "scripts": {
+    "ensure:electron": "node scripts/ensure-electron.cjs",
+    "build": "tsc -p tsconfig.json",
+    "prestart": "node scripts/ensure-electron.cjs",
+    "start": "tsc -p tsconfig.json && electron .",
+    "prepack": "node scripts/ensure-electron.cjs",
+    "pack": "tsc -p tsconfig.json && electron-builder --dir",
+    "dist:win": "node scripts/ensure-electron.cjs && tsc -p tsconfig.json && electron-builder --win nsis"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0",
+    "typescript": "^5.8.0"
+  },
+  "build": {
+    "appId": "com.pharmacore.desktop",
+    "productName": "PharmaCore ERP",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../frontend/dist",
+        "to": "frontend"
+      },
+      {
+        "from": "../backend",
+        "to": "backend",
+        "filter": [
+          "**/*",
+          "!.venv/**",
+          "!**/__pycache__/**",
+          "!data/*.db*",
+          "!backups/*",
+          "!tests/**"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

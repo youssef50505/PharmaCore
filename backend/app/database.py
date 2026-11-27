@@ -6,8 +6,8 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
-BACKUP_DIR = BASE_DIR / "backups"
+DATA_DIR = Path(os.getenv("PHARMACORE_DATA_DIR") or (BASE_DIR / "data"))
+BACKUP_DIR = Path(os.getenv("PHARMACORE_BACKUP_DIR") or (BASE_DIR / "backups"))
 for _d in (DATA_DIR, BACKUP_DIR):
     try:
         _d.mkdir(parents=True, exist_ok=True)

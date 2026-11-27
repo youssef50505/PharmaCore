@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Save, Languages, ShieldCheck, Check, X, Sun, Moon } from 'lucide-react';
+import { Save, Languages, ShieldCheck, Check, X, Sun, Moon, Monitor, Printer, FolderOpen, Wifi } from 'lucide-react';
 import { apiRequest } from '../api';
 import { shrinkImage } from '../components/MedImage';
 import { useApp } from '../context/AppContext';
 import { useAbortSignal, useMountSignal } from '../useAbortSignal';
 import { useSubmitGuard } from '../useSubmitGuard';
 import { translate } from '../i18n';
+import { DesktopConfig, DesktopPrinterInfo, getDesktopBridge } from '../desktop';
 
 const SHARED_DEVICE_TOGGLES = [
   { key: 'shared_device_mode', en: 'Shared device mode', ar: 'وضع الجهاز المشترك', hintEn: 'One computer: login = check-in, logout/switch/idle lock = check-out', hintAr: 'جهاز واحد: الدخول = حضور، والخروج أو التبديل أو القفل = انصراف' },
@@ -118,6 +119,42 @@ export const SettingsPage: React.FC = () => {
   const t = (k: string) => translate(lang, k);
 
   const [drivers, setDrivers] = useState<any[]>([]);
+  const desktopBridge = getDesktopBridge();
+  const [desktopCfg, setDesktopCfg] = useState<DesktopConfig | null>(null);
+  const [printers, setPrinters] = useState<DesktopPrinterInfo[]>([]);
+  const [lanProbe, setLanProbe] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [savingDesktop, setSavingDesktop] = useState(false);
+
+  useEffect(() => {
+    if (!desktopBridge) return;
+    desktopBridge.getConfig().then(setDesktopCfg).catch(() => {});
+    desktopBridge.listPrinters().then(setPrinters).catch(() => {});
+  }, []);
+
+  const saveDesktopConfig = async () => {
+    if (!desktopBridge || !desktopCfg) return;
+    setSavingDesktop(true);
+    try {
+      const saved = await desktopBridge.saveConfig(desktopCfg);
+      setDesktopCfg(saved);
+      notify(lang === 'ar' ? 'تم حفظ إعدادات تطبيق الديسكتوب' : 'Desktop settings saved');
+    } catch (err: any) {
+      notify(err?.message || 'Error saving desktop config', 'error');
+    } finally {
+      setSavingDesktop(false);
+    }
+  };
+
+  const testLanServer = async () => {
+    if (!desktopBridge || !desktopCfg?.lanServerUrl) return;
+    const res = await desktopBridge.checkConnection(desktopCfg.lanServerUrl);
+    setLanProbe({
+      ok: res.ok,
+      msg: res.ok
+        ? (lang === 'ar' ? `متصل بنجاح (${res.latencyMs ?? 0} مللي ثانية)` : `Connected (${res.latencyMs ?? 0} ms)`)
+        : (res.detail || (lang === 'ar' ? 'تعذر الاتصال بالسيرفر' : 'Cannot reach server')),
+    });
+  };
   const [drvName, setDrvName] = useState('');
   const [drvPhone, setDrvPhone] = useState('');
   const loadDrivers = () => apiRequest<any[]>('/api/drivers', { signal: getMountSignal() }).then(setDrivers).catch(() => {});
@@ -536,6 +573,112 @@ export const SettingsPage: React.FC = () => {
             </div>
           ))}
         </div>
+      </div>
+
+      {/* Desktop, Thermal Printer & LAN Multi-POS Card */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-6">
+        <div className="flex items-center gap-2 mb-1">
+          <Monitor className="w-5 h-5 text-teal-700" />
+          <h3 className="font-bold text-slate-900">
+            {lang === 'ar' ? 'تطبيق الديسكتوب والطابعة الحرارية والشبكة (LAN Multi-POS)' : 'Desktop App, Thermal Printer & LAN Server'}
+          </h3>
+        </div>
+        {!desktopBridge || !desktopCfg ? (
+          <p className="text-xs text-slate-500">
+            {lang === 'ar'
+              ? 'أنت تعمل الآن من المتصفح. عند تشغيل نسخة الديسكتوب (start-desktop.bat أو ملف التنصيب .exe) تتفعل هنا الطباعة الحرارية الصامتة 80mm ووضع الشبكة لربط عدة أجهزة كاشير بقاعدة PostgreSQL 16.'
+              : 'Running in web browser mode. Open the Electron Desktop app (start-desktop.bat or .exe installer) to configure silent 80mm thermal printing and LAN PostgreSQL 16 Multi-POS mode.'}
+          </p>
+        ) : (
+          <div className="space-y-4 mt-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block">
+                <span className="font-semibold text-slate-700 block mb-1">{lang === 'ar' ? 'وضع التشغيل' : 'Connection Mode'}</span>
+                <select
+                  value={desktopCfg.mode}
+                  onChange={(e) => setDesktopCfg({ ...desktopCfg, mode: e.target.value === 'lan' ? 'lan' : 'local' })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                >
+                  <option value="local">{lang === 'ar' ? 'محلي مستقل (Local Standalone + محرك مدمج)' : 'Local Standalone (Embedded Engine)'}</option>
+                  <option value="lan">{lang === 'ar' ? 'شبكة محلية LAN (ربط بسيرفر PostgreSQL 16 رئيسي)' : 'LAN Multi-POS Client (Connect to Central PG16 Server)'}</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="font-semibold text-slate-700 block mb-1">
+                  <Printer className="w-3.5 h-3.5 inline me-1" />
+                  {lang === 'ar' ? 'الطابعة الحرارية (80mm / 58mm)' : 'Thermal Receipt Printer'}
+                </span>
+                <select
+                  value={desktopCfg.printerName}
+                  onChange={(e) => setDesktopCfg({ ...desktopCfg, printerName: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                >
+                  <option value="">{lang === 'ar' ? 'الطابعة الافتراضية للنظام' : 'System Default Printer'}</option>
+                  {printers.map((p) => (
+                    <option key={p.name} value={p.name}>{p.displayName}{p.isDefault ? ' ★' : ''}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {desktopCfg.mode === 'lan' ? (
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="flex-1 min-w-[220px]">
+                  <span className="font-semibold text-slate-700 block mb-1">{lang === 'ar' ? 'عنوان السيرفر الرئيسي على الشبكة' : 'Central Server URL'}</span>
+                  <input
+                    dir="ltr"
+                    value={desktopCfg.lanServerUrl}
+                    onChange={(e) => setDesktopCfg({ ...desktopCfg, lanServerUrl: e.target.value })}
+                    placeholder="http://192.168.1.100:8000"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </label>
+                <button type="button" onClick={testLanServer} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-bold cursor-pointer">
+                  <Wifi className="w-4 h-4 text-teal-700" />
+                  {lang === 'ar' ? 'فحص الاتصال' : 'Test Connection'}
+                </button>
+                {lanProbe && (
+                  <span className={`font-bold ${lanProbe.ok ? 'text-emerald-700' : 'text-rose-600'}`}>{lanProbe.msg}</span>
+                )}
+              </div>
+            ) : (
+              <label className="block">
+                <span className="font-semibold text-slate-700 block mb-1">{lang === 'ar' ? 'رابط قاعدة البيانات الاختياري (اتركه فارغاً لـ SQLite WAL المحلي)' : 'Optional PostgreSQL URL (leave empty for local SQLite WAL)'}</span>
+                <input
+                  dir="ltr"
+                  value={desktopCfg.databaseUrl}
+                  onChange={(e) => setDesktopCfg({ ...desktopCfg, databaseUrl: e.target.value })}
+                  placeholder="postgresql://pharmacore:pass@127.0.0.1:5432/pharmacore"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </label>
+            )}
+            <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200/80 cursor-pointer">
+              <span className="font-semibold text-slate-800">
+                {lang === 'ar' ? 'طباعة صامتة فورية للإيصال بدون نافذة تأكيد (Silent 80mm Print)' : 'Silent instant receipt printing (no print dialog)'}
+              </span>
+              <input
+                type="checkbox"
+                className="w-4 h-4 accent-teal-700"
+                checked={desktopCfg.silentPrint}
+                onChange={(e) => setDesktopCfg({ ...desktopCfg, silentPrint: e.target.checked })}
+              />
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={saveDesktopConfig} disabled={savingDesktop} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold cursor-pointer disabled:opacity-60">
+                <Save className="w-4 h-4" />
+                {lang === 'ar' ? 'حفظ إعدادات الديسكتوب' : 'Save Desktop Settings'}
+              </button>
+              <button type="button" onClick={() => desktopBridge.openPath('backups')} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-bold cursor-pointer">
+                <FolderOpen className="w-4 h-4 text-teal-700" />
+                {lang === 'ar' ? 'فتح مجلد النسخ الاحتياطي' : 'Open Backups Folder'}
+              </button>
+              <button type="button" onClick={() => desktopBridge.openPath('logs')} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-bold cursor-pointer">
+                <FolderOpen className="w-4 h-4 text-slate-500" />
+                {lang === 'ar' ? 'مجلد السجلات' : 'Logs Folder'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
