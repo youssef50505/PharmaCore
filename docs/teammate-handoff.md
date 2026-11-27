@@ -198,3 +198,8 @@ Shared fix already on main: `apiRequest` times out, passes caller aborts through
 
 - `new Date().toISOString().slice(0, 10)` (or `.slice(0, 7)`) gives the UTC day. In Egypt (UTC+2, UTC+3 in summer time) it returns yesterday between 00:00 and 02:00/03:00, and the previous month on the 1st. Use `localIsoDate()` / `localIsoMonth()` from `frontend/src/localDate.ts`. Already fixed on the Reports page. Still present in: `AdvancesPage.tsx` (advance_date default), `EmployeesPage.tsx` (today), `HoursPage.tsx` (default month, so the hours page opens on last month during the first hours of the 1st), `MedicinesPage.tsx` and `SuppliersPage.tsx` (expiry defaults, harmless).
 - Analytics `most_sold` / `least_sold` / category `units` add `SaleItem.quantity` across units, so a tablet sale counts like a whole box. Ranking is skewed toward loose-tablet products. Needs a decision on the unit shown (boxes plus loose tablets, as the product movement card does).
+
+## Found by the backup/upload review (teammate area: medicines CSV import, `POST /api/medicines/import/csv`)
+- The upload is read fully (`await file.read()`) before the 5 MB check, so a huge body is held in memory first. Read in chunks or cap with a Content-Length/body limit (Caddy already caps /api at 20 MB).
+- `float()` accepts `nan` and `inf`, and they pass the `< 0` checks, so a CSV can store a NaN or infinite price. Reject non-finite values.
+- No file-type check beyond UTF-8 decoding; fine for CSV, but there is no row-count cap.
