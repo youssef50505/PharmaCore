@@ -49,6 +49,7 @@ EXACT: dict[str, str] = {
     "This branch already has an open shift.": "الفرع ده عنده شفت مفتوح بالفعل.",
     "A member of this shift is already in another open shift.": "في عضو من الشفت ده موجود في شفت مفتوح تاني.",
     "Only the owner, shift manager or pharmacist opens a shift.": "بس المالك أو مدير الشفت أو الدكتور الصيدلي يقدروا يفتحوا شفت.",
+    "Permission denied. You do not have permission to open a shift.": "صلاحياتك لا تسمح بفتح شيفت.",
     "You are not allowed to close the shift.": "مش مسموح ليك تقفل الشفت.",
     "You are not allowed to hand over the drawer.": "مش مسموح ليك تسلم الدرج.",
     "Only the person responsible for the drawer can hand it over.": "بس المسؤول عن الدرج يقدر يسلمه.",

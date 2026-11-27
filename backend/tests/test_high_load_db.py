@@ -314,8 +314,11 @@ class HighLoadDbTests(unittest.TestCase):
 
     def test_alembic_0013_single_head_roundtrip_and_zero_index_drift(self):
         cfg = _alembic_cfg()
-        heads = ScriptDirectory.from_config(cfg).get_heads()
-        self.assertEqual(heads, ["0013_high_load_indexes"])
+        script = ScriptDirectory.from_config(cfg)
+        heads = script.get_heads()
+        self.assertEqual(len(heads), 1, f"Expected single Alembic head, got {heads}")
+        revisions = {rev.revision for rev in script.walk_revisions()}
+        self.assertIn("0013_high_load_indexes", revisions)
 
         own = create_engine(f"sqlite:///{(TMP / 'alembic_0013.db').as_posix()}")
         try:
