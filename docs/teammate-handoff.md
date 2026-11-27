@@ -184,6 +184,8 @@ Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backen
 - No optimistic locking anywhere: two people editing the same record (branch, employee, expense, medicine) means the last save silently wins. A fix needs a version or `updated_at` column and an `If-Match` style check, so it is a stored-data change. Not done.
 - Dashboard, Inventory and Customers pages load once on open and never refetch after another user's change; only the bell badge is now refreshed (focus and every 60 s). Those pages belong to teammate areas (inventory, customers) or are large; a shared "refetch on focus" hook would fix them.
 
+## Drawer and refund hooks in POS core (done by lane C, #388)
+- `core.py` `refund_sale` (`POST /api/sales/{id}/refund`): added one check at the top, staff (not owner) get 404 for a sale outside their branch, using `in_own_branch`. Before, the router branch guard could not see the sale id in the path, so a pharmacist of one branch could refund another branch's invoice. Nothing else in the POS refund changed.
 ## Network resilience in teammate pages (found in the effect-cleanup and double-submit audit, nothing changed)
 
 Shared fix already on main: `apiRequest` times out, passes caller aborts through, and `useSubmitGuard` (`frontend/src/useSubmitGuard.ts`) blocks double submits. See `docs/network-resilience.md`.
