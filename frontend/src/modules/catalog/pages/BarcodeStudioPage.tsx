@@ -126,7 +126,7 @@ export const BarcodeStudioPage: React.FC = () => {
               </div>
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200">
                 <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'رمز QR الداخلي' : 'INTERNAL QR CODE'}</div>
-                {qrDataUrl && <img src={qrDataUrl} alt="Medicine QR" className="w-32 h-32" />}
+                {qrDataUrl && <img src={qrDataUrl} alt={pick('Medicine QR', 'QR الدواء')} className="w-32 h-32" />}
               </div>
             </div>
 
