@@ -2,8 +2,10 @@
 import os
 import sys
 import tempfile
+import contextlib
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_race_"))
@@ -88,6 +90,30 @@ class RaceUniqueCreateTests(unittest.TestCase):
 
     def test_shift_open_burst_leaves_one_open_shift(self):
         res = burst(lambda: self.c.post("/api/shifts/open", headers=self.h, json={"opening_cash": 100}))
+        codes = sorted(r.status_code for r in res)
+        self.assertNotIn(500, codes, codes)
+        self.assertEqual(codes.count(200), 1, codes)
+        self.assertEqual(count(Shift, Shift.status == "open"), 1)
+
+
+@unittest.skipUnless(os.environ.get("PHARMACORE_TEST_PG"), "set PHARMACORE_TEST_PG to a scratch postgres URL")
+class ShiftOpenAcrossWorkersTests(unittest.TestCase):
+    """WRITE_LOCK only serializes threads of one process. With several PostgreSQL workers the per-branch
+    advisory lock is the only guard, so run the burst with WRITE_LOCK disabled to stand in for other workers."""
+
+    @classmethod
+    def setUpClass(cls):
+        RaceUniqueCreateTests.setUpClass.__func__(cls)
+
+    def test_shift_open_burst_leaves_one_open_shift(self):
+        db = SessionLocal()
+        try:
+            db.query(Shift).filter(Shift.status == "open").update({"status": "closed"})
+            db.commit()
+        finally:
+            db.close()
+        with mock.patch("app.routers.shifts.WRITE_LOCK", contextlib.nullcontext()):
+            res = burst(lambda: self.c.post("/api/shifts/open", headers=self.h, json={"opening_cash": 50}), n=12)
         codes = sorted(r.status_code for r in res)
         self.assertNotIn(500, codes, codes)
         self.assertEqual(codes.count(200), 1, codes)
