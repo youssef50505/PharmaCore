@@ -31,14 +31,12 @@ jobs:
         run: |
           pip install ruff==0.14.4
           ruff check .
-      - name: Backend tests (one process per file, each uses its own temporary database)
+      # One process for the whole suite. tests/conftest.py binds one throwaway database, resets the backup
+      # folder, the login throttle and the export limiter before every module, so files do not leak into each other.
+      # This also saves ~200 interpreter and app start-ups compared with the old one-process-per-file loop.
+      - name: Backend tests (one pytest process, isolated per module by tests/conftest.py)
         working-directory: backend
-        run: |
-          set -e
-          for f in tests/test_*.py; do
-            echo "== $f"
-            python -m pytest "$f" -q
-          done
+        run: python -m pytest tests -q --durations=10
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
