@@ -17,6 +17,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
+from . import clock
 from .database import IS_SQLITE
 from .models import Medicine, MedicineBatch, Sale, SequenceCounter, SystemSetting
 
