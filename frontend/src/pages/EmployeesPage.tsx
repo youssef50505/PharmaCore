@@ -200,6 +200,7 @@ export const EmployeesPage: React.FC = () => {
 
   const openLeaveModal = async (u: any) => {
     setLeaveUser(u);
+    setLeaves([]);
     setLeaveForm({ date_from: today, date_to: today, kind: 'vacation', hours: 2, note: '' });
     try {
       setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${u.id}`));
