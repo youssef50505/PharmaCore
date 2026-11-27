@@ -80,11 +80,11 @@ describe('apiRequest', () => {
     await expect(apiRequest('/api/sales')).rejects.toThrow('"required"');
   });
 
-  it('falls back to a status message when the body is not JSON', async () => {
+  it('falls back to an Arabic status message when the body is not JSON', async () => {
     (fetch as any).mockResolvedValueOnce(
       new Response('oops', { status: 500, headers: { 'content-type': 'text/plain' } })
     );
-    await expect(apiRequest('/api/boom')).rejects.toThrow('Request failed (500)');
+    await expect(apiRequest('/api/boom')).rejects.toThrow('حصلت خطأ في السيرفر');
   });
 });
 
@@ -108,5 +108,20 @@ describe('stale 401 after a user switch', () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(401, { detail: 'Invalid authentication token.' })));
     await expect(apiRequest('/api/x')).rejects.toThrow();
     expect(getStoredToken()).toBeNull();
+  });
+
+  it('shows an Arabic message when the network is down', async () => {
+    (fetch as any).mockRejectedValueOnce(new TypeError('fetch failed'));
+    await expect(apiRequest('/api/x')).rejects.toThrow('مشكلة في الاتصال بالسيرفر');
+  });
+
+  it('falls back to an Arabic message on a 500 without detail', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(500, {}));
+    await expect(apiRequest('/api/x')).rejects.toThrow('حصلت خطأ في السيرفر');
+  });
+
+  it('keeps the server detail when it exists', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(400, { detail: 'الكمية غير كافية' }));
+    await expect(apiRequest('/api/x')).rejects.toThrow('الكمية غير كافية');
   });
 });

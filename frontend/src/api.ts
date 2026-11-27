@@ -30,10 +30,16 @@ export async function apiRequest<T = any>(
     if (activeUserId != null) headers['X-Active-User-Id'] = String(activeUserId);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    // network down / server unreachable: say it in Arabic, pages toast this message as-is
+    throw new Error('مشكلة في الاتصال بالسيرفر. اتأكد من الشبكة وحاول تاني.');
+  }
 
   if (res.status === 401 && token !== getStoredToken()) {
     // the answer belongs to a token that was replaced meanwhile (user switch or unlock): ignore it
@@ -63,12 +69,18 @@ export async function apiRequest<T = any>(
   }
 
   if (!res.ok) {
-    let msg = `Request failed (${res.status})`;
+    let msg = '';
     try {
       const data = await res.json();
       if (data?.detail) msg = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
     } catch {
       // ignore json parse error
+    }
+    if (!msg) {
+      // Arabic-friendly fallback when the server gave no readable detail
+      msg = res.status >= 500
+        ? 'حصلت خطأ في السيرفر. حاول تاني.'
+        : `فشل الطلب (${res.status}). حاول تاني.`;
     }
     throw new Error(msg);
   }
