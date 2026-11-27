@@ -617,3 +617,27 @@ class RotaEntry(Base):
     created_at = Column(DateTime, default=local_now)
 
     user = relationship("User", foreign_keys=[user_id])
+
+
+class CashOutRequest(Base):
+    """A drawer cash-out above the owner's threshold. It becomes an Expense only when the owner approves it,
+    so nothing pending ever moves the expected cash."""
+    __tablename__ = "cash_out_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shift_id = Column(Integer, ForeignKey("shifts.id"), nullable=False, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
+    category = Column(String(60), nullable=False)
+    description = Column(String(255), nullable=False)
+    amount = Column(Float, nullable=False)
+    reference_no = Column(String(80), default="")
+    requested_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    session_id = Column(Integer, nullable=True)
+    status = Column(String(20), default="pending", index=True)  # pending, approved, rejected, cancelled, expired
+    decided_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    decision_note = Column(String(255), default="")
+    expense_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=local_now)
+
+    requester = relationship("User", foreign_keys=[requested_by])

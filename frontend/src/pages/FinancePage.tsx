@@ -76,7 +76,7 @@ export const FinancePage: React.FC = () => {
   const tr = (en: string, arText: string) => (ar ? arText : en);
   const M = (v?: number | null) => money(v);
   const P = (v?: number | null) => formatPct(v, lang);
-  const catLabel: Record<string, [string, string]> = { rent: ['Rent', 'إيجار'], utilities: ['Utilities', 'مرافق وكهرباء'], salaries: ['Salaries', 'مرتبات'], maintenance: ['Maintenance', 'صيانة'], marketing: ['Marketing', 'تسويق'], other: ['Other', 'أخرى'], purchase: ['Purchases', 'مشتريات'], backup: ['Backup', 'نسخ احتياطي'] };
+  const catLabel: Record<string, [string, string]> = { rent: ['Rent', 'إيجار'], utilities: ['Utilities', 'مرافق وكهرباء'], salaries: ['Salaries', 'مرتبات'], maintenance: ['Maintenance', 'صيانة'], marketing: ['Marketing', 'تسويق'], other: ['Other', 'أخرى'], purchase: ['Purchases', 'مشتريات'], backup: ['Backup', 'نسخ احتياطي'], supplies: ['Supplies', 'مستلزمات'], transport: ['Transport', 'مواصلات وتوصيل'] };
   const methodLabel: Record<string, [string, string]> = { cash: ['Cash', 'كاش'], bank_transfer: ['Bank transfer', 'تحويل بنكي'], instapay: ['InstaPay', 'إنستاباي'], card: ['Card', 'كارت'], wallet: ['Wallet', 'محفظة'], credit: ['Credit', 'آجل'] };
   const lab = (m: Record<string, [string, string]>, k: string) => (m[k] ? tr(m[k][0], m[k][1]) : k);
 
