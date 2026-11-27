@@ -16,6 +16,27 @@ export function setActiveUserId(id: number | null) {
   activeUserId = id;
 }
 
+// Versions of records as this screen last loaded them (list responses carry an `etag` per row).
+// A later PUT/PATCH/DELETE of the same record sends it as If-Match, so the server refuses (412) when
+// someone else saved in between instead of silently overwriting their work.
+const etags = new Map<string, string>();
+export function clearEtags() {
+  etags.clear();
+}
+const ETAG_SOURCES: { list: RegExp; rows: (d: any) => any; item: (id: number | string) => string }[] = [
+  { list: /^\/api\/users$/, rows: (d) => d, item: (id) => `/api/users/${id}` },
+  { list: /^\/api\/branches$/, rows: (d) => d, item: (id) => `/api/branches/${id}` },
+  { list: /^\/api\/finance\/summary$/, rows: (d) => d?.expenses, item: (id) => `/api/finance/expenses/${id}` },
+];
+function rememberEtags(path: string, data: any) {
+  const clean = path.split('?')[0];
+  for (const src of ETAG_SOURCES) {
+    if (!src.list.test(clean)) continue;
+    const rows = src.rows(data);
+    if (Array.isArray(rows)) for (const r of rows) if (r && r.id != null && typeof r.etag === 'string') etags.set(src.item(r.id), r.etag);
+  }
+}
+
 export async function apiRequest<T = any>(
   path: string,
   options: RequestInit = {}
@@ -27,6 +48,12 @@ export async function apiRequest<T = any>(
     'Accept-Language': localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar',
     ...(options.headers as Record<string, string> | undefined),
   };
+  const method = (options.method || 'GET').toUpperCase();
+  const cleanPath = path.split('?')[0];
+  if (['PUT', 'PATCH', 'DELETE'].includes(method) && !Object.keys(headers).some((k) => k.toLowerCase() === 'if-match')) {
+    const tag = etags.get(cleanPath);
+    if (tag) headers['If-Match'] = tag;
+  }
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
     if (activeUserId != null) headers['X-Active-User-Id'] = String(activeUserId);
@@ -129,7 +156,12 @@ export async function apiRequest<T = any>(
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {
     try {
-      return (await res.json()) as T;
+      const data = await res.json();
+      if (method === 'GET') rememberEtags(path, data);
+      else if (method === 'DELETE') etags.delete(cleanPath);
+      else if (typeof data?.etag === 'string' && etags.has(cleanPath)) etags.set(cleanPath, data.etag);
+      else etags.delete(cleanPath);
+      return data as T;
     } catch {
       throw new Error('رد غير مفهوم من السيرفر. حاول تاني.');
     }
