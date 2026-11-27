@@ -36,8 +36,12 @@ so they stay at the `docs/` root until those references are updated.
 
 ## product/
 - [Features overview](product/features-overview.md), 📌 [Owner quick start](owner-quick-start.md) (linked from the in-app help)
+- 📌 [Clinical dataset: pharmacist review](product/clinical-dataset-review.md) (generated; interaction, look-alike, allergy and condition rules with sources and sign-off sheet)
 - [Software factory blueprint](product/software-factory-blueprint.md): FR/NFR, market benchmark and competitor analysis, desktop architecture
-- Roadmap: not written yet. Dedicated FR/NFR, competitor and roadmap pages can be split out of the blueprint under `product/`.
+- [Roadmap](product/roadmap.md): releases v0.9 → v1.3, exit criteria, owner decision gates
+- [FR/NFR traceability matrix](product/traceability-matrix.md): each requirement to module to test, plus the gap and drift registers
+- [Competitor analysis](product/competitor-analysis.md): Egyptian and international vendors, vendor claims marked unverified
+- [Public API design proposal](product/public-api-design.md): scoped API keys, awaiting owner approval before any code
 
 ## reviews/
 - Area reviews (from the former `docs/review/`): [auth-security](reviews/auth-security.md), [backend-core](reviews/backend-core.md), [backend-hr-finance](reviews/backend-hr-finance.md), [docs-tooling-deploy](reviews/docs-tooling-deploy.md), [frontend-pages](reviews/frontend-pages.md), [frontend-shared](reviews/frontend-shared.md), [inventory-suppliers-purchases](reviews/inventory-suppliers-purchases.md), [mobile](reviews/mobile.md), [sales-pos-returns-shifts](reviews/sales-pos-returns-shifts.md), [tests](reviews/tests.md)
@@ -45,6 +49,9 @@ so they stay at the `docs/` root until those references are updated.
 - [Resilience](reviews/resilience-review.md), [Search](reviews/search-review.md), [Data transfer](reviews/data-transfer-review.md), [Login throttle](reviews/login-throttle-review.md)
 - [Frontend hygiene audit](reviews/frontend-hygiene-audit.md), [i18n leftovers](reviews/i18n-leftovers.md), [Repo completeness audit](reviews/repo-completeness-audit.md)
 - 📌 [Performance review](performance-review.md), 📌 [Repo review](repo-review.md)
+
+## compliance/
+- [ETA e-receipt](compliance/eta-ereceipt.md): scope, builder, configuration, what the owner must supply, sandbox checks
 
 ## Assets
 - [erd/](erd/): ERD images per area

@@ -8,9 +8,12 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
 from app.modules.catalog.clinical import (
     check_cart_safety,
+    dataset_info,
+    find_lasa_matches,
     normalize_ingredient,
     normalize_strength,
     split_ingredients,
+    tall_man_name,
 )
 from app.core.database import get_db
 from app.modules.catalog.gs1 import parse_gs1_barcode
@@ -194,6 +197,44 @@ def check_clinical_safety(
         "info": sum(1 for a in alerts if a["severity"] == "info"),
     }
     return {"alerts": alerts, "summary": summary}
+
+
+@router.get("/api/clinical/dataset")
+def get_clinical_dataset_info(
+    current_user: User = Depends(require_roles(_CLINICAL_ROLES)),
+):
+    """Version, review status and cited sources of the clinical reference data."""
+    del current_user  # authenticated & role-checked via dependency
+    return dataset_info()
+
+
+@router.get("/api/clinical/lasa/{medicine_id}")
+def get_lasa_matches(
+    medicine_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(_CLINICAL_ROLES)),
+):
+    """Active catalog medicines whose generic name is confusable with this medicine's (FDA/ISMP list)."""
+    del current_user  # authenticated & role-checked via dependency
+    source = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail="Medicine not found.")
+    candidates = db.query(Medicine).filter(Medicine.is_active == True, Medicine.id != medicine_id).all()  # noqa: E712
+    matches = find_lasa_matches(source, candidates)
+    return {
+        "medicine_id": source.id,
+        "tall_man_name": tall_man_name(source.active_ingredient),
+        "matches": [
+            {
+                "id": m.id,
+                "name_en": m.name_en,
+                "name_ar": m.name_ar,
+                "active_ingredient": m.active_ingredient,
+                "tall_man_name": tall_man_name(m.active_ingredient),
+            }
+            for m in matches
+        ],
+    }
 
 
 @router.get("/api/clinical/parse-gs1")

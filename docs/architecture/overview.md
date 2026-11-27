@@ -151,3 +151,12 @@ sequenceDiagram
 The desktop shell under `desktop/src/` is split into modular subsystems (`config`, `logging`, `sidecar`, `server`, `hardware`, `backup`, `updater`, `window`, `ipc`). Commercial Windows builds freeze the FastAPI backend via PyInstaller (`pharmacore-engine.exe`) inside an NSIS `.exe` installer so pharmacy PCs need zero Python or Node.js. In **Local Mode**, the sidecar runs on loopback with SQLite WAL under `%APPDATA%/PharmaCore ERP/data`; in **LAN Multi-POS Mode**, terminals proxy `/api/*` directly to a dedicated PostgreSQL 16 pharmacy server.
 
 See the [Commercial desktop & hardware operations guide](../operations/desktop-guide.md) for packaging, LAN setup, 80mm/58mm silent thermal printing, ESC/POS cash drawer kick, GS1 2D barcode scanners, and `--safe-upgrade` recovery, plus [backup and restore](../restore-drill.md).
+
+## التوجيه والـ Deep Links
+
+الصفحة الحالية محفوظة في هاش العنوان (`#/pos`، `#/finance`) عن طريق `frontend/src/shared/lib/routeHash.ts`:
+
+- فتح لينك أو عمل refresh بيرجع لنفس الصفحة بدل الـ dashboard.
+- التنقل من القائمة بيستخدم `history.pushState`، فزرار الرجوع في المتصفح بيرجع للصفحة اللي قبلها.
+- لينك لصفحة مش مسموحة لدور المستخدم بيتم تجاهله ويفضل على صفحته الحالية (نفس حارس الصلاحيات في `App.tsx`).
+- تسجيل الخروج بيمسح الهاش، فالشخص اللي بعده على نفس الجهاز مش بيلاقي صفحة حد تاني.

@@ -736,7 +736,7 @@ export const POSPage: React.FC = () => {
       )}
 
       {tab === 'register' && (
-        <div className="flex items-center gap-1.5 flex-wrap" role="tablist" aria-label="open invoices">
+        <div className="flex items-center gap-1.5 flex-wrap" role="tablist" aria-label={pick('open invoices', 'فتح الفواتير')}>
           {liveTabs.map((x, i) => {
             const sn = x.snap || {};
             const c = (customers || []).find((cc: any) => cc.id === Number(sn.customerId));
@@ -870,7 +870,7 @@ export const POSPage: React.FC = () => {
               placeholder={L('العنوان (إلزامي للعميل المسجل)', 'Address (required for registered customer)')}
               className={`w-72 px-2 py-1 rounded-lg border bg-white text-xs ${selectedCustomer && !addr.trim() ? 'border-rose-400' : 'border-slate-200'}`}
             />
-            <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs font-bold" role="group" aria-label="order type">
+            <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs font-bold" role="group" aria-label={pick('order type', 'نوع الطلب')}>
               <button type="button" onClick={() => setOrderType('pickup')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'pickup' ? 'bg-teal-700 text-white' : 'bg-white text-slate-600'}`}>{L('استلام من الصيدلية', 'Pickup')}</button>
               <button type="button" onClick={() => setOrderType('delivery')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'delivery' ? 'bg-amber-600 text-white' : 'bg-white text-slate-600'}`}>{L('توصيل (Alt+D)', 'Delivery (Alt+D)')}</button>
             </div>
@@ -1266,7 +1266,7 @@ export const POSPage: React.FC = () => {
         qrSlot={
           receiptQrDataUrl ? (
             <div className="text-center">
-              <img src={receiptQrDataUrl} alt="ETA E-Receipt QR" className="w-24 h-24 mx-auto rounded" />
+              <img src={receiptQrDataUrl} alt={pick('ETA E-Receipt QR', 'QR الإيصال الإلكتروني')} className="w-24 h-24 mx-auto rounded" />
               <div className="text-[9px] font-mono text-slate-400 mt-0.5">ETA / TLV QR</div>
             </div>
           ) : undefined

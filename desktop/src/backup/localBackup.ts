@@ -10,7 +10,8 @@ export function listLocalBackups(backupDir: string): DesktopBackupEntry[] {
 
   const entries: DesktopBackupEntry[] = [];
   for (const name of fs.readdirSync(backupDir)) {
-    if (name.endsWith('.tmp') || name.startsWith('.')) continue;
+    // `.partial` is the engine's side file while a snapshot is being written; `.tmp` is ours.
+    if (name.endsWith('.tmp') || name.endsWith('.partial') || name.startsWith('.')) continue;
     const fullPath = path.join(backupDir, name);
     try {
       const stat = fs.statSync(fullPath);

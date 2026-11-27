@@ -92,7 +92,7 @@ describe('FinancePage expenses (Arabic)', () => {
   it('offers purchase and backup in the ledger filter', async () => {
     setup([EXP]);
     await screen.findByText('إيجار نوفمبر');
-    const sel = screen.getByLabelText('category filter');
+    const sel = screen.getByLabelText('تصفية التصنيف');
     expect(sel.querySelector('option[value="purchase"]')).not.toBeNull();
     expect(sel.querySelector('option[value="backup"]')).not.toBeNull();
   });
