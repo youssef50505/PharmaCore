@@ -137,7 +137,7 @@ These could not be checked offline and are the first things to test with real pr
 ## Part 2: submission queue (outbox)
 
 Code: `backend/app/modules/finance/einvoice_queue.py`, `einvoice_client.py`, `einvoice_signing.py`,
-`einvoice_worker.py`; tables `eta_outbox` and `eta_pos_chain` (migration `0015_eta_outbox`).
+`einvoice_worker.py`; tables `eta_outbox` and `eta_pos_chain` (migration `0018_eta_outbox`).
 
 How it runs
 

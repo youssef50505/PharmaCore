@@ -1,7 +1,7 @@
 """ETA e-receipt submission queue: eta_outbox and eta_pos_chain.
 
-Revision ID: 0015_eta_outbox
-Revises: 0014_pharmacy_innovations
+Revision ID: 0018_eta_outbox
+Revises: 0017_close_manual_alters
 Create Date: 2026-11-27
 
 Idempotent upgrade/downgrade (checks for the table before creating or dropping it).
@@ -9,8 +9,8 @@ Idempotent upgrade/downgrade (checks for the table before creating or dropping i
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0015_eta_outbox"
-down_revision = "0014_pharmacy_innovations"
+revision = "0018_eta_outbox"
+down_revision = "0017_close_manual_alters"
 branch_labels = None
 depends_on = None
 

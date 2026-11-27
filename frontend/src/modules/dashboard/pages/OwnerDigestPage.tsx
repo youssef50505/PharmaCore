@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { printPage } from '@/shared/lib/print';
 import { Printer, TrendingUp, TrendingDown, Wallet, PackageX, CalendarClock, Stamp, Banknote } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
@@ -80,7 +81,7 @@ export const OwnerDigestPage: React.FC = () => {
         </select>
         )}
         <button
-          onClick={() => window.print()}
+          onClick={() => printPage(lang)}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
         >
           <Printer className="w-4 h-4 text-teal-700" />

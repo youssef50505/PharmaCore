@@ -2,16 +2,31 @@ import { ipcMain, shell } from 'electron';
 import { exportBackupToDisk, listLocalBackups } from '../backup/localBackup';
 import { ConfigStore } from '../config/store';
 import {
+  buildCalibrationSlipEscPos,
+  buildCalibrationSlipHtml,
+  loadCalibration,
+  saveCalibration,
+} from '../hardware/calibration';
+import {
   buildTestReceiptHtml,
   listPrinters,
   openCashDrawer,
+  printRawEscPos,
   printReceiptHtml,
   printSilent,
 } from '../hardware/printer';
+import { diagnoseWedge } from '../hardware/scanner';
+import { ScannerCapture } from '../hardware/scannerCapture';
 import { readLogTail } from '../logging/logger';
 import { IPC_CHANNELS } from '../shared/channels';
-import { DesktopConfig } from '../shared/types';
-import { discoverLanServers, httpHealthCheck } from '../sidecar/health';
+import {
+  DesktopConfig,
+  DesktopPrinterCalibration,
+  DesktopReceiptMargins,
+  DesktopScannerSample,
+} from '../shared/types';
+import { discoverLanServers } from '../server/discovery';
+import { httpHealthCheck } from '../sidecar/health';
 import { SidecarManager } from '../sidecar/manager';
 import { DesktopUpdater } from '../updater/autoUpdater';
 import { WindowManager } from '../window/windowManager';
@@ -23,10 +38,33 @@ export interface IpcHandlerDeps {
   updater: DesktopUpdater;
   getLoopbackPort: () => number;
   appVersion: string;
+  /** Injected for tests; defaults to the real scanner capture bound to the main window. */
+  scannerCapture?: ScannerCapture;
 }
 
 export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   const { configStore, sidecar, windowManager, updater, getLoopbackPort, appVersion } = deps;
+  const userDataDir = (): string => configStore.getUserDataDirs().userData;
+
+  // The calibration profile stores the operator's measured gutters; paper width stays
+  // in desktop-config.json so there is exactly one source of truth for it.
+  const calibrationFor = (cfg: DesktopConfig): DesktopPrinterCalibration => {
+    const loaded = loadCalibration(userDataDir());
+    return { ...loaded.calibration, paperWidthMm: cfg.paperWidthMm };
+  };
+
+  const capture =
+    deps.scannerCapture ??
+    new ScannerCapture(
+      {
+        on: (event, listener) => windowManager.window?.webContents.on(event as never, listener as never),
+        removeListener: (event, listener) =>
+          windowManager.window?.webContents.removeListener(event as never, listener as never),
+        send: (channel, payload) => windowManager.window?.webContents.send(channel, payload),
+        isDestroyed: () => !windowManager.window || windowManager.window.isDestroyed(),
+      },
+      { channel: IPC_CHANNELS.SCANNER_SCAN }
+    );
 
   ipcMain.handle(IPC_CHANNELS.GET_CONFIG, () => configStore.loadConfig());
 
@@ -75,10 +113,17 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     async (
       _event,
       html: string,
-      opts?: { deviceName?: string; copies?: number; paperWidthMm?: 80 | 58; openDrawer?: boolean }
+      opts?: {
+        deviceName?: string;
+        copies?: number;
+        paperWidthMm?: 80 | 58;
+        openDrawer?: boolean;
+        margins?: Partial<DesktopReceiptMargins>;
+      }
     ) => {
       const cfg = configStore.loadConfig();
-      return printReceiptHtml(html, opts || {}, cfg);
+      const calibration = calibrationFor(cfg);
+      return printReceiptHtml(html, { ...(opts || {}), margins: opts?.margins ?? calibration.margins }, cfg);
     }
   );
 
@@ -173,5 +218,52 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   ipcMain.handle(IPC_CHANNELS.CHECK_FOR_UPDATES, async () => {
     const cfg = configStore.loadConfig();
     return updater.checkForUpdates(appVersion, cfg.updateFeedUrl);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.GET_PRINTER_CALIBRATION, () => {
+    return calibrationFor(configStore.loadConfig());
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.SAVE_PRINTER_CALIBRATION,
+    (_event, partial?: Partial<DesktopPrinterCalibration>) => {
+      const cfg = configStore.loadConfig();
+      const saved = saveCalibration(userDataDir(), { ...(partial || {}), paperWidthMm: cfg.paperWidthMm });
+      return { ...saved, paperWidthMm: cfg.paperWidthMm };
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.PRINT_CALIBRATION_SLIP,
+    async (_event, opts?: { deviceName?: string; paperWidthMm?: 80 | 58 }) => {
+      const cfg = configStore.loadConfig();
+      const calibration = calibrationFor({
+        ...cfg,
+        paperWidthMm: opts?.paperWidthMm === 58 ? 58 : opts?.paperWidthMm === 80 ? 80 : cfg.paperWidthMm,
+      });
+      const deviceName = (opts?.deviceName || cfg.printerName || '').trim() || undefined;
+      const context = { appVersion, printerName: deviceName };
+
+      if (calibration.rawMode) {
+        return printRawEscPos(buildCalibrationSlipEscPos(calibration, context), {
+          deviceName,
+          documentName: 'PharmaCore Calibration Slip',
+        });
+      }
+
+      return printReceiptHtml(
+        buildCalibrationSlipHtml(calibration, context),
+        { deviceName, paperWidthMm: calibration.paperWidthMm, margins: calibration.margins, openDrawer: false },
+        cfg
+      );
+    }
+  );
+
+  ipcMain.handle(IPC_CHANNELS.SCANNER_DIAGNOSE, (_event, samples?: DesktopScannerSample[]) => {
+    return diagnoseWedge(Array.isArray(samples) ? samples : []);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SCANNER_SET_CAPTURE, (_event, enabled?: boolean) => {
+    return enabled ? capture.enable() : capture.disable();
   });
 }

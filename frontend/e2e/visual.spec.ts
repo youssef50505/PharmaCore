@@ -20,16 +20,31 @@ async function loginAr(page: Page) {
   await expect(page.getByRole('navigation')).toBeVisible({ timeout: 30_000 });
 }
 
+// The "since hh:mm" lines carry the moment the demo database was created. Masking them is not enough:
+// the text width changes with the hour (it wraps differently), which moves the whole layout. Pin the
+// clock text itself to a fixed value so the layout is the same on every run.
+async function pinClockTimes(page: Page) {
+  await page.evaluate(() => {
+    const walker = document.createTreeWalker(document.querySelector('#main-content') ?? document.body, NodeFilter.SHOW_TEXT);
+    const re = /[\d\u0660-\u0669]{1,2}:[\d\u0660-\u0669]{2}(\s*[\u0635\u0645])?/g;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.nodeValue && re.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace(re, '\u0660\u0660:\u0660\u0660 \u0635');
+      re.lastIndex = 0;
+    }
+  });
+}
+
 // volatile regions masked per page: toasts everywhere; the audit log table on
 // security (every login appends a row); the current-month input on hours/payroll
-const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[] }[] = [
+const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[]; prepare?: (page: Page) => Promise<void> }[] = [
   // dashboard: seed sales are dated relative to today, so amounts, percentages,
   // the 7-day chart and its date range move daily -> mask them, compare layout/chrome
   { id: 'dashboard', nav: 'لوحة التحكم', mask: (p) => [p.locator('.recharts-wrapper'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.getByTestId('kpi-trend').locator('svg'), p.getByTestId('kpi-trend').getByText('→'), p.getByTestId('kpi-top-staff')] },
   { id: 'shifts', nav: 'الشفت والدرج', mask: () => [] },
   // hours/payroll: the demo seed stamps every attendance row with the moment the database was
-  // created (check_in=now), so the clock cells differ on every run -> mask them and the month input
-  { id: 'hours-payroll', nav: 'ساعات عملي', mask: (p) => [p.locator('input[type="month"]'), p.locator('table td.font-mono')] },
+  // created (check_in=now), so the clock cells and the "since hh:mm" lines of the who-is-working list differ
+  // on every run -> mask them and the month input
+  { id: 'hours-payroll', nav: 'ساعات عملي', mask: (p) => [p.locator('input[type="month"]'), p.locator('table td.font-mono'), p.getByText(/من\s+[\d\u0660-\u0669]{1,2}:[\d\u0660-\u0669]{2}/)], prepare: pinClockTimes },
   { id: 'security', nav: 'الأمان والنسخ الاحتياطي', mask: (p) => [p.locator('table'), p.getByTestId('first-day'), p.getByTestId('system-health')] },
   { id: 'employees', nav: 'الموظفون والورديات', mask: () => [] },
   { id: 'branches', nav: 'إدارة الفروع', mask: () => [] },
@@ -65,6 +80,10 @@ for (const vp of VIEWPORTS) {
       // not networkidle: dashboard polls every ~2s. Wait for the page heading, then let charts settle.
       await expect(page.locator('#main-content h2, #main-content h3').first()).toBeVisible({ timeout: 15_000 });
       await page.waitForTimeout(1500);
+      await p.prepare?.(page);
+      // park the pointer: after the nav click it sits over whatever is under the menu item (on mobile the
+      // sign-out button of hours-payroll), and the hover colour then flips the pixels from run to run
+      await page.mouse.move(0, 0);
       await expect(page).toHaveScreenshot(`${p.id}-${vp.name}-ar.png`, {
         ...SHOT,
         mask: [page.locator('[role="status"]'), ...p.mask(page)],

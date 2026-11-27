@@ -27,6 +27,7 @@ class Medicine(Base):
     __tablename__ = "medicines"
     __table_args__ = (
         Index("ix_medicines_ingredient_strength", "active_ingredient", "strength"),
+        Index("uq_medicines_gtin", "gtin", unique=True),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -49,11 +50,53 @@ class Medicine(Base):
     strips_per_box = Column(Integer, default=1)      # strips in one box (1 = not sold by strip)
     tablets_per_strip = Column(Integer, default=1)   # tablets/capsules in one strip (tablets per box if strips_per_box = 1)
     egs_tax_code = Column(String(60), default="")    # ETA EGS/GS1 tax code (e.g. EG-100001-...)
+    gtin = Column(String(14), nullable=True)   # GS1 GTIN-14 (zero padded) when the box has one; NULL otherwise
+    official_price = Column(Price, nullable=True)           # official public price (سعر الجمهور) from the price list; NULL = never loaded
+    official_price_updated_at = Column(DateTime, nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=local_now)
     updated_at = Column(DateTime, default=local_now, onupdate=local_now)
 
     batches = relationship("MedicineBatch", back_populates="medicine", cascade="all, delete-orphan")
+
+
+class CatalogImportRun(Base):
+    """One catalog import or price-list update (a preview that was applied). The file itself is not kept: its SHA-256 is."""
+    __tablename__ = "catalog_import_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    kind = Column(String(20), nullable=False, index=True)        # catalog | price_list
+    filename = Column(String(200), default="")
+    file_sha256 = Column(String(64), nullable=False, index=True)
+    options = Column(Text, default="{}")                          # JSON of what the owner chose
+    rows_total = Column(Integer, default=0)
+    created_count = Column(Integer, default=0)
+    updated_count = Column(Integer, default=0)
+    unchanged_count = Column(Integer, default=0)
+    skipped_count = Column(Integer, default=0)                    # errors + conflicts + unmatched + held
+    summary = Column(Text, default="{}")                          # JSON: counts and the first rows that were skipped
+    source_label = Column(String(160), default="")               # e.g. "EDA price list 2026-11"
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    username = Column(String(60), default="")
+    created_at = Column(DateTime, default=local_now, index=True)
+
+
+class MedicinePriceHistory(Base):
+    """Every change of an official or selling price made by an import: who, when, from which file, old and new."""
+    __tablename__ = "medicine_price_history"
+    __table_args__ = (Index("ix_price_history_medicine_created", "medicine_id", "created_at"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    medicine_id = Column(Integer, ForeignKey("medicines.id", ondelete="CASCADE"), nullable=False)
+    batch_id = Column(Integer, ForeignKey("medicine_batches.id", ondelete="SET NULL"), nullable=True)
+    field = Column(String(30), nullable=False)                    # official_price | selling_price | batch_selling_price
+    old_value = Column(Price, nullable=True)
+    new_value = Column(Price, nullable=False)
+    rule = Column(String(20), default="")                         # set | follows | capped | file
+    run_id = Column(Integer, ForeignKey("catalog_import_runs.id", ondelete="SET NULL"), nullable=True, index=True)
+    effective_date = Column(Date, nullable=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now, index=True)
 
 
 class MedicineImage(Base):

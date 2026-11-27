@@ -1,13 +1,17 @@
 import path from 'node:path';
 import { app } from 'electron';
 import { exportBackupToDisk } from './backup/localBackup';
+import { followEngineStatus } from './lifecycle/lanMonitor';
+import { createShutdown } from './lifecycle/shutdown';
+import { createEngineAlertHandler } from './window/notifier';
 import { ConfigStore, getActiveApiTarget } from './config/store';
 import { buildTestReceiptHtml, openCashDrawer, printReceiptHtml } from './hardware/printer';
 import { registerIpcHandlers } from './ipc/handlers';
 import { RotatingFileLogger, resolveLogFilePath } from './logging/logger';
 import { LoopbackServer } from './server/loopback';
+import { ServerMonitor } from './server/serverMonitor';
 import { SidecarManager } from './sidecar/manager';
-import { DesktopUpdater } from './updater/autoUpdater';
+import { DEFAULT_UPDATE_FEED_URL, DesktopUpdater } from './updater/autoUpdater';
 import { setupApplicationMenu } from './window/menu';
 import { TrayManager } from './window/tray';
 import { WindowManager } from './window/windowManager';
@@ -20,6 +24,7 @@ if (!app.requestSingleInstanceLock()) {
   let sidecar: SidecarManager | null = null;
   let loopback: LoopbackServer | null = null;
   let tray: TrayManager | null = null;
+  let serverMonitor: ServerMonitor | null = null;
 
   app.on('second-instance', () => windowManager?.showAndFocus());
 
@@ -34,9 +39,10 @@ if (!app.requestSingleInstanceLock()) {
 
     const desktopLogger = new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'desktop') });
     const backendLogger = new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'backend') });
+    configStore.loadConfig((message) => desktopLogger.warn(message));
     desktopLogger.info(`Starting PharmaCore ERP Desktop v${appVersion} (packaged=${app.isPackaged})`);
 
-    const updater = new DesktopUpdater();
+    const updater = new DesktopUpdater({ defaultFeedUrl: DEFAULT_UPDATE_FEED_URL });
     sidecar = new SidecarManager({
       isPackaged: app.isPackaged,
       resourcesPath: process.resourcesPath,
@@ -48,7 +54,10 @@ if (!app.requestSingleInstanceLock()) {
       backendLogger,
     });
 
+    // Watches the LAN server only while this PC is a terminal; the proxy answers fast when it is down.
+    serverMonitor = new ServerMonitor({ getTarget: () => getActiveApiTarget(configStore.loadConfig()) });
     loopback = new LoopbackServer({
+      monitor: serverMonitor,
       frontendDist,
       getApiTarget: () => getActiveApiTarget(configStore.loadConfig()),
       onError: (err) => desktopLogger.error(`Loopback server error: ${err.message}`),
@@ -61,6 +70,7 @@ if (!app.requestSingleInstanceLock()) {
     const restartEngine = async () => {
       try {
         await sidecar!.start(configStore.loadConfig());
+        if (windowManager?.isShowingSplash && (loopback?.port ?? 0) > 0) await windowManager.loadApp(loopback!.port);
         return { ok: true };
       } catch (err: unknown) {
         const error = err instanceof Error ? err.message : String(err);
@@ -87,7 +97,11 @@ if (!app.requestSingleInstanceLock()) {
       hasTray: () => Boolean(tray?.active),
     });
 
+    const followMonitor = followEngineStatus(serverMonitor);
+    const onEngineAlert = createEngineAlertHandler(() => windowManager?.showAndFocus());
     sidecar.onStatusChange((status) => {
+      followMonitor(status);
+      onEngineAlert(status);
       windowManager?.sendStatus(status);
       tray?.updateStatus(status);
     });
@@ -122,11 +136,22 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
 
-  app.on('before-quit', async () => {
+  const shutdown = createShutdown({
+    steps: [
+      { name: 'monitor', run: () => serverMonitor?.stop() },
+      { name: 'engine', run: () => sidecar?.stop() },
+      { name: 'loopback', run: () => loopback?.stop() },
+      { name: 'tray', run: () => tray?.destroy() },
+    ],
+    onError: (step, err) => console.error(`Shutdown step ${step} failed:`, err),
+  });
+
+  // Electron ignores async before-quit work: cancel the first quit, finish the shutdown, then quit again.
+  app.on('before-quit', (event) => {
     isQuitting = true;
-    await sidecar?.stop();
-    await loopback?.stop();
-    tray?.destroy();
+    if (shutdown.done) return;
+    event.preventDefault();
+    void shutdown.run().then(() => app.quit());
   });
 
   app.on('window-all-closed', () => {

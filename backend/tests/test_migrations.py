@@ -32,7 +32,7 @@ class MigrationTests(unittest.TestCase):
 
     def test_single_head_is_the_latest_revision(self):
         heads = ScriptDirectory.from_config(cfg()).get_heads()
-        self.assertEqual(heads, ["0014_pharmacy_innovations"])
+        self.assertEqual(len(heads), 1, heads)  # not pinned to a name: every new revision would otherwise touch this line
 
     def test_upgrade_creates_all_application_tables(self):
         # Migrate a private, empty database. The app engine is shared with other test modules when
@@ -47,7 +47,7 @@ class MigrationTests(unittest.TestCase):
             want = set(Base.metadata.tables.keys())
             self.assertTrue(want <= have, f"missing tables: {sorted(want - have)}")
             with own.connect() as conn:
-                self.assertEqual(conn.execute(text("SELECT version_num FROM alembic_version")).scalar(), "0014_pharmacy_innovations")
+                self.assertEqual(conn.execute(text("SELECT version_num FROM alembic_version")).scalar(), ScriptDirectory.from_config(cfg()).get_current_head())
             self._check_weekly_off(own)
         finally:
             own.dispose()

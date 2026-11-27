@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/config/store';
 import { RotatingFileLogger, resolveLogFilePath } from '../src/logging/logger';
 import { DesktopEngineStatus, UserDataDirs } from '../src/shared/types';
-import { discoverLanServers, httpHealthCheck } from '../src/sidecar/health';
+import { httpHealthCheck } from '../src/sidecar/health';
 import { SidecarManager } from '../src/sidecar/manager';
 
 class FakeChildProcess extends EventEmitter {
@@ -144,7 +144,8 @@ describe('SidecarManager binary resolution, env, safe_upgrade, and crash watchdo
       backendLogger: new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'backend') }),
       platform: 'win32',
       envSource: {},
-      healthCheckFn: async () => ({ ok: true, latencyMs: 5 }),
+      // Nothing answers before the engine is spawned (the manager checks that the port is free first).
+      healthCheckFn: async () => ({ ok: spawnedCalls.some((c) => c.args.includes('uvicorn')), latencyMs: 5 }),
       sleepFn: async () => {},
       spawnFn: (cmd, args) => {
         spawnedCalls.push({ cmd, args });
@@ -192,7 +193,7 @@ describe('SidecarManager binary resolution, env, safe_upgrade, and crash watchdo
       healthPollAttempts: 3,
       healthPollIntervalMs: 5,
       sleepFn: async () => {},
-      healthCheckFn: async () => ({ ok: true, latencyMs: 2 }),
+      healthCheckFn: async () => ({ ok: children.some((c) => !c.killed), latencyMs: 2 }),
       spawnFn: () => {
         const child = new FakeChildProcess(++pidCounter);
         children.push(child);
@@ -207,6 +208,7 @@ describe('SidecarManager binary resolution, env, safe_upgrade, and crash watchdo
     // Crash initial process + 3 restarted processes -> 4th crash hits maxRestarts=3 -> 'error'
     for (let i = 0; i < 4; i++) {
       const active = children[children.length - 1];
+      active.killed = true;
       active.emit('exit', 1, null);
       await new Promise((r) => setTimeout(r, 60));
     }
@@ -242,8 +244,8 @@ describe('SidecarManager binary resolution, env, safe_upgrade, and crash watchdo
   });
 });
 
-describe('Health check & LAN discovery', () => {
-  it('detects PharmaCore servers and filters out unrelated HTTP servers', async () => {
+describe('Engine health check', () => {
+  it('reads the system name from the health answer of any HTTP server', async () => {
     const pharmaServer = http.createServer((req, res) => {
       if (req.url === '/api/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -271,12 +273,8 @@ describe('Health check & LAN discovery', () => {
     expect(check.ok).toBe(true);
     expect(check.system).toBe('PharmaCore v1.0.1');
 
-    const discovered = await discoverLanServers(8000, {
-      hosts: [otherUrl, pharmaUrl],
-      timeoutMs: 1000,
-    });
-    expect(discovered).toHaveLength(1);
-    expect(discovered[0].url).toBe(pharmaUrl);
-    expect(discovered[0].system).toBe('PharmaCore v1.0.1');
+    // The unrelated server answers HTTP 200 too: engine health only proves the port answers.
+    // Telling PharmaCore apart from look-alikes is discovery's job (tests/discovery.test.ts).
+    expect((await httpHealthCheck(otherUrl, 2000)).system).toBe('Unrelated Router UI');
   });
 });

@@ -21,6 +21,41 @@ export function clampCopies(copies?: number): number {
   return Math.min(10, n);
 }
 
+export interface ReceiptMargins {
+  /** Unprintable/blank gutter on the left of the slip, in millimetres. */
+  leftMm: number;
+  rightMm: number;
+  topMm: number;
+  bottomMm: number;
+}
+
+export const DEFAULT_RECEIPT_MARGINS: ReceiptMargins = { leftMm: 0, rightMm: 0, topMm: 0, bottomMm: 0 };
+
+/** A counter slip wider gutter than this is almost always a mis-typed calibration value. */
+export const MAX_RECEIPT_MARGIN_MM = 15;
+
+function clampMarginMm(value: unknown, fallback = 0): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(MAX_RECEIPT_MARGIN_MM, Math.max(0, Math.round(n * 10) / 10));
+}
+
+export function normalizeMargins(input?: Partial<ReceiptMargins> | null): ReceiptMargins {
+  return {
+    leftMm: clampMarginMm(input?.leftMm),
+    rightMm: clampMarginMm(input?.rightMm),
+    topMm: clampMarginMm(input?.topMm),
+    bottomMm: clampMarginMm(input?.bottomMm),
+  };
+}
+
+/** Paper width minus the configured gutters, floored at 20mm so a slip always stays legible. */
+export function receiptPrintableWidthMm(paperWidthMm: 80 | 58 = 80, margins?: Partial<ReceiptMargins> | null): number {
+  const width = paperWidthMm === 58 ? 58 : 80;
+  const normalized = normalizeMargins(margins);
+  return Math.max(20, width - normalized.leftMm - normalized.rightMm);
+}
+
 export async function listPrinters(webContents: WebContents | null | undefined): Promise<DesktopPrinterInfo[]> {
   if (!webContents || webContents.isDestroyed()) {
     return [];
@@ -65,8 +100,14 @@ export async function printSilent(
   });
 }
 
-export function wrapReceiptHtml(html: string, paperWidthMm: 80 | 58 = 80): string {
+export function wrapReceiptHtml(
+  html: string,
+  paperWidthMm: 80 | 58 = 80,
+  margins?: Partial<ReceiptMargins> | null
+): string {
   const widthMm = paperWidthMm === 58 ? 58 : 80;
+  const m = normalizeMargins(margins);
+  const contentWidthMm = receiptPrintableWidthMm(widthMm, m);
   const thermalStyle = `<style id="pharmacore-thermal-page">
 @page { size: ${widthMm}mm auto; margin: 0; }
 html, body {
@@ -78,6 +119,10 @@ html, body {
   font-family: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
+}
+body {
+  padding: ${m.topMm}mm ${m.rightMm}mm ${m.bottomMm}mm ${m.leftMm}mm;
+  width: ${contentWidthMm}mm;
 }
 * { box-sizing: border-box; }
 </style>`;
@@ -150,10 +195,12 @@ export function buildTestReceiptHtml(paperWidthMm: 80 | 58 = 80, appVersion = '2
 </div>`;
 }
 
-const WIN32_RAW_PRINT_PS = `
+const WIN32_RAW_SPOOL_PS = `
 $ErrorActionPreference = 'Stop'
 $printerName = $env:PHARMACORE_PRINTER_NAME
 $b64 = $env:PHARMACORE_RAW_BYTES_B64
+$docName = $env:PHARMACORE_DOC_NAME
+if ([string]::IsNullOrWhiteSpace($docName)) { $docName = 'PharmaCore Raw Print' }
 if ([string]::IsNullOrWhiteSpace($b64)) { throw 'Missing raw ESC/POS payload' }
 if ([string]::IsNullOrWhiteSpace($printerName)) {
   Add-Type -AssemblyName System.Drawing
@@ -197,13 +244,13 @@ public class PharmaCoreRawSpooler {
     [DllImport("winspool.drv", SetLastError = true)]
     public static extern bool WritePrinter(IntPtr hPrinter, byte[] pBytes, int dwCount, out int dwWritten);
 
-    public static void SendRaw(string printerName, byte[] data) {
+    public static void SendRaw(string printerName, byte[] data, string docName) {
         IntPtr hPrinter = IntPtr.Zero;
         if (!OpenPrinter(printerName, out hPrinter, IntPtr.Zero)) {
             throw new Exception("OpenPrinter failed (" + Marshal.GetLastWin32Error() + ") for " + printerName);
         }
         try {
-            var di = new DOCINFOA { pDocName = "PharmaCore Cash Drawer", pDataType = "RAW" };
+            var di = new DOCINFOA { pDocName = string.IsNullOrWhiteSpace(docName) ? "PharmaCore Raw Print" : docName, pDataType = "RAW" };
             if (!StartDocPrinter(hPrinter, 1, di)) {
                 throw new Exception("StartDocPrinter failed (" + Marshal.GetLastWin32Error() + ")");
             }
@@ -225,8 +272,127 @@ public class PharmaCoreRawSpooler {
     }
 }
 "@
-[PharmaCoreRawSpooler]::SendRaw($printerName, $bytes)
+[PharmaCoreRawSpooler]::SendRaw($printerName, $bytes, $docName)
 `;
+
+export interface RawPrintDeps {
+  platform?: NodeJS.Platform;
+  execFileFn?: typeof execFile;
+  /** Unix only: writes the byte payload to this path instead of a temp file (tests). */
+  tempDir?: string;
+}
+
+export interface RawPrintOptions {
+  deviceName?: string;
+  copies?: number;
+  /** Spooler document name shown in the Windows print queue. */
+  documentName?: string;
+}
+
+const MAX_RAW_COPIES = 10;
+
+/**
+ * Send a raw byte payload to a Windows printer queue through the spooler's RAW
+ * datatype. This is the only way to deliver ESC/POS control bytes (cut, drawer
+ * kick, code page) without a printer driver interpreting them as text.
+ */
+function spoolWindowsRaw(
+  bytes: Buffer,
+  options: RawPrintOptions,
+  execFn: typeof execFile
+): Promise<{ ok: boolean; error?: string }> {
+  const encodedCommand = Buffer.from(WIN32_RAW_SPOOL_PS, 'utf16le').toString('base64');
+
+  return new Promise((resolve) => {
+    execFn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodedCommand],
+      {
+        timeout: 8000,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          PHARMACORE_PRINTER_NAME: (options.deviceName || '').trim(),
+          PHARMACORE_RAW_BYTES_B64: bytes.toString('base64'),
+          PHARMACORE_DOC_NAME: (options.documentName || '').trim(),
+        },
+      },
+      (err, _stdout, stderr) => {
+        if (err) {
+          const detail = (stderr || err.message || 'Raw print failed').trim();
+          resolve({ ok: false, error: detail });
+          return;
+        }
+        resolve({ ok: true });
+      }
+    );
+  });
+}
+
+function spoolUnixRaw(
+  bytes: Buffer,
+  options: RawPrintOptions,
+  execFn: typeof execFile,
+  tempDir?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const dir = tempDir || os.tmpdir();
+  const filePath = path.join(dir, `pharmacore-raw-${process.pid}-${Date.now()}.bin`);
+  try {
+    fs.writeFileSync(filePath, bytes);
+  } catch (err: unknown) {
+    return Promise.resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+
+  const args = ['-o', 'raw'];
+  const printer = (options.deviceName || '').trim();
+  if (printer) args.push('-d', printer);
+  args.push(filePath);
+
+  return new Promise((resolve) => {
+    execFn('lp', args, { timeout: 15000 }, (err, _stdout, stderr) => {
+      try {
+        fs.unlinkSync(filePath);
+      } catch {
+        // temp cleanup is best effort
+      }
+      if (err) {
+        resolve({ ok: false, error: (stderr || err.message || 'lp failed').trim() });
+        return;
+      }
+      resolve({ ok: true });
+    });
+  });
+}
+
+/**
+ * Print a raw ESC/POS byte stream. Windows goes through the spooler RAW datatype,
+ * Linux/macOS through `lp -o raw`. Copies are capped, and the payload is never
+ * reinterpreted as text on the way to the device.
+ */
+export async function printRawEscPos(
+  bytes: Buffer,
+  options: RawPrintOptions = {},
+  deps: RawPrintDeps = {}
+): Promise<{ ok: boolean; error?: string }> {
+  if (!bytes || bytes.length === 0) {
+    return { ok: false, error: 'Empty ESC/POS payload' };
+  }
+
+  const platform = deps.platform ?? process.platform;
+  const execFn = deps.execFileFn ?? execFile;
+  const copies = clampCopies(options.copies);
+  const cappedCopies = Math.min(MAX_RAW_COPIES, copies);
+
+  for (let copy = 0; copy < cappedCopies; copy += 1) {
+    const result =
+      platform === 'win32'
+        ? await spoolWindowsRaw(bytes, options, execFn)
+        : await spoolUnixRaw(bytes, options, execFn, deps.tempDir);
+    if (!result.ok) return result;
+  }
+
+  return { ok: true };
+}
 
 export interface CashDrawerDeps {
   platform?: NodeJS.Platform;
@@ -245,33 +411,11 @@ export async function openCashDrawer(
     };
   }
 
-  const execFn = deps.execFileFn ?? execFile;
-  const payload = buildCashDrawerKickBytes(0);
-  const encodedCommand = Buffer.from(WIN32_RAW_PRINT_PS, 'utf16le').toString('base64');
-
-  return new Promise((resolve) => {
-    execFn(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodedCommand],
-      {
-        timeout: 8000,
-        windowsHide: true,
-        env: {
-          ...process.env,
-          PHARMACORE_PRINTER_NAME: (printerName || '').trim(),
-          PHARMACORE_RAW_BYTES_B64: payload.toString('base64'),
-        },
-      },
-      (err, _stdout, stderr) => {
-        if (err) {
-          const detail = (stderr || err.message || 'Failed to kick cash drawer').trim();
-          resolve({ ok: false, error: detail });
-          return;
-        }
-        resolve({ ok: true });
-      }
-    );
-  });
+  return printRawEscPos(
+    buildCashDrawerKickBytes(0),
+    { deviceName: (printerName || '').trim(), documentName: 'PharmaCore Cash Drawer' },
+    { platform, execFileFn: deps.execFileFn }
+  );
 }
 
 export interface PrintReceiptOptions {
@@ -279,6 +423,8 @@ export interface PrintReceiptOptions {
   copies?: number;
   paperWidthMm?: 80 | 58;
   openDrawer?: boolean;
+  /** Calibrated gutters for this printer (see ./calibration). */
+  margins?: Partial<ReceiptMargins>;
 }
 
 export interface PrintReceiptDeps {
@@ -309,7 +455,7 @@ export async function printReceiptHtml(
   const shouldOpenDrawer =
     options.openDrawer !== undefined ? options.openDrawer : Boolean(config?.autoOpenCashDrawer);
 
-  const wrapped = wrapReceiptHtml(html, widthMm);
+  const wrapped = wrapReceiptHtml(html, widthMm, options.margins);
   const BrowserWindowCtor =
     deps.BrowserWindowCtor ?? (require('electron') as typeof import('electron')).BrowserWindow;
 
