@@ -55,13 +55,53 @@ LOGIN_MAX_DELAY = 300
 LOGIN_FORGET_AFTER = 900
 
 
-def _delay_for(failures: int) -> int:
-    if failures < LOGIN_FREE_TRIES:
+# Account-wide guard (all IPs together) for one username. Much looser and capped at one minute, so
+# a guesser spread over many addresses is still slowed, but a few wrong tries from somewhere else
+# can never lock the real owner out (they sign in from their own IP with its own counter).
+LOGIN_USER_FREE_TRIES = 20
+LOGIN_USER_BASE_DELAY = 15
+LOGIN_USER_MAX_DELAY = 60
+
+
+def _delay_for(failures: int, free: int | None = None, base: int | None = None, cap: int | None = None) -> int:
+    free = LOGIN_FREE_TRIES if free is None else free
+    base = LOGIN_BASE_DELAY if base is None else base
+    cap = LOGIN_MAX_DELAY if cap is None else cap
+    if failures < free:
         return 0
-    return min(LOGIN_BASE_DELAY * (2 ** (failures - LOGIN_FREE_TRIES)), LOGIN_MAX_DELAY)
+    return min(base * (2 ** min(failures - free, 20)), cap)
 
 
-def check_login_rate_limit(key: str):
+def client_ip_of(request) -> str:
+    return request.client.host if request is not None and getattr(request, "client", None) else "local"
+
+
+def login_keys(username: str, request) -> list[tuple[str, tuple[int, int, int]]]:
+    """Throttle keys for a password login: the strict one is per username AND client IP, the
+    loose one is per username across all IPs. Each comes with its (free tries, base, cap)."""
+    u = username.strip().lower()
+    return [
+        (f"login:{u}|{client_ip_of(request)}", (LOGIN_FREE_TRIES, LOGIN_BASE_DELAY, LOGIN_MAX_DELAY)),
+        (f"loginall:{u}", (LOGIN_USER_FREE_TRIES, LOGIN_USER_BASE_DELAY, LOGIN_USER_MAX_DELAY)),
+    ]
+
+
+def check_login_throttles(keys):
+    for key, (free, base, cap) in keys:
+        check_login_rate_limit(key, free, base, cap)
+
+
+def record_failed_logins(keys):
+    for key, _ in keys:
+        record_failed_login(key)
+
+
+def clear_login_throttles(keys):
+    for key, _ in keys:
+        clear_failed_logins(key)
+
+
+def check_login_rate_limit(key: str, free: int | None = None, base: int | None = None, cap: int | None = None):
     now = time.time()
     with SessionLocal() as db:
         row = db.get(LoginThrottle, key)
@@ -71,7 +111,7 @@ def check_login_rate_limit(key: str):
             db.delete(row)
             db.commit()
             return
-        wait = _delay_for(row.failures) - (now - row.last_failure)
+        wait = _delay_for(row.failures, free, base, cap) - (now - row.last_failure)
         if wait > 0:
             secs = int(wait) + 1
             raise HTTPException(
@@ -125,10 +165,19 @@ def failed_login_count(key: str) -> int:
 
 
 def clear_failed_logins(key: str):
+    """Forget a throttle key. For a plain username key ("login:<name>") this also clears its
+    per-IP rows ("login:<name>|<ip>") and the account-wide row ("loginall:<name>")."""
     with SessionLocal() as db:
-        row = db.get(LoginThrottle, key)
-        if row is not None:
-            db.delete(row)
+        q = db.query(LoginThrottle).filter(LoginThrottle.key == key)
+        if key.startswith("login:") and "|" not in key:
+            name = key[len("login:"):]
+            esc = name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            q = db.query(LoginThrottle).filter(
+                (LoginThrottle.key == key)
+                | (LoginThrottle.key == f"loginall:{name}")
+                | LoginThrottle.key.like(f"login:{esc}|%", escape="\\")
+            )
+        if q.delete(synchronize_session=False):
             db.commit()
 
 

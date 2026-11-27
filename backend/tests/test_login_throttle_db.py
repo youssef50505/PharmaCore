@@ -38,7 +38,7 @@ class LoginThrottleDbTests(unittest.TestCase):
         return self.c.post("/api/auth/login", json={"username": "inventory", "password": password})
 
     def test_failures_are_stored_in_db_and_shared(self):
-        key = "login:inventory"
+        key = "login:inventory|testclient"
         sec.clear_failed_logins(key)
         for _ in range(3):
             self.assertEqual(self._login("nope").status_code, 401)
@@ -66,7 +66,7 @@ class LoginThrottleDbTests(unittest.TestCase):
         self.assertEqual(self._login("inv123").status_code, 200)
 
     def test_stale_state_is_forgotten(self):
-        key = "login:cashier"
+        key = "login:cashier|testclient"
         sec.clear_failed_logins(key)
         for _ in range(5):
             self.assertEqual(
