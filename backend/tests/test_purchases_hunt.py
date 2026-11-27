@@ -15,13 +15,14 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
+from app import clock  # noqa: E402
 from app.alerts import scan_alerts  # noqa: E402
 from app.models import Medicine, MedicineBatch, Notification, PurchaseOrder, Supplier, SystemSetting, SupplierPayment  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
 LOGINS = {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123"),
           "assistant": ("assistant", "assist123"), "cashier": ("cashier", "cash123")}
-EXPIRY = (date.today() + timedelta(days=365)).isoformat()
+EXPIRY = (clock.today() + timedelta(days=365)).isoformat()
 
 
 class PurchaseHuntTests(unittest.TestCase):
@@ -138,8 +139,8 @@ class PurchaseHuntTests(unittest.TestCase):
         db = SessionLocal()
         try:
             p = db.query(PurchaseOrder).filter(PurchaseOrder.id == old).first()
-            p.order_date = date.today() - timedelta(days=50)
-            p.received_date = date.today() - timedelta(days=50)
+            p.order_date = clock.today() - timedelta(days=50)
+            p.received_date = clock.today() - timedelta(days=50)
             db.commit()
         finally:
             db.close()
@@ -157,7 +158,7 @@ class PurchaseHuntTests(unittest.TestCase):
         try:
             db.query(Notification).filter(Notification.category == "payables_overdue").delete()
             po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
-            po.order_date = po.received_date = date.today() - timedelta(days=45)
+            po.order_date = po.received_date = clock.today() - timedelta(days=45)
             db.commit()
             self.call("admin", "GET", "/api/purchases/payables-aging")
             scan_alerts(db)

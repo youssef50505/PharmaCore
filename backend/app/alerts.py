@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from .models import Branch, Medicine, MedicineBatch, Notification, Shift, SystemSetting, User
 from .permissions import effective_roles
 from .services import D, get_settings_dict, money_float
+from . import clock
 
 RULE_KEYS = {
     "low_stock": "alert_low_stock",
@@ -191,7 +192,7 @@ def _payables(db: Session) -> int:
 
 def _shift_differences(db: Session, settings: dict) -> int:
     threshold = D(settings.get("shift_difference_threshold", "1") or "1")
-    since = datetime.now() - timedelta(days=7)
+    since = clock.now() - timedelta(days=7)
     created = 0
     shifts = (
         db.query(Shift)
@@ -222,7 +223,7 @@ def _shift_differences(db: Session, settings: dict) -> int:
 def scan_alerts(db: Session) -> int:
     """Run every enabled rule. Returns the number of new notifications."""
     settings = get_settings_dict(db)
-    today = date.today()
+    today = clock.today()
     created = _stock_and_expiry(db, settings, today)
     if rule_enabled(settings, "payables"):
         created += _payables(db)

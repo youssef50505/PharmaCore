@@ -24,6 +24,8 @@ services:
   api:
     build: ./backend
     restart: unless-stopped
+    # Default grace (10s) can SIGKILL a pg_dump backup tick mid-write; give the API time to finish it.
+    stop_grace_period: 70s
     depends_on:
       db:
         condition: service_healthy
@@ -36,6 +38,8 @@ services:
       PHARMACORE_BACKUP_KEY: ${PHARMACORE_BACKUP_KEY:-}
       PHARMACORE_LOG_LEVEL: ${PHARMACORE_LOG_LEVEL:-INFO}
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
+      # Fail fast on unsafe settings (weak secret, demo data, weak owner password, DEBUG logs).
+      PHARMACORE_STRICT_CONFIG: ${PHARMACORE_STRICT_CONFIG:-1}
     volumes:
       - backups:/srv/backend/backups
       - appdata:/srv/backend/data

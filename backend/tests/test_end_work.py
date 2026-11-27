@@ -16,6 +16,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import SystemSetting, WorkSession  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class EndWorkTests(unittest.TestCase):
@@ -42,12 +43,12 @@ class EndWorkTests(unittest.TestCase):
         h = {"Authorization": f"Bearer {r.json()['access_token']}"}
         sid = r.json()["session"]["id"]
         # the person was last active 3 minutes ago, then the screen locked
-        last = (datetime.now() - timedelta(minutes=3)).isoformat()
+        last = (clock.now() - timedelta(minutes=3)).isoformat()
         self.assertEqual(self.c.post("/api/sessions/lock", json={"last_activity_at": last}, headers=h).json()["status"], "locked")
         db = SessionLocal()
         try:
             s = db.get(WorkSession, sid)
-            s.ended_at = datetime.now() - timedelta(minutes=2)  # lock happened 2 minutes ago
+            s.ended_at = clock.now() - timedelta(minutes=2)  # lock happened 2 minutes ago
             before = s.counted_end
             db.commit()
         finally:

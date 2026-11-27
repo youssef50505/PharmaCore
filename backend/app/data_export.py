@@ -18,6 +18,7 @@ from sqlalchemy import select
 from . import database as _dbm
 from .database import Base
 from . import models  # noqa: F401  (registers every table)
+from . import clock
 
 FORMAT_VERSION = 1
 # Columns that are blanked in the export. The loader puts an unusable value back, so people sign in via reset.
@@ -95,7 +96,7 @@ def build_export_zip() -> tuple[Path, dict]:
             manifest = {
                 "format_version": FORMAT_VERSION,
                 "app": "PharmaCore",
-                "exported_at": datetime.now().isoformat(timespec="seconds"),
+                "exported_at": clock.now().isoformat(timespec="seconds"),
                 "engine": "sqlite" if _dbm.IS_SQLITE else "postgresql",
                 "migration": migration_state(),
                 "redacted_columns": REDACTED,

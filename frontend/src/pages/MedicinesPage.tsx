@@ -12,12 +12,11 @@ import {
   X,
   Trash2,
 } from 'lucide-react';
-import { apiDownload, apiRequest } from '../api';
+import { apiDownload, apiRequest, MEDICINES_PAGE_SIZE } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
 import { MedImage, shrinkImage } from '../components/MedImage';
 import { useSubmitGuard } from '../useSubmitGuard';
-import { useAbortSignal } from '../useAbortSignal';
 import { localIsoDate } from '../localDate';
 
 const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
@@ -31,7 +30,6 @@ export const MedicinesPage: React.FC = () => {
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const guard = useSubmitGuard();
-  const nextSignal = useAbortSignal();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<MedicineItem | null>(null);
@@ -75,23 +73,55 @@ export const MedicinesPage: React.FC = () => {
     purchase_price: 0,
   });
 
-  const load = async () => {
-    const signal = nextSignal();
-    setLoading(true);
-    try {
+  // Paged list: the first page loads on every filter change, "load more" appends the next one.
+  // loadSeq drops answers that belong to an older search (fast typing / filter changes).
+  const [total, setTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadSeq = useRef(0);
+
+  const buildQuery = (offset: number) => {
       const qs = new URLSearchParams();
       if (search.trim()) qs.set('search', search.trim());
       if (category !== 'All') qs.set('category', category);
       if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
       if (lowStockOnly) qs.set('low_stock_only', 'true');
-      const data = await apiRequest<MedicineItem[]>(`/api/medicines?${qs.toString()}`, { signal });
-      if (signal.aborted) return;
+      qs.set('limit', String(MEDICINES_PAGE_SIZE));
+      qs.set('offset', String(offset));
+      return qs;
+  };
+
+  const load = async () => {
+    const seq = ++loadSeq.current;
+    setLoading(true);
+    try {
+      const meta: { total?: number } = {};
+      const data = await apiRequest<MedicineItem[]>(`/api/medicines?${buildQuery(0).toString()}`, {}, meta);
+      if (seq !== loadSeq.current) return;
       setMedicines(data);
+      setTotal(meta.total ?? data.length);
     } catch (err: any) {
-      if (err?.name === 'AbortError' || signal.aborted) return;
-      notify(err.message, 'error');
+      if (seq === loadSeq.current) notify(err.message, 'error');
     } finally {
-      if (!signal.aborted) setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
+    }
+  };
+
+  const loadMore = async () => {
+    const seq = loadSeq.current;
+    setLoadingMore(true);
+    try {
+      const meta: { total?: number } = {};
+      const data = await apiRequest<MedicineItem[]>(`/api/medicines?${buildQuery(medicines.length).toString()}`, {}, meta);
+      if (seq !== loadSeq.current) return;
+      setMedicines((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        return [...prev, ...data.filter((m) => !seen.has(m.id))];
+      });
+      if (meta.total != null) setTotal(meta.total);
+    } catch (err: any) {
+      if (seq === loadSeq.current) notify(err.message, 'error');
+    } finally {
+      setLoadingMore(false);
     }
   };
 
@@ -488,6 +518,25 @@ export const MedicinesPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+        {medicines.length > 0 && (
+          <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-sm text-slate-600" data-testid="medicines-pager">
+            <span>
+              {lang === 'ar'
+                ? `عرض ${medicines.length.toLocaleString('ar-EG')} من ${Math.max(total, medicines.length).toLocaleString('ar-EG')}`
+                : `Showing ${medicines.length} of ${Math.max(total, medicines.length)}`}
+            </span>
+            {medicines.length < total && (
+              <button
+                type="button"
+                onClick={loadMore}
+                disabled={loadingMore}
+                className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+              >
+                {loadingMore ? (lang === 'ar' ? 'جاري التحميل...' : 'Loading...') : (lang === 'ar' ? 'عرض المزيد' : 'Load more')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Add / Edit Medicine Modal */}

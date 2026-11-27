@@ -16,6 +16,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine, MedicineBatch, Shift, ShiftMember  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 LOGINS = {"admin": ("admin", "admin123"), "shift_manager": ("shift", "shift123"), "pharmacist": ("pharmacist", "pharma123"),
           "assistant": ("assistant", "assist123"), "cashier": ("cashier", "cash123"), "delivery": ("delivery", "deliver123")}
@@ -56,7 +57,7 @@ class ShiftTests(unittest.TestCase):
         try:
             batch = (db.query(MedicineBatch).join(Medicine, Medicine.id == MedicineBatch.medicine_id)
                      .filter(MedicineBatch.branch_id == self.branch, MedicineBatch.status == "active",
-                             MedicineBatch.quantity > 5, MedicineBatch.expiry_date > date.today(),
+                             MedicineBatch.quantity > 5, MedicineBatch.expiry_date > clock.today(),
                              Medicine.requires_prescription == False).first())
             med_id = batch.medicine_id
         finally:

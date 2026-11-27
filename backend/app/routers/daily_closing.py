@@ -13,11 +13,13 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
+from ..guards import export_guard_dependency
 from ..models import AuditLog, Branch, Expense, Sale, Shift, SupplierPayment, User
 from ..permissions import can_see_expected_cash
 from ..security import get_current_user
 from ..services import D, build_excel_report, build_pdf_report, money_float, money_round
 from .shifts import _figures, _name
+from .. import clock
 
 router = APIRouter()
 
@@ -149,7 +151,7 @@ def daily_closing(
     current_user: User = Depends(get_current_user),
 ):
     _owner(current_user)
-    return build_closing(db, day or date.today(), _branch(db, branch_id))
+    return build_closing(db, day or clock.today(), _branch(db, branch_id))
 
 
 @router.get("/api/finance/daily-closing/export")
@@ -160,9 +162,9 @@ def daily_closing_export(
     lang: str = Query(default="en", pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-):
+    _guard: None = Depends(export_guard_dependency)):
     _owner(current_user)
-    d = build_closing(db, day or date.today(), _branch(db, branch_id))
+    d = build_closing(db, day or clock.today(), _branch(db, branch_id))
     ar = lang == "ar"
     t = (lambda en, a: a if ar else en)
     m = lambda x: f"{x:.2f}"  # noqa: E731
@@ -191,7 +193,7 @@ def daily_closing_export(
         [t("Cash expenses outside any shift", "مصروفات كاش خارج أي شيفت"), m(r["cash_expenses_outside_shifts"]), ""],
     ]
     headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)"), t("Count / note", "العدد / ملاحظة")]
-    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
     title = f"فارما كور: الإغلاق اليومي {d['day']}" if ar else f"PharmaCore Daily Closing {d['day']}"
     subtitle = (f"تاريخ الإصدار: {stamp} | أصدره: {current_user.full_name_ar or current_user.full_name_en}" if ar
                 else f"Generated on {stamp} | by {current_user.full_name_en}")

@@ -16,6 +16,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Expense, Sale, SupplierPayment  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 
 class FinanceTests(unittest.TestCase):
@@ -46,7 +47,7 @@ class FinanceTests(unittest.TestCase):
     def test_expense_validation_edit_delete(self):
         base = {"branch_id": 1, "category": "rent", "description": "Rent", "amount": 1000, "payment_method": "cash"}
         bad = [dict(base, category="nonsense"), dict(base, branch_id=999), dict(base, payment_method="gold"),
-               dict(base, expense_date=(date.today() + timedelta(days=30)).isoformat())]
+               dict(base, expense_date=(clock.today() + timedelta(days=30)).isoformat())]
         for b in bad:
             self.assertIn(self.c.post("/api/finance/expenses", json=b, headers=self.h).status_code, (400, 404, 422), b)
         before = self.summary()["pnl"]["operating_expenses"]
@@ -70,7 +71,7 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(s["period_days"], 365)
         r = self.c.get("/api/finance/summary?date_from=2030-02-01&date_to=2030-01-01", headers=self.h)
         self.assertEqual(r.status_code, 400)
-        one = self.summary(f"?date_from={date.today().isoformat()}&date_to={date.today().isoformat()}")
+        one = self.summary(f"?date_from={clock.today().isoformat()}&date_to={clock.today().isoformat()}")
         self.assertEqual(one["period_days"], 1)
 
     def test_branch_breakdown_sums(self):

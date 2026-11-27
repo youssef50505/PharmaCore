@@ -1,0 +1,51 @@
+"""Production deploy readiness of the Docker stack itself: SIGTERM must reach uvicorn (exec form),
+the API container must get a long enough stop grace period for a backup tick to finish, the stack
+must fail fast on unsafe settings (strict config on by default), and the upgrade doc must match the
+Alembic reality (safe_upgrade), not the pre-Alembic note."""
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DOCKERFILE = (ROOT / "backend" / "Dockerfile").read_text()
+COMPOSE = (ROOT / "docker-compose.yml").read_text()
+DOC = (ROOT / "docs" / "deployment-docker.md").read_text()
+ENV_EXAMPLE = (ROOT / ".env.example").read_text()
+
+
+def _api_block() -> str:
+    return COMPOSE.split("\n  api:")[1].split("\n  web:")[0]
+
+
+class DeployProductionConfig(unittest.TestCase):
+    def test_uvicorn_is_pid1_exec_form(self):
+        # Shell form without exec makes the shell PID 1 and SIGTERM never reaches uvicorn
+        # (docker stop then SIGKILLs after the grace period). Docker docs: use the exec form,
+        # or exec inside the shell command when variable expansion is needed.
+        cmd = re.search(r'(?m)^CMD \["sh", "-c", "([^"]+)"\]', DOCKERFILE)
+        self.assertTrue(cmd, "backend Dockerfile CMD must stay a single sh -c line this test can read")
+        self.assertIn("exec uvicorn", cmd.group(1), "uvicorn must replace the shell (exec) to receive SIGTERM")
+
+    def test_api_stop_grace_period_covers_a_backup_tick(self):
+        # Default grace is 10s; a pg_dump backup tick needs longer or docker stop SIGKILLs it mid-write.
+        api = _api_block()
+        m = re.search(r"stop_grace_period:\s*(\d+)s", api)
+        self.assertTrue(m, "api service needs stop_grace_period")
+        self.assertGreaterEqual(int(m.group(1)), 60)
+
+    def test_strict_config_on_by_default_in_production_stack(self):
+        # Compose already forces the vars to exist (':?'), but strength/demo/DEBUG checks only run
+        # when PHARMACORE_STRICT_CONFIG=1. Production must fail fast, not boot with a warning.
+        api = _api_block()
+        self.assertIn("PHARMACORE_STRICT_CONFIG: ${PHARMACORE_STRICT_CONFIG:-1}", api)
+        self.assertIn("PHARMACORE_STRICT_CONFIG", ENV_EXAMPLE)
+
+    def test_upgrade_doc_matches_alembic_reality(self):
+        # The stack HAS Alembic (migrations/ 0001..) and app/safe_upgrade.py; the doc must not
+        # still say "until we add Alembic" and must point updates at safe_upgrade.
+        self.assertNotIn("لحد ما نضيف Alembic", DOC, "stale pre-Alembic note in deployment-docker.md")
+        self.assertIn("safe_upgrade", DOC)
+
+
+if __name__ == "__main__":
+    unittest.main()

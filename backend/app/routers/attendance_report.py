@@ -21,6 +21,7 @@ from ..models import Attendance, Leave, PayrollBonus, PayrollMonthLock, Sale, Sy
 from ..schemas import PayrollBonusIn
 from ..security import get_current_user, log_audit, require_roles
 from ..session_hours import _union_seconds
+from .. import clock
 
 router = APIRouter()
 DEFAULT_WEEKLY_OFF = {4}  # Python weekday(): Friday
@@ -95,12 +96,12 @@ def _pay_block(db, u: User, hours: float) -> dict:
 
 def build_report(db: Session, current_user: User, month: Optional[str], branch_id: Optional[int], grace: int) -> dict:
     """The attendance report computation, shared by the API endpoint and the payroll export."""
-    today = date.today()
+    today = clock.today()
     y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
     if not 1 <= m <= 12:
         raise HTTPException(status_code=400, detail="Invalid month.")
     first, last = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
-    now = datetime.now()
+    now = clock.now()
 
     uq = db.query(User).filter(User.is_active == True)  # noqa: E712
     if current_user.role != "admin" and current_user.branch_id:
@@ -346,7 +347,7 @@ def list_payroll_locks(db: Session = Depends(get_db), current_user: User = Depen
 def lock_payroll_month(payload: PayrollLockIn, db: Session = Depends(get_db), current_user: User = Depends(require_roles(["admin"]))):
     """Close a finished month: its bonuses stop changing. Only past months can be locked."""
     _month_ok(payload.month)
-    if payload.month >= date.today().strftime("%Y-%m"):
+    if payload.month >= clock.today().strftime("%Y-%m"):
         raise HTTPException(status_code=409, detail="month_not_finished")
     with WRITE_LOCK:
         if db.get(PayrollMonthLock, payload.month):

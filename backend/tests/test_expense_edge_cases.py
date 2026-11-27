@@ -16,6 +16,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Expense  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app import clock
 
 BASE = {"branch_id": 1, "category": "rent", "description": "Rent", "amount": 10, "payment_method": "cash"}
 
@@ -56,7 +57,7 @@ class ExpenseEdgeCases(unittest.TestCase):
         for over in (
             {"amount": 0}, {"amount": -5}, {"amount": "abc"}, {"amount": "NaN"}, {"amount": 0.004},
             {"description": "   "}, {"description": ""}, {"category": "   "},
-            {"expense_date": "31/12/2026"}, {"expense_date": (date.today() + timedelta(days=5)).isoformat()},
+            {"expense_date": "31/12/2026"}, {"expense_date": (clock.today() + timedelta(days=5)).isoformat()},
         ):
             r = self.post(**over)
             self.assertIn(r.status_code, (400, 422), f"{over} -> {r.status_code} {r.text}")

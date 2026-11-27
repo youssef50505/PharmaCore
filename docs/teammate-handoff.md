@@ -97,6 +97,17 @@ The router-level `branch_scope` guard only checks a `branch_id` in the query str
 ## 21. Not probed (no branch-2 data in the demo seed to test against)
 - `POST /api/purchases/{po_id}/receive` and `/cancel`, `PUT /api/medicines/{id}` (medicines are global by design), `/api/suppliers/*` (global), customers (global). Worth a look when the POS/stock lane next touches them: purchase orders carry a `branch_id`, so receive/cancel should use the same check.
 
+# Timezone change (Africa/Cairo): lines left for the teammate areas
+
+The new `app/clock.py` (`clock.now()`, `clock.today()`, zone from `PHARMACORE_TZ`, default Africa/Cairo) replaced `datetime.now()` / `date.today()` everywhere except the teammate areas below. On a UTC server these still use the server date, which is wrong between 00:00 and 02:00 Cairo time (03:00 in summer). Please switch them to `clock.today()` / `clock.now()` in your own PRs:
+
+## 22. Medicines, stock, POS, expirations still on `date.today()` / `datetime.now()`
+- `routers/core.py`: `set_medicine_image` (image cache-buster), `create_medicine` (default expiry, batch status, batch number, manufacture date), `add_medicine_batch` (expired vs active), `create_sale` (`INV-<year>` number, non-expired batch filter).
+- `routers/operations.py`: `inventory_overview`, `adjust_inventory`, `list_expirations`, `handle_expired_batch`, `return_to_supplier`.
+- `routers/admin.py`: `expiry_by_branch`, `create_stock_transfer`.
+- `services.py`: `serialize_medicine`, `allocate_fefo_batches`, `allocate_fefo_tablets`, `atomic_deduct_batch` (batch expiry comparisons).
+- The model defaults (`created_at`, `order_date`, ...) already go through `clock`, so rows written by these areas get Cairo timestamps; only the date comparisons above are affected.
+- Frontend: `MedicinesPage.tsx` and `SuppliersPage.tsx` build default expiry dates from `new Date().toISOString()` (UTC date). Use `localIsoDate()` from `src/localDate.ts`.
 ## Authorization findings in teammate areas (auth bug hunt, read-only, not fixed)
 
 Probe: every route called with each role (admin, shift_manager, pharmacist, assistant, delivery, inventory_manager). The `delivery` role has pages only dashboard and hours, but these endpoints answer 200 for it (they only check "logged in"):
@@ -171,12 +182,12 @@ From the API contract audit (frontend calls vs backend endpoints). The wildcard-
 ## B. Measured response size for the unpaginated medicines list
 - 20 demo medicines = 29.9 KB per `/api/medicines` call (~1.5 KB per medicine with batches joined). At 5,000 medicines that is ~7.5 MB on every MedicinesPage/POS load.
 
-## Search in medicines, customers and POS (found in the search review, nothing changed)
+## Search in medicines, customers and POS (found in the search review; the server-side items below are fixed in the pagination + pg_trgm PR)
 Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backend/app/search.py` (`normalize_query`, `escape_like`) and `frontend/src/searchText.ts` (`matchesSearch`).
-- `GET /api/medicines` (`core.py:559`, `list_medicines`) and `GET /api/customers` (`operations.py:1219`): `search` goes into `ILIKE '%...%'` unescaped, so `%` and `_` typed by a person are wildcards ("50%" matches everything starting with 50). Use `escape_like(normalize_query(search))` with `escape="\\"`.
-- Same endpoints: no Arabic-Indic digit handling, so a barcode or phone typed as ٠١٠١٢٣ finds nothing. `normalize_query` fixes the query side. Phone numbers stored with spaces or `+20` also do not match a plain digit query.
+- ✅ FIXED (escape). `GET /api/medicines` and `GET /api/customers`: `search` went into `ILIKE '%...%'` unescaped, so `%` and `_` typed by a person are wildcards ("50%" matches everything starting with 50). Use `escape_like(normalize_query(search))` with `escape="\\"`.
+- ✅ FIXED (digits, via `normalize_query`; still open: phone numbers stored with spaces or `+20`). Same endpoints: there was no Arabic-Indic digit handling, so a barcode or phone typed as ٠١٠١٢٣ finds nothing. `normalize_query` fixes the query side. Phone numbers stored with spaces or `+20` also do not match a plain digit query.
 - Same endpoints: no Arabic letter folding, so "ايبوبروفين" does not find "إيبوبروفين". Needs either a normalized search column (migration) or client-side matching with `matchesSearch`.
-- `list_medicines` returns every match with all batches joined and no limit. Fine for a small catalogue, slow for a large one: add a `limit` and paging, or a lighter list shape for the search dropdown.
+- ✅ FIXED. `list_medicines` now pages: `limit` (default 100, max 500) and `offset`, ordered by name then id, total in the `X-Total-Count` header. Medicines page has "عرض المزيد"; POS, branches, suppliers and barcode pages read all pages through `fetchAllMedicines` (`frontend/src/api.ts`). pg_trgm indexes: migration 0009, see `docs/performance-review.md`.
 - `POSPage.tsx:316` (`filteredMeds`) and `:333` (`custMatches`): client-side `toLowerCase().includes()` on the full list, so the same Arabic folding gap applies, and `m.barcode.includes(q)` does not accept Arabic-Indic digits. Replace with `matchesSearch(...)` per field. A stale-response race does not exist there (filter is local), but the medicine and customer lists are only as fresh as the last load.
 - `CustomersPage.tsx` / `MedicinesPage.tsx` `search` state: not checked for stale responses when it triggers a server call. If it does, use the same load-counter pattern as `SecurityBackupPage.tsx` (`loadSeq`).
 
@@ -214,8 +225,8 @@ Fixed in `import_medicines_csv`: duplicate barcodes in the file give a 400 namin
 - `float()` accepts `nan` and `inf`, and they pass the `< 0` checks, so a CSV can store a NaN or infinite price. Reject non-finite values.
 - No file-type check beyond UTF-8 decoding; fine for CSV, but there is no row-count cap.
 
-## N+1 in the customer list (customers area, traced 27 Nov)
+## N+1 in the customer list (customers area, traced 27 Nov) — FIXED
 - `GET /api/customers` (`app/routers/operations.py`, the loop that serializes each customer) runs `SELECT count(sales.id), coalesce(sum(sales.total_amount), 0.0) WHERE customer_id = ?` once per returned customer. Statement count grows with the number of rows, not with a page size.
 - Measured: one customer returned = 1 aggregate statement; 20,005 customers with no search term = the request never finished in 110 s on PostgreSQL 16.2 (see `docs/database-load-and-search.md`).
-- Fix belongs to the customers owner: one `GROUP BY customer_id` aggregate for the whole page, then map by id. I did not touch it.
+- FIXED (perf/customers-list PR): one grouped query per 500 customers, optional `limit` (1-1000) and `offset`, stable order (name, id). Without `limit` the whole list still returns, so the POS picker (which filters client side) is unchanged. Measured on PG 16.2 with perf_seed.sql plus 5,000 customers: before did not finish in 60 s (killed), after 0.4 s and 14 statements for all 5,005 rows, 4 statements for a page.
 - Correction for whoever reads the first version of `docs/database-load-and-search.md`: the "68 duplicate aggregate statements on `/api/sales`" line was a measurement artifact (an earlier load test still had requests in flight in the same log window). A clean trace shows `/api/sales` has no such loop. The doc is corrected in the same PR that added this note.

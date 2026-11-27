@@ -8,6 +8,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from . import clock
 from .models import Attendance, AuditLog, SystemSetting, User, WorkSession
 
 DEFAULTS = {
@@ -64,7 +65,7 @@ def get_active_session(db: Session, user_id: int, device_id: Optional[str] = Non
 def open_session(db: Session, user: User, device_id: str = "default", reason: str = "login", request=None, now: Optional[datetime] = None) -> WorkSession:
     """Open a session for the user. Closes the same user's earlier open sessions first — on every device,
     so one person never counts twice at the same time (double check-in on two registers, unlock elsewhere)."""
-    now = now or datetime.now()
+    now = now or clock.now()
     for prev in db.query(WorkSession).filter(WorkSession.user_id == user.id, WorkSession.status == "open").all():
         close_session(db, prev, "logout", at=now, actor=user, request=request)
     branch_id = user.branch_id
@@ -89,7 +90,7 @@ def close_session(db: Session, s: WorkSession, reason: str, at: Optional[datetim
         s.status = "closed"
         db.flush()
         return s
-    now = at or datetime.now()
+    now = at or clock.now()
     end = counted_end if counted_end is not None else now
     end = max(min(end, now), s.started_at)
     s.ended_at = now
@@ -110,7 +111,7 @@ def login_session(db: Session, user: User, device_id: str = "default", request=N
     """Session for a fresh password login. Stale sessions are swept first. If the person is already on this
     device (still active) the same session continues, so hours stay one block. Open sessions of the same person on
     other devices are closed, so one person never counts twice at the same time."""
-    now = now or datetime.now()
+    now = now or clock.now()
     sweep(db, now)
     for other in db.query(WorkSession).filter(WorkSession.user_id == user.id, WorkSession.status == "open", WorkSession.device_id != device_id).all():
         close_session(db, other, "logout", at=now, actor=user, request=request)
@@ -123,7 +124,7 @@ def login_session(db: Session, user: User, device_id: str = "default", request=N
 
 def switch_session(db: Session, from_user: Optional[User], to_user: User, device_id: str = "default", request=None, now: Optional[datetime] = None) -> WorkSession:
     """Close the current person's session and open the next one. One transaction (caller commits)."""
-    now = now or datetime.now()
+    now = now or clock.now()
     if from_user is not None:
         cur = get_active_session(db, from_user.id, device_id)
         if cur:
@@ -135,7 +136,7 @@ def switch_session(db: Session, from_user: Optional[User], to_user: User, device
 
 def touch(db: Session, s: WorkSession, now: Optional[datetime] = None) -> None:
     if s.status == "open":
-        now = now or datetime.now()
+        now = now or clock.now()
         s.last_activity_at = now
         # Reports read the Attendance mirror, so keep it in step while the session runs: without
         # this an open session that crosses midnight shows nothing for the new day until checkout.
@@ -147,7 +148,7 @@ def touch(db: Session, s: WorkSession, now: Optional[datetime] = None) -> None:
 
 def sweep(db: Session, now: Optional[datetime] = None) -> int:
     """Lazy auto-close: idle sessions and forgotten logouts. Returns how many were closed."""
-    now = now or datetime.now()
+    now = now or clock.now()
     cfg = session_settings(db)
     if not cfg["shared_device_mode"]:
         return 0
@@ -208,7 +209,7 @@ def _segments(s: WorkSession, now: datetime):
 
 def sync_attendance(db: Session, s: WorkSession, now: Optional[datetime] = None) -> None:
     """Rebuild the Attendance rows mirrored from this session (idempotent)."""
-    now = now or datetime.now()
+    now = now or clock.now()
     db.query(Attendance).filter(Attendance.session_id == s.id).delete(synchronize_session=False)
     for day, a, b in _segments(s, now):
         db.add(Attendance(user_id=s.user_id, branch_id=s.branch_id, work_date=day, check_in=a, check_out=b,
@@ -218,7 +219,7 @@ def sync_attendance(db: Session, s: WorkSession, now: Optional[datetime] = None)
 
 def sessions_minutes(db: Session, user_id: int, start: date, end: date, now: Optional[datetime] = None) -> int:
     """Counted minutes of a user between two dates (inclusive), clipped per day."""
-    now = now or datetime.now()
+    now = now or clock.now()
     total = 0.0
     for s in db.query(WorkSession).filter(WorkSession.user_id == user_id).all():
         for day, a, b in _segments(s, now):
@@ -244,7 +245,7 @@ def enforce_session(db: Session, sid: int) -> None:
     """Called from get_current_user for tokens carrying a `sid`. 401 when the session ended or is locked,
     otherwise records activity (throttled to once per 20 s) and runs the lazy sweep (once per 30 s)."""
     from fastapi import HTTPException
-    now = datetime.now()
+    now = clock.now()
     if _last_sweep["at"] is None or (now - _last_sweep["at"]).total_seconds() >= 30:
         _last_sweep["at"] = now
         if sweep(db, now):
@@ -288,7 +289,7 @@ def device_id_of(request) -> str:
 
 
 def session_row(s: WorkSession, now: Optional[datetime] = None) -> dict:
-    now = now or datetime.now()
+    now = now or clock.now()
     end = s.counted_end if s.status != "open" else min(now, now)
     minutes = int(max(((end or now) - s.started_at).total_seconds(), 0) // 60)
     return {
