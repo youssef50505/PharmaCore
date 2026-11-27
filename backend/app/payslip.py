@@ -100,3 +100,26 @@ def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, st
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=40, rightMargin=40, topMargin=44, bottomMargin=36)
     doc.build(story or [P("-")])
     return buf.getvalue()
+
+
+def build_payslips_xlsx(employees: list[dict], month: str, lang: str = "ar") -> bytes:
+    """One row per employee with every pay component as a number, plus a total row. Read only."""
+    from .services import build_excel_report
+    ar = lang == "ar"
+    headers = (["الموظف", "الوظيفة", "أيام العمل", "الساعات", "المرتب الأساسي", "سعر الساعة", "أجر الساعات العادية", "ساعات إضافي", "أجر الإضافي",
+                "المكافأة", "خصم السلف", "صافي المرتب", "تأخير (مرات)", "خروج بدري (مرات)", "غياب (أيام)"] if ar else
+               ["Employee", "Role", "Days", "Hours", "Base salary", "Hourly rate", "Regular pay", "Overtime hours", "Overtime pay",
+                "Bonus", "Advance deduction", "Net pay", "Late (times)", "Early leave (times)", "Absent (days)"])
+    rows = []
+    for e in employees:
+        rows.append([
+            (e.get("name_ar") or e["name_en"]) if ar else e["name_en"],
+            ROLE_AR.get(e.get("role", ""), e.get("role", "")) if ar else e.get("role", ""),
+            e["days_worked"], round(e["hours"], 2), e["salary"], e["hourly_rate"], e["regular_pay"], e.get("overtime_paid_hours", 0), e["overtime_pay"],
+            e.get("bonus_amount", 0.0), e.get("advance_deduction", 0.0), net_pay(e), e["late_count"], e["early_leave_count"], e["absent_count"],
+        ])
+    if rows:
+        tot = lambda i: round(sum(r[i] for r in rows), 2)  # noqa: E731
+        rows.append(["الإجمالي" if ar else "TOTAL", "", tot(2), tot(3), tot(4), "", tot(6), tot(7), tot(8), tot(9), tot(10), tot(11), tot(12), tot(13), tot(14)])
+    title = (f"مرتبات {month}" if ar else f"Payroll {month}")
+    return build_excel_report(title, headers, rows, lang=lang, money_cols=[4, 5, 6, 8, 9, 10, 11], text_cols=[0, 1])

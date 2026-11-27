@@ -77,6 +77,25 @@ class PayslipTests(unittest.TestCase):
         self.assertEqual(self.c.get("/api/payroll/payslips?month=2026-03&user_id=99999", headers=self.h["admin"]).status_code, 404)
         self.assertEqual(self.c.get("/api/payroll/payslips?month=2026-13", headers=self.h["admin"]).status_code, 400)
 
+    def test_excel_sheet_has_numbers_and_total_and_is_owner_only(self):
+        import io
+        from openpyxl import load_workbook
+        r = self.c.get("/api/payroll/payslips?month=2026-03&fmt=xlsx", headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("spreadsheetml", r.headers["content-type"])
+        ws = load_workbook(io.BytesIO(r.content)).active
+        rows = list(ws.iter_rows(values_only=True))
+        head = rows[0]
+        mine = [x for x in rows[1:] if x[0] == "عمر خالد"][0]
+        self.assertEqual(mine[head.index("صافي المرتب")], 210.0)
+        self.assertEqual(mine[head.index("المكافأة")], 50.0)
+        self.assertEqual(rows[-1][0], "الإجمالي")
+        self.assertEqual(rows[-1][head.index("صافي المرتب")], round(sum(x[head.index("صافي المرتب")] for x in rows[1:-1]), 2))
+        for who in ("cashier", "shift"):
+            self.assertEqual(self.c.get("/api/payroll/payslips?month=2026-03&fmt=xlsx", headers=self.h[who]).status_code, 403)
+        en = self.c.get("/api/payroll/payslips?month=2026-03&fmt=xlsx&lang=en", headers=self.h["admin"])
+        self.assertEqual(list(load_workbook(io.BytesIO(en.content)).active.iter_rows(values_only=True))[0][11], "Net pay")
+
 
 if __name__ == "__main__":
     unittest.main()
