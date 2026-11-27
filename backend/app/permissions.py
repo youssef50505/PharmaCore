@@ -29,7 +29,7 @@ SETTING_ASSISTANT_PURCHASES = "assistant_can_purchase"
 # Pages each role may open (the frontend menu is built from this list).
 ROLE_PAGES = {
     "admin": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers", "finance",
-              "employees", "shifts", "hours", "advances", "reports", "notifications", "barcodes", "branches", "security", "settings"],
+              "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes", "branches", "security", "settings"],
     "shift_manager": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
                       "employees", "shifts", "hours", "reports", "notifications", "barcodes"],
     "pharmacist": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
