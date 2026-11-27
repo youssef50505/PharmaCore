@@ -88,12 +88,12 @@ frontend/ (React SPA)  --REST /api/* + JWT-->  backend/app (FastAPI)  -->  SQLAl
 ```
 
 - `backend/app/main.py` creates the app, CORS, routers and the automatic schema upgrades.
-- `backend/app/routers/` holds the endpoints in 26 modules, one per area: `core.py` (login, dashboard, medicines, POS), `operations.py` (inventory, suppliers, purchases, customers, drivers), `finance_api.py`, `users.py`, `attendance.py`, `branches.py`, `reports.py`, `notifications.py`, `backup_api.py`, `audit.py`, `settings_api.py`, `shifts.py`, `attendance_report.py`, plus advances, leaves, rota, returns, report extras, daily closing, owner KPIs, sessions, first-run setup, system status and the full-data export. Every route is listed in [docs/api-overview.md](docs/api-overview.md).
+- `backend/app/routers/` holds the endpoints in 26 modules, one per area: `core.py` (login, dashboard, medicines, POS), `operations.py` (inventory, suppliers, purchases, customers, drivers), `finance_api.py`, `users.py`, `attendance.py`, `branches.py`, `reports.py`, `notifications.py`, `backup_api.py`, `audit.py`, `settings_api.py`, `shifts.py`, `attendance_report.py`, plus advances, leaves, rota, returns, report extras, daily closing, owner KPIs, sessions, first-run setup, system status and the full-data export. Every route is listed in [docs/api-overview.md](docs/architecture/api-overview.md).
 - `permissions.py` is the single place where role rules live. `security.py` has JWT, password hashing and the audit log helper.
 - `frontend/src/pages/` has one file per screen; `i18n.ts` holds the Arabic and English helpers; `api.ts` wraps every request.
 - Money columns are exact `NUMERIC` (`Money` = 14,2 and `Price` = 14,4 in `models.py`), so SQL sums and comparisons do not drift. Money maths goes through the `Decimal` helpers in `app/services.py`; values read back through SQLAlchemy arrive as floats so the routers and the JSON API stay unchanged.
 
-More detail: [docs/architecture.md](docs/architecture.md).
+More detail: [Architecture overview](docs/architecture/overview.md) (layers, module checklists, DB strategy, desktop sidecar), the [documentation index](docs/README.md), and the [original notes](docs/architecture/architecture.md).
 
 ## Features
 
@@ -101,7 +101,7 @@ Dashboard, medicines with batches and CSV import/export, POS with FEFO batch all
 
 ## Roles
 
-Owner (`admin`), shift manager, pharmacist, assistant, cashier, inventory manager, delivery. The database stores four roles (`admin`, `pharmacist`, `assistant`, `delivery`); `cashier`, `shift_manager` and `inventory_manager` are aliases that behave like one of those four (`app/permissions.py`). Finance and profit are owner-only. The full matrix is in [docs/roles-and-permissions.md](docs/roles-and-permissions.md).
+Owner (`admin`), shift manager, pharmacist, assistant, cashier, inventory manager, delivery. The database stores four roles (`admin`, `pharmacist`, `assistant`, `delivery`); `cashier`, `shift_manager` and `inventory_manager` are aliases that behave like one of those four (`app/permissions.py`). Finance and profit are owner-only. The full matrix is in [docs/roles-and-permissions.md](docs/security/roles-and-permissions.md).
 
 ## Tests
 
@@ -128,14 +128,16 @@ Short version: branch from `main`, open a small pull request, keep CI green, nev
 
 ## Documentation
 
-- [Architecture](docs/architecture.md), [API overview](docs/api-overview.md)
-- [Roles and permissions](docs/roles-and-permissions.md), [Shifts and drawer](docs/shifts-and-drawer.md)
-- [Shared device mode](docs/shared-device-mode.md), [Session attribution](docs/session-attribution.md)
-- [Production readiness checklist](docs/production-readiness.md), [Docker deployment (PostgreSQL + HTTPS)](docs/deployment-docker.md), [Migrations (Alembic)](docs/migrations.md)
+Start at the [documentation index](docs/README.md).
+
+- [Architecture](docs/architecture/architecture.md), [API overview](docs/architecture/api-overview.md)
+- [Roles and permissions](docs/security/roles-and-permissions.md), [Shifts and drawer](docs/architecture/shifts-and-drawer.md)
+- [Shared device mode](docs/architecture/shared-device-mode.md), [Session attribution](docs/architecture/session-attribution.md)
+- [Production readiness checklist](docs/operations/production-readiness.md), [Docker deployment (PostgreSQL + HTTPS)](docs/deployment-docker.md), [Migrations (Alembic)](docs/migrations.md)
 - [Security and production](docs/security-production.md), [Vercel deployment](docs/deployment-vercel.md)
-- [Local setup and git flow](docs/setup-local.md), [Changelog](docs/changelog.md)
+- [Local setup and git flow](docs/setup-local.md), [Changelog](docs/operations/changelog.md)
 - [Environment variables (every variable and its default)](docs/env-vars.md), [Running the gates locally](docs/TESTING.md)
-- [Database ERD](docs/database-erd.md), [Database load and search](docs/database-load-and-search.md)
-- [Architecture gaps review (Arabic)](docs/architecture-gaps.md), [Go-live readiness](docs/go-live-readiness.md)
+- [Database ERD](docs/database-erd.md), [Database load and search](docs/architecture/database-load-and-search.md)
+- [Architecture gaps review (Arabic)](docs/architecture-gaps.md), [Go-live readiness](docs/operations/go-live-readiness.md)
 - [Repo review and findings](docs/repo-review.md)
-- [Repo completeness audit (fresh-clone check)](docs/repo-completeness-audit.md)
+- [Repo completeness audit (fresh-clone check)](docs/reviews/repo-completeness-audit.md)
