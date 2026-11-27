@@ -472,6 +472,8 @@ def create_user(
     # A non-owner manager creates staff inside his own branch only.
     branch_id = payload.branch_id
     if not is_owner(current_user):
+        if payload.salary:
+            raise HTTPException(status_code=403, detail="فقط المالك يقدر يحدد المرتب.")
         if payload.role in ("admin", "owner"):
             raise HTTPException(status_code=403, detail="فقط المالك يقدر ينشئ حساب مالك.")
         if branch_id is not None and branch_id != current_user.branch_id:
@@ -588,6 +590,8 @@ def _update_user_locked(user_id, payload, db, current_user, if_match):
         cend = employment.get("contract_end_date", u.contract_end_date)
         if hire and cend and cend < hire:
             raise HTTPException(status_code=400, detail="تاريخ انتهاء العقد لا يمكن أن يسبق تاريخ التعيين.")
+    if not is_owner(current_user) and any(data.get(k) is not None for k in ("overtime_limit_hours", "overtime_multiplier")):
+        raise HTTPException(status_code=403, detail="فقط المالك يقدر يغيّر شروط الأوفرتايم.")
     pwd = data.pop("password", None)
     if pwd:
         u.password_hash = hash_password(pwd)
