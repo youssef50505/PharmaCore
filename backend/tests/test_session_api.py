@@ -91,7 +91,7 @@ class SessionApiTests(unittest.TestCase):
         self.assertNotIn("minutes", other)
         self.assertNotIn("last_activity_at", other)
         lst = self.c.get("/api/sessions", headers=hc).json()
-        self.assertEqual({x["role"] for x in lst["sessions"]}, {"cashier"})
+        self.assertEqual({x["role"] for x in lst["sessions"]}, {"assistant"})
 
     def test_lock_blocks_token_then_unlock_gives_new_session(self):
         j, h = self.login("cashier", "cash123")
