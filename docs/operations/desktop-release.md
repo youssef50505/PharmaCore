@@ -4,8 +4,8 @@ Owner of this document: release pipeline. Workflow: `.github/workflows/desktop-r
 
 ## Cut a release
 
-1. Set `version` in `desktop/package.json` (and the root version in `desktop/package-lock.json`) in a PR. Example: `2.0.0-rc1`.
-2. Merge the PR, then tag the merge commit. The tag must be `v` plus that version:
+1. The product has one version number (`desktop/package.json`, `frontend/package.json`, `backend/app/main.py` move together, CONTRIBUTING.md rule 9). Change it in a PR when a new version is due.
+2. Merge the PR, then tag the merge commit. The tag is `v` plus that version, or `v` plus that version and `-rcN` for a release candidate:
    ```bash
    git tag v2.0.0-rc1
    git push origin v2.0.0-rc1
@@ -19,7 +19,7 @@ Running the workflow by hand (Actions, Run workflow) does the build and the inst
 
 ## Version numbers
 
-`2.0.0-rc1` < `2.0.0-rc2` < `2.0.0`. The app compares versions this way, so a release candidate is offered the final release. Use `-rcN` for candidates.
+The installer of `v2.0.0-rc1` carries the number 2.0.0, the same as the final `v2.0.0`, so a pharmacy that installed the candidate is not offered the final 2.0.0 as an update (it is the same number); it is offered 2.0.1 and later. The app does compare pre-release numbers correctly (`2.0.0-rc1` < `2.0.0-rc2` < `2.0.0`) if a version with a suffix is ever used.
 
 ## How installed apps find updates
 
