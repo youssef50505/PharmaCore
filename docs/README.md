@@ -33,6 +33,7 @@ so they stay at the `docs/` root until those references are updated.
 
 ## product/
 - [Features overview](product/features-overview.md), 📌 [Owner quick start](owner-quick-start.md) (linked from the in-app help)
+- 📌 [Clinical dataset: pharmacist review](product/clinical-dataset-review.md) (generated; interaction, look-alike, allergy and condition rules with sources and sign-off sheet)
 - [Software factory blueprint](software-factory-blueprint.md): FR/NFR, market benchmark and competitor analysis, desktop architecture
 - Roadmap: not written yet. Dedicated FR/NFR, competitor and roadmap pages can be split out of the blueprint under `product/`.
 
