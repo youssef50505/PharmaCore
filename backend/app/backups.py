@@ -164,8 +164,11 @@ def _run_pg(cmd: list[str], timeout: int = 600, env: Optional[dict] = None) -> N
 
 
 # pg_restore keeps going after an error and exits 1 with "errors ignored on restore: N". Only these
-# statements may fail without making the restore a failure (a non-superuser cannot comment on plpgsql).
-_HARMLESS_RESTORE_COMMANDS = ("COMMENT ON EXTENSION",)
+# statements may fail without making the restore a failure:
+# - COMMENT ON EXTENSION: a non-superuser cannot comment on plpgsql.
+# - SET transaction_timeout: pg_dump 17+ writes it, an older server does not know the setting (seen in CI:
+#   client tools 17, server 16). It is a session setting, so skipping it loses no data.
+_HARMLESS_RESTORE_COMMANDS = ("COMMENT ON EXTENSION", "Command was: SET transaction_timeout")
 
 
 def _restore_errors(stderr: str) -> list[str]:

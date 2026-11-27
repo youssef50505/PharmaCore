@@ -50,7 +50,6 @@ def burst(fn, n=8):
     return out
 
 
-@app.get("/api/_test/unique-violation")
 def _raise_unique():
     raise IntegrityError("INSERT", {}, Exception("UNIQUE constraint failed: users.username"))
 
@@ -75,6 +74,10 @@ class RaceUniqueCreateTests(unittest.TestCase):
             db.close()
         cls.c = TestClient(app, raise_server_exceptions=False)
         cls.h = login(cls.c, "admin", "admin123")
+        # registered here, not at import: pytest imports every module before running any test, so an
+        # import-time route would already exist while the auth matrix walks the shared app
+        app.add_api_route("/api/_test/unique-violation", _raise_unique, methods=["GET"])
+        app.openapi_schema = None
 
     @classmethod
     def tearDownClass(cls):
