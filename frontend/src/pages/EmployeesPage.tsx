@@ -6,6 +6,7 @@ import { SkeletonList } from '../components/Skeleton';
 import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil, IdCard } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { useSubmitGuard } from '../useSubmitGuard';
 
 const WEEK_DAYS = [
   { en: 'Saturday', ar: 'السبت' },
@@ -40,6 +41,7 @@ const fmtHours = (h: number) => `${Math.floor(h)}h ${String(Math.round((h % 1) *
 
 export const EmployeesPage: React.FC = () => {
   const { user, lang, t, pick, money, branches, notify } = useApp();
+  const guard = useSubmitGuard();
   const ar = lang === 'ar';
   const isAdmin = !!user?.permissions?.manage_staff;
   const resetPin = async (u: any) => {
@@ -93,19 +95,21 @@ export const EmployeesPage: React.FC = () => {
     load().then(() => setErr('')).catch((e: any) => setErr(e?.message || 'load failed')).finally(() => setLoading(false));
   }, [tick]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      await apiRequest('/api/users', {
-        method: 'POST',
-        body: JSON.stringify({ ...form, branch_id: Number(form.branch_id), salary: Number(form.salary) }),
-      });
-      notify(ar ? 'تم إنشاء حساب الموظف' : 'Employee account created');
-      setModalOpen(false);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        await apiRequest('/api/users', {
+          method: 'POST',
+          body: JSON.stringify({ ...form, branch_id: Number(form.branch_id), salary: Number(form.salary) }),
+        });
+        notify(ar ? 'تم إنشاء حساب الموظف' : 'Employee account created');
+        setModalOpen(false);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   const update = async (u: any, body: object, msg: string) => {
@@ -138,17 +142,19 @@ export const EmployeesPage: React.FC = () => {
       setSalaryHist([]);
     }
   };
-  const saveSalary = async () => {
-    if (!empUser || salaryForm.salary === '') return;
-    try {
-      await apiRequest(`/api/users/${empUser.id}`, { method: 'PUT', body: JSON.stringify({ salary: Number(salaryForm.salary), salary_reason: salaryForm.reason }) });
-      notify(ar ? 'تم تسجيل تغيير المرتب' : 'Salary change recorded');
-      setSalaryForm({ salary: '', reason: '' });
-      loadSalaryHist(empUser.id);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+  const saveSalary = () => {
+    return guard(async () => {
+      if (!empUser || salaryForm.salary === '') return;
+      try {
+        await apiRequest(`/api/users/${empUser.id}`, { method: 'PUT', body: JSON.stringify({ salary: Number(salaryForm.salary), salary_reason: salaryForm.reason }) });
+        notify(ar ? 'تم تسجيل تغيير المرتب' : 'Salary change recorded');
+        setSalaryForm({ salary: '', reason: '' });
+        loadSalaryHist(empUser.id);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
   const openEmpModal = (u: any) => {
     setEmpUser(u);
@@ -156,26 +162,28 @@ export const EmployeesPage: React.FC = () => {
     loadSalaryHist(u.id);
     setEmpForm({ hire_date: u.hire_date || '', termination_date: u.termination_date || '', contract_type: u.contract_type || '', contract_end_date: u.contract_end_date || '', contract_notes: u.contract_notes || '' });
   };
-  const saveEmp = async (e: React.FormEvent) => {
+  const saveEmp = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!empUser) return;
-    try {
-      await apiRequest(`/api/users/${empUser.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          hire_date: empForm.hire_date || null,
-          termination_date: empForm.termination_date || null,
-          contract_type: empForm.contract_type,
-          contract_end_date: empForm.contract_end_date || null,
-          contract_notes: empForm.contract_notes,
-        }),
-      });
-      notify(ar ? 'تم حفظ بيانات التعيين والعقد' : 'Employment details saved');
-      setEmpUser(null);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      if (!empUser) return;
+      try {
+        await apiRequest(`/api/users/${empUser.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            hire_date: empForm.hire_date || null,
+            termination_date: empForm.termination_date || null,
+            contract_type: empForm.contract_type,
+            contract_end_date: empForm.contract_end_date || null,
+            contract_notes: empForm.contract_notes,
+          }),
+        });
+        notify(ar ? 'تم حفظ بيانات التعيين والعقد' : 'Employment details saved');
+        setEmpUser(null);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
   const [leaveUser, setLeaveUser] = useState<any>(null);
   const [leaves, setLeaves] = useState<any[]>([]);
@@ -198,18 +206,20 @@ export const EmployeesPage: React.FC = () => {
     }
   };
 
-  const addLeave = async (e: React.FormEvent) => {
+  const addLeave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!leaveUser) return;
-    try {
-      const body: any = { ...leaveForm, user_id: leaveUser.id };
-      if (body.kind !== 'permission') delete body.hours;
-      await apiRequest('/api/leaves', { method: 'POST', body: JSON.stringify(body) });
-      notify(ar ? 'تم تسجيل الإجازة' : 'Leave saved');
-      setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${leaveUser.id}`));
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      if (!leaveUser) return;
+      try {
+        const body: any = { ...leaveForm, user_id: leaveUser.id };
+        if (body.kind !== 'permission') delete body.hours;
+        await apiRequest('/api/leaves', { method: 'POST', body: JSON.stringify(body) });
+        notify(ar ? 'تم تسجيل الإجازة' : 'Leave saved');
+        setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${leaveUser.id}`));
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   const [editAtt, setEditAtt] = useState<any>(null);
@@ -221,25 +231,27 @@ export const EmployeesPage: React.FC = () => {
     setAttForm({ check_in: toLocal(a.check_in), check_out: toLocal(a.check_out) });
   };
 
-  const saveAttEdit = async (e: React.FormEvent) => {
+  const saveAttEdit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editAtt) return;
-    try {
-      // Only send fields the user actually changed: datetime-local drops the
-      // seconds, so resending an untouched value would shift the time (and can
-      // make check-in == check-out on same-minute records, which the API rejects).
-      const body: any = {};
-      if (attForm.check_in && attForm.check_in !== toLocal(editAtt.check_in)) body.check_in = new Date(attForm.check_in).toISOString();
-      if (attForm.check_out && attForm.check_out !== toLocal(editAtt.check_out)) body.check_out = new Date(attForm.check_out).toISOString();
-      if (Object.keys(body).length > 0) {
-        await apiRequest(`/api/attendance/${editAtt.id}`, { method: 'PUT', body: JSON.stringify(body) });
+    return guard(async () => {
+      if (!editAtt) return;
+      try {
+        // Only send fields the user actually changed: datetime-local drops the
+        // seconds, so resending an untouched value would shift the time (and can
+        // make check-in == check-out on same-minute records, which the API rejects).
+        const body: any = {};
+        if (attForm.check_in && attForm.check_in !== toLocal(editAtt.check_in)) body.check_in = new Date(attForm.check_in).toISOString();
+        if (attForm.check_out && attForm.check_out !== toLocal(editAtt.check_out)) body.check_out = new Date(attForm.check_out).toISOString();
+        if (Object.keys(body).length > 0) {
+          await apiRequest(`/api/attendance/${editAtt.id}`, { method: 'PUT', body: JSON.stringify(body) });
+        }
+        notify(ar ? 'تم تصحيح الحضور' : 'Attendance corrected');
+        setEditAtt(null);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
       }
-      notify(ar ? 'تم تصحيح الحضور' : 'Attendance corrected');
-      setEditAtt(null);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    });
   };
 
   const removeLeave = async (id: number) => {
@@ -269,19 +281,21 @@ export const EmployeesPage: React.FC = () => {
     setPermDeny(deny);
   };
 
-  const savePerms = async () => {
-    if (!permUser) return;
-    try {
-      await apiRequest(`/api/users/${permUser.id}/permissions`, {
-        method: 'PUT',
-        body: JSON.stringify({ allow: [...permAllow], deny: [...permDeny] }),
-      });
-      notify(t('permSaved'));
-      setPermUser(null);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+  const savePerms = () => {
+    return guard(async () => {
+      if (!permUser) return;
+      try {
+        await apiRequest(`/api/users/${permUser.id}/permissions`, {
+          method: 'PUT',
+          body: JSON.stringify({ allow: [...permAllow], deny: [...permDeny] }),
+        });
+        notify(t('permSaved'));
+        setPermUser(null);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   const permRow = (key: string, label: string) => {

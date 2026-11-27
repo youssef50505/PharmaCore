@@ -172,3 +172,11 @@ Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backen
 ## Realtime and freshness findings (not changed, need a decision)
 - No optimistic locking anywhere: two people editing the same record (branch, employee, expense, medicine) means the last save silently wins. A fix needs a version or `updated_at` column and an `If-Match` style check, so it is a stored-data change. Not done.
 - Dashboard, Inventory and Customers pages load once on open and never refetch after another user's change; only the bell badge is now refreshed (focus and every 60 s). Those pages belong to teammate areas (inventory, customers) or are large; a shared "refetch on focus" hook would fix them.
+
+## Network resilience in teammate pages (found in the effect-cleanup and double-submit audit, nothing changed)
+
+Shared fix already on main: `apiRequest` times out, passes caller aborts through, and `useSubmitGuard` (`frontend/src/useSubmitGuard.ts`) blocks double submits. See `docs/network-resilience.md`.
+
+- MedicinesPage (7 writes), InventoryPage (2), CustomersPage (1), ExpirationsPage (1): no submit guard and no busy state. A double click on a save button sends the write twice (same bug I reproduced in a real browser on the supplier payment and the branch stock transfer: 2 POSTs). Wrap the handlers: `const guard = useSubmitGuard(); const save = (e) => { e.preventDefault(); return guard(async () => { ... }); };`
+- Their single `useEffect` loads have no cleanup, so a slow older answer can overwrite a newer search/filter result. Pattern: `const ctl = new AbortController(); apiRequest(url, { signal: ctl.signal })...; return () => ctl.abort();` and ignore `AbortError` in the catch.
+- POSPage already has 8 guard/busy markers and one cleanup out of 9 effects: worth a look at the others, owner of POS to decide.

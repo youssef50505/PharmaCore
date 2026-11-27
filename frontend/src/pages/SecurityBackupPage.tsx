@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, FileSpreadsheet, X, Archive } from 'lucide-react';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { useSubmitGuard } from '../useSubmitGuard';
 import { formatNum } from '../i18n';
 import SystemHealthPanel from '../components/SystemHealthPanel';
 import { FirstDayChecklist } from '../components/FirstDayChecklist';
@@ -49,6 +50,7 @@ const PAGE_SIZE = 50;
 
 export const SecurityBackupPage: React.FC = () => {
   const { lang, notify, branches, pick } = useApp();
+  const guard = useSubmitGuard();
   const ar = lang === 'ar';
   const branchName = (id?: number | null) => {
     const b = id ? branches.find((x) => x.id === id) : null;
@@ -124,16 +126,18 @@ export const SecurityBackupPage: React.FC = () => {
     return [...seen].sort();
   }, [logs]);
 
-  const createBackup = async () => {
-    try {
-      const res = await apiRequest<{ filename: string; size_kb: number }>('/api/security/backup', { method: 'POST' });
-      notify(lang === 'ar'
-        ? `تم إنشاء نسخة احتياطية: ${res.filename} (${formatNum(res.size_kb, lang)} ك.ب)`
-        : `Database backup created: ${res.filename} (${formatNum(res.size_kb, lang)} KB)`);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+  const createBackup = () => {
+    return guard(async () => {
+      try {
+        const res = await apiRequest<{ filename: string; size_kb: number }>('/api/security/backup', { method: 'POST' });
+        notify(lang === 'ar'
+          ? `تم إنشاء نسخة احتياطية: ${res.filename} (${formatNum(res.size_kb, lang)} ك.ب)`
+          : `Database backup created: ${res.filename} (${formatNum(res.size_kb, lang)} KB)`);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   const [exporting, setExporting] = useState(false);
