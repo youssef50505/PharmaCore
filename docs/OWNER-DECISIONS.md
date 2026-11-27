@@ -46,6 +46,6 @@ credentials arrive.
 - **Cashier role merged into assistant** (old-repo PR #44): already implemented in this repository.
   `backend/app/core/permissions.py` retires `cashier`, `shift_manager` and `inventory_manager` into the four
   live roles at startup, and the assistant page set is the union of the old assistant and cashier pages.
-  The old PR only needs to be closed; no owner decision is pending on it.
-- **Repository location**: `youssef50505/PharmaCore` is the source of truth. `kerolosmichelle/PharmaCore` is a
-  read-only mirror kept for the team's history.
+  The old PR lives in the legacy fork, which this repo does not touch.
+- **Repository location**: `youssef50505/PharmaCore` is the source of truth. `kerolosmichelle/PharmaCore` is
+  legacy and no longer updated.
