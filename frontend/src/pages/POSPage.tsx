@@ -23,8 +23,24 @@ import { MedicineItem, SaleRecord } from '../types';
 import { MedImage } from '../components/MedImage';
 import { ReturnInvoice } from '../components/ReturnInvoice';
 import { na } from '../na';
+import {
+  Unit,
+  WALLET_FEE_PCT,
+  computeTotals,
+  lineCount,
+  lineGross,
+  lineTabs,
+  maxQty,
+  poolTablets,
+  splitLineDiscount,
+  stripsOk,
+  tabsPerBox,
+  tabletsOk,
+  unitPrice,
+  unitSize,
+  unitsFor,
+} from './posMath';
 
-type Unit = 'box' | 'strip' | 'tablet';
 
 // The invoice being typed survives navigation and refresh. It is reset after a sale, Clear (F8) or Hold.
 const DRAFT_KEY = 'pharmacore_pos_tabs_v2';
@@ -50,26 +66,7 @@ interface HeldCart {
   notes?: string;
 }
 
-const WALLET_FEE_PCT = 1; // default 1%, same default as the server (setting wallet_fee_pct)
-const tabsPerBox = (m: MedicineItem) => Math.max(1, m.strips_per_box || 1) * Math.max(1, m.tablets_per_strip || 1);
-const unitSize = (m: MedicineItem, u: Unit) => (u === 'box' ? tabsPerBox(m) : u === 'strip' ? Math.max(1, m.tablets_per_strip || 1) : 1);
-const unitPrice = (m: MedicineItem, u: Unit) => Math.round(((m.selling_price * unitSize(m, u)) / tabsPerBox(m)) * 100) / 100;
-const maxQty = (m: MedicineItem, u: Unit) => (u === 'box' ? m.available_quantity : Math.floor((m.available_tablets || 0) / unitSize(m, u)));
-const stripsOk = (m: MedicineItem) => (m.strips_per_box || 1) > 1;
-const tabletsOk = (m: MedicineItem) => tabsPerBox(m) > 1;
-const lineTabs = (l: { medicine: MedicineItem; boxes: number; strips: number; tabs: number }) =>
-  l.boxes * tabsPerBox(l.medicine) + l.strips * unitSize(l.medicine, 'strip') + l.tabs;
-const lineGross = (l: { medicine: MedicineItem; boxes: number; strips: number; tabs: number }) =>
-  Math.round((unitPrice(l.medicine, 'box') * l.boxes + unitPrice(l.medicine, 'strip') * l.strips + unitPrice(l.medicine, 'tablet') * l.tabs) * 100) / 100;
-const lineCount = (l: { boxes: number; strips: number; tabs: number }) => l.boxes + l.strips + l.tabs;
 const newLid = () => `l-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-const poolTablets = (m: MedicineItem) => (m.available_tablets ?? m.available_quantity * tabsPerBox(m));
-const unitsFor = (m: MedicineItem): Unit[] => {
-  const out: Unit[] = ['box'];
-  if ((m.strips_per_box || 1) > 1) out.push('strip');
-  if (tabsPerBox(m) > 1) out.push('tablet');
-  return out;
-};
 const UNIT_LABEL: Record<Unit, { ar: string; en: string }> = {
   box: { ar: 'علبة', en: 'Box' },
   strip: { ar: 'شريط', en: 'Strip' },
@@ -425,24 +422,11 @@ export const POSPage: React.FC = () => {
 
   // ---- Totals ----
   const cap = DISCOUNT_CAP[user?.role || 'assistant'] ?? 10;
-  const grossSubtotal = cart.reduce((a, l) => a + lineGross(l), 0);
-  const lineDiscounts = cart.reduce((a, l) => a + l.discount, 0);
-  const netLines = Math.max(0, grossSubtotal - lineDiscounts);
   const selectedCustomer = customers.find((c) => c.id === Number(customerId));
-  const loyaltyDiscount = redeemPoints * 0.5;
-  const manualDiscount = lineDiscounts + invoiceDiscount;
-  const discountPct = grossSubtotal > 0 ? (manualDiscount / grossSubtotal) * 100 : 0;
-  const overCap = discountPct > cap + 0.0001;
-  const overSubtotal = invoiceDiscount + loyaltyDiscount > netLines + 0.0001;
-  const totalDue = Math.max(0, Number((netLines - invoiceDiscount - loyaltyDiscount).toFixed(2)));
-  const hasCart = cart.length > 0;
-  const walletFee = paymentMethod === 'wallet' && hasCart ? Math.round(totalDue * WALLET_FEE_PCT) / 100 : 0;
-  const amountDue = Number((totalDue + walletFee).toFixed(2));
-  const paidNum = amountPaid === '' ? amountDue : Number(amountPaid);
-  const diff = Number((paidNum - amountDue).toFixed(2));
-  const changeDue = hasCart ? Math.max(0, diff) : 0;
-  const remaining = 0;
-  const underpaid = hasCart && diff < 0;
+  const {
+    grossSubtotal, lineDiscounts, netLines, loyaltyDiscount, manualDiscount, discountPct, overCap, overSubtotal,
+    totalDue, hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
+  } = computeTotals(cart, { invoiceDiscount, redeemPoints, paymentMethod, amountPaid, cap });
   const blocked = !hasCart || submitting || overCap || overSubtotal || underpaid || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
 
   const handleCompleteSale = async () => {
@@ -456,20 +440,7 @@ export const POSPage: React.FC = () => {
         body: JSON.stringify({
           branch_id: activeBranchId,
           customer_id: customerId ? Number(customerId) : null,
-          items: cart.flatMap((l) => {
-            // one API row per unit typed on the line; the line discount is split by value
-            const parts = (['box', 'strip', 'tablet'] as Unit[])
-              .map((u) => ({ u, q: u === 'box' ? l.boxes : u === 'strip' ? l.strips : l.tabs }))
-              .filter((x) => x.q > 0);
-            const gross = lineGross(l);
-            let left = l.discount;
-            return parts.map((x, i) => {
-              const g = unitPrice(l.medicine, x.u) * x.q;
-              const d = i === parts.length - 1 ? left : Math.round((l.discount * g) / (gross || 1) * 100) / 100;
-              left = Math.round((left - d) * 100) / 100;
-              return { medicine_id: l.medicine.id, quantity: x.q, discount_amount: Math.min(Math.max(0, d), g), unit: x.u };
-            });
-          }),
+          items: cart.flatMap(splitLineDiscount),
           discount_amount: invoiceDiscount,
           tax_rate: 0,
           payment_method: paymentMethod,
@@ -1084,7 +1055,7 @@ export const POSPage: React.FC = () => {
                   </div>
                   <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-end">
                     <div className="text-[11px] text-slate-500">{L('المتبقي', 'Remaining')}</div>
-                    <div className="text-lg font-extrabold text-rose-700">{hasCart ? money(underpaid ? -diff : remaining) : '—'}</div>
+                    <div className="text-lg font-extrabold text-rose-700">{hasCart ? money(underpaid ? -diff : 0) : '—'}</div>
                   </div>
                 </div>
               </div>
