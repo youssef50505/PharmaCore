@@ -64,7 +64,7 @@ def _apply_safe_sqlite_migrations():
         "expenses": [("session_id", "INTEGER")],
         "supplier_payments": [("session_id", "INTEGER")],
         "stock_movements": [("session_id", "INTEGER")],
-        "audit_logs": [("session_id", "INTEGER")],
+        "audit_logs": [("session_id", "INTEGER"), ("branch_id", "INTEGER")],
         "attendance": [("source", "VARCHAR(12) DEFAULT 'manual'"), ("session_id", "INTEGER")],
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
         "leaves": [("hours", "FLOAT")],

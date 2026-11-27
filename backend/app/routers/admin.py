@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from pydantic import BaseModel
@@ -404,7 +404,7 @@ def create_user(
     db.flush()
     if u.salary:
         db.add(SalaryHistory(user_id=u.id, old_salary=None, new_salary=u.salary, reason="Starting salary", changed_by=current_user.id))
-    log_audit(db, "USER_CREATED", "user", str(u.id), f"Created user {u.username} ({u.role})", user=current_user)
+    log_audit(db, "USER_CREATED", "user", str(u.id), f"Created user {u.username} ({u.role}), branch {u.branch_id}, salary {u.salary or 0}", user=current_user)
     db.commit()
     return {"id": u.id, "username": u.username}
 
@@ -502,6 +502,14 @@ def update_user(
                   f"{current_user.username} changed the salary of {u.username}: {u.salary or 0} -> {data['salary']}"
                   + (f" ({salary_reason})" if salary_reason else ""),
                   user=current_user, severity="warning")
+    if data.get("is_active") is not None and bool(data["is_active"]) != bool(u.is_active):
+        log_audit(db, "USER_REACTIVATED" if data["is_active"] else "USER_DEACTIVATED", "user", str(u.id),
+                  f"{current_user.username} {'reactivated' if data['is_active'] else 'deactivated'} {u.username} (branch {u.branch_id}): active {bool(u.is_active)} -> {bool(data['is_active'])}",
+                  user=current_user, severity="warning")
+    if data.get("branch_id") is not None and data["branch_id"] != u.branch_id:
+        log_audit(db, "USER_BRANCH_CHANGED", "user", str(u.id),
+                  f"{current_user.username} moved {u.username}: branch {u.branch_id} -> {data['branch_id']}",
+                  user=current_user, severity="warning")
     for k, v in data.items():
         setattr(u, k, v)
     detail = f"Updated user {u.username}" + (": " + "; ".join(changes) if changes else f": {', '.join(sorted(data)) or 'no field changes'}")
@@ -534,6 +542,7 @@ def update_user_permissions(
         other_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != u.id).count()
         if other_admins == 0:
             raise HTTPException(status_code=400, detail="The only active admin must keep staff management.")
+    old_perms = f"allow={_safe_json_list(u.perm_allow)} deny={_safe_json_list(u.perm_deny)}"
     u.perm_allow = json.dumps(allow)
     u.perm_deny = json.dumps(deny)
     log_audit(
@@ -541,11 +550,19 @@ def update_user_permissions(
         "PERMISSIONS_UPDATED",
         "user",
         str(u.id),
-        f"Permissions for {u.username}: allow={allow} deny={deny}",
+        f"Permissions for {u.username}: {old_perms} -> allow={allow} deny={deny}",
         user=current_user,
     )
     db.commit()
     return {"id": u.id, "username": u.username, "perm_allow": allow, "perm_deny": deny}
+
+
+def _safe_json_list(raw) -> list:
+    try:
+        v = json.loads(raw or "[]")
+        return v if isinstance(v, list) else []
+    except (TypeError, ValueError):
+        return []
 
 
 def _hours(a: Attendance) -> float:
@@ -1777,10 +1794,12 @@ def update_branch(
         if units:
             raise HTTPException(status_code=400, detail=f"لا يمكن إيقاف فرع به مخزون ({int(units)} وحدة). حوّل المخزون لفرع آخر أولاً.")
     changed = {k: v for k, v in data.items() if v is not None and getattr(b, k) != v}
+    diff = "; ".join(f"{k}: {getattr(b, k)} -> {changed[k]}" for k in sorted(changed))
     for k, v in changed.items():
         setattr(b, k, v)
     if changed:
-        log_audit(db, "BRANCH_UPDATED", "branch", str(b.id), f"Updated branch {b.name_en}: {', '.join(sorted(changed))}", user=current_user)
+        log_audit(db, "BRANCH_UPDATED", "branch", str(b.id), f"Updated branch {b.name_en}: {diff}"[:2000], user=current_user,
+                  severity="warning" if "is_active" in changed else "info")
     db.commit()
     return {"id": b.id, "code": b.code, "is_active": b.is_active, "changed": sorted(changed)}
 
@@ -1951,7 +1970,6 @@ def _audit_filtered_query(
     if group:
         if group not in AUDIT_GROUPS:
             raise HTTPException(status_code=400, detail="Unknown group")
-        from sqlalchemy import or_
         qry = qry.filter(or_(*[AuditLog.action.like(p + "%") for p in AUDIT_GROUPS[group]]))
     if username:
         qry = qry.filter(AuditLog.username == username)
@@ -1967,7 +1985,9 @@ def _audit_filtered_query(
     if date_to:
         qry = qry.filter(AuditLog.created_at < datetime.combine(date_to + timedelta(days=1), datetime.min.time()))
     if branch_id:
-        qry = qry.join(User, AuditLog.user_id == User.id).filter(User.branch_id == branch_id)
+        qry = qry.outerjoin(User, AuditLog.user_id == User.id).filter(
+            or_(AuditLog.branch_id == branch_id, and_(AuditLog.branch_id.is_(None), User.branch_id == branch_id))
+        )
     if before_id:
         qry = qry.filter(AuditLog.id < before_id)
     return qry.order_by(AuditLog.id.desc())
@@ -1995,6 +2015,7 @@ def list_audit_logs(
             "id": l.id,
             "username": l.username,
             "session_id": l.session_id,
+            "branch_id": l.branch_id,
             "action": l.action,
             "entity_type": l.entity_type,
             "entity_id": l.entity_id,
@@ -2029,9 +2050,9 @@ def export_audit_logs(
     ar = lang == "ar"
     sev_labels = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
     headers = (
-        ["التاريخ", "المستخدم", "الإجراء", "النوع", "العنصر", "الخطورة", "التفاصيل", "IP", "الجلسة"]
+        ["التاريخ", "المستخدم", "الإجراء", "النوع", "العنصر", "الخطورة", "التفاصيل", "IP", "الجلسة", "الفرع"]
         if ar
-        else ["Date", "User", "Action", "Entity Type", "Entity ID", "Severity", "Details", "IP", "Session"]
+        else ["Date", "User", "Action", "Entity Type", "Entity ID", "Severity", "Details", "IP", "Session", "Branch"]
     )
     rows = [
         [
@@ -2044,6 +2065,7 @@ def export_audit_logs(
             l.details,
             l.ip_address,
             l.session_id if l.session_id is not None else "",
+            l.branch_id if l.branch_id is not None else "",
         ]
         for l in logs
     ]

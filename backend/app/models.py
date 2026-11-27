@@ -496,6 +496,7 @@ class AuditLog(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     session_id = Column(Integer, nullable=True, index=True)
+    branch_id = Column(Integer, nullable=True)  # the acting user's branch when it happened
     username = Column(String(60), default="system")
     action = Column(String(80), nullable=False, index=True)
     entity_type = Column(String(60), default="")

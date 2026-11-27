@@ -252,6 +252,7 @@ def log_audit(
         ip = request.client.host
     entry = AuditLog(
         user_id=user.id if user else None,
+        branch_id=getattr(user, "branch_id", None) if user else None,
         username=user.username if user else username,
         action=action,
         entity_type=entity_type,
