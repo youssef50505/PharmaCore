@@ -252,6 +252,9 @@ class UserCreate(BaseModel):
         return _clean_weekly_off(v)
 
 
+CONTRACT_TYPES = ("", "permanent", "fixed_term", "probation", "part_time")
+
+
 class UserUpdate(BaseModel):
     full_name_en: Optional[str] = None
     full_name_ar: Optional[str] = None
@@ -265,6 +268,18 @@ class UserUpdate(BaseModel):
     overtime_limit_hours: Optional[float] = Field(default=None, ge=0)
     overtime_multiplier: Optional[float] = Field(default=None, ge=0)
     is_active: Optional[bool] = None
+    hire_date: Optional[date] = None
+    termination_date: Optional[date] = None
+    contract_type: Optional[str] = Field(default=None, max_length=30)
+    contract_end_date: Optional[date] = None
+    contract_notes: Optional[str] = Field(default=None, max_length=500)
+
+    @field_validator("contract_type")
+    @classmethod
+    def _v_ctype(cls, v):
+        if v is not None and v not in CONTRACT_TYPES:
+            raise ValueError("Unknown contract type.")
+        return v
 
     @field_validator("weekly_off")
     @classmethod

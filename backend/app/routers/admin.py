@@ -286,6 +286,22 @@ def delete_expense(
 # =========================
 # 10. EMPLOYEES, USERS & ATTENDANCE
 # =========================
+EMPLOYMENT_FIELDS = ("hire_date", "termination_date", "contract_type", "contract_end_date", "contract_notes")
+
+
+def employment_view(u: User, viewer: User) -> dict:
+    """Hire/termination dates and contract terms are owner-only; everyone else gets empty values."""
+    if not is_owner(viewer):
+        return {"hire_date": None, "termination_date": None, "contract_type": "", "contract_end_date": None, "contract_notes": ""}
+    return {
+        "hire_date": u.hire_date.isoformat() if u.hire_date else None,
+        "termination_date": u.termination_date.isoformat() if u.termination_date else None,
+        "contract_type": u.contract_type or "",
+        "contract_end_date": u.contract_end_date.isoformat() if u.contract_end_date else None,
+        "contract_notes": u.contract_notes or "",
+    }
+
+
 @router.get("/api/users")
 def list_users(
     db: Session = Depends(get_db),
@@ -320,6 +336,7 @@ def list_users(
                 "overtime_limit_hours": u.overtime_limit_hours if current_user.role == "admin" else None,
                 "overtime_multiplier": u.overtime_multiplier if current_user.role == "admin" else None,
                 "is_active": u.is_active,
+                **employment_view(u, current_user),
                 # Flags a non-admin account without a branch so the owner can fix it from the staff page.
                 "needs_branch": u.branch_id is None and not is_owner(u),
                 "perm_allow": sorted(parse_override_list(u.perm_allow)),
@@ -408,6 +425,17 @@ def update_user(
             raise HTTPException(status_code=400, detail="At least one active admin is required.")
     if u.id == current_user.id and (data.get("role", u.role) != u.role or data.get("is_active") is False):
         raise HTTPException(status_code=400, detail="You cannot change your own role or deactivate yourself.")
+    employment = {k: data[k] for k in EMPLOYMENT_FIELDS if k in data}
+    if employment:
+        if not is_owner(current_user):
+            raise HTTPException(status_code=403, detail="فقط المالك يقدر يعدل بيانات التعيين والعقد.")
+        hire = employment.get("hire_date", u.hire_date)
+        end = employment.get("termination_date", u.termination_date)
+        if hire and end and end < hire:
+            raise HTTPException(status_code=400, detail="تاريخ إنهاء الخدمة لا يمكن أن يسبق تاريخ التعيين.")
+        cend = employment.get("contract_end_date", u.contract_end_date)
+        if hire and cend and cend < hire:
+            raise HTTPException(status_code=400, detail="تاريخ انتهاء العقد لا يمكن أن يسبق تاريخ التعيين.")
     pwd = data.pop("password", None)
     if pwd:
         u.password_hash = hash_password(pwd)
@@ -417,7 +445,7 @@ def update_user(
         log_audit(db, "PASSWORD_RESET", "user", str(u.id),
                   f"{current_user.username} reset the password for {u.username}; all sessions and the PIN were ended.",
                   user=current_user, severity="warning")
-    watched = ("role", "branch_id", "is_active", "salary")
+    watched = ("role", "branch_id", "is_active", "salary") + EMPLOYMENT_FIELDS
     changes = [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
     for k, v in data.items():
         setattr(u, k, v)
