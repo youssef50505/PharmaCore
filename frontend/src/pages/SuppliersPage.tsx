@@ -23,7 +23,7 @@ export const SuppliersPage: React.FC = () => {
   const [statement, setStatement] = useState<any>(null);
   const [aging, setAging] = useState<any>(null);
   const [returnForm, setReturnForm] = useState({ batch_id: '', quantity: 1, reason: '' });
-  const canManage = user?.role === 'admin' || user?.role === 'inventory_manager';
+  const canManage = ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || '');
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
   const [payForm, setPayForm] = useState({ amount: 1000, payment_method: 'bank_transfer', reference_no: '', notes: '' });

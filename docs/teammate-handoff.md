@@ -108,6 +108,18 @@ Probe: every route called with each role (admin, shift_manager, pharmacist, assi
 
 Suggested fix: `require_roles([...])` matching ROLE_PAGES (delivery gets none of these). `GET /api/medicines/{id}/image` is public on purpose (img tags).
 
+
+## Test files I had to update in #259 (4-role migration)
+
+These files were written for the old 7 roles and broke when retired roles started returning 400 "Unknown role". I changed only the role names/expectations, no logic:
+
+- `backend/tests/test_audit_trail_owner_actions.py`: `role="inventory_manager"` PUTs became `role="assistant"` (and the "pharmacist -> inventory_manager" assertion became "pharmacist -> assistant").
+- `backend/tests/test_data_protection.py`: the no-op PUT on user `inventory` now sends `role="pharmacist"` (the seeded user's post-migration role) instead of `inventory_manager`.
+
+- `backend/tests/test_authz_hunt.py` (`test_alert_scan_is_for_roles_that_handle_stock`): dropped the retired `shift_manager` / `inventory_manager` rows; scan is allowed for `pharmacist` (and admin), 403 for assistant/delivery.
+
+If the roles change again, these spots assume the current 4 roles.
+
 POST /api/notifications/scan was open to any logged-in user; fixed in #373 (`require_roles(["admin", "pharmacist", "inventory_manager"])`).
 
 ## Hard-coded "admin" role checks (for the owner-role migration)

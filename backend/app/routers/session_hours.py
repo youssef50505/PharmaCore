@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
 from ..models import Attendance, User, WorkSession
+from ..permissions import has_role
 from ..security import get_current_user, log_audit, require_capability
 from ..session_hours import daily_hours
 from .. import sessions as S
@@ -25,7 +26,7 @@ def _visible_users(db: Session, me: User, user_id: Optional[int]) -> list[User]:
     q = db.query(User).filter(User.is_active == True)  # noqa: E712
     if me.role == "admin":
         pass
-    elif me.role == "shift_manager" and me.branch_id:
+    elif has_role(me, "shift_manager") and me.branch_id:
         q = q.filter(User.branch_id == me.branch_id)
     else:
         q = q.filter(User.id == me.id)  # cashier, assistant, pharmacist, delivery: own hours only
