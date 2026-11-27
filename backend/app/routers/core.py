@@ -263,15 +263,16 @@ def _sales_chart(sales_q, today: date, period: str, with_profit: bool = True) ->
             func.count(Sale.id),
             func.coalesce(func.sum(Sale.total_amount), 0.0),
             func.coalesce(func.sum(Sale.total_cost), 0.0),
+            func.coalesce(func.sum(Sale.tax_amount), 0.0),
         )
         .filter(Sale.created_at >= lo, Sale.created_at < hi)
         .group_by(func.date(Sale.created_at))
         .all()
     )
-    daily = {str(r[0]): (int(r[1]), D(str(r[2])), D(str(r[3]))) for r in rows}
+    daily = {str(r[0]): (int(r[1]), D(str(r[2])), D(str(r[3])), D(str(r[4]))) for r in rows}
 
     def bucket(d0: date, d1: date):
-        n, amt, cost = 0, Decimal("0"), Decimal("0")
+        n, amt, cost, tax = 0, Decimal("0"), Decimal("0"), Decimal("0")
         d = d0
         while d <= d1:
             v = daily.get(d.isoformat())
@@ -279,10 +280,11 @@ def _sales_chart(sales_q, today: date, period: str, with_profit: bool = True) ->
                 n += v[0]
                 amt += v[1]
                 cost += v[2]
+                tax += v[3]
             d += timedelta(days=1)
         row = {"sales": money_float(amt), "transactions": n}
         if with_profit:
-            row["profit"] = money_float(amt - cost)
+            row["profit"] = money_float(amt - tax - cost)  # tax collected is not profit
         return row
 
     chart_data = []
@@ -428,7 +430,7 @@ def _dashboard_data(branch_id, period, db, current_user):
 
     today_sales = sales_q.filter(Sale.created_at >= today_start).all()
     total_sales_today = money_float(sum((D(s.total_amount) for s in today_sales), Decimal("0")))
-    total_profit_today = money_float(sum((D(s.total_amount) - D(s.total_cost) for s in today_sales), Decimal("0")))
+    total_profit_today = money_float(sum((D(s.total_amount) - D(s.tax_amount) - D(s.total_cost) for s in today_sales), Decimal("0")))
     transactions_today = len(today_sales)
 
     # One grouped pass over batches per medicine instead of joinedloading every batch row.
@@ -663,7 +665,7 @@ def set_medicine_image(
         row.data_url = data_url
     else:
         db.add(MedicineImage(medicine_id=medicine_id, data_url=data_url))
-    med.image_url = f"/api/medicines/{medicine_id}/image?v={int(datetime.now().timestamp())}"
+    med.image_url = f"/api/medicines/{medicine_id}/image?v={int(clock.now().timestamp())}"
     log_audit(db, "MEDICINE_IMAGE_SET", "medicine", str(medicine_id), "Box photo updated", user=current_user)
     db.commit()
     return {"image_url": med.image_url}
@@ -884,13 +886,13 @@ def create_medicine(
         if not branch_id:
             main_b = db.query(Branch).first()
             branch_id = main_b.id if main_b else 1
-        exp = payload.expiry_date or (date.today() + timedelta(days=365))
-        batch_status = "expired" if exp <= date.today() else "active"
+        exp = payload.expiry_date or (clock.today() + timedelta(days=365))
+        batch_status = "expired" if exp <= clock.today() else "active"
         batch = MedicineBatch(
             medicine_id=med.id,
             branch_id=branch_id,
-            batch_number=payload.batch_number or f"B{datetime.now().strftime('%y%m%d')}-{med.id}",
-            manufacture_date=payload.manufacture_date or date.today(),
+            batch_number=payload.batch_number or f"B{clock.now().strftime('%y%m%d')}-{med.id}",
+            manufacture_date=payload.manufacture_date or clock.today(),
             expiry_date=exp,
             quantity=payload.initial_quantity,
             initial_quantity=payload.initial_quantity,
@@ -1000,7 +1002,7 @@ def add_medicine_batch(
         initial_quantity=payload.quantity,
         purchase_price=money_float(D(payload.purchase_price)),
         selling_price=money_float(D(payload.selling_price)) if payload.selling_price is not None else med.selling_price,
-        status="expired" if payload.expiry_date <= date.today() else "active",
+        status="expired" if payload.expiry_date <= clock.today() else "active",
     )
     db.add(batch)
     db.flush()
@@ -1584,8 +1586,10 @@ def download_sale_receipt_pdf(
     current_user: User = Depends(get_current_user),
 ):
     sale = db.query(Sale).options(joinedload(Sale.items)).filter(Sale.id == sale_id).first()
-    if not sale or not in_own_branch(current_user, sale.branch_id):
-        raise HTTPException(status_code=404, detail="Sale not found.")  # another branch's invoice is not visible to staff
+    if not sale:
+        raise HTTPException(status_code=404, detail="Sale not found.")
+    if not in_own_branch(current_user, sale.branch_id):
+        raise HTTPException(status_code=404, detail="Sale not found.")  # another branch's receipt is not visible to staff
     settings = get_settings_dict(db)
     pdf_bytes = build_sale_receipt_pdf(sale, settings)
     return Response(

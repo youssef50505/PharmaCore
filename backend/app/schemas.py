@@ -1,7 +1,7 @@
 import re
 from datetime import date, datetime
 from typing import List, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 WEEKDAY_NAMES = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
 
@@ -20,6 +20,12 @@ def _clean_weekly_off(v: Optional[str]) -> Optional[str]:
 MAX_MONEY = 100_000_000
 
 
+class _Base(BaseModel):
+    """Every request model refuses NaN and Infinity: JSON `Infinity` passes a plain `ge=0` check and then
+    breaks Decimal money maths (500) or lands in a money column."""
+    model_config = ConfigDict(allow_inf_nan=False)
+
+
 def _strip_required(cls, v):
     """Trim; a name made only of spaces is as empty as no name."""
     v = v.strip()
@@ -28,17 +34,17 @@ def _strip_required(cls, v):
     return v
 
 
-class LoginRequest(BaseModel):
+class LoginRequest(_Base):
     username: str = Field(min_length=1, max_length=60)
     password: str = Field(min_length=1, max_length=128)
 
 
-class ChangePasswordRequest(BaseModel):
+class ChangePasswordRequest(_Base):
     current_password: str = Field(max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
 
 
-class MedicineCreate(BaseModel):
+class MedicineCreate(_Base):
     name_en: str = Field(min_length=1)
     name_ar: str = Field(min_length=1)
     brand_name: str = ""
@@ -64,7 +70,7 @@ class MedicineCreate(BaseModel):
     branch_id: Optional[int] = None
 
 
-class MedicineUpdate(BaseModel):
+class MedicineUpdate(_Base):
     name_en: Optional[str] = None
     name_ar: Optional[str] = None
     brand_name: Optional[str] = None
@@ -86,7 +92,7 @@ class MedicineUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
-class BatchCreate(BaseModel):
+class BatchCreate(_Base):
     medicine_id: int
     branch_id: int
     supplier_id: Optional[int] = None
@@ -98,14 +104,14 @@ class BatchCreate(BaseModel):
     selling_price: Optional[float] = Field(default=None, ge=0)
 
 
-class SaleItemIn(BaseModel):
+class SaleItemIn(_Base):
     medicine_id: int
     quantity: int = Field(gt=0, le=100_000)
     discount_amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     unit: str = "box"  # box, strip or tablet
 
 
-class SaleCreate(BaseModel):
+class SaleCreate(_Base):
     branch_id: int
     customer_id: Optional[int] = None
     items: List[SaleItemIn]
@@ -123,7 +129,7 @@ class SaleCreate(BaseModel):
     driver_id: Optional[int] = None
 
 
-class StockAdjustmentIn(BaseModel):
+class StockAdjustmentIn(_Base):
     medicine_id: int
     batch_id: Optional[int] = None
     branch_id: int
@@ -132,13 +138,13 @@ class StockAdjustmentIn(BaseModel):
     reason: str = ""
 
 
-class StocktakeItemIn(BaseModel):
+class StocktakeItemIn(_Base):
     batch_id: int
     physical_quantity: int = Field(ge=0)
     reason: str = "Physical stocktake count"
 
 
-class SupplierCreate(BaseModel):
+class SupplierCreate(_Base):
     name_en: str = Field(min_length=1)
     name_ar: str = Field(min_length=1)
     contact_person: str = ""
@@ -149,7 +155,7 @@ class SupplierCreate(BaseModel):
     payment_terms: str = "Net 30"
 
 
-class SupplierUpdate(BaseModel):
+class SupplierUpdate(_Base):
     name_en: Optional[str] = Field(default=None, min_length=1)
     name_ar: Optional[str] = Field(default=None, min_length=1)
     contact_person: Optional[str] = None
@@ -160,13 +166,13 @@ class SupplierUpdate(BaseModel):
     payment_terms: Optional[str] = None
 
 
-class PurchaseOrderItemIn(BaseModel):
+class PurchaseOrderItemIn(_Base):
     medicine_id: int
     quantity_ordered: int = Field(gt=0)
     unit_cost: float = Field(ge=0)
 
 
-class PurchaseOrderCreate(BaseModel):
+class PurchaseOrderCreate(_Base):
     supplier_id: int
     branch_id: int
     expected_date: Optional[date] = None
@@ -174,7 +180,7 @@ class PurchaseOrderCreate(BaseModel):
     items: List[PurchaseOrderItemIn]
 
 
-class ReceivePOItemIn(BaseModel):
+class ReceivePOItemIn(_Base):
     item_id: int
     quantity_received: int = Field(gt=0)
     batch_number: str = Field(min_length=1)
@@ -185,17 +191,17 @@ class ReceivePOItemIn(BaseModel):
     new_default_selling_price: Optional[float] = Field(default=None, ge=0)
 
 
-class ReceivePORequest(BaseModel):
+class ReceivePORequest(_Base):
     items: List[ReceivePOItemIn]
 
 
-class SupplierReturnIn(BaseModel):
+class SupplierReturnIn(_Base):
     batch_id: int
     quantity: int = Field(gt=0)
     reason: str = Field(min_length=1)
 
 
-class SupplierPaymentIn(BaseModel):
+class SupplierPaymentIn(_Base):
     supplier_id: int
     purchase_order_id: Optional[int] = None
     amount: float = Field(gt=0)
@@ -205,7 +211,7 @@ class SupplierPaymentIn(BaseModel):
     branch_id: Optional[int] = None  # which branch's drawer a cash payment comes out of; default: the payer's branch
 
 
-class CustomerCreate(BaseModel):
+class CustomerCreate(_Base):
     name_en: str = Field(min_length=1)
     name_ar: str = ""
     phone: str = Field(min_length=4)
@@ -217,7 +223,7 @@ class CustomerCreate(BaseModel):
     next_refill_date: Optional[date] = None
 
 
-class CustomerUpdate(BaseModel):
+class CustomerUpdate(_Base):
     name_en: Optional[str] = None
     name_ar: Optional[str] = None
     phone: Optional[str] = None
@@ -230,7 +236,7 @@ class CustomerUpdate(BaseModel):
     next_refill_date: Optional[date] = None
 
 
-class ExpenseCreate(BaseModel):
+class ExpenseCreate(_Base):
     branch_id: int
     category: str = Field(min_length=1, max_length=60)
     description: str = Field(min_length=1, max_length=255)
@@ -242,13 +248,13 @@ class ExpenseCreate(BaseModel):
     _trim = field_validator("category", "description", mode="after")(_strip_required)
 
 
-class AttendanceCorrection(BaseModel):
+class AttendanceCorrection(_Base):
     """Owner/shift-manager fix of a recorded attendance row (e.g. a forgotten checkout). Audited."""
     check_in: Optional[datetime] = None
     check_out: Optional[datetime] = None
 
 
-class UserCreate(BaseModel):
+class UserCreate(_Base):
     username: str = Field(min_length=3, max_length=60, pattern=r"^[\w.@-]+$")
     password: str = Field(min_length=8, max_length=128)
     full_name_en: str = Field(min_length=1, max_length=120)
@@ -272,7 +278,7 @@ class UserCreate(BaseModel):
 CONTRACT_TYPES = ("", "permanent", "fixed_term", "probation", "part_time")
 
 
-class UserUpdate(BaseModel):
+class UserUpdate(_Base):
     full_name_en: Optional[str] = Field(default=None, max_length=120)
     full_name_ar: Optional[str] = Field(default=None, max_length=120)
     email: Optional[str] = Field(default=None, max_length=120)
@@ -311,14 +317,14 @@ class UserUpdate(BaseModel):
     password: Optional[str] = Field(default=None, min_length=8, max_length=128)
 
 
-class PayrollBonusIn(BaseModel):
+class PayrollBonusIn(_Base):
     user_id: int
     month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     amount: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     note: str = Field(default="", max_length=255)
 
 
-class PermissionOverridesUpdate(BaseModel):
+class PermissionOverridesUpdate(_Base):
     """Per-employee permission keys granted (allow) or taken away (deny) on top of the role."""
     allow: List[str] = []
     deny: List[str] = []
@@ -334,7 +340,7 @@ def _check_phone(cls, v):
     return v
 
 
-class BranchCreate(BaseModel):
+class BranchCreate(_Base):
     name_en: str = Field(min_length=1, max_length=120)
     name_ar: str = Field(min_length=1, max_length=120)
     code: str = Field(min_length=2, max_length=30, pattern=r"^[\w.-]+$")
@@ -346,7 +352,7 @@ class BranchCreate(BaseModel):
     _phone = field_validator("phone", mode="after")(_check_phone)
 
 
-class BranchUpdate(BaseModel):
+class BranchUpdate(_Base):
     name_en: Optional[str] = Field(default=None, min_length=1, max_length=120)
     name_ar: Optional[str] = Field(default=None, min_length=1, max_length=120)
     code: Optional[str] = Field(default=None, min_length=2, max_length=30, pattern=r"^[\w.-]+$")
@@ -358,7 +364,7 @@ class BranchUpdate(BaseModel):
     _phone = field_validator("phone", mode="after")(_check_phone)
 
 
-class StockTransferCreate(BaseModel):
+class StockTransferCreate(_Base):
     from_branch_id: int
     to_branch_id: int
     medicine_id: int
@@ -366,45 +372,45 @@ class StockTransferCreate(BaseModel):
     notes: str = ""
 
 
-class SettingsUpdate(BaseModel):
+class SettingsUpdate(_Base):
     settings: dict[str, str]
 
 
 
-class ShiftOpen(BaseModel):
+class ShiftOpen(_Base):
     branch_id: Optional[int] = None
     opening_cash: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     member_ids: list[int] = Field(default_factory=list)
 
 
-class ShiftReopen(BaseModel):
+class ShiftReopen(_Base):
     reason: str = Field(min_length=5, max_length=255)
 
 
-class ShiftClose(BaseModel):
+class ShiftClose(_Base):
     counted_cash: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     notes: str = Field(default="", max_length=255)
     difference_reason: str = Field(default="", max_length=255)
 
 
-class ShiftHandoverIn(BaseModel):
+class ShiftHandoverIn(_Base):
     to_user_id: int
     counted_cash: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     difference_reason: str = Field(default="", max_length=255)
     notes: str = Field(default="", max_length=255)
 
 
-class ReturnLine(BaseModel):
+class ReturnLine(_Base):
     sale_item_id: int
     quantity: int = Field(gt=0, le=100000)
 
 
-class SaleReturnCreate(BaseModel):
+class SaleReturnCreate(_Base):
     items: List[ReturnLine] = Field(min_length=1)
     reason: str = ""
 
 
-class ReturnInvoiceLine(BaseModel):
+class ReturnInvoiceLine(_Base):
     medicine_id: int
     quantity: int = Field(gt=0, le=100000)
     unit: str = "box"  # box or tablet
@@ -414,7 +420,7 @@ class ReturnInvoiceLine(BaseModel):
     expiry_date: Optional[date] = None
 
 
-class ReturnInvoiceCreate(BaseModel):
+class ReturnInvoiceCreate(_Base):
     branch_id: Optional[int] = None
     items: List[ReturnInvoiceLine] = Field(min_length=1)
     refund_method: str = "cash"

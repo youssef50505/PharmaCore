@@ -19,7 +19,6 @@ import shutil
 import sqlite3
 import subprocess
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -132,12 +131,6 @@ def materialize_backup(path: Path) -> tuple[Path, bool]:
     except InvalidToken:
         raise ValueError("This backup cannot be decrypted: the backup key is wrong.")
     return tmp, True
-
-
-def _pg_url() -> str:
-    """The live DATABASE_URL with its password, for pg_dump/pg_restore. Never log this."""
-    # libpq tools reject SQLAlchemy driver suffixes such as postgresql+psycopg2://
-    return engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
 
 
 def _pg_conn() -> tuple[str, dict]:
@@ -296,7 +289,7 @@ def _inspect_plain_backup(path: Path) -> dict:
         tables = sorted(r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"))
         if "users" not in tables or "medicines" not in tables:
             raise ValueError("Backup file is incomplete (missing core pharmacy tables).")
-        counts = {t: conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables}
+        counts = {t: conn.execute('SELECT COUNT(*) FROM "%s"' % t.replace('"', '""')).fetchone()[0] for t in tables}
     finally:
         conn.close()
     return {"integrity": "ok", "tables": tables, "counts": counts}

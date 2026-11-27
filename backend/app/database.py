@@ -1,7 +1,7 @@
 import os
 import threading
 from pathlib import Path
-from .config_checks import env_int
+from .envvars import env_int
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
 

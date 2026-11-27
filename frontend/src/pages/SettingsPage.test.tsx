@@ -3,9 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { SettingsPage } from './SettingsPage';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 const SETTINGS = {
   shared_device_mode: 'false',

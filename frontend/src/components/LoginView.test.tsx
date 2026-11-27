@@ -25,10 +25,10 @@ function jsonResponse(status: number, body: unknown) {
   });
 }
 
-function renderLogin() {
+function renderLogin(demoMode = false) {
   return render(
     <AppProvider>
-      <LoginView />
+      <LoginView demoMode={demoMode} />
     </AppProvider>
   );
 }
@@ -43,11 +43,9 @@ describe('LoginView', () => {
     (fetch as any).mockResolvedValueOnce(jsonResponse(200, { access_token: 'tok-9', user: ADMIN_USER }));
     renderLogin();
 
-    const usernameInput = screen.getByDisplayValue('admin');
-    const passwordInput = screen.getByDisplayValue('admin123');
-    await user.clear(usernameInput);
+    const usernameInput = screen.getByLabelText(/اسم المستخدم|username/i);
+    const passwordInput = screen.getByLabelText(/كلمة المرور|password/i, { selector: 'input' });
     await user.type(usernameInput, 'youssef');
-    await user.clear(passwordInput);
     await user.type(passwordInput, 's3cret');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 
@@ -62,6 +60,8 @@ describe('LoginView', () => {
     (fetch as any).mockResolvedValueOnce(jsonResponse(401, { detail: 'Invalid username or password' }));
     renderLogin();
 
+    await user.type(screen.getByLabelText(/اسم المستخدم|username/i), 'youssef');
+    await user.type(screen.getByLabelText(/كلمة المرور|password/i, { selector: 'input' }), 'wrong');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 
     expect(await screen.findByText('Invalid username or password')).toBeInTheDocument();
@@ -70,12 +70,18 @@ describe('LoginView', () => {
 
   it('fills the form when a demo role is clicked', async () => {
     const user = userEvent.setup();
-    renderLogin();
+    renderLogin(true);
 
     await user.click(screen.getByText('Pharmacist'));
 
     expect(screen.getByDisplayValue('pharmacist')).toBeInTheDocument();
     expect(screen.getByDisplayValue('pharma123')).toBeInTheDocument();
+  });
+
+  it('hides the demo tiles unless demo mode is explicitly on', () => {
+    renderLogin();
+    expect(screen.queryByText(/Quick Demo Roles|تجريبية/)).not.toBeInTheDocument();
+    expect((screen.getByLabelText(/اسم المستخدم|username/i) as HTMLInputElement).value).toBe('');
   });
 
   it('labels the fields, toggles password visibility and focuses the username', async () => {
@@ -93,6 +99,8 @@ describe('LoginView', () => {
     const user = userEvent.setup();
     (fetch as any).mockResolvedValueOnce(jsonResponse(401, { detail: 'Invalid username or password.' }));
     renderLogin();
+    await user.type(screen.getByLabelText(/اسم المستخدم|username/i), 'youssef');
+    await user.type(screen.getByLabelText(/كلمة المرور|password/i, { selector: 'input' }), 'wrong');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid username or password.');
   });

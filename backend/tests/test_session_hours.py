@@ -18,6 +18,7 @@ from app.models import Attendance, AuditLog, SystemSetting, User, WorkSession  #
 from app.seed import seed_database  # noqa: E402
 from app import sessions as S  # noqa: E402
 from app import clock
+from support import login_headers  # noqa: E402
 
 
 class SessionHoursTests(unittest.TestCase):
@@ -54,10 +55,7 @@ class SessionHoursTests(unittest.TestCase):
         finally:
             db.close()
         cls.c = TestClient(app)
-        cls.h = {}
-        for role, (u, p) in {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123"), "shift": ("shift", "shift123")}.items():
-            r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
-            cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        cls.h = login_headers(cls.c, {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123"), "shift": ("shift", "shift123")})
 
     @classmethod
     def tearDownClass(cls):

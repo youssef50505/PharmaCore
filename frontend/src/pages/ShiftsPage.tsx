@@ -13,9 +13,8 @@ const methodLabel: Record<string, { en: string; ar: string }> = {
   wallet: { en: 'Wallet', ar: 'محفظة' },
   credit: { en: 'Credit', ar: 'آجل' },
 };
-const fmtDT = (v: string | null) => (v ? new Date(v).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '-');
 
-const m_is_resp = (shift: any, id: number) => !!(shift?.members || []).find((m: any) => m.id === id && m.is_responsible);
+const isResponsible = (shift: any, id: number) => !!(shift?.members || []).find((m: any) => m.id === id && m.is_responsible);
 
 export const ShiftsPage: React.FC = () => {
   const { user, lang, money, pick, notify, selectedBranchId } = useApp();
@@ -112,7 +111,7 @@ export const ShiftsPage: React.FC = () => {
   const diffPreview = isOwner && expected !== undefined && counted !== '' ? Number(counted) - expected : null;
   const closerRoles = ['shift_manager', 'pharmacist', 'admin'];
   const handoverTargets: any[] = (staff.length ? staff : (shift?.members || []).map((m: any) => ({ id: m.id, name: m.name, role: m.role })))
-    .filter((u: any) => u.id !== user?.id && closerRoles.includes(u.role) && (staff.length ? true : !m_is_resp(shift, u.id)));
+    .filter((u: any) => u.id !== user?.id && closerRoles.includes(u.role) && (staff.length ? true : !isResponsible(shift, u.id)));
   const card = 'bg-white rounded-2xl border border-slate-200';
 
   return (

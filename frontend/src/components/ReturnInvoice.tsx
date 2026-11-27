@@ -22,6 +22,16 @@ const METHODS: { id: string; en: string; ar: string }[] = [
   { id: 'wallet', en: 'Wallet', ar: 'محفظة' },
 ];
 
+/** First thing wrong with the return lines, or null. Checked before the request so the cashier gets a clear message. */
+export function lineProblem(lines: { price: string; batchId: string; batchNumber: string; expiry: string }[]): { ar: string; en: string } | null {
+  for (const l of lines) {
+    const price = Number(l.price);
+    if (l.price.trim() === '' || !Number.isFinite(price) || price < 0) return { ar: 'السعر لازم يكون رقم صحيح من صفر أو أكتر', en: 'Price must be a number, zero or more' };
+    if (l.batchId === 'new' && (!l.batchNumber.trim() || !l.expiry)) return { ar: 'الباتش الجديد محتاج رقم باتش وتاريخ صلاحية', en: 'A new batch needs a batch number and an expiry date' };
+  }
+  return null;
+}
+
 export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> = ({ branchId, onDone }) => {
   const { lang, notify, money, user } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
@@ -36,17 +46,17 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> 
 
   useEffect(() => {
     if (query.trim().length < 2) { setFound([]); return; }
+    let stale = false; // a slower answer for an older query must not replace the newer one
     const t = setTimeout(() => {
       apiRequest(`/api/medicines?branch_id=${branchId}&search=${encodeURIComponent(query.trim())}`)
-        .then((rows: MedicineItem[]) => setFound(rows.slice(0, 8)))
-        .catch(() => setFound([]));
+        .then((rows: MedicineItem[]) => { if (!stale) setFound(rows.slice(0, 8)); })
+        .catch(() => { if (!stale) setFound([]); });
     }, 250);
-    return () => clearTimeout(t);
+    return () => { stale = true; clearTimeout(t); };
   }, [query, branchId]);
 
   const tpb = (m: MedicineItem) => Math.max(1, (m.strips_per_box || 1) * (m.tablets_per_strip || 1));
-  const defaultPrice = (l: { med: MedicineItem; unit: string }) =>
-    l.unit === 'tablet' ? l.med.selling_price / tpb(l.med) : l.med.selling_price;
+  const priceFor = (m: MedicineItem, unit: string) => (unit === 'tablet' ? m.selling_price / tpb(m) : m.selling_price);
   const batchesOf = (m: MedicineItem) =>
     (m.batches || []).filter((b) => b.branch_id === branchId && b.status === 'active' && b.days_left > 0);
 
@@ -67,6 +77,8 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> 
 
   const submit = async () => {
     if (!lines.length) { notify(L('ضيف صنف للمرتجع', 'Add an item to return'), 'error'); return; }
+    const problem = lineProblem(lines);
+    if (problem) { notify(L(problem.ar, problem.en), 'error'); return; }
     setBusy(true);
     try {
       const items = lines.map((l) => ({
@@ -144,7 +156,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> 
                     value={l.unit}
                     onChange={(e) => {
                       const unit = e.target.value as 'box' | 'tablet';
-                      const p = unit === 'tablet' ? l.med.selling_price / tpb(l.med) : l.med.selling_price;
+                      const p = priceFor(l.med, unit);
                       change(i, { unit, price: String(Math.round(p * 100) / 100) });
                     }}
                     className="border border-slate-300 rounded-lg px-2 py-1 text-xs"
@@ -154,7 +166,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> 
                   </select>
                 </td>
                 <td className="px-3 py-2">
-                  <input type="number" min={1} value={l.qty} onChange={(e) => change(i, { qty: Math.max(1, Number(e.target.value) || 1) })} className="w-16 border border-slate-300 rounded-lg px-2 py-1 text-center" />
+                  <input type="number" min={1} value={l.qty} onChange={(e) => change(i, { qty: Math.max(1, Math.floor(Number(e.target.value)) || 1) })} className="w-16 border border-slate-300 rounded-lg px-2 py-1 text-center" />
                 </td>
                 <td className="px-3 py-2">
                   <input

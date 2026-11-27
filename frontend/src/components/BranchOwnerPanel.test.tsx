@@ -3,9 +3,8 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { BranchOwnerPanel } from './BranchOwnerPanel';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 const branch = { id: 2, name_en: 'Maadi', name_ar: 'المعادي', code: 'BR-2', address: '', phone: '', manager_name: '', is_main: false, is_active: true, etag: '"abc123"', total_sales: 0, total_transactions: 0, active_stock_units: 0 };
 const overview = {

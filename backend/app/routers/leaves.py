@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from ..monthcheck import check_year_month
 from ..database import get_db
 from ..models import Leave, User
-from ..security import get_current_user, log_audit, require_capability
+from ..security import log_audit, require_capability
 
 router = APIRouter()
 

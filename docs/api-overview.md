@@ -58,7 +58,7 @@
 
 `can_purchase` = admin, shift_manager, pharmacist, inventory_manager، والـ assistant لو إعداد `assistant_can_purchase` شغال.
 
-## الإدارة (admin.py)
+## الإدارة (finance_api.py, users.py, attendance.py, branches.py, reports.py, notifications.py, backup_api.py, audit.py, settings_api.py)
 
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
@@ -194,4 +194,33 @@
 | `GET /api/payroll/locks` | الشهور المقفولة (شهر، وقت القفل، مين قفله، ملاحظة) | admin |
 | `POST /api/payroll/lock` | قفل شهر رواتب خلص: 409 `month_not_finished` للشهر الحالي أو اللي جاي، و409 `payroll_month_locked` لو مقفول قبله | admin |
 | `POST /api/payroll/unlock` | فتح شهر مقفول بسبب مكتوب إجباري (422 `reason_required`، و404 `not_locked`) | admin |
+
+## إضافات لم تكن موثّقة (راجعتها مقابل الكود)
+
+الجدول ده بيغطي المسارات الموجودة في الـ OpenAPI وما كانتش مذكورة فوق. الصلاحية مأخوذة من الكود نفسه (`backend/app/routers/`).
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/advances/balances` | المتبقي على كل موظف عليه سلفة نشطة | admin |
+| `POST /api/advances/{advance_id}/cancel` | إلغاء سلفة | admin |
+| `POST /api/advances/{advance_id}/skip` | تأجيل قسط | admin |
+| `GET /api/attendance/review` | الجلسات اللي النظام قفلها كنسيان تسجيل خروج، لتصحيحها | حق view_staff |
+| `POST /api/cash-out-requests/{request_id}/reject` | رفض طلب دفعة من الدرج (المالك بس يقرر) | admin |
+| `GET /api/shifts/{shift_id}/cash-out-requests` | طلبات الدفع من درج الشيفت | أي مستخدم |
+| `DELETE /api/shifts/{shift_id}/cash-out/{expense_id}` | إلغاء دفعة درج والشيفت لسه مفتوح | اللي سجّلها أو المالك |
+| `PUT /api/customers/{customer_id}` | تعديل عميل (`If-Match`؛ رصيد الدين للمالك والصيدلي بس) | أي مستخدم (الدين: admin, pharmacist) |
+| `GET /api/customers/{customer_id}/purchases` | مشتريات عميل | أي مستخدم |
+| `PUT /api/drivers/{driver_id}` | تعديل سائق | admin, pharmacist |
+| `PUT/DELETE /api/finance/expenses/{expense_id}` | تعديل/حذف مصروف (`If-Match` على التعديل) | حق finance |
+| `GET /api/finance/daily-closing/export` | تصدير تقفيل اليوم (محكوم بحد التصدير) | admin |
+| `DELETE /api/leaves/{leave_id}` | حذف إجازة | حق manage_staff |
+| `POST /api/notifications/read-all` و `POST /api/notifications/{notif_id}/read` | تعليم التنبيهات كمقروءة | أي مستخدم |
+| `POST /api/notifications/scan` | تشغيل قواعد التنبيه دلوقتي (نواقص، صلاحية، مستحقات، فرق درج) | admin, pharmacist, inventory_manager |
+| `GET /api/reports/product-movement` | الأكتر مبيعا والراكد في آخر N يوم (`days`، `limit`، `branch_id`) | admin, pharmacist, inventory_manager |
+| `GET /api/reports/profit-loss/export` | تصدير الأرباح والخسائر PDF/Excel (محكوم بحد التصدير) | نفس صلاحية التقرير نفسه |
+| `POST /api/security/backup` | إنشاء نسخة احتياطية | admin |
+| `GET /api/security/backup/download/{filename}` | تحميل نسخة | admin |
+| `POST /api/security/restore/{filename}/dry-run` | فحص نسخة كما لو هتتسترجع، من غير ما يتلمس الداتا الحية | admin |
+| `POST /api/sessions/unlock` | نفس الشخص يفتح جلسة مقفولة بالـ token القديم + كلمة السر/PIN ويطلع بجلسة جديدة | صاحب الجلسة |
+| `GET /api/suppliers/{supplier_id}/credit-notes` | إشعارات دائن المورد (فلوس الموردين للمالك بس) | admin |
 

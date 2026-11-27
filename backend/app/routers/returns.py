@@ -9,9 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import update
 from sqlalchemy.orm import Session, joinedload
 
-from ..database import WRITE_LOCK, get_db
 from .. import clock
-from ..models import Customer, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement, User
+from ..database import WRITE_LOCK, get_db
+from ..models import Customer, Medicine, MedicineBatch, Sale, SaleReturn, SaleReturnItem, StockMovement, User
 from ..permissions import has_role
 from ..schemas import ReturnInvoiceCreate, SaleReturnCreate
 from ..security import in_own_branch, log_audit, require_roles
@@ -58,6 +58,59 @@ def _serialize_return(r: SaleReturn) -> dict:
     }
 
 
+def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
+    """Check every wanted line first and return [(sale item, quantity, refund amount)]. Changes nothing.
+
+    What the customer paid (total_amount) already has the invoice discount and the tax in it, so each line is
+    refunded by its share of the invoice total, not by its bare line total."""
+    items_by_id = {it.id: it for it in sale.items}
+    lines_sum = sum((D(i.line_total) for i in sale.items), Decimal("0"))
+    paid_total = D(sale.total_amount)
+
+    def full_refund_of(it) -> Decimal:
+        if lines_sum <= 0:
+            return Decimal("0")
+        return money_round(paid_total * D(it.line_total) / lines_sum)
+
+    plan = []
+    for item_id, qty in wanted.items():
+        it = items_by_id.get(item_id)
+        if not it:
+            raise HTTPException(status_code=400, detail="Item does not belong to this invoice.")
+        done_qty, done_amount = returned_so_far(db, it.id)
+        left = it.quantity - done_qty
+        if qty > left:
+            raise HTTPException(status_code=400, detail=f"Cannot return {qty} of {it.medicine_name_en}: only {left} left to return.")
+        full = full_refund_of(it)
+        if qty == left:
+            amount = full - done_amount  # last piece takes the rounding rest
+        else:
+            amount = money_round(full * D(qty) / D(it.quantity))
+        plan.append((it, qty, max(Decimal("0"), amount)))
+
+    # when this return gives back the very last piece, the sum of all returns must equal what was paid
+    qty_left_after = {i.id: i.quantity - returned_so_far(db, i.id)[0] - wanted.get(i.id, 0) for i in sale.items}
+    if all(v <= 0 for v in qty_left_after.values()) and plan:
+        already = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
+        delta = paid_total - already - sum((a for _, _, a in plan), Decimal("0"))
+        it0, q0, a0 = plan[-1]
+        plan[-1] = (it0, q0, max(Decimal("0"), a0 + delta))
+    return plan
+
+
+def _put_sale_item_back(db: Session, it, qty: int) -> None:
+    """Return the quantity to the batch the item was sold from (tablets go back as loose units)."""
+    if not it.batch_id:
+        return
+    if (it.unit or "box") == "tablet":
+        rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).first()
+        rm = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
+        if rb and rm:
+            restore_tablets(rb, qty, tablets_per_box(rm))
+    else:
+        db.execute(update(MedicineBatch).where(MedicineBatch.id == it.batch_id).values(quantity=MedicineBatch.quantity + qty))
+
+
 @router.post("/api/sales/{sale_id}/returns")
 def create_return(
     sale_id: int,
@@ -79,45 +132,10 @@ def create_return(
         if sale.status != "completed":
             raise HTTPException(status_code=400, detail="Only completed sales can have returns.")
 
-        items_by_id = {it.id: it for it in sale.items}
         wanted: dict = {}
         for line in payload.items:
             wanted[line.sale_item_id] = wanted.get(line.sale_item_id, 0) + line.quantity
-
-        # What the customer paid (total_amount) already has the invoice discount and the tax in it, so each line is
-        # refunded by its share of the invoice total, not by its bare line total.
-        lines_sum = sum((D(i.line_total) for i in sale.items), Decimal("0"))
-        paid_total = D(sale.total_amount)
-
-        def full_refund_of(it) -> Decimal:
-            if lines_sum <= 0:
-                return Decimal("0")
-            return money_round(paid_total * D(it.line_total) / lines_sum)
-
-        # check everything first, change nothing until all lines are fine
-        plan = []
-        for item_id, qty in wanted.items():
-            it = items_by_id.get(item_id)
-            if not it:
-                raise HTTPException(status_code=400, detail="Item does not belong to this invoice.")
-            done_qty, done_amount = returned_so_far(db, it.id)
-            left = it.quantity - done_qty
-            if qty > left:
-                raise HTTPException(status_code=400, detail=f"Cannot return {qty} of {it.medicine_name_en}: only {left} left to return.")
-            full = full_refund_of(it)
-            if qty == left:
-                amount = full - done_amount  # last piece takes the rounding rest
-            else:
-                amount = money_round(full * D(qty) / D(it.quantity))
-            plan.append((it, qty, max(Decimal("0"), amount)))
-
-        # when this return gives back the very last piece, the sum of all returns must equal what was paid
-        qty_left_after = {i.id: i.quantity - returned_so_far(db, i.id)[0] - wanted.get(i.id, 0) for i in sale.items}
-        if all(v <= 0 for v in qty_left_after.values()) and plan:
-            already = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
-            delta = paid_total - already - sum((a for _, _, a in plan), Decimal("0"))
-            it0, q0, a0 = plan[-1]
-            plan[-1] = (it0, q0, max(Decimal("0"), a0 + delta))
+        plan = _plan_sale_refund(db, sale, wanted)
 
         refund_total = sum((a for _, _, a in plan), Decimal("0"))
         ret = SaleReturn(
@@ -134,15 +152,7 @@ def create_return(
         for it, qty, amount in plan:
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=it.id, medicine_id=it.medicine_id, batch_id=it.batch_id,
                                   unit=it.unit or "box", unit_price=it.unit_price, quantity=qty, amount=money_float(amount)))
-            if it.batch_id and (it.unit or "box") == "tablet":
-                rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).first()
-                rm = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
-                if rb and rm:
-                    restore_tablets(rb, qty, tablets_per_box(rm))
-            elif it.batch_id:
-                db.execute(
-                    update(MedicineBatch).where(MedicineBatch.id == it.batch_id).values(quantity=MedicineBatch.quantity + qty)
-                )
+            _put_sale_item_back(db, it, qty)
             db.add(
                 StockMovement(
                     medicine_id=it.medicine_id,

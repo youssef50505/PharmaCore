@@ -49,6 +49,8 @@ WHERE previous_role IN ('cashier', 'shift_manager', 'inventory_manager');
 | employees | ✓ | ✓ | | |
 | shifts | ✓ | ✓ | ✓ | |
 | hours | ✓ | ✓ | ✓ | ✓ |
+| advances | ✓ | | | |
+| rota | ✓ | | | |
 | reports | ✓ | ✓ | | |
 | notifications | ✓ | ✓ | ✓ | |
 | barcodes | ✓ | ✓ | ✓ | |

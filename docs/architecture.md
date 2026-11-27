@@ -29,12 +29,31 @@ backend/
     sessions.py     جلسات الجهاز المشترك: فتح/قفل/تبديل، كنس الخمول، مرآة الحضور
     settings_rules.py  التحقق من قيم الإعدادات قبل الحفظ (422 للقيم الغلط)
     seed.py         البيانات الأولية (تجريبية أو بداية حقيقية)
-    routers/
+    routers/        (26 ملف، 157 مسار؛ الخريطة الكاملة في docs/api-overview.md)
       core.py       تسجيل الدخول، الـ dashboard، الأدوية، المبيعات (POS)
       operations.py المخزون، الصلاحيات، الموردون، المشتريات، العملاء، السائقون
-      admin.py      المالية، الموظفون، الحضور، التقارير، الفروع، النسخ الاحتياطي، الإعدادات
-      attendance_report.py  تقرير الحضور: تأخير وانصراف مبكر وغياب
-      shifts.py     الشيفتات ودرج الكاش
+      finance_api.py    المالية والمصروفات
+      users.py      الموظفون وصلاحياتهم
+      attendance.py الحضور والانصراف
+      branches.py   الفروع وتحويلات المخزون بينها
+      reports.py    التقارير القياسية وتصديرها
+      notifications.py  التنبيهات وقواعدها
+      backup_api.py النسخ الاحتياطي والاسترجاع
+      audit.py      سجل التدقيق
+      settings_api.py   إعدادات الصيدلية والتحقق منها
+      shifts.py     الشيفتات ودرج الكاش وطلبات الدفع
+      attendance_report.py  تقرير الحضور وكشوف المرتبات (PDF/Excel)
+      advances.py   السلف والأقساط
+      leaves.py     الإجازات
+      rota.py       جدول الورديات ومنع التداخل
+      returns.py    المرتجعات
+      report_extras.py  تقارير إضافية (حركة الأصناف، تصدير الأرباح والخسائر)
+      daily_closing.py  تقفيل اليوم وتصديره
+      owner_kpi.py  مؤشرات المالك والموجز اليومي
+      sessions_api.py / quick_switch.py / session_hours.py  الجلسات والتبديل السريع وساعات العمل
+      setup.py      معالج الإعداد الأول
+      system_status.py  صحة النظام والتشخيصات
+      data_export.py    تصدير كل البيانات
   tests/            اختبارات pytest (كل ملف بيشتغل بقاعدة بيانات مؤقتة لوحده)
   index.py          مدخل Vercel للـ backend
 frontend/
@@ -44,7 +63,7 @@ frontend/
     i18n.ts         الترجمة عربي/إنجليزي (RTL/LTR)
     pages/          صفحة لكل موديول
     components/     Layout، تسجيل الدخول، تغيير كلمة السر
-.github/workflows/ci.yml   CI: اختبارات الـ backend + build الـ frontend
+.github/workflows/ci.yml   CI: ruff + اختبارات الـ backend + build وتيستات الواجهة + e2e + دخان على PostgreSQL
 ```
 
 ## رحلة الطلب (Request flow)

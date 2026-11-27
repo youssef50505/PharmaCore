@@ -3,9 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { IdleLock } from './IdleLock';
+import { json } from '../test/helpers';
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const user = { id: 7, username: 'sara', full_name_en: 'Sara', full_name_ar: 'سارة', role: 'pharmacist', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['pos'] } };
 
 const roster = { hasPin: false };
@@ -147,5 +146,17 @@ describe('IdleLock', () => {
     await act(async () => { window.dispatchEvent(new Event('pharmacore:user-mismatch')); });
     await flush();
     expect(screen.queryByTestId('lock-screen')).toBeNull();
+  });
+
+  it('makes the app behind the lock inert while locked and restores it after', async () => {
+    const main = document.createElement('main');
+    document.body.appendChild(main);
+    setup({ shared_device_mode: 'true', session_pin_required: 'true', session_idle_lock_minutes: '2' });
+    await flush();
+    expect(main.hasAttribute('inert')).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(130_000); });
+    expect(screen.getByTestId('lock-screen')).toBeTruthy();
+    expect(main.hasAttribute('inert')).toBe(true);
+    main.remove();
   });
 });

@@ -78,6 +78,21 @@ class ProductionReadinessTests(unittest.TestCase):
         r_other = self.c.get("/api/security/audit-logs/export?fmt=xlsx", headers=self.h)
         self.assertEqual(r_other.status_code, 429, "the burst limit is shared across export endpoints")
 
+    def test_export_guard_forgets_expired_users(self):
+        # memory hygiene: a user whose burst window has fully expired must not keep an entry forever
+        import time
+        from collections import deque
+
+        from app.guards import ExpensiveOpGuard
+        g = ExpensiveOpGuard("test", burst=2, window_sec=60)
+        g._starts[111] = deque([time.monotonic() - 120])  # long expired
+        g._starts[222] = deque([time.monotonic() - 10])   # still inside the window
+        g.acquire(333)
+        self.assertNotIn(111, g._starts, "expired rate memory must be pruned")
+        self.assertIn(222, g._starts, "live rate memory must be kept")
+        self.assertIn(333, g._starts)
+        g.release()
+
     def test_export_guard_409_while_one_is_running(self):
         self.assertTrue(export_guard._lock.acquire(blocking=False))  # simulate an export in flight
         try:

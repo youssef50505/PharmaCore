@@ -25,7 +25,7 @@ from ..models import (
     SupplierPayment,
     User,
 )
-from ..permissions import can_purchase, has_role
+from ..permissions import can_purchase, can_see_profit, has_role, permissions_for
 from ..schemas import (
     CustomerCreate,
     CustomerUpdate,
@@ -38,11 +38,29 @@ from ..schemas import (
     SupplierReturnIn,
     SupplierUpdate,
 )
-from ..security import get_current_user, log_audit, require_roles
+from ..security import get_current_user, in_own_branch, log_audit, require_roles
 from ..services import D, get_settings_dict, money_float, money_round, next_sequence_number, payment_terms_days
 from .. import clock
 
 router = APIRouter()
+
+
+def require_page(page: str):
+    """Read guard: the caller's role (plus the owner's per-employee overrides) must own this menu page.
+    Stock cost, expiry value and supplier money sit behind these pages; delivery and assistants have none of them."""
+
+    def checker(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> User:
+        if page not in permissions_for(current_user, get_settings_dict(db))["pages"]:
+            raise HTTPException(status_code=403, detail=f"Permission denied. No access to the {page} page.")
+        return current_user
+
+    return checker
+
+
+def _require_own_branch(user: User, branch_id) -> None:
+    """Objects found by id carry their own branch; the router-level branch guard cannot see it."""
+    if not in_own_branch(user, branch_id):
+        raise HTTPException(status_code=403, detail="Permission denied. This belongs to another branch.")
 
 
 # =========================
@@ -52,9 +70,9 @@ router = APIRouter()
 def inventory_overview(
     branch_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_page("inventory")),
 ):
-    today = date.today()
+    today = clock.today()
     q = (
         db.query(MedicineBatch)
         .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
@@ -103,14 +121,17 @@ def inventory_overview(
         movements_q = movements_q.filter(StockMovement.branch_id == branch_id)
     movements = movements_q.limit(50).all()
 
+    valuation = {
+        "total_active_units": total_units,
+        "total_batches": len(active_batches),
+        "retail_value": retail_valuation,
+    }
+    if can_see_profit(current_user):  # stock cost value and profit are owner-only, like on the dashboard
+        valuation["cost_value"] = cost_valuation
+        valuation["potential_profit"] = money_float(D(retail_valuation) - D(cost_valuation))
+
     return {
-        "valuation": {
-            "total_active_units": total_units,
-            "total_batches": len(active_batches),
-            "cost_value": cost_valuation,
-            "retail_value": retail_valuation,
-            "potential_profit": money_float(D(retail_valuation) - D(cost_valuation)),
-        },
+        "valuation": valuation,
         "reorder_suggestions": reorder_suggestions,
         "batches": [
             {
@@ -160,7 +181,7 @@ def adjust_inventory(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
 ):
-    today = date.today()
+    today = clock.today()
     with WRITE_LOCK:
         if payload.batch_id:
             batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).first()
@@ -173,6 +194,9 @@ def adjust_inventory(
             )
         if not batch:
             raise HTTPException(status_code=404, detail="Matching batch not found in this branch.")
+        _require_own_branch(current_user, batch.branch_id)
+        if batch.medicine_id != payload.medicine_id or batch.branch_id != payload.branch_id:
+            raise HTTPException(status_code=400, detail="This batch does not belong to that medicine and branch.")
 
         if payload.movement_type == "adjustment_in":
             if batch.status in ("expired", "disposed", "returned") or batch.expiry_date <= today:
@@ -241,10 +265,14 @@ def apply_stocktake(
 ):
     results = []
     with WRITE_LOCK:
+        found = {b.id: b for b in db.query(MedicineBatch).filter(MedicineBatch.id.in_({i.batch_id for i in items})).all()}
+        for item in items:  # check everything first so a bad row does not leave a half-applied count
+            if item.batch_id not in found:
+                raise HTTPException(status_code=404, detail=f"Batch #{item.batch_id} not found.")
+            if not in_own_branch(current_user, found[item.batch_id].branch_id):
+                raise HTTPException(status_code=403, detail="You can only count stock in your own branch.")
         for item in items:
-            batch = db.query(MedicineBatch).filter(MedicineBatch.id == item.batch_id).first()
-            if not batch:
-                continue
+            batch = found[item.batch_id]
             diff = item.physical_quantity - batch.quantity
             if diff == 0:
                 continue
@@ -274,9 +302,9 @@ def apply_stocktake(
 def list_expirations(
     branch_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_page("expirations")),
 ):
-    today = date.today()
+    today = clock.today()
     q = (
         db.query(MedicineBatch)
         .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
@@ -344,6 +372,8 @@ def handle_expired_batch(
         batch = db.query(MedicineBatch).filter(MedicineBatch.id == batch_id).first()
         if not batch:
             raise HTTPException(status_code=404, detail="Batch not found.")
+        if not in_own_branch(current_user, batch.branch_id):
+            raise HTTPException(status_code=404, detail="Batch not found.")  # another branch's stock is not visible to staff
         qty = batch.quantity
         if qty <= 0:
             raise HTTPException(status_code=400, detail="Batch already has zero stock.")
@@ -372,7 +402,7 @@ def handle_expired_batch(
                     description=f"Expired batch disposal ({batch.batch_number}, {qty} units)",
                     amount=money_float(loss_val),
                     payment_method="internal",
-                    expense_date=date.today(),
+                    expense_date=clock.today(),
                     recorded_by=current_user.id,
                 )
             )
@@ -422,7 +452,7 @@ def _row_with_etag(obj, etag: str) -> dict:
 def list_suppliers(
     include_inactive: bool = Query(default=False),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_page("suppliers")),
 ):
     q = db.query(Supplier)
     if not (include_inactive and has_role(current_user, "admin", "inventory_manager")):
@@ -540,7 +570,7 @@ def reactivate_supplier(
 def list_supplier_payments(
     supplier_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_page("suppliers")),
 ):
     sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
     if not sup:
@@ -600,7 +630,7 @@ def return_to_supplier(
             batch.status = "returned"
         seq_val = next_sequence_number(db, "credit_note", start_at=0)
         cn = SupplierCreditNote(
-            credit_number=f"CN-{date.today().year}-{seq_val:04d}",
+            credit_number=f"CN-{clock.today().year}-{seq_val:04d}",
             supplier_id=sup.id,
             batch_id=batch.id,
             purchase_order_id=batch.purchase_order_id,
@@ -698,7 +728,7 @@ def list_credit_notes(
 def supplier_statement(
     supplier_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_page("suppliers")),
 ):
     sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
     if not sup:
@@ -848,7 +878,7 @@ def supplier_price_history(
     supplier_id: int,
     medicine_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_page("suppliers")),
 ):
     sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
     if not sup:
@@ -880,7 +910,7 @@ def supplier_price_history(
 def list_purchase_orders(
     branch_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_page("suppliers")),
 ):
     q = (
         db.query(PurchaseOrder)
@@ -996,6 +1026,7 @@ def receive_purchase_order(
         po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == po_id).with_for_update(of=PurchaseOrder).first()
         if not po:
             raise HTTPException(status_code=404, detail="Purchase order not found.")
+        _require_own_branch(current_user, po.branch_id)
         if po.status in ("received", "cancelled"):
             raise HTTPException(status_code=400, detail=f"Cannot receive purchase order with status '{po.status}'.")
 
@@ -1146,6 +1177,7 @@ def cancel_purchase_order(
         po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).with_for_update().first()
         if not po:
             raise HTTPException(status_code=404, detail="Purchase order not found.")
+        _require_own_branch(current_user, po.branch_id)
         if po.status == "cancelled":
             raise HTTPException(status_code=400, detail="Purchase order is already cancelled.")
         if D(po.paid_amount) > Decimal("0"):

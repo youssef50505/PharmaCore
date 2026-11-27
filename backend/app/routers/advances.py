@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
-from ..dedupe import pg_serialize, window_start
+from ..dedupe import pg_serialize
 from .. import dedupe as _dd
 from ..models import AdvanceInstallment, EmployeeAdvance, User
 from ..security import log_audit, require_roles

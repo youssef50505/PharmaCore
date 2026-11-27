@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine, MedicineBatch, Shift, ShiftMember, SystemSetting  # noqa: E402
-from app.routers.admin import EXPENSE_CATEGORIES  # noqa: E402
+from app.routers.finance_api import EXPENSE_CATEGORIES  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 from app import clock
 
@@ -46,6 +46,39 @@ class DrawerByPersonTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         j = r.json()
         return {"Authorization": f"Bearer {j['access_token']}"}, j
+
+    def test_by_person_matches_figures_with_cash_returns_and_other_branch_payments(self):
+        """Review: the per-person net must add up to the drawer figures (cash returns count, another branch's supplier cash does not)."""
+        from datetime import timedelta
+        from app.models import Branch, Supplier, SupplierPayment, SaleReturn
+        ha, ja = self.login("admin", "admin123")
+        hs, js = self.login("shift", "shift123")
+        branch = js["user"]["branch_id"]
+        if not self.c.get("/api/shifts/current", headers=hs).json()["shift"]:
+            self.assertEqual(self.c.post("/api/shifts/open", json={"opening_cash": 100}, headers=hs).status_code, 200)
+        with SessionLocal() as db:
+            other = db.query(Branch).filter(Branch.id != branch).first().id
+            sup = db.query(Supplier).first().id
+            db.add(SaleReturn(branch_id=branch, user_id=ja["user"]["id"], refund_method="cash", refund_amount=7.0, created_at=clock.now()))
+            db.add(SupplierPayment(supplier_id=sup, amount=50.0, payment_method="cash", paid_by=ja["user"]["id"], branch_id=other, paid_at=clock.now()))
+            db.commit()
+        cur = self.c.get("/api/shifts/current", headers=ha).json()["shift"]
+        opening = cur["opening_cash"]
+        self.assertAlmostEqual(sum(x["net"] for x in cur["by_person"]), cur["figures"]["expected_cash"] - opening, places=2)
+
+    def test_void_only_removes_cash_drawer_payments(self):
+        """Review: the shift void endpoint must not delete a bank or card expense that happens to fall in the shift window."""
+        ha, ja = self.login("admin", "admin123")
+        hs, js = self.login("shift", "shift123")
+        branch = js["user"]["branch_id"]
+        cur = self.c.get("/api/shifts/current", headers=hs).json()["shift"]
+        if not cur:
+            self.assertEqual(self.c.post("/api/shifts/open", json={"opening_cash": 100}, headers=hs).status_code, 200)
+            cur = self.c.get("/api/shifts/current", headers=hs).json()["shift"]
+        r = self.c.post("/api/finance/expenses", json={"branch_id": branch, "category": "rent", "description": "bank rent", "amount": 30, "payment_method": "bank_transfer"}, headers=ha)
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.c.delete(f"/api/shifts/{cur['id']}/cash-out/{r.json()['id']}", headers=ha)
+        self.assertEqual(r.status_code, 400, r.text)
 
     def test_breakdown_owner_only(self):
         hs, js = self.login("shift", "shift123")
