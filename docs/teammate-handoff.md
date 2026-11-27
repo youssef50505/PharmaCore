@@ -109,3 +109,8 @@ Probe: every route called with each role (admin, shift_manager, pharmacist, assi
 Suggested fix: `require_roles([...])` matching ROLE_PAGES (delivery gets none of these). `GET /api/medicines/{id}/image` is public on purpose (img tags).
 
 Also in my lane, not fixed (low risk): POST /api/notifications/scan can be run by any logged-in user.
+
+## Hard-coded "admin" role checks (for the owner-role migration)
+
+`role == "admin"` / `!= "admin"` (44 spots) must also accept "owner" (use `is_owner`). Files and lines (as of this commit):
+permissions.py 123,126; go_live.py 123,138; routers/leaves.py 56,92,127; session_hours.py 26,90,107,155; shifts.py 43,349,427,488,493,555,647; attendance_report.py 101,135,139,247-250; sessions_api.py 147,173 (plus MANAGER_ROLES tuple); admin.py 338,360,363,364,374,479,481,560,561,689,788,1685,1844; quick_switch.py 63,108,125,126. Also `User.role == "admin"` counts in admin.py (last-owner guard) and the `require_roles(["admin"])` lists.
