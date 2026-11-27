@@ -1,0 +1,129 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ProbeResult } from '../src/server/discovery';
+import { ServerMonitor, type ServerSnapshot } from '../src/server/serverMonitor';
+
+const OK: ProbeResult = { status: 200, latencyMs: 4, body: JSON.stringify({ status: 'ok', database: 'ok', system: 'PharmaCore v1.0.1' }) };
+const DB_DOWN: ProbeResult = { status: 503, latencyMs: 6, body: JSON.stringify({ status: 'degraded', database: 'unreachable', system: 'PharmaCore v1.0.1' }) };
+const NOBODY: ProbeResult = { status: 0, latencyMs: 2500, body: '', error: 'connect ECONNREFUSED' };
+const ROUTER: ProbeResult = { status: 200, latencyMs: 3, body: '<html>router</html>' };
+
+function make(results: ProbeResult[], opts: Partial<ConstructorParameters<typeof ServerMonitor>[0]> = {}) {
+  const calls: number[] = [];
+  let i = 0;
+  const monitor = new ServerMonitor({
+    getTarget: () => 'http://192.168.1.100:8000',
+    probe: async () => {
+      calls.push(Date.now());
+      return results[Math.min(i++, results.length - 1)];
+    },
+    ...opts,
+  });
+  const changes: ServerSnapshot[] = [];
+  monitor.on('change', (s: ServerSnapshot) => changes.push(s));
+  return { monitor, changes, calls };
+}
+
+describe('ServerMonitor', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('goes online on the first good answer', async () => {
+    const { monitor, changes } = make([OK]);
+    const snap = await monitor.checkNow();
+    expect(snap.state).toBe('online');
+    expect(snap.latencyMs).toBe(4);
+    expect(snap.lastOkAt).not.toBeNull();
+    expect(changes.map((c) => c.state)).toEqual(['online']);
+  });
+
+  it('one lost check does not flip an online server, two do (hysteresis)', async () => {
+    const { monitor, changes } = make([OK, NOBODY, NOBODY, OK]);
+    await monitor.checkNow();
+    expect((await monitor.checkNow()).state).toBe('online');
+    expect((await monitor.checkNow()).state).toBe('offline');
+    expect((await monitor.checkNow()).state).toBe('online');
+    expect(changes.map((c) => c.state)).toEqual(['online', 'offline', 'online']);
+  });
+
+  it('a server without a database is degraded, not offline', async () => {
+    const { monitor } = make([OK, DB_DOWN, DB_DOWN, DB_DOWN]);
+    await monitor.checkNow();
+    for (let i = 0; i < 3; i++) expect((await monitor.checkNow()).state).toBe('degraded');
+  });
+
+  it('something that is not PharmaCore on that address counts as offline', async () => {
+    const { monitor } = make([ROUTER, ROUTER]);
+    await monitor.checkNow();
+    const snap = await monitor.checkNow();
+    expect(snap.state).toBe('offline');
+    expect(snap.detail).toContain('not a PharmaCore server');
+  });
+
+  it('checks every intervalMs while online and backs off while offline', async () => {
+    const { monitor, calls } = make([OK, NOBODY], { intervalMs: 5000, maxBackoffMs: 8000, offlineAfter: 1 });
+    monitor.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(1); // online
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls).toHaveLength(2); // first miss -> offline
+    // offline: waits 1s, 2s, 4s, then caps at 8s
+    const stamps: number[] = [];
+    for (let n = 0; n < 5; n++) {
+      const before = calls.length;
+      let waited = 0;
+      while (calls.length === before && waited < 20000) {
+        await vi.advanceTimersByTimeAsync(500);
+        waited += 500;
+      }
+      stamps.push(waited);
+    }
+    expect(stamps).toEqual([1000, 2000, 4000, 8000, 8000]);
+    monitor.stop();
+  });
+
+  it('recovers within one back-off step after the server returns', async () => {
+    const { monitor } = make([NOBODY, NOBODY, OK], { offlineAfter: 2 });
+    monitor.start();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(monitor.snapshot().state).toBe('offline');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(monitor.snapshot().state).toBe('online');
+    monitor.stop();
+  });
+
+  it('live traffic failures count and trigger an immediate re-check', async () => {
+    const { monitor, calls } = make([OK, OK], { offlineAfter: 2 });
+    monitor.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(1);
+    monitor.reportFailure('ECONNRESET');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(2);
+    expect(monitor.snapshot().state).toBe('online'); // the re-check answered, failures reset
+    monitor.stop();
+  });
+
+  it('two live failures flip to offline without waiting for the timer', () => {
+    const { monitor } = make([OK], { offlineAfter: 2 });
+    monitor.reportFailure('ECONNRESET');
+    monitor.reportFailure('ECONNRESET');
+    expect(monitor.snapshot().state).toBe('offline');
+  });
+
+  it('joins overlapping checks and stops cleanly', async () => {
+    const { monitor, calls } = make([OK]);
+    const [a, b] = await Promise.all([monitor.checkNow(), monitor.checkNow()]);
+    expect(a.state).toBe(b.state);
+    expect(calls).toHaveLength(1);
+    monitor.start();
+    monitor.stop();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it('a throwing probe is a failure, not a crash', async () => {
+    const monitor = new ServerMonitor({ getTarget: () => 'http://x:1', probe: async () => { throw new Error('boom'); }, offlineAfter: 1 });
+    expect((await monitor.checkNow()).state).toBe('offline');
+  });
+});
