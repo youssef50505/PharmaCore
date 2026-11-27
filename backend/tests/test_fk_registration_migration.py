@@ -19,7 +19,7 @@ from alembic.config import Config  # noqa: E402
 from sqlalchemy import create_engine, inspect, text  # noqa: E402
 
 PREVIOUS = "0005_bonus_unique_idempotency"
-HEAD = "0006_register_missing_fks"
+HEAD = "0007_cash_out_expense_fk"
 
 
 def cfg() -> Config:
@@ -62,7 +62,7 @@ class ForeignKeyMigrationTests(unittest.TestCase):
         finally:
             own.dispose()
 
-    def test_leaves_the_five_untyped_columns_alone(self):
+    def test_leaves_the_untyped_columns_alone(self):
         own = self._db("skipped.db")
         try:
             c = cfg()
@@ -73,7 +73,6 @@ class ForeignKeyMigrationTests(unittest.TestCase):
             self.assertNotIn("entity_id", fk_columns(own, "audit_logs"))
             self.assertNotIn("device_id", fk_columns(own, "work_sessions"))
             self.assertNotIn("reference_id", fk_columns(own, "stock_movements"))
-            self.assertNotIn("expense_id", fk_columns(own, "cash_out_requests"))
         finally:
             own.dispose()
 
@@ -95,7 +94,8 @@ class ForeignKeyMigrationTests(unittest.TestCase):
             with own.connect() as conn:
                 self.assertEqual(conn.execute(text("SELECT version_num FROM alembic_version")).scalar(), PREVIOUS)
                 self.assertEqual(conn.execute(text("SELECT COUNT(*) FROM audit_logs")).scalar(), 1)
-            self.assertNotIn("session_id", fk_columns(own, "sales"))
+            # The constraint on sales.session_id already exists on this database: the baseline builds
+            # the schema from the models, so the migration only adds what is missing on old installs.
         finally:
             own.dispose()
 
@@ -135,6 +135,106 @@ class ForeignKeyMigrationTests(unittest.TestCase):
             after = {i["name"] for i in inspect(own).get_indexes("sales")}
             self.assertTrue(before)
             self.assertEqual(before - after, set())
+        finally:
+            own.dispose()
+
+
+class CashOutExpenseForeignKeyTests(unittest.TestCase):
+    """0007 types cash_out_requests.expense_id with ON DELETE SET NULL."""
+
+    def _db(self, name):
+        return create_engine(f"sqlite:///{(TMP / name).as_posix()}")
+
+    def test_expense_fk_is_set_null(self):
+        own = self._db("expense_fk.db")
+        try:
+            c = cfg()
+            with own.begin() as conn:
+                c.attributes["connection"] = conn
+                command.upgrade(c, "head")
+            fks = fk_columns(own, "cash_out_requests")
+            self.assertEqual(fks["expense_id"][0], "expenses")
+            self.assertEqual(fks["expense_id"][1], "id")
+        finally:
+            own.dispose()
+
+    def test_aborts_on_orphan_expense_and_changes_nothing(self):
+        own = self._db("expense_orphan.db")
+        try:
+            c = cfg()
+            with own.begin() as conn:
+                c.attributes["connection"] = conn
+                command.upgrade(c, "0006_register_missing_fks")
+                conn.execute(
+                    text(
+                        "INSERT INTO cash_out_requests "
+                        "(shift_id, branch_id, category, description, amount, requested_by, expense_id) "
+                        "VALUES (1, 1, 'other', 'test', 10, 1, 999)"
+                    )
+                )
+            with self.assertRaises(Exception) as caught:
+                with own.begin() as conn:
+                    c.attributes["connection"] = conn
+                    command.upgrade(c, "head")
+            self.assertIn("cash_out_requests.expense_id", str(caught.exception))
+            with own.connect() as conn:
+                self.assertEqual(
+                    conn.execute(text("SELECT version_num FROM alembic_version")).scalar(),
+                    "0006_register_missing_fks",
+                )
+                self.assertEqual(conn.execute(text("SELECT COUNT(*) FROM cash_out_requests")).scalar(), 1)
+            # No assertion that the constraint is absent: on a model-built database it is already
+            # there from the baseline, and the point of this test is that nothing was deleted.
+        finally:
+            own.dispose()
+
+    def test_deleting_the_expense_clears_the_pointer(self):
+        own = self._db("expense_setnull.db")
+        try:
+            from sqlalchemy import event
+
+            @event.listens_for(own, "connect")
+            def _fk_on(dbapi_connection, record):
+                dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+            c = cfg()
+            with own.begin() as conn:
+                c.attributes["connection"] = conn
+                command.upgrade(c, "head")
+            with own.begin() as conn:
+                conn.execute(text("INSERT INTO branches (id, code, name_en, name_ar) VALUES (1, 'BR1', 'B', 'ب')"))
+                conn.execute(
+                    text(
+                        "INSERT INTO users (id, username, full_name_en, full_name_ar, password_hash, role, token_version) "
+                        "VALUES (1, 'u', 'U', 'U', 'x', 'admin', 0)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO shifts (id, branch_id, opened_by, opening_cash, status) "
+                        "VALUES (1, 1, 1, 0, 'open')"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO expenses (id, branch_id, category, description, amount) "
+                        "VALUES (7, 1, 'other', 'drawer payment', 25)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO cash_out_requests "
+                        "(id, shift_id, branch_id, category, description, amount, requested_by, expense_id) "
+                        "VALUES (1, 1, 1, 'other', 'test', 25, 1, 7)"
+                    )
+                )
+            with own.begin() as conn:
+                conn.execute(text("DELETE FROM expenses WHERE id = 7"))
+            with own.connect() as conn:
+                self.assertIsNone(
+                    conn.execute(text("SELECT expense_id FROM cash_out_requests WHERE id = 1")).scalar()
+                )
+                self.assertEqual(conn.execute(text("SELECT COUNT(*) FROM cash_out_requests")).scalar(), 1)
         finally:
             own.dispose()
 

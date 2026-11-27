@@ -18,6 +18,8 @@ from ..backups import (
     pg_dump_to, pg_restore_from, pg_tools_available,
 )
 from ..accounting import sale_effects, totals as acct_totals
+from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
+from ..guards import export_guard_dependency
 from ..dedupe import pg_serialize, window_start
 from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
@@ -224,6 +226,7 @@ def finance_summary(
                 "payment_method": e.payment_method,
                 "expense_date": e.expense_date.isoformat(),
                 "reference_no": e.reference_no,
+                "etag": expense_etag(e),
             }
             for e in expenses[:100]
         ],
@@ -283,16 +286,31 @@ def create_expense(
         return {"id": exp.id, "amount": exp.amount}
 
 
+_EXPENSE_EDITABLE = ("branch_id", "category", "description", "amount", "payment_method", "expense_date", "reference_no")
+
+
+def expense_etag(e: Expense) -> str:
+    return make_etag(e, _EXPENSE_EDITABLE)
+
+
 @router.put("/api/finance/expenses/{expense_id}")
 def update_expense(
     expense_id: int,
     payload: ExpenseCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("finance")),
+    if_match: Optional[str] = Header(default=None),
 ):
-    exp = db.query(Expense).filter(Expense.id == expense_id).first()
+    with WRITE_LOCK:
+        return _update_expense_locked(expense_id, payload, db, current_user, if_match)
+
+
+def _update_expense_locked(expense_id, payload, db, current_user, if_match):
+    exp = db.query(Expense).filter(Expense.id == expense_id).with_for_update().first()
     if not exp or exp.category == "supplier_payment" or not in_own_branch(current_user, exp.branch_id):
         raise HTTPException(status_code=404, detail="Expense not found")
+    if not if_match_ok(if_match, expense_etag(exp)):
+        raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
     _check_expense(db, payload, keep_branch_id=exp.branch_id)
     before = f"{exp.category} {exp.amount:.2f} {exp.expense_date}"
     exp.branch_id = payload.branch_id
@@ -304,7 +322,7 @@ def update_expense(
     exp.reference_no = payload.reference_no
     log_audit(db, "EXPENSE_UPDATED", "expense", str(exp.id), f"{before} -> {exp.category} {exp.amount:.2f} {exp.expense_date}", user=current_user)
     db.commit()
-    return {"id": exp.id, "amount": exp.amount}
+    return {"id": exp.id, "amount": exp.amount, "etag": expense_etag(exp)}
 
 
 @router.delete("/api/finance/expenses/{expense_id}")
@@ -312,10 +330,18 @@ def delete_expense(
     expense_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("finance")),
+    if_match: Optional[str] = Header(default=None),
 ):
-    exp = db.query(Expense).filter(Expense.id == expense_id).first()
+    with WRITE_LOCK:
+        return _delete_expense_locked(expense_id, db, current_user, if_match)
+
+
+def _delete_expense_locked(expense_id, db, current_user, if_match):
+    exp = db.query(Expense).filter(Expense.id == expense_id).with_for_update().first()
     if not exp or exp.category == "supplier_payment" or not in_own_branch(current_user, exp.branch_id):
         raise HTTPException(status_code=404, detail="Expense not found")
+    if not if_match_ok(if_match, expense_etag(exp)):
+        raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
     log_audit(db, "EXPENSE_DELETED", "expense", str(exp.id), f"{exp.category} {exp.amount:.2f} {exp.expense_date} {exp.description}", user=current_user)
     db.delete(exp)
     db.commit()
@@ -377,6 +403,7 @@ def list_users(
                 "overtime_limit_hours": u.overtime_limit_hours if current_user.role == "admin" else None,
                 "overtime_multiplier": u.overtime_multiplier if current_user.role == "admin" else None,
                 "is_active": u.is_active,
+                "etag": user_etag(u),
                 **employment_view(u, current_user),
                 # Flags a non-admin account without a branch so the owner can fix it from the staff page.
                 "needs_branch": u.branch_id is None and not is_owner(u),
@@ -461,16 +488,33 @@ def salary_history(
     ]
 
 
+_USER_EDITABLE = ("full_name_en", "full_name_ar", "email", "phone", "role", "branch_id", "salary", "shift_schedule", "weekly_off",
+                  "overtime_limit_hours", "overtime_multiplier", "is_active", "hire_date", "termination_date", "contract_type",
+                  "contract_end_date", "contract_notes")
+
+
+def user_etag(u: User) -> str:
+    return make_etag(u, _USER_EDITABLE)
+
+
 @router.put("/api/users/{user_id}")
 def update_user(
     user_id: int,
     payload: UserUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("manage_staff")),
+    if_match: Optional[str] = Header(default=None),
 ):
-    u = db.query(User).filter(User.id == user_id).first()
+    with WRITE_LOCK:  # tag check and write are one step (row lock on PostgreSQL, process lock on SQLite)
+        return _update_user_locked(user_id, payload, db, current_user, if_match)
+
+
+def _update_user_locked(user_id, payload, db, current_user, if_match):
+    u = db.query(User).filter(User.id == user_id).with_for_update().first()
     if not u:
         raise HTTPException(status_code=404, detail="User not found.")
+    if not if_match_ok(if_match, user_etag(u)):
+        raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
     data = payload.model_dump(exclude_unset=True)
     if "role" in data and not valid_role(data["role"]):
         raise HTTPException(status_code=400, detail="Unknown role.")
@@ -545,12 +589,15 @@ def update_user(
         log_audit(db, "USER_BRANCH_CHANGED", "user", str(u.id),
                   f"{current_user.username} moved {u.username}: branch {u.branch_id} -> {data['branch_id']}",
                   user=current_user, severity="warning")
+    if data.get("is_active") is False and u.is_active:
+        # Deactivation ends every earlier token for good, so reactivating later cannot revive one.
+        u.token_version = int(u.token_version or 0) + 1
     for k, v in data.items():
         setattr(u, k, v)
     detail = f"Updated user {u.username}" + (": " + "; ".join(changes) if changes else f": {', '.join(sorted(data)) or 'no field changes'}")
     log_audit(db, "USER_UPDATED", "user", str(u.id), detail, user=current_user)
     db.commit()
-    return {"id": u.id, "username": u.username, "is_active": u.is_active}
+    return {"id": u.id, "username": u.username, "is_active": u.is_active, "etag": user_etag(u)}
 
 
 @router.put("/api/users/{user_id}/permissions")
@@ -1293,7 +1340,7 @@ def export_report(
     lang: str = Query(default="en", pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-):
+    _guard: None = Depends(export_guard_dependency)):
     if report_type == "notifications":
         pass  # the log is scoped per user (role, branch, muted types) by visible_notifications below
     elif report_type == "attendance":
@@ -1747,18 +1794,7 @@ _BRANCH_EDITABLE = ("name_en", "name_ar", "code", "address", "phone", "manager_n
 
 
 def branch_etag(b: Branch) -> str:
-    """Strong entity tag from the fields a person can edit (no schema change). It changes exactly when an edit
-    would show up in the form, and not when sales or stock figures move."""
-    raw = json.dumps([getattr(b, k) for k in _BRANCH_EDITABLE], ensure_ascii=False, separators=(",", ":"))
-    return '"' + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16] + '"'
-
-
-def if_match_ok(header: Optional[str], current: str) -> bool:
-    """RFC 9110 13.1.1: If-Match uses strong comparison; `*` matches any existing record; a W/ tag never matches."""
-    if header is None:
-        return True
-    parts = [p.strip() for p in header.split(",") if p.strip()]
-    return "*" in parts or current in parts
+    return make_etag(b, _BRANCH_EDITABLE)
 
 
 @router.get("/api/branches")
@@ -2179,7 +2215,7 @@ def export_audit_logs(
     limit: int = Query(default=5000, ge=1, le=20000),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
-):
+    _guard: None = Depends(export_guard_dependency)):
     """Download the audit trail (same filters as the viewer) as CSV or Excel. Admin only."""
     logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None, session_id).limit(limit).all()
     ar = lang == "ar"

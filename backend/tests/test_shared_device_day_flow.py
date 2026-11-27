@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import sessions as S  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Attendance, SystemSetting, User, WorkSession  # noqa: E402
@@ -43,6 +45,10 @@ class DayFlowTests(unittest.TestCase):
         S.reset_sweep_throttle()
         db = SessionLocal()
         db.query(Attendance).delete()
+        # New in 0006: audit/history rows point at the session, so clear the pointers first.
+        for _t in ("audit_logs", "sales", "expenses", "supplier_payments", "stock_movements", "cash_out_requests"):
+            db.execute(text(f"UPDATE {_t} SET session_id = NULL"))
+        db.execute(text("UPDATE shifts SET opened_session_id = NULL, closed_session_id = NULL"))
         db.query(WorkSession).delete()
         db.merge(SystemSetting(key="shared_device_mode", value="true"))
         db.merge(SystemSetting(key="session_idle_lock_minutes", value="10"))
