@@ -32,7 +32,7 @@ class RoleMergeMigrationTests(unittest.TestCase):
         with engine.begin() as conn:
             conn.execute(
                 text("INSERT INTO users (username, password_hash, full_name_en, full_name_ar, role, is_active, token_version)"
-                     " VALUES (:u, 'x', :u, :u, :r, 1, 0)"),
+                     " VALUES (:u, 'x', :u, :u, :r, TRUE, 0)"),
                 {"u": username, "r": role},
             )
 
