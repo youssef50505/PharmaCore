@@ -9,9 +9,12 @@ const toDate = (v: string | number | Date | null | undefined) => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
-export function formatDate(v: string | number | Date | null | undefined, lang: Lang = 'en'): string {
+/** The one date formatter. `withTime` adds the clock time ("25/11/2026 14:05"). Empty or invalid input is "-". */
+export function formatDate(v: string | number | Date | null | undefined, lang: Lang = 'en', withTime = false): string {
   const d = toDate(v);
-  return d ? d.toLocaleDateString(loc(lang), { year: 'numeric', month: '2-digit', day: '2-digit' }) : '-';
+  if (!d) return '-';
+  const day = d.toLocaleDateString(loc(lang), { year: 'numeric', month: '2-digit', day: '2-digit' });
+  return withTime ? `${day} ${formatTime(d, lang)}` : day;
 }
 
 export function formatTime(v: string | number | Date | null | undefined, lang: Lang = 'en'): string {
