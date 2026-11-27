@@ -35,3 +35,18 @@ list is read from that file, so it stays current when items are added or removed
 Strict mode itself is opt-in, so a server can pass this check and still start with weak settings if the variables
 change later. Turn on `PHARMACORE_STRICT_CONFIG=1` once everything passes. TLS, CORS and the database password
 are outside this script (see production-checklist.md and security-production.md).
+
+## First-day checklist in the app
+
+The same data is shown to the owner on the Security and backups page ("تجهيز أول يوم شغل"), from
+`GET /api/admin/first-day` (owner only, read-only). Six steps, each PASS or FAIL with what to do next and a button to the
+right page:
+
+1. Owner password changed: no active owner account matches a known default.
+2. Server secret key set: `PHARMACORE_SECRET_KEY` has 32+ characters and is not a placeholder. Only the server operator can fix this, so it has no button.
+3. A backup exists.
+4. A backup was checked: at least one `BACKUP_DRY_RUN` audit row (the dry-run button in the backup list). It proves the file opens; the full restore into a fresh database is still `pg_restore_drill.py`.
+5. At least one branch.
+6. At least one active non-owner employee.
+
+When all six pass it collapses to one green line. It does not replace `go_live_check.py`, which also checks demo data, backups schedule, integrity and the drill.
