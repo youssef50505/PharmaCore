@@ -8,8 +8,21 @@ interface Kpi {
   vs_yesterday_pct: number | null; vs_last_week_pct: number | null;
   payment_split: { cash: number; card: number; other: number; cash_pct: number; card_pct: number };
   top_staff: { user_id: number; name_ar: string; name_en: string; role: string; total: number; invoices: number }[];
+  trend?: { date: string; revenue: number }[];
+  refunds?: { today_count: number; today_amount: number; week_count: number };
   shift_variance: { closed_shifts: number; net_difference: number; shifts_with_difference: number; worst_difference: number };
 }
+
+const Spark: React.FC<{ pts: { date: string; revenue: number }[] }> = ({ pts }) => {
+  const w = 220, h = 48, max = Math.max(...pts.map((p) => p.revenue), 1);
+  const xy = pts.map((p, i) => `${(i / Math.max(pts.length - 1, 1)) * w},${h - 4 - (p.revenue / max) * (h - 8)}`);
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-16" preserveAspectRatio="none" role="img" aria-label="7-day sales trend" direction="ltr">
+      <polyline points={xy.join(' ')} fill="none" stroke="#0f766e" strokeWidth="2" strokeLinejoin="round" />
+      
+    </svg>
+  );
+};
 
 const pct = (v: number | null) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v}%`);
 const tone = (v: number | null) => (v == null ? 'text-slate-400' : v >= 0 ? 'text-emerald-700' : 'text-rose-700');
@@ -46,7 +59,16 @@ export const OwnerKpiPanel: React.FC = () => {
           </div>
         ))}
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+      {k.trend && k.trend.length > 1 && (
+        <div className={card} data-testid="kpi-trend">
+          <div className="flex justify-between text-xs text-slate-500 mb-1">
+            <span>{ar ? 'مبيعات آخر 7 أيام' : 'Sales, last 7 days'}</span>
+            <span dir="ltr">{k.trend[0].date.slice(5)} → {k.trend[k.trend.length - 1].date.slice(5)}</span>
+          </div>
+          <Spark pts={k.trend} />
+        </div>
+      )}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 gap-4">
         <div className={card}>
           <div className="text-xs text-slate-500 mb-2">{ar ? 'كاش مقابل كارت النهارده' : 'Cash vs card today'}</div>
           <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden flex" role="img" aria-label={`cash ${k.payment_split.cash_pct}%`}>
@@ -76,6 +98,13 @@ export const OwnerKpiPanel: React.FC = () => {
           <div className="text-xs text-slate-500 mb-2">{ar ? 'أدوية ناقصة' : 'Low stock items'}</div>
           <div className={`text-3xl font-extrabold ${low ? 'text-amber-700' : 'text-emerald-700'}`}>{low ?? '—'}</div>
         </button>
+        {k.refunds && (
+          <div className={card} data-testid="kpi-refunds">
+            <div className="text-xs text-slate-500 mb-2">{ar ? 'المرتجعات النهارده' : 'Refunds today'}</div>
+            <div className={`text-3xl font-extrabold ${k.refunds.today_count ? 'text-rose-700' : 'text-emerald-700'}`}>{k.refunds.today_count}</div>
+            <div className="text-[11px] text-slate-500 mt-1"><span dir="ltr" className="inline-block">{money(k.refunds.today_amount)}</span> • {k.refunds.week_count} {ar ? 'آخر 7 أيام' : 'in 7 days'}</div>
+          </div>
+        )}
       </div>
     </section>
   );

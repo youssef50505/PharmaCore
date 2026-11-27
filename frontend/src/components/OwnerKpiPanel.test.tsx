@@ -12,6 +12,7 @@ const KPI = {
   vs_yesterday_pct: 100, vs_last_week_pct: null,
   payment_split: { cash: 350, card: 50, other: 0, cash_pct: 87.5, card_pct: 12.5 },
   top_staff: [{ user_id: 4, name_ar: 'منى', name_en: 'Mona', role: 'pharmacist', total: 250, invoices: 1 }],
+  trend: [0,1,2,3,4,5,6].map((i) => ({ date: `2026-11-${20 + i}`, revenue: i * 100 })), refunds: { today_count: 2, today_amount: 150, week_count: 5 },
   shift_variance: { closed_shifts: 2, net_difference: -5, shifts_with_difference: 2, worst_difference: -10 },
 };
 
@@ -31,6 +32,9 @@ describe('OwnerKpiPanel', () => {
     expect(box).toHaveTextContent(/منى|Mona/);
     expect(box).toHaveTextContent('87.5%');
     expect(box).toHaveTextContent('7');
+    expect(screen.getByTestId('kpi-trend').querySelector('polyline')).not.toBeNull();
+    expect(screen.getByTestId('kpi-refunds')).toHaveTextContent('2');
+    expect(screen.getByTestId('kpi-refunds')).toHaveTextContent('5');
     expect(box).toHaveTextContent(/—|-/); // no % against a zero last week
   });
 });
