@@ -2,7 +2,7 @@ import hashlib
 import json
 import sqlite3
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -268,7 +268,7 @@ def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exc
     limit = _cash_out_threshold(db)
     if limit <= 0:
         return
-    day = payload.expense_date or date.today()
+    day = payload.expense_date or clock.today()
     q = db.query(Expense).filter(Expense.recorded_by == user.id, Expense.payment_method == "cash",
                                  Expense.category != "supplier_payment", Expense.expense_date == day)
     if exclude_id:
@@ -700,13 +700,6 @@ def _hours(a: Attendance) -> float:
     return round(max((end - a.check_in).total_seconds(), 0) / 3600, 2)
 
 
-def _naive_utc(v: Optional[datetime]) -> Optional[datetime]:
-    # The browser sends ISO strings with a timezone; stored values are naive (see the timezone work item).
-    if v is not None and v.tzinfo is not None:
-        return v.astimezone(timezone.utc).replace(tzinfo=None)
-    return v
-
-
 def _attendance_row(a: Attendance) -> dict:
     return {
         "id": a.id,
@@ -896,8 +889,8 @@ def correct_attendance(
         raise HTTPException(status_code=409, detail="attendance_managed_by_sessions: this row is mirrored from a work session. Correct the session instead (POST /api/sessions/{id}/correct).")
     if current_user.role != "admin" and a.branch_id != current_user.branch_id:
         raise HTTPException(status_code=403, detail="You can only correct attendance in your own branch.")
-    new_in = _naive_utc(payload.check_in) if payload.check_in is not None else a.check_in
-    new_out = _naive_utc(payload.check_out) if payload.check_out is not None else a.check_out
+    new_in = clock.to_local_naive(payload.check_in) if payload.check_in is not None else a.check_in
+    new_out = clock.to_local_naive(payload.check_out) if payload.check_out is not None else a.check_out
     if new_in is None:
         raise HTTPException(status_code=400, detail="A check-in time is required.")
     now = clock.now()
@@ -1289,7 +1282,7 @@ def branch_comparison(
         for s_ in db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi).all():
             t = out.setdefault(s_.branch_id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
             t["sales"] += D(s_.total_amount)
-            t["profit"] += D(s_.total_amount) - D(s_.total_cost)
+            t["profit"] += D(s_.total_amount) - D(s_.tax_amount) - D(s_.total_cost)
             t["count"] += 1
         return out
 
@@ -1338,7 +1331,7 @@ def expiry_by_branch(
     near_expiry_days setting. Cost data, so owner and inventory manager only."""
     if not effective_roles(current_user) & {"admin", "inventory_manager"}:
         raise HTTPException(status_code=403, detail="Permission denied.")
-    today = date.today()
+    today = clock.today()
     row = db.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
     try:
         near_days = max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
@@ -1566,7 +1559,7 @@ def export_report(
             q = q.filter(Sale.branch_id == branch_id)
         if date_from or date_to:
             s_start, s_end = _period(30, date_from, date_to) if (date_from and date_to) else (
-                date_from or date.min, date_to or date.today())
+                date_from or date.min, date_to or clock.today())
             if s_start > s_end:
                 raise HTTPException(status_code=400, detail="date_from must be before date_to")
             q = q.filter(Sale.created_at >= datetime.combine(s_start, datetime.min.time()),
@@ -1690,7 +1683,7 @@ def export_report(
         if branch_id:
             q = q.filter(PurchaseOrder.branch_id == branch_id)
         if date_from or date_to:
-            p_start, p_end = date_from or date.min, date_to or date.today()
+            p_start, p_end = date_from or date.min, date_to or clock.today()
             if p_start > p_end:
                 raise HTTPException(status_code=400, detail="date_from must be before date_to")
             q = q.filter(PurchaseOrder.created_at >= datetime.combine(p_start, datetime.min.time()),
@@ -2087,7 +2080,7 @@ def create_stock_transfer(
             raise HTTPException(status_code=400, detail=str(exc))
 
         seq_val = next_sequence_number(db, "transfer", start_at=100)
-        tr_number = f"TR-{date.today().year}-{seq_val:04d}"
+        tr_number = f"TR-{clock.today().year}-{seq_val:04d}"
 
         for batch, take_qty in allocs:
             atomic_deduct_batch(db, batch.id, take_qty)

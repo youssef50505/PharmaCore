@@ -13,19 +13,18 @@ runs every gate below and prints a PASS/FAIL summary at the end (exit code 0 onl
 1. backend pytest on sqlite, one file per process
 2. backend full suite on PostgreSQL, only when `PHARMACORE_TEST_PG` is set (see below)
 3. frontend `tsc --noEmit`, `vitest run`, `npm run build`, bundle budget
+4. smoke e2e (`e2e/smoke.spec.ts` English + `e2e/arabic.spec.ts` Arabic/RTL core owner flow + `e2e/a11y.spec.ts` real-keyboard dialog accessibility, fresh throwaway sqlite db, `CI=true`)
+5. visual regression baselines (`e2e/visual.spec.ts`)
 
 ### Bundle size budget
 
 Pages are code-split per route (`React.lazy` in App.tsx), so the entry chunk is what a login pays for and each page loads on demand. `scripts/check-bundle-budget.mjs` runs after the build in verify.sh and fails when any of these move past the budget (gzipped JS, ~15% headroom over the sizes when the budget was set):
 
 - entry chunk: 110 KB (was 326 KB before splitting, 93 KB after)
-- largest chunk: 130 KB (currently recharts at 106 KB, loads only with the reports page)
+- largest chunk: 130 KB (currently the recharts chart chunk at 97.5 KB, loads only with the reports page)
 - all JS combined: 400 KB
 
 To change a threshold, edit the constants at the top of `scripts/check-bundle-budget.mjs` and justify the change in the PR.
-4. smoke e2e (`e2e/smoke.spec.ts` English + `e2e/arabic.spec.ts` Arabic/RTL core owner flow + `e2e/a11y.spec.ts` real-keyboard dialog accessibility, fresh throwaway sqlite db, `CI=true`)
-5. visual regression baselines (`e2e/visual.spec.ts`) - see below
-
 ### Visual regression baselines
 
 `e2e/visual.spec.ts` snapshots the key owner pages (login, dashboard, shifts, hours/payroll, security) in Arabic RTL at mobile (390x844) and desktop (1280x800), committed under `frontend/e2e/visual.spec.ts-snapshots/`. Comparison tolerance: `maxDiffPixelRatio: 0.02`. Volatile regions are masked, not compared: the dashboard's seed-relative KPI amounts/percentages/chart, the security audit log table (every login appends a row), the hours month input, toast areas.
@@ -59,7 +58,7 @@ Each test file owns its own throwaway SQLite database, so run one file per proce
 
 ```bash
 cd backend
-pip install -r requirements.txt   # plus: pip install pytest alembic
+pip install -r requirements-dev.txt   # requirements.txt + pytest + httpx
 fail=0
 for f in tests/test_*.py; do
   python -m pytest "$f" -q > /tmp/be-one.log 2>&1 || { echo "FAIL $f"; fail=1; }
@@ -79,7 +78,7 @@ npm run build           # production build
 
 ## End-to-end (Playwright)
 
-The Playwright config boots its own backend (port 8000) and frontend (port 5173). Always use a fresh database file, otherwise leftover data masks failures. `CI=true` disables retries masking.
+The Playwright config boots its own backend (port 8000) and frontend (port 5173). Always use a fresh database file, otherwise leftover data masks failures. `CI=true` is what CI sets: it allows one retry and stops Playwright from reusing an already running server, so you test what CI tests.
 
 ```bash
 cd frontend
