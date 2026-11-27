@@ -37,7 +37,7 @@
 - **مفيش ملف `LICENSE`** في الريبو. الريبو private دلوقتي، فمفيش أثر عملي، لكن لو هيبقى public أو
   حد خارج الفريق هيقرا الكود، لازم المالك يختار الترخيص (مثلاً MIT أو proprietary). مش هنضيف ترخيص
   من عندنا لأن ده قرار ملكية.
-- **مفيش `.nvmrc` ولا `engines` في `frontend/package.json`**. README بيقول Node 20+ والـ CI بيستخدم 22،
+- **مفيش `.nvmrc` ولا `engines` في `frontend/package.json`**. README بيقول Node 20.19+ أو 22.12+ (ده اللي Vite 8 بيطلبه) والـ CI بيستخدم 22،
   ودي كفاية دلوقتي؛ الملف بيسهّل على أي حد بيشتغل محلي إنه يقع على نفس النسخة.
 
 ## قيود الفحص (مش عيوب في الريبو)
@@ -56,7 +56,7 @@ python3.11 -m venv backend/.venv && backend/.venv/bin/pip install -r backend/req
 cd frontend && npm ci && npm run build && cd ..
 cd backend
 DATABASE_URL=sqlite:////tmp/fresh.db .venv/bin/python -m alembic upgrade head
-for f in tests/test_*.py; do .venv/bin/python -m pytest "$f" -q || break; done
+for f in tests/test_*.py; do .venv/bin/python -m pytest "$f" -q || exit 1; done
 ```
 
 النسخة اللي اتفحصت: `main` عند 786da59 (وقبلها #389 و#392 اللي صلّحوا أول بندين فوق).
