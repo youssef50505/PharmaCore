@@ -10,3 +10,4 @@ psycopg2-binary==2.9.10
 arabic-reshaper==3.1.0
 python-bidi==0.6.12
 alembic==1.20.1
+cryptography==46.0.4

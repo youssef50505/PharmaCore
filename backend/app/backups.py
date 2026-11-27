@@ -12,6 +12,9 @@ Scheduled backup is driven by three settings (editable from PUT /api/settings):
   backup_keep_last       how many automatic+manual snapshots to keep (default 14)
 Pre-restore safety copies are never pruned.
 """
+import base64
+import hashlib
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -29,7 +32,67 @@ from .security import log_audit
 BACKUP_PREFIX = "pharmacore_backup_"
 SAFETY_PREFIX = "pre_restore_safety_"
 DUMP_SUFFIX = ".dump"
+ENC_SUFFIX = ".enc"
 BACKUP_SUFFIXES = (".db", DUMP_SUFFIX)
+
+# Optional encryption at rest: set PHARMACORE_BACKUP_KEY to a passphrase (or a ready-made
+# Fernet key) and every new snapshot is stored encrypted; restore, dry-run and download
+# decrypt on the fly with the same variable. Without it nothing changes.
+_KEY_SALT = b"pharmacore-backup-v1"
+
+
+def _encryption_key() -> Optional[bytes]:
+    raw = os.environ.get("PHARMACORE_BACKUP_KEY", "").strip()
+    if not raw:
+        return None
+    from cryptography.fernet import Fernet
+    try:
+        Fernet(raw.encode())  # a ready-made Fernet key
+        return raw.encode()
+    except Exception:
+        pass
+    dk = hashlib.pbkdf2_hmac("sha256", raw.encode(), _KEY_SALT, 200_000, dklen=32)
+    return base64.urlsafe_b64encode(dk)
+
+
+def backup_kind(name: str) -> Optional[str]:
+    """The snapshot format from a backup filename, seeing through the .enc wrapper."""
+    inner = name[:-len(ENC_SUFFIX)] if name.endswith(ENC_SUFFIX) else name
+    for suf in BACKUP_SUFFIXES:
+        if inner.endswith(suf):
+            return suf
+    return None
+
+
+def encrypt_backup(path: Path) -> Path:
+    """Encrypt a snapshot in place, returning the .enc path. No-op without a key."""
+    key = _encryption_key()
+    if key is None:
+        return path
+    from cryptography.fernet import Fernet
+    dest = path.with_name(path.name + ENC_SUFFIX)
+    dest.write_bytes(Fernet(key).encrypt(path.read_bytes()))
+    path.unlink()
+    return dest
+
+
+def materialize_backup(path: Path) -> tuple[Path, bool]:
+    """A readable snapshot path: the file itself, or a decrypted temp copy for .enc files.
+    The caller deletes the temp copy when the second element is True. Raises ValueError
+    with a clear message when the key is missing or wrong."""
+    if not path.name.endswith(ENC_SUFFIX):
+        return path, False
+    key = _encryption_key()
+    if key is None:
+        raise ValueError("This backup is encrypted. Set PHARMACORE_BACKUP_KEY to the backup key first.")
+    from cryptography.fernet import Fernet, InvalidToken
+    inner = path.name[:-len(ENC_SUFFIX)]
+    tmp = path.with_name(f".decrypting_{inner}")
+    try:
+        tmp.write_bytes(Fernet(key).decrypt(path.read_bytes()))
+    except InvalidToken:
+        raise ValueError("This backup cannot be decrypted: the backup key is wrong.")
+    return tmp, True
 
 
 def _pg_url() -> str:
@@ -98,23 +161,36 @@ def create_backup_file() -> Path:
             raise FileNotFoundError("SQLite database file not found.")
         dest = _backup_dir() / f"{BACKUP_PREFIX}{ts}.db"
         consistent_backup(src, dest)
-        return dest
+        return encrypt_backup(dest)
     dest = _backup_dir() / f"{BACKUP_PREFIX}{ts}{DUMP_SUFFIX}"
     pg_dump_to(dest)
-    return dest
+    return encrypt_backup(dest)
 
 
 def list_backup_files() -> list[Path]:
     """Every snapshot in BACKUP_DIR, newest first, including pre-restore safety copies
     (they are real recovery points the owner may need to download)."""
-    files = [p for suf in BACKUP_SUFFIXES for p in _backup_dir().glob(f"*{suf}")]
+    files = [p for suf in BACKUP_SUFFIXES + (ENC_SUFFIX,) for p in _backup_dir().glob(f"*{suf}")]
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
 def inspect_backup(path: Path) -> dict:
     """Deep-check a snapshot without touching the live database. SQLite: header, PRAGMA
     integrity_check, core tables, row counts. PostgreSQL custom dump: pg_restore --list
-    table of contents. Raises ValueError when the file cannot serve as a restore source."""
+    table of contents. Encrypted (.enc) files are decrypted with PHARMACORE_BACKUP_KEY first.
+    Raises ValueError when the file cannot serve as a restore source."""
+    real, is_temp = materialize_backup(path)
+    try:
+        return _inspect_plain_backup(real)
+    finally:
+        if is_temp:
+            try:
+                real.unlink()
+            except OSError:
+                pass
+
+
+def _inspect_plain_backup(path: Path) -> dict:
     if path.suffix == DUMP_SUFFIX:
         try:
             proc = subprocess.run(["pg_restore", "--list", str(path)], capture_output=True, text=True, timeout=120)
