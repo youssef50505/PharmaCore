@@ -60,3 +60,20 @@ aside :focus-visible {
 
 /* Recharts renders nothing inside RTL documents unless its wrapper is LTR */
 .recharts-wrapper { direction: ltr; }
+
+/* Contrast (WCAG AA 4.5:1): the light-grey and light-teal text utilities fall short on white and slate-50
+   cards. Darken them inside the page area only; the dark sidebar keeps its own palette. */
+main .text-slate-400 {
+  color: #64748b;
+}
+main .text-teal-600 {
+  color: #0f766e;
+}
+/* Timestamps and hints that are dimmed with opacity-60 stay readable on tinted cards */
+main .opacity-60 {
+  opacity: 0.85;
+}
+/* Active sidebar item: white on teal-600 is 3.7:1, teal-700 is 5.5:1 */
+aside nav .bg-teal-600 {
+  background-color: #0f766e;
+}
