@@ -241,6 +241,12 @@ Upgrading PharmaCore to a newer release never risks corrupting an existing pharm
 - If the local backend exits unexpectedly, the watchdog logs the exit code and stderr tail, then automatically restarts the engine using bounded exponential backoff.
 - If repeated crashes exceed the retry budget within the watchdog window, the supervisor halts auto-restarts (preventing CPU thrashing) and presents a bilingual recovery screen with one-click **Restart Engine**, **Open Logs Folder**, and **Switch to LAN Mode** actions.
 
+### Quit, Tray and Engine Alerts
+
+- Quitting (tray **Quit**, menu, or OS shutdown) waits for the engine to stop before the app exits (10 s limit), so the engine is never killed mid-write or left running as an orphan that holds the database and the port.
+- Closing the window only hides it to the tray. If the engine falls into the error state while the window is hidden, a desktop notification says why; clicking it brings the window back. The tray menu also shows the reason on a second line.
+- **Restart Engine** from the tray or menu after a failed start reloads the app as soon as the engine is healthy (before, the window stayed on the splash screen).
+
 ### Rotating Logs & Diagnostics
 
 - All Electron shell logs and FastAPI sidecar logs are written to `%APPDATA%\PharmaCore ERP\logs\` with automatic size-based rotation and bounded archive retention, guaranteeing log files never fill a 24/7 pharmacy PC's disk.
