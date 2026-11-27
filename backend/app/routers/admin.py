@@ -1900,7 +1900,7 @@ AUDIT_GROUPS = {
     "staff": ("USER_", "PASSWORD_", "LOGIN_"),
     "sessions": ("SESSION_",),
     "cashouts": ("SHIFT_CASH_OUT",),
-    "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "PO_"),
+    "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "SUPPLIER_RETURN", "PO_", "ADVANCE_", "PAYROLL_BONUS"),
     "drivers": ("DRIVER_",),
     "attendance": ("ATTENDANCE_",),
 }
