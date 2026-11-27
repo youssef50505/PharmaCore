@@ -99,6 +99,7 @@ export interface DesktopScannerScanEvent {
   raw: string;
   durationMs: number;
   keystrokes: number;
+  samples: DesktopScannerSample[];
   scan: DesktopScannerFields;
 }
 
