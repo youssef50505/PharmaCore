@@ -11,6 +11,7 @@
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "tsc -p tsconfig.json && node e2e/desktop-app.spec.mjs",
     "prestart": "node scripts/ensure-electron.cjs",
     "start": "tsc -p tsconfig.json && electron .",
     "build:sidecar": "node scripts/build-sidecar.mjs",
