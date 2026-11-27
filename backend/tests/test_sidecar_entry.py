@@ -170,7 +170,7 @@ class SidecarEntryTests(unittest.TestCase):
 
                 with eng.connect() as conn:
                     version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
-                self.assertEqual(version, "0014_pharmacy_innovations")
+                self.assertEqual(version, "0015_shift_corrections")
             finally:
                 eng.dispose()
 
