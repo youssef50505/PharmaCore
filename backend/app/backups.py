@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from . import database as _db
 from .database import IS_SQLITE, SessionLocal, engine
+from .pg_restore_errors import restore_errors, restore_failure
 from .security import log_audit
 from . import clock
 
@@ -163,40 +164,16 @@ def _run_pg(cmd: list[str], timeout: int = 600, env: Optional[dict] = None) -> N
         raise RuntimeError(f"{Path(cmd[0]).name} failed: {tail[0]}")
 
 
-# pg_restore keeps going after an error and exits 1 with "errors ignored on restore: N". Only these
-# statements may fail without making the restore a failure:
-# - COMMENT ON EXTENSION: a non-superuser cannot comment on plpgsql.
-# - SET transaction_timeout: pg_dump 17+ writes it, an older server does not know the setting (seen in CI:
-#   client tools 17, server 16). It is a session setting, so skipping it loses no data.
-_HARMLESS_RESTORE_COMMANDS = ("COMMENT ON EXTENSION", "Command was: SET transaction_timeout")
-
-
-def _restore_errors(stderr: str) -> list[str]:
-    """One entry per failed statement: the pg_restore error line plus the 'Command was' line that follows."""
-    out: list[str] = []
-    for line in stderr.splitlines():
-        if line.startswith("pg_restore: error:"):
-            out.append(line.strip())
-        elif line.startswith("Command was:") and out:
-            out[-1] += " | " + line.strip()[:300]
-    return out
-
-
 def _run_pg_restore(cmd: list[str], timeout: int, env: Optional[dict]) -> None:
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     except FileNotFoundError:
         raise RuntimeError("pg_dump/pg_restore are not installed on this server.")
-    errors = _restore_errors(proc.stderr or "")
-    for e in errors:
+    for e in restore_errors(proc.stderr or ""):
         logger.warning("pg_restore reported: %s", e)
-    if proc.returncode == 0:
-        return
-    real = [e for e in errors if not any(h in e for h in _HARMLESS_RESTORE_COMMANDS)]
-    if errors and not real:
-        return  # every failed statement was a known harmless one
-    shown = real or [(proc.stderr or "").strip().splitlines()[-1:] or ["unknown error"]][0]
-    raise RuntimeError("pg_restore failed: " + " ;; ".join(shown[:3]))
+    failure = restore_failure(proc.returncode, proc.stderr or "")
+    if failure:
+        raise RuntimeError(failure)
 
 
 def pg_dump_to(dest: Path) -> None:
