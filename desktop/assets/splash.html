@@ -1,0 +1,472 @@
+<!doctype html>
+<html dir="rtl" lang="ar">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PharmaCore ERP</title>
+  <style>
+    :root {
+      --bg-deep: #061318;
+      --bg-surface: #0c1f27;
+      --bg-elevated: #112a34;
+      --border: #1e3f4d;
+      --teal: #0f766e;
+      --teal-bright: #14b8a6;
+      --teal-soft: #5eead4;
+      --text-main: #eef7f8;
+      --text-muted: #93b4bf;
+      --danger: #f87171;
+      --danger-bg: rgba(239, 68, 68, 0.14);
+      --danger-border: rgba(248, 113, 113, 0.35);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: radial-gradient(circle at 20% 15%, #0f3a40 0%, var(--bg-deep) 58%);
+      color: var(--text-main);
+      font-family: "Segoe UI", Tahoma, system-ui, -apple-system, sans-serif;
+    }
+    .shell {
+      width: 100%;
+      max-width: 640px;
+      border-radius: 24px;
+      background: linear-gradient(160deg, rgba(16, 37, 46, 0.96), rgba(9, 24, 30, 0.98));
+      border: 1px solid var(--border);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+      padding: 36px 38px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      margin-bottom: 22px;
+    }
+    .logo {
+      width: 60px;
+      height: 60px;
+      border-radius: 16px;
+      flex-shrink: 0;
+      background: linear-gradient(135deg, #0d9488, #083344);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 10px 24px rgba(15, 118, 110, 0.38);
+    }
+    .logo img {
+      width: 48px;
+      height: 48px;
+      display: block;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(15, 118, 110, 0.25);
+      border: 1px solid rgba(94, 234, 212, 0.3);
+      color: var(--teal-soft);
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--teal-bright);
+      animation: pulse 1.4s ease-in-out infinite;
+    }
+    .dot.error {
+      background: var(--danger);
+      animation: none;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.8); }
+    }
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      line-height: 1.35;
+      font-weight: 700;
+    }
+    .subtitle {
+      margin: 4px 0 0;
+      color: var(--text-muted);
+      font-size: 13.5px;
+      direction: ltr;
+      text-align: right;
+    }
+    .progress-track {
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      margin: 18px 0 8px;
+    }
+    .progress-bar {
+      width: 42%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--teal), var(--teal-soft));
+      animation: slide 1.5s ease-in-out infinite;
+    }
+    @keyframes slide {
+      0% { transform: translateX(180%); }
+      100% { transform: translateX(-180%); }
+    }
+    .error-panel {
+      display: none;
+      margin-top: 20px;
+      border-top: 1px solid var(--border);
+      padding-top: 20px;
+    }
+    .error-panel.visible { display: block; }
+    .error-box {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      color: #fecaca;
+      font-size: 13px;
+      line-height: 1.5;
+      direction: ltr;
+      text-align: left;
+      word-break: break-word;
+      margin-bottom: 18px;
+    }
+    .actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      font-family: inherit;
+      color: var(--text-main);
+      background: var(--bg-elevated);
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover {
+      background: #173845;
+      border-color: var(--teal-bright);
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    button.primary {
+      background: linear-gradient(135deg, #0f766e, #0d9488);
+      border-color: #14b8a6;
+      color: #ffffff;
+    }
+    button.primary:hover {
+      background: linear-gradient(135deg, #0d9488, #14b8a6);
+    }
+    .lan-box {
+      display: none;
+      background: rgba(6, 19, 24, 0.72);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      margin-top: 12px;
+    }
+    .lan-box.visible { display: block; }
+    .lan-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+      direction: ltr;
+    }
+    input[type="url"] {
+      flex: 1;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text-main);
+      padding: 10px 12px;
+      font-size: 13px;
+      outline: none;
+    }
+    input[type="url"]:focus {
+      border-color: var(--teal-bright);
+    }
+    .lan-list {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      direction: ltr;
+    }
+    .lan-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+    }
+    .log-preview {
+      display: none;
+      margin-top: 12px;
+      max-height: 170px;
+      overflow: auto;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #040d11;
+      border: 1px solid var(--border);
+      color: #b7d3dc;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 11.5px;
+      white-space: pre-wrap;
+      direction: ltr;
+      text-align: left;
+    }
+    .log-preview.visible { display: block; }
+    .feedback {
+      margin-top: 10px;
+      font-size: 12.5px;
+      color: var(--teal-soft);
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <div class="header">
+      <div class="logo">
+        <img src="./icon.svg" alt="PharmaCore ERP" />
+      </div>
+      <div>
+        <div class="badge">
+          <span id="statusDot" class="dot"></span>
+          <span id="versionBadge">PharmaCore ERP Desktop</span>
+        </div>
+        <h1 id="titleAr">جاري تشغيل محرك فارما كور...</h1>
+        <p id="titleEn" class="subtitle">Starting PharmaCore local engine &amp; database...</p>
+      </div>
+    </div>
+
+    <div id="progressTrack" class="progress-track">
+      <div class="progress-bar"></div>
+    </div>
+
+    <section id="errorPanel" class="error-panel">
+      <div id="errorDetail" class="error-box"></div>
+      <div class="actions">
+        <button id="btnRetry" class="primary">إعادة المحاولة / Retry</button>
+        <button id="btnToggleLan">الاتصال بخادم شبكة محلية / Switch to LAN URL</button>
+        <button id="btnOpenLogs">فتح مجلد السجلات / Open Logs</button>
+        <button id="btnOpenBackups">فتح النسخ الاحتياطي / Open Backups</button>
+      </div>
+
+      <div id="lanBox" class="lan-box">
+        <div style="font-size: 13px; color: var(--text-muted);">
+          أدخل عنوان خادم الصيدلية على الشبكة المحلية أو ابحث تلقائياً — Enter LAN Server URL or scan:
+        </div>
+        <div class="lan-row">
+          <input id="lanInput" type="url" placeholder="http://192.168.1.100:8000" value="http://192.168.1.100:8000" />
+          <button id="btnScanLan" type="button">بحث / Scan</button>
+          <button id="btnSaveLan" class="primary" type="button">اتصال / Connect</button>
+        </div>
+        <div id="lanList" class="lan-list"></div>
+      </div>
+
+      <pre id="logPreview" class="log-preview"></pre>
+      <div id="feedback" class="feedback"></div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const bridge = window.pharmacoreDesktop;
+      const versionBadge = document.getElementById('versionBadge');
+      const statusDot = document.getElementById('statusDot');
+      const titleAr = document.getElementById('titleAr');
+      const titleEn = document.getElementById('titleEn');
+      const progressTrack = document.getElementById('progressTrack');
+      const errorPanel = document.getElementById('errorPanel');
+      const errorDetail = document.getElementById('errorDetail');
+      const lanBox = document.getElementById('lanBox');
+      const lanInput = document.getElementById('lanInput');
+      const lanList = document.getElementById('lanList');
+      const logPreview = document.getElementById('logPreview');
+      const feedback = document.getElementById('feedback');
+
+      const btnRetry = document.getElementById('btnRetry');
+      const btnToggleLan = document.getElementById('btnToggleLan');
+      const btnOpenLogs = document.getElementById('btnOpenLogs');
+      const btnOpenBackups = document.getElementById('btnOpenBackups');
+      const btnScanLan = document.getElementById('btnScanLan');
+      const btnSaveLan = document.getElementById('btnSaveLan');
+
+      if (bridge && bridge.appVersion) {
+        versionBadge.textContent = 'PharmaCore ERP v' + bridge.appVersion;
+      }
+
+      function setFeedback(msg) {
+        feedback.textContent = msg || '';
+      }
+
+      function renderStatus(status) {
+        if (!status) return;
+        if (status.version) {
+          versionBadge.textContent = 'PharmaCore ERP v' + status.version;
+        }
+        if (status.state === 'error') {
+          statusDot.classList.add('error');
+          progressTrack.style.display = 'none';
+          errorPanel.classList.add('visible');
+          titleAr.textContent = 'تعذر تشغيل محرك فارما كور المحلي';
+          titleEn.textContent = 'Unable to start local PharmaCore engine — choose a recovery action below';
+          errorDetail.textContent = status.lastError || 'Local engine failed to respond on /api/health.';
+          loadBackendTail();
+        } else if (status.state === 'restarting') {
+          statusDot.classList.remove('error');
+          progressTrack.style.display = 'block';
+          errorPanel.classList.remove('visible');
+          titleAr.textContent = 'جاري إعادة تشغيل محرك فارما كور (محاولة ' + status.restarts + ')...';
+          titleEn.textContent = 'Restarting PharmaCore engine (attempt ' + status.restarts + ')...';
+        } else {
+          statusDot.classList.remove('error');
+          progressTrack.style.display = 'block';
+          errorPanel.classList.remove('visible');
+          titleAr.textContent = status.mode === 'lan'
+            ? 'جاري الاتصال بخادم فارما كور على الشبكة المحلية...'
+            : 'جاري تشغيل محرك فارما كور...';
+          titleEn.textContent = status.mode === 'lan'
+            ? 'Connecting to PharmaCore LAN server (' + (status.apiUrl || '') + ')...'
+            : 'Starting PharmaCore local engine & database...';
+        }
+      }
+
+      async function loadBackendTail() {
+        if (!bridge || !bridge.getLogs) return;
+        try {
+          const res = await bridge.getLogs('backend', 35);
+          if (res && res.content && res.content.trim()) {
+            logPreview.textContent = res.content.trim();
+            logPreview.classList.add('visible');
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      btnRetry.addEventListener('click', async () => {
+        if (!bridge) return;
+        btnRetry.disabled = true;
+        setFeedback('جاري إعادة تشغيل المحرك... / Restarting engine...');
+        renderStatus({ state: 'starting', mode: 'local' });
+        try {
+          const res = await bridge.restartBackend();
+          if (!res.ok) {
+            renderStatus({ state: 'error', lastError: res.error || 'Restart failed' });
+            setFeedback('');
+          }
+        } catch (err) {
+          renderStatus({ state: 'error', lastError: String(err) });
+        } finally {
+          btnRetry.disabled = false;
+        }
+      });
+
+      btnToggleLan.addEventListener('click', () => {
+        lanBox.classList.toggle('visible');
+      });
+
+      btnOpenLogs.addEventListener('click', async () => {
+        if (!bridge) return;
+        await bridge.openPath('logs');
+        await loadBackendTail();
+      });
+
+      btnOpenBackups.addEventListener('click', async () => {
+        if (!bridge) return;
+        await bridge.openPath('backups');
+      });
+
+      btnScanLan.addEventListener('click', async () => {
+        if (!bridge) return;
+        btnScanLan.disabled = true;
+        lanList.innerHTML = '';
+        setFeedback('جاري البحث عن خوادم فارما كور على الشبكة... / Scanning LAN...');
+        try {
+          const found = await bridge.discoverLanServers(8000);
+          if (!found || found.length === 0) {
+            setFeedback('لم يتم العثور على خوادم تلقائياً — أدخل العنوان يدوياً / No LAN servers found automatically.');
+          } else {
+            setFeedback('تم العثور على ' + found.length + ' خادم / Found ' + found.length + ' server(s).');
+            for (const item of found) {
+              const row = document.createElement('div');
+              row.className = 'lan-item';
+              const label = document.createElement('span');
+              label.textContent = item.url + ' (' + item.latencyMs + 'ms' + (item.system ? ' · ' + item.system : '') + ')';
+              const pickBtn = document.createElement('button');
+              pickBtn.type = 'button';
+              pickBtn.textContent = 'استخدام / Use';
+              pickBtn.addEventListener('click', () => {
+                lanInput.value = item.url;
+              });
+              row.appendChild(label);
+              row.appendChild(pickBtn);
+              lanList.appendChild(row);
+            }
+          }
+        } catch (err) {
+          setFeedback('Scan failed: ' + String(err));
+        } finally {
+          btnScanLan.disabled = false;
+        }
+      });
+
+      btnSaveLan.addEventListener('click', async () => {
+        if (!bridge) return;
+        const url = (lanInput.value || '').trim().replace(/\/+$/, '');
+        if (!url) {
+          setFeedback('يرجى إدخال عنوان الخادم / Please enter a server URL.');
+          return;
+        }
+        btnSaveLan.disabled = true;
+        setFeedback('جاري التحقق من الاتصال... / Testing connection...');
+        try {
+          const check = await bridge.checkConnection(url);
+          if (!check.ok) {
+            setFeedback('فشل الاتصال: ' + (check.detail || 'Unreachable'));
+            return;
+          }
+          setFeedback('تم الاتصال! جاري فتح النظام... / Connected! Opening PharmaCore...');
+          await bridge.saveConfig({ mode: 'lan', lanServerUrl: url });
+        } catch (err) {
+          setFeedback(String(err));
+        } finally {
+          btnSaveLan.disabled = false;
+        }
+      });
+
+      if (bridge) {
+        bridge.getConfig().then((cfg) => {
+          if (cfg && cfg.lanServerUrl) {
+            lanInput.value = cfg.lanServerUrl;
+          }
+        }).catch(() => {});
+        bridge.getStatus().then(renderStatus).catch(() => {});
+        bridge.onStatusChange(renderStatus);
+      }
+    })();
+  </script>
+</body>
+</html>

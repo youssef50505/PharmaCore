@@ -2,23 +2,29 @@
   "name": "pharmacore-desktop",
   "version": "2.0.0",
   "description": "PharmaCore ERP Commercial Desktop Application (Electron + FastAPI + PostgreSQL 16 / SQLite WAL)",
+  "author": "PharmaCore ERP",
   "main": "dist/main.js",
   "private": true,
   "scripts": {
     "ensure:electron": "node scripts/ensure-electron.cjs",
+    "generate:icons": "node scripts/generate-icons.mjs",
     "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "prestart": "node scripts/ensure-electron.cjs",
     "start": "tsc -p tsconfig.json && electron .",
+    "build:sidecar": "node scripts/build-sidecar.mjs",
     "prepack": "node scripts/ensure-electron.cjs",
-    "pack": "tsc -p tsconfig.json && electron-builder --dir",
-    "dist:win": "node scripts/ensure-electron.cjs && tsc -p tsconfig.json && electron-builder --win nsis"
+    "pack": "node scripts/generate-icons.mjs && tsc -p tsconfig.json && electron-builder --dir --config electron-builder.config.cjs",
+    "dist:win": "node scripts/ensure-electron.cjs && node scripts/generate-icons.mjs && tsc -p tsconfig.json && electron-builder --win nsis --config electron-builder.config.cjs"
   },
   "dependencies": {},
   "devDependencies": {
     "@types/node": "^22.10.0",
     "electron": "^35.0.0",
     "electron-builder": "^26.0.0",
-    "typescript": "^5.8.0"
+    "typescript": "^5.8.0",
+    "vitest": "^5.1.2"
   },
   "build": {
     "appId": "com.pharmacore.desktop",
@@ -28,6 +34,7 @@
     },
     "files": [
       "dist/**/*",
+      "assets/**/*",
       "package.json"
     ],
     "extraResources": [
@@ -49,6 +56,7 @@
       }
     ],
     "win": {
+      "icon": "assets/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -62,7 +70,10 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "include": "build/installer.nsh"
     }
   }
 }
