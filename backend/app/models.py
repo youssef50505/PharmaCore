@@ -522,6 +522,15 @@ class LoginThrottle(Base):
     last_failure = Column(Float, default=0.0)
 
 
+class RevokedToken(Base):
+    """Denylist of access tokens ended by logout, keyed by the token's jti. A row is only needed
+    until the token would have expired anyway, so expired rows are purged."""
+    __tablename__ = "revoked_tokens"
+
+    jti = Column(String(64), primary_key=True)
+    expires_at = Column(Float, nullable=False, index=True)
+
+
 class PayrollBonus(Base):
     """Manual monthly bonus the owner adds after reviewing an employee's month. Optional, never automatic."""
     __tablename__ = "payroll_bonuses"
