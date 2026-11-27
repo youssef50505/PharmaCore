@@ -130,3 +130,26 @@ class CashOutRequest(Base):
     created_at = Column(DateTime, default=local_now)
 
     requester = relationship("User", foreign_keys=[requested_by])
+
+
+class ShiftCorrection(Base):
+    """An administrative correction recorded against a closed shift.
+
+    The shift's own figures (expected, counted, difference) are never rewritten. A correction is an additive
+    line with its own signed amount, type, reason and author, so a drawer that came out short or over can be
+    explained in the books without reopening the shift (reopening unlocks the drawer and erases the count).
+    """
+    __tablename__ = "shift_corrections"
+
+    id = Column(Integer, primary_key=True, index=True)
+    shift_id = Column(Integer, ForeignKey("shifts.id"), nullable=False, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    # cash_adjustment, drawer_short, drawer_over, other (validated in the router)
+    correction_type = Column(String(40), nullable=False, default="cash_adjustment")
+    adjustment_amount = Column(Money, nullable=False, default=0.0)  # signed: positive adds cash, negative removes it
+    reason = Column(String(255), nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    shift = relationship("Shift", foreign_keys=[shift_id])
+    creator = relationship("User", foreign_keys=[created_by])

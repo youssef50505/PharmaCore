@@ -69,7 +69,7 @@
 ![الأمان والنسخ الاحتياطي](../screenshots/security-ar.png)
 
 ## الواجهة
-عربي RTL وإنجليزي، تمريرة موبايل، وصول (a11y): skip link، حوارات بـ Escape وإرجاع التركيز، أسماء للأزرار. الوضع الغامق والفاتح في PR الثيم (#31) وهو لسه draft مفتوح لحد ما المالك يختار الألوان.
+عربي RTL وإنجليزي، تمريرة موبايل، وصول (a11y): skip link، حوارات بـ Escape وإرجاع التركيز، أسماء للأزرار. الوضع الغامق والفاتح شغال في التطبيق: توكنز الثيم (`clinical` و `obsidian` في `frontend/src/index.css`) وزرار تبديل في الإعدادات، والحالة لكل ميزة في [مصفوفة التتبع](traceability-matrix.md). اختيار ألوان الهوية لسه قرار المالك.
 
 ## التشغيل والنشر
 Docker compose (PostgreSQL + HTTPS اختياري)، تحذيرات إعداد عند بدء التشغيل، فحص صحة بيفحص القاعدة، logging، وسكربت smoke على PostgreSQL. شوف [deployment-docker.md](../deployment-docker.md) و [production-readiness.md](../operations/production-readiness.md).

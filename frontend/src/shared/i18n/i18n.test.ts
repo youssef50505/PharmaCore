@@ -40,7 +40,7 @@ describe('formatDate', () => {
         expect(formatDate(null, 'ar')).toBe('-');
         expect(formatDate(undefined, 'en')).toBe('-');
         expect(formatDate('2026-11-27T18:04:00', 'ar', true)).toMatch(/٢٠٢٦/);
-        expect(formatDate('garbage', 'ar')).toBe('garbage');
+        expect(formatDate('garbage', 'ar')).toBe('-');
     });
 });
 

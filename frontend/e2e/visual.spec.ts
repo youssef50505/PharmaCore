@@ -28,8 +28,9 @@ const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[] }
   { id: 'dashboard', nav: 'لوحة التحكم', mask: (p) => [p.locator('.recharts-wrapper'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.getByTestId('kpi-trend').locator('svg'), p.getByTestId('kpi-trend').getByText('→'), p.getByTestId('kpi-top-staff')] },
   { id: 'shifts', nav: 'الشفت والدرج', mask: () => [] },
   // hours/payroll: the demo seed stamps every attendance row with the moment the database was
-  // created (check_in=now), so the clock cells differ on every run -> mask them and the month input
-  { id: 'hours-payroll', nav: 'ساعات عملي', mask: (p) => [p.locator('input[type="month"]'), p.locator('table td.font-mono')] },
+  // created (check_in=now), so the clock cells and the "since hh:mm" lines of the who-is-working list differ
+  // on every run -> mask them and the month input
+  { id: 'hours-payroll', nav: 'ساعات عملي', mask: (p) => [p.locator('input[type="month"]'), p.locator('table td.font-mono'), p.getByText(/من\s+[\d\u0660-\u0669]{1,2}:[\d\u0660-\u0669]{2}/)] },
   { id: 'security', nav: 'الأمان والنسخ الاحتياطي', mask: (p) => [p.locator('table'), p.getByTestId('first-day'), p.getByTestId('system-health')] },
   { id: 'employees', nav: 'الموظفون والورديات', mask: () => [] },
   { id: 'branches', nav: 'إدارة الفروع', mask: () => [] },

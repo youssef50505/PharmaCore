@@ -143,7 +143,7 @@ All pharmacy data lives in the Windows user profile outside the program install 
 ### Setting Up LAN Multi-POS Mode
 
 1. **Provision the Pharmacy Server PC**:
-   - Deploy FastAPI + PostgreSQL 16 on the main pharmacy PC (recommended: Docker Compose per [Docker deployment](../deployment-docker.md), or native Windows PostgreSQL 16 + FastAPI service).
+   - Run `deploy/lan/setup-server.ps1` (see [lan-multi-pos.md](lan-multi-pos.md)), or deploy FastAPI + PostgreSQL 16 on the main pharmacy PC (alternatives: Docker Compose per [Docker deployment](../deployment-docker.md), or native Windows PostgreSQL 16 + FastAPI service).
    - Assign a **static LAN IP** (or router DHCP reservation), e.g., `192.168.1.100`.
    - Allow inbound **TCP port `8000`** in Windows Defender Firewall scoped to the **Private** network profile only (never expose raw port `8000` to Public networks).
    - Ensure Windows Time (NTP) is synchronized across the server and all POS terminals so shift and invoice timestamps match (`PHARMACORE_TZ=Africa/Cairo`; see [env-vars.md](../env-vars.md)).
@@ -224,6 +224,24 @@ The receipt path described in 4.1 renders HTML in a hidden Chromium window and h
 **Arabic code page numbers are firmware-specific.** `CODE_PAGE_WPC1256` (31) matches the Epson TM family; most Xprinter / Rongta / Goojprt clones use 20 (`CODE_PAGE_WPC1256_CLONE`). Check the printer's command manual before switching a site to the raw path, and keep the HTML path as the default for receipts that must render Arabic shaping correctly.
 
 
+### 4.5 Printer Calibration & Scanner Diagnostics in Desktop Settings
+
+**Calibration.** Paper width alone does not make a receipt fit. The printer panel in *Settings → Desktop* stores a per-terminal calibration profile (`printer-calibration.json` in the app's user-data folder) holding the four measured gutters, a left-edge dot offset, the Arabic code page and whether receipts print as raw ESC/POS:
+
+1. Click **Print calibration slip**. The slip carries a millimetre ruler, a 20mm reference square, an edge frame, alignment marks and an Arabic/English sample.
+2. Measure the blank band on each side with a ruler and enter them as the left and right margins (0-15mm each; the printable width never drops below 20mm).
+3. Print again. The right-hand price column must be fully on the paper and no wide blank band may remain.
+4. **Save calibration.** POS receipts, test receipts and calibration slips all use the saved gutters; the paper width still comes from the desktop config, so there is only one place to change it.
+
+If the slip drifts sideways across a long receipt, raise the horizontal offset in dots (1/203 inch). Needing more than about 30 dots means the roll is not seated correctly.
+
+**Scanner diagnostics.** The same panel captures HID keyboard-wedge scans in the main process: **Start scanner capture**, scan a pack, **Stop scanner capture**. The captured payload is shown with GTIN, expiry, batch, serial, an expired warning and the parsed warnings, plus a timing verdict from `hardware/scanner.ts` ("Scanner detected … chars/s"). Capture is off by default; while it is on it swallows the keystrokes it buffers, so a scan can never type into the page underneath.
+
+Use it when a scanner "misses packs": the verdict separates a scanner that is too slow, a payload that is not GS1 (missing FNC1/GS1 mode) and a keyboard layout problem (Arabic letters instead of digits, which the parser repairs automatically).
+
+Run [the hardware pilot checklist](hardware-pilot-checklist.md) on every new terminal and keep the signed sheet with the calibration slip.
+
+
 ## 5. Operational Safety, Upgrades & Maintenance
 
 ### Auto-Upgrade Safety (`--safe-upgrade`)
@@ -233,13 +251,26 @@ Upgrading PharmaCore to a newer release never risks corrupting an existing pharm
 1. On startup in Local Mode, `desktop/src/sidecar` passes `--safe-upgrade` to `pharmacore-engine.exe` before serving HTTP requests.
 2. The engine flushes/checkpoints the SQLite WAL file and writes an atomic pre-upgrade snapshot to `%APPDATA%\PharmaCore ERP\backups\pre-upgrade-<timestamp>.db`.
 3. Only after the snapshot is verified on disk does Alembic apply pending schema migrations (see [migrations.md](../migrations.md)).
-4. If a migration fails, the engine aborts startup cleanly and logs the exact error — leaving the pre-upgrade snapshot intact for instant recovery via [Restore drill](../restore-drill.md).
+4. If the backup or a migration fails (non-zero exit, spawn failure, or no finish within 10 minutes), the desktop does **not** start the engine on that database. The status becomes `error` with a plain message that names the backup folder and the log file, and the app never retries a blocked upgrade in the background. The pre-upgrade snapshot stays intact for recovery via [Restore drill](../restore-drill.md).
 
 ### Crash Watchdog
 
 - `desktop/src/sidecar` continuously monitors the `pharmacore-engine.exe` process lifecycle and `/api/health` readiness.
 - If the local backend exits unexpectedly, the watchdog logs the exit code and stderr tail, then automatically restarts the engine using bounded exponential backoff.
+- An engine that stays alive but stops answering `/api/health` (3 failed probes, 15 s apart) is terminated (polite stop, then force kill) and restarted by the same watchdog.
+- A run that stays healthy for 2 minutes resets the crash counter, so rare crashes weeks apart never add up to a permanent error.
+- If something else already answers on the local port at start, the desktop reports the port conflict instead of showing a healthy engine that is not its own.
 - If repeated crashes exceed the retry budget within the watchdog window, the supervisor halts auto-restarts (preventing CPU thrashing) and presents a bilingual recovery screen with one-click **Restart Engine**, **Open Logs Folder**, and **Switch to LAN Mode** actions.
+
+### Quit, Tray and Engine Alerts
+
+- Quitting (tray **Quit**, menu, or OS shutdown) waits for the engine to stop before the app exits (10 s limit), so the engine is never killed mid-write or left running as an orphan that holds the database and the port.
+- Closing the window only hides it to the tray. If the engine falls into the error state while the window is hidden, a desktop notification says why; clicking it brings the window back. The tray menu also shows the reason on a second line.
+- **Restart Engine** from the tray or menu after a failed start reloads the app as soon as the engine is healthy (before, the window stayed on the splash screen).
+
+### Damaged Settings File
+
+`desktop-config.json` is written atomically and the previous good copy is kept as `desktop-config.json.bak`. If the file is ever unreadable, the desktop restores the settings from that copy (so a LAN counter does not silently become a local one with an empty database), renames the damaged file to `desktop-config.json.corrupt-<time>`, and logs what it did. With no earlier copy it uses defaults and logs that. The Backups folder list ignores snapshots that are still being written (`.partial`).
 
 ### Rotating Logs & Diagnostics
 

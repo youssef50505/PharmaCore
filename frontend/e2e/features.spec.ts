@@ -31,7 +31,7 @@ test('admin can refund a completed sale and stock is restored', async ({ page })
   await navItem(page, 'Point of Sale (POS)').click();
   await page.getByRole('button', { name: 'Sales History & Refunds' }).click();
 
-  await page.getByTitle('Return items').first().click();
+  await page.getByTitle('Authorized Return').first().click();
   // the dialog lists every line; give everything back so the invoice becomes refunded
   const qtyInputs = page.locator('input[type=number][max]');
   const n = await qtyInputs.count();
@@ -43,7 +43,7 @@ test('admin can refund a completed sale and stock is restored', async ({ page })
   await page.getByRole('button', { name: 'Confirm return' }).click();
 
   await expect(page.getByText('Return saved and stock restored')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('refunded', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Refunded', { exact: true }).first()).toBeVisible();
 });
 
 test('supplier statement opens and deactivate rules are enforced', async ({ page }) => {

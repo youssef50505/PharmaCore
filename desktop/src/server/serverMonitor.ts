@@ -1,0 +1,161 @@
+import { EventEmitter } from 'node:events';
+import { probeHealth, readHealth, type ProbeFn } from './discovery';
+
+/**
+ * Watches the LAN server for a POS terminal and says in one word whether the counter can sell:
+ *
+ *   online    /api/health answered 200 {status: ok}
+ *   degraded  the API answers but its database does not (503, PostgreSQL stopped or restarting)
+ *   offline   nothing PharmaCore answers (server PC off, cable out, wrong address), after `offlineAfter` misses in a row
+ *   unknown   not checked yet
+ *
+ * A single lost packet never flips the state (hysteresis), a single good answer always brings it back.
+ * While the server is down it is re-checked quickly with a growing pause (1 s, 2 s, 4 s ... up to `maxBackoffMs`)
+ * so a restart is noticed within seconds without hammering a dead machine. Live traffic can report what it saw
+ * (`reportFailure`) so the state does not wait for the next check.
+ */
+
+export type ServerState = 'unknown' | 'online' | 'degraded' | 'offline';
+
+export interface ServerSnapshot {
+  state: ServerState;
+  /** When the current state began (ms since epoch). */
+  since: number;
+  lastOkAt: number | null;
+  lastCheckAt: number | null;
+  consecutiveFailures: number;
+  latencyMs: number | null;
+  detail: string;
+  target: string;
+}
+
+export interface ServerMonitorOptions {
+  getTarget: () => string;
+  /** Pause between checks while online. */
+  intervalMs?: number;
+  offlineAfter?: number;
+  maxBackoffMs?: number;
+  timeoutMs?: number;
+  probe?: ProbeFn;
+  now?: () => number;
+}
+
+export class ServerMonitor extends EventEmitter {
+  private readonly getTarget: () => string;
+  private readonly intervalMs: number;
+  private readonly offlineAfter: number;
+  private readonly maxBackoffMs: number;
+  private readonly timeoutMs: number;
+  private readonly probe: ProbeFn;
+  private readonly now: () => number;
+  private timer: NodeJS.Timeout | null = null;
+  private running = false;
+  private checking: Promise<ServerSnapshot> | null = null;
+  private snap: ServerSnapshot;
+
+  constructor(options: ServerMonitorOptions) {
+    super();
+    this.getTarget = options.getTarget;
+    this.intervalMs = Math.max(250, options.intervalMs ?? 5000);
+    this.offlineAfter = Math.max(1, options.offlineAfter ?? 2);
+    this.maxBackoffMs = Math.max(1000, options.maxBackoffMs ?? 10000);
+    this.timeoutMs = Math.max(100, options.timeoutMs ?? 2500);
+    this.probe = options.probe ?? probeHealth;
+    this.now = options.now ?? Date.now;
+    this.snap = { state: 'unknown', since: this.now(), lastOkAt: null, lastCheckAt: null, consecutiveFailures: 0, latencyMs: null, detail: '', target: '' };
+  }
+
+  snapshot(): ServerSnapshot {
+    return { ...this.snap };
+  }
+
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    void this.checkNow();
+  }
+
+  stop(): void {
+    this.running = false;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  /** One check now (joins a check already running). Reschedules the next one when started. */
+  checkNow(): Promise<ServerSnapshot> {
+    if (this.checking) return this.checking;
+    this.checking = this.runCheck().finally(() => {
+      this.checking = null;
+    });
+    return this.checking;
+  }
+
+  /** Live traffic saw the server fail (connection refused/reset/timeout): count it and re-check at once. */
+  reportFailure(detail: string): void {
+    this.applyFailure(detail);
+    if (this.running) void this.checkNow();
+  }
+
+  /** Live traffic got a real answer from the server. */
+  reportSuccess(): void {
+    if (this.snap.state === 'offline' || this.snap.state === 'unknown') {
+      if (this.running) void this.checkNow();
+    }
+  }
+
+  private async runCheck(): Promise<ServerSnapshot> {
+    const target = this.getTarget();
+    const res = await this.probe(target, this.timeoutMs).catch(
+      (e: unknown) => ({ status: 0, latencyMs: 0, body: '', error: e instanceof Error ? e.message : String(e) })
+    );
+    const at = this.now();
+    this.snap.lastCheckAt = at;
+    this.snap.target = target;
+    const verdict = readHealth(res.status, res.body);
+    if (verdict.isPharmaCore && verdict.healthy) {
+      this.transition('online', 'ok', res.latencyMs);
+      this.snap.lastOkAt = at;
+      this.snap.consecutiveFailures = 0;
+    } else if (verdict.isPharmaCore) {
+      this.snap.lastOkAt = at; // the process is alive; only its database is not
+      this.snap.consecutiveFailures = 0;
+      this.transition('degraded', 'database unavailable', res.latencyMs);
+    } else {
+      const detail = res.error ?? (res.status ? `not a PharmaCore server (HTTP ${res.status})` : 'no answer');
+      this.snap.latencyMs = null;
+      this.applyFailure(detail);
+    }
+    this.schedule();
+    return this.snapshot();
+  }
+
+  private applyFailure(detail: string): void {
+    this.snap.consecutiveFailures += 1;
+    this.snap.detail = detail;
+    if (this.snap.consecutiveFailures >= this.offlineAfter) this.transition('offline', detail, null);
+  }
+
+  private transition(state: ServerState, detail: string, latencyMs: number | null): void {
+    this.snap.detail = detail;
+    this.snap.latencyMs = latencyMs;
+    if (this.snap.state === state) return;
+    this.snap.state = state;
+    this.snap.since = this.now();
+    this.emit('change', this.snapshot());
+  }
+
+  private schedule(): void {
+    if (!this.running) return;
+    if (this.timer) clearTimeout(this.timer);
+    const healthy = this.snap.state === 'online';
+    const failures = this.snap.consecutiveFailures;
+    const delay = healthy
+      ? this.intervalMs
+      : Math.min(this.maxBackoffMs, 1000 * 2 ** Math.min(Math.max(failures - 1, 0), 10));
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.checkNow();
+    }, this.snap.state === 'degraded' ? Math.min(delay || 1000, 2000) : delay);
+    this.timer.unref?.();
+  }
+}
