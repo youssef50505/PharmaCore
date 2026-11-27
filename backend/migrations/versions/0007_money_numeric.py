@@ -1,7 +1,7 @@
 """Money columns: FLOAT to NUMERIC (exact), reversible.
 
-Revision ID: 0006_money_numeric
-Revises: 0005_bonus_unique_idempotency
+Revision ID: 0007_money_numeric
+Revises: 0006_register_missing_fks
 Create Date: 2026-11-27
 
 Totals become NUMERIC(14,2), per-unit prices and costs NUMERIC(14,4). Existing values are rounded to the
@@ -9,14 +9,14 @@ column scale first (the application already rounds money to 2 decimals before wr
 that change are float noise such as 12.299999999999999 -> 12.30.
 
 Before this runs on real data: take a backup (docs/migrations.md), run it on a copy, compare totals with
-`python scripts/money_totals.py` before and after. Rollback: `alembic downgrade 0005_bonus_unique_idempotency`
+`python scripts/money_totals.py` before and after. Rollback: `alembic downgrade 0006_register_missing_fks`
 (converts back to FLOAT, values stay as they are) or restore the backup.
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0006_money_numeric"
-down_revision = "0005_bonus_unique_idempotency"
+revision = "0007_money_numeric"
+down_revision = "0006_register_missing_fks"
 branch_labels = None
 depends_on = None
 

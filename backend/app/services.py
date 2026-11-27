@@ -45,10 +45,14 @@ def money_float(val: Decimal) -> float:
     return float(money_round(val))
 
 
+_PLAIN_NUMBER = re.compile(r"^[+-]?\d+(\.\d+)?$")
+
+
 def sanitize_csv_cell(value) -> str:
-    """Mitigate CSV / Excel Formula Injection (OWASP recommendation)."""
+    """Mitigate CSV / Excel Formula Injection (OWASP): prefix a cell that starts with = + - @ TAB CR with a
+    single quote. Plain numbers such as -50.00 are left alone, so negative amounts stay numbers in Excel."""
     s = str(value if value is not None else "")
-    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r") and not _PLAIN_NUMBER.match(s):
         return f"'{s}"
     return s
 

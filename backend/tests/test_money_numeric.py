@@ -18,7 +18,7 @@ from app.database import Base, engine  # noqa: E402
 from app import models  # noqa: E402,F401
 import importlib.util  # noqa: E402
 
-spec = importlib.util.spec_from_file_location("m0003", BACKEND / "migrations/versions/0006_money_numeric.py")
+spec = importlib.util.spec_from_file_location("m0003", BACKEND / "migrations/versions/0007_money_numeric.py")
 m0003 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m0003)
 
@@ -56,7 +56,7 @@ class MoneyNumericTests(unittest.TestCase):
         try:
             with own.begin() as conn:
                 c.attributes["connection"] = conn
-                command.upgrade(c, "0005_bonus_unique_idempotency")
+                command.upgrade(c, "0006_register_missing_fks")
                 conn.execute(text("INSERT INTO suppliers (id, name_en, name_ar, balance_due) VALUES (1, 'S', 'S', 12.299999999999999)"))
             with own.begin() as conn:
                 c.attributes["connection"] = conn
@@ -65,7 +65,7 @@ class MoneyNumericTests(unittest.TestCase):
                 self.assertEqual(conn.execute(text("SELECT balance_due FROM suppliers WHERE id=1")).scalar(), 12.3)
             with own.begin() as conn:
                 c.attributes["connection"] = conn
-                command.downgrade(c, "0005_bonus_unique_idempotency")
+                command.downgrade(c, "0006_register_missing_fks")
             with own.connect() as conn:
                 self.assertEqual(conn.execute(text("SELECT balance_due FROM suppliers WHERE id=1")).scalar(), 12.3)
         finally:
