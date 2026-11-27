@@ -64,7 +64,7 @@ export const ReportsPage: React.FC = () => {
     apiRequest(`/api/reports/branch-comparison?${qs.toString()}`).then(setBranchCmp).catch((e) => notify(e.message, 'error'));
   }, [isOwner, anFrom, anTo]);
 
-  const canSeeCost = ['admin', 'inventory_manager'].includes(user?.role || '');
+  const canSeeCost = ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || '');
   useEffect(() => {
     if (!canSeeCost) return;
     apiRequest('/api/reports/expiry-by-branch').then(setExpiryBr).catch(() => {});
@@ -156,7 +156,7 @@ export const ReportsPage: React.FC = () => {
               </div>
             </div>
           )}
-          {REPORT_EXPORTS.filter((r) => (r.id !== 'daily_profit' || sum.total_profit !== undefined) && (r.id !== 'payables_aging' || ['admin', 'inventory_manager'].includes(user?.role || ''))).map((r) => (
+          {REPORT_EXPORTS.filter((r) => (r.id !== 'daily_profit' || sum.total_profit !== undefined) && (r.id !== 'payables_aging' || ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || ''))).map((r) => (
             <div key={r.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-800">{lang === 'ar' ? r.ar : r.en}</div>
               <div className="flex gap-1.5 shrink-0">

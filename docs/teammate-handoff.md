@@ -108,6 +108,18 @@ Probe: every route called with each role (admin, shift_manager, pharmacist, assi
 
 Suggested fix: `require_roles([...])` matching ROLE_PAGES (delivery gets none of these). `GET /api/medicines/{id}/image` is public on purpose (img tags).
 
+
+## Test files I had to update in #259 (4-role migration)
+
+These files were written for the old 7 roles and broke when retired roles started returning 400 "Unknown role". I changed only the role names/expectations, no logic:
+
+- `backend/tests/test_audit_trail_owner_actions.py`: `role="inventory_manager"` PUTs became `role="assistant"` (and the "pharmacist -> inventory_manager" assertion became "pharmacist -> assistant").
+- `backend/tests/test_data_protection.py`: the no-op PUT on user `inventory` now sends `role="pharmacist"` (the seeded user's post-migration role) instead of `inventory_manager`.
+
+- `backend/tests/test_authz_hunt.py` (`test_alert_scan_is_for_roles_that_handle_stock`): dropped the retired `shift_manager` / `inventory_manager` rows; scan is allowed for `pharmacist` (and admin), 403 for assistant/delivery.
+
+If the roles change again, these spots assume the current 4 roles.
+
 POST /api/notifications/scan was open to any logged-in user; fixed in #373 (`require_roles(["admin", "pharmacist", "inventory_manager"])`).
 
 ## Hard-coded "admin" role checks (for the owner-role migration)
@@ -147,3 +159,7 @@ Not part of the list: number inputs (for example the per-line discount percent f
 Western digits on purpose - the browser renders input values itself, and the user types them.
 
 Import line for each file: `import { formatDate, formatNum, formatPct } from '../i18n';` (only the ones used).
+
+## Realtime and freshness findings (not changed, need a decision)
+- No optimistic locking anywhere: two people editing the same record (branch, employee, expense, medicine) means the last save silently wins. A fix needs a version or `updated_at` column and an `If-Match` style check, so it is a stored-data change. Not done.
+- Dashboard, Inventory and Customers pages load once on open and never refetch after another user's change; only the bell badge is now refreshed (focus and every 60 s). Those pages belong to teammate areas (inventory, customers) or are large; a shared "refetch on focus" hook would fix them.

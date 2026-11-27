@@ -2,53 +2,60 @@
 
 كل قواعد الأدوار متجمعة في ملف واحد: `backend/app/permissions.py`. السيرفر بيرجع الصفحات والحقوق المسموحة عند تسجيل الدخول، والواجهة بتبني القايمة منها.
 
-## الأدوار
+## الأدوار — أربعة بس
 
 | الدور (Role) | المعنى |
 | --- | --- |
-| `admin` | المالك / المدير العام، بيشوف كل حاجة |
-| `shift_manager` | دكتور مسؤول عن شيفت |
-| `pharmacist` | دكتور صيدلي عادي في الشيفت |
-| `assistant` | مساعد صيدلي وبيشتغل كاشير كمان (دور الكاشير اتدمج فيه في #231) |
+| `admin` | المالك (بيظهر في الواجهة "صاحب الصيدلية" / owner)، بيشوف كل حاجة |
+| `pharmacist` | أي دكتور: بيبيع ويشتري ويدير المخزون ويقفل الشيفت |
+| `assistant` | مساعد صيدلي (بيقوم كمان بشغل الكاشير القديم) |
 | `delivery` | ديليفري |
-| `inventory_manager` | مسؤول مخزون (متبقي من v1.0) |
+
+### الأدوار القديمة اتدمجت
+
+الأدوار `cashier` و`shift_manager` و`inventory_manager` اتلغت واتدمجت في الأربعة فوق
+(`MERGED_ROLES`): الكاشير → مساعد، ومدير الشيفت ومسؤول المخزون → صيدلي.
+عند إقلاع الباك إند أي حساب قديم بدور ملغي بينقل تلقائيا لدوره الجديد، ودوره القديم بيتخزن
+في `users.previous_role` عشان الدمج يتراجع بأمان لو لزم:
+
+```sql
+UPDATE users SET role = previous_role, previous_role = NULL
+WHERE previous_role IN ('cashier', 'shift_manager', 'inventory_manager');
+```
 
 ### الألقاب (Role aliases)
 
 عشان الكود القديم بيتحقق من الأدوار بالاسم، فيه aliases من غير تعديل كل endpoint:
 
-- `shift_manager` بيعدي أي تحقق بيعديه `pharmacist` (ومنها حدود الخصم).
-- `assistant` بيعدي أي تحقق بيعديه `cashier` (الاسم القديم بس، مفيش دور كاشير منفصل، والحسابات القديمة بتتنقل لـ assistant عند التشغيل).
+- `pharmacist` بيعدي أي تحقق بيعديه `shift_manager` أو `inventory_manager` (ومنها حدود الخصم وأوامر الشراء).
+- `assistant` بيعدي أي تحقق بيعديه `cashier`.
 
-القواعد اللي بتختلف (الربح، المالية، قفل الشيفت) مكتوبة بأدوار صريحة.
+القواعد اللي بتختلف (الربح، المالية) مكتوبة بأدوار صريحة.
 
 ## مصفوفة الصفحات (Pages per role)
 
 القايمة الجانبية في الواجهة بتتبني من `ROLE_PAGES`:
 
-| الصفحة | admin | shift_manager | pharmacist | assistant | inventory_manager | delivery |
-| --- | :-: | :-: | :-: | :-: | :-: | :-: |
-| dashboard | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| pos | ✓ | ✓ | ✓ | ✓ | | |
-| medicines | ✓ | ✓ | ✓ | ✓ | ✓ | |
-| inventory | ✓ | ✓ | ✓ | | ✓ | |
-| expirations | ✓ | ✓ | ✓ | | ✓ | |
-| suppliers | ✓ | ✓ | ✓ | * | ✓ | |
-| customers | ✓ | ✓ | ✓ | ✓ | ✓ | |
-| finance | ✓ | | | | | |
-| employees | ✓ | ✓ | | | | |
-| shifts | ✓ | ✓ | ✓ | ✓ | | |
-| hours | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| advances (السلف) | ✓ | | | | | |
-| rota (جدول المناوبات) | ✓ | | | | | |
-| reports | ✓ | ✓ | ✓ | | ✓ | |
-| notifications | ✓ | ✓ | ✓ | ✓ | ✓ | |
-| barcodes | ✓ | ✓ | ✓ | ✓ | ✓ | |
-| branches | ✓ | | | | | |
-| security | ✓ | | | | | |
-| settings | ✓ | | | | | |
-
-(المصدر: `ROLE_PAGES` في `permissions.py`، والمالك يشوفها حية في الإعدادات.)
+| الصفحة | admin | pharmacist | assistant | delivery |
+| --- | :-: | :-: | :-: | :-: |
+| dashboard | ✓ | ✓ | ✓ | ✓ |
+| pos | ✓ | ✓ | ✓ | |
+| medicines | ✓ | ✓ | ✓ | |
+| inventory | ✓ | ✓ | | |
+| expirations | ✓ | ✓ | | |
+| suppliers | ✓ | ✓ | * | |
+| customers | ✓ | ✓ | ✓ | |
+| finance | ✓ | | | |
+| employees | ✓ | ✓ | | |
+| shifts | ✓ | ✓ | ✓ | |
+| hours | ✓ | ✓ | ✓ | ✓ |
+| reports | ✓ | ✓ | | |
+| notifications | ✓ | ✓ | ✓ | |
+| barcodes | ✓ | ✓ | ✓ | |
+| branches | ✓ | | | |
+| security | ✓ | | | |
+| settings | ✓ | | | |
+| digest | ✓ | | | |
 
 \* الـ assistant بيشوف صفحة الموردين (suppliers) لو المالك شغل الإعداد `assistant_can_purchase` من صفحة الموظفين.
 
@@ -58,11 +65,13 @@
 | --- | --- |
 | `see_profit` (الربح والتكلفة وقيمة المخزون) | `admin` بس |
 | `finance` (صفحة المالية) | `admin` بس |
-| `close_shift` (فتح/قفل الشيفت) | أي دور بيشتغل شيفت (افتراضي للكل)، والمالك يقدر يمنعه عن موظف معين بـ deny. الأرقام والمتوقع لسه مقصورة حسب الدور |
+| `close_shift` (فتح/قفل الشيفت) | أي دور بيشتغل شيفت (قاعدة المالك)، والمالك يقدر يمنع موظف معين |
+| `manage_drawer` (السحوبات من الدرج وحساسية تبديل المستخدم) | `admin`, `pharmacist` (زي مدير الشيفت القديم) |
+| `see_shift_figures` (أرقام مبيعات الشيفت) | `admin`, `pharmacist` |
 | `see_expected_cash` (المتوقع في الدرج قبل القفل) | `admin` بس، الباقي بيعد الدرج "على عمي" (blind) |
 | `manage_staff` (إضافة/تعديل/إيقاف الموظفين) | `admin` بس |
-| `view_staff` (عرض الموظفين) | `admin`, `shift_manager` |
-| `purchases` (إنشاء/استلام أوامر الشراء) | `admin`, `shift_manager`, `pharmacist`, `inventory_manager` + `assistant` لو `assistant_can_purchase` شغال |
+| `view_staff` (عرض الموظفين) | `admin`, `pharmacist` |
+| `purchases` (إنشاء/استلام أوامر الشراء) | `admin`, `pharmacist` + `assistant` لو `assistant_can_purchase` شغال |
 
 ## فين بيتطبق ده؟
 
@@ -81,4 +90,4 @@
 
 ## الداشبورد حسب الدور
 
-`role_view` في رد `/api/dashboard/summary`: مالك `owner`، مدير شيفت `shift`، صيدلي/مساعد/كاشير `sales`، ديليفري `hours`، مسؤول مخزون `stock`. الربح والتكلفة للمالك بس.
+`role_view` في رد `/api/dashboard/summary`: مالك `owner`، صيدلي/مساعد `sales` (مبيعاته هو)، ديليفري `hours`. الربح والتكلفة للمالك بس.
