@@ -33,6 +33,8 @@ _AR_DAY_NAMES = {
 # trailing period where the router omits one). tests/test_error_i18n.py scans the
 # covered routers and fails when a static detail is missing here.
 EXACT: dict[str, str] = {
+    "Another request changed this at the same time (duplicate or already used). Refresh and try again.":
+        "حد تاني غيّر ده في نفس اللحظة (مكرر أو مستخدم بالفعل). حدّث الصفحة وجرب تاني.",
     # shifts
     "This shift is already closed.": "الشفت ده مقفول بالفعل.",
     "This shift is closed.": "الشفت ده مقفول.",
@@ -105,6 +107,7 @@ EXACT: dict[str, str] = {
     "Expense date is in the future": "تاريخ المصروف في المستقبل.",
     "Expense not found": "المصروف غير موجود.",
     "Expense amount must be at least 0.01": "مبلغ المصروف لازم يكون 0.01 جنيه على الأقل.",
+    "Amount must be at least 0.01.": "المبلغ لازم يكون 0.01 جنيه على الأقل.",
     "Unknown expense category": "بند مصروف غير معروف.",
     "Unknown payment method": "طريقة دفع غير معروفة.",
     "Unknown group": "مجموعة غير معروفة.",

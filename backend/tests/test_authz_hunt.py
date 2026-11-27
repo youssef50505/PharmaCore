@@ -109,7 +109,8 @@ class AuthzHuntTests(unittest.TestCase):
             db.close()
 
     def test_alert_scan_is_for_roles_that_handle_stock(self):
-        for role, want in (("assistant", 403), ("delivery", 403), ("pharmacist", 200), ("shift_manager", 200), ("inventory_manager", 200)):
+        # shift_manager and inventory_manager are folded into pharmacist (#259); the endpoint allows pharmacist.
+        for role, want in (("assistant", 403), ("delivery", 403), ("pharmacist", 200)):
             u = self._fresh(role)
             r = self.c.post("/api/notifications/scan", headers=self._login(u.username))
             self.assertEqual(r.status_code, want, (role, r.text))

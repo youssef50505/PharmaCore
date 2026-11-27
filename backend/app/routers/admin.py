@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import re
@@ -5,7 +6,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -65,6 +66,7 @@ from ..permissions import (
 )
 from ..settings_rules import audit_summary, validate_settings
 from ..alerts import MUTABLE_CATEGORIES, get_muted, scan_alerts, scan_if_due, set_muted, visible_notifications as _visible_notifications
+from ..search import escape_like, normalize_query
 from ..security import get_current_user, hash_password, in_own_branch, log_audit, require_capability, require_roles
 from ..services import (
     D,
@@ -86,6 +88,9 @@ router = APIRouter()
 # =========================
 EXPENSE_CATEGORIES = {"rent", "utilities", "salaries", "maintenance", "marketing", "other", "purchase", "backup"}
 EXPENSE_PAYMENT_METHODS = {"cash", "bank_transfer", "instapay", "card", "wallet"}
+
+
+SALES_EXPORT_CAP = 5000
 
 
 def _period(days: int, date_from: Optional[date], date_to: Optional[date]) -> tuple[date, date]:
@@ -1265,7 +1270,7 @@ def export_report(
         raise HTTPException(status_code=403, detail="Permission denied.")
     if report_type in ("financial", "daily_profit") and not can_see_profit(current_user):
         raise HTTPException(status_code=403, detail="This report is for the owner only.")
-    if report_type == "payables_aging" and not effective_roles(current_user) & {"admin", "inventory_manager"}:
+    if report_type == "payables_aging" and not effective_roles(current_user) & {"admin"}:  # owner-only: supplier money
         raise HTTPException(status_code=403, detail="Permission denied.")
     ar = lang == "ar"
     today = date.today()
@@ -1417,6 +1422,14 @@ def export_report(
         q = db.query(Sale).options(joinedload(Sale.cashier)).filter(Sale.status == "completed").order_by(Sale.created_at.desc())
         if branch_id:
             q = q.filter(Sale.branch_id == branch_id)
+        if date_from or date_to:
+            s_start, s_end = _period(30, date_from, date_to) if (date_from and date_to) else (
+                date_from or date.min, date_to or date.today())
+            if s_start > s_end:
+                raise HTTPException(status_code=400, detail="date_from must be before date_to")
+            q = q.filter(Sale.created_at >= datetime.combine(s_start, datetime.min.time()),
+                         Sale.created_at < datetime.combine(s_end + timedelta(days=1), datetime.min.time()))
+            att_title = f"{s_start.isoformat()} {'إلى' if ar else 'to'} {s_end.isoformat()}"
         headers = ["Invoice", "Date", "Cashier", "Payment", "Total (EGP)", "Profit (EGP)", "Status"]
         money_cols, text_cols = [4, 5], [0, 1]
         rows = [
@@ -1429,8 +1442,17 @@ def export_report(
                 f"{money_float(D(s.total_amount) - D(s.total_cost)):.2f}",
                 val(s.status),
             ]
-            for s in q.limit(200).all()
+            for s in q.limit(SALES_EXPORT_CAP).all()
         ]
+        # totals cover every matching sale, not only the rows listed, so they equal the on-screen figures
+        tot_n, tot_amt, tot_cost = q.order_by(None).with_entities(
+            func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0), func.coalesce(func.sum(Sale.total_cost), 0.0)).one()
+        if tot_n:
+            rows.append(["TOTAL" if not ar else "الإجمالي", f"{tot_n} " + ("فاتورة" if ar else "invoices"), "", "",
+                         f"{money_float(D(tot_amt)):.2f}", f"{money_float(D(tot_amt) - D(tot_cost)):.2f}", ""])
+            if tot_n > SALES_EXPORT_CAP:
+                rows.append([f"Showing the latest {SALES_EXPORT_CAP} of {tot_n} invoices; the total covers all of them" if not ar
+                             else f"معروض آخر {SALES_EXPORT_CAP} من {tot_n} فاتورة، والإجمالي يشمل الكل", "", "", "", "", "", ""])
         if not can_see_profit(current_user):
             headers = headers[:5] + headers[6:]
             rows = [r[:5] + r[6:] for r in rows]
@@ -1675,6 +1697,24 @@ def mark_all_notifications_read(
 # =========================
 # 13. MULTI-BRANCH & TRANSFERS
 # =========================
+_BRANCH_EDITABLE = ("name_en", "name_ar", "code", "address", "phone", "manager_name", "is_active")
+
+
+def branch_etag(b: Branch) -> str:
+    """Strong entity tag from the fields a person can edit (no schema change). It changes exactly when an edit
+    would show up in the form, and not when sales or stock figures move."""
+    raw = json.dumps([getattr(b, k) for k in _BRANCH_EDITABLE], ensure_ascii=False, separators=(",", ":"))
+    return '"' + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16] + '"'
+
+
+def if_match_ok(header: Optional[str], current: str) -> bool:
+    """RFC 9110 13.1.1: If-Match uses strong comparison; `*` matches any existing record; a W/ tag never matches."""
+    if header is None:
+        return True
+    parts = [p.strip() for p in header.split(",") if p.strip()]
+    return "*" in parts or current in parts
+
+
 @router.get("/api/branches")
 def list_branches(
     db: Session = Depends(get_db),
@@ -1708,6 +1748,7 @@ def list_branches(
                 "manager_name": b.manager_name,
                 "is_main": b.is_main,
                 "is_active": b.is_active,
+                "etag": branch_etag(b),
                 "total_sales": money_float(D(sales_sum[0] or 0)),
                 "total_transactions": int(sales_sum[1] or 0),
                 "active_stock_units": int(stock_units or 0),
@@ -1798,10 +1839,19 @@ def update_branch(
     payload: BranchUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
+    if_match: Optional[str] = Header(default=None),
 ):
-    b = db.query(Branch).filter(Branch.id == branch_id).first()
+    # lock the row (PostgreSQL) so the tag check and the write are one step; the process lock covers SQLite
+    with WRITE_LOCK:
+        return _update_branch_locked(branch_id, payload, db, current_user, if_match)
+
+
+def _update_branch_locked(branch_id, payload, db, current_user, if_match):
+    b = db.query(Branch).filter(Branch.id == branch_id).with_for_update().first()
     if not b:
         raise HTTPException(status_code=404, detail="الفرع غير موجود.")
+    if not if_match_ok(if_match, branch_etag(b)):
+        raise HTTPException(status_code=412, detail="الفرع اتعدّل من شخص تاني بعد ما فتحته. حدّث الصفحة وجرّب تاني.")
     data = payload.model_dump(exclude_unset=True)
     if data.get("code") is not None:
         data["code"] = data["code"].strip()
@@ -1830,7 +1880,7 @@ def update_branch(
         log_audit(db, "BRANCH_UPDATED", "branch", str(b.id), f"Updated branch {b.name_en}: {diff}"[:2000], user=current_user,
                   severity="warning" if "is_active" in changed else "info")
     db.commit()
-    return {"id": b.id, "code": b.code, "is_active": b.is_active, "changed": sorted(changed)}
+    return {"id": b.id, "code": b.code, "is_active": b.is_active, "changed": sorted(changed), "etag": branch_etag(b)}
 
 
 @router.get("/api/branches/transfers")
@@ -2013,9 +2063,10 @@ def _audit_filtered_query(
         qry = qry.filter(AuditLog.session_id == session_id)
     if severity:
         qry = qry.filter(AuditLog.severity == severity)
+    q = normalize_query(q)
     if q:
-        like = f"%{q}%"
-        qry = qry.filter((AuditLog.details.ilike(like)) | (AuditLog.entity_id == q))
+        like = f"%{escape_like(q)}%"
+        qry = qry.filter((AuditLog.details.ilike(like, escape="\\")) | (AuditLog.entity_id == q))
     if date_from:
         qry = qry.filter(AuditLog.created_at >= datetime.combine(date_from, datetime.min.time()))
     if date_to:

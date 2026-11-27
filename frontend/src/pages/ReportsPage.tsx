@@ -8,6 +8,7 @@ import { ProfitLoss } from '../components/ProfitLoss';
 import { LoadError } from '../components/LoadError';
 import { SkeletonList } from '../components/Skeleton';
 import { ProductMovement } from '../components/ProductMovement';
+import { localIsoDate, localIsoMonth } from '../localDate';
 
 const REPORT_EXPORTS = [
   { id: 'sales', en: 'Sales & Profit Report', ar: 'تقرير المبيعات والأرباح' },
@@ -31,11 +32,11 @@ export const ReportsPage: React.FC = () => {
   const [anFrom, setAnFrom] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 29);
-    return d.toISOString().slice(0, 10);
+    return localIsoDate(d);
   });
-  const [anTo, setAnTo] = useState(new Date().toISOString().slice(0, 10));
+  const [anTo, setAnTo] = useState(localIsoDate());
   const canViewStaff = !!user?.permissions?.view_staff;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localIsoDate();
   const monthStart = `${today.slice(0, 8)}01`;
   const [empFrom, setEmpFrom] = useState(monthStart);
   const [empTo, setEmpTo] = useState(today);
@@ -49,10 +50,13 @@ export const ReportsPage: React.FC = () => {
     const qs = new URLSearchParams({ date_from: anFrom, date_to: anTo });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
     setLoading(true);
-    apiRequest(`/api/reports/analytics?${qs.toString()}`)
+    // leaving the screen or changing the range/branch cancels the older request, so a slow late answer cannot overwrite newer data
+    const ctl = new AbortController();
+    apiRequest(`/api/reports/analytics?${qs.toString()}`, { signal: ctl.signal })
       .then((d) => { setData(d); setErr(''); })
-      .catch((e: any) => setErr(e?.message || 'load failed'))
-      .finally(() => setLoading(false));
+      .catch((e: any) => { if (e?.name !== 'AbortError') setErr(e?.message || 'تعذر تحميل التقرير'); })
+      .finally(() => { if (!ctl.signal.aborted) setLoading(false); });
+    return () => ctl.abort();
   }, [selectedBranchId, anFrom, anTo, tick]);
 
   useEffect(() => {
@@ -61,7 +65,7 @@ export const ReportsPage: React.FC = () => {
     apiRequest(`/api/reports/branch-comparison?${qs.toString()}`).then(setBranchCmp).catch((e) => notify(e.message, 'error'));
   }, [isOwner, anFrom, anTo]);
 
-  const canSeeCost = ['admin', 'inventory_manager'].includes(user?.role || '');
+  const canSeeCost = ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || '');
   useEffect(() => {
     if (!canSeeCost) return;
     apiRequest('/api/reports/expiry-by-branch').then(setExpiryBr).catch(() => {});
@@ -80,8 +84,8 @@ export const ReportsPage: React.FC = () => {
     const end = new Date();
     const start = new Date();
     start.setDate(end.getDate() - (n - 1));
-    setAnFrom(start.toISOString().slice(0, 10));
-    setAnTo(end.toISOString().slice(0, 10));
+    setAnFrom(localIsoDate(start));
+    setAnTo(localIsoDate(end));
   };
 
   const delta = (key: string) => {
@@ -105,12 +109,12 @@ export const ReportsPage: React.FC = () => {
     apiRequest(`/api/reports/employee-sales?${qs.toString()}`).then(setEmpData).catch((e) => notify(e.message, 'error'));
   }, [canViewStaff, empFrom, empTo, selectedBranchId]);
 
-  const [attMonth, setAttMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [attMonth, setAttMonth] = useState(() => localIsoMonth());
   const dl = async (type: string, fmt: 'pdf' | 'xlsx') => {
     try {
       const qs = new URLSearchParams({ report_type: type, fmt, lang });
       if (type === 'attendance') qs.set('month', attMonth);
-      if (type === 'daily_profit') {
+      if (type === 'daily_profit' || type === 'sales') {
         qs.set('date_from', anFrom);
         qs.set('date_to', anTo);
       }
@@ -153,7 +157,7 @@ export const ReportsPage: React.FC = () => {
               </div>
             </div>
           )}
-          {REPORT_EXPORTS.filter((r) => (r.id !== 'daily_profit' || sum.total_profit !== undefined) && (r.id !== 'payables_aging' || ['admin', 'inventory_manager'].includes(user?.role || ''))).map((r) => (
+          {REPORT_EXPORTS.filter((r) => (r.id !== 'daily_profit' || sum.total_profit !== undefined) && (r.id !== 'payables_aging' || ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || ''))).map((r) => (
             <div key={r.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
               <div className="text-xs font-bold text-slate-800">{lang === 'ar' ? r.ar : r.en}</div>
               <div className="flex gap-1.5 shrink-0">

@@ -68,9 +68,10 @@ class EmployeeSalesReportTests(unittest.TestCase):
         # totals add up
         self.assertEqual(d["totals"]["transactions"], sum(e["transactions"] for e in d["employees"]))
 
-    def test_shift_manager_allowed_pharmacist_not(self):
+    def test_pharmacist_allowed_assistant_not(self):
+        # shift manager folded into pharmacist: both old names map to pharmacist, who is allowed
         self.assertEqual(self.get("shift_manager", "/api/reports/employee-sales").status_code, 200)
-        self.assertEqual(self.get("pharmacist", "/api/reports/employee-sales").status_code, 403)
+        self.assertEqual(self.get("pharmacist", "/api/reports/employee-sales").status_code, 200)
         self.assertEqual(self.get("cashier", "/api/reports/employee-sales").status_code, 403)
 
     def test_shift_manager_cannot_query_another_branch(self):

@@ -549,7 +549,7 @@ def return_to_supplier(
     supplier_id: int,
     payload: SupplierReturnIn,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    current_user: User = Depends(require_roles(["admin"])),  # supplier money stays owner-only (owner decision)
 ):
     """Return stock (recall, overstock, damaged) to the supplier that delivered it and issue a credit note."""
     with WRITE_LOCK:
@@ -647,7 +647,7 @@ def returnable_batches(
 def list_credit_notes(
     supplier_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    current_user: User = Depends(require_roles(["admin"])),  # supplier money stays owner-only (owner decision)
 ):
     if not db.query(Supplier.id).filter(Supplier.id == supplier_id).first():
         raise HTTPException(status_code=404, detail="Supplier not found.")
@@ -798,7 +798,7 @@ def _payables_aging(db: Session) -> list:
 @router.get("/api/purchases/payables-aging")
 def payables_aging(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    current_user: User = Depends(require_roles(["admin"])),  # supplier money stays owner-only (owner decision)
 ):
     aging = _payables_aging(db)
     overdue_suppliers = [e for e in aging if e["overdue_total"] > 0]
@@ -1170,7 +1170,7 @@ def cancel_purchase_order(
 def record_supplier_payment(
     payload: SupplierPaymentIn,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    current_user: User = Depends(require_roles(["admin"])),  # supplier money stays owner-only (owner decision)
 ):
     with WRITE_LOCK:
         sup = db.query(Supplier).filter(Supplier.id == payload.supplier_id).with_for_update().first()
