@@ -74,6 +74,7 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "currency_symbol_ar": _text(10, required=True),
     "wallet_fee_pct": _decimal(Decimal("0"), Decimal("100")),
     "tax_rate": _decimal(Decimal("0"), Decimal("100")),
+    "working_hours": _text(60),
     "shift_difference_threshold": _decimal(Decimal("0"), Decimal("1000000")),
     "assistant_can_purchase": _choice("true", "false"),
     "alert_low_stock": _flag,

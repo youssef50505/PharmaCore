@@ -11,11 +11,14 @@ import re
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Attendance, Leave, User
-from ..security import get_current_user
+from ..models import Attendance, Leave, PayrollBonus, Sale, SystemSetting, User, WorkSession
+from ..schemas import PayrollBonusIn
+from ..security import get_current_user, log_audit, require_roles
+from ..session_hours import _union_seconds
 
 router = APIRouter()
 DEFAULT_WEEKLY_OFF = {4}  # Python weekday(): Friday
@@ -46,6 +49,43 @@ def _day_bounds(day: date, start: time, end: time) -> tuple[datetime, datetime]:
     if e <= s:  # night shift ends the next morning
         e += timedelta(days=1)
     return s, e
+
+
+PAYROLL_DIVISOR_KEY = "payroll_hours_divisor"      # salary / this = hourly rate (default 208)
+OT_DAY_KEY = "overtime_multiplier_day"             # default daytime overtime multiplier
+OT_NIGHT_KEY = "overtime_multiplier_night"         # default night-time overtime multiplier
+
+
+def _setting_float(db, key, default):
+    row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+    try:
+        return float(row.value) if row is not None and row.value != "" else default
+    except ValueError:
+        return default
+
+
+def _pay_block(db, u: User, hours: float) -> dict:
+    """Pay for the month: hourly = salary / divisor; hours past the employee's own
+    overtime limit are paid at his multiplier (or the day/night default)."""
+    divisor = _setting_float(db, PAYROLL_DIVISOR_KEY, 208.0) or 208.0
+    sched = parse_schedule(u.shift_schedule)
+    night = bool(sched and sched[0].hour >= 12)  # shifts starting at noon or later count as night
+    default_mult = _setting_float(db, OT_NIGHT_KEY if night else OT_DAY_KEY, 1.7 if night else 1.35)
+    mult = u.overtime_multiplier if u.overtime_multiplier else default_mult
+    hourly = (u.salary or 0.0) / divisor
+    limit = u.overtime_limit_hours
+    ot_hours = max(0.0, hours - limit) if limit else 0.0
+    regular_hours = hours - ot_hours
+    return {
+        "salary": round(u.salary or 0.0, 2),
+        "hourly_rate": round(hourly, 2),
+        "overtime_limit_hours": limit,
+        "overtime_multiplier": mult,
+        "overtime_paid_hours": round(ot_hours, 2),
+        "regular_pay": round(hourly * regular_hours, 2),
+        "overtime_pay": round(hourly * mult * ot_hours, 2),
+        "total_pay": round(hourly * regular_hours + hourly * mult * ot_hours, 2),
+    }
 
 
 def build_report(db: Session, current_user: User, month: Optional[str], branch_id: Optional[int], grace: int) -> dict:
@@ -81,6 +121,31 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     for a in recs:
         by_user.setdefault(a.user_id, {}).setdefault(a.work_date, []).append(a)
 
+    review_by_user: dict[int, int] = {}
+    for ws in db.query(WorkSession).filter(WorkSession.needs_review == True, WorkSession.started_at >= datetime.combine(first, time.min), WorkSession.started_at < datetime.combine(last + timedelta(days=1), time.min)).all():  # noqa: E712
+        review_by_user[ws.user_id] = review_by_user.get(ws.user_id, 0) + 1
+
+    month_key = f"{y:04d}-{m:02d}"
+    sales_by_user = dict(
+        db.query(Sale.cashier_id, func.coalesce(func.sum(Sale.total_amount), 0.0))
+        .filter(Sale.status == "completed", Sale.created_at >= datetime.combine(first, time(0, 0)),
+                Sale.created_at < datetime.combine(last, time(0, 0)) + timedelta(days=1))
+        .group_by(Sale.cashier_id)
+        .all()
+    ) if current_user.role == "admin" else {}
+    bonuses = {
+        b.user_id: b
+        for b in db.query(PayrollBonus).filter(PayrollBonus.month == month_key).all()
+    } if current_user.role == "admin" else {}
+
+    def _extras(uid: int) -> dict:
+        b = bonuses.get(uid)
+        return {
+            "month_sales": round(float(sales_by_user.get(uid, 0.0)), 2),
+            "bonus_amount": round(b.amount, 2) if b else 0.0,
+            "bonus_note": b.note if b else "",
+        }
+
     out = []
     for u in users:
         sched = parse_schedule(u.shift_schedule)
@@ -94,8 +159,10 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         permission_list = [{"date": d.isoformat(), "hours": h} for d, h in sorted(permission_hours_by_user.get(u.id, {}).items())]
         late_min = early_min = overtime_min = 0
         hours = 0.0
+        session_hours = manual_hours = 0.0
         for d, rows in days.items():
             sched_end = _day_bounds(d, *sched)[1] if sched else None
+            spans, sess_spans, man_spans = [], [], []
             for a in rows:
                 if not a.check_in:
                     continue
@@ -109,7 +176,13 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                     end = min(sched_end, cap) if sched_end else cap
                     if d.isoformat() not in unclosed_days:
                         unclosed_days.append(d.isoformat())
-                hours += max((end - a.check_in).total_seconds(), 0) / 3600
+                if end > a.check_in:
+                    spans.append((a.check_in, end))
+                    (sess_spans if a.source == "session" else man_spans).append((a.check_in, end))
+            # union per day: a manual check-in overlapping a session is counted once, not twice
+            hours += _union_seconds(spans) / 3600
+            session_hours += _union_seconds(sess_spans) / 3600
+            manual_hours += _union_seconds(man_spans) / 3600
         if sched:
             created = u.created_at.date() if u.created_at else first
             d = first
@@ -150,6 +223,9 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "schedule_known": sched is not None,
             "days_worked": len(days),
             "hours": round(hours, 2),
+            "session_hours": round(session_hours, 2),
+            "manual_hours": round(manual_hours, 2),
+            "needs_review_count": review_by_user.get(u.id, 0),
             "late_count": len(late_days),
             "late_minutes": late_min,
             "late_days": late_days,
@@ -168,7 +244,19 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "permission_count": len(permission_list),
             "permission_hours": round(sum(p["hours"] for p in permission_list), 2),
             "permission_days": permission_list,
+            **(_pay_block(db, u, hours) if current_user.role == "admin" else {}),
+            **(_extras(u.id) if current_user.role == "admin" else {}),
         })
+    if current_user.role == "admin" and out:
+        from .advances import month_deductions  # owner only: advances are never shown to a shift manager
+        ded = month_deductions(db, [e["user_id"] for e in out], f"{y:04d}-{m:02d}")
+        for e in out:
+            d = ded[e["user_id"]]
+            e["advance_deduction"] = float(d["deduction"])
+            e["advance_outstanding"] = float(d["outstanding"])
+            e["advance_lines"] = d["lines"]
+            if "total_pay" in e:
+                e["pay_after_advances"] = round(e["total_pay"] - float(d["deduction"]), 2)
     return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
 
 
@@ -186,3 +274,37 @@ def attendance_report(
 
     sweep_auto_checkout(db)
     return build_report(db, current_user, month, branch_id, grace)
+
+
+@router.put("/api/payroll/bonus")
+def set_payroll_bonus(
+    payload: PayrollBonusIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """The owner's manual monthly bonus for an employee (optional, reviewed at month end)."""
+    u = db.query(User).filter(User.id == payload.user_id, User.is_active == True).first()  # noqa: E712
+    if not u:
+        raise HTTPException(status_code=404, detail="Employee not found.")
+    b = (
+        db.query(PayrollBonus)
+        .filter(PayrollBonus.user_id == payload.user_id, PayrollBonus.month == payload.month)
+        .first()
+    )
+    if b:
+        old = b.amount
+        b.amount = payload.amount
+        b.note = payload.note
+        b.created_by = current_user.id
+        action_details = f"Bonus {payload.month} for {u.username}: {old} -> {payload.amount}"
+    else:
+        b = PayrollBonus(user_id=payload.user_id, month=payload.month, amount=payload.amount,
+                         note=payload.note, created_by=current_user.id)
+        db.add(b)
+        action_details = f"Bonus {payload.month} for {u.username}: {payload.amount}"
+    if payload.note:
+        action_details += f" ({payload.note})"
+    log_audit(db, "PAYROLL_BONUS_SET", "payroll_bonus", f"{payload.user_id}:{payload.month}",
+              details=action_details, user=current_user)
+    db.commit()
+    return {"status": "ok", "user_id": payload.user_id, "month": payload.month, "amount": b.amount, "note": b.note}

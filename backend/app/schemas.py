@@ -235,7 +235,7 @@ class AttendanceCorrection(BaseModel):
 
 class UserCreate(BaseModel):
     username: str = Field(min_length=3)
-    password: str = Field(min_length=6)
+    password: str = Field(min_length=8, max_length=128)
     full_name_en: str = Field(min_length=1)
     full_name_ar: str = Field(min_length=1)
     email: str = ""
@@ -252,6 +252,9 @@ class UserCreate(BaseModel):
         return _clean_weekly_off(v)
 
 
+CONTRACT_TYPES = ("", "permanent", "fixed_term", "probation", "part_time")
+
+
 class UserUpdate(BaseModel):
     full_name_en: Optional[str] = None
     full_name_ar: Optional[str] = None
@@ -262,13 +265,35 @@ class UserUpdate(BaseModel):
     salary: Optional[float] = Field(default=None, ge=0)
     shift_schedule: Optional[str] = None
     weekly_off: Optional[str] = None
+    overtime_limit_hours: Optional[float] = Field(default=None, ge=0)
+    overtime_multiplier: Optional[float] = Field(default=None, ge=0)
     is_active: Optional[bool] = None
+    hire_date: Optional[date] = None
+    termination_date: Optional[date] = None
+    contract_type: Optional[str] = Field(default=None, max_length=30)
+    contract_end_date: Optional[date] = None
+    contract_notes: Optional[str] = Field(default=None, max_length=500)
+    salary_reason: Optional[str] = Field(default=None, max_length=255)
+
+    @field_validator("contract_type")
+    @classmethod
+    def _v_ctype(cls, v):
+        if v is not None and v not in CONTRACT_TYPES:
+            raise ValueError("Unknown contract type.")
+        return v
 
     @field_validator("weekly_off")
     @classmethod
     def _v_off(cls, v):
         return _clean_weekly_off(v)
-    password: Optional[str] = Field(default=None, min_length=6)
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
+
+
+class PayrollBonusIn(BaseModel):
+    user_id: int
+    month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    amount: float = Field(ge=0)
+    note: str = ""
 
 
 class PermissionOverridesUpdate(BaseModel):
@@ -284,6 +309,16 @@ class BranchCreate(BaseModel):
     address: str = ""
     phone: str = ""
     manager_name: str = ""
+
+
+class BranchUpdate(BaseModel):
+    name_en: Optional[str] = Field(default=None, min_length=1)
+    name_ar: Optional[str] = Field(default=None, min_length=1)
+    code: Optional[str] = Field(default=None, min_length=2)
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    manager_name: Optional[str] = None
+    is_active: Optional[bool] = None
 
 
 class StockTransferCreate(BaseModel):

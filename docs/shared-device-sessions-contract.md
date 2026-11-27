@@ -43,7 +43,7 @@ Each session segment, clipped per calendar day, is mirrored as its OWN `attendan
 ## Endpoints
 All need a Bearer token. Errors are JSON `{detail}`.
 
-- `POST /api/auth/login` (existing) adds, when mode is on: response `session: {id, started_at, device_id}` and the JWT contains `sid`. Login does NOT close other people's sessions (several people can be on at once, e.g. a delivery guy and a cashier). It closes the same user's previous open session on the same device first.
+- `POST /api/auth/login` (existing) adds, when mode is on: response `session: {id, started_at, device_id}` and the JWT contains `sid`. Login does NOT close other people's sessions (several people can be on at once, e.g. a delivery guy and a cashier). If the same user already has an open (still active) session on the same device, that session CONTINUES (same `session.id`, no new row). A login of the same user on ANOTHER device closes his session on the first device, so one person is never counted twice at the same time. Stale sessions are swept before the login.
 - `POST /api/auth/logout` -> `{status:"closed", session: {...}}`. Closes the current session (`logout`). Safe to call twice.
 - `POST /api/sessions/heartbeat` -> `{status, idle_lock_minutes, server_time}`. Call on user activity (throttle to ~30s on the client).
 - `POST /api/sessions/lock` body `{last_activity_at?}` -> closes counted time (`lock`; counted_end = min(now, last_activity_at + grace) if given). Session status becomes `locked`; the JWT is rejected (401 `session_locked`) until unlock.
@@ -51,7 +51,7 @@ All need a Bearer token. Errors are JSON `{detail}`.
 - Switch: endpoint is owned by Lane B: `POST /api/auth/switch` (PIN/password check, rate limit, returns login shape + `switched_from`). It calls `sessions.switch_session(db, from_user, to_user, device_id, request)` which closes the old session (`switch`) and opens the new one in ONE transaction, and the response includes `session`. Lane A does not expose its own switch endpoint. B's `session_hooks.on_login/on_switch/on_logout` registry: A registers implementations that call `open_session` / `switch_session` / `close_session`. Same signatures as B proposed.
 - `GET /api/sessions/current` -> `{mode, device_id, on_now:[{session_id,user_id,name_ar,name_en,role,started_at,last_activity_at,status,minutes_so_far}], me:{session_id,...}|null}`. Owner/shift manager see everyone; other roles see only the active person on the device and themselves (names without hours of others). Delivery sees only itself.
 - `GET /api/sessions?user_id=&date_from=&date_to=` -> session rows with hours. Owner (all), shift manager (own branch), everybody else only own rows (delivery too).
-- `POST /api/sessions/{id}/close` body `{ended_at, reason?}` owner/shift manager: closes a forgotten session at a given time, audit `SESSION_CORRECTED`, clears `needs_review`. (Lane E builds UI; existing `PUT /api/attendance/{id}` is for manual rows only and answers 409 for session rows.)
+- Corrections of forgotten sessions: `POST /api/sessions/{id}/correct` body `{ended_at, reason?}` (Lane E, `session_hours.py`; Lane A has no /close endpoint). Owner/shift manager: closes a forgotten session at a given time, audit `SESSION_CORRECTED`, clears `needs_review`. Lane E UI: Hours page review section; existing `PUT /api/attendance/{id}` is for manual rows only and answers 409 for session rows.
 
 ## Server rules
 1. Auto-close sweeper runs lazily on login, `/api/sessions/*`, `/api/attendance*` and the sync call, no background thread:
@@ -70,3 +70,12 @@ All need a Bearer token. Errors are JSON `{detail}`.
 - `session_for_request(request, db)` -> the WorkSession of the current token (None when mode off). Lane D stamps `sales.session_id` from this.
 - `sync_attendance(db, session)`; `sessions_minutes(db, user_id, start, end)`.
 - `shared_mode_on(db) -> bool`, `session_settings(db) -> dict`.
+
+## Notes (PR2)
+- `GET /api/sessions` returns `{sessions:[...], total_minutes}`.
+- Logout twice: second call answers 200 `{status:"already_closed"}`; any other endpoint with that token answers 401 `session_closed` (or `session_locked`).
+- Audit: A emits `SESSION_*`. Lane B's switch endpoint also writes `USER_SWITCH`; filter on both. Extra: `SESSION_UNLOCK_DENIED` (someone tried to unlock another person's lock screen).
+- `session_for_request` returns the session whatever its status; stamp sales only when `status == "open"`.
+- Mirrored attendance rows are rebuilt on every sync, so their ids change. Do not deep-link them; use `session_id`.
+- Segment ending exactly at 00:00 produces no row on the next day.
+- Corrections: `POST /api/sessions/{id}/correct` (Lane E). `PUT /api/attendance/{id}` answers 409 `session_row_use_sessions_correct` for session rows.

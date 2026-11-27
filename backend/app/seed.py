@@ -30,21 +30,20 @@ def _demo_enabled() -> bool:
 
 
 def _seed_minimal(db: Session):
-    """Real pharmacy start: one main branch and one owner account, no demo data and no known passwords.
-    The owner password comes from PHARMACORE_ADMIN_PASSWORD, or a random one is printed once in the log."""
-    import secrets
+    """Headless production start: one main branch and one owner account, only when
+    PHARMACORE_ADMIN_PASSWORD is set explicitly. Without it the database stays empty and the
+    first-run wizard (POST /api/setup/bootstrap, see docs/security-production.md) creates the
+    pharmacy, branch and owner from the UI - no generated passwords in logs."""
     pwd = os.getenv("PHARMACORE_ADMIN_PASSWORD", "").strip()
-    generated = not pwd
-    if generated:
-        pwd = secrets.token_urlsafe(12)
+    if not pwd:
+        print("[PharmaCore] Fresh production database: open the app to complete the first-run setup wizard.", flush=True)
+        return
     branch = Branch(name_en="Main Branch", name_ar="الفرع الرئيسي", code="BR-MAIN-01", is_main=True)
     db.add(branch)
     db.flush()
     db.add(User(username="admin", full_name_en="Owner", full_name_ar="المدير العام", password_hash=hash_password(pwd),
                 role="admin", branch_id=branch.id, shift_schedule="Full Day (09:00 - 18:00)"))
     db.commit()
-    if generated:
-        print(f"[PharmaCore] First start: owner login is admin / {pwd}  (change it after signing in)", flush=True)
 
 
 def seed_database(db: Session):

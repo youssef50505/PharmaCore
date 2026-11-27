@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound, CalendarOff, Trash2, Pencil } from 'lucide-react';
+import { DialogBox } from '../components/DialogBox';
+import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil, IdCard } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
@@ -42,6 +43,16 @@ export const EmployeesPage: React.FC = () => {
   const { user, lang, t, pick, money, branches, notify } = useApp();
   const ar = lang === 'ar';
   const isAdmin = !!user?.permissions?.manage_staff;
+  const resetPin = async (u: any) => {
+    if (!window.confirm(lang === 'ar' ? `مسح الرقم السري لـ ${u.full_name_ar}؟ هيحتاج يعمل واحد جديد.` : `Clear the PIN of ${u.full_name_en}? They will need to set a new one.`)) return;
+    try {
+      await apiRequest(`/api/auth/pin/${u.id}`, { method: 'DELETE' });
+      notify(lang === 'ar' ? 'تم مسح الرقم السري' : 'PIN cleared');
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
   const [users, setUsers] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -105,6 +116,63 @@ export const EmployeesPage: React.FC = () => {
 
   const assistantBuys = (settings.assistant_can_purchase || 'false') === 'true';
 
+  const [empUser, setEmpUser] = useState<any>(null);
+  const [empForm, setEmpForm] = useState({ hire_date: '', termination_date: '', contract_type: '', contract_end_date: '', contract_notes: '' });
+  const CONTRACT_TYPES = [
+    { id: '', en: 'Not set', ar: 'غير محدد' },
+    { id: 'permanent', en: 'Permanent', ar: 'دائم' },
+    { id: 'fixed_term', en: 'Fixed term', ar: 'محدد المدة' },
+    { id: 'probation', en: 'Probation', ar: 'تحت التجربة' },
+    { id: 'part_time', en: 'Part time', ar: 'دوام جزئي' },
+  ];
+  const [salaryHist, setSalaryHist] = useState<any[]>([]);
+  const [salaryForm, setSalaryForm] = useState({ salary: '', reason: '' });
+  const loadSalaryHist = async (id: number) => {
+    try {
+      setSalaryHist(await apiRequest<any[]>(`/api/users/${id}/salary-history`));
+    } catch {
+      setSalaryHist([]);
+    }
+  };
+  const saveSalary = async () => {
+    if (!empUser || salaryForm.salary === '') return;
+    try {
+      await apiRequest(`/api/users/${empUser.id}`, { method: 'PUT', body: JSON.stringify({ salary: Number(salaryForm.salary), salary_reason: salaryForm.reason }) });
+      notify(ar ? 'تم تسجيل تغيير المرتب' : 'Salary change recorded');
+      setSalaryForm({ salary: '', reason: '' });
+      loadSalaryHist(empUser.id);
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+  const openEmpModal = (u: any) => {
+    setEmpUser(u);
+    setSalaryForm({ salary: '', reason: '' });
+    loadSalaryHist(u.id);
+    setEmpForm({ hire_date: u.hire_date || '', termination_date: u.termination_date || '', contract_type: u.contract_type || '', contract_end_date: u.contract_end_date || '', contract_notes: u.contract_notes || '' });
+  };
+  const saveEmp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!empUser) return;
+    try {
+      await apiRequest(`/api/users/${empUser.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          hire_date: empForm.hire_date || null,
+          termination_date: empForm.termination_date || null,
+          contract_type: empForm.contract_type,
+          contract_end_date: empForm.contract_end_date || null,
+          contract_notes: empForm.contract_notes,
+        }),
+      });
+      notify(ar ? 'تم حفظ بيانات التعيين والعقد' : 'Employment details saved');
+      setEmpUser(null);
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
   const [leaveUser, setLeaveUser] = useState<any>(null);
   const [leaves, setLeaves] = useState<any[]>([]);
   const today = new Date().toISOString().slice(0, 10);
@@ -153,10 +221,15 @@ export const EmployeesPage: React.FC = () => {
     e.preventDefault();
     if (!editAtt) return;
     try {
+      // Only send fields the user actually changed: datetime-local drops the
+      // seconds, so resending an untouched value would shift the time (and can
+      // make check-in == check-out on same-minute records, which the API rejects).
       const body: any = {};
-      if (attForm.check_in) body.check_in = new Date(attForm.check_in).toISOString();
-      if (attForm.check_out) body.check_out = new Date(attForm.check_out).toISOString();
-      await apiRequest(`/api/attendance/${editAtt.id}`, { method: 'PUT', body: JSON.stringify(body) });
+      if (attForm.check_in && attForm.check_in !== toLocal(editAtt.check_in)) body.check_in = new Date(attForm.check_in).toISOString();
+      if (attForm.check_out && attForm.check_out !== toLocal(editAtt.check_out)) body.check_out = new Date(attForm.check_out).toISOString();
+      if (Object.keys(body).length > 0) {
+        await apiRequest(`/api/attendance/${editAtt.id}`, { method: 'PUT', body: JSON.stringify(body) });
+      }
       notify(ar ? 'تم تصحيح الحضور' : 'Attendance corrected');
       setEditAtt(null);
       load();
@@ -303,11 +376,16 @@ export const EmployeesPage: React.FC = () => {
                     <tr key={u.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3">
                         <div className="font-bold text-slate-900">{pick(u.full_name_en, u.full_name_ar)}</div>
-                        <div className="text-xs font-mono text-slate-400">@{u.username} • {u.phone}</div>
+                        <div className="text-xs font-mono text-slate-400 whitespace-nowrap">@{u.username} • {u.phone}</div>
                       </td>
                       <td className="px-4 py-3">
                         {roleSelect(u)}
                         <div className="text-[11px] text-slate-500 mt-0.5">{pick(u.branch_name_en, u.branch_name_ar)}</div>
+                        {u.needs_branch && (
+                          <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
+                            ⚠ {ar ? 'بدون فرع - اربطه بفرع' : 'No branch - assign one'}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600">
                         <div>{u.shift_schedule}</div>
@@ -321,7 +399,35 @@ export const EmployeesPage: React.FC = () => {
                           {WEEK_DAYS.map((d) => <option key={d.en} value={d.en}>{ar ? `الإجازة: ${d.ar}` : `Off: ${d.en}`}</option>)}
                         </select>
                       </td>
-                      {isAdmin && <td className="px-4 py-3 text-end text-xs font-semibold">{money(u.salary)}</td>}
+                      {isAdmin && (
+                        <td className="px-4 py-3 text-end text-xs font-semibold">
+                          <div>{money(u.salary)}</div>
+                          <div className="flex items-center justify-end gap-1 mt-1 font-normal">
+                            <input
+                              type="number" min={0} step={1}
+                              defaultValue={u.overtime_limit_hours ?? ''}
+                              placeholder={ar ? 'حد الإضافي' : 'OT limit'}
+                              title={ar ? 'حد الساعات الشهري قبل احتساب الإضافي' : 'Monthly hours before overtime counts'}
+                              onBlur={(e) => {
+                                const v = e.target.value === '' ? null : Number(e.target.value);
+                                if (v !== (u.overtime_limit_hours ?? null)) update(u, { overtime_limit_hours: v }, ar ? 'تم تحديث حد الإضافي' : 'Overtime limit updated');
+                              }}
+                              className="w-16 px-1.5 py-0.5 rounded-lg border border-slate-200 text-[11px]"
+                            />
+                            <input
+                              type="number" min={0} step={0.05}
+                              defaultValue={u.overtime_multiplier ?? ''}
+                              placeholder={ar ? 'المضاعف' : 'OT mult'}
+                              title={ar ? 'مضاعف ساعة الإضافي (فاضي = الافتراضي نهاري/ليلي)' : 'Overtime multiplier (empty = day/night default)'}
+                              onBlur={(e) => {
+                                const v = e.target.value === '' ? null : Number(e.target.value);
+                                if (v !== (u.overtime_multiplier ?? null)) update(u, { overtime_multiplier: v }, ar ? 'تم تحديث مضاعف الإضافي' : 'Overtime multiplier updated');
+                              }}
+                              className="w-16 px-1.5 py-0.5 rounded-lg border border-slate-200 text-[11px]"
+                            />
+                          </div>
+                        </td>
+                      )}
                       <td className="px-4 py-3 text-center">
                         <div className="flex items-center justify-center gap-1.5">
                           <button
@@ -331,6 +437,16 @@ export const EmployeesPage: React.FC = () => {
                           >
                             {u.is_active ? (ar ? 'شغال' : 'Active') : ar ? 'موقوف' : 'Disabled'}
                           </button>
+                          {user?.role === 'admin' && (
+                            <button
+                              onClick={() => openEmpModal(u)}
+                              title={ar ? 'التعيين والعقد' : 'Employment & contract'}
+                              aria-label={`${ar ? 'التعيين والعقد' : 'Employment & contract'} ${u.username}`}
+                              className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
+                            >
+                              <IdCard className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {isAdmin && u.id !== user?.id && (
                             <button
                               onClick={() => openLeaveModal(u)}
@@ -338,6 +454,16 @@ export const EmployeesPage: React.FC = () => {
                               className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
                             >
                               <CalendarOff className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {user?.role === 'admin' && u.id !== user?.id && u.has_pin && (
+                            <button
+                              onClick={() => resetPin(u)}
+                              title={ar ? 'مسح الرقم السري (PIN)' : 'Clear PIN'}
+                              aria-label={`${ar ? 'مسح الرقم السري' : 'Clear PIN'} ${u.username}`}
+                              className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-300 cursor-pointer"
+                            >
+                              <Hash className="w-3.5 h-3.5" />
                             </button>
                           )}
                           {isAdmin && u.id !== user?.id && (
@@ -401,10 +527,10 @@ export const EmployeesPage: React.FC = () => {
             {attendance.map((a) => (
               <tr key={a.id}>
                 <td className="px-4 py-2.5 font-semibold">{pick(a.user_name_en, a.user_name_ar)} <span className="text-slate-400 font-normal">{t(`role_${a.role}`)}</span></td>
-                <td className="px-4 py-2.5">{a.work_date}</td>
-                <td className="px-4 py-2.5 font-mono">{fmtTime(a.check_in)}</td>
-                <td className="px-4 py-2.5 font-mono">{a.open ? (ar ? 'شغال الآن' : 'Working now') : fmtTime(a.check_out)}</td>
-                <td className="px-4 py-2.5 text-end font-bold">{fmtHours(a.hours)}</td>
+                <td className="px-4 py-2.5 whitespace-nowrap">{a.work_date}</td>
+                <td className="px-4 py-2.5 font-mono whitespace-nowrap">{fmtTime(a.check_in)}</td>
+                <td className="px-4 py-2.5 font-mono whitespace-nowrap">{a.open ? (ar ? 'شغال الآن' : 'Working now') : fmtTime(a.check_out)}</td>
+                <td className="px-4 py-2.5 text-end font-bold whitespace-nowrap">{fmtHours(a.hours)}</td>
                 {isAdmin && (
                   <td className="px-4 py-2.5 text-end">
                     <button onClick={() => openAttEdit(a)} title={ar ? 'تصحيح المواعيد' : 'Correct times'} className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300 cursor-pointer">
@@ -420,10 +546,10 @@ export const EmployeesPage: React.FC = () => {
 
       {editAtt && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-sm p-6 shadow-2xl">
+          <DialogBox onClose={() => setEditAtt(null)} labelledBy="emp-dlg-1" className="bg-white rounded-3xl w-full max-w-sm p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-1">
-              <h3 className="font-bold">{ar ? 'تصحيح حضور' : 'Correct attendance'} — {pick(editAtt.user_name_en, editAtt.user_name_ar)}</h3>
-              <button onClick={() => setEditAtt(null)}><X className="w-5 h-5" /></button>
+              <h3 id="emp-dlg-1" className="font-bold">{ar ? 'تصحيح حضور' : 'Correct attendance'} — {pick(editAtt.user_name_en, editAtt.user_name_ar)}</h3>
+              <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setEditAtt(null)}><X className="w-5 h-5" /></button>
             </div>
             <p className="text-[11px] text-slate-500 mb-3">{editAtt.work_date} • {ar ? 'كل تصحيح بيتسجل في سجل المراجعة' : 'Every correction is written to the audit log'}</p>
             <form onSubmit={saveAttEdit} className="space-y-3 text-sm">
@@ -438,19 +564,72 @@ export const EmployeesPage: React.FC = () => {
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{ar ? 'حفظ' : 'Save'}</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
         </div>
       )}
 
+      {empUser && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <DialogBox onClose={() => setEmpUser(null)} labelledBy="emp-dlg-3" className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
+            <div className="flex justify-between items-center mb-3">
+              <h3 id="emp-dlg-3" className="font-bold flex items-center gap-2">
+                <IdCard className="w-4 h-4 text-teal-700" />
+                {ar ? 'التعيين والعقد' : 'Employment & contract'} — {pick(empUser.full_name_en, empUser.full_name_ar)}
+              </h3>
+              <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setEmpUser(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={saveEmp} className="grid grid-cols-2 gap-3 text-sm">
+              <label className="text-xs text-slate-600">{ar ? 'تاريخ التعيين' : 'Hire date'}
+                <input type="date" value={empForm.hire_date} onChange={(e) => setEmpForm({ ...empForm, hire_date: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </label>
+              <label className="text-xs text-slate-600">{ar ? 'تاريخ إنهاء الخدمة' : 'Termination date'}
+                <input type="date" value={empForm.termination_date} onChange={(e) => setEmpForm({ ...empForm, termination_date: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </label>
+              <label className="text-xs text-slate-600">{ar ? 'نوع العقد' : 'Contract type'}
+                <select value={empForm.contract_type} onChange={(e) => setEmpForm({ ...empForm, contract_type: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  {CONTRACT_TYPES.map((c) => <option key={c.id} value={c.id}>{ar ? c.ar : c.en}</option>)}
+                </select>
+              </label>
+              <label className="text-xs text-slate-600">{ar ? 'تاريخ انتهاء العقد' : 'Contract end date'}
+                <input type="date" value={empForm.contract_end_date} onChange={(e) => setEmpForm({ ...empForm, contract_end_date: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </label>
+              <label className="col-span-2 text-xs text-slate-600">{ar ? 'ملاحظات العقد' : 'Contract notes'}
+                <input maxLength={500} value={empForm.contract_notes} onChange={(e) => setEmpForm({ ...empForm, contract_notes: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </label>
+              <button type="submit" className="col-span-2 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'حفظ' : 'Save'}</button>
+            </form>
+            <div className="mt-5 pt-4 border-t border-slate-100">
+              <h4 className="font-bold text-sm mb-2">{ar ? 'تاريخ المرتب (للمالك فقط)' : 'Salary history (owner only)'}</h4>
+              <div className="grid grid-cols-[1fr_1fr_auto] gap-2 mb-3 text-sm">
+                <input type="number" min={0} step={50} placeholder={ar ? 'المرتب الجديد' : 'New salary'} value={salaryForm.salary} onChange={(e) => setSalaryForm({ ...salaryForm, salary: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+                <input maxLength={255} placeholder={ar ? 'السبب' : 'Reason'} value={salaryForm.reason} onChange={(e) => setSalaryForm({ ...salaryForm, reason: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+                <button type="button" onClick={saveSalary} className="px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل' : 'Record'}</button>
+              </div>
+              {salaryHist.length === 0 ? (
+                <div className="text-xs text-slate-400">{ar ? 'لا يوجد تغييرات مسجلة' : 'No changes recorded'}</div>
+              ) : (
+                <ul className="text-xs divide-y divide-slate-100">
+                  {salaryHist.map((h) => (
+                    <li key={h.id} className="py-1.5 flex justify-between gap-2">
+                      <span>{h.old_salary == null ? money(h.new_salary) : `${money(h.old_salary)} ← ${money(h.new_salary)}`}{h.reason ? ` • ${h.reason}` : ''}</span>
+                      <span className="text-slate-400 whitespace-nowrap">{(h.changed_at || '').slice(0, 10)} • {h.changed_by}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </DialogBox>
+        </div>
+      )}
       {leaveUser && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
+          <DialogBox onClose={() => setLeaveUser(null)} labelledBy="emp-dlg-2" className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-1">
-              <h3 className="font-bold flex items-center gap-2">
+              <h3 id="emp-dlg-2" className="font-bold flex items-center gap-2">
                 <CalendarOff className="w-4 h-4 text-teal-700" />
                 {ar ? 'الإجازات' : 'Leave'} — {pick(leaveUser.full_name_en, leaveUser.full_name_ar)}
               </h3>
-              <button onClick={() => setLeaveUser(null)}><X className="w-5 h-5" /></button>
+              <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setLeaveUser(null)}><X className="w-5 h-5" /></button>
             </div>
             <p className="text-[11px] text-slate-500 mb-3">{ar ? 'يوم الإجازة المعتمد مش بيتحسب غياب في التقرير' : 'An approved leave day is not counted as absence in the report'}</p>
             <form onSubmit={addLeave} className="grid grid-cols-2 gap-2 text-sm mb-4">
@@ -484,19 +663,19 @@ export const EmployeesPage: React.FC = () => {
               ))}
               {leaves.length === 0 && <div className="py-4 text-center text-xs text-slate-400">{ar ? 'مفيش إجازات مسجلة' : 'No leave recorded'}</div>}
             </div>
-          </div>
+          </DialogBox>
         </div>
       )}
 
       {permUser && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
+          <DialogBox onClose={() => setPermUser(null)} labelledBy="emp-dlg-3" className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl max-h-[85vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-1">
-              <h3 className="font-bold flex items-center gap-2">
+              <h3 id="emp-dlg-3" className="font-bold flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-teal-700" />
                 {t('customPermissions')} — {pick(permUser.full_name_en, permUser.full_name_ar)}
               </h3>
-              <button onClick={() => setPermUser(null)}><X className="w-5 h-5" /></button>
+              <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setPermUser(null)}><X className="w-5 h-5" /></button>
             </div>
             <p className="text-[11px] text-slate-500 mb-3">{t('permHint')}</p>
             <div className="font-bold text-xs text-slate-500 uppercase mt-2">{t('capabilitiesSection')}</div>
@@ -515,18 +694,18 @@ export const EmployeesPage: React.FC = () => {
                 {ar ? 'حفظ' : 'Save'}
               </button>
             </div>
-          </div>
+          </DialogBox>
         </div>
       )}
 
       {modalOpen && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
+          <DialogBox onClose={() => setModalOpen(false)} labelledBy="emp-dlg-4" className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">{ar ? 'إضافة موظف' : 'Add Employee'}</h3>
-              <button onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
+              <h3 id="emp-dlg-4" className="font-bold">{ar ? 'إضافة موظف' : 'Add Employee'}</h3>
+              <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={handleCreate} className="grid grid-cols-2 gap-3 text-sm">
+            <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <input required placeholder="Username *" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required type="password" placeholder="Password *" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder="Full Name (EN) *" value={form.full_name_en} onChange={(e) => setForm({ ...form, full_name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
@@ -551,7 +730,7 @@ export const EmployeesPage: React.FC = () => {
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{ar ? 'إنشاء الحساب' : 'Create Account'}</button>
               </div>
             </form>
-          </div>
+          </DialogBox>
         </div>
       )}
     </div>

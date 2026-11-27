@@ -6,15 +6,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from .. import session_hooks, sessions
-from ..database import get_db
-from ..models import User
+from .. import session_hooks
+from ..database import WRITE_LOCK, get_db
+from ..models import Notification, User
 from ..permissions import permissions_for
 from ..security import (
+    LOGIN_FREE_TRIES,
+    failed_login_count,
     check_login_rate_limit,
     clear_failed_logins,
     create_access_token,
     get_current_user,
+    get_current_user_even_if_locked,
     hash_password,
     log_audit,
     record_failed_login,
@@ -46,7 +49,8 @@ def _weak_pin(pin: str) -> bool:
     return steps in ({1}, {-1})  # 1234, 4321
 
 
-OPEN_TAP_ROLES = ("admin", "shift_manager")  # never switchable without a credential
+# Anyone who can close the drawer, see expected cash or manage staff is never switchable by a plain tap.
+SENSITIVE_CAPS = ("manage_drawer", "see_expected_cash", "manage_staff")
 
 
 def _pin_required(db: Session) -> bool:
@@ -56,7 +60,10 @@ def _pin_required(db: Session) -> bool:
 def _needs_credential(db: Session, target: User) -> bool:
     """session_pin_required=true: always. false: a tap is enough only for staff with no PIN set who
     are not the owner or a shift manager (they handle the drawer). Anyone with a PIN must type it."""
-    return _pin_required(db) or bool(target.pin_hash) or target.role in OPEN_TAP_ROLES
+    if _pin_required(db) or bool(target.pin_hash) or target.role == "admin":
+        return True
+    perms = permissions_for(target, get_settings_dict(db))
+    return any(perms.get(c) for c in SENSITIVE_CAPS)
 
 
 def _user_payload(db: Session, user: User) -> dict:
@@ -112,7 +119,7 @@ def reset_pin(user_id: int, request: Request, db: Session = Depends(get_db), cur
 
 
 @router.get("/api/auth/switch-roster")
-def switch_roster(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def switch_roster(db: Session = Depends(get_db), current_user: User = Depends(get_current_user_even_if_locked)):
     """People who can be picked on the switch screen: active users of my branch (owner sees all). No secrets."""
     q = db.query(User).filter(User.is_active == True)  # noqa: E712
     if current_user.role != "admin" and current_user.branch_id:
@@ -124,7 +131,7 @@ def switch_roster(db: Session = Depends(get_db), current_user: User = Depends(ge
 
 
 @router.post("/api/auth/switch")
-def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user_even_if_locked)):
     """Become another employee on this device with a PIN (or password) without a full logout."""
     ip = request.client.host if request.client else "local"
     key = f"pin:{payload.user_id}"
@@ -141,6 +148,18 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
             f"{current_user.username} failed to switch to user #{payload.user_id}: {reason}.",
             user=current_user, severity="warning", request=request,
         )
+        if failed_login_count(key) == LOGIN_FREE_TRIES:
+            # The throttle just kicked in for this person: tell the owner once per lockout.
+            who = target.full_name_en if target else f"#{payload.user_id}"
+            who_ar = target.full_name_ar if target else f"#{payload.user_id}"
+            db.add(Notification(
+                title_en="Repeated wrong PIN on the shared computer",
+                title_ar="محاولات PIN غلط متكررة على الجهاز المشترك",
+                message_en=f"{LOGIN_FREE_TRIES} wrong PIN/password attempts to switch to {who} (from {current_user.username}). Further attempts are delayed.",
+                message_ar=f"{LOGIN_FREE_TRIES} محاولات PIN أو كلمة مرور غلط للتبديل إلى {who_ar} (من حساب {current_user.username}). المحاولات القادمة هتتأخر.",
+                category="security",
+                severity="warning",
+            ))
         db.commit()
         # 403, not 401: a 401 would make the browser drop the CURRENT user's session.
         raise HTTPException(status_code=403, detail="Wrong PIN or password.")
@@ -165,20 +184,25 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
 
     clear_failed_logins(key)
     clear_failed_logins(ip_key)
-    target.last_login = datetime.now()
-    log_audit(
-        db, "USER_SWITCH", "user", str(target.id),
-        f"Switched from {current_user.username} to {target.username} on the same device ({'tap' if tap else 'pin' if payload.pin is not None else 'password'}).",
-        user=target, request=request,
-    )
-    session_hooks.on_switch(db, current_user, target, request)
-    if sessions.shared_mode_on(db):
-        # Shared-device mode: the leaving person's hours stop and the arriving person's start, in this transaction.
-        sessions.switch_session(db, current_user, target, "default", request=request)
-    db.commit()
+    # One switch at a time: parallel taps must not each open a session for the same person.
+    with WRITE_LOCK:
+        db.rollback()  # end the read snapshot so the session lookup sees what a parallel switch just committed
+        target.last_login = datetime.now()
+        log_audit(
+            db, "USER_SWITCH", "user", str(target.id),
+            f"Switched from {current_user.username} to {target.username} on the same device ({'tap' if tap else 'pin' if payload.pin is not None else 'password'}).",
+            user=target, request=request,
+        )
+        session_hooks.on_switch(db, current_user, target, request)
+        # Shared-device mode: sessions._hook_switch (registered in session_hooks) closes the leaving person's
+        # session and opens the next one, on the X-Device-Id device, in this transaction. Do not call it twice.
+        db.commit()
+        from ..sessions import device_id_of, get_active_session
+        sess = get_active_session(db, target.id, device_id_of(request))  # opened by the session hook when shared mode is on
     return {
-        "access_token": create_access_token(target),
+        "access_token": create_access_token(target, sess.id if sess else None),
         "token_type": "bearer",
+        "session": ({"id": sess.id, "started_at": sess.started_at.isoformat(), "device_id": sess.device_id} if sess else None),
         "user": _user_payload(db, target),
         "switched_from": {"id": current_user.id, "username": current_user.username},
     }

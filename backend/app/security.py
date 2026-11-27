@@ -2,7 +2,6 @@ import hashlib
 import hmac
 import os
 import secrets
-import threading
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
@@ -11,9 +10,9 @@ from fastapi import Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
-from .database import DATA_DIR, get_db
-from .models import AuditLog, User
-from .permissions import effective_roles, permissions_for
+from .database import DATA_DIR, SessionLocal, get_db
+from .models import AuditLog, LoginThrottle, User
+from .permissions import effective_roles, is_owner, permissions_for
 
 def _load_secret_key() -> str:
     """JWT secret: from the environment, else a random key created once and kept next to the database.
@@ -48,9 +47,8 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 # Login throttle. Not a lockout: 5 wrong tries are free, then the wait grows 15s, 30s, 60s, 2m, 4m
 # and stops at 5 minutes. It ends by itself and a correct login clears it, so the owner is never
-# locked out for long. Counted per username, kept in memory.
-_RATE_LOCK = threading.Lock()
-_FAILED: dict[str, tuple[int, float]] = {}  # key -> (failures, time of last failure)
+# locked out for long. Counted per username and kept in the login_throttle table, so the limit
+# holds across processes and restarts (the old in-memory dict let each worker count separately).
 LOGIN_FREE_TRIES = 5
 LOGIN_BASE_DELAY = 15
 LOGIN_MAX_DELAY = 300
@@ -64,13 +62,16 @@ def _delay_for(failures: int) -> int:
 
 
 def check_login_rate_limit(key: str):
-    now = time.monotonic()
-    with _RATE_LOCK:
-        failures, last = _FAILED.get(key, (0, 0.0))
-        if failures and now - last > LOGIN_FORGET_AFTER:
-            _FAILED.pop(key, None)
+    now = time.time()
+    with SessionLocal() as db:
+        row = db.get(LoginThrottle, key)
+        if not row:
             return
-        wait = _delay_for(failures) - (now - last)
+        if now - row.last_failure > LOGIN_FORGET_AFTER:
+            db.delete(row)
+            db.commit()
+            return
+        wait = _delay_for(row.failures) - (now - row.last_failure)
         if wait > 0:
             secs = int(wait) + 1
             raise HTTPException(
@@ -81,17 +82,34 @@ def check_login_rate_limit(key: str):
 
 
 def record_failed_login(key: str):
-    now = time.monotonic()
-    with _RATE_LOCK:
-        failures, last = _FAILED.get(key, (0, 0.0))
-        if failures and now - last > LOGIN_FORGET_AFTER:
-            failures = 0
-        _FAILED[key] = (failures + 1, now)
+    now = time.time()
+    with SessionLocal() as db:
+        row = db.get(LoginThrottle, key)
+        if row is None:
+            row = LoginThrottle(key=key, failures=0, last_failure=0.0)
+            db.add(row)
+        elif now - row.last_failure > LOGIN_FORGET_AFTER:
+            row.failures = 0
+        row.failures += 1
+        row.last_failure = now
+        db.commit()
+
+
+def failed_login_count(key: str) -> int:
+    """Current consecutive-failure count for a throttle key (0 when forgotten or unknown)."""
+    with SessionLocal() as db:
+        row = db.get(LoginThrottle, key)
+        if row is None or time.time() - row.last_failure > LOGIN_FORGET_AFTER:
+            return 0
+        return row.failures
 
 
 def clear_failed_logins(key: str):
-    with _RATE_LOCK:
-        _FAILED.pop(key, None)
+    with SessionLocal() as db:
+        row = db.get(LoginThrottle, key)
+        if row is not None:
+            db.delete(row)
+            db.commit()
 
 
 def hash_password(password: str) -> str:
@@ -116,7 +134,7 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
-def create_access_token(user: User) -> str:
+def create_access_token(user: User, sid: Optional[int] = None) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user.id),
@@ -127,6 +145,8 @@ def create_access_token(user: User) -> str:
         "iat": now,
         "exp": now + timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS),
     }
+    if sid:
+        payload["sid"] = int(sid)  # shared-device work session this token belongs to
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 
@@ -139,10 +159,7 @@ def decode_token(token: str) -> dict:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
 
 
-def get_current_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-    db: Session = Depends(get_db),
-) -> User:
+def _user_from_token(credentials, db: Session, enforce_session_state: bool) -> User:
     if not credentials or not credentials.credentials:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
     payload = decode_token(credentials.credentials)
@@ -156,7 +173,26 @@ def get_current_user(
     # A password change bumps token_version, which ends every session started before it.
     if int(payload.get("tv") or 0) != int(user.token_version or 0):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired. Please sign in again.")
+    if enforce_session_state and payload.get("sid"):
+        from .sessions import enforce_session
+        enforce_session(db, int(payload["sid"]))
     return user
+
+
+def get_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    return _user_from_token(credentials, db, True)
+
+
+def get_current_user_even_if_locked(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    """Same checks, but a locked or ended work session does not block it. Only for the lock screen's
+    "switch user" (the person at the keyboard proves who they are with their own PIN or password)."""
+    return _user_from_token(credentials, db, False)
 
 
 def require_roles(allowed_roles: Iterable[str]):
@@ -234,7 +270,18 @@ async def branch_scope(request: Request, db: Session = Depends(get_db)):
         found = await run_in_threadpool(_lookup)  # keep the blocking query off the event loop
     except Exception:
         return
-    if not found or found[0] == "admin" or not found[1]:
+    if not found:
+        return
+    if is_owner(found[0]):
+        return
+    if not found[1]:
+        # Owner decision: a non-admin account without a branch is blocked, not
+        # silently given access to every branch. He can still read his own session.
+        if request.url.path not in ("/api/auth/me", "/api/auth/change-password"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="حسابك غير مرتبط بأي فرع. تواصل مع المالك لربط حسابك بفرع أولاً.",
+            )
         return
     own = found[1]
 

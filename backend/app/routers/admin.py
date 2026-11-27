@@ -6,12 +6,12 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from pydantic import BaseModel
 
-from ..backups import consistent_backup, create_backup_file, list_backup_files, live_sqlite_path
+from ..backups import consistent_backup, create_backup_file, inspect_backup, list_backup_files, live_sqlite_path
 from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
     Attendance,
@@ -23,6 +23,7 @@ from ..models import (
     MedicineBatch,
     Notification,
     PurchaseOrder,
+    SalaryHistory,
     Sale,
     SaleItem,
     StockMovement,
@@ -35,6 +36,7 @@ from ..models import (
 from ..schemas import (
     AttendanceCorrection,
     BranchCreate,
+    BranchUpdate,
     ExpenseCreate,
     PermissionOverridesUpdate,
     SettingsUpdate,
@@ -42,18 +44,31 @@ from ..schemas import (
     UserCreate,
     UserUpdate,
 )
-from ..permissions import OVERRIDE_KEYS, can_see_profit, effective_roles, parse_override_list, permissions_for, valid_role
+from ..permissions import (
+    ALL_PAGES,
+    CAPABILITIES,
+    OVERRIDE_KEYS,
+    ROLES,
+    can_see_profit,
+    effective_roles,
+    is_owner,
+    parse_override_list,
+    permissions_for,
+    valid_role,
+)
 from ..settings_rules import audit_summary, validate_settings
-from ..alerts import scan_alerts, scan_if_due, visible_notifications as _visible_notifications
+from ..alerts import MUTABLE_CATEGORIES, get_muted, scan_alerts, scan_if_due, set_muted, visible_notifications as _visible_notifications
 from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
 from ..services import (
     D,
+    get_settings_dict,
     allocate_fefo_batches,
     atomic_deduct_batch,
     build_excel_report,
     build_pdf_report,
     money_float,
     next_sequence_number,
+    sanitize_csv_cell,
 )
 
 router = APIRouter()
@@ -273,6 +288,22 @@ def delete_expense(
 # =========================
 # 10. EMPLOYEES, USERS & ATTENDANCE
 # =========================
+EMPLOYMENT_FIELDS = ("hire_date", "termination_date", "contract_type", "contract_end_date", "contract_notes")
+
+
+def employment_view(u: User, viewer: User) -> dict:
+    """Hire/termination dates and contract terms are owner-only; everyone else gets empty values."""
+    if not is_owner(viewer):
+        return {"hire_date": None, "termination_date": None, "contract_type": "", "contract_end_date": None, "contract_notes": ""}
+    return {
+        "hire_date": u.hire_date.isoformat() if u.hire_date else None,
+        "termination_date": u.termination_date.isoformat() if u.termination_date else None,
+        "contract_type": u.contract_type or "",
+        "contract_end_date": u.contract_end_date.isoformat() if u.contract_end_date else None,
+        "contract_notes": u.contract_notes or "",
+    }
+
+
 @router.get("/api/users")
 def list_users(
     db: Session = Depends(get_db),
@@ -304,10 +335,16 @@ def list_users(
                 "salary": u.salary if current_user.role == "admin" else 0.0,
                 "shift_schedule": u.shift_schedule,
                 "weekly_off": u.weekly_off or "Friday",
+                "overtime_limit_hours": u.overtime_limit_hours if current_user.role == "admin" else None,
+                "overtime_multiplier": u.overtime_multiplier if current_user.role == "admin" else None,
                 "is_active": u.is_active,
+                **employment_view(u, current_user),
+                # Flags a non-admin account without a branch so the owner can fix it from the staff page.
+                "needs_branch": u.branch_id is None and not is_owner(u),
                 "perm_allow": sorted(parse_override_list(u.perm_allow)),
                 "perm_deny": sorted(parse_override_list(u.perm_deny)),
                 "last_login": u.last_login.isoformat() if u.last_login else None,
+                "has_pin": bool(u.pin_hash),
                 "sales_count": int(sales_stats[0] or 0),
                 "sales_total": money_float(D(sales_stats[1] or 0)) if current_user.role == "admin" else 0.0,
             }
@@ -327,6 +364,18 @@ def create_user(
         raise HTTPException(status_code=400, detail="Unknown role.")
     if payload.branch_id is not None and not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
         raise HTTPException(status_code=400, detail="Branch not found.")
+    # manage_staff is scoped: only the owner creates owner accounts or works across branches.
+    # A non-owner manager creates staff inside his own branch only.
+    branch_id = payload.branch_id
+    if not is_owner(current_user):
+        if payload.role in ("admin", "owner"):
+            raise HTTPException(status_code=403, detail="فقط المالك يقدر ينشئ حساب مالك.")
+        if branch_id is not None and branch_id != current_user.branch_id:
+            raise HTTPException(status_code=403, detail="تقدر تنشئ موظفين في فرعك فقط.")
+        branch_id = current_user.branch_id
+    elif payload.role not in ("admin", "owner") and branch_id is None:
+        # Owner decision: a non-admin account must always belong to a branch.
+        raise HTTPException(status_code=400, detail="يجب اختيار الفرع لهذا الدور قبل إنشاء الحساب.")
     u = User(
         username=payload.username.strip(),
         password_hash=hash_password(payload.password),
@@ -335,15 +384,36 @@ def create_user(
         email=payload.email.strip(),
         phone=payload.phone.strip(),
         role=payload.role,
-        branch_id=payload.branch_id,
+        branch_id=branch_id,
         salary=money_float(D(payload.salary)),
         shift_schedule=payload.shift_schedule,
     )
     db.add(u)
     db.flush()
+    if u.salary:
+        db.add(SalaryHistory(user_id=u.id, old_salary=None, new_salary=u.salary, reason="Starting salary", changed_by=current_user.id))
     log_audit(db, "USER_CREATED", "user", str(u.id), f"Created user {u.username} ({u.role})", user=current_user)
     db.commit()
     return {"id": u.id, "username": u.username}
+
+
+@router.get("/api/users/{user_id}/salary-history")
+def salary_history(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_capability("manage_staff")),
+):
+    if not is_owner(current_user):
+        raise HTTPException(status_code=403, detail="فقط المالك يقدر يشوف تاريخ المرتبات.")
+    if not db.query(User.id).filter(User.id == user_id).first():
+        raise HTTPException(status_code=404, detail="User not found.")
+    rows = db.query(SalaryHistory).filter(SalaryHistory.user_id == user_id).order_by(SalaryHistory.id.desc()).all()
+    names = {x.id: x.username for x in db.query(User).filter(User.id.in_({r.changed_by for r in rows if r.changed_by})).all()} if rows else {}
+    return [
+        {"id": r.id, "old_salary": r.old_salary, "new_salary": r.new_salary, "reason": r.reason or "",
+         "changed_by": names.get(r.changed_by, ""), "changed_at": r.changed_at.isoformat() if r.changed_at else None}
+        for r in rows
+    ]
 
 
 @router.put("/api/users/{user_id}")
@@ -361,6 +431,15 @@ def update_user(
         raise HTTPException(status_code=400, detail="Unknown role.")
     if data.get("branch_id") is not None and not db.query(Branch.id).filter(Branch.id == data["branch_id"]).first():
         raise HTTPException(status_code=400, detail="Branch not found.")
+    if not is_owner(current_user):
+        # A non-owner manager edits only his own branch's staff: never an owner account,
+        # never a promotion to owner, never a move to another branch.
+        if u.branch_id != current_user.branch_id:
+            raise HTTPException(status_code=403, detail="تقدر تعدل موظفي فرعك فقط.")
+        if u.role in ("admin", "owner") or data.get("role") in ("admin", "owner"):
+            raise HTTPException(status_code=403, detail="فقط المالك يقدر يعدل أو يعين حساب مالك.")
+        if data.get("branch_id") is not None and data["branch_id"] != current_user.branch_id:
+            raise HTTPException(status_code=403, detail="تقدر تنقل الموظف داخل فرعك فقط.")
     # Never leave the pharmacy without an active owner, and never let admins lock themselves out.
     removes_admin = u.role == "admin" and (data.get("role", "admin") != "admin" or data.get("is_active") is False)
     if removes_admin:
@@ -369,13 +448,37 @@ def update_user(
             raise HTTPException(status_code=400, detail="At least one active admin is required.")
     if u.id == current_user.id and (data.get("role", u.role) != u.role or data.get("is_active") is False):
         raise HTTPException(status_code=400, detail="You cannot change your own role or deactivate yourself.")
+    employment = {k: data[k] for k in EMPLOYMENT_FIELDS if k in data}
+    if employment:
+        if not is_owner(current_user):
+            raise HTTPException(status_code=403, detail="فقط المالك يقدر يعدل بيانات التعيين والعقد.")
+        hire = employment.get("hire_date", u.hire_date)
+        end = employment.get("termination_date", u.termination_date)
+        if hire and end and end < hire:
+            raise HTTPException(status_code=400, detail="تاريخ إنهاء الخدمة لا يمكن أن يسبق تاريخ التعيين.")
+        cend = employment.get("contract_end_date", u.contract_end_date)
+        if hire and cend and cend < hire:
+            raise HTTPException(status_code=400, detail="تاريخ انتهاء العقد لا يمكن أن يسبق تاريخ التعيين.")
     pwd = data.pop("password", None)
     if pwd:
         u.password_hash = hash_password(pwd)
         u.token_version = int(u.token_version or 0) + 1  # an admin reset ends the user's earlier sessions too
+        u.pin_hash = ""  # and the quick-switch PIN: the person sets a new one
+        u.pin_set_at = None
+        log_audit(db, "PASSWORD_RESET", "user", str(u.id),
+                  f"{current_user.username} reset the password for {u.username}; all sessions and the PIN were ended.",
+                  user=current_user, severity="warning")
+    watched = ("role", "branch_id", "is_active", "salary") + EMPLOYMENT_FIELDS
+    salary_reason = (data.pop("salary_reason", None) or "").strip()
+    if "salary" in data and data["salary"] is not None and not is_owner(current_user):
+        raise HTTPException(status_code=403, detail="فقط المالك يقدر يغيّر المرتب.")
+    if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
+        db.add(SalaryHistory(user_id=u.id, old_salary=u.salary, new_salary=money_float(D(data["salary"])), reason=salary_reason, changed_by=current_user.id))
+    changes = [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
     for k, v in data.items():
         setattr(u, k, v)
-    log_audit(db, "USER_UPDATED", "user", str(u.id), f"Updated user {u.username}", user=current_user)
+    detail = f"Updated user {u.username}" + (": " + "; ".join(changes) if changes else f": {', '.join(sorted(data)) or 'no field changes'}")
+    log_audit(db, "USER_UPDATED", "user", str(u.id), detail, user=current_user)
     db.commit()
     return {"id": u.id, "username": u.username, "is_active": u.is_active}
 
@@ -393,6 +496,8 @@ def update_user_permissions(
         raise HTTPException(status_code=404, detail="User not found.")
     if u.id == current_user.id:
         raise HTTPException(status_code=400, detail="You cannot change your own permissions.")
+    if not is_owner(current_user) and (u.branch_id != current_user.branch_id or u.role in ("admin", "owner")):
+        raise HTTPException(status_code=403, detail="تقدر تعدل صلاحيات موظفي فرعك فقط.")
     allow = sorted(set(payload.allow))
     deny = sorted(set(payload.deny))
     unknown = [k for k in allow + deny if k not in OVERRIDE_KEYS]
@@ -556,6 +661,9 @@ def toggle_my_attendance(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    from ..sessions import shared_mode_on
+    if shared_mode_on(db):
+        raise HTTPException(status_code=409, detail="attendance_managed_by_sessions")
     today = date.today()
     rec = (
         db.query(Attendance)
@@ -586,6 +694,8 @@ def toggle_my_attendance(
     else:
         rec.check_out = None
         action = "reopened"
+    log_audit(db, f"ATTENDANCE_{action.upper()}", "user", str(current_user.id),
+              f"{current_user.username} {action} at {now:%H:%M}", user=current_user)
     db.commit()
     return {"action": action, "timestamp": now.isoformat()}
 
@@ -601,8 +711,14 @@ def correct_attendance(
     a = db.query(Attendance).options(joinedload(Attendance.user), joinedload(Attendance.branch)).filter(Attendance.id == attendance_id).first()
     if not a:
         raise HTTPException(status_code=404, detail="Attendance record not found.")
+    if (a.source or "manual") == "session":
+        # Session rows are rebuilt from work_sessions by sync_attendance; editing them here
+        # would be overwritten. Correct the session itself instead.
+        raise HTTPException(status_code=409, detail="attendance_managed_by_sessions: this row is mirrored from a work session. Correct the session instead (POST /api/sessions/{id}/correct).")
     if current_user.role != "admin" and a.branch_id != current_user.branch_id:
         raise HTTPException(status_code=403, detail="You can only correct attendance in your own branch.")
+    if a.source == "session":
+        raise HTTPException(status_code=409, detail="session_row_use_sessions_correct")
     def _naive_utc(v: Optional[datetime]) -> Optional[datetime]:
         # The browser sends ISO strings with a timezone; stored values are naive local time.
         if v is not None and v.tzinfo is not None:
@@ -898,6 +1014,7 @@ def reports_analytics(
 
 
 _AR_HEADERS = {
+    "Type": "النوع", "Severity": "الأهمية", "Title": "العنوان", "Message": "الرسالة", "Read": "مقروء",
     "Invoice": "الفاتورة", "Date": "التاريخ", "Cashier": "الكاشير", "Payment": "الدفع",
     "Total (EGP)": "الإجمالي (ج.م)", "Profit (EGP)": "الربح (ج.م)", "Status": "الحالة",
     "Medicine": "الدواء", "Branch": "الفرع", "Batch": "التشغيلة", "Expiry": "الصلاحية",
@@ -911,6 +1028,7 @@ _AR_HEADERS = {
     "Employee": "الموظف", "Schedule": "الجدول", "Day Off": "الإجازة الأسبوعية", "Days": "الأيام", "Hours": "الساعات",
     "Late (min)": "التأخير (د)", "Early Leave (min)": "انصراف مبكر (د)", "Overtime (min)": "إضافي (د)",
     "Leave (days)": "إجازات (أيام)", "Absent (days)": "غياب (أيام)", "Missing Checkout": "بدون انصراف",
+    "Session Hours": "ساعات الجلسات", "Manual Hours": "ساعات الحضور اليدوي", "Forgotten Logouts": "خروج منسي",
     "Invoices": "الفواتير", "Sales (EGP)": "المبيعات (ج.م)", "Margin %": "هامش الربح %",
     "Payment Terms": "شروط الدفع", "Not due (EGP)": "غير مستحق (ج.م)", "1-30 days (EGP)": "1-30 يوم (ج.م)",
     "31-60 days (EGP)": "31-60 يوم (ج.م)", "61-90 days (EGP)": "61-90 يوم (ج.م)", "90+ days (EGP)": "أكثر من 90 يوم (ج.م)",
@@ -920,8 +1038,10 @@ _AR_HEADERS = {
 _AR_TITLES = {
     "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
     "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
-    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "payables_aging": "أعمار مستحقات الموردين",
+    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
 }
+_AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام", "backup": "النسخ الاحتياطي", "purchase": "المشتريات"}
+_AR_SEVERITY = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
 _AR_VALUES = {
     "cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
     "completed": "مكتملة", "refunded": "مرتجعة", "pending": "قيد الانتظار", "partial": "جزئي",
@@ -989,9 +1109,61 @@ def branch_comparison(
     }
 
 
+@router.get("/api/reports/expiry-by-branch")
+def expiry_by_branch(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Cost value of expired and soon-to-expire stock per branch. The window follows the
+    near_expiry_days setting. Cost data, so owner and inventory manager only."""
+    if not effective_roles(current_user) & {"admin", "inventory_manager"}:
+        raise HTTPException(status_code=403, detail="Permission denied.")
+    today = date.today()
+    row = db.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
+    try:
+        near_days = max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
+    except (TypeError, ValueError):
+        near_days = 60
+    zero = lambda: {"expired_value": Decimal("0"), "near_value": Decimal("0"), "expired_batches": 0, "near_batches": 0}  # noqa: E731
+    per: dict[int, dict] = {}
+    batches = (
+        db.query(MedicineBatch)
+        .filter(MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= today + timedelta(days=near_days))
+        .all()
+    )
+    for b in batches:
+        t = per.setdefault(b.branch_id, zero())
+        v = D(b.quantity) * D(b.purchase_price)
+        if b.expiry_date <= today:
+            t["expired_value"] += v
+            t["expired_batches"] += 1
+        else:
+            t["near_value"] += v
+            t["near_batches"] += 1
+    rows = []
+    for br in db.query(Branch).order_by(Branch.id).all():
+        t = per.get(br.id, zero())
+        rows.append({
+            "branch_id": br.id, "name_en": br.name_en, "name_ar": br.name_ar,
+            "expired_value": money_float(t["expired_value"]), "near_value": money_float(t["near_value"]),
+            "total_at_risk": money_float(t["expired_value"] + t["near_value"]),
+            "expired_batches": t["expired_batches"], "near_batches": t["near_batches"],
+        })
+    rows.sort(key=lambda r: r["total_at_risk"], reverse=True)
+    return {
+        "near_expiry_days": near_days,
+        "branches": rows,
+        "totals": {
+            "expired_value": money_float(sum((D(r["expired_value"]) for r in rows), Decimal("0"))),
+            "near_value": money_float(sum((D(r["near_value"]) for r in rows), Decimal("0"))),
+            "total_at_risk": money_float(sum((D(r["total_at_risk"]) for r in rows), Decimal("0"))),
+        },
+    }
+
+
 @router.get("/api/reports/export")
 def export_report(
-    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging)$"),
+    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging|notifications)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     branch_id: Optional[int] = Query(default=None),
     month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
@@ -1001,7 +1173,9 @@ def export_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if report_type == "attendance":
+    if report_type == "notifications":
+        pass  # the log is scoped per user (role, branch, muted types) by visible_notifications below
+    elif report_type == "attendance":
         # the payroll sheet follows the attendance report's own permission (owner, shift manager, overrides)
         if not permissions_for(current_user).get("view_staff"):
             raise HTTPException(status_code=403, detail="Permission denied. Required permission: view_staff")
@@ -1030,7 +1204,7 @@ def export_report(
         from .attendance_report import build_report
         rep = build_report(db, current_user, month, branch_id, grace=10)
         att_title = rep["month"]
-        headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout"]
+        headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout", "Session Hours", "Manual Hours", "Forgotten Logouts"]
         text_cols = [1, 2, 10]
         emps = rep["employees"]
         rows = [
@@ -1046,6 +1220,9 @@ def export_report(
                 str(e["leave_count"]),
                 str(e["absent_count"]) if e["schedule_known"] else "-",
                 ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
+                f"{e['session_hours']:.2f}",
+                f"{e['manual_hours']:.2f}",
+                str(e["needs_review_count"]),
             ]
             for e in emps
         ]
@@ -1060,7 +1237,34 @@ def export_report(
                 str(sum(e["leave_count"] for e in emps)),
                 str(sum(e["absent_count"] for e in emps)),
                 "",
+                f"{sum(e['session_hours'] for e in emps):.2f}",
+                f"{sum(e['manual_hours'] for e in emps):.2f}",
+                str(sum(e["needs_review_count"] for e in emps)),
             ])
+    elif report_type == "notifications":
+        d_start, d_end = _period(30, date_from, date_to)
+        att_title = f"{d_start.isoformat()} {'إلى' if ar else 'to'} {d_end.isoformat()}"
+        nq = (
+            _visible_notifications(db, current_user, branch_id)
+            .filter(
+                Notification.created_at >= datetime.combine(d_start, datetime.min.time()),
+                Notification.created_at < datetime.combine(d_end + timedelta(days=1), datetime.min.time()),
+            )
+            .order_by(Notification.created_at.desc(), Notification.id.desc())
+        )
+        headers = ["Date", "Type", "Severity", "Title", "Message", "Read"]
+        text_cols = [0, 1, 2, 3, 4, 5]
+        rows = [
+            [
+                n.created_at.strftime("%Y-%m-%d %H:%M"),
+                _AR_NOTIF_CATEGORY.get(n.category, n.category) if ar else n.category,
+                _AR_SEVERITY.get(n.severity, n.severity) if ar else n.severity,
+                (n.title_ar or n.title_en) if ar else n.title_en,
+                (n.message_ar or n.message_en) if ar else n.message_en,
+                ("نعم" if n.is_read else "لا") if ar else ("Yes" if n.is_read else "No"),
+            ]
+            for n in nq.limit(1000).all()
+        ]
     elif report_type == "daily_profit":
         d_start, d_end = _period(30, date_from, date_to)
         att_title = f"{d_start.isoformat()} {'إلى' if ar else 'to'} {d_end.isoformat()}"
@@ -1327,6 +1531,27 @@ def list_notifications(
     ]
 
 
+@router.get("/api/notifications/preferences")
+def get_notification_preferences(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return {"muted": get_muted(db, current_user), "categories": list(MUTABLE_CATEGORIES)}
+
+
+@router.put("/api/notifications/preferences")
+def put_notification_preferences(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Mute alert types for yourself only. Other users and the alert rules themselves are not affected."""
+    muted = payload.get("muted")
+    if not isinstance(muted, list) or any(not isinstance(c, str) or c not in MUTABLE_CATEGORIES for c in muted):
+        raise HTTPException(status_code=422, detail="muted must be a list of: " + ", ".join(MUTABLE_CATEGORIES))
+    return {"muted": set_muted(db, current_user, muted)}
+
+
 @router.post("/api/notifications/scan")
 def scan_notifications_now(
     db: Session = Depends(get_db),
@@ -1421,26 +1646,63 @@ def create_branch(
     return {"id": b.id, "code": b.code}
 
 
+@router.patch("/api/branches/{branch_id}")
+def update_branch(
+    branch_id: int,
+    payload: BranchUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    b = db.query(Branch).filter(Branch.id == branch_id).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="الفرع غير موجود.")
+    data = payload.model_dump(exclude_unset=True)
+    if data.get("code") is not None:
+        data["code"] = data["code"].strip()
+        if db.query(Branch).filter(Branch.code == data["code"], Branch.id != b.id).first():
+            raise HTTPException(status_code=400, detail="كود الفرع مستخدم بالفعل.")
+    if data.get("is_active") is False and b.is_active:
+        if b.is_main:
+            raise HTTPException(status_code=400, detail="لا يمكن إيقاف الفرع الرئيسي.")
+        staff = db.query(User).filter(User.branch_id == b.id, User.is_active == True).count()
+        if staff:
+            raise HTTPException(status_code=400, detail=f"لا يمكن إيقاف فرع به {staff} موظف نشط. انقل الموظفين لفرع آخر أولاً.")
+        units = (
+            db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+            .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active", MedicineBatch.quantity > 0)
+            .scalar()
+        )
+        if units:
+            raise HTTPException(status_code=400, detail=f"لا يمكن إيقاف فرع به مخزون ({int(units)} وحدة). حوّل المخزون لفرع آخر أولاً.")
+    changed = {k: v for k, v in data.items() if v is not None and getattr(b, k) != v}
+    for k, v in changed.items():
+        setattr(b, k, v)
+    if changed:
+        log_audit(db, "BRANCH_UPDATED", "branch", str(b.id), f"Updated branch {b.name_en}: {', '.join(sorted(changed))}", user=current_user)
+    db.commit()
+    return {"id": b.id, "code": b.code, "is_active": b.is_active, "changed": sorted(changed)}
+
+
 @router.get("/api/branches/transfers")
 def list_transfers(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    rows = (
-        db.query(StockTransfer)
-        .options(
-            joinedload(StockTransfer.from_branch),
-            joinedload(StockTransfer.to_branch),
-            joinedload(StockTransfer.medicine),
-            joinedload(StockTransfer.creator),
-        )
-        .order_by(StockTransfer.created_at.desc())
-        .limit(40)
-        .all()
+    tq = db.query(StockTransfer).options(
+        joinedload(StockTransfer.from_branch),
+        joinedload(StockTransfer.to_branch),
+        joinedload(StockTransfer.medicine),
+        joinedload(StockTransfer.creator),
     )
+    if current_user.role != "admin" and current_user.branch_id:
+        # staff see only the transfers that touch their own branch
+        tq = tq.filter(or_(StockTransfer.from_branch_id == current_user.branch_id, StockTransfer.to_branch_id == current_user.branch_id))
+    rows = tq.order_by(StockTransfer.created_at.desc()).limit(40).all()
     return [
         {
             "id": t.id,
+            "from_branch_id": t.from_branch_id,
+            "to_branch_id": t.to_branch_id,
             "transfer_number": t.transfer_number,
             "from_branch_en": t.from_branch.name_en if t.from_branch else "",
             "from_branch_ar": t.from_branch.name_ar if t.from_branch else "",
@@ -1560,8 +1822,52 @@ AUDIT_GROUPS = {
     "shifts": ("SHIFT_",),
     "prices": ("MEDICINE_PRICE",),
     "staff": ("USER_", "PASSWORD_", "LOGIN_"),
+    "sessions": ("SESSION_",),
     "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "PO_"),
+    "drivers": ("DRIVER_",),
+    "attendance": ("ATTENDANCE_",),
 }
+
+
+def _audit_filtered_query(
+    db: Session,
+    action: Optional[str],
+    group: Optional[str],
+    username: Optional[str],
+    severity: Optional[str],
+    q: Optional[str],
+    date_from: Optional[date],
+    date_to: Optional[date],
+    branch_id: Optional[int],
+    before_id: Optional[int],
+    session_id: Optional[int] = None,
+):
+    qry = db.query(AuditLog)
+    if action:
+        qry = qry.filter(AuditLog.action == action)
+    if group:
+        if group not in AUDIT_GROUPS:
+            raise HTTPException(status_code=400, detail="Unknown group")
+        from sqlalchemy import or_
+        qry = qry.filter(or_(*[AuditLog.action.like(p + "%") for p in AUDIT_GROUPS[group]]))
+    if username:
+        qry = qry.filter(AuditLog.username == username)
+    if session_id is not None:
+        qry = qry.filter(AuditLog.session_id == session_id)
+    if severity:
+        qry = qry.filter(AuditLog.severity == severity)
+    if q:
+        like = f"%{q}%"
+        qry = qry.filter((AuditLog.details.ilike(like)) | (AuditLog.entity_id == q))
+    if date_from:
+        qry = qry.filter(AuditLog.created_at >= datetime.combine(date_from, datetime.min.time()))
+    if date_to:
+        qry = qry.filter(AuditLog.created_at < datetime.combine(date_to + timedelta(days=1), datetime.min.time()))
+    if branch_id:
+        qry = qry.join(User, AuditLog.user_id == User.id).filter(User.branch_id == branch_id)
+    if before_id:
+        qry = qry.filter(AuditLog.id < before_id)
+    return qry.order_by(AuditLog.id.desc())
 
 
 @router.get("/api/security/audit-logs")
@@ -1574,36 +1880,18 @@ def list_audit_logs(
     q: Optional[str] = Query(default=None, max_length=80),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
+    branch_id: Optional[int] = Query(default=None),
+    session_id: Optional[int] = Query(default=None),
     before_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    qry = db.query(AuditLog)
-    if action:
-        qry = qry.filter(AuditLog.action == action)
-    if group:
-        if group not in AUDIT_GROUPS:
-            raise HTTPException(status_code=400, detail="Unknown group")
-        from sqlalchemy import or_
-        qry = qry.filter(or_(*[AuditLog.action.like(p + "%") for p in AUDIT_GROUPS[group]]))
-    if username:
-        qry = qry.filter(AuditLog.username == username)
-    if severity:
-        qry = qry.filter(AuditLog.severity == severity)
-    if q:
-        like = f"%{q}%"
-        qry = qry.filter((AuditLog.details.ilike(like)) | (AuditLog.entity_id == q))
-    if date_from:
-        qry = qry.filter(AuditLog.created_at >= datetime.combine(date_from, datetime.min.time()))
-    if date_to:
-        qry = qry.filter(AuditLog.created_at < datetime.combine(date_to + timedelta(days=1), datetime.min.time()))
-    if before_id:
-        qry = qry.filter(AuditLog.id < before_id)
-    logs = qry.order_by(AuditLog.id.desc()).limit(limit).all()
+    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, before_id, session_id).limit(limit).all()
     return [
         {
             "id": l.id,
             "username": l.username,
+            "session_id": l.session_id,
             "action": l.action,
             "entity_type": l.entity_type,
             "entity_id": l.entity_id,
@@ -1614,6 +1902,64 @@ def list_audit_logs(
         }
         for l in logs
     ]
+
+
+@router.get("/api/security/audit-logs/export")
+def export_audit_logs(
+    fmt: str = Query(default="csv", pattern="^(csv|xlsx)$"),
+    lang: str = Query(default="en", pattern="^(en|ar)$"),
+    action: Optional[str] = Query(default=None, max_length=80),
+    group: Optional[str] = Query(default=None, max_length=20),
+    username: Optional[str] = Query(default=None, max_length=60),
+    severity: Optional[str] = Query(default=None, pattern="^(info|warning|critical)$"),
+    q: Optional[str] = Query(default=None, max_length=80),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    branch_id: Optional[int] = Query(default=None),
+    limit: int = Query(default=5000, ge=1, le=20000),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Download the audit trail (same filters as the viewer) as CSV or Excel. Admin only."""
+    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None).limit(limit).all()
+    ar = lang == "ar"
+    sev_labels = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
+    headers = (
+        ["التاريخ", "المستخدم", "الإجراء", "النوع", "العنصر", "الخطورة", "التفاصيل", "IP"]
+        if ar
+        else ["Date", "User", "Action", "Entity Type", "Entity ID", "Severity", "Details", "IP"]
+    )
+    rows = [
+        [
+            l.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+            l.username,
+            l.action,
+            l.entity_type,
+            l.entity_id,
+            (sev_labels.get(l.severity, l.severity) if ar else l.severity),
+            l.details,
+            l.ip_address,
+        ]
+        for l in logs
+    ]
+    if not rows:
+        rows = [["لا توجد سجلات" if ar else "No records found"] + [""] * (len(headers) - 1)]
+    if fmt == "xlsx":
+        data = build_excel_report("سجل التدقيق" if ar else "audit_log", headers, rows, lang=lang, text_cols=[0, 1, 2, 3, 4, 7])
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": "attachment; filename=pharmacore_audit_log.xlsx"},
+        )
+    lines = [",".join('"' + str(sanitize_csv_cell(h)).replace('"', '""') + '"' for h in headers)]
+    for r in rows:
+        lines.append(",".join('"' + str(sanitize_csv_cell(c)).replace('"', '""') + '"' for c in r))
+    data = ("\ufeff" + "\n".join(lines)).encode("utf-8")
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=pharmacore_audit_log.csv"},
+    )
 
 
 @router.get("/api/security/backups")
@@ -1664,6 +2010,30 @@ class RestoreConfirm(BaseModel):
     confirm: str = ""
 
 
+@router.post("/api/security/restore/{filename}/dry-run")
+def restore_dry_run(
+    filename: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Inspect a snapshot the way a restore would, without touching the live database."""
+    safe_name = Path(filename).name
+    source = BACKUP_DIR / safe_name
+    if not source.exists() or source.suffix != ".db":
+        raise HTTPException(status_code=404, detail="Backup file not found.")
+    try:
+        report = inspect_backup(source)
+    except ValueError as exc:
+        log_audit(db, "BACKUP_DRY_RUN_FAILED", "system", safe_name, str(exc), user=current_user, severity="warning")
+        db.commit()
+        raise HTTPException(status_code=400, detail=str(exc))
+    log_audit(db, "BACKUP_DRY_RUN", "system", safe_name,
+              f"{current_user.username} verified {safe_name}: {len(report['tables'])} tables, {report['counts'].get('users', 0)} users",
+              user=current_user)
+    db.commit()
+    return {"filename": safe_name, **report}
+
+
 @router.post("/api/security/restore/{filename}")
 def restore_backup(
     filename: str,
@@ -1681,18 +2051,11 @@ def restore_backup(
     if not source.exists() or source.suffix != ".db":
         raise HTTPException(status_code=404, detail="Backup file not found.")
 
-    # Verify SQLite file header & schema integrity before overwriting live database
-    with open(source, "rb") as fh:
-        header = fh.read(16)
-    if header != b"SQLite format 3\x00":
-        raise HTTPException(status_code=400, detail="Backup file is corrupted or not a valid SQLite database.")
-    check_conn = sqlite3.connect(str(source))
+    # Deep-check the file before overwriting the live database (header, integrity, core tables)
     try:
-        tables = {r[0] for r in check_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "users" not in tables or "medicines" not in tables:
-            raise HTTPException(status_code=400, detail="Backup file is incomplete (missing core pharmacy tables).")
-    finally:
-        check_conn.close()
+        inspect_backup(source)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     live_path = live_sqlite_path()
     if live_path is None:
@@ -1745,7 +2108,7 @@ def get_settings(
     current_user: User = Depends(get_current_user),
 ):
     rows = db.query(SystemSetting).all()
-    return {r.key: r.value for r in rows}
+    return {r.key: r.value for r in rows if not r.key.startswith("alert_mute_user_")}
 
 
 @router.put("/api/settings")
@@ -1768,3 +2131,17 @@ def update_settings(
     log_audit(db, "SETTINGS_UPDATED", "settings", details=audit_summary(old, clean)[:480], user=current_user)
     db.commit()
     return {"status": "updated"}
+
+
+@router.get("/api/security/role-matrix")
+def role_matrix(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Read-only matrix of every role's pages and capabilities (drives the Settings view). Admin only."""
+    settings = get_settings_dict(db)
+    return {
+        "pages": ALL_PAGES,
+        "capabilities": list(CAPABILITIES),
+        "roles": {role: permissions_for(role, settings) for role in ROLES},
+    }

@@ -31,6 +31,7 @@ import { SwitchUserModal } from './SwitchUserModal';
 import { SetPinModal } from './SetPinModal';
 import { PageId } from '../types';
 import { IdleLock } from './IdleLock';
+import { PinNudge } from './PinNudge';
 import { WhoIsOn } from './WhoIsOn';
 import { NotificationBell } from './NotificationBell';
 
@@ -57,6 +58,8 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'security', icon: ShieldCheck, labelKey: 'nav_security' },
   { id: 'shifts', icon: Wallet, labelKey: 'nav_shifts' },
   { id: 'hours', icon: Clock, labelKey: 'nav_hours' },
+  { id: 'advances', icon: Wallet, labelKey: 'nav_advances' },
+  { id: 'rota', icon: CalendarClock, labelKey: 'nav_rota' },
   { id: 'settings', icon: Settings, labelKey: 'nav_settings' },
 ];
 
@@ -106,6 +109,18 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      <a
+        href="#main-content"
+        onClick={(e) => {
+          e.preventDefault();
+          const m = document.getElementById('main-content');
+          m?.focus();
+          m?.scrollIntoView();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-[200] focus:px-4 focus:py-2 focus:rounded-xl focus:bg-teal-700 focus:text-white focus:text-sm focus:font-bold focus:shadow-lg"
+      >
+        {lang === 'ar' ? 'تخطي إلى المحتوى' : 'Skip to content'}
+      </a>
       {/* Mobile Backdrop */}
       {mobileOpen && (
         <div
@@ -131,6 +146,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </div>
           </div>
           <button
+            aria-label={lang === 'ar' ? 'إغلاق القائمة' : 'Close menu'}
             className="lg:hidden p-1.5 rounded-lg hover:bg-slate-800 text-slate-400"
             onClick={() => setMobileOpen(false)}
           >
@@ -138,13 +154,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+        <nav aria-label={lang === 'ar' ? 'القائمة الرئيسية' : 'Main navigation'} className="flex-1 overflow-y-auto p-3 space-y-1">
           {allowedNav.map((item) => {
             const Icon = item.icon;
             const active = page === item.id;
             return (
               <button
                 key={item.id}
+                aria-current={active ? 'page' : undefined}
                 onClick={() => {
                   setPage(item.id);
                   setMobileOpen(false);
@@ -198,6 +215,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <button
                 onClick={() => setPwOpen(true)}
                 title={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
+                aria-label={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
                 className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
               >
                 <KeyRound className="w-4 h-4" />
@@ -205,6 +223,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <button
                 onClick={logout}
                 title={t('logout')}
+                aria-label={t('logout')}
                 className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
@@ -214,6 +233,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         )}
       </aside>
       <IdleLock />
+      <PinNudge />
       {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} />}
       {pinOpen && <SetPinModal onClose={() => setPinOpen(false)} />}
       {switchOpen && <SwitchUserModal onClose={() => setSwitchOpen(false)} />}
@@ -225,6 +245,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
+              aria-label={lang === 'ar' ? 'فتح القائمة' : 'Open menu'}
+              aria-expanded={mobileOpen}
               className="lg:hidden p-2 rounded-xl border border-slate-200 hover:bg-slate-100"
             >
               <Menu className="w-5 h-5" />
@@ -268,6 +290,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             <button
               onClick={handleAttendanceToggle}
               title={t('checkInOut')}
+              aria-label={t('checkInOut')}
               className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
             >
               <Clock className="w-4 h-4" />
@@ -288,7 +311,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 p-4 lg:p-6 overflow-x-hidden max-w-[1600px] w-full mx-auto">
+        <main id="main-content" tabIndex={-1} className="outline-none flex-1 p-4 lg:p-6 overflow-x-hidden max-w-[1600px] w-full mx-auto">
           {children}
         </main>
       </div>

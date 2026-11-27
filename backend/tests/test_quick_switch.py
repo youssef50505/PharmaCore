@@ -18,7 +18,7 @@ from app.main import app  # noqa: E402
 from app.models import AuditLog, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
-PW = {"admin": "admin123", "cashier": "cash123", "pharmacist": "pharma123", "delivery": "deliver123"}
+PW = {"admin": "admin123", "cashier": "cash123", "pharmacist": "pharma123", "delivery": "deliver123", "inventory": "inv123"}
 
 
 class QuickSwitchTests(unittest.TestCase):
@@ -38,8 +38,11 @@ class QuickSwitchTests(unittest.TestCase):
         engine.dispose()
 
     def setUp(self):
-        sec._FAILED.clear()
-        session_hooks.reset()
+        from app.models import LoginThrottle
+        db = SessionLocal()
+        db.query(LoginThrottle).delete()
+        db.commit()
+        db.close()
 
     def login(self, u):
         r = self.client.post("/api/auth/login", json={"username": u, "password": PW[u]})
@@ -73,7 +76,8 @@ class QuickSwitchTests(unittest.TestCase):
         h, admin = self.login("admin")
         cashier_id = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["role"] == "cashier")
         calls = []
-        session_hooks.register_switch(lambda db, a, b, req: calls.append((a.username, b.username)))
+        spy = lambda db, a, b, req: calls.append((a.username, b.username))  # noqa: E731
+        session_hooks.register_switch(spy)
         r = self.client.post("/api/auth/switch", json={"user_id": cashier_id, "pin": "4821"}, headers=h)
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
@@ -82,6 +86,7 @@ class QuickSwitchTests(unittest.TestCase):
         self.assertIn("permissions", body["user"])
         me = self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"})
         self.assertEqual(me.json()["username"], "cashier")
+        session_hooks._switch.remove(spy)
         self.assertEqual(calls, [("admin", "cashier")])
         db = SessionLocal()
         try:
@@ -101,6 +106,27 @@ class QuickSwitchTests(unittest.TestCase):
         db = SessionLocal()
         try:
             self.assertGreaterEqual(db.query(AuditLog).filter(AuditLog.action == "SWITCH_FAILED").count(), 5)
+        finally:
+            db.close()
+
+    def test_owner_is_notified_once_when_the_throttle_starts(self):
+        from app.models import Notification
+        self.set_pin("pharmacist", "7391")
+        h, _ = self.login("admin")
+        pid = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["role"] == "pharmacist")
+        db = SessionLocal()
+        try:
+            before = db.query(Notification).filter(Notification.title_en.like("Repeated wrong PIN%")).count()
+        finally:
+            db.close()
+        for _ in range(sec.LOGIN_FREE_TRIES):
+            self.client.post("/api/auth/switch", json={"user_id": pid, "pin": "0852"}, headers=h)
+        self.client.post("/api/auth/switch", json={"user_id": pid, "pin": "0852"}, headers=h)  # 429, no new alert
+        db = SessionLocal()
+        try:
+            after = db.query(Notification).filter(Notification.title_en.like("Repeated wrong PIN%")).all()
+            self.assertEqual(len(after), before + 1)
+            self.assertEqual(after[-1].category, "security")
         finally:
             db.close()
 
@@ -207,6 +233,111 @@ class QuickSwitchTests(unittest.TestCase):
                 mine = db.query(WorkSession).filter(WorkSession.user_id == pid, WorkSession.status == "open").all()
                 self.assertEqual(len(mine), 1)
                 self.assertEqual(mine[0].start_reason, "switch")
+                self.assertEqual(db.query(WorkSession).filter(WorkSession.user_id == pid, WorkSession.start_reason == "switch").count(), 1)  # not opened twice
+            finally:
+                db.close()
+        finally:
+            db = SessionLocal()
+            try:
+                db.query(SystemSetting).filter(SystemSetting.key == "shared_device_mode").update({"value": "false"})
+                db.commit()
+            finally:
+                db.close()
+
+    def test_users_list_shows_has_pin_never_the_hash(self):
+        self.set_pin("cashier", "4821")
+        h, _ = self.login("admin")
+        rows = self.client.get("/api/users", headers=h).json()
+        self.assertTrue(next(u for u in rows if u["username"] == "cashier")["has_pin"])
+        self.assertNotIn("pin_hash", rows[0])
+        self.assertNotIn("pbkdf2", str(rows))
+
+    def test_owner_password_reset_also_clears_the_pin(self):
+        self.set_pin("delivery", "8264")
+        h, _ = self.login("admin")
+        uid = next(u["id"] for u in self.client.get("/api/users", headers=h).json() if u["username"] == "delivery")
+        r = self.client.put(f"/api/users/{uid}", json={"password": "NewPass#12345"}, headers=h)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse(next(u for u in self.client.get("/api/users", headers=h).json() if u["id"] == uid)["has_pin"])
+        PW["delivery"] = "NewPass#12345"
+
+    def test_switch_works_from_a_locked_screen_and_keeps_the_device(self):
+        from app.models import SystemSetting, WorkSession
+        db = SessionLocal()
+        try:
+            row = db.query(SystemSetting).filter(SystemSetting.key == "shared_device_mode").first()
+            if row:
+                row.value = "true"
+            else:
+                db.add(SystemSetting(key="shared_device_mode", value="true"))
+            db.commit()
+        finally:
+            db.close()
+        try:
+            dev = {"X-Device-Id": "pc1"}
+            r = self.client.post("/api/auth/login", json={"username": "admin", "password": PW["admin"]}, headers=dev)
+            self.assertEqual(r.status_code, 200, r.text)
+            h = {"Authorization": f"Bearer {r.json()['access_token']}", **dev}
+            self.assertEqual(self.client.post("/api/sessions/lock", json={}, headers=h).status_code, 200)
+            self.assertEqual(self.client.get("/api/auth/me", headers=h).status_code, 401)  # locked: normal API refused
+            roster = self.client.get("/api/auth/switch-roster", headers=h)
+            self.assertEqual(roster.status_code, 200, roster.text)
+            self.set_pin("pharmacist", "5937")
+            pid = next(x["id"] for x in roster.json() if x["role"] == "pharmacist")
+            r = self.client.post("/api/auth/switch", json={"user_id": pid, "pin": "5937"}, headers=h)
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertIsNotNone(r.json()["session"])
+            self.assertEqual(r.json()["session"]["device_id"], "pc1")
+            db = SessionLocal()
+            try:
+                admin_open = db.query(WorkSession).filter(WorkSession.user_id == 1, WorkSession.status.in_(["open", "locked"])).count()
+                self.assertEqual(admin_open, 0)  # the locked session was finished by the switch
+            finally:
+                db.close()
+            nh = {"Authorization": f"Bearer {r.json()['access_token']}", **dev}
+            self.assertEqual(self.client.get("/api/auth/me", headers=nh).json()["username"], "pharmacist")
+        finally:
+            db = SessionLocal()
+            try:
+                db.query(SystemSetting).filter(SystemSetting.key == "shared_device_mode").update({"value": "false"})
+                db.commit()
+            finally:
+                db.close()
+
+    def test_parallel_switches_leave_one_open_session(self):
+        import threading
+        from app.models import SystemSetting, WorkSession
+        db = SessionLocal()
+        try:
+            row = db.query(SystemSetting).filter(SystemSetting.key == "shared_device_mode").first()
+            if row:
+                row.value = "true"
+            else:
+                db.add(SystemSetting(key="shared_device_mode", value="true"))
+            db.commit()
+        finally:
+            db.close()
+        try:
+            self.set_pin("cashier", "4821")
+            dev = {"X-Device-Id": "pc-race"}
+            r = self.client.post("/api/auth/login", json={"username": "admin", "password": PW["admin"]}, headers=dev)
+            h = {"Authorization": f"Bearer {r.json()['access_token']}", **dev}
+            cid = next(x["id"] for x in self.client.get("/api/auth/switch-roster", headers=h).json() if x["role"] == "cashier")
+            codes = []
+
+            def go():
+                c = TestClient(app)
+                codes.append(c.post("/api/auth/switch", json={"user_id": cid, "pin": "4821"}, headers=h).status_code)
+
+            threads = [threading.Thread(target=go) for _ in range(6)]
+            [t.start() for t in threads]
+            [t.join() for t in threads]
+            self.assertTrue(all(c in (200, 401, 409, 429) for c in codes), codes)
+            self.assertIn(200, codes)
+            db = SessionLocal()
+            try:
+                open_now = db.query(WorkSession).filter(WorkSession.user_id == cid, WorkSession.device_id == "pc-race", WorkSession.status == "open").count()
+                self.assertEqual(open_now, 1)
             finally:
                 db.close()
         finally:

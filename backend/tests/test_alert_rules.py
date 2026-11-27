@@ -146,6 +146,26 @@ class AlertRuleTests(unittest.TestCase):
         cats = {n["category"] for n in self.c.get("/api/notifications?category=low_stock", headers=self.h["admin"]).json()}
         self.assertLessEqual(cats, {"low_stock"})
 
+    def test_user_can_mute_a_category_for_self_only(self):
+        self.scan()
+        admin_before = [n for n in self.c.get("/api/notifications", headers=self.h["admin"]).json() if n["category"] == "low_stock"]
+        self.assertTrue(admin_before)
+        r = self.c.put("/api/notifications/preferences", json={"muted": ["low_stock"]}, headers=self.h["admin"])
+        self.assertEqual(r.json()["muted"], ["low_stock"])
+        after = self.c.get("/api/notifications", headers=self.h["admin"]).json()
+        self.assertFalse([n for n in after if n["category"] == "low_stock"])
+        # unread count used by the badge follows the same filter
+        unread = self.c.get("/api/notifications?unread_only=true", headers=self.h["admin"]).json()
+        self.assertFalse([n for n in unread if n["category"] == "low_stock"])
+        # another user is unaffected
+        self.assertEqual(self.c.get("/api/notifications/preferences", headers=self.h["cashier"]).json()["muted"], [])
+        # security cannot be muted, junk is refused
+        self.assertEqual(self.c.put("/api/notifications/preferences", json={"muted": ["security"]}, headers=self.h["admin"]).status_code, 422)
+        self.assertEqual(self.c.put("/api/notifications/preferences", json={"muted": "low_stock"}, headers=self.h["admin"]).status_code, 422)
+        self.c.put("/api/notifications/preferences", json={"muted": []}, headers=self.h["admin"])
+        again = self.c.get("/api/notifications", headers=self.h["admin"]).json()
+        self.assertTrue([n for n in again if n["category"] == "low_stock"])
+
 
 if __name__ == "__main__":
     unittest.main()

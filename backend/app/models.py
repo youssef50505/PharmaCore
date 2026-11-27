@@ -58,7 +58,17 @@ class User(Base):
     shift_schedule = Column(String(120), default="Morning (09:00 - 17:00)")
     # Weekly day off per employee (day name, e.g. "Friday"; comma-separated names allowed). Default Friday.
     weekly_off = Column(String(40), default="Friday")
+    # Payroll (owner-editable per employee): monthly hours after which extra hours count
+    # as overtime, and the multiplier paid for them (falls back to the day/night default).
+    overtime_limit_hours = Column(Float, nullable=True)
+    overtime_multiplier = Column(Float, nullable=True)
     is_active = Column(Boolean, default=True)
+    # Employment record (owner-only): hire/termination dates and contract terms.
+    hire_date = Column(Date, nullable=True)
+    termination_date = Column(Date, nullable=True)
+    contract_type = Column(String(30), default="")  # permanent | fixed_term | probation | part_time | ""
+    contract_end_date = Column(Date, nullable=True)
+    contract_notes = Column(String(500), default="")
     # Per-employee permission overrides on top of the role: JSON lists of keys
     # (capabilities like "see_profit" or pages like "page:finance"). Deny beats allow.
     perm_allow = Column(Text, default="[]")
@@ -73,6 +83,19 @@ class User(Base):
     created_at = Column(DateTime, default=local_now)
 
     branch = relationship("Branch")
+
+
+class SalaryHistory(Base):
+    """One row per salary change (owner-only). The first row is the starting salary (old_salary is null)."""
+    __tablename__ = "salary_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    old_salary = Column(Float, nullable=True)
+    new_salary = Column(Float, nullable=False)
+    reason = Column(String(255), default="")
+    changed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    changed_at = Column(DateTime, default=local_now)
 
 
 class Leave(Base):
@@ -483,6 +506,30 @@ class AuditLog(Base):
     created_at = Column(DateTime, default=local_now, index=True)
 
 
+class LoginThrottle(Base):
+    __tablename__ = "login_throttle"
+
+    key = Column(String(190), primary_key=True)
+    failures = Column(Integer, default=0)
+    last_failure = Column(Float, default=0.0)
+
+
+class PayrollBonus(Base):
+    """Manual monthly bonus the owner adds after reviewing an employee's month. Optional, never automatic."""
+    __tablename__ = "payroll_bonuses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    month = Column(String(7), nullable=False, index=True)  # "2026-11"
+    amount = Column(Float, nullable=False, default=0.0)
+    note = Column(String(255), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+    updated_at = Column(DateTime, default=local_now, onupdate=local_now)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
 class SystemSetting(Base):
     __tablename__ = "system_settings"
 
@@ -550,3 +597,52 @@ class ShiftHandover(Base):
 
     from_user = relationship("User", foreign_keys=[from_user_id])
     to_user = relationship("User", foreign_keys=[to_user_id])
+
+
+class EmployeeAdvance(Base):
+    """Money advanced to an employee, repaid in monthly installments through payroll. Owner only."""
+    __tablename__ = "employee_advances"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    amount = Column(Float, nullable=False)
+    advance_date = Column(Date, nullable=False)
+    note = Column(String(255), default="")
+    installments = Column(Integer, nullable=False, default=1)
+    status = Column(String(12), default="active")  # active, settled, cancelled
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+    cancel_reason = Column(String(255), default="")
+
+    user = relationship("User", foreign_keys=[user_id])
+    schedule = relationship("AdvanceInstallment", back_populates="advance", order_by="AdvanceInstallment.period, AdvanceInstallment.id")
+
+
+class AdvanceInstallment(Base):
+    __tablename__ = "advance_installments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    advance_id = Column(Integer, ForeignKey("employee_advances.id"), nullable=False, index=True)
+    period = Column(String(7), nullable=False, index=True)   # YYYY-MM
+    amount = Column(Float, nullable=False)
+    status = Column(String(10), default="due")               # due, paid, skipped
+    skip_reason = Column(String(255), default="")
+
+    advance = relationship("EmployeeAdvance", back_populates="schedule")
+
+
+class RotaEntry(Base):
+    """One weekly recurring work slot for an employee (weekday 0=Monday..6=Sunday, HH:MM times).
+    An end time earlier than the start means the shift runs past midnight. Owner edits; employees read their own."""
+    __tablename__ = "rota_entries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    weekday = Column(Integer, nullable=False)
+    start_time = Column(String(5), nullable=False)
+    end_time = Column(String(5), nullable=False)
+    note = Column(String(120), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+
+    user = relationship("User", foreign_keys=[user_id])

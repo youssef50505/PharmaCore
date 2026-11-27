@@ -174,6 +174,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = useCallback(() => {
     stashDrafts(userRef.current?.id);
+    // Tell the server so the work session (and the counted hours) ends now, not at the idle sweep.
+    const token = getStoredToken();
+    if (token) {
+      fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(() => {});
+    }
     setStoredToken(null);
     setUser(null);
     setPage('dashboard');
@@ -211,10 +216,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     >
       {children}
       {/* Global Toast Stack */}
-      <div className="fixed bottom-4 end-4 z-50 flex flex-col gap-2 max-w-sm">
+      <div role="status" aria-live="polite" className="fixed bottom-4 end-4 z-50 flex flex-col gap-2 max-w-sm">
         {toasts.map((toast) => (
           <div
             key={toast.id}
+            role={toast.type === 'error' ? 'alert' : undefined}
             className={`px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white transition-all ${
               toast.type === 'error'
                 ? 'bg-rose-600'

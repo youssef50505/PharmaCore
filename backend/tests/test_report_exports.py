@@ -131,5 +131,27 @@ class ExportTests(unittest.TestCase):
         self.assertTrue(data.startswith(b"%PDF"))
 
 
+    def test_notifications_log_export_arabic_and_respects_mute(self):
+        self.get("admin", "/api/notifications")  # triggers the alert scan
+        r = self.get("admin", "/api/reports/export?report_type=notifications&fmt=xlsx&lang=ar")
+        self.assertEqual(r.status_code, 200)
+        ws = load_workbook(io.BytesIO(r.content)).active
+        self.assertTrue(ws.sheet_view.rightToLeft)
+        self.assertEqual([c.value for c in ws[1]], ["التاريخ", "النوع", "الأهمية", "العنوان", "الرسالة", "مقروء"])
+        self.assertGreater(ws.max_row, 1)
+        self.assertIn(ws["B2"].value, ("نواقص", "الصلاحية", "مستحقات الموردين", "درج الشيفت", "الأمان", "النظام", "النسخ الاحتياطي", "المشتريات"))
+        pdf = self.get("admin", "/api/reports/export?report_type=notifications&fmt=pdf&lang=ar")
+        self.assertTrue(pdf.content.startswith(b"%PDF"))
+        # muting every category empties the log for this user only
+        h = {"Authorization": f"Bearer {self.tok['admin']}"}
+        self.client.put("/api/notifications/preferences", json={"muted": ["low_stock", "expiry", "payables_overdue", "shift_difference"]}, headers=h)
+        try:
+            ws2 = load_workbook(io.BytesIO(self.get("admin", "/api/reports/export?report_type=notifications&fmt=xlsx&lang=ar").content)).active
+            cats = {ws2.cell(row=i, column=2).value for i in range(2, ws2.max_row + 1)}
+            self.assertFalse(cats & {"نواقص", "الصلاحية", "مستحقات الموردين", "درج الشيفت"})
+        finally:
+            self.client.put("/api/notifications/preferences", json={"muted": []}, headers=h)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,7 +9,7 @@ const json = (status: number, body: unknown) =>
 
 const staff = [
   { id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', phone: '', salary: 0, is_active: true, shift_schedule: '' },
-  { id: 2, username: 'cashier', full_name_en: 'Cash', full_name_ar: 'كاشير', role: 'cashier', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', phone: '', salary: 5000, is_active: true, shift_schedule: '' },
+  { id: 2, username: 'cashier', full_name_en: 'Cash', full_name_ar: 'كاشير', role: 'cashier', has_pin: true, branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', phone: '', salary: 5000, is_active: true, shift_schedule: '' },
 ];
 
 function setup(manageStaff: boolean) {
@@ -39,10 +39,61 @@ describe('EmployeesPage staff management', () => {
     expect(screen.queryByLabelText('Role for Boss')).not.toBeInTheDocument();
   });
 
+
+  it('saving an unchanged attendance correction sends no PUT (same-minute records)', async () => {
+    const rec = {
+      id: 9, user_id: 2, user_name_en: 'Cash', user_name_ar: 'كاشير', role: 'cashier',
+      branch_name_en: 'Main', work_date: '2026-11-27',
+      check_in: '2026-11-27T09:15:38.622', check_out: '2026-11-27T09:15:40.100',
+      hours: 0, open: false, shift_name: 'Morning', status: 'present',
+    };
+    const puts: string[] = [];
+    const user = {
+      id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin',
+      branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '',
+      permissions: { pages: ['employees'], manage_staff: true, view_staff: true },
+    };
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, staff));
+      if (url.includes('/api/branches')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+      if (url.includes('/api/attendance')) {
+        if (init?.method === 'PUT') { puts.push(url); return Promise.resolve(json(200, rec)); }
+        return Promise.resolve(json(200, [rec]));
+      }
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'en');
+    render(<AppProvider><EmployeesPage /></AppProvider>);
+
+    const pencil = await screen.findByTitle('Correct times');
+    pencil.click();
+    const save = await screen.findByRole('button', { name: 'Save' });
+    save.click();
+    await screen.findByText('Attendance corrected');
+    expect(puts).toHaveLength(0);
+  });
+
   it('hides role selects and the add button from non-managers', async () => {
     setup(false);
     await waitFor(() => expect(screen.getByText('Cash')).toBeInTheDocument());
     expect(screen.queryByLabelText('Role for Cash')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add Employee' })).not.toBeInTheDocument();
+  });
+
+  it('owner can clear a PIN after confirming; managers cannot', async () => {
+    setup(true);
+    const btn = await screen.findByRole('button', { name: 'Clear PIN cashier' });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    btn.click();
+    await waitFor(() => expect((fetch as any).mock.calls.some((c: any[]) => String(c[0]).includes('/api/auth/pin/2') && c[1]?.method === 'DELETE')).toBe(true));
+  });
+
+  it('does not show Clear PIN to a non-owner', async () => {
+    setup(false);
+    await waitFor(() => expect(screen.getByText('Cash')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Clear PIN cashier' })).not.toBeInTheDocument();
   });
 });

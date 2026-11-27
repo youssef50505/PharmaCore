@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Wallet, PlayCircle, Lock, Repeat } from 'lucide-react';
+import { Wallet, PlayCircle, Lock, Repeat, Printer, ReceiptText } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
@@ -17,6 +17,7 @@ const m_is_resp = (shift: any, id: number) => !!(shift?.members || []).find((m: 
 export const ShiftsPage: React.FC = () => {
   const { user, lang, money, pick, notify, selectedBranchId } = useApp();
   const ar = lang === 'ar';
+  const fmtDT = (v: string | null) => (v ? new Date(v).toLocaleString(ar ? 'ar-EG' : [], { dateStyle: 'short', timeStyle: 'short' }) : '-');
   const isOwner = !!user?.permissions?.see_expected_cash;
   const [cur, setCur] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
@@ -28,10 +29,14 @@ export const ShiftsPage: React.FC = () => {
   const [needReason, setNeedReason] = useState(false);
   const [staff, setStaff] = useState<any[]>([]);
   const [members, setMembers] = useState<number[]>([]);
+  const [summary, setSummary] = useState('');
   const [handTo, setHandTo] = useState('');
   const [handCounted, setHandCounted] = useState('');
   const [handReason, setHandReason] = useState('');
   const [handNeedReason, setHandNeedReason] = useState(false);
+  const [slip, setSlip] = useState<any>(null);
+  const [co, setCo] = useState({ category: 'utilities', description: '', amount: '', reference_no: '' });
+  const coCats: Record<string, [string, string]> = { utilities: ['Utilities (electricity, water, internet)', 'مرافق (كهرباء، مياه، إنترنت)'], maintenance: ['Maintenance', 'صيانة'], other: ['Other', 'أخرى'] };
 
   const qs = isOwner && selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
   const load = async () => {
@@ -52,11 +57,13 @@ export const ShiftsPage: React.FC = () => {
     apiRequest<any[]>('/api/users').then((u) => setStaff(u.filter((x) => x.is_active !== false))).catch(() => setStaff([]));
   }, [user?.permissions?.view_staff, user?.permissions?.close_shift]);
 
-  const act = async (fn: () => Promise<any>, ok: string) => {
+  const act = async (fn: () => Promise<any>, ok: string, extra?: (r: any) => string) => {
     setBusy(true);
     try {
-      await fn();
-      notify(ok);
+      const res = await fn();
+      const more = extra ? extra(res) : '';
+      notify(more ? `${ok}. ${more}` : ok);
+      setSummary(more ? `${ok}. ${more}` : '');
       setCounted('');
       setNotes('');
       setReason('');
@@ -93,6 +100,8 @@ export const ShiftsPage: React.FC = () => {
         <h3 className="font-bold text-slate-900 flex items-center gap-2"><Wallet className="w-5 h-5 text-teal-700" />{ar ? 'الشفت والدرج' : 'Shift & Cash Drawer'}</h3>
         <p className="text-xs text-slate-500">{ar ? 'افتح الشفت، وفي آخره عدّ الدرج واقفل' : 'Open the shift, count the drawer at the end and close it'}</p>
       </div>
+
+      {summary && <div data-testid="close-summary" className="rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-semibold p-4">{summary}</div>}
 
       {!shift && (
         <div className={`${card} p-5 space-y-3`}>
@@ -148,7 +157,7 @@ export const ShiftsPage: React.FC = () => {
           {fig && (
             <>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <div className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{ar ? 'مبيعات الشفت' : 'Shift sales'}</div><div className="font-extrabold">{money(fig.sales_total)}</div></div>
+                <div className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{ar ? 'مبيعات الشفت' : 'Shift sales'}</div><div className="font-extrabold whitespace-nowrap">{money(fig.sales_total)}</div></div>
                 <div className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{ar ? 'عدد الفواتير' : 'Invoices'}</div><div className="font-extrabold">{fig.invoices}</div></div>
                 {fig.by_method.map((m: any) => (
                   <div key={m.method} className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{methodLabel[m.method] ? (ar ? methodLabel[m.method].ar : methodLabel[m.method].en) : m.method}</div><div className="font-bold">{money(m.amount)}</div></div>
@@ -157,10 +166,37 @@ export const ShiftsPage: React.FC = () => {
               {isOwner && expected !== undefined && (
                 <div className="p-4 rounded-2xl bg-teal-50 border border-teal-200">
                   <div className="text-xs text-teal-800 font-bold">{ar ? 'الكاش المتوقع في الدرج الآن' : 'Expected cash in the drawer now'}</div>
-                  <div className="text-3xl font-extrabold text-teal-800 mt-1">{money(expected)}</div>
+                  <div className="text-2xl sm:text-3xl font-extrabold text-teal-800 mt-1">{money(expected)}</div>
                   <div className="text-[11px] text-teal-700 mt-1">
                     {ar ? 'افتتاح' : 'Opening'} {money(shift.opening_cash)} + {ar ? 'مبيعات كاش' : 'cash sales'} {money(fig.cash_sales)} − {ar ? 'مرتجعات' : 'refunds'} {money(fig.cash_refunds)} − {ar ? 'مصروفات' : 'expenses'} {money(fig.cash_expenses + fig.cash_supplier_payments)}
                   </div>
+                </div>
+              )}
+              {isOwner && (shift.by_person || []).length > 0 && (
+                <div className="rounded-2xl border border-slate-200 overflow-x-auto" data-testid="drawer-by-person">
+                  <div className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-50">{ar ? 'حركة الدرج حسب الشخص' : 'Drawer movement by person'}</div>
+                  <table className="w-full text-xs">
+                    <thead className="text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2 text-start">{ar ? 'الموظف' : 'Person'}</th>
+                        <th className="px-3 py-2 text-end">{ar ? 'كاش مبيعات' : 'Cash sales'}</th>
+                        <th className="px-3 py-2 text-end">{ar ? 'مرتجعات' : 'Refunds'}</th>
+                        <th className="px-3 py-2 text-end">{ar ? 'مصروفات' : 'Expenses'}</th>
+                        <th className="px-3 py-2 text-end">{ar ? 'الصافي' : 'Net'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {shift.by_person.map((p: any) => (
+                        <tr key={p.user_id}>
+                          <td className="px-3 py-2 font-bold whitespace-nowrap">{pick(p.name.en, p.name.ar)} <span className="text-slate-400 font-mono" dir="ltr">{p.session_ids.map((x: number) => `#${x}`).join(' ')}</span></td>
+                          <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_sales)}</td>
+                          <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_refunds)}</td>
+                          <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_expenses + p.cash_supplier_payments)}</td>
+                          <td className="px-3 py-2 text-end font-bold whitespace-nowrap">{money(p.net)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </>
@@ -210,6 +246,44 @@ export const ShiftsPage: React.FC = () => {
             </div>
           )}
 
+          {shift.can_close && (
+            <div className="border-t border-slate-100 pt-4 space-y-3" data-testid="cashout-panel">
+              <div className="font-bold text-sm flex items-center gap-1.5"><ReceiptText className="w-4 h-4 text-amber-600" />{ar ? 'مصروف من الدرج (فاتورة كهرباء، إنترنت...)' : 'Paid from the drawer (electricity, internet...)'}</div>
+              <p className="text-xs text-slate-500">{ar ? 'سجّل أي فلوس خرجت من الدرج هنا. بتتخصم من المتوقع فمش هيظهر عجز، وبتتكتب في إيصال القفل والمدير بيشوفها.' : 'Record cash paid out of the drawer here. It lowers the expected cash so no shortage shows, appears on the closing slip, and the owner sees it.'}</p>
+              <div className="flex gap-2 flex-wrap items-end">
+                <select aria-label="cash-out category" value={co.category} onChange={(e) => setCo({ ...co, category: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs">
+                  {Object.keys(coCats).map((k) => <option key={k} value={k}>{ar ? coCats[k][1] : coCats[k][0]}</option>)}
+                </select>
+                <input aria-label="cash-out description" placeholder={ar ? 'السبب (مثلا فاتورة كهرباء)' : 'Reason (e.g. electricity bill)'} value={co.description} maxLength={255} onChange={(e) => setCo({ ...co, description: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs flex-1 min-w-[160px]" />
+                <input aria-label="cash-out amount" type="number" min={0} step="0.01" placeholder={ar ? 'المبلغ' : 'Amount'} value={co.amount} onChange={(e) => setCo({ ...co, amount: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-28" />
+                <input aria-label="cash-out receipt" placeholder={ar ? 'رقم الإيصال' : 'Receipt no.'} value={co.reference_no} maxLength={80} onChange={(e) => setCo({ ...co, reference_no: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-32" />
+                <button
+                  disabled={busy || co.description.trim().length < 3 || !(Number(co.amount) > 0)}
+                  onClick={() => act(async () => { await apiRequest(`/api/shifts/${shift.id}/cash-out`, { method: 'POST', body: JSON.stringify({ category: co.category, description: co.description, amount: Number(co.amount), reference_no: co.reference_no }) }); setCo({ category: co.category, description: '', amount: '', reference_no: '' }); }, ar ? 'اتسجل المصروف من الدرج' : 'Drawer payment recorded')}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                >
+                  {ar ? 'تسجيل' : 'Record'}
+                </button>
+              </div>
+              {(shift.cash_outs || []).length > 0 && (
+                <table className="w-full text-xs" data-testid="cashout-list">
+                  <tbody className="divide-y divide-slate-100">
+                    {shift.cash_outs.map((c: any) => (
+                      <tr key={c.id}>
+                        <td className="py-1.5 text-slate-500">{fmtDT(c.at)}</td>
+                        <td className="py-1.5 font-medium">{c.description}</td>
+                        <td className="py-1.5 text-slate-500">{c.reference_no ? `${ar ? 'إيصال' : 'Receipt'} ${c.reference_no}` : (ar ? 'بدون إيصال' : 'no receipt')}</td>
+                        <td className="py-1.5 text-slate-500">{pick(c.by.en, c.by.ar)}</td>
+                        <td className="py-1.5 text-end font-bold text-rose-600">{money(c.amount)}</td>
+                        <td className="py-1.5 text-end">{(isOwner || c.by_id === user?.id) && <button onClick={() => window.confirm(ar ? 'إلغاء التسجيل ده؟' : 'Cancel this entry?') && act(() => apiRequest(`/api/shifts/${shift.id}/cash-out/${c.id}`, { method: 'DELETE' }), ar ? 'اتلغى' : 'Cancelled')} className="text-[11px] font-bold text-rose-600 cursor-pointer">{ar ? 'إلغاء' : 'Cancel'}</button>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
           {shift.can_close ? (
             <div className="border-t border-slate-100 pt-4 space-y-3">
               <div className="font-bold text-sm flex items-center gap-1.5"><Lock className="w-4 h-4 text-rose-600" />{ar ? 'قفل الشفت' : 'Close the shift'}</div>
@@ -225,7 +299,7 @@ export const ShiftsPage: React.FC = () => {
                 </label>
                 <button
                   disabled={busy || counted === ''}
-                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && act(() => apiRequest(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: Number(counted), notes, difference_reason: reason }) }), ar ? 'تم قفل الشفت' : 'Shift closed')}
+                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: Number(counted), notes, difference_reason: reason }) }); setSlip(r.slip || null); return r; }, ar ? 'تم قفل الشفت' : 'Shift closed', (r) => r?.sessions_ended?.length ? (ar ? `انتهت جلسات: ${r.sessions_ended.map((n: any) => n.ar || n.en).join('، ')}` : `Sessions ended: ${r.sessions_ended.map((n: any) => n.en || n.ar).join(', ')}`) : '')}
                   className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {ar ? 'قفل الشفت' : 'Close shift'}
@@ -249,6 +323,50 @@ export const ShiftsPage: React.FC = () => {
         </div>
       )}
 
+      {slip && (
+        <div className={`${card} p-5 space-y-3`} data-testid="closing-slip">
+          <div className="flex items-center justify-between">
+            <div className="font-bold text-sm text-emerald-700">{ar ? 'إيصال القفل جاهز للطباعة' : 'Closing slip ready to print'}</div>
+            <div className="flex gap-2">
+              <button onClick={() => window.print()} className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" />{ar ? 'طباعة' : 'Print'}</button>
+              <button onClick={() => setSlip(null)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{ar ? 'إغلاق' : 'Dismiss'}</button>
+            </div>
+          </div>
+          <div className="print-area mx-auto w-full max-w-sm bg-white border border-dashed border-slate-300 rounded-lg p-4 text-xs space-y-2 text-slate-800" dir={ar ? 'rtl' : 'ltr'}>
+            <div className="text-center font-extrabold text-sm">{ar ? 'إيصال قفل شفت' : 'Shift closing slip'} #{slip.shift_id}</div>
+            <div className="text-center text-slate-500">{pick(slip.branch_name_en, slip.branch_name_ar)}</div>
+            <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
+              <div className="flex justify-between"><span>{ar ? 'فتح' : 'Opened'}</span><span>{fmtDT(slip.opened_at)} • {pick(slip.opened_by.en, slip.opened_by.ar)}</span></div>
+              <div className="flex justify-between"><span>{ar ? 'قفل' : 'Closed'}</span><span>{fmtDT(slip.closed_at)} • {pick(slip.closed_by.en, slip.closed_by.ar)}</span></div>
+              <div className="flex justify-between"><span>{ar ? 'عدد الفواتير' : 'Invoices'}</span><span>{slip.invoices}</span></div>
+              <div className="flex justify-between font-bold"><span>{ar ? 'إجمالي المبيعات' : 'Total sales'}</span><span>{money(slip.sales_total)}</span></div>
+              {slip.by_method.map((m: any) => <div key={m.method} className="flex justify-between text-slate-600"><span>{methodLabel[m.method] ? (ar ? methodLabel[m.method].ar : methodLabel[m.method].en) : m.method}</span><span>{money(m.amount)}</span></div>)}
+            </div>
+            {slip.cash_outs.length > 0 && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
+                <div className="font-bold">{ar ? 'مصروفات مدفوعة من الدرج' : 'Paid from the drawer'}</div>
+                {slip.cash_outs.map((c: any) => <div key={c.id} className="flex justify-between gap-2"><span>{c.description}{c.reference_no ? ` (${ar ? 'إيصال' : 'rcpt'} ${c.reference_no})` : ` (${ar ? 'بدون إيصال' : 'no receipt'})`}</span><span>{money(c.amount)}</span></div>)}
+              </div>
+            )}
+            <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
+              {slip.opening_cash !== undefined && <div className="flex justify-between"><span>{ar ? 'افتتاح الدرج' : 'Opening cash'}</span><span>{money(slip.opening_cash)}</span></div>}
+              {slip.expected_cash !== undefined && <div className="flex justify-between"><span>{ar ? 'المتوقع' : 'Expected'}</span><span>{money(slip.expected_cash)}</span></div>}
+              <div className="flex justify-between font-bold"><span>{ar ? 'الكاش المعدود' : 'Counted cash'}</span><span>{money(slip.counted_cash)}</span></div>
+              {slip.difference !== undefined && (
+                <div className={`flex justify-between font-extrabold ${Math.abs(slip.difference) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  <span>{Math.abs(slip.difference) < 0.005 ? (ar ? 'الدرج مضبوط' : 'Drawer matches') : slip.difference < 0 ? (ar ? 'عجز' : 'Shortage') : (ar ? 'زيادة' : 'Surplus')}</span>
+                  <span>{Math.abs(slip.difference) < 0.005 ? money(0) : money(Math.abs(slip.difference))}</span>
+                </div>
+              )}
+              {slip.difference_reason && <div className="text-slate-600">{ar ? 'السبب: ' : 'Reason: '}{slip.difference_reason}</div>}
+              {slip.notes && <div className="text-slate-600">{ar ? 'ملاحظات: ' : 'Notes: '}{slip.notes}</div>}
+            </div>
+            {slip.expected_cash === undefined && <div className="text-center text-[11px] text-slate-500 border-t border-dashed border-slate-300 pt-2">{ar ? 'تم تسليم الكاش المعدود للمدير. المراجعة والفرق عند المدير.' : 'The counted cash is handed to the owner. Review and variance are with the owner.'}</div>}
+            <div className="flex justify-between pt-4 text-[11px] text-slate-500"><span>{ar ? 'توقيع المسؤول' : 'Responsible signature'}: ________</span><span>{ar ? 'توقيع المدير' : 'Owner signature'}: ________</span></div>
+          </div>
+        </div>
+      )}
+
       <div className={`${card} overflow-x-auto`}>
         <div className="p-4 border-b border-slate-100 font-bold text-sm">{ar ? 'الشفتات السابقة' : 'Previous shifts'}</div>
         <table className="w-full text-xs">
@@ -256,21 +374,22 @@ export const ShiftsPage: React.FC = () => {
             <tr>
               <th className="px-4 py-2 text-start">{ar ? 'الفتح' : 'Opened'}</th>
               <th className="px-4 py-2 text-start">{ar ? 'القفل' : 'Closed'}</th>
-              <th className="px-4 py-2 text-start">{ar ? 'بواسطة' : 'By'}</th>
-              {isOwner && <><th className="px-4 py-2 text-end">{ar ? 'المتوقع' : 'Expected'}</th><th className="px-4 py-2 text-end">{ar ? 'المعدود' : 'Counted'}</th><th className="px-4 py-2 text-end">{ar ? 'الفرق' : 'Difference'}</th><th className="px-4 py-2 text-start">{ar ? 'السبب' : 'Reason'}</th><th className="px-4 py-2"></th></>}
+              <th className="px-4 py-2 text-start">{ar ? 'قفله' : 'Closed by'}</th>
+              {isOwner && <><th className="px-4 py-2 text-end">{ar ? 'المتوقع' : 'Expected'}</th><th className="px-4 py-2 text-end">{ar ? 'المعدود' : 'Counted'}</th><th className="px-4 py-2 text-end">{ar ? 'الفرق' : 'Difference'}</th><th className="px-4 py-2 text-end">{ar ? 'مصروفات الدرج' : 'Drawer payments'}</th><th className="px-4 py-2 text-start">{ar ? 'السبب' : 'Reason'}</th><th className="px-4 py-2"></th></>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {history.filter((h) => h.status === 'closed').map((h) => (
               <tr key={h.id}>
-                <td className="px-4 py-2">{fmtDT(h.opened_at)}</td>
-                <td className="px-4 py-2">{fmtDT(h.closed_at)}</td>
-                <td className="px-4 py-2">{pick(h.closed_by.en, h.closed_by.ar)}</td>
+                <td className="px-4 py-2 whitespace-nowrap">{fmtDT(h.opened_at)}</td>
+                <td className="px-4 py-2 whitespace-nowrap">{fmtDT(h.closed_at)}</td>
+                <td className="px-4 py-2 whitespace-nowrap">{pick(h.closed_by.en, h.closed_by.ar)}</td>
                 {isOwner && (
                   <>
-                    <td className="px-4 py-2 text-end">{money(h.expected_cash)}</td>
-                    <td className="px-4 py-2 text-end">{money(h.counted_cash)}</td>
-                    <td className={`px-4 py-2 text-end font-bold ${Math.abs(h.difference || 0) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>{money(h.difference)}</td>
+                    <td className="px-4 py-2 whitespace-nowrap text-end">{money(h.expected_cash)}</td>
+                    <td className="px-4 py-2 whitespace-nowrap text-end">{money(h.counted_cash)}</td>
+                    <td className={`px-4 py-2 whitespace-nowrap text-end font-bold ${Math.abs(h.difference || 0) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>{Math.abs(h.difference || 0) < 0.005 ? (ar ? 'مضبوط' : 'Matches') : `${(h.difference || 0) < 0 ? (ar ? 'عجز' : 'Short') : (ar ? 'زيادة' : 'Over')} ${money(Math.abs(h.difference))}`}</td>
+                    <td className="px-4 py-2 whitespace-nowrap text-end text-slate-600">{money((h.cash_outs || []).reduce((a: number, c: any) => a + c.amount, 0))}</td>
                     <td className="px-4 py-2 text-slate-600">{h.difference_reason || '-'}{h.reopen_reason ? ` • ${ar ? 'اتفتح تاني: ' : 'reopened: '}${h.reopen_reason}` : ''}</td>
                     <td className="px-4 py-2 text-end">
                       {h.can_reopen && (
