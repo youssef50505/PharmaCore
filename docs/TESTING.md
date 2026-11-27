@@ -12,7 +12,17 @@ runs every gate below and prints a PASS/FAIL summary at the end (exit code 0 onl
 
 1. backend pytest on sqlite, one file per process
 2. backend full suite on PostgreSQL, only when `PHARMACORE_TEST_PG` is set (see below)
-3. frontend `tsc --noEmit`, `vitest run`, `npm run build`
+3. frontend `tsc --noEmit`, `vitest run`, `npm run build`, bundle budget
+
+### Bundle size budget
+
+Pages are code-split per route (`React.lazy` in App.tsx), so the entry chunk is what a login pays for and each page loads on demand. `scripts/check-bundle-budget.mjs` runs after the build in verify.sh and fails when any of these move past the budget (gzipped JS, ~15% headroom over the sizes when the budget was set):
+
+- entry chunk: 110 KB (was 326 KB before splitting, 93 KB after)
+- largest chunk: 130 KB (currently recharts at 106 KB, loads only with the reports page)
+- all JS combined: 400 KB
+
+To change a threshold, edit the constants at the top of `scripts/check-bundle-budget.mjs` and justify the change in the PR.
 4. smoke e2e (`e2e/smoke.spec.ts` English + `e2e/arabic.spec.ts` Arabic/RTL core owner flow + `e2e/a11y.spec.ts` real-keyboard dialog accessibility, fresh throwaway sqlite db, `CI=true`)
 5. visual regression baselines (`e2e/visual.spec.ts`) - see below
 

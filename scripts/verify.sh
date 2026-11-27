@@ -60,6 +60,7 @@ fi
 gate "frontend tsc --noEmit" tsc.log      bash -c 'cd "'"$ROOT"'/frontend" && npx tsc --noEmit'
 gate "frontend vitest"      vitest.log   bash -c 'cd "'"$ROOT"'/frontend" && npx vitest run'
 gate "frontend build"       build.log    bash -c 'cd "'"$ROOT"'/frontend" && npm run build'
+gate "bundle size budget"   budget.log   bash -c 'cd "'"$ROOT"'" && node scripts/check-bundle-budget.mjs'
 
 # 4. smoke e2e
 if [ "$SKIP_E2E" = 0 ]; then
