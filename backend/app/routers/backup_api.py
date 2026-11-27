@@ -34,7 +34,7 @@ def list_backups(current_user: User = Depends(require_roles(["admin"]))):
         {
             "filename": f.name,
             "size_kb": round(f.stat().st_size / 1024, 1),
-            "created_at": datetime.fromtimestamp(f.stat().st_mtime).isoformat(),
+            "created_at": clock.from_timestamp(f.stat().st_mtime).isoformat(),
         }
         for f in list_backup_files()
     ]
