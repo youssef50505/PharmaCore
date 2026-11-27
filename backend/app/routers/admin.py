@@ -581,6 +581,9 @@ def _update_user_locked(user_id, payload, db, current_user, if_match):
         log_audit(db, "USER_BRANCH_CHANGED", "user", str(u.id),
                   f"{current_user.username} moved {u.username}: branch {u.branch_id} -> {data['branch_id']}",
                   user=current_user, severity="warning")
+    if data.get("is_active") is False and u.is_active:
+        # Deactivation ends every earlier token for good, so reactivating later cannot revive one.
+        u.token_version = int(u.token_version or 0) + 1
     for k, v in data.items():
         setattr(u, k, v)
     detail = f"Updated user {u.username}" + (": " + "; ".join(changes) if changes else f": {', '.join(sorted(data)) or 'no field changes'}")
