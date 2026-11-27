@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { printPage } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
@@ -74,10 +75,10 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           }
         }
       } catch {
-        // fall back to window.print()
+        // fall back to printPage(lang)
       }
     }
-    window.print();
+    printPage(lang);
   };
 
   const handleOpenDrawer = async () => {
