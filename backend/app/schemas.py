@@ -303,6 +303,16 @@ class BranchCreate(BaseModel):
     manager_name: str = ""
 
 
+class BranchUpdate(BaseModel):
+    name_en: Optional[str] = Field(default=None, min_length=1)
+    name_ar: Optional[str] = Field(default=None, min_length=1)
+    code: Optional[str] = Field(default=None, min_length=2)
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    manager_name: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
 class StockTransferCreate(BaseModel):
     from_branch_id: int
     to_branch_id: int
