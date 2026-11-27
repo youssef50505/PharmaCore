@@ -23,10 +23,12 @@ export function loginErrorText(msg: string, ar: boolean): string {
   return m || 'فشل تسجيل الدخول.';
 }
 
-export const LoginView: React.FC = () => {
+export const LoginView: React.FC<{ demoMode?: boolean }> = ({ demoMode = true }) => {
   const { lang, toggleLang, t, loginSuccess, notify } = useApp();
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin123');
+  // A real pharmacy (demo data off) gets a blank form and no demo tiles: the seeded
+  // admin/admin123 exists only in demo mode, so prefilling it there just misleads.
+  const [username, setUsername] = useState(demoMode ? 'admin' : '');
+  const [password, setPassword] = useState(demoMode ? 'admin123' : '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -190,7 +192,7 @@ export const LoginView: React.FC = () => {
             </button>
           </form>
 
-          <div className="mt-7 pt-6 border-t border-slate-200">
+          {demoMode && <div className="mt-7 pt-6 border-t border-slate-200">
             <div className="text-xs font-semibold text-slate-500 mb-3">{t('demoAccounts')}</div>
             <div className="grid grid-cols-2 gap-2.5">
               {DEMO_ROLES.map((r) => (
@@ -213,7 +215,7 @@ export const LoginView: React.FC = () => {
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
         </div>
       </div>
     </div>

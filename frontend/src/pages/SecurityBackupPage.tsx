@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, FileSpreadsheet, X } from 'lucide-react';
+import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, FileSpreadsheet, X, Archive } from 'lucide-react';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatNum } from '../i18n';
+import SystemHealthPanel from '../components/SystemHealthPanel';
 
 const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   LOGIN_SUCCESS: { en: 'Login', ar: 'تسجيل دخول' },
@@ -28,8 +30,13 @@ const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   BRANCH_CREATED: { en: 'Branch created', ar: 'إنشاء فرع' },
   SETTINGS_UPDATED: { en: 'Settings updated', ar: 'تعديل إعدادات' },
   DATABASE_BACKUP: { en: 'Backup created', ar: 'نسخة احتياطية' },
+  DATA_EXPORTED: { en: 'Full data export', ar: 'تصدير كل البيانات' },
   DATABASE_RESTORED: { en: 'Backup restored', ar: 'استعادة نسخة' },
   STOCK_TRANSFER: { en: 'Stock transfer', ar: 'تحويل مخزون' },
+  ACCESS_DENIED: { en: 'Access refused', ar: 'محاولة دخول مرفوضة' },
+  USER_DEACTIVATED: { en: 'Employee deactivated', ar: 'إيقاف موظف' },
+  USER_REACTIVATED: { en: 'Employee reactivated', ar: 'إعادة تفعيل موظف' },
+  USER_BRANCH_CHANGED: { en: 'Employee moved branch', ar: 'نقل موظف لفرع آخر' },
   SYSTEM_INITIALIZED: { en: 'System initialized', ar: 'تهيئة النظام' },
 };
 const actionLabel = (action: string, ar: boolean) => {
@@ -42,6 +49,10 @@ const PAGE_SIZE = 50;
 export const SecurityBackupPage: React.FC = () => {
   const { lang, notify, branches, pick } = useApp();
   const ar = lang === 'ar';
+  const branchName = (id?: number | null) => {
+    const b = id ? branches.find((x) => x.id === id) : null;
+    return b ? pick(b.name_en, b.name_ar) : '-';
+  };
   const [logs, setLogs] = useState<any[]>([]);
   const [backups, setBackups] = useState<any[]>([]);
   const [fGroup, setFGroup] = useState('');
@@ -109,11 +120,25 @@ export const SecurityBackupPage: React.FC = () => {
     try {
       const res = await apiRequest<{ filename: string; size_kb: number }>('/api/security/backup', { method: 'POST' });
       notify(lang === 'ar'
-        ? `تم إنشاء نسخة احتياطية: ${res.filename} (${res.size_kb} ك.ب)`
-        : `Database backup created: ${res.filename} (${res.size_kb} KB)`);
+        ? `تم إنشاء نسخة احتياطية: ${res.filename} (${formatNum(res.size_kb, lang)} ك.ب)`
+        : `Database backup created: ${res.filename} (${formatNum(res.size_kb, lang)} KB)`);
       load();
     } catch (err: any) {
       notify(err.message, 'error');
+    }
+  };
+
+  const [exporting, setExporting] = useState(false);
+  const exportAll = async () => {
+    setExporting(true);
+    try {
+      await apiDownload('/api/admin/export/full', 'pharmacore_export.zip');
+      notify(lang === 'ar' ? 'تم تحميل ملف التصدير (ZIP). الملف فيه بيانات الصيدلية كاملة، احفظه في مكان آمن.' : 'Export downloaded (ZIP). It holds all pharmacy data, keep it somewhere safe.');
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -159,14 +184,27 @@ export const SecurityBackupPage: React.FC = () => {
             </p>
           </div>
         </div>
-        <button
-          onClick={createBackup}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
-        >
-          <DatabaseBackup className="w-4 h-4" />
-          {lang === 'ar' ? 'إنشاء نسخة احتياطية الآن' : 'Create Backup Snapshot Now'}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={exportAll}
+            disabled={exporting}
+            data-testid="export-all"
+            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-10 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            <Archive className="w-4 h-4" />
+            {exporting ? (lang === 'ar' ? 'جارٍ التجهيز...' : 'Preparing...') : (lang === 'ar' ? 'تصدير كل البيانات (ZIP)' : 'Export all data (ZIP)')}
+          </button>
+          <button
+            onClick={createBackup}
+            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+          >
+            <DatabaseBackup className="w-4 h-4" />
+            {lang === 'ar' ? 'إنشاء نسخة احتياطية الآن' : 'Create Backup Snapshot Now'}
+          </button>
+        </div>
       </div>
+
+      <SystemHealthPanel refreshKey={backups.length} />
 
       {/* Backups List */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5">
@@ -179,7 +217,7 @@ export const SecurityBackupPage: React.FC = () => {
               <div key={b.filename} className="p-3 rounded-xl bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
                   <div className="font-mono font-bold text-slate-800">{b.filename}</div>
-                  <div className="text-slate-400">{b.size_kb} KB • <span dir="ltr">{new Date(b.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></div>
+                  <div className="text-slate-400">{formatNum(b.size_kb, lang)} {lang === 'ar' ? 'ك.ب' : 'KB'} • <span dir="ltr">{new Date(b.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></div>
                 </div>
                 <div className="flex gap-2">
                   <button
@@ -230,6 +268,8 @@ export const SecurityBackupPage: React.FC = () => {
             <option value="prices">{lang === 'ar' ? 'تغيير الأسعار' : 'Price changes'}</option>
             <option value="staff">{lang === 'ar' ? 'الموظفين والدخول' : 'Staff and logins'}</option>
             <option value="sessions">{lang === 'ar' ? 'جلسات الجهاز (دخول/تبديل/قفل)' : 'Device sessions (login/switch/lock)'}</option>
+            <option value="cashouts">{lang === 'ar' ? 'مصروفات الدرج وموافقات المالك' : 'Drawer cash-outs and approvals'}</option>
+            <option value="denied">{lang === 'ar' ? 'محاولات مرفوضة' : 'Refused attempts'}</option>
             <option value="money">{lang === 'ar' ? 'المصروفات والموردين' : 'Money'}</option>
           </select>
           <select value={fAction} onChange={(e) => setFAction(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white max-w-[150px]">
@@ -242,10 +282,12 @@ export const SecurityBackupPage: React.FC = () => {
             <option value="warning">{ar ? 'تحذير' : 'Warning'}</option>
             <option value="critical">{ar ? 'حرج' : 'Critical'}</option>
           </select>
+          {branches.length > 1 && (
           <select value={fBranch} onChange={(e) => setFBranch(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white">
             <option value="">{lang === 'ar' ? 'كل الفروع' : 'All branches'}</option>
             {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
           </select>
+          )}
           <input value={fUser} onChange={(e) => setFUser(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'المستخدم' : 'Username'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-28" />
           <input value={fQ} onChange={(e) => setFQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'بحث في التفاصيل' : 'Search details'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-36" />
           <input type="date" value={fFrom} onChange={(e) => setFFrom(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
@@ -258,6 +300,7 @@ export const SecurityBackupPage: React.FC = () => {
               <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الوقت' : 'Time'}</th>
               <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'المستخدم' : 'User'}</th>
               <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الإجراء' : 'Action'}</th>
+              <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
               <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'التفاصيل' : 'Details'}</th>
               <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'الجلسة / IP' : 'Session / IP'}</th>
             </tr>
@@ -272,12 +315,13 @@ export const SecurityBackupPage: React.FC = () => {
                     {actionLabel(l.action, ar)}
                   </span>
                 </td>
+                <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap hidden md:table-cell">{branchName(l.branch_id)}</td>
                 <td className="px-4 py-2.5 text-slate-600 hidden md:table-cell">{l.details}</td>
                 <td className="px-4 py-2.5 font-mono text-slate-400 hidden md:table-cell">{l.session_id ? <span className="text-teal-700 font-bold" dir="ltr">#{l.session_id} </span> : null}{l.ip_address}</td>
               </tr>
             ))}
             {logs.length === 0 && (
-              <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-400">{lang === 'ar' ? 'لا توجد سجلات مطابقة' : 'No matching records'}</td></tr>
+              <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-400">{lang === 'ar' ? 'لا توجد سجلات مطابقة' : 'No matching records'}</td></tr>
             )}
           </tbody>
         </table>
@@ -316,6 +360,10 @@ export const SecurityBackupPage: React.FC = () => {
                   <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${sevBadge(detail.severity)}`}>{actionLabel(detail.action, ar)}</span>
                   <span className="ms-2 font-mono text-[11px] text-slate-400" dir="ltr">{detail.action}</span>
                 </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] font-bold text-slate-400">{lang === 'ar' ? 'الفرع' : 'Branch'}</dt>
+                <dd className="font-semibold text-slate-800">{branchName(detail.branch_id)}</dd>
               </div>
               <div>
                 <dt className="text-[11px] font-bold text-slate-400">{lang === 'ar' ? 'الخطورة' : 'Severity'}</dt>

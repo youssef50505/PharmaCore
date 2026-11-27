@@ -47,6 +47,7 @@ function mockFetch() {
 describe('SuppliersPage purchase order form', () => {
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
     localStorage.setItem('pharmacore_token', 'tok');
     mockFetch();
   });

@@ -21,7 +21,21 @@ from app.main import app  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
 
+
+class _FreshAdmin:
+    """Admin auth headers from a new login on every access: a restore ends all earlier sessions."""
+
+    def __get__(self, obj, owner):
+        from app import security as _sec
+        _sec.clear_failed_logins("login:admin")
+        r = owner.client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        assert r.status_code == 200, r.text
+        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
 class BackupSafetyTests(unittest.TestCase):
+    admin = _FreshAdmin()
+
     @classmethod
     def setUpClass(cls):
         Base.metadata.drop_all(bind=engine)
@@ -32,9 +46,6 @@ class BackupSafetyTests(unittest.TestCase):
         finally:
             db.close()
         cls.client = TestClient(app)
-        r = cls.client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
-        assert r.status_code == 200, r.text
-        cls.admin = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
     @classmethod
     def tearDownClass(cls):
@@ -63,7 +74,11 @@ class BackupSafetyTests(unittest.TestCase):
         body = r.json()
         self.assertEqual(body["integrity"], "ok")
         self.assertIn("users", body["tables"])
-        self.assertGreaterEqual(body["counts"]["users"], 6)
+        if _dbm.IS_SQLITE:
+            self.assertGreaterEqual(body["counts"]["users"], 6)
+        else:
+            # a pg_dump custom backup lists tables but carries no row counts
+            self.assertEqual(body["counts"], {})
         self.assertIn("audit_logs", body["tables"])
 
     def test_dry_run_rejects_a_corrupt_file(self):

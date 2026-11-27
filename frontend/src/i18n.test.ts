@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatPct } from './i18n';
+import { formatDate, formatPct } from './i18n';
 
 describe('formatPct', () => {
   it('keeps the minus on the left and one digit style per language', () => {
@@ -23,4 +23,34 @@ describe('formatEGP', () => {
     expect(formatEGP(-0.001, 'en')).toBe('EGP 0.00');
     expect(formatEGP(1234.5, 'en')).toBe('EGP 1,234.50');
   });
+});
+
+describe('formatDate', () => {
+    it('renders Arabic-Indic digits in the Arabic UI', () => {
+        const out = formatDate('2026-11-27', 'ar');
+        expect(out).toMatch(/٢٠٢٦/);
+        expect(out).not.toMatch(/2026/);
+    });
+    it('renders Western digits in the English UI', () => {
+        const out = formatDate('2026-11-27', 'en');
+        expect(out).toMatch(/2026/);
+        expect(out).not.toMatch(/٢/);
+    });
+    it('handles datetimes and empty input', () => {
+        expect(formatDate(null, 'ar')).toBe('-');
+        expect(formatDate(undefined, 'en')).toBe('-');
+        expect(formatDate('2026-11-27T18:04:00', 'ar', true)).toMatch(/٢٠٢٦/);
+        expect(formatDate('garbage', 'ar')).toBe('garbage');
+    });
+});
+
+describe('formatPct withSign', () => {
+    it('keeps the explicit plus for positive values', () => {
+        expect(formatPct(7.6, 'en', true)).toBe('+7.6%');
+        expect(formatPct(-7.6, 'en', true)).toBe('-7.6%');
+        expect(formatPct(7.6, 'ar', true)).toContain('+');
+    });
+    it('defaults to no plus', () => {
+        expect(formatPct(7.6, 'en')).toBe('7.6%');
+    });
 });

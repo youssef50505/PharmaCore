@@ -27,10 +27,10 @@ function makeUser(overrides: Partial<AuthUser>): AuthUser {
   };
 }
 
-function mockSessionFetch(user: AuthUser) {
+function mockSessionFetch(user: AuthUser, branches: unknown[] = []) {
   const fn = vi.fn((url: string) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(jsonResponse(200, user));
-    if (url.includes('/api/branches')) return Promise.resolve(jsonResponse(200, []));
+    if (url.includes('/api/branches')) return Promise.resolve(jsonResponse(200, branches));
     if (url.includes('/api/notifications')) return Promise.resolve(jsonResponse(200, []));
     return Promise.resolve(jsonResponse(200, []));
   });
@@ -62,6 +62,7 @@ const FULL_PERMS = {
 describe('Layout role menus', () => {
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
   });
 
   it('shows every nav item to an admin with the full page list', async () => {
@@ -137,3 +138,29 @@ describe('Layout role menus', () => {
   });
 });
 
+
+describe('Layout branch picker visibility', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
+  });
+
+  const branches = [
+    { id: 1, name_en: 'Main', name_ar: 'الرئيسي' },
+    { id: 2, name_en: 'Second', name_ar: 'الثاني' },
+  ];
+
+  it('hides the all-branches picker when only one branch exists', async () => {
+    mockSessionFetch(makeUser({ role: 'admin' }), branches.slice(0, 1));
+    renderLayout();
+    await screen.findByText('page content');
+    expect(screen.queryByLabelText('All Branches')).not.toBeInTheDocument();
+  });
+
+  it('shows the picker when more than one branch exists', async () => {
+    mockSessionFetch(makeUser({ role: 'admin' }), branches);
+    renderLayout();
+    await screen.findByText('page content');
+    expect(await screen.findByLabelText('All Branches')).toBeInTheDocument();
+  });
+});

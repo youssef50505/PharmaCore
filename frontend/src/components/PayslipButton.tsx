@@ -25,7 +25,7 @@ export const PayslipButton: React.FC<{ month: string }> = ({ month }) => {
       setBusy(false);
     }
   };
-  const cls = 'px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold flex items-center gap-2 cursor-pointer hover:bg-slate-50 disabled:opacity-50';
+  const cls = 'px-3 py-2 min-h-10 rounded-xl border border-slate-200 bg-white text-xs font-bold flex items-center gap-2 cursor-pointer hover:bg-slate-50 disabled:opacity-50';
   return (
     <div className="flex items-center gap-2">
       <button disabled={busy} onClick={() => download('pdf')} className={cls}><FileText className="w-4 h-4 text-teal-700" />{ar ? 'قسائم المرتب (PDF)' : 'Payslips (PDF)'}</button>

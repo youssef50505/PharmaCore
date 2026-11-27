@@ -39,6 +39,15 @@ npm run dev
 
 لو `PHARMACORE_DEMO_DATA=0` (إنتاج) ومفيش `PHARMACORE_ADMIN_PASSWORD`: القاعدة بتفضل فاضية وأول ما تفتح التطبيق هيقابلك **معالج الإعداد الأول** — اسم الصيدلية والفرع، حساب المالك، العملة والضريبة وساعات العمل. بيشتغل مرة واحدة وبعدين بيتقفل (409).
 
+### قبل ما تفتح النظام لموظفين حقيقيين
+
+```bash
+cd backend
+python scripts/go_live_check.py
+```
+
+أمر قراءة فقط بيطلّع PASS/FAIL أو SKIP لكل بند أمني وإعدادي: إعدادات strict، باسوردات افتراضية معروفة، داتا ديمو، النسخ المجدولة، سلامة البيانات. exit code 1 لو فيه FAIL، فممكن يشتغل من cron أو سكريبت نشر. التفاصيل في `docs/go-live-readiness.md`.
+
 ## حسابات التجربة (Demo mode)
 
 موجودة بس لما `PHARMACORE_DEMO_DATA` مش `0`:
@@ -49,7 +58,7 @@ npm run dev
 | مدير شيفت (shift_manager) | `shift` | `shift123` |
 | صيدلي (pharmacist) | `pharmacist` | `pharma123` |
 | مساعد (assistant) | `assistant` | `assist123` |
-| كاشير (cashier) | `cashier` | `cash123` |
+| مساعد/كاشير (assistant، المستخدم `cashier`) | `cashier` | `cash123` |
 | مخزون (inventory_manager) | `inventory` | `inv123` |
 | ديليفري (delivery) | `delivery` | `deliver123` |
 

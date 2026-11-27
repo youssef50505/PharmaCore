@@ -5,6 +5,8 @@ import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { formatPct } from '../i18n';
 import { DailyClosing } from '../components/DailyClosing';
+import { LoadError } from '../components/LoadError';
+import { SkeletonList } from '../components/Skeleton';
 
 export const FinancePage: React.FC = () => {
   const { lang, pick, money, branches, selectedBranchId, notify } = useApp();
@@ -22,12 +24,24 @@ export const FinancePage: React.FC = () => {
     payment_method: 'cash',
   });
 
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  const retry = () => { setErr(''); setTick((t) => t + 1); };
   const load = async () => {
     const qs = new URLSearchParams({ days: String(days) });
     if (dFrom && dTo) { qs.set('date_from', dFrom); qs.set('date_to', dTo); }
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
-    const res = await apiRequest(`/api/finance/summary?${qs.toString()}`);
-    setData(res);
+    try {
+      setLoading(true);
+      setErr('');
+      const res = await apiRequest(`/api/finance/summary?${qs.toString()}`);
+      setData(res);
+    } catch (e: any) {
+      setErr(e?.message || 'load failed');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const shownExpenses: any[] = (data?.expenses || []).filter((e: any) =>
@@ -44,7 +58,7 @@ export const FinancePage: React.FC = () => {
 
   useEffect(() => {
     load();
-  }, [days, selectedBranchId, dFrom, dTo]);
+  }, [days, selectedBranchId, dFrom, dTo, tick]);
 
   const handleDelete = async (id: number) => {
     if (!window.confirm(lang === 'ar' ? 'حذف المصروف؟' : 'Delete this expense?')) return;
@@ -84,13 +98,15 @@ export const FinancePage: React.FC = () => {
   return (
     <div className="space-y-6">
       <DailyClosing />
+      {err && <LoadError onRetry={retry} />}
+      {!err && loading && !data && <SkeletonList label={ar ? 'جاري تحميل المالية' : 'Loading finance'} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
           {[7, 30, 90, 365].map((d) => (
             <button
               key={d}
               onClick={() => { setDays(d); setDFrom(''); setDTo(''); }}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+              className={`px-3.5 py-1.5 min-h-10 rounded-lg text-xs font-bold cursor-pointer ${
                 days === d ? 'bg-teal-700 text-white' : 'text-slate-600'
               }`}
             >
@@ -105,7 +121,7 @@ export const FinancePage: React.FC = () => {
         </div>
         <button
           onClick={() => apiDownload('/api/reports/export?report_type=financial&fmt=pdf', 'financial_report.pdf')}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer"
         >
           <FileDown className="w-4 h-4" />
           {lang === 'ar' ? 'تصدير التقرير المالي PDF' : 'Financial PDF'}
@@ -221,9 +237,9 @@ export const FinancePage: React.FC = () => {
               <option value="marketing">{tr('Marketing', 'تسويق')}</option>
               <option value="other">{tr('Other', 'أخرى')}</option>
             </select>
-            <input required aria-label={tr('Description', 'الوصف')} placeholder={tr('Description *', 'الوصف *')} value={expForm.description} onChange={(e) => setExpForm({ ...expForm, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+            <input maxLength={255} required aria-label={tr('Description', 'الوصف')} placeholder={tr('Description *', 'الوصف *')} value={expForm.description} onChange={(e) => setExpForm({ ...expForm, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
             <div className="grid grid-cols-2 gap-2">
-              <input required aria-label={tr('Amount', 'المبلغ')} type="number" step="0.01" min={1} value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input max={100000000} inputMode="decimal" required aria-label={tr('Amount', 'المبلغ')} type="number" step="0.01" min={1} value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <select aria-label={tr('Payment method', 'طريقة الدفع')} value={expForm.payment_method} onChange={(e) => setExpForm({ ...expForm, payment_method: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 <option value="cash">{tr('Cash', 'كاش')}</option>
                 <option value="bank_transfer">{tr('Bank Transfer', 'تحويل بنكي')}</option>
@@ -247,7 +263,7 @@ export const FinancePage: React.FC = () => {
           </select>
           <input aria-label={tr('Search description', 'بحث في الوصف')} value={fText} onChange={(e) => setFText(e.target.value)} placeholder={tr('Search description', 'بحث في الوصف')} className="px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
           <span className="text-xs text-slate-500">{tr('Shown total', 'إجمالي المعروض')}: <b className="text-rose-600">{M(shownTotal)}</b></span>
-          <button onClick={exportCsv} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">CSV</button>
+          <button onClick={exportCsv} className="px-3 py-1.5 min-h-10 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">CSV</button>
         </div>
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
@@ -262,6 +278,9 @@ export const FinancePage: React.FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
+            {!loading && !err && shownExpenses.length === 0 && (
+              <tr><td colSpan={99} className="px-4 py-8 text-center text-slate-400 text-xs">{lang === 'ar' ? 'مفيش مصروفات في الفترة دي' : 'No expenses in this period'}</td></tr>
+            )}
             {shownExpenses.map((e: any) => (
               <tr key={e.id}>
                 <td className="px-4 py-2.5 text-xs text-slate-500 whitespace-nowrap">{e.expense_date}</td>

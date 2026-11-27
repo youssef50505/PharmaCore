@@ -57,7 +57,7 @@ class User(Base):
     salary = Column(Float, default=0.0)
     shift_schedule = Column(String(120), default="Morning (09:00 - 17:00)")
     # Weekly day off per employee (day name, e.g. "Friday"; comma-separated names allowed). Default Friday.
-    weekly_off = Column(String(40), default="Friday")
+    weekly_off = Column(String(120), default="Friday")
     # Payroll (owner-editable per employee): monthly hours after which extra hours count
     # as overtime, and the multiplier paid for them (falls back to the day/night default).
     overtime_limit_hours = Column(Float, nullable=True)
@@ -417,7 +417,7 @@ class SaleItem(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     sale_id = Column(Integer, ForeignKey("sales.id"), nullable=False, index=True)
-    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False, index=True)
     batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=True)
     medicine_name_en = Column(String(160), nullable=False)
     medicine_name_ar = Column(String(160), default="")
@@ -497,6 +497,7 @@ class AuditLog(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     session_id = Column(Integer, nullable=True, index=True)
+    branch_id = Column(Integer, nullable=True)  # the acting user's branch when it happened
     username = Column(String(60), default="system")
     action = Column(String(80), nullable=False, index=True)
     entity_type = Column(String(60), default="")

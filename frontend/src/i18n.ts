@@ -16,6 +16,7 @@ const dict: Record<string, { en: string; ar: string }> = {
   nav_shifts: { en: 'Shift & Cash Drawer', ar: 'الشفت والدرج' },
   nav_rota: { en: 'Shift Rota', ar: 'جدول المناوبات' },
   nav_advances: { en: 'Advances & Loans', ar: 'السلف والقروض' },
+  nav_digest: { en: 'Owner Digest', ar: 'ملخص المالك' },
   nav_hours: { en: 'My Hours', ar: 'ساعات عملي' },
   nav_dashboard: { en: 'Dashboard', ar: 'لوحة التحكم' },
   nav_pos: { en: 'Point of Sale (POS)', ar: 'نقطة البيع (الكاشير)' },
@@ -147,8 +148,23 @@ export function formatEGP(value: number | undefined | null, lang: Lang = 'en'): 
 }
 
 /** Percent in the same digit style as formatEGP. In Arabic it is isolated left-to-right like the money format, so the sign stays in front of the digits. */
-export function formatPct(value: number | undefined | null, lang: Lang = 'en'): string {
+export function formatPct(value: number | undefined | null, lang: Lang = 'en', withSign = false): string {
   const num = Number(value || 0);
   const body = Math.abs(num).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
-  return lang === 'ar' ? `\u2066${num < 0 ? '-' : ''}${body}٪\u2069` : `${num < 0 ? '-' : ''}${body}%`;
+  const sign = num < 0 ? '-' : withSign ? '+' : '';
+  return lang === 'ar' ? `\u2066${sign}${body}٪\u2069` : `${sign}${body}%`;
+}
+
+/** Plain number in the same digit style as formatEGP (Arabic-Indic digits in the Arabic UI). Use it for counts, quantities and amounts without a currency. */
+export function formatNum(value: number | undefined | null, lang: Lang = 'en', maxFractionDigits = 0): string {
+  return Number(value || 0).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { maximumFractionDigits: maxFractionDigits });
+}
+
+/** Date in the same digit style as formatEGP: ar-EG (Arabic-Indic digits) in the Arabic UI.
+ * Accepts an ISO date ('2026-11-27'), a datetime string, or a Date. */
+export function formatDate(value: string | Date | undefined | null, lang: Lang = 'en', withTime = false): string {
+  if (!value) return '-';
+  const raw = value instanceof Date ? value : new Date(typeof value === 'string' && value.length === 10 ? `${value}T00:00:00` : value);
+  if (isNaN(raw.getTime())) return String(value);
+  return raw.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB', withTime ? { dateStyle: 'short', timeStyle: 'short' } : { dateStyle: 'short' });
 }

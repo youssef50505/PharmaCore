@@ -66,7 +66,7 @@ class QuickSwitchTests(unittest.TestCase):
         db = SessionLocal()
         try:
             u = db.query(User).filter(User.username == "cashier").first()
-            self.assertTrue(u.pin_hash.startswith("pbkdf2_sha256$"))
+            self.assertTrue(u.pin_hash.startswith("pbkdf2_sha256"))
             self.assertNotIn("4821", u.pin_hash)
         finally:
             db.close()

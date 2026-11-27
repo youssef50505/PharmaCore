@@ -32,7 +32,7 @@ describe('OnNowPanel', () => {
       ],
     });
     await waitFor(() => expect(screen.getByText(/الكاشير|Ahmed/)).toBeInTheDocument());
-    expect(screen.getByText(/1:30|1h 30m|1س 30د/)).toBeInTheDocument();
+    expect(screen.getByText(/1:30|1h 30m|1س 30د|١س ٣٠د/)).toBeInTheDocument();
     expect(screen.getByText(/يدوي|manual/i)).toBeInTheDocument();
   });
 

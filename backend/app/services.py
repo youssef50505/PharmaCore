@@ -306,7 +306,9 @@ def shape_ar(text: str) -> str:
         return text
     # Keep dates, times and amounts as one left-to-right run so 2026-11-27 does not flip.
     text = re.sub(r"\d[\d:\-/.,]*", lambda m: "\u200e" + m.group() + "\u200e", text)
-    return get_display(arabic_reshaper.reshape(text)).replace("\u200e", "")
+    # Force an RTL paragraph: with auto detection, a string that starts with a number
+    # (e.g. "3 مرة، 25 دقيقة") resolves LTR and the units end up before their numbers.
+    return get_display(arabic_reshaper.reshape(text), base_dir="R").replace("\u200e", "")
 
 
 def _escape(text: str) -> str:

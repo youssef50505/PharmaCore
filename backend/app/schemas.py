@@ -16,6 +16,17 @@ def _clean_weekly_off(v: Optional[str]) -> Optional[str]:
     return ",".join(parts) if parts else "Friday"
 
 
+MAX_MONEY = 100_000_000
+
+
+def _strip_required(cls, v):
+    """Trim; a name made only of spaces is as empty as no name."""
+    v = v.strip()
+    if not v:
+        raise ValueError("empty")
+    return v
+
+
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=60)
     password: str = Field(min_length=1, max_length=128)
@@ -219,12 +230,14 @@ class CustomerUpdate(BaseModel):
 
 class ExpenseCreate(BaseModel):
     branch_id: int
-    category: str
-    description: str = Field(min_length=1)
-    amount: float = Field(gt=0)
-    payment_method: str = "cash"
+    category: str = Field(min_length=1, max_length=60)
+    description: str = Field(min_length=1, max_length=255)
+    amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
+    payment_method: str = Field(default="cash", max_length=40)
     expense_date: Optional[date] = None
-    reference_no: str = ""
+    reference_no: str = Field(default="", max_length=80)
+
+    _trim = field_validator("category", "description", mode="after")(_strip_required)
 
 
 class AttendanceCorrection(BaseModel):
@@ -234,17 +247,19 @@ class AttendanceCorrection(BaseModel):
 
 
 class UserCreate(BaseModel):
-    username: str = Field(min_length=3)
+    username: str = Field(min_length=3, max_length=60, pattern=r"^[\w.@-]+$")
     password: str = Field(min_length=8, max_length=128)
-    full_name_en: str = Field(min_length=1)
-    full_name_ar: str = Field(min_length=1)
-    email: str = ""
-    phone: str = ""
-    role: str = "pharmacist"
+    full_name_en: str = Field(min_length=1, max_length=120)
+    full_name_ar: str = Field(min_length=1, max_length=120)
+    email: str = Field(default="", max_length=120)
+    phone: str = Field(default="", max_length=40)
+    role: str = Field(default="pharmacist", max_length=30)
     branch_id: Optional[int] = None
-    salary: float = Field(default=0.0, ge=0)
-    shift_schedule: str = "Morning (09:00 - 17:00)"
-    weekly_off: str = "Friday"
+    salary: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    shift_schedule: str = Field(default="Morning (09:00 - 17:00)", max_length=120)
+    weekly_off: str = Field(default="Friday", max_length=120)
+
+    _trim = field_validator("full_name_en", "full_name_ar", mode="after")(_strip_required)
 
     @field_validator("weekly_off")
     @classmethod
@@ -256,17 +271,17 @@ CONTRACT_TYPES = ("", "permanent", "fixed_term", "probation", "part_time")
 
 
 class UserUpdate(BaseModel):
-    full_name_en: Optional[str] = None
-    full_name_ar: Optional[str] = None
-    email: Optional[str] = None
-    phone: Optional[str] = None
-    role: Optional[str] = None
+    full_name_en: Optional[str] = Field(default=None, max_length=120)
+    full_name_ar: Optional[str] = Field(default=None, max_length=120)
+    email: Optional[str] = Field(default=None, max_length=120)
+    phone: Optional[str] = Field(default=None, max_length=40)
+    role: Optional[str] = Field(default=None, max_length=30)
     branch_id: Optional[int] = None
-    salary: Optional[float] = Field(default=None, ge=0)
-    shift_schedule: Optional[str] = None
-    weekly_off: Optional[str] = None
-    overtime_limit_hours: Optional[float] = Field(default=None, ge=0)
-    overtime_multiplier: Optional[float] = Field(default=None, ge=0)
+    salary: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    shift_schedule: Optional[str] = Field(default=None, max_length=120)
+    weekly_off: Optional[str] = Field(default=None, max_length=120)
+    overtime_limit_hours: Optional[float] = Field(default=None, ge=0, le=744, allow_inf_nan=False)
+    overtime_multiplier: Optional[float] = Field(default=None, ge=0, le=10, allow_inf_nan=False)
     is_active: Optional[bool] = None
     hire_date: Optional[date] = None
     termination_date: Optional[date] = None
@@ -274,6 +289,11 @@ class UserUpdate(BaseModel):
     contract_end_date: Optional[date] = None
     contract_notes: Optional[str] = Field(default=None, max_length=500)
     salary_reason: Optional[str] = Field(default=None, max_length=255)
+
+    @field_validator("full_name_en", "full_name_ar", mode="after")
+    @classmethod
+    def _v_names(cls, v):
+        return _strip_required(cls, v) if v is not None else v
 
     @field_validator("contract_type")
     @classmethod
@@ -292,8 +312,8 @@ class UserUpdate(BaseModel):
 class PayrollBonusIn(BaseModel):
     user_id: int
     month: str = Field(pattern=r"^\d{4}-\d{2}$")
-    amount: float = Field(ge=0)
-    note: str = ""
+    amount: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    note: str = Field(default="", max_length=255)
 
 
 class PermissionOverridesUpdate(BaseModel):
@@ -303,21 +323,23 @@ class PermissionOverridesUpdate(BaseModel):
 
 
 class BranchCreate(BaseModel):
-    name_en: str = Field(min_length=1)
-    name_ar: str = Field(min_length=1)
-    code: str = Field(min_length=2)
-    address: str = ""
-    phone: str = ""
-    manager_name: str = ""
+    name_en: str = Field(min_length=1, max_length=120)
+    name_ar: str = Field(min_length=1, max_length=120)
+    code: str = Field(min_length=2, max_length=30, pattern=r"^[\w.-]+$")
+    address: str = Field(default="", max_length=255)
+    phone: str = Field(default="", max_length=40)
+    manager_name: str = Field(default="", max_length=120)
+
+    _trim = field_validator("name_en", "name_ar", mode="after")(_strip_required)
 
 
 class BranchUpdate(BaseModel):
-    name_en: Optional[str] = Field(default=None, min_length=1)
-    name_ar: Optional[str] = Field(default=None, min_length=1)
-    code: Optional[str] = Field(default=None, min_length=2)
-    address: Optional[str] = None
-    phone: Optional[str] = None
-    manager_name: Optional[str] = None
+    name_en: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    name_ar: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    code: Optional[str] = Field(default=None, min_length=2, max_length=30, pattern=r"^[\w.-]+$")
+    address: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=40)
+    manager_name: Optional[str] = Field(default=None, max_length=120)
     is_active: Optional[bool] = None
 
 
@@ -336,7 +358,7 @@ class SettingsUpdate(BaseModel):
 
 class ShiftOpen(BaseModel):
     branch_id: Optional[int] = None
-    opening_cash: float = Field(default=0.0, ge=0)
+    opening_cash: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     member_ids: list[int] = Field(default_factory=list)
 
 
@@ -345,13 +367,13 @@ class ShiftReopen(BaseModel):
 
 
 class ShiftClose(BaseModel):
-    counted_cash: float = Field(ge=0)
+    counted_cash: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     notes: str = Field(default="", max_length=255)
     difference_reason: str = Field(default="", max_length=255)
 
 
 class ShiftHandoverIn(BaseModel):
     to_user_id: int
-    counted_cash: float = Field(ge=0)
+    counted_cash: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     difference_reason: str = Field(default="", max_length=255)
     notes: str = Field(default="", max_length=255)

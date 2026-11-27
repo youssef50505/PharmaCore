@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Delete, KeyRound, X } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { useDialogA11y } from './useDialogA11y';
 
 interface RosterRow {
   id: number;
@@ -18,6 +19,7 @@ const PAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 // Quick user switch for the shared pharmacy computer: pick your name, type your PIN, you are in.
 export const SwitchUserModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { user, lang, t, pick, switchUser, notify } = useApp();
+  const dlgRef = useDialogA11y<HTMLDivElement>(onClose); // Esc to close, focus trap, focus back to opener
   const ar = lang === 'ar';
   const [roster, setRoster] = useState<RosterRow[]>([]);
   const [target, setTarget] = useState<RosterRow | null>(null);
@@ -64,7 +66,7 @@ export const SwitchUserModal: React.FC<{ onClose: () => void }> = ({ onClose }) 
   const others = roster.filter((r) => r.id !== user?.id);
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 z-[110] flex items-center justify-center p-4" role="dialog" aria-label={ar ? 'تبديل المستخدم' : 'Switch user'}>
+    <div ref={dlgRef} className="fixed inset-0 bg-slate-900/60 z-[110] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={ar ? 'تبديل المستخدم' : 'Switch user'}>
       <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
         <div className="flex justify-between items-center">
           <h3 className="font-bold text-lg">{ar ? 'مين اللي هيشتغل؟' : 'Who is working now?'}</h3>

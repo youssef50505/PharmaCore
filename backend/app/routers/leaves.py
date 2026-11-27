@@ -25,7 +25,7 @@ class LeaveCreate(BaseModel):
     date_from: date
     date_to: date
     kind: str = Field(default="vacation")
-    hours: Optional[float] = Field(default=None, gt=0, le=16)
+    hours: Optional[float] = Field(default=None, gt=0, le=16, allow_inf_nan=False)
     note: str = Field(default="", max_length=255)
 
 

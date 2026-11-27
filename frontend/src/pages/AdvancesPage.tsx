@@ -89,7 +89,7 @@ export const AdvancesPage: React.FC = () => {
           </select>
         </label>
         <label className="text-xs text-slate-500">{ar ? 'المبلغ' : 'Amount'}
-          <input aria-label={ar ? 'المبلغ' : 'Amount'} type="number" min={1} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+          <input max={10000000} inputMode="decimal" aria-label={ar ? 'المبلغ' : 'Amount'} type="number" min={1} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </label>
         <label className="text-xs text-slate-500">{ar ? 'عدد الأقساط' : 'Installments'}
           <input aria-label={ar ? 'عدد الأقساط' : 'Installments'} type="number" min={1} max={60} value={form.installments} onChange={(e) => setForm({ ...form, installments: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
@@ -98,9 +98,9 @@ export const AdvancesPage: React.FC = () => {
           <input aria-label={ar ? 'التاريخ' : 'Date'} type="date" value={form.advance_date} onChange={(e) => setForm({ ...form, advance_date: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </label>
         <label className="text-xs text-slate-500 sm:col-span-4">{ar ? 'ملاحظة' : 'Note'}
-          <input aria-label={ar ? 'ملاحظة' : 'Note'} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+          <input maxLength={255} aria-label={ar ? 'ملاحظة' : 'Note'} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </label>
-        <button disabled={busy || !valid} onClick={create} className="px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل السلفة' : 'Record advance'}</button>
+        <button disabled={busy || !valid} onClick={create} className="px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل السلفة' : 'Record advance'}</button>
       </div>
 
       <div className="bg-white border border-slate-200 rounded-2xl p-4">

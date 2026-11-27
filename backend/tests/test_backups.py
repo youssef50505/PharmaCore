@@ -22,7 +22,21 @@ from app.main import app  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
 
+
+class _FreshAdmin:
+    """Admin auth headers from a new login on every access: a restore ends all earlier sessions."""
+
+    def __get__(self, obj, owner):
+        from app import security as _sec
+        _sec.clear_failed_logins("login:admin")
+        r = owner.client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        assert r.status_code == 200, r.text
+        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
 class BackupTests(unittest.TestCase):
+    admin = _FreshAdmin()
+
     @classmethod
     def setUpClass(cls):
         Base.metadata.drop_all(bind=engine)
@@ -33,9 +47,6 @@ class BackupTests(unittest.TestCase):
         finally:
             db.close()
         cls.client = TestClient(app)
-        r = cls.client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
-        assert r.status_code == 200, r.text
-        cls.admin = {"Authorization": f"Bearer {r.json()['access_token']}"}
         r = cls.client.post("/api/auth/login", json={"username": "cashier", "password": "cash123"})
         cls.cashier = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
@@ -65,7 +76,10 @@ class BackupTests(unittest.TestCase):
             self.assertIn(name, self._list())
             r = self.client.get(f"/api/security/backup/download/{name}", headers=self.admin)
             self.assertEqual(r.status_code, 200, r.text)
-            self.assertTrue(r.content.startswith(b"SQLite format 3"))
+            if _dbm.IS_SQLITE:
+                self.assertTrue(r.content.startswith(b"SQLite format 3"))
+            else:  # postgres backups are pg_dump custom format
+                self.assertTrue(r.content.startswith(b"PGDMP"), r.content[:8])
             for path in ("/api/security/backups", f"/api/security/backup/download/{name}"):
                 self.assertEqual(self.client.get(path, headers=self.cashier).status_code, 403)
             self.assertEqual(self.client.post("/api/security/backup", headers=self.cashier).status_code, 403)

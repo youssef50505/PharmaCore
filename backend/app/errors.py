@@ -4,6 +4,10 @@ pydantic array."""
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from .i18n import localize_detail
+from .requestctx import current_request_id
 
 _MESSAGES = {
     "missing": "هذا الحقل مطلوب",
@@ -20,6 +24,8 @@ _MESSAGES = {
     "greater_than_equal": "القيمة أقل من الحد المسموح",
     "less_than": "القيمة أكبر من الحد المسموح",
     "less_than_equal": "القيمة أكبر من الحد المسموح",
+    "string_pattern_mismatch": "الصيغة غير صحيحة (أحرف غير مسموحة)",
+    "finite_number": "يجب أن تكون القيمة رقمًا محدودًا",
     "date_parsing": "صيغة التاريخ غير صحيحة",
     "date_from_datetime_parsing": "صيغة التاريخ غير صحيحة",
     "datetime_parsing": "صيغة التاريخ والوقت غير صحيحة",
@@ -51,8 +57,22 @@ def format_validation_errors(errors) -> dict:
 
 
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    return JSONResponse(status_code=422, content=format_validation_errors(exc.errors()))
+    content = format_validation_errors(exc.errors())
+    content["request_id"] = current_request_id()
+    return JSONResponse(status_code=422, content=content)
+
+
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    """Same JSON shape as the default handler, plus the request id for support lookups.
+    Error details are translated to Arabic when the caller asked for it (see app/i18n.py);
+    the English default, status codes and machine-code details are unchanged."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": localize_detail(exc.detail, request), "request_id": current_request_id()},
+        headers=getattr(exc, "headers", None),
+    )
 
 
 def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)

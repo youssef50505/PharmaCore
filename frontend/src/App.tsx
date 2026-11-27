@@ -1,37 +1,42 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { LoginView } from './components/LoginView';
 import { SetupWizard } from './components/SetupWizard';
 import { apiRequest } from './api';
 import { Layout } from './components/Layout';
-import { DashboardPage } from './pages/DashboardPage';
-import { MedicinesPage } from './pages/MedicinesPage';
-import { POSPage } from './pages/POSPage';
-import { InventoryPage } from './pages/InventoryPage';
-import { ExpirationsPage } from './pages/ExpirationsPage';
-import { SuppliersPage } from './pages/SuppliersPage';
-import { CustomersPage } from './pages/CustomersPage';
-import { FinancePage } from './pages/FinancePage';
-import { EmployeesPage } from './pages/EmployeesPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { BarcodeStudioPage } from './pages/BarcodeStudioPage';
-import { BranchesPage } from './pages/BranchesPage';
-import { SecurityBackupPage } from './pages/SecurityBackupPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { HoursPage } from './pages/HoursPage';
-import { ShiftsPage } from './pages/ShiftsPage';
-import { AdvancesPage } from './pages/AdvancesPage';
-import { RotaPage } from './pages/RotaPage';
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const MedicinesPage = lazy(() => import('./pages/MedicinesPage').then((m) => ({ default: m.MedicinesPage })));
+const POSPage = lazy(() => import('./pages/POSPage').then((m) => ({ default: m.POSPage })));
+const InventoryPage = lazy(() => import('./pages/InventoryPage').then((m) => ({ default: m.InventoryPage })));
+const ExpirationsPage = lazy(() => import('./pages/ExpirationsPage').then((m) => ({ default: m.ExpirationsPage })));
+const SuppliersPage = lazy(() => import('./pages/SuppliersPage').then((m) => ({ default: m.SuppliersPage })));
+const CustomersPage = lazy(() => import('./pages/CustomersPage').then((m) => ({ default: m.CustomersPage })));
+const FinancePage = lazy(() => import('./pages/FinancePage').then((m) => ({ default: m.FinancePage })));
+const EmployeesPage = lazy(() => import('./pages/EmployeesPage').then((m) => ({ default: m.EmployeesPage })));
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const OwnerDigestPage = lazy(() => import('./pages/OwnerDigestPage').then((m) => ({ default: m.OwnerDigestPage })));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
+const BarcodeStudioPage = lazy(() => import('./pages/BarcodeStudioPage').then((m) => ({ default: m.BarcodeStudioPage })));
+const BranchesPage = lazy(() => import('./pages/BranchesPage').then((m) => ({ default: m.BranchesPage })));
+const SecurityBackupPage = lazy(() => import('./pages/SecurityBackupPage').then((m) => ({ default: m.SecurityBackupPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const HoursPage = lazy(() => import('./pages/HoursPage').then((m) => ({ default: m.HoursPage })));
+const ShiftsPage = lazy(() => import('./pages/ShiftsPage').then((m) => ({ default: m.ShiftsPage })));
+const AdvancesPage = lazy(() => import('./pages/AdvancesPage').then((m) => ({ default: m.AdvancesPage })));
+const RotaPage = lazy(() => import('./pages/RotaPage').then((m) => ({ default: m.RotaPage })));
 
 const AppRouter: React.FC = () => {
   const { user, authLoading, page } = useApp();
   // First-run gate: a fresh production database has no users, so the wizard replaces the login screen.
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
+  const [demoMode, setDemoMode] = useState(true); // default keeps the demo tiles when the state call fails
   useEffect(() => {
     if (user) return;
-    apiRequest<{ needs_setup: boolean }>('/api/setup/state')
-      .then((s) => setNeedsSetup(!!s.needs_setup))
+    apiRequest<{ needs_setup: boolean; demo_mode?: boolean }>('/api/setup/state')
+      .then((s) => {
+        setNeedsSetup(!!s.needs_setup);
+        setDemoMode(s.demo_mode !== false);
+      })
       .catch(() => setNeedsSetup(false)); // unreachable state endpoint: fall back to the login screen
   }, [user]);
 
@@ -51,9 +56,10 @@ const AppRouter: React.FC = () => {
         </div>
       );
     }
-    return needsSetup ? <SetupWizard /> : <LoginView />;
+    return needsSetup ? <SetupWizard /> : <LoginView demoMode={demoMode} />;
   }
 
+  // route chunks load on demand; the fallback keeps the layout chrome in place
   const renderPage = () => {
     const allowed = user.permissions?.pages;
     if (allowed && !allowed.includes(page)) {
@@ -80,6 +86,8 @@ const AppRouter: React.FC = () => {
         return <EmployeesPage />;
       case 'reports':
         return <ReportsPage />;
+      case 'digest':
+        return <OwnerDigestPage />;
       case 'notifications':
         return <NotificationsPage />;
       case 'barcodes':
@@ -104,7 +112,13 @@ const AppRouter: React.FC = () => {
   };
 
   // key: a user switch remounts everything so no screen keeps the previous person's state.
-  return <Layout key={user.id}>{renderPage()}</Layout>;
+  return (
+    <Layout key={user.id}>
+      <Suspense fallback={<div className="flex justify-center py-16"><div className="w-8 h-8 border-4 border-teal-700 border-t-transparent rounded-full animate-spin" /></div>}>
+        {renderPage()}
+      </Suspense>
+    </Layout>
+  );
 };
 
 export default function App() {

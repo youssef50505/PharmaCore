@@ -72,7 +72,9 @@ class ShiftControlTests(unittest.TestCase):
         # difference needs a reason (counted 90 vs expected 100), amounts not revealed to the blind closer
         r = self.call("shift_manager", "POST", f"/api/shifts/{sid}/close", {"counted_cash": 90})
         self.assertEqual(r.status_code, 409)
-        self.assertNotIn("100", r.text)
+        # the blind closer must not see the expected amount; check the message itself,
+        # not the whole body (the random request_id hex can contain "100")
+        self.assertNotIn("100", r.json()["detail"])
         r = self.call("shift_manager", "POST", f"/api/shifts/{sid}/close", {"counted_cash": 90, "difference_reason": "Gave change wrong"})
         self.assertEqual(r.status_code, 200, r.text)
         owner = self.call("admin", "GET", "/api/shifts").json()[0]

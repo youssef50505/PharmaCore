@@ -23,6 +23,7 @@ import {
   KeyRound,
   ArrowLeftRight,
   Hash,
+  FileText,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../api';
@@ -52,6 +53,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'finance', icon: Wallet, labelKey: 'nav_finance' },
   { id: 'employees', icon: UserCog, labelKey: 'nav_employees' },
   { id: 'reports', icon: BarChart3, labelKey: 'nav_reports' },
+  { id: 'digest', icon: FileText, labelKey: 'nav_digest' },
   { id: 'notifications', icon: Bell, labelKey: 'nav_notifications' },
   { id: 'barcodes', icon: QrCode, labelKey: 'nav_barcodes' },
   { id: 'branches', icon: Building2, labelKey: 'nav_branches' },
@@ -251,7 +253,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             >
               <Menu className="w-5 h-5" />
             </button>
-            <h2 className="text-lg font-bold text-slate-900 truncate">
+            <h2 className="text-sm sm:text-lg font-bold leading-tight text-slate-900 line-clamp-2 sm:truncate">
               {t(`nav_${page}`)}
             </h2>
           </div>
@@ -259,7 +261,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           <div className="flex items-center gap-2 sm:gap-3">
             <WhoIsOn />
             {/* Branch Filter */}
-            {page !== 'pos' && (!allowedPages || allowedPages.includes('dashboard')) && (
+            {page !== 'pos' && (!allowedPages || allowedPages.includes('dashboard')) && branches.length > 1 && (
             <select
               aria-label={t('allBranches')}
               value={selectedBranchId ?? ''}

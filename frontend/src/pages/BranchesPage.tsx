@@ -2,9 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { Building2, ArrowLeftRight, Plus, X } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
-import { MedicineItem } from '../types';
+import { formatNum } from '../i18n';
+import { BranchItem, MedicineItem } from '../types';
 import { Skeleton } from '../components/Skeleton';
 import { DialogBox } from '../components/DialogBox';
+import { BranchOwnerPanel } from '../components/BranchOwnerPanel';
 
 export const BranchesPage: React.FC = () => {
   const { user, lang, pick, money, branches, refreshGlobal, notify } = useApp();
@@ -13,6 +15,7 @@ export const BranchesPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [branchModal, setBranchModal] = useState(false);
+  const [detail, setDetail] = useState<BranchItem | null>(null);
   const [branchForm, setBranchForm] = useState({ name_en: '', name_ar: '', code: '', address: '', phone: '', manager_name: '' });
   const [trForm, setTrForm] = useState({
     from_branch_id: branches[0]?.id || 1,
@@ -110,6 +113,11 @@ export const BranchesPage: React.FC = () => {
               {b.is_main && <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 text-[10px] font-bold">{lang === 'ar' ? 'الرئيسي' : 'HQ'}</span>}
             </div>
             <div className="text-xs text-slate-500">{b.address} • {b.phone}</div>
+            {user?.role === 'admin' && (
+              <button type="button" onClick={() => setDetail(b)} className="text-xs font-bold text-teal-700 hover:underline min-h-10 inline-flex items-center">
+                {lang === 'ar' ? 'تفاصيل وإدارة الفرع' : 'Branch details & settings'}
+              </button>
+            )}
             <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-100 text-xs">
               <div className="p-2.5 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'المبيعات' : 'Sales'}</div>
@@ -117,7 +125,7 @@ export const BranchesPage: React.FC = () => {
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'المخزون المتاح' : 'Active Stock'}</div>
-                <div className="font-extrabold text-slate-900">{b.active_stock_units.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')} {lang === 'ar' ? 'عبوة' : 'units'}</div>
+                <div className="font-extrabold text-slate-900">{formatNum(b.active_stock_units, lang)} {lang === 'ar' ? 'عبوة' : 'units'}</div>
               </div>
             </div>
           </div>
@@ -200,6 +208,8 @@ export const BranchesPage: React.FC = () => {
         </div>
       </div>
 
+      {detail && <BranchOwnerPanel branch={branches.find((x) => x.id === detail.id) || detail} onClose={() => setDetail(null)} onChanged={refreshGlobal} />}
+
       {/* Add Branch Modal */}
       {branchModal && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
@@ -209,12 +219,12 @@ export const BranchesPage: React.FC = () => {
               <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setBranchModal(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleAddBranch} className="space-y-3 text-sm">
-              <input required placeholder={lang === 'ar' ? 'اسم الفرع (إنجليزي)' : 'Branch Name (EN)'} value={branchForm.name_en} onChange={(e) => setBranchForm({ ...branchForm, name_en: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-              <input required placeholder="اسم الفرع (AR)" value={branchForm.name_ar} onChange={(e) => setBranchForm({ ...branchForm, name_ar: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-              <input required placeholder={lang === 'ar' ? 'الكود (مثال: BR-ALEX-04)' : 'Code (e.g. BR-ALEX-04)'} value={branchForm.code} onChange={(e) => setBranchForm({ ...branchForm, code: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
-              <input placeholder={lang === 'ar' ? 'العنوان' : 'Address'} value={branchForm.address} onChange={(e) => setBranchForm({ ...branchForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={branchForm.phone} onChange={(e) => setBranchForm({ ...branchForm, phone: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder={lang === 'ar' ? 'مدير الفرع' : 'Branch Manager'} value={branchForm.manager_name} onChange={(e) => setBranchForm({ ...branchForm, manager_name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={120} required placeholder={lang === 'ar' ? 'اسم الفرع (إنجليزي)' : 'Branch Name (EN)'} value={branchForm.name_en} onChange={(e) => setBranchForm({ ...branchForm, name_en: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={120} required placeholder="اسم الفرع (AR)" value={branchForm.name_ar} onChange={(e) => setBranchForm({ ...branchForm, name_ar: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={30} required placeholder={lang === 'ar' ? 'الكود (مثال: BR-ALEX-04)' : 'Code (e.g. BR-ALEX-04)'} value={branchForm.code} onChange={(e) => setBranchForm({ ...branchForm, code: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+              <input maxLength={255} placeholder={lang === 'ar' ? 'العنوان' : 'Address'} value={branchForm.address} onChange={(e) => setBranchForm({ ...branchForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={40} inputMode="tel" placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={branchForm.phone} onChange={(e) => setBranchForm({ ...branchForm, phone: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={120} placeholder={lang === 'ar' ? 'مدير الفرع' : 'Branch Manager'} value={branchForm.manager_name} onChange={(e) => setBranchForm({ ...branchForm, manager_name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setBranchModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'حفظ الفرع' : 'Save Branch'}</button>

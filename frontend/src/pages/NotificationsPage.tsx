@@ -28,6 +28,21 @@ export const NotificationsPage: React.FC = () => {
     damage_loss: ['Damage & loss', 'التالف والفاقد'],
   };
   const catLabel = (c: string) => (CATEGORIES[c] ? CATEGORIES[c][lang === 'ar' ? 1 : 0] : c);
+  const relTime = (iso: string) => {
+    const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+    if (lang !== 'ar') {
+      if (mins < 1) return 'just now';
+      if (mins < 60) return `${mins}m ago`;
+      const h = Math.floor(mins / 60);
+      if (h < 24) return `${h}h ago`;
+      return new Date(iso).toLocaleString('en-GB');
+    }
+    if (mins < 1) return 'دلوقتي';
+    if (mins < 60) return `من ${mins} دقيقة`;
+    const h = Math.floor(mins / 60);
+    if (h < 24) return `من ${h} ساعة`;
+    return new Date(iso).toLocaleString('ar-EG');
+  };
   const FILTER_LABELS = { all: ['All', 'الكل'], unread: ['Unread', 'غير المقروء'], critical: ['Needs attention', 'محتاج متابعة'] } as const;
 
   const load = async () => {
@@ -117,7 +132,7 @@ export const NotificationsPage: React.FC = () => {
             <button
               key={f}
               onClick={() => setFilter(f)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold capitalize cursor-pointer ${
+              className={`px-3.5 py-1.5 min-h-10 rounded-lg text-xs font-bold capitalize cursor-pointer ${
                 filter === f ? 'bg-teal-700 text-white' : 'text-slate-600'
               }`}
             >
@@ -137,6 +152,7 @@ export const NotificationsPage: React.FC = () => {
               <option key={c} value={c}>{catLabel(c)}</option>
             ))}
           </select>
+          {branches.length > 1 && (
           <select
             value={branchId}
             onChange={(e) => setBranchId(e.target.value)}
@@ -148,10 +164,11 @@ export const NotificationsPage: React.FC = () => {
               <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>
             ))}
           </select>
+          )}
         </div>
         <button
           onClick={() => setShowMute((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
         >
           {lang === 'ar' ? 'كتم أنواع لي' : 'Mute types for me'}{muted.length > 0 ? ` (${muted.length})` : ''}
         </button>
@@ -159,7 +176,7 @@ export const NotificationsPage: React.FC = () => {
           <button
             key={f}
             onClick={() => apiDownload(`/api/reports/export?report_type=notifications&fmt=${f}&lang=${lang}`, `pharmacore_notifications.${f}`).catch(() => {})}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
           >
             <Download className="w-4 h-4 text-teal-700" />
             {f === 'xlsx' ? (lang === 'ar' ? 'تصدير Excel' : 'Export Excel') : (lang === 'ar' ? 'تصدير PDF' : 'Export PDF')}
@@ -167,14 +184,14 @@ export const NotificationsPage: React.FC = () => {
         ))}
         <button
           onClick={scanNow}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
         >
           <RefreshCw className="w-4 h-4 text-teal-700" />
           {lang === 'ar' ? 'فحص التنبيهات الآن' : 'Check alerts now'}
         </button>
         <button
           onClick={markAll}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
         >
           <CheckCheck className="w-4 h-4 text-teal-700" />
           {lang === 'ar' ? 'تحديد الكل كمقروء' : 'Mark All Read'}
@@ -188,7 +205,7 @@ export const NotificationsPage: React.FC = () => {
           <div className="font-bold mb-3">{lang === 'ar' ? 'مقدرناش نحمّل التنبيهات' : 'We could not load the alerts'}</div>
           <button
             onClick={() => { setLoading(true); load(); }}
-            className="px-3.5 py-1.5 rounded-xl bg-white border border-rose-200 text-xs font-bold cursor-pointer"
+            className="px-3.5 py-1.5 min-h-10 rounded-xl bg-white border border-rose-200 text-xs font-bold cursor-pointer"
           >
             {lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}
           </button>
@@ -218,6 +235,11 @@ export const NotificationsPage: React.FC = () => {
             <div className="flex items-center gap-2 mb-2 px-1">
               <span className="text-xs font-bold text-slate-500">{catLabel(g.key)}</span>
               <span className="text-[11px] text-slate-400">({g.items.length})</span>
+              {g.items.some((n) => !n.is_read) && (
+                <span className="text-[11px] font-bold text-rose-600">
+                  {lang === 'ar' ? `${g.items.filter((n) => !n.is_read).length} غير مقروء` : `${g.items.filter((n) => !n.is_read).length} unread`}
+                </span>
+              )}
             </div>
             <div className="space-y-2.5">
         {g.items.map((n) => {
@@ -239,14 +261,14 @@ export const NotificationsPage: React.FC = () => {
                   <div className="font-bold text-sm">{pick(n.title_en, n.title_ar)}</div>
                   <div className="text-xs opacity-90 mt-0.5">{pick(n.message_en, n.message_ar)}</div>
                   <div className="text-[11px] opacity-60 mt-1.5">
-                    {catLabel(n.category)} • {new Date(n.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB')}
+                    {catLabel(n.category)} • <span title={new Date(n.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB')}>{relTime(n.created_at)}</span>
                   </div>
                 </div>
               </div>
               {!n.is_read && (
                 <button
                   onClick={() => markRead(n.id)}
-                  className="px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white border border-slate-200 text-[11px] font-bold text-slate-700 shrink-0 cursor-pointer"
+                  className="px-2.5 py-1 min-h-10 rounded-lg bg-white/80 hover:bg-white border border-slate-200 text-[11px] font-bold text-slate-700 shrink-0 cursor-pointer"
                 >
                   {lang === 'ar' ? 'مقروء' : 'Mark read'}
                 </button>

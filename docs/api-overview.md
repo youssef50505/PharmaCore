@@ -157,5 +157,33 @@
 | `GET /api/branches/transfers` | بيرجع تحويلات فرع المستخدم بس لغير المالك | أي مستخدم |
 | `GET /api/health` | بيفحص قاعدة البيانات فعلا | عام |
 
-أخطاء 422 بترجع `detail` نص عربي و`errors` (الحقل، النوع، الرسالة).
+أخطاء 422 بترجع `detail` نص عربي و`errors` (الحقل، النوع، الرسالة). ومن #326: هيدر `Accept-Language: ar|en` بيختار لغة `detail` في راوترات المالك لكل طلب (الواجهة بتبعته حسب لغة التطبيق) — التفاصيل في `docs/backend-i18n-handoff.md`.
+
+## إضافات (#208 - #254)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/setup/state` / `POST /api/setup/bootstrap` | معالج الإعداد الأول (مرة واحدة على قاعدة فاضية) | عام |
+| `POST /api/admin/reset-demo-data` | استعادة بيانات الديمو (403 لو الديمو مقفول) | admin |
+| `PUT /api/payroll/bonus` | بونص شهري يدوي | admin |
+| `GET /api/payroll/payslips` | قسيمة مرتب PDF أو `fmt=xlsx` | admin |
+| `GET /api/users/{id}/salary-history` | تاريخ المرتب | admin |
+| `POST /api/rota/copy` / `POST /api/rota/sync-weekly-off` / `GET /api/rota/compare` | نسخ الجدول، مزامنة يوم الراحة، الجدول مقابل الفعلي | admin |
+| `POST /api/shifts/{id}/cash-out`, `GET .../cash-out-requests` | مصروف من الدرج وطلبات الموافقة | أي دور شغال |
+| `POST /api/cash-out-requests/{id}/approve` / `reject`، `DELETE /api/cash-out-requests/{id}` | موافقة/رفض/إلغاء | admin، والطالب يلغي طلبه |
+| `GET /api/shifts/{id}/summary` | ملخص قفل A4 (شيفت مقفول) | admin |
+| `GET /api/finance/daily-closing` (+ `/export`) | إقفال اليوم | admin |
+| `GET /api/reports/profit-loss` (+ `/export`) | أرباح وخسائر شهرية | admin |
+| `GET /api/kpi/owner` | مؤشرات المالك | admin |
+| `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة | admin |
+
+## إضافات (#255 - )
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/kpi/owner-digest` | موجز المالك اليومي/الأسبوعي: مبيعات ومقارنة، فرق الدرج، نواقص، صلاحيات، موافقات معلقة (`period=daily|weekly`) | admin |
+| `GET /api/admin/system-status` | صحة النظام: حجم القاعدة، آخر نسخة احتياطية، أخطاء آخر 24 ساعة، حالة الـ migrations | admin |
+| `GET /api/admin/diagnostics` | ملف JSON واحد للدعم الفني: إصدارات، إعدادات من غير أسرار، آخر نسخة احتياطية، آخر أخطاء السيرفر، ملخص فحص سلامة البيانات (docs/diagnostics-bundle.md) | admin |
+| `GET /api/admin/data-integrity` | فحص سلامة البيانات (قراءة فقط): يرجّع أعداد وأمثلة IDs للصفوف المشبوهة | admin |
+| `GET /api/admin/export/full` | تصدير كل البيانات ZIP (CSV + manifest)، الاستيراد بسكريبت `import_export_zip.py` | admin |
 

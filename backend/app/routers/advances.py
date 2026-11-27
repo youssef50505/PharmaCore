@@ -7,7 +7,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
-from ..database import get_db
+from ..database import WRITE_LOCK, get_db
+from ..dedupe import pg_serialize, window_start
+from .. import dedupe as _dd
 from ..models import AdvanceInstallment, EmployeeAdvance, User
 from ..security import log_audit, require_roles
 from ..services import D, money_float, money_round
@@ -19,7 +21,7 @@ MAX_INSTALLMENTS = 60
 
 class AdvanceCreate(BaseModel):
     user_id: int
-    amount: float = Field(gt=0, le=10_000_000)
+    amount: float = Field(gt=0, le=10_000_000, allow_inf_nan=False)
     advance_date: date
     installments: int = Field(default=1, ge=1, le=MAX_INSTALLMENTS)
     note: str = Field(default="", max_length=255)
@@ -73,6 +75,21 @@ def create_advance(payload: AdvanceCreate, request: Request, db: Session = Depen
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found.")
     total = money_round(D(payload.amount))
+    with WRITE_LOCK:
+        pg_serialize(db, f"advance:{current_user.id}:{emp.id}")
+        # A double-click or a retry within a few seconds returns the advance the first request made.
+        dup = (db.query(EmployeeAdvance)
+               .filter(EmployeeAdvance.user_id == emp.id, EmployeeAdvance.amount == money_float(total), EmployeeAdvance.advance_date == payload.advance_date,
+                       EmployeeAdvance.installments == payload.installments, EmployeeAdvance.note == payload.note.strip(),
+                       EmployeeAdvance.created_by == current_user.id, EmployeeAdvance.status != "cancelled",
+                       EmployeeAdvance.created_at >= _dd.window_start())
+               .order_by(EmployeeAdvance.id.desc()).first())
+        if dup:
+            return _row(_load(db, dup.id))
+        return _create_advance_locked(db, request, current_user, emp, payload, total)
+
+
+def _create_advance_locked(db, request, current_user, emp, payload, total):
     adv = EmployeeAdvance(user_id=emp.id, amount=money_float(total), advance_date=payload.advance_date, note=payload.note.strip(),
                           installments=payload.installments, created_by=current_user.id)
     db.add(adv)

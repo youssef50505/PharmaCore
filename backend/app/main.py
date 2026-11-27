@@ -10,21 +10,21 @@ from starlette.concurrency import run_in_threadpool
 
 from .backups import run_scheduled_backup_if_due
 from .errors import register_error_handlers
+from .requestctx import RequestContextMiddleware, current_request_id
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
 from .routers import admin, advances, attendance_report, core, leaves, operations, owner_kpi, quick_switch, rota, session_hours, sessions_api, setup, shifts
-from .routers import daily_closing
+from .routers import daily_closing, data_export as data_export_router, system_status as system_status_router
 from .routers import report_extras
 from .security import branch_scope
-from .config_checks import deployment_warnings
+from .config_checks import blocking_config_errors, deployment_warnings, strict_enabled
+from .logging_setup import configure_logging
+from .system_status import record_server_error
 from .seed import _demo_enabled, seed_database
 
 BACKUP_SCHEDULER_TICK_SECONDS = 900
 
-logging.basicConfig(
-    level=os.getenv("PHARMACORE_LOG_LEVEL", "INFO").upper(),
-    format="%(asctime)s %(levelname)s %(name)s %(message)s",
-)
+configure_logging()
 logger = logging.getLogger("pharmacore")
 
 
@@ -64,7 +64,7 @@ def _apply_safe_sqlite_migrations():
         "expenses": [("session_id", "INTEGER")],
         "supplier_payments": [("session_id", "INTEGER")],
         "stock_movements": [("session_id", "INTEGER")],
-        "audit_logs": [("session_id", "INTEGER")],
+        "audit_logs": [("session_id", "INTEGER"), ("branch_id", "INTEGER")],
         "attendance": [("source", "VARCHAR(12) DEFAULT 'manual'"), ("session_id", "INTEGER")],
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
         "leaves": [("hours", "FLOAT")],
@@ -130,6 +130,14 @@ def _merge_old_roles():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    problems = blocking_config_errors(
+        IS_SQLITE, _demo_enabled(), os.getenv("PHARMACORE_SECRET_KEY", ""), os.getenv("PHARMACORE_ADMIN_PASSWORD", ""),
+        os.getenv("PHARMACORE_LOG_LEVEL", ""), strict_enabled(os.getenv("PHARMACORE_STRICT_CONFIG")),
+    )
+    if problems:
+        for p_ in problems:
+            logger.error("CONFIG ERROR: %s", p_)
+        raise RuntimeError("Refusing to start (PHARMACORE_STRICT_CONFIG=1): " + " | ".join(problems))
     Base.metadata.create_all(bind=engine)
     _apply_safe_sqlite_migrations()
     _merge_old_roles()
@@ -143,19 +151,25 @@ async def lifespan(app: FastAPI):
         "sqlite" if IS_SQLITE else "postgresql",
         os.getenv("PHARMACORE_DEMO_DATA", "1"),
         len(allowed_origins),
-        "on" if IS_SQLITE else "off",
+        "on",
     )
     for warning in deployment_warnings(IS_SQLITE, _demo_enabled(), allowed_origins):
         logger.warning("CONFIG WARNING: %s", warning)
-    scheduler = asyncio.create_task(_backup_scheduler()) if IS_SQLITE else None
+    scheduler = asyncio.create_task(_backup_scheduler())  # self-gating: PostgreSQL needs pg_dump installed
     sweeper = asyncio.create_task(_session_sweeper()) if SESSION_SWEEP_SECONDS > 0 else None
     try:
         yield
     finally:
-        if scheduler:
-            scheduler.cancel()
-        if sweeper:
-            sweeper.cancel()
+        # Graceful shutdown: stop the background loops, wait for them to actually finish (a backup
+        # tick running in a worker thread is not abandoned half way by the cancel), then release
+        # every pooled database connection.
+        background = [t for t in (scheduler, sweeper) if t]
+        for task in background:
+            task.cancel()
+        if background:
+            await asyncio.gather(*background, return_exceptions=True)
+        engine.dispose()
+        logger.info("PharmaCore stopped cleanly")
 
 
 app = FastAPI(
@@ -179,9 +193,23 @@ app.add_middleware(
 )
 
 app.add_middleware(SessionAttributionMiddleware)
+app.add_middleware(RequestContextMiddleware)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Baseline browser protections on every response, errors included."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
+
 app.include_router(core.router, dependencies=[Depends(branch_scope)])
 app.include_router(operations.router, dependencies=[Depends(branch_scope)])
 app.include_router(admin.router, dependencies=[Depends(branch_scope)])
+app.include_router(system_status_router.router, dependencies=[Depends(branch_scope)])
+app.include_router(data_export_router.router, dependencies=[Depends(branch_scope)])
 app.include_router(shifts.router, dependencies=[Depends(branch_scope)])
 app.include_router(daily_closing.router, dependencies=[Depends(branch_scope)])
 app.include_router(report_extras.router, dependencies=[Depends(branch_scope)])
@@ -203,8 +231,12 @@ register_error_handlers(app)
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Every API error answers JSON. The traceback goes to the server log, never to the client."""
-    logger.exception("unhandled error on %s %s", request.method, request.url.path)
-    return JSONResponse(status_code=500, content={"detail": "Internal server error. Please try again."})
+    logger.exception("unhandled error on %s %s rid=%s", request.method, request.url.path, current_request_id())
+    record_server_error(request.method, request.url.path, current_request_id(), exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "حصلت خطأ في السيرفر. حاول تاني. (Internal server error)", "request_id": current_request_id()},
+    )
 
 
 @app.get("/api/health")

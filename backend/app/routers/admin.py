@@ -6,15 +6,17 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from pydantic import BaseModel
 
 from ..backups import (
-    BACKUP_SUFFIXES, DUMP_SUFFIX, consistent_backup, create_backup_file, inspect_backup,
-    list_backup_files, live_sqlite_path, pg_dump_to, pg_restore_from, pg_tools_available,
+    BACKUP_SUFFIXES, DUMP_SUFFIX, backup_kind, consistent_backup, create_backup_file,
+    encrypt_backup, inspect_backup, list_backup_files, live_sqlite_path, materialize_backup,
+    pg_dump_to, pg_restore_from, pg_tools_available,
 )
+from ..dedupe import pg_serialize, window_start
 from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
     Attendance,
@@ -62,7 +64,7 @@ from ..permissions import (
 )
 from ..settings_rules import audit_summary, validate_settings
 from ..alerts import MUTABLE_CATEGORIES, get_muted, scan_alerts, scan_if_due, set_muted, visible_notifications as _visible_notifications
-from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
+from ..security import get_current_user, hash_password, in_own_branch, log_audit, require_capability, require_roles
 from ..services import (
     D,
     get_settings_dict,
@@ -215,13 +217,16 @@ def finance_summary(
     }
 
 
-def _check_expense(db: Session, payload: ExpenseCreate) -> None:
+def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional[int] = None) -> None:
     if payload.category not in EXPENSE_CATEGORIES:
         raise HTTPException(status_code=400, detail="Unknown expense category")
     if payload.payment_method not in EXPENSE_PAYMENT_METHODS:
         raise HTTPException(status_code=400, detail="Unknown payment method")
-    if not db.query(Branch).filter(Branch.id == payload.branch_id).first():
+    br = db.query(Branch).filter(Branch.id == payload.branch_id).first()
+    if not br:
         raise HTTPException(status_code=404, detail="Branch not found")
+    if not br.is_active and payload.branch_id != keep_branch_id:
+        raise HTTPException(status_code=400, detail="هذا الفرع موقوف. مينفعش تتسجل عليه مصروفات جديدة. (Branch is deactivated.)")
     if payload.expense_date and payload.expense_date > date.today() + timedelta(days=1):
         raise HTTPException(status_code=400, detail="Expense date is in the future")
 
@@ -233,21 +238,33 @@ def create_expense(
     current_user: User = Depends(require_capability("finance")),
 ):
     _check_expense(db, payload)
-    exp = Expense(
-        branch_id=payload.branch_id,
-        category=payload.category,
-        description=payload.description.strip(),
-        amount=money_float(D(payload.amount)),
-        payment_method=payload.payment_method,
-        expense_date=payload.expense_date or date.today(),
-        reference_no=payload.reference_no,
-        recorded_by=current_user.id,
-    )
-    db.add(exp)
-    db.flush()
-    log_audit(db, "EXPENSE_RECORDED", "expense", str(exp.id), f"{exp.category}: {exp.amount:.2f} EGP", user=current_user)
-    db.commit()
-    return {"id": exp.id, "amount": exp.amount}
+    with WRITE_LOCK:
+        pg_serialize(db, f"expense:{current_user.id}:{payload.branch_id}")
+        # A double-click or a retry within a few seconds returns the expense the first request made.
+        dup = (db.query(Expense)
+               .filter(Expense.branch_id == payload.branch_id, Expense.category == payload.category,
+                       Expense.description == payload.description.strip(), Expense.amount == money_float(D(payload.amount)),
+                       Expense.payment_method == payload.payment_method, Expense.reference_no == payload.reference_no,
+                       Expense.expense_date == (payload.expense_date or date.today()), Expense.recorded_by == current_user.id,
+                       Expense.created_at >= window_start())
+               .order_by(Expense.id.desc()).first())
+        if dup:
+            return {"id": dup.id, "amount": dup.amount}
+        exp = Expense(
+            branch_id=payload.branch_id,
+            category=payload.category,
+            description=payload.description.strip(),
+            amount=money_float(D(payload.amount)),
+            payment_method=payload.payment_method,
+            expense_date=payload.expense_date or date.today(),
+            reference_no=payload.reference_no,
+            recorded_by=current_user.id,
+        )
+        db.add(exp)
+        db.flush()
+        log_audit(db, "EXPENSE_RECORDED", "expense", str(exp.id), f"{exp.category}: {exp.amount:.2f} EGP", user=current_user)
+        db.commit()
+        return {"id": exp.id, "amount": exp.amount}
 
 
 @router.put("/api/finance/expenses/{expense_id}")
@@ -258,9 +275,9 @@ def update_expense(
     current_user: User = Depends(require_capability("finance")),
 ):
     exp = db.query(Expense).filter(Expense.id == expense_id).first()
-    if not exp or exp.category == "supplier_payment":
+    if not exp or exp.category == "supplier_payment" or not in_own_branch(current_user, exp.branch_id):
         raise HTTPException(status_code=404, detail="Expense not found")
-    _check_expense(db, payload)
+    _check_expense(db, payload, keep_branch_id=exp.branch_id)
     before = f"{exp.category} {exp.amount:.2f} {exp.expense_date}"
     exp.branch_id = payload.branch_id
     exp.category = payload.category
@@ -281,7 +298,7 @@ def delete_expense(
     current_user: User = Depends(require_capability("finance")),
 ):
     exp = db.query(Expense).filter(Expense.id == expense_id).first()
-    if not exp or exp.category == "supplier_payment":
+    if not exp or exp.category == "supplier_payment" or not in_own_branch(current_user, exp.branch_id):
         raise HTTPException(status_code=404, detail="Expense not found")
     log_audit(db, "EXPENSE_DELETED", "expense", str(exp.id), f"{exp.category} {exp.amount:.2f} {exp.expense_date} {exp.description}", user=current_user)
     db.delete(exp)
@@ -366,8 +383,12 @@ def create_user(
         raise HTTPException(status_code=400, detail="Username already exists.")
     if not valid_role(payload.role):
         raise HTTPException(status_code=400, detail="Unknown role.")
-    if payload.branch_id is not None and not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
-        raise HTTPException(status_code=400, detail="Branch not found.")
+    if payload.branch_id is not None:
+        br = db.query(Branch).filter(Branch.id == payload.branch_id).first()
+        if not br:
+            raise HTTPException(status_code=400, detail="Branch not found.")
+        if not br.is_active:
+            raise HTTPException(status_code=400, detail="هذا الفرع موقوف. فعّله أولاً قبل إضافة موظفين له. (Branch is deactivated.)")
     # manage_staff is scoped: only the owner creates owner accounts or works across branches.
     # A non-owner manager creates staff inside his own branch only.
     branch_id = payload.branch_id
@@ -396,7 +417,7 @@ def create_user(
     db.flush()
     if u.salary:
         db.add(SalaryHistory(user_id=u.id, old_salary=None, new_salary=u.salary, reason="Starting salary", changed_by=current_user.id))
-    log_audit(db, "USER_CREATED", "user", str(u.id), f"Created user {u.username} ({u.role})", user=current_user)
+    log_audit(db, "USER_CREATED", "user", str(u.id), f"Created user {u.username} ({u.role}), branch {u.branch_id}, salary {u.salary or 0}", user=current_user)
     db.commit()
     return {"id": u.id, "username": u.username}
 
@@ -433,8 +454,12 @@ def update_user(
     data = payload.model_dump(exclude_unset=True)
     if "role" in data and not valid_role(data["role"]):
         raise HTTPException(status_code=400, detail="Unknown role.")
-    if data.get("branch_id") is not None and not db.query(Branch.id).filter(Branch.id == data["branch_id"]).first():
-        raise HTTPException(status_code=400, detail="Branch not found.")
+    if data.get("branch_id") is not None:
+        br = db.query(Branch).filter(Branch.id == data["branch_id"]).first()
+        if not br:
+            raise HTTPException(status_code=400, detail="Branch not found.")
+        if not br.is_active and br.id != u.branch_id:
+            raise HTTPException(status_code=400, detail="هذا الفرع موقوف. فعّله أولاً قبل نقل موظفين له. (Branch is deactivated.)")
     if not is_owner(current_user):
         # A non-owner manager edits only his own branch's staff: never an owner account,
         # never a promotion to owner, never a move to another branch.
@@ -479,6 +504,25 @@ def update_user(
     if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
         db.add(SalaryHistory(user_id=u.id, old_salary=u.salary, new_salary=money_float(D(data["salary"])), reason=salary_reason, changed_by=current_user.id))
     changes = [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
+    # Pay and privilege changes get their own audit entries (warning level) so they can be found
+    # and filtered without reading every USER_UPDATED line.
+    if "role" in data and data["role"] != u.role:
+        log_audit(db, "USER_ROLE_CHANGED", "user", str(u.id),
+                  f"{current_user.username} changed the role of {u.username}: {u.role} -> {data['role']}",
+                  user=current_user, severity="warning")
+    if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
+        log_audit(db, "USER_SALARY_CHANGED", "user", str(u.id),
+                  f"{current_user.username} changed the salary of {u.username}: {u.salary or 0} -> {data['salary']}"
+                  + (f" ({salary_reason})" if salary_reason else ""),
+                  user=current_user, severity="warning")
+    if data.get("is_active") is not None and bool(data["is_active"]) != bool(u.is_active):
+        log_audit(db, "USER_REACTIVATED" if data["is_active"] else "USER_DEACTIVATED", "user", str(u.id),
+                  f"{current_user.username} {'reactivated' if data['is_active'] else 'deactivated'} {u.username} (branch {u.branch_id}): active {bool(u.is_active)} -> {bool(data['is_active'])}",
+                  user=current_user, severity="warning")
+    if data.get("branch_id") is not None and data["branch_id"] != u.branch_id:
+        log_audit(db, "USER_BRANCH_CHANGED", "user", str(u.id),
+                  f"{current_user.username} moved {u.username}: branch {u.branch_id} -> {data['branch_id']}",
+                  user=current_user, severity="warning")
     for k, v in data.items():
         setattr(u, k, v)
     detail = f"Updated user {u.username}" + (": " + "; ".join(changes) if changes else f": {', '.join(sorted(data)) or 'no field changes'}")
@@ -511,6 +555,7 @@ def update_user_permissions(
         other_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != u.id).count()
         if other_admins == 0:
             raise HTTPException(status_code=400, detail="The only active admin must keep staff management.")
+    old_perms = f"allow={_safe_json_list(u.perm_allow)} deny={_safe_json_list(u.perm_deny)}"
     u.perm_allow = json.dumps(allow)
     u.perm_deny = json.dumps(deny)
     log_audit(
@@ -518,11 +563,19 @@ def update_user_permissions(
         "PERMISSIONS_UPDATED",
         "user",
         str(u.id),
-        f"Permissions for {u.username}: allow={allow} deny={deny}",
+        f"Permissions for {u.username}: {old_perms} -> allow={allow} deny={deny}",
         user=current_user,
     )
     db.commit()
     return {"id": u.id, "username": u.username, "perm_allow": allow, "perm_deny": deny}
+
+
+def _safe_json_list(raw) -> list:
+    try:
+        v = json.loads(raw or "[]")
+        return v if isinstance(v, list) else []
+    except (TypeError, ValueError):
+        return []
 
 
 def _hours(a: Attendance) -> float:
@@ -866,7 +919,9 @@ def reports_analytics(
     sales_q = in_period(db.query(Sale).filter(Sale.status == "completed"))
     if branch_id:
         sales_q = sales_q.filter(Sale.branch_id == branch_id)
-    sales = sales_q.all()
+    # Only the three columns the totals and the daily series need: loading whole Sale rows made
+    # the all-time report hydrate every sale as an ORM object (seconds at 200k sales).
+    sales = sales_q.with_entities(Sale.total_amount, Sale.total_cost, Sale.created_at).all()
 
     med_perf_q = in_period(
         db.query(
@@ -1147,6 +1202,8 @@ def expiry_by_branch(
             t["near_batches"] += 1
     rows = []
     for br in db.query(Branch).order_by(Branch.id).all():
+        if not in_own_branch(current_user, br.id):
+            continue  # an inventory manager sees his own branch only; the owner sees all
         t = per.get(br.id, zero())
         rows.append({
             "branch_id": br.id, "name_en": br.name_en, "name_ar": br.name_ar,
@@ -1750,10 +1807,12 @@ def update_branch(
         if units:
             raise HTTPException(status_code=400, detail=f"لا يمكن إيقاف فرع به مخزون ({int(units)} وحدة). حوّل المخزون لفرع آخر أولاً.")
     changed = {k: v for k, v in data.items() if v is not None and getattr(b, k) != v}
+    diff = "; ".join(f"{k}: {getattr(b, k)} -> {changed[k]}" for k in sorted(changed))
     for k, v in changed.items():
         setattr(b, k, v)
     if changed:
-        log_audit(db, "BRANCH_UPDATED", "branch", str(b.id), f"Updated branch {b.name_en}: {', '.join(sorted(changed))}", user=current_user)
+        log_audit(db, "BRANCH_UPDATED", "branch", str(b.id), f"Updated branch {b.name_en}: {diff}"[:2000], user=current_user,
+                  severity="warning" if "is_active" in changed else "info")
     db.commit()
     return {"id": b.id, "code": b.code, "is_active": b.is_active, "changed": sorted(changed)}
 
@@ -1898,9 +1957,11 @@ AUDIT_GROUPS = {
     "prices": ("MEDICINE_PRICE",),
     "staff": ("USER_", "PASSWORD_", "LOGIN_"),
     "sessions": ("SESSION_",),
-    "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "PO_"),
+    "cashouts": ("SHIFT_CASH_OUT",),
+    "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "SUPPLIER_RETURN", "PO_", "ADVANCE_", "PAYROLL_BONUS"),
     "drivers": ("DRIVER_",),
     "attendance": ("ATTENDANCE_",),
+    "denied": ("ACCESS_DENIED",),
 }
 
 
@@ -1923,7 +1984,6 @@ def _audit_filtered_query(
     if group:
         if group not in AUDIT_GROUPS:
             raise HTTPException(status_code=400, detail="Unknown group")
-        from sqlalchemy import or_
         qry = qry.filter(or_(*[AuditLog.action.like(p + "%") for p in AUDIT_GROUPS[group]]))
     if username:
         qry = qry.filter(AuditLog.username == username)
@@ -1939,7 +1999,9 @@ def _audit_filtered_query(
     if date_to:
         qry = qry.filter(AuditLog.created_at < datetime.combine(date_to + timedelta(days=1), datetime.min.time()))
     if branch_id:
-        qry = qry.join(User, AuditLog.user_id == User.id).filter(User.branch_id == branch_id)
+        qry = qry.outerjoin(User, AuditLog.user_id == User.id).filter(
+            or_(AuditLog.branch_id == branch_id, and_(AuditLog.branch_id.is_(None), User.branch_id == branch_id))
+        )
     if before_id:
         qry = qry.filter(AuditLog.id < before_id)
     return qry.order_by(AuditLog.id.desc())
@@ -1967,6 +2029,7 @@ def list_audit_logs(
             "id": l.id,
             "username": l.username,
             "session_id": l.session_id,
+            "branch_id": l.branch_id,
             "action": l.action,
             "entity_type": l.entity_type,
             "entity_id": l.entity_id,
@@ -1991,18 +2054,19 @@ def export_audit_logs(
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
     branch_id: Optional[int] = Query(default=None),
+    session_id: Optional[int] = Query(default=None),
     limit: int = Query(default=5000, ge=1, le=20000),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
     """Download the audit trail (same filters as the viewer) as CSV or Excel. Admin only."""
-    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None).limit(limit).all()
+    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None, session_id).limit(limit).all()
     ar = lang == "ar"
     sev_labels = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
     headers = (
-        ["التاريخ", "المستخدم", "الإجراء", "النوع", "العنصر", "الخطورة", "التفاصيل", "IP"]
+        ["التاريخ", "المستخدم", "الإجراء", "النوع", "العنصر", "الخطورة", "التفاصيل", "IP", "الجلسة", "الفرع"]
         if ar
-        else ["Date", "User", "Action", "Entity Type", "Entity ID", "Severity", "Details", "IP"]
+        else ["Date", "User", "Action", "Entity Type", "Entity ID", "Severity", "Details", "IP", "Session", "Branch"]
     )
     rows = [
         [
@@ -2014,6 +2078,8 @@ def export_audit_logs(
             (sev_labels.get(l.severity, l.severity) if ar else l.severity),
             l.details,
             l.ip_address,
+            l.session_id if l.session_id is not None else "",
+            l.branch_id if l.branch_id is not None else "",
         ]
         for l in logs
     ]
@@ -2061,7 +2127,10 @@ def create_backup(
             raise HTTPException(status_code=404, detail="SQLite database file not found.")
         except RuntimeError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
-        log_audit(db, "DATABASE_BACKUP", "system", dest.name, f"Created consistent backup {dest.name}", user=current_user)
+        detail = f"Created consistent backup {dest.name}"
+        if dest.name.endswith(".enc"):
+            detail += " (encrypted at rest)"
+        log_audit(db, "DATABASE_BACKUP", "system", dest.name, detail, user=current_user)
         db.commit()
         return {"filename": dest.name, "size_kb": round(dest.stat().st_size / 1024, 1)}
 
@@ -2073,12 +2142,22 @@ def download_backup(
 ):
     safe_name = Path(filename).name
     target = BACKUP_DIR / safe_name
-    if not target.exists() or target.suffix not in BACKUP_SUFFIXES:
+    if not target.exists() or backup_kind(safe_name) is None:
         raise HTTPException(status_code=404, detail="Backup file not found.")
+    try:
+        real, is_temp = materialize_backup(target)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    try:
+        content = real.read_bytes()
+    finally:
+        if is_temp:
+            real.unlink()
+    download_name = safe_name[:-4] if safe_name.endswith(".enc") else safe_name
     return Response(
-        content=target.read_bytes(),
+        content=content,
         media_type="application/octet-stream",
-        headers={"Content-Disposition": f"attachment; filename={safe_name}"},
+        headers={"Content-Disposition": f"attachment; filename={download_name}"},
     )
 
 
@@ -2096,7 +2175,7 @@ def restore_dry_run(
     """Inspect a snapshot the way a restore would, without touching the live database."""
     safe_name = Path(filename).name
     source = BACKUP_DIR / safe_name
-    if not source.exists() or source.suffix not in BACKUP_SUFFIXES:
+    if not source.exists() or backup_kind(safe_name) is None:
         raise HTTPException(status_code=404, detail="Backup file not found.")
     try:
         report = inspect_backup(source)
@@ -2125,7 +2204,8 @@ def restore_backup(
             detail=f"confirmation_required: restoring replaces the whole database. Send {{\"confirm\": \"{safe_name}\"}} to proceed.",
         )
     source = BACKUP_DIR / safe_name
-    if not source.exists() or source.suffix not in BACKUP_SUFFIXES:
+    kind = backup_kind(safe_name)
+    if not source.exists() or kind is None:
         raise HTTPException(status_code=404, detail="Backup file not found.")
 
     # Deep-check the file before overwriting the live database (header, integrity, core tables)
@@ -2135,50 +2215,68 @@ def restore_backup(
         raise HTTPException(status_code=400, detail=str(exc))
 
     live_path = live_sqlite_path()
-    if source.suffix == DUMP_SUFFIX:
-        if live_path is not None:
-            raise HTTPException(status_code=400, detail="This is a PostgreSQL backup; the server is running on SQLite.")
-        if not pg_tools_available():
-            raise HTTPException(status_code=400, detail="pg_restore is not installed on this server.")
-        with WRITE_LOCK:
-            ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}{DUMP_SUFFIX}"
-            db.close()
-            engine.dispose()
-            try:
-                pg_dump_to(safety_path)
-                pg_restore_from(source)
-            except RuntimeError as exc:
-                raise HTTPException(status_code=500, detail=str(exc))
-    else:
-        if live_path is None:
-            raise HTTPException(status_code=400, detail="This is a SQLite backup; the server is running on PostgreSQL.")
-        with WRITE_LOCK:
-            ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}.db"
-            if live_path.exists():
-                consistent_backup(live_path, safety_path)
+    plain_source, is_temp = materialize_backup(source)  # already validated above, cannot raise
+    try:
+        if kind == DUMP_SUFFIX:
+            if live_path is not None:
+                raise HTTPException(status_code=400, detail="This is a PostgreSQL backup; the server is running on SQLite.")
+            if not pg_tools_available():
+                raise HTTPException(status_code=400, detail="pg_restore is not installed on this server.")
+            with WRITE_LOCK:
+                ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}{DUMP_SUFFIX}"
+                db.close()
+                engine.dispose()
+                try:
+                    pg_dump_to(safety_path)
+                    safety_path = encrypt_backup(safety_path)
+                    pg_restore_from(plain_source)
+                except RuntimeError as exc:
+                    raise HTTPException(status_code=500, detail=str(exc))
+        else:
+            if live_path is None:
+                raise HTTPException(status_code=400, detail="This is a SQLite backup; the server is running on PostgreSQL.")
+            with WRITE_LOCK:
+                ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}.db"
+                if live_path.exists():
+                    consistent_backup(live_path, safety_path)
+                    safety_path = encrypt_backup(safety_path)
 
-            db.close()
-            engine.dispose()
-            # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
-            for sidecar in (Path(f"{live_path}-wal"), Path(f"{live_path}-shm")):
-                if sidecar.exists():
-                    try:
-                        sidecar.unlink()
-                    except OSError:
-                        pass
-            consistent_backup(source, live_path)
+                db.close()
+                engine.dispose()
+                # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
+                for sidecar in (Path(f"{live_path}-wal"), Path(f"{live_path}-shm")):
+                    if sidecar.exists():
+                        try:
+                            sidecar.unlink()
+                        except OSError:
+                            pass
+                consistent_backup(plain_source, live_path)
+    finally:
+        if is_temp:
+            try:
+                plain_source.unlink()
+            except OSError:
+                pass
 
     # The restore replaced the database, so the audit entry is written into the restored one.
     fresh = SessionLocal()
     try:
+        # Tokens signed before the restore may point at accounts the backup changed or removed.
+        # Bumping every token_version ends all earlier sessions (the owner signs in again).
+        ended = "all earlier sessions ended"
+        try:
+            fresh.execute(User.__table__.update().values(token_version=User.__table__.c.token_version + 1))
+        except Exception:
+            fresh.rollback()  # a very old backup without the column: its tokens cannot match anyway
+            ended = "sessions could not be ended automatically (old backup schema)"
         log_audit(
             fresh,
             "DATABASE_RESTORED",
             "system",
             safe_name,
-            f"{current_user.username} restored backup {safe_name}; previous database kept as {safety_path.name}",
+            f"{current_user.username} restored backup {safe_name}; previous database kept as {safety_path.name}; {ended}",
             username=current_user.username,
             severity="critical",
         )

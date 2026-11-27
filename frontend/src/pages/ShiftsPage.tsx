@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Wallet, PlayCircle, Lock, Repeat, Printer, ReceiptText } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { LoadError } from '../components/LoadError';
+import { SkeletonList } from '../components/Skeleton';
 
 const methodLabel: Record<string, { en: string; ar: string }> = {
   cash: { en: 'Cash', ar: 'كاش' },
@@ -40,25 +42,36 @@ export const ShiftsPage: React.FC = () => {
   const [rejectNote, setRejectNote] = useState<Record<number, string>>({});
 
   const qs = isOwner && selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  const retry = () => { setErr(''); setTick((t) => t + 1); };
   const load = async () => {
     try {
+      setErr('');
       const [c, h] = await Promise.all([apiRequest<any>(`/api/shifts/current${qs}`), apiRequest<any[]>(`/api/shifts${qs}`)]);
       setCur(c);
       setHistory(h);
     } catch (e: any) {
-      notify(e.message, 'error');
+      setErr(e?.message || 'load failed');
+    } finally {
+      setLoading(false);
     }
   };
   useEffect(() => {
     load();
-  }, [selectedBranchId]);
+  }, [selectedBranchId, tick]);
   useEffect(() => {
     // only roles that may list staff ask for the list (the others would get 403)
     if (!user?.permissions?.view_staff || !user?.permissions?.close_shift) return;
     apiRequest<any[]>('/api/users').then((u) => setStaff(u.filter((x) => x.is_active !== false))).catch(() => setStaff([]));
   }, [user?.permissions?.view_staff, user?.permissions?.close_shift]);
 
+  const busyRef = useRef(false);
   const act = async (fn: () => Promise<any>, okIn: string | ((r: any) => string), extra?: (r: any) => string) => {
+    // ref guard: a second activation in the same tick (double-click, Enter key) must not fire twice
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const res = await fn();
@@ -83,6 +96,7 @@ export const ShiftsPage: React.FC = () => {
         notify(ar ? 'الدرج مش مطابق. اكتب السبب.' : 'The drawer does not match. Write the reason.', 'error');
       } else notify(e.message, 'error');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -102,6 +116,8 @@ export const ShiftsPage: React.FC = () => {
         <h3 className="font-bold text-slate-900 flex items-center gap-2"><Wallet className="w-5 h-5 text-teal-700" />{ar ? 'الشفت والدرج' : 'Shift & Cash Drawer'}</h3>
         <p className="text-xs text-slate-500">{ar ? 'افتح الشفت، وفي آخره عدّ الدرج واقفل' : 'Open the shift, count the drawer at the end and close it'}</p>
       </div>
+      {err && <LoadError onRetry={retry} />}
+      {!err && loading && !cur && <SkeletonList label={ar ? 'جاري تحميل الشفت' : 'Loading shift'} />}
 
       {summary && <div data-testid="close-summary" className="rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-semibold p-4">{summary}</div>}
 
@@ -112,9 +128,9 @@ export const ShiftsPage: React.FC = () => {
             <div className="flex items-end gap-3 flex-wrap">
               <label className="text-xs text-slate-500">
                 {ar ? 'الكاش في الدرج عند الفتح (ج.م)' : 'Cash in the drawer at opening (EGP)'}
-                <input type="number" min={0} step="0.01" value={opening} onChange={(e) => setOpening(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
+                <input max={100000000} inputMode="decimal" type="number" min={0} step="0.01" value={opening} onChange={(e) => setOpening(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
               </label>
-              <button disabled={busy} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: Number(opening || 0), branch_id: cur?.branch_id, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+              <button disabled={busy} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: Number(opening || 0), branch_id: cur?.branch_id, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
                 <PlayCircle className="w-4 h-4" />{ar ? 'فتح الشفت' : 'Open shift'}
               </button>
               {staff.length > 0 && (
@@ -122,8 +138,8 @@ export const ShiftsPage: React.FC = () => {
                   <div className="text-xs text-slate-500 mb-1">{ar ? 'الموظفين في الشفت (أنت المسؤول)' : 'Staff in this shift (you are responsible)'}</div>
                   <div className="flex flex-wrap gap-2">
                     {staff.filter((u) => u.role !== 'admin').map((u) => (
-                      <label key={u.id} className={`px-3 py-1.5 rounded-full border text-xs cursor-pointer ${members.includes(u.id) ? 'bg-teal-700 text-white border-teal-700' : 'bg-white border-slate-200'}`}>
-                        <input type="checkbox" className="hidden" checked={members.includes(u.id)} onChange={() => setMembers(members.includes(u.id) ? members.filter((x) => x !== u.id) : [...members, u.id])} />
+                      <label key={u.id} className={`px-3 py-1.5 rounded-full border text-xs cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-teal-600 has-[:focus-visible]:ring-offset-1 ${members.includes(u.id) ? 'bg-teal-700 text-white border-teal-700' : 'bg-white border-slate-200'}`}>
+                        <input type="checkbox" className="sr-only" checked={members.includes(u.id)} onChange={() => setMembers(members.includes(u.id) ? members.filter((x) => x !== u.id) : [...members, u.id])} />
                         {pick(u.full_name_en, u.full_name_ar)}
                       </label>
                     ))}
@@ -190,7 +206,7 @@ export const ShiftsPage: React.FC = () => {
                     <tbody className="divide-y divide-slate-100">
                       {shift.by_person.map((p: any) => (
                         <tr key={p.user_id}>
-                          <td className="px-3 py-2 font-bold whitespace-nowrap">{pick(p.name.en, p.name.ar)} <span className="text-slate-400 font-mono" dir="ltr">{p.session_ids.map((x: number) => `#${x}`).join(' ')}</span></td>
+                          <td className="px-3 py-2 font-bold whitespace-nowrap">{pick(p.name.en, p.name.ar)} <span className="text-slate-500 font-mono" dir="ltr">{p.session_ids.map((x: number) => `#${x}`).join(' ')}</span></td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_sales)}</td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_refunds)}</td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_expenses + p.cash_supplier_payments)}</td>
@@ -218,7 +234,7 @@ export const ShiftsPage: React.FC = () => {
                 </label>
                 <label className="text-xs text-slate-500">
                   {ar ? 'المعدود للتسليم (ج.م)' : 'Drawer count to hand over (EGP)'}
-                  <input type="number" min={0} step="0.01" value={handCounted} onChange={(e) => setHandCounted(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-40" />
+                  <input max={100000000} inputMode="decimal" type="number" min={0} step="0.01" value={handCounted} onChange={(e) => setHandCounted(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-40" />
                 </label>
                 <button
                   disabled={busy || handCounted === '' || !handTo}
@@ -253,12 +269,12 @@ export const ShiftsPage: React.FC = () => {
               <div className="font-bold text-sm flex items-center gap-1.5"><ReceiptText className="w-4 h-4 text-amber-600" />{ar ? 'مصروف من الدرج (فاتورة كهرباء، إنترنت...)' : 'Paid from the drawer (electricity, internet...)'}</div>
               <p className="text-xs text-slate-500">{ar ? 'سجّل أي فلوس خرجت من الدرج هنا. بتتخصم من المتوقع فمش هيظهر عجز، وبتتكتب في إيصال القفل والمدير بيشوفها.' : 'Record cash paid out of the drawer here. It lowers the expected cash so no shortage shows, appears on the closing slip, and the owner sees it.'}</p>
               <div className="flex gap-2 flex-wrap items-end">
-                <select aria-label="cash-out category" value={co.category} onChange={(e) => setCo({ ...co, category: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs">
+                <select aria-label={ar ? 'نوع المصروف' : 'Cash-out category'} value={co.category} onChange={(e) => setCo({ ...co, category: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs">
                   {Object.keys(coCats).map((k) => <option key={k} value={k}>{ar ? coCats[k][1] : coCats[k][0]}</option>)}
                 </select>
-                <input aria-label="cash-out description" placeholder={ar ? 'السبب (مثلا فاتورة كهرباء)' : 'Reason (e.g. electricity bill)'} value={co.description} maxLength={255} onChange={(e) => setCo({ ...co, description: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs flex-1 min-w-[160px]" />
-                <input aria-label="cash-out amount" type="number" min={0} step="0.01" placeholder={ar ? 'المبلغ' : 'Amount'} value={co.amount} onChange={(e) => setCo({ ...co, amount: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-28" />
-                <input aria-label="cash-out receipt" placeholder={ar ? 'رقم الإيصال' : 'Receipt no.'} value={co.reference_no} maxLength={80} onChange={(e) => setCo({ ...co, reference_no: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-32" />
+                <input aria-label={ar ? 'سبب المصروف' : 'Cash-out description'} placeholder={ar ? 'السبب (مثلا فاتورة كهرباء)' : 'Reason (e.g. electricity bill)'} value={co.description} maxLength={255} onChange={(e) => setCo({ ...co, description: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs flex-1 min-w-[160px]" />
+                <input max={1000000} inputMode="decimal" aria-label={ar ? 'مبلغ المصروف' : 'Cash-out amount'} type="number" min={0} step="0.01" placeholder={ar ? 'المبلغ' : 'Amount'} value={co.amount} onChange={(e) => setCo({ ...co, amount: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-28" />
+                <input aria-label={ar ? 'رقم الإيصال' : 'Receipt no.'} placeholder={ar ? 'رقم الإيصال' : 'Receipt no.'} value={co.reference_no} maxLength={80} onChange={(e) => setCo({ ...co, reference_no: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-32" />
                 <button
                   disabled={busy || co.description.trim().length < 3 || !(Number(co.amount) > 0)}
                   onClick={() => act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/cash-out`, { method: 'POST', body: JSON.stringify({ category: co.category, description: co.description, amount: Number(co.amount), reference_no: co.reference_no }) }); setCo({ category: co.category, description: '', amount: '', reference_no: '' }); return r; }, (r: any) => r?.pending ? (ar ? `المبلغ فوق ${money(r.threshold)}، اتبعت للمالك للموافقة ومش هيتخصم من المتوقع غير لما يوافق` : `Above ${money(r.threshold)}: sent to the owner for approval, expected cash is unchanged until approved`) : (ar ? 'اتسجل المصروف من الدرج' : 'Drawer payment recorded'))}
@@ -280,7 +296,7 @@ export const ShiftsPage: React.FC = () => {
                       {isOwner ? (
                         <>
                           <button disabled={busy} onClick={() => act(() => apiRequest(`/api/cash-out-requests/${r.id}/approve`, { method: 'POST' }), ar ? 'اتوافق على المصروف' : 'Approved')} className="px-3 py-1 rounded-lg bg-teal-700 text-white font-bold cursor-pointer">{ar ? 'موافقة' : 'Approve'}</button>
-                          <input aria-label="reject reason" placeholder={ar ? 'سبب الرفض' : 'Reason'} value={rejectNote[r.id] || ''} onChange={(e) => setRejectNote({ ...rejectNote, [r.id]: e.target.value })} className="px-2 py-1 rounded-lg border border-slate-200 w-28" />
+                          <input maxLength={255} aria-label={ar ? 'سبب الرفض' : 'Reject reason'} placeholder={ar ? 'سبب الرفض' : 'Reason'} value={rejectNote[r.id] || ''} onChange={(e) => setRejectNote({ ...rejectNote, [r.id]: e.target.value })} className="px-2 py-1 rounded-lg border border-slate-200 w-28" />
                           <button disabled={busy || (rejectNote[r.id] || '').trim().length < 3} onClick={() => act(() => apiRequest(`/api/cash-out-requests/${r.id}/reject`, { method: 'POST', body: JSON.stringify({ note: rejectNote[r.id] }) }), ar ? 'اترفض المصروف' : 'Rejected')} className="px-3 py-1 rounded-lg bg-rose-600 disabled:opacity-50 text-white font-bold cursor-pointer">{ar ? 'رفض' : 'Reject'}</button>
                         </>
                       ) : (
@@ -300,7 +316,7 @@ export const ShiftsPage: React.FC = () => {
                         <td className="py-1.5 text-slate-500">{c.reference_no ? `${ar ? 'إيصال' : 'Receipt'} ${c.reference_no}` : (ar ? 'بدون إيصال' : 'no receipt')}</td>
                         <td className="py-1.5 text-slate-500">{pick(c.by.en, c.by.ar)}</td>
                         <td className="py-1.5 text-end font-bold text-rose-600">{money(c.amount)}</td>
-                        <td className="py-1.5 text-end">{(isOwner || c.by_id === user?.id) && <button onClick={() => window.confirm(ar ? 'إلغاء التسجيل ده؟' : 'Cancel this entry?') && act(() => apiRequest(`/api/shifts/${shift.id}/cash-out/${c.id}`, { method: 'DELETE' }), ar ? 'اتلغى' : 'Cancelled')} className="text-[11px] font-bold text-rose-600 cursor-pointer">{ar ? 'إلغاء' : 'Cancel'}</button>}</td>
+                        <td className="py-1.5 text-end">{(isOwner || c.by_id === user?.id) && <button disabled={busy} onClick={() => window.confirm(ar ? 'إلغاء التسجيل ده؟' : 'Cancel this entry?') && act(() => apiRequest(`/api/shifts/${shift.id}/cash-out/${c.id}`, { method: 'DELETE' }), ar ? 'اتلغى' : 'Cancelled')} className="text-[11px] font-bold text-rose-600 disabled:opacity-50 cursor-pointer">{ar ? 'إلغاء' : 'Cancel'}</button>}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -316,7 +332,7 @@ export const ShiftsPage: React.FC = () => {
               <div className="flex gap-3 flex-wrap items-end">
                 <label className="text-xs text-slate-500">
                   {ar ? 'الكاش المعدود (ج.م)' : 'Counted cash (EGP)'}
-                  <input type="number" min={0} step="0.01" value={counted} onChange={(e) => setCounted(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
+                  <input max={100000000} inputMode="decimal" type="number" min={0} step="0.01" value={counted} onChange={(e) => setCounted(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
                 </label>
                 <label className="text-xs text-slate-500 flex-1 min-w-[180px]">
                   {ar ? 'ملاحظات' : 'Notes'}
@@ -441,9 +457,9 @@ export const ShiftsPage: React.FC = () => {
                     <td className="px-4 py-2 whitespace-nowrap text-end text-slate-600">{money((h.cash_outs || []).reduce((a: number, c: any) => a + c.amount, 0))}</td>
                     <td className="px-4 py-2 text-slate-600">{h.difference_reason || '-'}{h.reopen_reason ? ` • ${ar ? 'اتفتح تاني: ' : 'reopened: '}${h.reopen_reason}` : ''}</td>
                     <td className="px-4 py-2 text-end">
-                      <button className="text-[11px] font-bold text-teal-700 cursor-pointer me-2" data-testid="print-a4" onClick={() => act(async () => { const r = await apiRequest<any>(`/api/shifts/${h.id}/summary`); setSlip(r); return r; }, ar ? 'ملخص القفل جاهز للطباعة' : 'Close summary ready to print')}>{ar ? 'ملخص A4' : 'A4 summary'}</button>
+                      <button disabled={busy} className="text-[11px] font-bold text-teal-700 disabled:opacity-50 cursor-pointer me-2 min-w-10 min-h-10 inline-flex items-center justify-center" data-testid="print-a4" onClick={() => act(async () => { const r = await apiRequest<any>(`/api/shifts/${h.id}/summary`); setSlip(r); return r; }, ar ? 'ملخص القفل جاهز للطباعة' : 'Close summary ready to print')}>{ar ? 'ملخص A4' : 'A4 summary'}</button>
                       {h.can_reopen && (
-                        <button className="text-[11px] font-bold text-rose-600 cursor-pointer" onClick={() => {
+                        <button disabled={busy} className="text-[11px] font-bold text-rose-600 disabled:opacity-50 cursor-pointer min-h-10 inline-flex items-center" onClick={() => {
                           const r = window.prompt(ar ? 'سبب إعادة فتح الشفت المقفول (إجباري):' : 'Reason for reopening this locked shift (required):');
                           if (r && r.trim().length >= 5) act(() => apiRequest(`/api/shifts/${h.id}/reopen`, { method: 'POST', body: JSON.stringify({ reason: r.trim() }) }), ar ? 'اتفتح الشفت' : 'Shift reopened');
                         }}>{ar ? 'إعادة فتح' : 'Reopen'}</button>
@@ -453,7 +469,7 @@ export const ShiftsPage: React.FC = () => {
                 )}
               </tr>
             ))}
-            {history.filter((h) => h.status === 'closed').length === 0 && <tr><td colSpan={8} className="px-4 py-5 text-center text-slate-400">{ar ? 'لا توجد شفتات مقفولة' : 'No closed shifts yet'}</td></tr>}
+            {history.filter((h) => h.status === 'closed').length === 0 && <tr><td colSpan={8} className="px-4 py-5 text-center text-slate-500">{ar ? 'لا توجد شفتات مقفولة' : 'No closed shifts yet'}</td></tr>}
           </tbody>
         </table>
       </div>

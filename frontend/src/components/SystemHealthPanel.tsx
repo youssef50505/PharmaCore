@@ -1,0 +1,181 @@
+import React, { useEffect, useState } from 'react';
+import { Activity, Download, RefreshCw } from 'lucide-react';
+import { apiRequest, apiDownload } from '../api';
+import { useApp } from '../context/AppContext';
+
+export interface SystemStatus {
+  generated_at: string;
+  database: { engine: string; size_mb: number | null };
+  last_backup: { filename: string | null; created_at: string | null; age_hours: number | null; count: number };
+  errors: { server_errors_24h: number; failed_logins_24h: number };
+  migrations: { state: 'up_to_date' | 'pending' | 'not_tracked'; current: string | null; head: string | null; pending: string[] };
+  log_format: string;
+}
+
+type Tone = 'ok' | 'warn' | 'bad' | 'neutral';
+const TONE: Record<Tone, string> = {
+  ok: 'bg-emerald-50 border-emerald-200 text-emerald-800',
+  warn: 'bg-amber-50 border-amber-200 text-amber-800',
+  bad: 'bg-rose-50 border-rose-200 text-rose-800',
+  neutral: 'bg-slate-50 border-slate-200 text-slate-700',
+};
+
+export function backupTone(s: SystemStatus['last_backup']): Tone {
+  if (s.age_hours === null) return 'bad';
+  if (s.age_hours > 24 * 7) return 'bad';
+  if (s.age_hours > 48) return 'warn';
+  return 'ok';
+}
+
+export function backupAgeText(hours: number | null, ar: boolean): string {
+  if (hours === null) return ar ? 'مفيش نسخة احتياطية لحد دلوقتي' : 'No backup yet';
+  if (hours < 1) return ar ? 'من أقل من ساعة' : 'less than an hour ago';
+  if (hours < 48) {
+    const h = Math.round(hours);
+    return ar ? `من ${h} ساعة` : `${h} h ago`;
+  }
+  const d = Math.round(hours / 24);
+  return ar ? `من ${d} يوم` : `${d} days ago`;
+}
+
+export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: number }) {
+  const { lang } = useApp();
+  const ar = lang === 'ar';
+  const [data, setData] = useState<SystemStatus | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagFailed, setDiagFailed] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      setData(await apiRequest<SystemStatus>('/api/admin/system-status'));
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const downloadDiagnostics = async () => {
+    setDiagBusy(true);
+    setDiagFailed(false);
+    try {
+      await apiDownload('/api/admin/diagnostics', 'pharmacore-diagnostics.json');
+    } catch {
+      setDiagFailed(true);
+    } finally {
+      setDiagBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, [refreshKey]);
+
+  const mig = data?.migrations;
+  const cards: { key: string; title: string; value: string; note: string; tone: Tone }[] = data && mig ? [
+    {
+      key: 'db',
+      title: ar ? 'قاعدة البيانات' : 'Database',
+      value: data.database.size_mb === null ? '-' : `${data.database.size_mb.toFixed(2)} MB`,
+      note: data.database.engine === 'postgresql' ? 'PostgreSQL' : 'SQLite',
+      tone: 'neutral',
+    },
+    {
+      key: 'backup',
+      title: ar ? 'آخر نسخة احتياطية' : 'Last backup',
+      value: backupAgeText(data.last_backup.age_hours, ar),
+      note: data.last_backup.count > 0
+        ? (ar ? `${data.last_backup.count} نسخة محفوظة` : `${data.last_backup.count} saved`)
+        : (ar ? 'اضغط "إنشاء نسخة احتياطية الآن"' : 'Use "Create Backup Snapshot Now"'),
+      tone: backupTone(data.last_backup),
+    },
+    {
+      key: 'errors',
+      title: ar ? 'أخطاء السيرفر (٢٤ ساعة)' : 'Server errors (24 h)',
+      value: String(data.errors.server_errors_24h),
+      note: data.errors.server_errors_24h === 0
+        ? (ar ? 'مفيش أخطاء' : 'No errors')
+        : (ar ? 'راجع سجل السيرفر بالـ request id' : 'Check the server log by request id'),
+      tone: data.errors.server_errors_24h === 0 ? 'ok' : 'warn',
+    },
+    {
+      key: 'logins',
+      title: ar ? 'محاولات دخول فاشلة (٢٤ ساعة)' : 'Failed logins (24 h)',
+      value: String(data.errors.failed_logins_24h),
+      note: ar ? 'من سجل التدقيق' : 'From the audit trail',
+      tone: data.errors.failed_logins_24h >= 20 ? 'warn' : 'neutral',
+    },
+    {
+      key: 'migrations',
+      title: ar ? 'تحديثات قاعدة البيانات' : 'Database migrations',
+      value: mig.state === 'up_to_date'
+        ? (ar ? 'محدّثة' : 'Up to date')
+        : mig.state === 'pending'
+          ? (ar ? `${mig.pending.length} تحديث مستني` : `${mig.pending.length} pending`)
+          : (ar ? 'غير متتبّعة' : 'Not tracked'),
+      note: mig.state === 'pending'
+        ? (ar ? 'شغّل alembic upgrade head بعد نسخة احتياطية' : 'Run alembic upgrade head after a backup')
+        : mig.state === 'not_tracked'
+          ? (ar ? 'القاعدة اتعملت من التطبيق مباشرة' : 'Database was created by the app itself')
+          : (mig.current ?? ''),
+      tone: mig.state === 'pending' ? 'warn' : mig.state === 'up_to_date' ? 'ok' : 'neutral',
+    },
+    {
+      key: 'logs',
+      title: ar ? 'شكل سجل السيرفر' : 'Server log format',
+      value: data.log_format === 'json' ? 'JSON' : (ar ? 'نص عادي' : 'Plain text'),
+      note: ar ? 'PHARMACORE_LOG_FORMAT=json للتجميع في أدوات المراقبة' : 'Set PHARMACORE_LOG_FORMAT=json for log shippers',
+      tone: 'neutral',
+    },
+  ] : [];
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-5" data-testid="system-health">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <h4 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+          <Activity className="w-4 h-4 text-teal-700" />
+          {ar ? 'صحة النظام' : 'System Health'}
+        </h4>
+        <div className="flex items-center gap-2">
+        <button
+          type="button"
+          data-testid="diagnostics-download"
+          onClick={downloadDiagnostics}
+          disabled={diagBusy}
+          title={ar ? 'ملف واحد للدعم الفني: إصدارات، إعدادات من غير أسرار، آخر أخطاء. من غير أي بيانات عملاء أو مبيعات.' : 'One file for support: versions, config without secrets, recent errors. No customer or sales data.'}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-50"
+        >
+          <Download className="w-3.5 h-3.5" /> {ar ? 'تنزيل ملف التشخيص' : 'Download diagnostics'}
+        </button>
+        <button
+          onClick={load}
+          disabled={loading}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> {ar ? 'تحديث' : 'Refresh'}
+        </button>
+        </div>
+      </div>
+      {diagFailed && <p role="alert" className="text-xs text-rose-700 mb-2">{ar ? 'ماقدرناش ننزل ملف التشخيص. جرّب تاني.' : 'Could not download the diagnostics file. Try again.'}</p>}
+      {failed && !data && (
+        <p className="text-xs text-rose-700">{ar ? 'ماقدرناش نجيب حالة النظام. جرّب تاني.' : 'Could not load system status. Try again.'}</p>
+      )}
+      {!data && !failed && <p className="text-xs text-slate-400">{ar ? 'جارٍ التحميل...' : 'Loading...'}</p>}
+      {data && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {cards.map((c) => (
+            <div key={c.key} data-testid={`health-${c.key}`} className={`rounded-xl border p-3 ${TONE[c.tone]}`}>
+              <div className="text-[11px] font-bold opacity-80">{c.title}</div>
+              <div className="text-lg font-black mt-0.5">{c.key === 'db' ? <span dir="ltr">{c.value}</span> : c.value}</div>
+              <div className="text-[11px] opacity-80 mt-0.5">{c.note}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

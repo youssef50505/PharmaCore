@@ -7,9 +7,10 @@ import { formatDateTime } from '../dateFormat';
 interface DayRow { user_id: number; name_ar: string; name_en: string; role: string; work_date: string; session_hours: number; manual_hours: number; overlap_hours: number; hours: number; has_overlap: boolean; sessions: number; open: boolean }
 interface ReviewRow { id: number; user_id: number; name_ar: string; name_en: string; role: string; started_at: string; counted_end: string | null; counted_hours: number }
 
+const toAr = (s: string) => s.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
 const fmtHours = (h: number, ar: boolean) =>
   ar
-    ? `${Math.floor(h)}س ${String(Math.round((h % 1) * 60)).padStart(2, '0')}د`
+    ? toAr(`${Math.floor(h)}س ${String(Math.round((h % 1) * 60)).padStart(2, '0')}د`)
     : `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
 const fmtDT = (v: string, ar: boolean) => formatDateTime(v, ar ? 'ar' : 'en', true);
 

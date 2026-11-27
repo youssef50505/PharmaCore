@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { formatDate, formatNum } from '../i18n';
 import {
   TrendingUp,
   DollarSign,
@@ -22,6 +23,7 @@ import {
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { OwnerKpiPanel } from '../components/OwnerKpiPanel';
+import { LoadError } from '../components/LoadError';
 import { FirstStepsChecklist } from '../components/FirstStepsChecklist';
 
 export const DashboardPage: React.FC = () => {
@@ -31,11 +33,14 @@ export const DashboardPage: React.FC = () => {
   const [data, setData] = useState<any>(null);
   const [hoursData, setHoursData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let active = true;
     const load = async () => {
       setLoading(true);
+      setErr('');
       try {
         if (role === 'delivery') {
           const res = await apiRequest('/api/attendance/me');
@@ -46,6 +51,8 @@ export const DashboardPage: React.FC = () => {
           const res = await apiRequest(`/api/dashboard/summary?${qs.toString()}`);
           if (active) setData(res);
         }
+      } catch (e: any) {
+        if (active) setErr(e?.message || 'load failed');
       } finally {
         if (active) setLoading(false);
       }
@@ -54,7 +61,7 @@ export const DashboardPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [period, selectedBranchId, role]);
+  }, [period, selectedBranchId, role, tick]);
 
   if (loading && !data) {
     return (
@@ -64,6 +71,10 @@ export const DashboardPage: React.FC = () => {
         ))}
       </div>
     );
+  }
+
+  if (err && !data) {
+    return <LoadError onRetry={() => { setErr(''); setTick((t) => t + 1); }} />;
   }
 
   const kpis = data?.kpis || {};
@@ -262,7 +273,7 @@ export const DashboardPage: React.FC = () => {
     },
     {
       label: t('medicinesInStock'),
-      value: `${kpis.total_medicines || 0} / ${(kpis.total_stock_units || 0).toLocaleString()}`,
+      value: `${formatNum(kpis.total_medicines, lang)} / ${formatNum(kpis.total_stock_units, lang)}`,
       icon: Pill,
       accent: 'bg-indigo-50 text-indigo-700',
       onClick: () => setPage('medicines'),
@@ -377,7 +388,7 @@ export const DashboardPage: React.FC = () => {
                 {(data?.shift_results || []).map((s: any) => (
                   <tr key={s.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3 text-xs font-medium text-slate-700">
-                      {s.opened_at ? new Date(s.opened_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-'}
+                      {s.opened_at ? formatDate(s.opened_at, lang, true) : '-'}
                     </td>
                     <td className="px-4 py-3 text-xs font-medium text-slate-700">{pick(s.opened_by_en, s.opened_by_ar)}</td>
                     <td className="px-4 py-3">

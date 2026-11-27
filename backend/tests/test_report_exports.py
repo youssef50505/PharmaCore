@@ -126,6 +126,13 @@ class ExportTests(unittest.TestCase):
     def test_shape_ar_keeps_dates_in_reading_order(self):
         self.assertIn("2026-11-27 00:55", shape_ar("تاريخ الإصدار: 2026-11-27 00:55"))
 
+    def test_shape_ar_number_first_strings_read_rtl(self):
+        # A string that starts with a number used to resolve LTR, printing "دقيقة 25" with
+        # the unit before its number. Forced RTL base direction keeps number + unit together.
+        out = shape_ar("3 مرة، 25 دقيقة")
+        self.assertTrue(out.endswith("3"), out)  # first in RTL reading order sits at the far left of the visual string
+        self.assertIn("25", out)
+
     def test_pdf_builder_handles_markup_characters(self):
         data = build_pdf_report("A & B <x>", "s", ["h"], [["1 < 2 & 3"]], lang="ar")
         self.assertTrue(data.startswith(b"%PDF"))

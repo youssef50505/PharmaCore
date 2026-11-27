@@ -112,10 +112,21 @@ def clear_failed_logins(key: str):
             db.commit()
 
 
+# Hash format: "<scheme>$<salt>$<hex>". The scheme names the iteration count, so old hashes
+# (pbkdf2_sha256, 120k) keep verifying and are upgraded to the current scheme on the next login.
+LEGACY_SCHEME = "pbkdf2_sha256"
+CURRENT_SCHEME = "pbkdf2_sha256_600k"
+_ITERATIONS = {LEGACY_SCHEME: 120_000, CURRENT_SCHEME: 600_000}
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
-    return f"pbkdf2_sha256${salt}${dk.hex()}"
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), _ITERATIONS[CURRENT_SCHEME])
+    return f"{CURRENT_SCHEME}${salt}${dk.hex()}"
+
+
+def needs_rehash(stored_hash: str) -> bool:
+    return not (stored_hash or "").startswith(CURRENT_SCHEME + "$")
 
 
 # Verified in place of a missing account's hash, so the login attempt for an unknown
@@ -126,9 +137,10 @@ DUMMY_PASSWORD_HASH = hash_password(secrets.token_hex(16))
 def verify_password(password: str, stored_hash: str) -> bool:
     try:
         scheme, salt, hex_digest = stored_hash.split("$", 2)
-        if scheme != "pbkdf2_sha256":
+        iterations = _ITERATIONS.get(scheme)
+        if iterations is None:
             return False
-        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
         return hmac.compare_digest(dk.hex(), hex_digest)
     except Exception:
         return False
@@ -195,11 +207,54 @@ def get_current_user_even_if_locked(
     return _user_from_token(credentials, db, False)
 
 
+_DENIED_SEEN: dict = {}
+_DENIED_WINDOW_SEC = 600  # one row per user and endpoint per 10 minutes
+_DENIED_HOURLY_CAP = 60   # and never more than this many rows per hour overall
+_DENIED_HOUR: list = [0.0, 0]
+
+
+def reset_denied_limiter() -> None:
+    _DENIED_SEEN.clear()
+    _DENIED_HOUR[:] = [0.0, 0]
+
+
+def log_denied(user: User, request: Optional[Request], need: str) -> None:
+    """Record a 403 on a role/permission guard as one low-noise audit row. Rate limited so a
+    script hammering an endpoint cannot flood the table. Uses its own session (the request is
+    about to fail) and never raises."""
+    try:
+        now = time.monotonic()
+        path = request.url.path if request else ""
+        key = (user.id, request.method if request else "", path)
+        last = _DENIED_SEEN.get(key)
+        if last is not None and now - last < _DENIED_WINDOW_SEC:
+            return
+        if now - _DENIED_HOUR[0] > 3600:
+            _DENIED_HOUR[:] = [now, 0]
+        if _DENIED_HOUR[1] >= _DENIED_HOURLY_CAP:
+            return
+        if len(_DENIED_SEEN) > 5000:
+            _DENIED_SEEN.clear()
+        _DENIED_SEEN[key] = now
+        _DENIED_HOUR[1] += 1
+        db = SessionLocal()
+        try:
+            log_audit(db, "ACCESS_DENIED", "endpoint", path[:60],
+                      f"{user.username} ({user.role}) was refused {request.method if request else ''} {path}: needs {need}"[:480],
+                      user=user, severity="info", request=request)
+            db.commit()
+        finally:
+            db.close()
+    except Exception:  # auditing a refusal must never change the refusal
+        pass
+
+
 def require_roles(allowed_roles: Iterable[str]):
     allowed = set(allowed_roles)
 
-    def checker(current_user: User = Depends(get_current_user)) -> User:
+    def checker(request: Request, current_user: User = Depends(get_current_user)) -> User:
         if not (effective_roles(current_user) & allowed):
+            log_denied(current_user, request, "role " + "/".join(sorted(allowed)))
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Permission denied. Required role: {', '.join(sorted(allowed))}",
@@ -213,8 +268,9 @@ def require_capability(capability: str):
     """Permission-based guard: the role default plus the user's own allow/deny overrides.
     Use this instead of require_roles where the owner can grant the permission per employee."""
 
-    def checker(current_user: User = Depends(get_current_user)) -> User:
+    def checker(request: Request, current_user: User = Depends(get_current_user)) -> User:
         if not permissions_for(current_user).get(capability, False):
+            log_denied(current_user, request, "permission " + capability)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Permission denied. Required permission: {capability}",
@@ -240,6 +296,7 @@ def log_audit(
         ip = request.client.host
     entry = AuditLog(
         user_id=user.id if user else None,
+        branch_id=getattr(user, "branch_id", None) if user else None,
         username=user.username if user else username,
         action=action,
         entity_type=entity_type,
@@ -249,6 +306,12 @@ def log_audit(
         severity=severity,
     )
     db.add(entry)
+
+
+def in_own_branch(user: User, branch_id) -> bool:
+    """The owner reaches every branch; anyone else only the branch his account belongs to.
+    Use it on an object found by id (path parameter), which the router-level branch_scope guard cannot see."""
+    return is_owner(user.role) or (user.branch_id is not None and branch_id == user.branch_id)
 
 
 async def branch_scope(request: Request, db: Session = Depends(get_db)):

@@ -21,3 +21,78 @@ Items in other lanes. Nothing here was changed in code.
 
 ## 5. Stale error text when opening a shift
 - `backend/app/routers/shifts.py:253` says only the owner, shift manager or pharmacist opens a shift, but `close_shift`/open is allowed for every working role since #120 (`backend/app/permissions.py:75`). The message is only reached when an owner override denies it, so say "you do not have permission to open a shift" instead.
+
+## 6. Who refunded is only in the audit log (POS-core, low priority)
+- Found in the sale attribution check (read-only, nothing changed). `POST /api/sales/{id}/refund` (`backend/app/routers/core.py:1369`) flips `Sale.status` with a Core `UPDATE`. The Sale row keeps the seller's `cashier_id` and `session_id` (correct), but nothing on the row says who refunded, when, or under which session. That lives in the `SALE_REFUNDED` audit row (stamped with the refunder's session) and in the `refund` stock movements.
+- Everything that reports refunds per person (`by_person` in drawer figures) already reads the audit row, so numbers are right. If a report ever needs the refund on the invoice itself, add nullable `refunded_by`, `refunded_at`, `refunded_session_id` to `Sale` and set them in the same transaction. This touches the Sale model and the refund endpoint, so it belongs to the POS owner.
+
+## 7. No invoice edit path exists
+- Sales are never edited after creation: the only change to a sale is the refund above. So there is nothing to attribute for "edited invoices". If an edit endpoint is added later, it must call `log_audit` with the active user (attribution stamps `session_id` on audit rows automatically) and must not change `cashier_id` or `session_id`.
+
+## 8. Models with `created_by` but no `session_id`
+- `PurchaseOrder`, `SupplierCreditNote`, `StockTransfer`, `EmployeeAdvance`, `PayrollBonus`, `Leave`, `RotaEntry` record the user but not the session. Each of them writes an audit row (`PO_CREATED`, `SUPPLIER_RETURN`, `STOCK_TRANSFER`, `ADVANCE_CREATED`, `PAYROLL_BONUS_SET`, ...) and their stock movements are stamped, so the session can be found through the audit log today. Adding a column is only worth it if an owner report needs it on the row itself.
+- The audit filter group `money` covers `EXPENSE_`, `SUPPLIER_PAYMENT`, `PO_` only, so `SUPPLIER_RETURN`, `ADVANCE_` and `PAYROLL_BONUS` do not show under it (they show under "All activity"). Small change in `backend/app/routers/admin.py` `AUDIT_GROUPS` if the owner wants them there.
+
+
+# Performance findings (large-volume pass, medicines/stock/POS lanes)
+
+Measured on a scratch SQLite seeded with 5,000 medicines / 7,500 batches / 20,000 sales / 30,000 sale items (in-process calls, min of 3 runs). Dashboard and profit-loss were fixed in the same pass (PR #268); the items below are in the medicines/stock/POS/customers lanes, so they are reported here, not changed.
+
+## 9. `GET /api/medicines` returns the whole catalog: 711 ms, 5.9 MB at 5k medicines
+- `backend/app/routers/core.py` `list_medicines`: no `limit`/`offset`; it joinedloads every batch and serializes every medicine (`serialize_medicine` does per-row Decimal margin math). Grows linearly forever.
+- Suggested fix: add pagination (limit default ~100, max 500, plus offset or cursor), and compute low-stock in SQL instead of filtering after serialization. The Medicines page will also need "load more" or paging.
+
+## 10. `GET /api/sales` has a limit but no offset: older sales are unreachable
+- Fast at 20k rows (9 ms, limit=60), but without an offset/cursor the UI can never page past the 200 most recent.
+- Suggested fix: add `offset` (or `before_id` cursor, which indexes better) to `list_sales`.
+
+## 11. `GET /api/inventory/overview`: 637 ms, 3.4 MB at 7.5k batches
+- Returns every batch with medicine details, unpaginated. Suggested fix: paginate like #9, or aggregate per medicine server-side for the default view.
+
+## 12. `GET /api/expirations`: 387 ms, 2.7 MB
+- Same unpaginated shape. Suggested fix: paginate, and push the days-left window filtering into the query.
+
+## 13. Index added on `sale_items.medicine_id` (already done in PR #268)
+- It was the only foreign key on a hot join path without an index (product movement, best sellers, medicine sales history all join through it). Fresh databases get it from `models.py`; existing databases need `CREATE INDEX IF NOT EXISTS ix_sale_items_medicine_id ON sale_items (medicine_id);` once, or an alembic migration if the team starts versioning migrations.
+
+# Onboarding / empty-state findings (fresh pharmacy walk, Arabic UI)
+
+From the first-customer onboarding pass: a scratch DB with demo data off, walked in the Arabic UI. Code in the owner areas was fixed in PR (login page demo tiles, Arabic default); the items below are in the medicines/stock/POS/customers lanes, so they are reported, not changed.
+
+## 14. Customers page renders a blank white area when there are no customers
+- `frontend/src/pages/CustomersPage.tsx`: with zero customers the page shows only the toolbar (عميل جديد + بحث) and an empty white canvas — no "لسه مفيش عملاء" message at all (verified with a 5s wait, not a loading lag).
+- Suggested fix: an empty state like the medicines one once #1 lands: "لسه مفيش عملاء. ضيف أول عميل من زرار «عميل جديد»." Walk-in sales don't need a customer, so keep it informational.
+
+## 15. English leftovers in the Arabic UI (small copy)
+- `frontend/src/pages/MedicinesPage.tsx`: the category filter dropdown shows "All" instead of "كل الفئات" (see also #1 for the empty-state copy).
+- `frontend/src/pages/EmployeesPage.tsx`: the shift/rota label renders "Full Day (09:00 - 18:00)" in English on the employee row.
+
+# Performance findings at 50k medicines / 200k sales (PostgreSQL)
+
+Full table in docs/performance-review.md. Both items are in the medicines/stock code, so reported, not changed.
+
+## 16. Dashboard and product-movement load every active medicine as an ORM object
+- `core.py` `_dashboard_data` (`db.query(Medicine).filter(is_active).all()`) and `/api/reports/product-movement` build per-medicine stats in Python. At 50k medicines the dashboard takes about 1.2 s and product-movement 1.4 s, most of it hydrating Medicine rows (database time is 0.4 s and 0.35 s).
+- Suggested fix: compute total medicines, low-stock and near-expiry counts in SQL from the batch aggregate joined to `medicines.min_stock`, and fetch only the few rows the response lists. The owner digest already does this for its low-stock count (see `_low_stock_count` in `owner_kpi.py`).
+
+## 17. `GET /api/medicines` and `GET /api/expirations` are unpaginated: 8.3 s / 62 MB and 5.2 s / 35 MB at 50k medicines
+- Same family as #9 and #12, now measured at a large catalog. A pharmacy with 50k SKUs would wait 8 seconds for the medicines page and download 62 MB.
+- Suggested fix: server-side `limit`/`offset` (or cursor) plus search and filters in the query.
+
+# Branch scoping audit (branch 1 staff against branch 2 data)
+
+The router-level `branch_scope` guard only checks a `branch_id` in the query string or JSON body. Anything addressed by id in the URL needs its own check on the object's branch. In the owner areas I fixed this (PR for this audit; helper `in_own_branch` in `security.py`). These are in the POS/stock code, so reported, not changed. All three reproduced on the demo data with the seeded branch-1 pharmacist:
+
+## 18. `POST /api/sales/{sale_id}/refund` refunds another branch's sale (HIGH)
+- A branch-1 pharmacist refunded sale 8, which belongs to branch 2 (200 OK). It flips the sale to refunded and puts stock back into branch 2.
+- Fix: after loading the sale, `if not in_own_branch(current_user, sale.branch_id): raise 404`. Do it before the compare-and-swap UPDATE (add `Sale.branch_id == ...` to the WHERE for non-owners).
+
+## 19. `POST /api/expirations/{batch_id}/action` disposes or returns another branch's batch (HIGH)
+- A branch-1 pharmacist disposed branch 2's batch (18 units zeroed, loss recorded). `handle_expired_batch` in `operations.py` loads the batch by id with no branch check.
+- Fix: same `in_own_branch(current_user, batch.branch_id)` check right after the batch is loaded (404).
+
+## 20. `GET /api/sales/{sale_id}/receipt/pdf` prints any branch's receipt
+- Any logged-in user gets the PDF of any sale by id (customer name, phone, address, items). Fix: same check, 404.
+
+## 21. Not probed (no branch-2 data in the demo seed to test against)
+- `POST /api/purchases/{po_id}/receive` and `/cancel`, `PUT /api/medicines/{id}` (medicines are global by design), `/api/suppliers/*` (global), customers (global). Worth a look when the POS/stock lane next touches them: purchase orders carry a `branch_id`, so receive/cancel should use the same check.

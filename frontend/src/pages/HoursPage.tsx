@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { formatNum } from '../i18n';
 import { Clock, LogIn, LogOut } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { OnNowPanel } from '../components/OnNowPanel';
+import { LoadError } from '../components/LoadError';
+import { SkeletonList } from '../components/Skeleton';
 import { PayslipButton } from '../components/PayslipButton';
 import { RotaCompare } from '../components/RotaCompare';
 import { MyRota } from '../components/MyRota';
@@ -20,9 +23,10 @@ const DAY_AR: Record<string, string> = { Saturday: 'السبت', Sunday: 'الأ
 const dayAr = (v: string) => (v || 'Friday').split(',').map((p) => DAY_AR[p.trim()] || p.trim()).join('، ');
 const fmtTime = (v: string | null, ar: boolean) =>
   v ? new Date(v).toLocaleTimeString(ar ? 'ar-EG' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '-';
+const toAr = (s: string) => s.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
 const fmtHours = (h: number, ar: boolean) =>
   ar
-    ? `${Math.floor(h)}س ${String(Math.round((h % 1) * 60)).padStart(2, '0')}د`
+    ? toAr(`${Math.floor(h)}س ${String(Math.round((h % 1) * 60)).padStart(2, '0')}د`)
     : `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
 const SCHEDULE_AR: [RegExp, string][] = [[/^Full Day/, 'دوام كامل'], [/^Morning/, 'صباحي'], [/^Evening/, 'مسائي']];
 const scheduleLabel = (v: string, ar: boolean) => {
@@ -39,17 +43,24 @@ export const HoursPage: React.FC = () => {
   const [report, setReport] = useState<any>(null);
   const canReport = !!user?.permissions?.view_staff;
 
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  const retry = () => { setErr(''); setTick((t) => t + 1); };
   const load = async () => {
     try {
+      setErr('');
       setData(await apiRequest<HoursData>(`/api/attendance/me?month=${month}`));
     } catch (e: any) {
-      notify(e.message, 'error');
+      setErr(e?.message || 'load failed');
+    } finally {
+      setLoading(false);
     }
   };
   useEffect(() => {
     load();
     if (canReport) apiRequest<any>(`/api/attendance/report?month=${month}`).then(setReport).catch(() => setReport(null));
-  }, [month, canReport]);
+  }, [month, canReport, tick]);
 
   const toggle = async () => {
     try {
@@ -62,14 +73,16 @@ export const HoursPage: React.FC = () => {
 
   return (
     <div className="space-y-5 max-w-5xl">
+      {err && <LoadError onRetry={retry} />}
+      {!err && loading && !data && <SkeletonList label={ar ? 'جاري تحميل ساعاتك' : 'Loading your hours'} />}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h3 className="font-bold text-slate-900 flex items-center gap-2"><Clock className="w-5 h-5 text-teal-700" />{ar ? 'ساعات عملي' : 'My Hours'}</h3>
           <p className="text-xs text-slate-500">{user ? `${user.username} • ${t(`role_${user.role}`)}` : ''}</p>
         </div>
-<div className="flex items-center gap-2">
+<div className="flex items-center flex-wrap gap-2 max-w-full">
           {user?.role === 'admin' && <PayslipButton month={month} />}
-                  <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => setMonth(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+                  <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => setMonth(e.target.value)} className="min-w-0 max-w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </div>
       </div>
 
@@ -116,7 +129,7 @@ export const HoursPage: React.FC = () => {
               </tr>
             ))}
             {data && data.records.length === 0 && (
-              <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-400">{ar ? 'مفيش تسجيلات الشهر ده' : 'No records this month'}</td></tr>
+              <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-500">{ar ? 'مفيش تسجيلات الشهر ده' : 'No records this month'}</td></tr>
             )}
           </tbody>
         </table>
@@ -151,7 +164,7 @@ export const HoursPage: React.FC = () => {
                 <tr key={e.user_id} title={e.absent_days.join(', ')}>
                   <td className="px-4 py-2 font-semibold">
                     {ar ? e.name_ar : e.name_en}
-                    <div className="text-[10px] font-normal text-slate-400">{ar ? `الإجازة: ${dayAr(e.weekly_off)}` : `Off: ${e.weekly_off}`}</div>
+                    <div className="text-[10px] font-normal text-slate-500">{ar ? `الإجازة: ${dayAr(e.weekly_off)}` : `Off: ${e.weekly_off}`}</div>
                   </td>
                   <td className="px-4 py-2 text-slate-500">{e.schedule_known ? scheduleLabel(e.schedule, ar) : (ar ? 'غير محدد' : 'not set')}</td>
                   <td className="px-4 py-2 text-end">
@@ -170,9 +183,9 @@ export const HoursPage: React.FC = () => {
                   <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>{e.schedule_known ? e.absent_count : '-'}</td>
                   {e.total_pay !== undefined && (
                     <td className="px-4 py-2 text-end font-semibold whitespace-nowrap" title={`${ar ? 'أساسي' : 'regular'}: ${e.regular_pay} + ${ar ? 'إضافي' : 'overtime'}: ${e.overtime_pay} (${e.overtime_paid_hours}${ar ? 'س' : 'h'} × ${e.overtime_multiplier})`}>
-                      {Math.round(e.total_pay).toLocaleString()}
-                      {e.overtime_paid_hours > 0 && <div className="text-[10px] font-normal text-emerald-700">+{e.overtime_pay.toLocaleString()} {ar ? 'إضافي' : 'OT'}</div>}
-                      {e.month_sales !== undefined && <div className="text-[10px] font-normal text-slate-500">{ar ? 'مبيعات الشهر' : 'Month sales'}: {Math.round(e.month_sales).toLocaleString()}</div>}
+                      {formatNum(e.total_pay, lang)}
+                      {e.overtime_paid_hours > 0 && <div className="text-[10px] font-normal text-emerald-700">+{formatNum(e.overtime_pay, lang, 2)} {ar ? 'إضافي' : 'OT'}</div>}
+                      {e.month_sales !== undefined && <div className="text-[10px] font-normal text-slate-500">{ar ? 'مبيعات الشهر' : 'Month sales'}: {formatNum(e.month_sales, lang)}</div>}
                       {e.bonus_amount !== undefined && (
                         <div className="text-[10px] font-normal text-violet-700 flex items-center justify-end gap-1">
                           <span>{ar ? 'بونص' : 'Bonus'}</span>
@@ -199,13 +212,13 @@ export const HoursPage: React.FC = () => {
                     </td>
                   )}
                   {e.advance_deduction !== undefined && (
-                    <td className={`px-4 py-2 text-end whitespace-nowrap ${e.advance_deduction ? 'text-rose-700 font-semibold' : 'text-slate-400'}`} title={e.advance_outstanding ? `${ar ? 'المتبقي' : 'Outstanding'}: ${e.advance_outstanding}` : ''}>
-                      {e.advance_deduction ? `-${Math.round(e.advance_deduction).toLocaleString()}` : '-'}
-                      {e.advance_outstanding > 0 && <div className="text-[10px] font-normal text-slate-500">{ar ? 'متبقي' : 'left'} {Math.round(e.advance_outstanding).toLocaleString()}</div>}
+                    <td className={`px-4 py-2 text-end whitespace-nowrap ${e.advance_deduction ? 'text-rose-700 font-semibold' : 'text-slate-500'}`} title={e.advance_outstanding ? `${ar ? 'المتبقي' : 'Outstanding'}: ${e.advance_outstanding}` : ''}>
+                      {e.advance_deduction ? `-${formatNum(e.advance_deduction, lang)}` : '-'}
+                      {e.advance_outstanding > 0 && <div className="text-[10px] font-normal text-slate-500">{ar ? 'متبقي' : 'left'} {formatNum(e.advance_outstanding, lang)}</div>}
                     </td>
                   )}
                   {e.pay_after_advances !== undefined && (
-                    <td className="px-4 py-2 text-end font-bold whitespace-nowrap">{Math.round(e.pay_after_advances).toLocaleString()}</td>
+                    <td className="px-4 py-2 text-end font-bold whitespace-nowrap">{formatNum(e.pay_after_advances, lang)}</td>
                   )}
                 </tr>
               ))}

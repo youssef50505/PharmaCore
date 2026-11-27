@@ -55,6 +55,7 @@ WHERE previous_role IN ('cashier', 'shift_manager', 'inventory_manager');
 | branches | ✓ | | | |
 | security | ✓ | | | |
 | settings | ✓ | | | |
+| digest | ✓ | | | |
 
 \* الـ assistant بيشوف صفحة الموردين (suppliers) لو المالك شغل الإعداد `assistant_can_purchase` من صفحة الموظفين.
 

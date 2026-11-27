@@ -3,7 +3,10 @@ import { FileDown, FileSpreadsheet } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line, Legend } from 'recharts';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatNum, formatPct } from '../i18n';
 import { ProfitLoss } from '../components/ProfitLoss';
+import { LoadError } from '../components/LoadError';
+import { SkeletonList } from '../components/Skeleton';
 import { ProductMovement } from '../components/ProductMovement';
 
 const REPORT_EXPORTS = [
@@ -21,6 +24,10 @@ const REPORT_EXPORTS = [
 export const ReportsPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify, t } = useApp();
   const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  const retry = () => { setErr(''); setTick((t) => t + 1); };
   const [anFrom, setAnFrom] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 29);
@@ -41,8 +48,12 @@ export const ReportsPage: React.FC = () => {
     if (!anFrom || !anTo || anFrom > anTo) return;
     const qs = new URLSearchParams({ date_from: anFrom, date_to: anTo });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
-    apiRequest(`/api/reports/analytics?${qs.toString()}`).then(setData).catch((e) => notify(e.message, 'error'));
-  }, [selectedBranchId, anFrom, anTo]);
+    setLoading(true);
+    apiRequest(`/api/reports/analytics?${qs.toString()}`)
+      .then((d) => { setData(d); setErr(''); })
+      .catch((e: any) => setErr(e?.message || 'load failed'))
+      .finally(() => setLoading(false));
+  }, [selectedBranchId, anFrom, anTo, tick]);
 
   useEffect(() => {
     if (!isOwner || !anFrom || !anTo || anFrom > anTo) return;
@@ -60,7 +71,7 @@ export const ReportsPage: React.FC = () => {
     if (v === null || v === undefined) return <span className="text-slate-400">-</span>;
     return (
       <span className={`font-bold ${v >= 0 ? 'text-emerald-700' : 'text-rose-700'}`} dir="ltr">
-        {v >= 0 ? '▲' : '▼'} {Math.abs(v).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%
+        {v >= 0 ? '▲' : '▼'} {formatPct(v, lang)}
       </span>
     );
   };
@@ -76,13 +87,13 @@ export const ReportsPage: React.FC = () => {
   const delta = (key: string) => {
     const v = data?.change_pct?.[key];
     if (v === null || v === undefined) {
-      return <div className="text-[11px] text-slate-400 mt-1">{lang === 'ar' ? 'لا مقارنة (الفترة السابقة صفر)' : 'No comparison (previous period is zero)'}</div>;
+      return <div className="text-[11px] text-slate-500 mt-1">{lang === 'ar' ? 'لا مقارنة (الفترة السابقة صفر)' : 'No comparison (previous period is zero)'}</div>;
     }
     const up = v >= 0;
     return (
       <div className={`text-[11px] font-bold mt-1 ${up ? 'text-emerald-700' : 'text-rose-700'}`} dir="ltr">
         {up ? '▲' : '▼'} {Math.abs(v).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%
-        <span className="font-normal text-slate-400" dir={lang === 'ar' ? 'rtl' : 'ltr'}> {lang === 'ar' ? 'عن الفترة السابقة' : 'vs previous period'}</span>
+        <span className="font-normal text-slate-500" dir={lang === 'ar' ? 'rtl' : 'ltr'}> {lang === 'ar' ? 'عن الفترة السابقة' : 'vs previous period'}</span>
       </div>
     );
   };
@@ -129,13 +140,13 @@ export const ReportsPage: React.FC = () => {
               <div className="flex gap-1.5 shrink-0">
                 <button
                   onClick={() => dl('attendance', 'pdf')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
                 >
                   <FileDown className="w-3.5 h-3.5" /> PDF
                 </button>
                 <button
                   onClick={() => dl('attendance', 'xlsx')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
                 </button>
@@ -148,13 +159,13 @@ export const ReportsPage: React.FC = () => {
               <div className="flex gap-1.5 shrink-0">
                 <button
                   onClick={() => dl(r.id, 'pdf')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
                 >
                   <FileDown className="w-3.5 h-3.5" /> PDF
                 </button>
                 <button
                   onClick={() => dl(r.id, 'xlsx')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
                 </button>
@@ -167,6 +178,8 @@ export const ReportsPage: React.FC = () => {
       {/* Period filter */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
+          {err && <LoadError onRetry={retry} />}
+          {!err && loading && !data && <SkeletonList label={lang === 'ar' ? 'جاري تحميل التحليلات' : 'Loading analytics'} />}
           <h3 className="font-bold text-slate-900 text-sm">{lang === 'ar' ? 'تحليلات المبيعات' : 'Sales Analytics'}</h3>
           {data?.previous_period && (
             <p className="text-[11px] text-slate-500">
@@ -176,7 +189,7 @@ export const ReportsPage: React.FC = () => {
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {[7, 30, 90].map((n) => (
-            <button key={n} onClick={() => setLastDays(n)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 font-bold cursor-pointer">
+            <button key={n} onClick={() => setLastDays(n)} className="px-2.5 py-1.5 min-h-10 rounded-lg border border-slate-200 hover:bg-slate-50 font-bold cursor-pointer">
               {lang === 'ar' ? `آخر ${n} يوم` : `Last ${n} days`}
             </button>
           ))}
@@ -262,14 +275,14 @@ export const ReportsPage: React.FC = () => {
                     <td className="px-4 py-3 text-end font-bold text-teal-700 whitespace-nowrap">{money(b.total_sales)}</td>
                     <td className="px-4 py-3 text-end text-xs">{pctBadge(b.sales_change_pct)}</td>
                     {b.total_profit !== undefined && <td className="px-4 py-3 text-end text-xs font-semibold text-indigo-700 whitespace-nowrap">{money(b.total_profit)}</td>}
-                    {b.margin_pct !== undefined && <td className="px-4 py-3 text-end text-xs" dir="ltr">{b.margin_pct.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%</td>}
-                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{b.invoices}</td>
+                    {b.margin_pct !== undefined && <td className="px-4 py-3 text-end text-xs" dir="ltr">{formatPct(b.margin_pct, lang)}</td>}
+                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{formatNum(b.invoices, lang)}</td>
                     <td className="px-4 py-3 text-end text-xs text-slate-600 whitespace-nowrap">{money(b.avg_ticket)}</td>
                     <td className="px-4 py-3">
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                         <div className="h-full bg-teal-600" style={{ width: `${Math.min(100, b.share_pct)}%` }} />
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-1">{b.share_pct.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}%</div>
+                      <div className="text-[11px] text-slate-500 mt-1">{formatPct(b.share_pct, lang)}</div>
                     </td>
                   </tr>
                 ))}
@@ -313,8 +326,8 @@ export const ReportsPage: React.FC = () => {
                 {expiryBr.branches.map((b: any) => (
                   <tr key={b.branch_id}>
                     <td className="px-4 py-3 font-bold text-slate-800">{lang === 'ar' ? b.name_ar || b.name_en : b.name_en}</td>
-                    <td className="px-4 py-3 text-end text-rose-700">{money(b.expired_value)} <span className="text-slate-400 text-xs">({b.expired_batches})</span></td>
-                    <td className="px-4 py-3 text-end text-amber-700">{money(b.near_value)} <span className="text-slate-400 text-xs">({b.near_batches})</span></td>
+                    <td className="px-4 py-3 text-end text-rose-700">{money(b.expired_value)} <span className="text-slate-500 text-xs">({b.expired_batches})</span></td>
+                    <td className="px-4 py-3 text-end text-amber-700">{money(b.near_value)} <span className="text-slate-500 text-xs">({b.near_batches})</span></td>
                     <td className="px-4 py-3 text-end font-bold">{money(b.total_at_risk)}</td>
                   </tr>
                 ))}
@@ -386,7 +399,7 @@ export const ReportsPage: React.FC = () => {
                   <tr key={e.user_id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3">
                       <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                      <div className="text-[11px] text-slate-400 uppercase">{t(`role_${e.role}`)}</div>
+                      <div className="text-[11px] text-slate-500 uppercase">{t(`role_${e.role}`)}</div>
                     </td>
                     <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{e.transactions}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-slate-600 whitespace-nowrap">{money(e.avg_ticket)}</td>
@@ -398,7 +411,7 @@ export const ReportsPage: React.FC = () => {
                   </tr>
                 ))}
                 {(!empData?.employees || empData.employees.length === 0) && (
-                  <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-400">{lang === 'ar' ? 'مفيش مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
+                  <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'مفيش مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
                 )}
               </tbody>
               {empData?.employees?.length > 0 && (
@@ -427,7 +440,7 @@ export const ReportsPage: React.FC = () => {
               <div key={m.medicine_id} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(m.name_en, m.name_ar)}</div>
-                  <div className="text-slate-400">{m.units_sold} {lang === 'ar' ? 'وحدة' : 'units'} • {lang === 'ar' ? 'الإيراد:' : 'Rev:'} {money(m.revenue)}</div>
+                  <div className="text-slate-500">{m.units_sold} {lang === 'ar' ? 'وحدة' : 'units'} • {lang === 'ar' ? 'الإيراد:' : 'Rev:'} {money(m.revenue)}</div>
                 </div>
                 <div className="font-extrabold text-emerald-700">{money(m.profit)}</div>
               </div>
@@ -442,7 +455,7 @@ export const ReportsPage: React.FC = () => {
               <div key={idx} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                  <div className="text-slate-400 uppercase">{t(`role_${e.role}`)} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
+                  <div className="text-slate-500 uppercase">{t(`role_${e.role}`)} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
                 </div>
                 <div className="font-extrabold text-teal-700">{money(e.revenue)}</div>
               </div>

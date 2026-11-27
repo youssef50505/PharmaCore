@@ -17,9 +17,24 @@ DB_PATH = DATA_DIR / "pharmacore.db"
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DB_PATH.as_posix()}")
 
 IS_SQLITE = DATABASE_URL.startswith("sqlite")
-connect_args = {"check_same_thread": False, "timeout": 30} if IS_SQLITE else {}
+def engine_options(is_sqlite: bool) -> dict:
+    """Engine settings. PostgreSQL gets bounded connects and a recycled pool so a database restart,
+    a failover or an idle-killing firewall costs one retry instead of a wedged request: pool_pre_ping
+    replaces dead connections, pool_recycle retires old ones, connect_timeout and pool_timeout stop
+    a request from hanging forever when the database is down. Tunable by environment variable."""
+    if is_sqlite:
+        return {"connect_args": {"check_same_thread": False, "timeout": 30}, "pool_pre_ping": True}
+    return {
+        "connect_args": {"connect_timeout": int(os.getenv("PHARMACORE_DB_CONNECT_TIMEOUT", "10"))},
+        "pool_pre_ping": True,
+        "pool_recycle": int(os.getenv("PHARMACORE_DB_POOL_RECYCLE", "1800")),
+        "pool_size": int(os.getenv("PHARMACORE_DB_POOL_SIZE", "10")),
+        "max_overflow": int(os.getenv("PHARMACORE_DB_MAX_OVERFLOW", "20")),
+        "pool_timeout": int(os.getenv("PHARMACORE_DB_POOL_TIMEOUT", "30")),
+    }
 
-engine = create_engine(DATABASE_URL, connect_args=connect_args, future=True, pool_pre_ping=True)
+
+engine = create_engine(DATABASE_URL, future=True, **engine_options(IS_SQLITE))
 
 # Process-wide write lock for SQLite atomic sections (PostgreSQL relies on SELECT FOR UPDATE)
 WRITE_LOCK = threading.RLock()

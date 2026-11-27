@@ -13,7 +13,10 @@ const U = (id: number, name: string, role: string) => ({
 });
 
 describe('quick user switch', () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
+  });
 
   it('switches with a PIN, swaps the token and keeps carts per user', async () => {
     localStorage.setItem('pharmacore_token', 'tok-admin');
@@ -70,6 +73,25 @@ describe('quick user switch', () => {
     await screen.findByLabelText('Switch user');
     window.dispatchEvent(new Event('pharmacore:switch-user'));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('dialog keyboard behaviour: focus moves inside, Escape closes, focus returns to the opener', async () => {
+    localStorage.setItem('pharmacore_token', 'tok-admin');
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, U(1, 'Owner', 'admin')));
+      if (url.includes('/api/auth/switch-roster')) return Promise.resolve(json(200, [{ id: 2, full_name_en: 'Nour', full_name_ar: 'Nour', role: 'cashier', has_pin: true }]));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><Layout><div>content</div></Layout></AppProvider>);
+    const opener = await screen.findByLabelText('Switch user');
+    opener.focus();
+    fireEvent.click(opener);
+    const dlg = await screen.findByRole('dialog');
+    expect(dlg.getAttribute('aria-modal')).toBe('true');
+    expect(dlg.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(document.activeElement).toBe(opener);
   });
 
   it('nudges a user without a PIN in shared mode, once per session', async () => {

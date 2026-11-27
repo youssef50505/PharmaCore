@@ -1,0 +1,33 @@
+# مرجع متغيرات البيئة (Environment variables)
+
+كل المتغيرات اللي الباك إند بيقراها، بقيمها الافتراضية وأماكن استخدامها. القاعدة: سيب المتغير غير معرّف خالص بدل ما تحطه فاضي — القيمة الفاضية مش زي عدم التعريف.
+
+| المتغير | الافتراضي | المعنى |
+|---|---|---|
+| `DATABASE_URL` | SQLite في `backend/data/pharmacore.db` | رابط قاعدة البيانات. للإنتاج: `postgresql://user:password@host:5432/pharmacore`. |
+| `PHARMACORE_DEMO_DATA` | `1` محليا | `0` = فرع واحد وحساب مالك بس بدون بيانات تجريبية. حطها `1` للتجربة، و`0` لأي صيدلية حقيقية. |
+| `PHARMACORE_ADMIN_PASSWORD` | فاضي | كلمة سر حساب المالك `admin` عند أول تشغيل. لو سبتها فاضية بتتولّد عشوائية وبتتطبع مرة واحدة في اللوج. |
+| `PHARMACORE_SECRET_KEY` | مفتاح تطوير ثابت | مفتاح توقيع الجلسات (JWT). **لازم** قيمة عشوائية طويلة في الإنتاج: `python -c "import secrets;print(secrets.token_urlsafe(48))"`. تغييره بيلغي كل الجلسات المفتوحة. |
+| `PHARMACORE_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | origins المتصفح المسموح لها تنادي الـ API، مفصولة بفواصل. مع HTTPS: `https://pharmacy.example.com`. |
+| `PHARMACORE_LOG_FORMAT` | `text` | `json` = سطر JSON واحد لكل رسالة في اللوج (ts, level, logger, message, request_id, exception) عشان Loki أو Datadog أو CloudWatch. `PHARMACORE_LOG_LEVEL` بيتحكم في المستوى زي الأول. |
+| `PHARMACORE_STRICT_CONFIG` | `0` | `1` = السيرفر يرفض يشتغل لو الإعداد مش آمن (سر ضعيف، ديمو شغال، كلمة سر مالك ضعيفة، لوج DEBUG). طبّق `docs/production-checklist.md` الأول وبعدين فعّلها. |
+| `PHARMACORE_BACKUP_KEY` | فاضي (بدون تشفير) | لو متعيّن: النسخ الاحتياطية بتتشفّر، والاسترجاع مستحيل بدونها. خزّنها في مكان آمن خارج السيرفر. |
+| `PHARMACORE_DB_CONNECT_TIMEOUT` / `_POOL_TIMEOUT` / `_POOL_RECYCLE` / `_POOL_SIZE` / `_MAX_OVERFLOW` | `10` / `30` / `1800` / `10` / `20` | PostgreSQL فقط. ثواني الاتصال، ثواني الانتظار على الـ pool، عمر الاتصال، حجم الـ pool، والزيادة المسموحة. الأسماء الكاملة: `PHARMACORE_DB_CONNECT_TIMEOUT` وهكذا. شوف docs/resilience-review.md. |
+| `PHARMACORE_LOG_LEVEL` | `INFO` | مستوى اللوج: `DEBUG` أو `INFO` أو `WARNING` أو `ERROR`. |
+| `PHARMACORE_SESSION_SWEEP_SECONDS` | `60` | كل قد إيه (بالثواني) يتقفل السيشن الخامل على الأجهزة المشتركة. |
+
+## متغيرات خاصة بـ docker-compose (مش بيقراها الباك إند)
+
+| المتغير | الافتراضي | المعنى |
+|---|---|---|
+| `POSTGRES_PASSWORD` | مطلوب | كلمة سر قاعدة PostgreSQL. حروف وأرقام بس، لأنها بتدخل في رابط الاتصال. |
+| `WEB_PORT` | `8080` | بورت الواجهة على الجهاز. |
+| `DOMAIN` | — | الدومين لبروفايل HTTPS (Caddy). |
+| `WEB_CONCURRENCY` | `1` | عدد workers للـ API. زوّدها بس مع PostgreSQL، وخليها 1 مع SQLite. |
+
+## للاختبارات بس (مش للإنتاج)
+
+| المتغير | المعنى |
+|---|---|
+| `PHARMACORE_TEST_PG` | رابط PostgreSQL scratch لتفعيل اختبارات الدخان (`tests/test_smoke_postgres.py`، `tests/test_backup_postgres.py`). شوف docs/TESTING.md. |
+| `E2E_DATABASE_URL` | قاعدة بيانات اختبارات Playwright. |

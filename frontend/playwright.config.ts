@@ -17,7 +17,7 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
       env: {
-        PHARMACORE_DEMO_DATA: '1',
+        PHARMACORE_DEMO_DATA: process.env.E2E_DEMO_DATA ?? '1',
         DATABASE_URL: process.env.E2E_DATABASE_URL || 'sqlite:////tmp/pharmacore-e2e.db',
       },
     },

@@ -178,3 +178,14 @@ describe('ShiftsPage A4 close summary', () => {
     expect(screen.getByTestId('slip-requests').textContent).toMatch(/boxes/);
   });
 });
+
+describe('ShiftsPage double submit', () => {
+  it('sends a single POST /api/shifts/open on a rapid double click', async () => {
+    const fn = setup('shift_manager', { close_shift: true, view_staff: false });
+    const btn = await screen.findByRole('button', { name: /فتح الشفت|Open shift/i });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    await waitFor(() => expect(calls(fn, '/api/shifts/open')).toBe(1));
+    expect(calls(fn, '/api/shifts/open')).toBe(1);
+  });
+});
