@@ -3,6 +3,7 @@ import { Clock, LogIn, LogOut } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { OnNowPanel } from '../components/OnNowPanel';
+import { MyRota } from '../components/MyRota';
 import { SessionHoursPanel } from '../components/SessionHoursPanel';
 
 interface HoursData {
@@ -66,6 +67,8 @@ export const HoursPage: React.FC = () => {
         </div>
         <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => setMonth(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-sm" />
       </div>
+
+      <MyRota />
 
       {canReport && <OnNowPanel />}
 
