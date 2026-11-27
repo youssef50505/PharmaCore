@@ -3,6 +3,8 @@ import unittest
 
 from sqlalchemy import text
 
+from fastapi.testclient import TestClient
+
 from app.database import Base, SessionLocal, engine
 from app.main import _merge_old_roles, app  # noqa: F401  (app import loads models)
 from app.models import User
@@ -74,6 +76,19 @@ class RoleMergeMigrationTests(unittest.TestCase):
         # restore the merged state so later tests in this process see the migrated world
         _merge_old_roles()
         self.assertEqual(self._get("mergetest_rev"), ("pharmacist", "inventory_manager"))
+
+    def test_0_api_rejects_retired_roles(self):
+        """POST and PUT /api/users both reject retired role names with 400 Unknown role."""
+        c = TestClient(app)
+        r = c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        for old_role in ("cashier", "shift_manager", "inventory_manager"):
+            r = c.post("/api/users", headers=h, json={"username": f"mergetest_bad_{old_role}", "password": "secret99",
+                                                      "full_name_en": "B", "full_name_ar": "B", "role": old_role})
+            self.assertEqual(r.status_code, 400, (old_role, r.text))
+            uid = c.get("/api/users", headers=h).json()[0]["id"]
+            r = c.put(f"/api/users/{uid}", headers=h, json={"role": old_role})
+            self.assertEqual(r.status_code, 400, (old_role, r.text))
 
     def test_5_merge_is_idempotent(self):
         self._mk("mergetest_idem", "shift_manager")
