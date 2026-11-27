@@ -142,6 +142,7 @@ Short version: branch from `main`, open a small pull request, keep CI green, nev
 - [Architecture](docs/architecture.md), [API overview](docs/api-overview.md)
 - [Roles and permissions](docs/roles-and-permissions.md), [Shifts and drawer](docs/shifts-and-drawer.md)
 - [Shared device mode](docs/shared-device-mode.md), [Session attribution](docs/session-attribution.md)
+- [Production readiness checklist](docs/production-readiness.md), [Docker deployment (PostgreSQL + HTTPS)](docs/deployment-docker.md)
 - [Security and production](docs/security-production.md), [Vercel deployment](docs/deployment-vercel.md)
 - [Local setup and git flow](docs/setup-local.md), [Changelog](docs/changelog.md)
 - [Repo review and findings](docs/repo-review.md)
