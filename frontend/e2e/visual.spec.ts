@@ -55,6 +55,11 @@ for (const vp of VIEWPORTS) {
         await page.getByRole('button', { name: 'فتح القائمة' }).click();
       }
       await page.getByRole('navigation').getByText(p.nav!, { exact: true }).click();
+      if (vp.name === 'mobile') {
+        // the off-canvas drawer must be closed before the screenshot: on a slow runner it is still
+        // sliding away, and the diff then shows the drawer instead of the page
+        await expect(page.getByRole('button', { name: 'فتح القائمة' })).toHaveAttribute('aria-expanded', 'false');
+      }
       // not networkidle: dashboard polls every ~2s. Wait for the page heading, then let charts settle.
       await expect(page.locator('#main-content h2, #main-content h3').first()).toBeVisible({ timeout: 15_000 });
       await page.waitForTimeout(1500);
