@@ -95,6 +95,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     return () => window.removeEventListener('pharmacore:switch-user', open);
   }, []);
 
+  // Escape closes the mobile drawer
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [mobileOpen]);
+
   const allowedPages = user?.permissions?.pages;
   const allowedNav = NAV_ITEMS.filter((item) => !allowedPages || allowedPages.includes(item.id));
 

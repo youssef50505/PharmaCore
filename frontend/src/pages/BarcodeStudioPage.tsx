@@ -3,6 +3,7 @@ import JsBarcode from 'jsbarcode';
 import QRCode from 'qrcode';
 import { ScanBarcode, Printer, ShoppingCart, Search } from 'lucide-react';
 import { apiRequest, fetchAllMedicines } from '../api';
+import { formatDate, formatNum } from '../i18n';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
 
@@ -16,10 +17,14 @@ export const BarcodeStudioPage: React.FC = () => {
   const barcodeSvgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
-    fetchAllMedicines<MedicineItem>().then((list) => {
-      setMedicines(list);
-      if (list.length > 0) setSelected(list[0]);
-    });
+    const ctl = new AbortController();
+    fetchAllMedicines<MedicineItem>('', { signal: ctl.signal })
+      .then((list) => {
+        setMedicines(list);
+        if (list.length > 0) setSelected(list[0]);
+      })
+      .catch((e: any) => { if (e?.name !== 'AbortError') notify(e?.message || 'Could not load medicines', 'error'); });
+    return () => ctl.abort();
   }, []);
 
   useEffect(() => {
@@ -35,7 +40,8 @@ export const BarcodeStudioPage: React.FC = () => {
           margin: 6,
         });
       } catch {
-        // ignore invalid barcode format
+        // invalid barcode format: clear the old drawing so the previous medicine's barcode is not shown for this one
+        barcodeSvgRef.current.replaceChildren();
       }
     }
     const payload = JSON.stringify({
@@ -46,7 +52,7 @@ export const BarcodeStudioPage: React.FC = () => {
       batch: selected.nearest_batch_number,
       exp: selected.nearest_expiry,
     });
-    QRCode.toDataURL(payload, { width: 150, margin: 1 }).then(setQrDataUrl);
+    QRCode.toDataURL(payload, { width: 150, margin: 1 }).then(setQrDataUrl).catch(() => setQrDataUrl(''));
   }, [selected]);
 
   const handleLookup = async (e: React.FormEvent) => {
@@ -131,11 +137,11 @@ export const BarcodeStudioPage: React.FC = () => {
               </div>
               <div className="p-3 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'المتاح' : 'Available'}</div>
-                <div className="font-extrabold text-slate-900 mt-0.5">{selected.available_quantity}</div>
+                <div className="font-extrabold text-slate-900 mt-0.5">{formatNum(selected.available_quantity, lang)}</div>
               </div>
               <div className="p-3 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'أقرب صلاحية (FEFO)' : 'FEFO Expiry'}</div>
-                <div className="font-extrabold text-slate-900 mt-0.5">{selected.nearest_expiry || '-'}</div>
+                <div className="font-extrabold text-slate-900 mt-0.5">{formatDate(selected.nearest_expiry, lang)}</div>
               </div>
             </div>
           </div>
@@ -151,7 +157,7 @@ export const BarcodeStudioPage: React.FC = () => {
                   min={1}
                   max={24}
                   value={labelCopies}
-                  onChange={(e) => setLabelCopies(Math.max(1, Math.min(24, Number(e.target.value))))}
+                  onChange={(e) => setLabelCopies(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
                   className="w-16 px-2 py-1.5 rounded-lg border border-slate-200 text-xs text-center"
                 />
                 <button

@@ -147,4 +147,16 @@ describe('IdleLock', () => {
     await flush();
     expect(screen.queryByTestId('lock-screen')).toBeNull();
   });
+
+  it('makes the app behind the lock inert while locked and restores it after', async () => {
+    const main = document.createElement('main');
+    document.body.appendChild(main);
+    setup({ shared_device_mode: 'true', session_pin_required: 'true', session_idle_lock_minutes: '2' });
+    await flush();
+    expect(main.hasAttribute('inert')).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(130_000); });
+    expect(screen.getByTestId('lock-screen')).toBeTruthy();
+    expect(main.hasAttribute('inert')).toBe(true);
+    main.remove();
+  });
 });

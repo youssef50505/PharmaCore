@@ -26,3 +26,14 @@ export function formatDateTime(v: string | number | Date | null | undefined, lan
     ? d.toLocaleString(loc(lang), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     : `${formatDate(d, lang)} ${formatTime(d, lang)}`;
 }
+
+const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+const toArabicDigits = (s: string) => s.replace(/\d/g, (d) => ARABIC_DIGITS[Number(d)]);
+
+/** Worked time as "7h 05m" / "٧س ٠٥د". Rounds to whole minutes first, so 1.9999 hours is "2h 00m", never "1h 60m". */
+export function formatHoursMin(hours: number | null | undefined, lang: Lang = 'en'): string {
+  const totalMinutes = Math.max(0, Math.round(Number(hours || 0) * 60));
+  const mm = String(totalMinutes % 60).padStart(2, '0');
+  const h = Math.floor(totalMinutes / 60);
+  return lang === 'ar' ? toArabicDigits(`${h}س ${mm}د`) : `${h}h ${mm}m`;
+}

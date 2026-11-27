@@ -6,7 +6,6 @@ import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, Rotate
 import { apiRequest, fetchAllMedicines } from '../api';
 import { useApp } from '../context/AppContext';
 import { MedicineItem } from '../types';
-import { localIsoDate } from '../localDate';
 
 const PO_STATUS_AR: Record<string, string> = { pending: 'معلق', ordered: 'مطلوب', partial: 'استلام جزئي', received: 'مستلم', cancelled: 'ملغي' };
 
@@ -194,6 +193,11 @@ export const SuppliersPage: React.FC = () => {
     });
   };
 
+  const updateReceiveLine = (idx: number, patch: Record<string, unknown>) =>
+    setReceiveLines((lines) => lines.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
+  const updatePoItem = (idx: number, patch: Record<string, unknown>) =>
+    setPoForm((f) => ({ ...f, items: f.items.map((it, i) => (i === idx ? { ...it, ...patch } : it)) }));
+
   const openReceive = (po: any) => {
     setReceivePO(po);
     setReceiveLines(
@@ -202,7 +206,8 @@ export const SuppliersPage: React.FC = () => {
         name: pick(it.medicine_name_en, it.medicine_name_ar),
         quantity_received: it.quantity_ordered,
         batch_number: `B${new Date().getFullYear()}-${it.medicine_id}${Math.floor(10 + Math.random() * 89)}`,
-        expiry_date: localIsoDate(new Date(Date.now() + 450 * 86400000)),
+        // left empty on purpose: the date printed on the pack must be typed, never guessed
+        expiry_date: '',
       }))
     );
   };
@@ -538,11 +543,7 @@ export const SuppliersPage: React.FC = () => {
                       type="number"
                       min={1}
                       value={item.quantity_ordered}
-                      onChange={(e) => {
-                        const next = [...poForm.items];
-                        next[idx].quantity_ordered = Number(e.target.value);
-                        setPoForm({ ...poForm, items: next });
-                      }}
+                      onChange={(e) => updatePoItem(idx, { quantity_ordered: Number(e.target.value) })}
                       placeholder={lang === 'ar' ? 'الكمية' : 'Qty'}
                       className="col-span-3 px-2.5 py-2 rounded-xl border border-slate-200 text-xs"
                     />
@@ -550,11 +551,7 @@ export const SuppliersPage: React.FC = () => {
                       type="number"
                       step="0.01"
                       value={item.unit_cost}
-                      onChange={(e) => {
-                        const next = [...poForm.items];
-                        next[idx].unit_cost = Number(e.target.value);
-                        setPoForm({ ...poForm, items: next });
-                      }}
+                      onChange={(e) => updatePoItem(idx, { unit_cost: Number(e.target.value) })}
                       placeholder={lang === 'ar' ? 'التكلفة' : 'Cost'}
                       className="col-span-3 px-2.5 py-2 rounded-xl border border-slate-200 text-xs"
                     />
@@ -594,21 +591,13 @@ export const SuppliersPage: React.FC = () => {
                     type="number"
                     min={1}
                     value={l.quantity_received}
-                    onChange={(e) => {
-                      const next = [...receiveLines];
-                      next[idx].quantity_received = Number(e.target.value);
-                      setReceiveLines(next);
-                    }}
+                    onChange={(e) => updateReceiveLine(idx, { quantity_received: Number(e.target.value) })}
                     className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white"
                   />
                   <input aria-label={lang === 'ar' ? 'رقم التشغيلة' : 'Batch number'}
                     required
                     value={l.batch_number}
-                    onChange={(e) => {
-                      const next = [...receiveLines];
-                      next[idx].batch_number = e.target.value;
-                      setReceiveLines(next);
-                    }}
+                    onChange={(e) => updateReceiveLine(idx, { batch_number: e.target.value })}
                     placeholder={lang === 'ar' ? 'رقم التشغيلة' : 'Batch #'}
                     className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-mono"
                   />
@@ -616,11 +605,7 @@ export const SuppliersPage: React.FC = () => {
                     type="date"
                     required
                     value={l.expiry_date}
-                    onChange={(e) => {
-                      const next = [...receiveLines];
-                      next[idx].expiry_date = e.target.value;
-                      setReceiveLines(next);
-                    }}
+                    onChange={(e) => updateReceiveLine(idx, { expiry_date: e.target.value })}
                     className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 bg-white"
                   />
                 </div>

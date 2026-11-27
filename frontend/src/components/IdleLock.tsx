@@ -68,6 +68,14 @@ export const IdleLock: React.FC = () => {
     return () => window.removeEventListener('pharmacore:session-locked', onLocked);
   }, [cfg.on]);
 
+  // while locked, the app behind the overlay must not be reachable with the keyboard or a screen reader
+  useEffect(() => {
+    if (!locked || !user) return;
+    const behind = Array.from(document.querySelectorAll<HTMLElement>('aside, header, main')).filter((el) => !el.hasAttribute('inert'));
+    behind.forEach((el) => el.setAttribute('inert', ''));
+    return () => behind.forEach((el) => el.removeAttribute('inert'));
+  }, [locked, user]);
+
   // someone who holds the drawer is reminded to hand it over before leaving
   useEffect(() => {
     if (!locked || !user) return;
