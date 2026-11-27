@@ -17,6 +17,7 @@ describe('AdvancesPage', () => {
   beforeEach(() => {
     calls = [];
     localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
     localStorage.setItem('pharmacore_token', 'tok');
     vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
       calls.push({ url, init });

@@ -54,3 +54,15 @@ Measured on a scratch SQLite seeded with 5,000 medicines / 7,500 batches / 20,00
 
 ## 13. Index added on `sale_items.medicine_id` (already done in PR #268)
 - It was the only foreign key on a hot join path without an index (product movement, best sellers, medicine sales history all join through it). Fresh databases get it from `models.py`; existing databases need `CREATE INDEX IF NOT EXISTS ix_sale_items_medicine_id ON sale_items (medicine_id);` once, or an alembic migration if the team starts versioning migrations.
+
+# Onboarding / empty-state findings (fresh pharmacy walk, Arabic UI)
+
+From the first-customer onboarding pass: a scratch DB with demo data off, walked in the Arabic UI. Code in the owner areas was fixed in PR (login page demo tiles, Arabic default); the items below are in the medicines/stock/POS/customers lanes, so they are reported, not changed.
+
+## 14. Customers page renders a blank white area when there are no customers
+- `frontend/src/pages/CustomersPage.tsx`: with zero customers the page shows only the toolbar (عميل جديد + بحث) and an empty white canvas — no "لسه مفيش عملاء" message at all (verified with a 5s wait, not a loading lag).
+- Suggested fix: an empty state like the medicines one once #1 lands: "لسه مفيش عملاء. ضيف أول عميل من زرار «عميل جديد»." Walk-in sales don't need a customer, so keep it informational.
+
+## 15. English leftovers in the Arabic UI (small copy)
+- `frontend/src/pages/MedicinesPage.tsx`: the category filter dropdown shows "All" instead of "كل الفئات" (see also #1 for the empty-state copy).
+- `frontend/src/pages/EmployeesPage.tsx`: the shift/rota label renders "Full Day (09:00 - 18:00)" in English on the employee row.

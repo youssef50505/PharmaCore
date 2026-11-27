@@ -29,10 +29,14 @@ const AppRouter: React.FC = () => {
   const { user, authLoading, page } = useApp();
   // First-run gate: a fresh production database has no users, so the wizard replaces the login screen.
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
+  const [demoMode, setDemoMode] = useState(true); // default keeps the demo tiles when the state call fails
   useEffect(() => {
     if (user) return;
-    apiRequest<{ needs_setup: boolean }>('/api/setup/state')
-      .then((s) => setNeedsSetup(!!s.needs_setup))
+    apiRequest<{ needs_setup: boolean; demo_mode?: boolean }>('/api/setup/state')
+      .then((s) => {
+        setNeedsSetup(!!s.needs_setup);
+        setDemoMode(s.demo_mode !== false);
+      })
       .catch(() => setNeedsSetup(false)); // unreachable state endpoint: fall back to the login screen
   }, [user]);
 
@@ -52,7 +56,7 @@ const AppRouter: React.FC = () => {
         </div>
       );
     }
-    return needsSetup ? <SetupWizard /> : <LoginView />;
+    return needsSetup ? <SetupWizard /> : <LoginView demoMode={demoMode} />;
   }
 
   const renderPage = () => {
