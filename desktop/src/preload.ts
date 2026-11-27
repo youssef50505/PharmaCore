@@ -1,6 +1,14 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
 import { IPC_CHANNELS } from './shared/channels';
-import { DesktopBridge, DesktopConfig, DesktopEngineStatus } from './shared/types';
+import {
+  DesktopBridge,
+  DesktopConfig,
+  DesktopEngineStatus,
+  DesktopPrinterCalibration,
+  DesktopScannerDiagnostics,
+  DesktopScannerSample,
+  DesktopScannerScanEvent,
+} from './shared/types';
 
 function resolveAppVersion(): string {
   try {
@@ -40,6 +48,14 @@ const bridge: DesktopBridge = {
   restartBackend: () => ipcRenderer.invoke(IPC_CHANNELS.RESTART_BACKEND),
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.CHECK_FOR_UPDATES),
 
+  getPrinterCalibration: () => ipcRenderer.invoke(IPC_CHANNELS.GET_PRINTER_CALIBRATION),
+  savePrinterCalibration: (partial: Partial<DesktopPrinterCalibration>) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SAVE_PRINTER_CALIBRATION, partial || {}),
+  printCalibrationSlip: (options) => ipcRenderer.invoke(IPC_CHANNELS.PRINT_CALIBRATION_SLIP, options || {}),
+  setScannerCapture: (enabled: boolean) => ipcRenderer.invoke(IPC_CHANNELS.SCANNER_SET_CAPTURE, enabled),
+  diagnoseScanner: (samples: DesktopScannerSample[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SCANNER_DIAGNOSE, samples || []),
+
   onStatusChange: (cb: (status: DesktopEngineStatus) => void) => {
     const listener = (_event: IpcRendererEvent, status: DesktopEngineStatus) => cb(status);
     ipcRenderer.on(IPC_CHANNELS.STATUS_CHANGED, listener);
@@ -53,6 +69,14 @@ const bridge: DesktopBridge = {
     ipcRenderer.on(IPC_CHANNELS.NAVIGATE, listener);
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.NAVIGATE, listener);
+    };
+  },
+
+  onScannerScan: (cb: (payload: DesktopScannerScanEvent) => void) => {
+    const listener = (_event: IpcRendererEvent, payload: DesktopScannerScanEvent) => cb(payload);
+    ipcRenderer.on(IPC_CHANNELS.SCANNER_SCAN, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.SCANNER_SCAN, listener);
     };
   },
 };

@@ -224,6 +224,24 @@ The receipt path described in 4.1 renders HTML in a hidden Chromium window and h
 **Arabic code page numbers are firmware-specific.** `CODE_PAGE_WPC1256` (31) matches the Epson TM family; most Xprinter / Rongta / Goojprt clones use 20 (`CODE_PAGE_WPC1256_CLONE`). Check the printer's command manual before switching a site to the raw path, and keep the HTML path as the default for receipts that must render Arabic shaping correctly.
 
 
+### 4.5 Printer Calibration & Scanner Diagnostics in Desktop Settings
+
+**Calibration.** Paper width alone does not make a receipt fit. The printer panel in *Settings → Desktop* stores a per-terminal calibration profile (`printer-calibration.json` in the app's user-data folder) holding the four measured gutters, a left-edge dot offset, the Arabic code page and whether receipts print as raw ESC/POS:
+
+1. Click **Print calibration slip**. The slip carries a millimetre ruler, a 20mm reference square, an edge frame, alignment marks and an Arabic/English sample.
+2. Measure the blank band on each side with a ruler and enter them as the left and right margins (0-15mm each; the printable width never drops below 20mm).
+3. Print again. The right-hand price column must be fully on the paper and no wide blank band may remain.
+4. **Save calibration.** POS receipts, test receipts and calibration slips all use the saved gutters; the paper width still comes from the desktop config, so there is only one place to change it.
+
+If the slip drifts sideways across a long receipt, raise the horizontal offset in dots (1/203 inch). Needing more than about 30 dots means the roll is not seated correctly.
+
+**Scanner diagnostics.** The same panel captures HID keyboard-wedge scans in the main process: **Start scanner capture**, scan a pack, **Stop scanner capture**. The captured payload is shown with GTIN, expiry, batch, serial, an expired warning and the parsed warnings, plus a timing verdict from `hardware/scanner.ts` ("Scanner detected … chars/s"). Capture is off by default; while it is on it swallows the keystrokes it buffers, so a scan can never type into the page underneath.
+
+Use it when a scanner "misses packs": the verdict separates a scanner that is too slow, a payload that is not GS1 (missing FNC1/GS1 mode) and a keyboard layout problem (Arabic letters instead of digits, which the parser repairs automatically).
+
+Run [the hardware pilot checklist](hardware-pilot-checklist.md) on every new terminal and keep the signed sheet with the calibration slip.
+
+
 ## 5. Operational Safety, Upgrades & Maintenance
 
 ### Auto-Upgrade Safety (`--safe-upgrade`)
