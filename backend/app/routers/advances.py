@@ -28,12 +28,12 @@ class AdvanceCreate(BaseModel):
 
 
 class SkipIn(BaseModel):
-    period: str = Field(pattern=r"^\d{4}-\d{2}$")
+    period: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     reason: str = Field(default="", max_length=255)
 
 
 class SettleIn(BaseModel):
-    period: str = Field(pattern=r"^\d{4}-\d{2}$")
+    period: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
 class CancelIn(BaseModel):

@@ -81,8 +81,28 @@ def check_login_rate_limit(key: str):
             )
 
 
+_last_purge = 0.0
+LOGIN_PURGE_EVERY = 60
+
+
+def purge_stale_throttle_rows(now: float | None = None, force: bool = False) -> int:
+    """Delete throttle rows nobody will read again. Without this, spraying random usernames
+    adds one row per name that is never removed (a row is only dropped when the same key is
+    checked again). Runs at most once a minute per process. Returns the rows removed."""
+    global _last_purge
+    now = time.time() if now is None else now
+    if not force and now - _last_purge < LOGIN_PURGE_EVERY:
+        return 0
+    _last_purge = now
+    with SessionLocal() as db:
+        n = db.query(LoginThrottle).filter(LoginThrottle.last_failure < now - LOGIN_FORGET_AFTER).delete(synchronize_session=False)
+        db.commit()
+        return n
+
+
 def record_failed_login(key: str):
     now = time.time()
+    purge_stale_throttle_rows(now)
     with SessionLocal() as db:
         row = db.get(LoginThrottle, key)
         if row is None:

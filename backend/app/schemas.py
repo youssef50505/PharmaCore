@@ -312,7 +312,7 @@ class UserUpdate(BaseModel):
 
 class PayrollBonusIn(BaseModel):
     user_id: int
-    month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     amount: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     note: str = Field(default="", max_length=255)
 

@@ -317,9 +317,8 @@ class PayrollEdgeCaseTests(unittest.TestCase):
         self.assertEqual(zero["overtime_paid_hours"], 0.0)   # a limit of 0 does not make 30h overtime
         self.assertEqual(zero["total_pay"], 750.0)
 
-    @unittest.expectedFailure
     def test_19_total_pay_matches_the_sum_of_its_rounded_components(self):
-        """Known defect: total_pay uses unrounded parts, the components are rounded, so they can differ by 0.01.
+        """total_pay is the sum of the rounded lines (was a cent off: unrounded parts were summed).
 
         salary 2000 -> 9.615384.../hour; 1 regular hour = 9.62, 2 overtime hours x 1.5 = 28.85,
         sum 38.47, but total_pay rounds the unrounded 38.4615 to 38.46. The payslip prints the lines

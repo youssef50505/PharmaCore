@@ -25,16 +25,16 @@ async function loginAr(page: Page) {
 const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[] }[] = [
   // dashboard: seed sales are dated relative to today, so amounts, percentages,
   // the 7-day chart and its date range move daily -> mask them, compare layout/chrome
-  { id: 'dashboard', nav: 'لوحة التحكم', mask: (p) => [p.locator('.recharts-wrapper'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,]+%/), p.getByText(/\d{2}-\d{2} ← \d{2}-\d{2}/)] },
+  { id: 'dashboard', nav: 'لوحة التحكم', mask: (p) => [p.locator('.recharts-wrapper'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.getByTestId('kpi-trend').locator('svg'), p.getByTestId('kpi-trend').getByText('→'), p.getByTestId('kpi-top-staff')] },
   { id: 'shifts', nav: 'الشفت والدرج', mask: () => [] },
   { id: 'hours-payroll', nav: 'ساعات عملي', mask: (p) => [p.locator('input[type="month"]')] },
-  { id: 'security', nav: 'الأمان والنسخ الاحتياطي', mask: (p) => [p.locator('table')] },
+  { id: 'security', nav: 'الأمان والنسخ الاحتياطي', mask: (p) => [p.locator('table'), p.getByTestId('first-day'), p.getByTestId('system-health')] },
   { id: 'employees', nav: 'الموظفون والورديات', mask: () => [] },
   { id: 'branches', nav: 'إدارة الفروع', mask: () => [] },
   // finance/reports: seed money movements are dated relative to today -> mask amounts,
   // percentages, charts and date widgets, compare layout/chrome
   { id: 'finance', nav: 'الإدارة المالية', mask: (p) => [p.getByText(/ج\.م/), p.locator('input[type="date"]')] },
-  { id: 'reports', nav: 'التقارير والتحليلات', mask: (p) => [p.locator('.recharts-wrapper'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,]+%/), p.locator('input[type="month"], input[type="date"]')] },
+  { id: 'reports', nav: 'التقارير والتحليلات', mask: (p) => [p.locator('.recharts-wrapper'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.locator('input[type="month"], input[type="date"]')] },
 ];
 
 for (const vp of VIEWPORTS) {
