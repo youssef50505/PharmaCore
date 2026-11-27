@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, FileSpreadsheet, X, Archive } from 'lucide-react';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
@@ -82,11 +82,16 @@ export const SecurityBackupPage: React.FC = () => {
     return qs.toString();
   };
 
+  // Each load gets a number; only the newest one may write state, so a slow older response
+  // (a previous filter) can never replace the list the person is looking at.
+  const loadSeq = useRef(0);
   const load = async () => {
+    const mine = ++loadSeq.current;
     const [l, b] = await Promise.all([
       apiRequest<any[]>(`/api/security/audit-logs?${buildQs({ limit: String(PAGE_SIZE) })}`),
       apiRequest<any[]>('/api/security/backups'),
     ]);
+    if (mine !== loadSeq.current) return;
     setLogs(l);
     setHasMore(l.length >= PAGE_SIZE);
     setBackups(b);
@@ -96,7 +101,9 @@ export const SecurityBackupPage: React.FC = () => {
     if (!logs.length) return;
     setLoadingMore(true);
     try {
+      const seqAtStart = loadSeq.current;
       const older = await apiRequest<any[]>(`/api/security/audit-logs?${buildQs({ limit: String(PAGE_SIZE), before_id: String(logs[logs.length - 1].id) })}`);
+      if (seqAtStart !== loadSeq.current) return; // filters changed while this page was loading
       setLogs((prev) => [...prev, ...older]);
       setHasMore(older.length >= PAGE_SIZE);
     } catch (err: any) {
