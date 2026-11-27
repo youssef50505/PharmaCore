@@ -49,6 +49,12 @@ export async function apiRequest<T = any>(
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, { ...options, headers, signal: ctl.signal });
+    // Reads are safe to repeat: one quiet retry on a proxy/gateway hiccup. Writes are never retried automatically
+    // (the server has no idempotency key, so a retry could record a payment twice).
+    if (!isWrite && [502, 503, 504].includes(res.status) && !ctl.signal.aborted) {
+      await new Promise((r) => setTimeout(r, 600));
+      if (!ctl.signal.aborted) res = await fetch(`${API_BASE}${path}`, { ...options, headers, signal: ctl.signal });
+    }
   } catch (e) {
     clearTimeout(timer);
     outer?.removeEventListener('abort', onOuterAbort);

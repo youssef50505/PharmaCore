@@ -50,7 +50,7 @@ describe('network resilience', () => {
   });
 
   it('503/504 from a proxy (HTML body) say the server is unavailable, in Arabic', async () => {
-    (fetch as any).mockResolvedValueOnce(new Response('<html>Bad Gateway</html>', { status: 502 }));
+    (fetch as any).mockImplementation(() => Promise.resolve(new Response('<html>Bad Gateway</html>', { status: 502 })));
     await expect(apiRequest('/api/x')).rejects.toThrow('السيرفر');
   });
 
@@ -65,5 +65,15 @@ describe('network resilience', () => {
     window.removeEventListener('pharmacore:unauthorized', l);
     (fetch as any).mockResolvedValueOnce(json(403, { detail: 'ممنوع' }));
     await expect(apiDownload('/api/export', 'a.csv')).rejects.toThrow('ممنوع');
+  });
+
+  it('retries a GET once after a 503, but never retries a write', async () => {
+    (fetch as any).mockResolvedValueOnce(new Response('x', { status: 503 })).mockResolvedValueOnce(json(200, { ok: 1 }));
+    await expect(apiRequest('/api/x')).resolves.toEqual({ ok: 1 });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    (fetch as any).mockClear();
+    (fetch as any).mockResolvedValue(new Response('x', { status: 503 }));
+    await expect(apiRequest('/api/x', { method: 'POST', body: '{}' })).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
