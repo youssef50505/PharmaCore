@@ -273,6 +273,7 @@ class UserUpdate(BaseModel):
     contract_type: Optional[str] = Field(default=None, max_length=30)
     contract_end_date: Optional[date] = None
     contract_notes: Optional[str] = Field(default=None, max_length=500)
+    salary_reason: Optional[str] = Field(default=None, max_length=255)
 
     @field_validator("contract_type")
     @classmethod

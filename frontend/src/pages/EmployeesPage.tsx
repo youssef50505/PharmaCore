@@ -125,8 +125,31 @@ export const EmployeesPage: React.FC = () => {
     { id: 'probation', en: 'Probation', ar: 'تحت التجربة' },
     { id: 'part_time', en: 'Part time', ar: 'دوام جزئي' },
   ];
+  const [salaryHist, setSalaryHist] = useState<any[]>([]);
+  const [salaryForm, setSalaryForm] = useState({ salary: '', reason: '' });
+  const loadSalaryHist = async (id: number) => {
+    try {
+      setSalaryHist(await apiRequest<any[]>(`/api/users/${id}/salary-history`));
+    } catch {
+      setSalaryHist([]);
+    }
+  };
+  const saveSalary = async () => {
+    if (!empUser || salaryForm.salary === '') return;
+    try {
+      await apiRequest(`/api/users/${empUser.id}`, { method: 'PUT', body: JSON.stringify({ salary: Number(salaryForm.salary), salary_reason: salaryForm.reason }) });
+      notify(ar ? 'تم تسجيل تغيير المرتب' : 'Salary change recorded');
+      setSalaryForm({ salary: '', reason: '' });
+      loadSalaryHist(empUser.id);
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
   const openEmpModal = (u: any) => {
     setEmpUser(u);
+    setSalaryForm({ salary: '', reason: '' });
+    loadSalaryHist(u.id);
     setEmpForm({ hire_date: u.hire_date || '', termination_date: u.termination_date || '', contract_type: u.contract_type || '', contract_end_date: u.contract_end_date || '', contract_notes: u.contract_notes || '' });
   };
   const saveEmp = async (e: React.FormEvent) => {
@@ -575,6 +598,26 @@ export const EmployeesPage: React.FC = () => {
               </label>
               <button type="submit" className="col-span-2 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'حفظ' : 'Save'}</button>
             </form>
+            <div className="mt-5 pt-4 border-t border-slate-100">
+              <h4 className="font-bold text-sm mb-2">{ar ? 'تاريخ المرتب (للمالك فقط)' : 'Salary history (owner only)'}</h4>
+              <div className="grid grid-cols-[1fr_1fr_auto] gap-2 mb-3 text-sm">
+                <input type="number" min={0} step={50} placeholder={ar ? 'المرتب الجديد' : 'New salary'} value={salaryForm.salary} onChange={(e) => setSalaryForm({ ...salaryForm, salary: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+                <input maxLength={255} placeholder={ar ? 'السبب' : 'Reason'} value={salaryForm.reason} onChange={(e) => setSalaryForm({ ...salaryForm, reason: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+                <button type="button" onClick={saveSalary} className="px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل' : 'Record'}</button>
+              </div>
+              {salaryHist.length === 0 ? (
+                <div className="text-xs text-slate-400">{ar ? 'لا يوجد تغييرات مسجلة' : 'No changes recorded'}</div>
+              ) : (
+                <ul className="text-xs divide-y divide-slate-100">
+                  {salaryHist.map((h) => (
+                    <li key={h.id} className="py-1.5 flex justify-between gap-2">
+                      <span>{h.old_salary == null ? money(h.new_salary) : `${money(h.old_salary)} ← ${money(h.new_salary)}`}{h.reason ? ` • ${h.reason}` : ''}</span>
+                      <span className="text-slate-400 whitespace-nowrap">{(h.changed_at || '').slice(0, 10)} • {h.changed_by}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </DialogBox>
         </div>
       )}
