@@ -61,7 +61,8 @@ class IntegrityTests(unittest.TestCase):
         from sqlalchemy.orm import Session
 
         conn = engine.connect()
-        conn.exec_driver_sql("PRAGMA foreign_keys=OFF")  # this connection only: the orphans below need it
+        # this connection only: the orphans below need foreign keys off (SQLite pragma, PostgreSQL replica role)
+        conn.exec_driver_sql("PRAGMA foreign_keys=OFF" if engine.dialect.name == "sqlite" else "SET session_replication_role = replica")
         db = Session(bind=conn)
         now = clock.now()
         try:
@@ -89,6 +90,9 @@ class IntegrityTests(unittest.TestCase):
             counts_after = {m.__tablename__: db.query(m).count() for m in (User, Shift, EmployeeAdvance, Expense, Leave)}
         finally:
             db.close()
+            if engine.dialect.name != "sqlite":
+                conn.exec_driver_sql("RESET session_replication_role")  # the connection goes back to the pool
+                conn.commit()
             conn.close()
         self.assertEqual(counts_before, counts_after)
         f = found(r)

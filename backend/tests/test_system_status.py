@@ -50,6 +50,8 @@ class SystemStatusTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        app.router.routes[:] = [r for r in app.router.routes if getattr(r, "path", None) != "/api/_test_boom"]
+        app.openapi_schema = None  # the matrix test walks every route of the shared app
         engine.dispose()
 
     def status(self):
@@ -67,7 +69,7 @@ class SystemStatusTests(unittest.TestCase):
         d = self.status()
         for key in ("database", "last_backup", "errors", "migrations", "log_format", "generated_at"):
             self.assertIn(key, d)
-        self.assertEqual(d["database"]["engine"], "sqlite")
+        self.assertEqual(d["database"]["engine"], engine.dialect.name)
         self.assertGreater(d["database"]["size_mb"], 0)
 
     def test_last_backup_age(self):

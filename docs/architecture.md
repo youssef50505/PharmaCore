@@ -8,7 +8,7 @@ PharmaCore نظام Full-stack من جزأين:
 
 | الجزء | التقنية | المكان |
 | --- | --- | --- |
-| Backend API | FastAPI + SQLAlchemy (Python 3.11) | `backend/` |
+| Backend API | FastAPI + SQLAlchemy (Python 3.12) | `backend/` |
 | Frontend UI | React 19 + TypeScript + Vite + Tailwind CSS 4 | `frontend/` |
 | قاعدة البيانات | SQLite افتراضيا، وجاهز لـ PostgreSQL عن طريق `DATABASE_URL` | `backend/data/pharmacore.db` |
 

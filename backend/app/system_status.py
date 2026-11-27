@@ -69,7 +69,7 @@ def _last_backup() -> dict:
     if not files:
         return {"filename": None, "created_at": None, "age_hours": None, "count": 0}
     newest = files[0]
-    made = datetime.fromtimestamp(newest.stat().st_mtime)
+    made = clock.from_timestamp(newest.stat().st_mtime)
     return {
         "filename": newest.name,
         "created_at": made.isoformat(timespec="seconds"),

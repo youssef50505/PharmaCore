@@ -27,7 +27,9 @@ const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[] }
   // the 7-day chart and its date range move daily -> mask them, compare layout/chrome
   { id: 'dashboard', nav: 'لوحة التحكم', mask: (p) => [p.locator('.recharts-wrapper'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.getByTestId('kpi-trend').locator('svg'), p.getByTestId('kpi-trend').getByText('→'), p.getByTestId('kpi-top-staff')] },
   { id: 'shifts', nav: 'الشفت والدرج', mask: () => [] },
-  { id: 'hours-payroll', nav: 'ساعات عملي', mask: (p) => [p.locator('input[type="month"]')] },
+  // hours/payroll: the demo seed stamps every attendance row with the moment the database was
+  // created (check_in=now), so the clock cells differ on every run -> mask them and the month input
+  { id: 'hours-payroll', nav: 'ساعات عملي', mask: (p) => [p.locator('input[type="month"]'), p.locator('table td.font-mono')] },
   { id: 'security', nav: 'الأمان والنسخ الاحتياطي', mask: (p) => [p.locator('table'), p.getByTestId('first-day'), p.getByTestId('system-health')] },
   { id: 'employees', nav: 'الموظفون والورديات', mask: () => [] },
   { id: 'branches', nav: 'إدارة الفروع', mask: () => [] },
@@ -55,6 +57,11 @@ for (const vp of VIEWPORTS) {
         await page.getByRole('button', { name: 'فتح القائمة' }).click();
       }
       await page.getByRole('navigation').getByText(p.nav!, { exact: true }).click();
+      if (vp.name === 'mobile') {
+        // the off-canvas drawer must be closed before the screenshot: on a slow runner it is still
+        // sliding away, and the diff then shows the drawer instead of the page
+        await expect(page.getByRole('button', { name: 'فتح القائمة' })).toHaveAttribute('aria-expanded', 'false');
+      }
       // not networkidle: dashboard polls every ~2s. Wait for the page heading, then let charts settle.
       await expect(page.locator('#main-content h2, #main-content h3').first()).toBeVisible({ timeout: 15_000 });
       await page.waitForTimeout(1500);
