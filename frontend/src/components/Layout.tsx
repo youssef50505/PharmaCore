@@ -253,7 +253,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             >
               <Menu className="w-5 h-5" />
             </button>
-            <h2 className="text-lg font-bold text-slate-900 truncate">
+            <h2 className="text-sm sm:text-lg font-bold leading-tight text-slate-900 line-clamp-2 sm:truncate">
               {t(`nav_${page}`)}
             </h2>
           </div>
