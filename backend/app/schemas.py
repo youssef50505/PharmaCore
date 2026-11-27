@@ -202,6 +202,7 @@ class SupplierPaymentIn(BaseModel):
     payment_method: str = "bank_transfer"
     reference_no: str = ""
     notes: str = ""
+    branch_id: Optional[int] = None  # which branch's drawer a cash payment comes out of; default: the payer's branch
 
 
 class CustomerCreate(BaseModel):
