@@ -62,6 +62,42 @@ class PgBackupUnitTests(unittest.TestCase):
         for flag in ("--clean", "--if-exists", "--no-owner"):
             self.assertIn(flag, cmd)
 
+    def _restore_with(self, code, stderr):
+        with mock.patch.object(backups.subprocess, "run", return_value=subprocess.CompletedProcess([], code, "", stderr)):
+            backups.pg_restore_from(Path("/tmp/x.dump"))
+
+    def test_pg_restore_ignores_only_a_harmless_extension_comment_error(self):
+        err = ("pg_restore: error: could not execute query: ERROR:  must be owner of extension plpgsql\n"
+               "Command was: COMMENT ON EXTENSION plpgsql IS 'PL/pgSQL procedural language';\n"
+               "pg_restore: warning: errors ignored on restore: 1\n")
+        self._restore_with(1, err)  # must not raise
+
+    def test_pg_restore_real_error_fails_and_names_the_failing_object(self):
+        err = ("pg_restore: error: could not execute query: ERROR:  relation \"users\" does not exist\n"
+               "Command was: COPY public.users (id) FROM stdin;\n"
+               "pg_restore: warning: errors ignored on restore: 1\n")
+        with self.assertRaises(RuntimeError) as ctx:
+            self._restore_with(1, err)
+        self.assertIn('relation "users" does not exist', str(ctx.exception))
+        self.assertIn("COPY public.users", str(ctx.exception))
+
+    def test_pg_restore_warning_only_failure_still_fails(self):
+        with self.assertRaises(RuntimeError):
+            self._restore_with(1, "pg_restore: warning: errors ignored on restore: 1\n")
+
+    def test_pg_dump_file_is_owner_only(self):
+        import stat
+        dest = TMP / "dump_perm.dump"
+
+        def fake_run(cmd, **kw):
+            dest.write_bytes(b"PGDMP")
+            dest.chmod(0o644)  # what pg_dump leaves under a normal umask
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(backups.subprocess, "run", side_effect=fake_run):
+            backups.pg_dump_to(dest)
+        self.assertEqual(stat.S_IMODE(dest.stat().st_mode) & 0o077, 0)
+
     def test_pg_inspect_reads_the_table_of_contents(self):
         with mock.patch.object(backups.subprocess, "run",
                                return_value=subprocess.CompletedProcess([], 0, TOC, "")):
