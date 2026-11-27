@@ -32,6 +32,7 @@ from ..models import (
     SupplierPayment,
     SystemSetting,
     User,
+    WorkSession,
 )
 from ..schemas import (
     AttendanceCorrection,
@@ -1644,6 +1645,65 @@ def create_branch(
     log_audit(db, "BRANCH_CREATED", "branch", str(b.id), f"Added branch {b.name_en}", user=current_user)
     db.commit()
     return {"id": b.id, "code": b.code}
+
+
+@router.get("/api/branches/{branch_id}/overview")
+def branch_overview(
+    branch_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Owner view of one branch: sales today and last 30 days, stock by medicine (lowest first),
+    items below minimum, units expiring within 60 days, active staff and who is on now."""
+    b = db.query(Branch).filter(Branch.id == branch_id).first()
+    if not b:
+        raise HTTPException(status_code=404, detail="الفرع غير موجود.")
+    today = date.today()
+    today_start = datetime.combine(today, datetime.min.time())
+    since = today_start - timedelta(days=29)
+
+    def sales(lo):
+        r = db.query(func.coalesce(func.sum(Sale.total_amount), 0.0), func.count(Sale.id)).filter(
+            Sale.branch_id == b.id, Sale.status == "completed", Sale.created_at >= lo).first()
+        return {"total": money_float(D(r[0] or 0)), "invoices": int(r[1] or 0)}
+
+    stock_rows = (
+        db.query(Medicine, func.coalesce(func.sum(MedicineBatch.quantity), 0))
+        .join(MedicineBatch, MedicineBatch.medicine_id == Medicine.id)
+        .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active", MedicineBatch.expiry_date > today)
+        .group_by(Medicine.id)
+        .all()
+    )
+    stock_rows = sorted(((m, int(q)) for m, q in stock_rows), key=lambda r: r[1])
+    below_min = [r for r in stock_rows if r[1] < (r[0].min_stock or 0)]
+    expiring_units = (
+        db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+        .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active",
+                MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= today + timedelta(days=60))
+        .scalar()
+    )
+    on_now = (
+        db.query(WorkSession).options(joinedload(WorkSession.user))
+        .filter(WorkSession.branch_id == b.id, WorkSession.status == "open").all()
+    )
+    return {
+        "branch": {"id": b.id, "name_en": b.name_en, "name_ar": b.name_ar, "code": b.code, "is_main": b.is_main, "is_active": b.is_active,
+                   "address": b.address, "phone": b.phone, "manager_name": b.manager_name},
+        "sales_today": sales(today_start),
+        "sales_30d": sales(since),
+        "stock": {
+            "medicines": len(stock_rows),
+            "units": sum(r[1] for r in stock_rows),
+            "below_min": len(below_min),
+            "expiring_60d_units": int(expiring_units or 0),
+            "lowest": [{"medicine_id": m.id, "name_en": m.name_en, "name_ar": m.name_ar, "units": q, "min_stock": m.min_stock or 0}
+                       for m, q in (below_min or stock_rows)[:8]],
+        },
+        "staff": {
+            "active": db.query(User).filter(User.branch_id == b.id, User.is_active == True).count(),
+            "on_now": [{"user_id": w.user_id, "name_en": w.user.full_name_en, "name_ar": w.user.full_name_ar, "since": w.started_at.isoformat()} for w in on_now if w.user],
+        },
+    }
 
 
 @router.patch("/api/branches/{branch_id}")
