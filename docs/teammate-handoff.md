@@ -159,3 +159,7 @@ Not part of the list: number inputs (for example the per-line discount percent f
 Western digits on purpose - the browser renders input values itself, and the user types them.
 
 Import line for each file: `import { formatDate, formatNum, formatPct } from '../i18n';` (only the ones used).
+
+## Realtime and freshness findings (not changed, need a decision)
+- No optimistic locking anywhere: two people editing the same record (branch, employee, expense, medicine) means the last save silently wins. A fix needs a version or `updated_at` column and an `If-Match` style check, so it is a stored-data change. Not done.
+- Dashboard, Inventory and Customers pages load once on open and never refetch after another user's change; only the bell badge is now refreshed (focus and every 60 s). Those pages belong to teammate areas (inventory, customers) or are large; a shared "refetch on focus" hook would fix them.
