@@ -160,6 +160,17 @@ Western digits on purpose - the browser renders input values itself, and the use
 
 Import line for each file: `import { formatDate, formatNum, formatPct } from '../i18n';` (only the ones used).
 
+# API contract pass findings (medicines/stock/customers lanes)
+
+From the API contract audit (frontend calls vs backend endpoints). The wildcard-search and unpaginated-list findings overlap the search review below; keeping only what it does not cover.
+
+## A. `GET /api/customers` runs one stats query per customer (N+1)
+- `backend/app/routers/operations.py:1232` runs a `count/sum(Sale)` query inside the per-customer loop and returns the full list with no limit.
+- Suggested fix: one grouped query (`GROUP BY customer_id`) joined onto the customer list, plus a limit if the list can grow.
+
+## B. Measured response size for the unpaginated medicines list
+- 20 demo medicines = 29.9 KB per `/api/medicines` call (~1.5 KB per medicine with batches joined). At 5,000 medicines that is ~7.5 MB on every MedicinesPage/POS load.
+
 ## Search in medicines, customers and POS (found in the search review, nothing changed)
 Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backend/app/search.py` (`normalize_query`, `escape_like`) and `frontend/src/searchText.ts` (`matchesSearch`).
 - `GET /api/medicines` (`core.py:559`, `list_medicines`) and `GET /api/customers` (`operations.py:1219`): `search` goes into `ILIKE '%...%'` unescaped, so `%` and `_` typed by a person are wildcards ("50%" matches everything starting with 50). Use `escape_like(normalize_query(search))` with `escape="\\"`.
