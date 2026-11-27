@@ -28,7 +28,7 @@ Status values: reviewed / fixed (PR) / left (reason).
 - Latin digits in ProductMovement, OnNowPanel count, Layout badge, NotificationBell badge.
 - English "v1.0 • Pharmacy ERP" in the Arabic sidebar.
 - Raw doc path text in HelpGuideModal.
-- Duplicate `formatDate` in `i18n.ts` and `dateFormat.ts` (refactor: keep `dateFormat.ts`).
+- Two different `formatDate` functions: `i18n.ts` (dateStyle short, returns the raw value when invalid, used by teammate pages POS/Customers/Inventory/Medicines/Dashboard/OwnerDigest) and `dateFormat.ts` (2-digit, returns '-'). Merging them changes visible output and touches teammate files, so it needs a baseline refresh and owner sign-off. Left.
 - Same "1س 60د" hours bug in `pages/DashboardPage.tsx`, `pages/EmployeesPage.tsx`, `pages/HoursPage.tsx` (handoff to page owners).
 - Flaky under full parallel vitest run: `AppContext.freshness.test.tsx` "drops this tab to the login screen" (passes alone).
 
@@ -40,5 +40,6 @@ sharedDevice.ts, useDialogA11y.ts, Layout (except Escape), SwitchUserModal, Logi
 - 48 keys are not referenced by a literal `t('...')` call. Left: some may be used through dynamic keys, removal needs a usage audit by the page owners.
 - Most UI text is inline `lang === 'ar' ? ... : ...`, not in the catalog (project idiom, left).
 
-## Not yet read
-- `types.ts` and the remaining existing `*.test.*` files.
+## Also reviewed
+- `types.ts` (176 lines, no `any`), test files next to the slice (api*, dateFormat, i18n, localDate, searchText, userDrafts, useAbortSignal, hooks.submitGuard, component tests). No component is over 350 lines; Layout.tsx (344) is the longest and stays as is (split would touch the visual baselines).
+- Added tests: api.download, review.format, formatHours, RotaCompare, SetupWizard trim, ReturnInvoice validation, IdleLock inert, NotificationBell Escape.
