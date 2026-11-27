@@ -1229,6 +1229,8 @@ def record_supplier_payment(
 @router.get("/api/customers")
 def list_customers(
     search: str = Query(default=""),
+    limit: Optional[int] = Query(default=None, ge=1, le=1000),  # no limit = the whole list, which the POS picker filters client side
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1242,16 +1244,26 @@ def list_customers(
         if m_code:
             conds.append(Customer.id == int(m_code.group(1)))
         q = q.filter(or_(*conds))
-    customers = q.order_by(Customer.name_en.asc()).all()
+    # id as the tie-breaker keeps pages stable when two customers share a name
+    customers = q.order_by(Customer.name_en.asc(), Customer.id.asc()).offset(offset)
+    customers = (customers.limit(limit) if limit else customers).all()
     can_view_clinical = has_role(current_user, "admin", "pharmacist")
+
+    # one grouped query for the whole page instead of a count+sum per customer
+    ids = [c.id for c in customers]
+    totals = {}
+    for i in range(0, len(ids), 500):  # chunks keep the IN list under SQLite's bind-variable limit
+        for cid, n, t in (
+            db.query(Sale.customer_id, func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
+            .filter(Sale.customer_id.in_(ids[i:i + 500]), Sale.status == "completed")
+            .group_by(Sale.customer_id)
+            .all()
+        ):
+            totals[cid] = (n, t)
 
     out = []
     for c in customers:
-        stats = (
-            db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
-            .filter(Sale.customer_id == c.id, Sale.status == "completed")
-            .first()
-        )
+        stats = totals.get(c.id, (0, 0))
         out.append(
             {
                 "id": c.id,
