@@ -138,19 +138,69 @@ export class ConfigStore {
     return path.join(this.userDataDir, 'window-state.json');
   }
 
-  loadConfig(): DesktopConfig {
+  getConfigBackupPath(): string {
+    return `${this.getConfigPath()}.bak`;
+  }
+
+  /** Reads and parses a config file. Returns null when the file is missing, unreadable, or not a JSON object. */
+  private readConfigFile(filePath: string): Partial<DesktopConfig> | null {
     try {
-      const raw = fs.readFileSync(this.getConfigPath(), 'utf-8');
-      const parsed = JSON.parse(raw) as Partial<DesktopConfig>;
-      return normalizeConfig(parsed, DEFAULT_CONFIG);
+      const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Partial<DesktopConfig>) : null;
     } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A damaged config must not silently turn a LAN counter into a local one (which would start an engine on an
+   * empty database). Order: the config file, then the copy kept at the last save, then defaults. A damaged
+   * file is renamed aside so it can be inspected, and `onRecover` says what happened.
+   */
+  loadConfig(onRecover?: (message: string) => void): DesktopConfig {
+    const configPath = this.getConfigPath();
+    if (!fs.existsSync(configPath)) {
       return { ...DEFAULT_CONFIG };
     }
+    const main = this.readConfigFile(configPath);
+    if (main) {
+      return normalizeConfig(main, DEFAULT_CONFIG);
+    }
+
+    let quarantined = '';
+    try {
+      quarantined = `${configPath}.corrupt-${Date.now()}`;
+      fs.renameSync(configPath, quarantined);
+    } catch {
+      quarantined = '';
+    }
+    const backup = this.readConfigFile(this.getConfigBackupPath());
+    const where = quarantined ? ` The damaged file was kept as ${path.basename(quarantined)}.` : '';
+    if (backup) {
+      const restored = normalizeConfig(backup, DEFAULT_CONFIG);
+      try {
+        atomicWriteJson(configPath, restored);
+      } catch {
+        // still usable in memory
+      }
+      onRecover?.(`desktop-config.json was unreadable; restored the settings from the last save.${where}`);
+      return restored;
+    }
+    onRecover?.(`desktop-config.json was unreadable and no earlier copy exists; using defaults.${where}`);
+    return { ...DEFAULT_CONFIG };
   }
 
   saveConfig(partial: Partial<DesktopConfig>): DesktopConfig {
     const current = this.loadConfig();
     const next = normalizeConfig(partial, current);
+    // Keep the previous good settings so a later damaged write can be undone.
+    if (this.readConfigFile(this.getConfigPath())) {
+      try {
+        fs.copyFileSync(this.getConfigPath(), this.getConfigBackupPath());
+      } catch {
+        // a missing backup must not block saving
+      }
+    }
     atomicWriteJson(this.getConfigPath(), next);
     return next;
   }
