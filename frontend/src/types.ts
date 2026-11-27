@@ -134,6 +134,7 @@ export interface SaleRecord {
     unit_cost: number;
     discount_amount: number;
     line_total: number;
+    returned_quantity?: number;
   }[];
 }
 
