@@ -55,6 +55,8 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+      - name: Enforce frontend bundle size budget (400 KB gzip total)
+        run: node scripts/check-bundle-budget.mjs
   frontend-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -69,6 +71,31 @@ jobs:
         working-directory: frontend
       - run: npm run test
         working-directory: frontend
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Compile desktop TypeScript
+        working-directory: desktop
+        run: npm run build
+      - name: Run desktop unit tests (Vitest)
+        working-directory: desktop
+        run: npm test
+      - name: Verify desktop compiled entrypoints & packaging assets
+        working-directory: desktop
+        run: |
+          test -f dist/main.js
+          test -f dist/preload.js
+          test -f scripts/ensure-electron.cjs
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30
