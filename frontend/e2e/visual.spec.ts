@@ -28,7 +28,7 @@ const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[] }
   { id: 'dashboard', nav: 'لوحة التحكم', mask: (p) => [p.locator('.recharts-wrapper'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.getByTestId('kpi-trend').locator('svg'), p.getByTestId('kpi-trend').getByText('→'), p.getByTestId('kpi-top-staff')] },
   { id: 'shifts', nav: 'الشفت والدرج', mask: () => [] },
   { id: 'hours-payroll', nav: 'ساعات عملي', mask: (p) => [p.locator('input[type="month"]')] },
-  { id: 'security', nav: 'الأمان والنسخ الاحتياطي', mask: (p) => [p.locator('table')] },
+  { id: 'security', nav: 'الأمان والنسخ الاحتياطي', mask: (p) => [p.locator('table'), p.getByTestId('first-day'), p.getByTestId('system-health')] },
   { id: 'employees', nav: 'الموظفون والورديات', mask: () => [] },
   { id: 'branches', nav: 'إدارة الفروع', mask: () => [] },
   // finance/reports: seed money movements are dated relative to today -> mask amounts,

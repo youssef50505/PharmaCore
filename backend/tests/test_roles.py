@@ -90,10 +90,12 @@ class RolesTests(unittest.TestCase):
     def test_staff_list_visibility(self):
         adm = self.get("admin", "/api/users").json()
         self.assertTrue(any(u["salary"] > 0 for u in adm))
-        sm = self.get("shift_manager", "/api/users")
-        self.assertEqual(sm.status_code, 200)
-        self.assertTrue(all(u["salary"] == 0 for u in sm.json()))
-        for r in ("pharmacist", "assistant", "cashier", "delivery"):
+        # the shift manager was folded into pharmacist: both see the staff list, salaries stay hidden
+        for r in ("shift_manager", "pharmacist"):
+            rr = self.get(r, "/api/users")
+            self.assertEqual(rr.status_code, 200, r)
+            self.assertTrue(all(u["salary"] == 0 for u in rr.json()), r)
+        for r in ("assistant", "cashier", "delivery"):
             self.assertEqual(self.get(r, "/api/users").status_code, 403, r)
 
     def test_only_admin_creates_staff_and_role_is_validated(self):
