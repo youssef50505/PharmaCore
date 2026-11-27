@@ -1265,7 +1265,7 @@ def export_report(
         raise HTTPException(status_code=403, detail="Permission denied.")
     if report_type in ("financial", "daily_profit") and not can_see_profit(current_user):
         raise HTTPException(status_code=403, detail="This report is for the owner only.")
-    if report_type == "payables_aging" and not effective_roles(current_user) & {"admin", "inventory_manager"}:
+    if report_type == "payables_aging" and not effective_roles(current_user) & {"admin"}:  # owner-only: supplier money
         raise HTTPException(status_code=403, detail="Permission denied.")
     ar = lang == "ar"
     today = date.today()

@@ -18,7 +18,7 @@ from app.main import app  # noqa: E402
 from app.models import Branch, Notification, Shift, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
-LOGINS = {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123")}
+LOGINS = {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123"), "pharmacist": ("pharmacist", "pharma123")}
 
 
 class AlertRuleTests(unittest.TestCase):
@@ -142,6 +142,13 @@ class AlertRuleTests(unittest.TestCase):
         self.c.post("/api/notifications/read-all", headers=self.h["cashier"])
         unread_admin = [n for n in self.c.get("/api/notifications?unread_only=true", headers=self.h["admin"]).json() if n["title_en"] == "SecX"]
         self.assertTrue(unread_admin, "a cashier must not be able to mark owner-only alerts as read")
+        # supplier money alerts are owner-only after the role fold
+        db = SessionLocal()
+        db.add(Notification(title_en="PayX", title_ar="x", message_en="m", message_ar="m", category="payables_overdue", severity="warning"))
+        db.commit()
+        db.close()
+        self.assertIn("PayX", [n["title_en"] for n in self.c.get("/api/notifications", headers=self.h["admin"]).json()])
+        self.assertNotIn("PayX", [n["title_en"] for n in self.c.get("/api/notifications", headers=self.h["pharmacist"]).json()])
         self.assertEqual(self.c.post("/api/notifications/scan", headers=self.h["admin"]).json()["status"], "ok")
         cats = {n["category"] for n in self.c.get("/api/notifications?category=low_stock", headers=self.h["admin"]).json()}
         self.assertLessEqual(cats, {"low_stock"})
