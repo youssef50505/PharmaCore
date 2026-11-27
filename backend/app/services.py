@@ -172,6 +172,15 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
     }
 
 
+def strip_medicine_cost(item: dict) -> dict:
+    """Remove purchase price and margin (also on each batch) from a serialized medicine, in place."""
+    item.pop("purchase_price", None)
+    item.pop("margin_percent", None)
+    for b in item.get("batches", []):
+        b.pop("purchase_price", None)
+    return item
+
+
 def tablets_per_box(med) -> int:
     return max(1, med.strips_per_box or 1) * max(1, med.tablets_per_strip or 1)
 
