@@ -133,3 +133,44 @@ These could not be checked offline and are the first things to test with real pr
 - https://www.eta.gov.eg/sites/default/files/2021-09/SDK%20links_0.pdf
 - https://eta.gov.eg/ar/news/sdwr-qrar-rqm-361-lsnt-2025-alkhas-balmrhlt-alfryt-alawly-mn-almrhlt-alryysyt-altast-lmnzwmt
 - https://npiegypt.com/articles/guides/e-receipt-egypt (secondary source, dates and fine)
+
+## Part 2: submission queue (outbox)
+
+Code: `backend/app/modules/finance/einvoice_queue.py`, `einvoice_client.py`, `einvoice_signing.py`,
+`einvoice_worker.py`; tables `eta_outbox` and `eta_pos_chain` (migration `0015_eta_outbox`).
+
+How it runs
+
+1. `ingest` turns every sale, return and whole-invoice refund made at or after the setting `eta_start_at`
+   into an outbox row. It does nothing while `eta_enabled` is off or `eta_start_at` is empty, so old
+   sales are never sent by accident. A receipt that cannot be built (missing item code, bad data) is stored
+   as `blocked` with the reason, and the POS chain does not move. `retry_blocked` rebuilds those after the fix.
+2. Each receipt carries the UUID of the previous receipt of the same POS (`previousUUID`). The chain value
+   moves only inside the transaction that stores the row.
+3. `process_due` sends due rows per branch in batches of at most 500 receipts and 1.5 MB. If a signer
+   command is set, the batch hash is signed and attached. Errors:
+   - 429, 503, 5xx, network, duplicate submission: stay queued, back off (1 min up to 3 h) or use `Retry-After`.
+   - Login or token refused: stay queued, retry in 30 min.
+   - 400 for a batch: sent one by one to find the bad receipt, which becomes `invalid` with ETA's message.
+4. `poll_submitted` reads ETA's verdict (`Valid` or `Invalid`). Sale `eta_status` follows:
+   queued, submitted, valid, failed.
+5. `reissue` rebuilds an invalid sale receipt with a new UUID and `referenceOldUUID`, keeping the same
+   `previousUUID`. The old row becomes `superseded`.
+6. `queue_summary.at_risk` counts unsent receipts older than 20 hours (ETA wants them within 24 hours).
+
+API (owner only for the last two): `GET /api/einvoice/queue`, `POST /api/einvoice/queue/{id}/reissue`,
+`POST /api/einvoice/run-now`. `GET /api/einvoice/status` now shows `enabled`, `start_at`, `signing` and the queue summary.
+
+Running the worker
+
+    python -m app.modules.finance.einvoice_worker
+
+Run it as a separate process next to the API. `PHARMACORE_ETA_INTERVAL_SECONDS` sets the cycle (default 60).
+It is not started by the API process; hooking it into the app lifespan is a separate change.
+
+Signer command: reads the 64-char hex SHA-256 batch hash on stdin, prints the Base64 CAdES-BES signature
+on stdout, exit code 0. Tests use a fake. Which certificate or token the command uses is the owner's setup.
+
+Needs from the owner before the first real submission: ETA POS registration (client id, secret and
+pre-shared key in the environment), item codes on medicines, the `eta_*` settings, a signing certificate,
+then `eta_enabled=true` and `eta_start_at`.

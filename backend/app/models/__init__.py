@@ -49,6 +49,7 @@ from app.models.hr_payroll import (
     WorkSession,
     _rota_constraint_ddl,
 )
+from app.models.eta_outbox import EtaOutbox, EtaPosChain
 from app.models.system_audit import (
     AuditLog,
     IdempotencyKey,
@@ -106,4 +107,6 @@ __all__ = [
     "IdempotencyKey",
     "SystemSetting",
     "_trgm_search_ddl",
+    "EtaOutbox",
+    "EtaPosChain",
 ]

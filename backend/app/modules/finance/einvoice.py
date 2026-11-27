@@ -326,6 +326,7 @@ def build_return_receipt(
     reference_uuid: str,
     reference_old_uuid: str = "",
     return_items: Optional[Iterable[Any]] = None,
+    receipt_number: str = "",
 ) -> dict[str, Any]:
     """Return receipt for a partial or full return. `reference_uuid` is the UUID of the sale receipt.
 
@@ -386,7 +387,7 @@ def build_return_receipt(
         lines=lines,
         rate=rate,
         issued_at=sale_return.created_at or clock.now(),
-        receipt_number=f"RET-{sale_return.id}",
+        receipt_number=receipt_number or f"RET-{sale_return.id}",
         previous_uuid=previous_uuid,
         receipt_type=cfg.return_receipt_type,
         payment_method=codes.payment_method_code(sale_return.refund_method),

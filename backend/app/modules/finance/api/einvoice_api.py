@@ -11,7 +11,9 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
 from app.modules.finance.einvoice import ReceiptBuildError, build_sale_receipt, qr_content
+from app.models import EtaOutbox
 from app.modules.finance.einvoice_config import load_config
+from app.modules.finance.einvoice_queue import queue_summary, reissue, run_once
 from app.modules.finance.einvoice_serialization import to_wire_json
 from app.modules.finance.einvoice_validation import validate_receipt
 from app.models import Sale, SaleItem, User
@@ -22,7 +24,7 @@ from app.shared.services import get_settings_dict
 router = APIRouter()
 
 EINVOICE_ROLES = ("admin", "pharmacist")
-ETA_STATUS_BUCKETS = ("pending_config", "queued", "submitted", "failed")
+ETA_STATUS_BUCKETS = ("pending_config", "queued", "submitted", "valid", "failed")
 
 
 def _resolve_branch(current_user: User, branch_id: Optional[int]) -> Optional[int]:
@@ -62,7 +64,71 @@ def get_einvoice_status(
         "environment": cfg.environment,
         "missing": missing,
         "counts": counts,
+        "enabled": cfg.enabled,
+        "start_at": (settings.get("eta_start_at") or "").strip(),
+        "signing": "configured" if cfg.signer_command.strip() else "not configured",
+        "queue": queue_summary(db, eff_branch_id),
     }
+
+
+def _owner_only(current_user: User) -> None:
+    if not is_owner(current_user.role):
+        raise HTTPException(status_code=403, detail="Only the owner can do this.")
+
+
+@router.get("/api/einvoice/queue")
+def list_queue(
+    status: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(EINVOICE_ROLES)),
+):
+    eff_branch_id = _resolve_branch(current_user, branch_id)
+    q = db.query(EtaOutbox)
+    if eff_branch_id is not None:
+        q = q.filter(EtaOutbox.branch_id == eff_branch_id)
+    if status:
+        q = q.filter(EtaOutbox.status == status)
+    rows = q.order_by(EtaOutbox.id.desc()).limit(limit).all()
+    return {
+        "items": [
+            {
+                "id": r.id, "kind": r.doc_kind, "sale_id": r.sale_id, "return_id": r.return_id,
+                "receipt_number": r.receipt_number, "uuid": r.uuid, "status": r.status,
+                "attempts": r.attempts, "next_attempt_at": r.next_attempt_at.isoformat() if r.next_attempt_at else None,
+                "last_error": r.last_error, "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.post("/api/einvoice/queue/{outbox_id}/reissue")
+def reissue_receipt(
+    outbox_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(EINVOICE_ROLES)),
+):
+    """Re-issue an invalid receipt after the cause was fixed. The old row is kept as superseded."""
+    _owner_only(current_user)
+    try:
+        row = reissue(db, outbox_id)
+    except ReceiptBuildError as exc:
+        raise HTTPException(status_code=422, detail={"problems": exc.problems})
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {"id": row.id, "uuid": row.uuid, "status": row.status}
+
+
+@router.post("/api/einvoice/run-now")
+def run_now(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(EINVOICE_ROLES)),
+):
+    """Run one queue cycle right away (the background worker does the same on a timer)."""
+    _owner_only(current_user)
+    return run_once(db)
 
 
 @router.get("/api/einvoice/sales/{sale_id}/payload")
