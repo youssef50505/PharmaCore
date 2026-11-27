@@ -29,6 +29,12 @@ const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[] }
   { id: 'shifts', nav: 'الشفت والدرج', mask: () => [] },
   { id: 'hours-payroll', nav: 'ساعات عملي', mask: (p) => [p.locator('input[type="month"]')] },
   { id: 'security', nav: 'الأمان والنسخ الاحتياطي', mask: (p) => [p.locator('table')] },
+  { id: 'employees', nav: 'الموظفون والورديات', mask: () => [] },
+  { id: 'branches', nav: 'إدارة الفروع', mask: () => [] },
+  // finance/reports: seed money movements are dated relative to today -> mask amounts,
+  // percentages, charts and date widgets, compare layout/chrome
+  { id: 'finance', nav: 'الإدارة المالية', mask: (p) => [p.getByText(/ج\.م/), p.locator('input[type="date"]')] },
+  { id: 'reports', nav: 'التقارير والتحليلات', mask: (p) => [p.locator('.recharts-wrapper'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,]+%/), p.locator('input[type="month"], input[type="date"]')] },
 ];
 
 for (const vp of VIEWPORTS) {
