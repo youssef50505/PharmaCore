@@ -658,3 +658,7 @@
 - `docs/architecture-gaps.md`: بند 1.1 «الفلوس Float» اتقفل — `Money = Numeric(14, 2)` و`Price = Numeric(14, 4)` في `models.py` والترحيل `0011_money_numeric`، والخطوات في `docs/migrations.md`.
 - `docs/api-overview.md`: مرتجع جزئي (`POST /api/sales/{sale_id}/returns`، `POST /api/returns`، `GET /api/returns`) و`GET /api/suppliers/{id}/returnable-batches`.
 - `docs/security-production.md`: إبطال الـ token عند الخروج من `revoked_tokens` (0010) وتنضيف الصفوف المنتهية.
+
+## #456 — ERD بعد ترحيل الفلوس التاني + ترتيب ثابت للفهارس
+- `scripts/erd.py`: ترتيب الفهارس بقى أبجدي داخل كل جدول، فإعادة التوليد بتطلع نفس الملف بالظبط (اتأكدت بتشغيلين متتاليين بنفس الـ md5) ومفيش تشويش في الـ diff كل مرة.
+- `docs/database-erd.md` والصور والـ dot اتجددوا: 39 جدول، 88 FK، 101 فهرس، وأعمدة الفلوس بقت كلها `NUMERIC` بعد `0012_money_numeric_rest`.
