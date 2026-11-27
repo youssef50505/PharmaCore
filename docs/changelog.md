@@ -549,3 +549,9 @@
 
 ## #410 — ترقية آمنة عند النشر
 - الـ API مبيشغلش migrations لوحده. الأمر `python -m app.safe_upgrade [--check]` بياخد نسخة احتياطية، ويعلّم القاعدة القديمة على `0001_baseline`، وبعدين `alembic upgrade head`. شغّله قبل كل تحديث (`docs/migrations.md`، `docs/deployment-docker.md`).
+
+## #419 — قياس الحمل والبحث على PostgreSQL حقيقي
+- `docs/database-load-and-search.md`: قياسات على PostgreSQL 16.2 ببيانات 50 ألف دواء و200 ألف فاتورة و20 ألف عميل: زمن كل endpoint، خطط `EXPLAIN (ANALYZE, BUFFERS)`، عدد الـ statements لكل طلب، اختبار حمل متزامن، وإعدادات الـ pool و`WEB_CONCURRENCY`.
+- أهم اللي ظهر: `/api/medicines` من غير بحث بيرجع الكتالوج كله (64 ميجا و16.7 ثانية عند 50 ألف دواء)، `/api/customers` من غير بحث مخلصش في 110 ثانية بسبب استعلام تجميع لكل عميل، وكل طلب `/api/sales` بينفذ حوالي 74 statement معظمها نفس استعلام التجميع مكرر.
+- توصيات مرتبة: pagination للكتالوج والعملاء، استعلام تجميع واحد بدل الحلقة، وفهارس `pg_trgm` للبحث (البحث الحالي `ILIKE '%q%'` بيعمل Seq Scan 50 مللي عند 50 ألف دواء، ومفيش btree يخدمه).
+
