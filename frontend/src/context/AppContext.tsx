@@ -46,7 +46,8 @@ const AppContext = createContext<AppContextValue | null>(null);
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') as Lang) || 'en');
+  // Arabic-first product: a brand-new browser starts in Arabic; the toggle persists per browser.
+  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') as Lang) || 'ar');
   const [page, setPage] = useState<PageId>('dashboard');
   const [branches, setBranches] = useState<BranchItem[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);

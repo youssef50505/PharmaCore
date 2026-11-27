@@ -13,7 +13,10 @@ const U = (id: number, name: string, role: string) => ({
 });
 
 describe('quick user switch', () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
+  });
 
   it('switches with a PIN, swaps the token and keeps carts per user', async () => {
     localStorage.setItem('pharmacore_token', 'tok-admin');

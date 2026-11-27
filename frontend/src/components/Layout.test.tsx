@@ -62,6 +62,7 @@ const FULL_PERMS = {
 describe('Layout role menus', () => {
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
   });
 
   it('shows every nav item to an admin with the full page list', async () => {
