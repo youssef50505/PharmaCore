@@ -49,7 +49,7 @@ aside :focus-visible {
   }
   .print-area {
     width: 100%;
-    margin: 0;
+    margin: 0 auto; /* centred when a max-width caps it (closing slip on A4), no effect on full-width areas */
     background: white;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;

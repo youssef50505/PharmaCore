@@ -30,7 +30,7 @@ export const SetupWizard: React.FC = () => {
 
   const stepValid = [
     f.pharmacy_name_ar.trim() && f.pharmacy_name_en.trim() && f.branch_name_ar.trim() && f.branch_name_en.trim(),
-    f.owner_username.trim().length >= 3 && f.owner_full_name_ar.trim() && f.owner_full_name_en.trim() && f.owner_password.length >= 8,
+    /^[a-zA-Z0-9_.-]{3,60}$/.test(f.owner_username.trim()) && f.owner_full_name_ar.trim() && f.owner_full_name_en.trim() && f.owner_password.length >= 8,
     f.currency.trim() && f.currency_symbol_ar.trim() && /^\d+(\.\d+)?$/.test(f.tax_rate.trim() || '0'),
   ][step];
 
@@ -96,6 +96,9 @@ export const SetupWizard: React.FC = () => {
           </>)}
           {step === 1 && (<>
             {field('اسم المستخدم', 'Username', 'owner_username', { dir: 'ltr' })}
+            {f.owner_username.trim() && !/^[a-zA-Z0-9_.-]{3,60}$/.test(f.owner_username.trim()) && (
+              <p data-testid="username-hint" className="text-xs text-amber-400 -mt-1">{ar ? 'اسم المستخدم بحروف إنجليزي وأرقام بس (3 حروف على الأقل)، من غير مسافات. مثال: ahmed.nour' : 'Username: English letters, digits, dot, dash or underscore only, at least 3 characters, no spaces.'}</p>
+            )}
             {field('اسم المالك بالعربي', 'Owner name (Arabic)', 'owner_full_name_ar')}
             {field('اسم المالك بالإنجليزي', 'Owner name (English)', 'owner_full_name_en', { dir: 'ltr' })}
             <label className="block">

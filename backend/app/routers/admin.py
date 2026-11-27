@@ -11,7 +11,10 @@ from sqlalchemy.orm import Session, joinedload
 
 from pydantic import BaseModel
 
-from ..backups import consistent_backup, create_backup_file, inspect_backup, list_backup_files, live_sqlite_path
+from ..backups import (
+    BACKUP_SUFFIXES, DUMP_SUFFIX, consistent_backup, create_backup_file, inspect_backup,
+    list_backup_files, live_sqlite_path, pg_dump_to, pg_restore_from, pg_tools_available,
+)
 from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
     Attendance,
@@ -2056,6 +2059,8 @@ def create_backup(
             dest = create_backup_file()
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="SQLite database file not found.")
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
         log_audit(db, "DATABASE_BACKUP", "system", dest.name, f"Created consistent backup {dest.name}", user=current_user)
         db.commit()
         return {"filename": dest.name, "size_kb": round(dest.stat().st_size / 1024, 1)}
@@ -2068,7 +2073,7 @@ def download_backup(
 ):
     safe_name = Path(filename).name
     target = BACKUP_DIR / safe_name
-    if not target.exists() or target.suffix != ".db":
+    if not target.exists() or target.suffix not in BACKUP_SUFFIXES:
         raise HTTPException(status_code=404, detail="Backup file not found.")
     return Response(
         content=target.read_bytes(),
@@ -2091,7 +2096,7 @@ def restore_dry_run(
     """Inspect a snapshot the way a restore would, without touching the live database."""
     safe_name = Path(filename).name
     source = BACKUP_DIR / safe_name
-    if not source.exists() or source.suffix != ".db":
+    if not source.exists() or source.suffix not in BACKUP_SUFFIXES:
         raise HTTPException(status_code=404, detail="Backup file not found.")
     try:
         report = inspect_backup(source)
@@ -2120,7 +2125,7 @@ def restore_backup(
             detail=f"confirmation_required: restoring replaces the whole database. Send {{\"confirm\": \"{safe_name}\"}} to proceed.",
         )
     source = BACKUP_DIR / safe_name
-    if not source.exists() or source.suffix != ".db":
+    if not source.exists() or source.suffix not in BACKUP_SUFFIXES:
         raise HTTPException(status_code=404, detail="Backup file not found.")
 
     # Deep-check the file before overwriting the live database (header, integrity, core tables)
@@ -2130,24 +2135,40 @@ def restore_backup(
         raise HTTPException(status_code=400, detail=str(exc))
 
     live_path = live_sqlite_path()
-    if live_path is None:
-        raise HTTPException(status_code=400, detail="Restore is only available on SQLite. Use the database provider's tools on PostgreSQL.")
-    with WRITE_LOCK:
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}.db"
-        if live_path.exists():
-            consistent_backup(live_path, safety_path)
+    if source.suffix == DUMP_SUFFIX:
+        if live_path is not None:
+            raise HTTPException(status_code=400, detail="This is a PostgreSQL backup; the server is running on SQLite.")
+        if not pg_tools_available():
+            raise HTTPException(status_code=400, detail="pg_restore is not installed on this server.")
+        with WRITE_LOCK:
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}{DUMP_SUFFIX}"
+            db.close()
+            engine.dispose()
+            try:
+                pg_dump_to(safety_path)
+                pg_restore_from(source)
+            except RuntimeError as exc:
+                raise HTTPException(status_code=500, detail=str(exc))
+    else:
+        if live_path is None:
+            raise HTTPException(status_code=400, detail="This is a SQLite backup; the server is running on PostgreSQL.")
+        with WRITE_LOCK:
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}.db"
+            if live_path.exists():
+                consistent_backup(live_path, safety_path)
 
-        db.close()
-        engine.dispose()
-        # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
-        for sidecar in (Path(f"{live_path}-wal"), Path(f"{live_path}-shm")):
-            if sidecar.exists():
-                try:
-                    sidecar.unlink()
-                except OSError:
-                    pass
-        consistent_backup(source, live_path)
+            db.close()
+            engine.dispose()
+            # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
+            for sidecar in (Path(f"{live_path}-wal"), Path(f"{live_path}-shm")):
+                if sidecar.exists():
+                    try:
+                        sidecar.unlink()
+                    except OSError:
+                        pass
+            consistent_backup(source, live_path)
 
     # The restore replaced the database, so the audit entry is written into the restored one.
     fresh = SessionLocal()
