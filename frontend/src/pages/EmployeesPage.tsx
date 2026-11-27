@@ -32,6 +32,20 @@ const ROLE_HINT: Record<string, { en: string; ar: string }> = {
   delivery: { en: 'Sees only his own working hours.', ar: 'بيشوف ساعات شغله هو بس.' },
 };
 
+const CONTRACT_TYPES = [
+  { id: '', en: 'Not set', ar: 'غير محدد' },
+  { id: 'permanent', en: 'Permanent', ar: 'دائم' },
+  { id: 'fixed_term', en: 'Fixed term', ar: 'محدد المدة' },
+  { id: 'probation', en: 'Probation', ar: 'تحت التجربة' },
+  { id: 'part_time', en: 'Part time', ar: 'دوام جزئي' },
+];
+const LEAVE_KINDS = [
+  { id: 'vacation', en: 'Vacation', ar: 'أجازة' },
+  { id: 'sick', en: 'Sick', ar: 'مرضية' },
+  { id: 'permission', en: 'Permission', ar: 'إذن' },
+  { id: 'unpaid', en: 'Unpaid', ar: 'بدون أجر' },
+];
+
 const ROLE_ORDER = ['admin', 'pharmacist', 'assistant', 'delivery'];
 
 // Permission keys the owner can allow or deny per employee (same keys as the backend).
@@ -46,10 +60,10 @@ export const EmployeesPage: React.FC = () => {
   const ar = lang === 'ar';
   const isAdmin = !!user?.permissions?.manage_staff;
   const resetPin = async (u: any) => {
-    if (!window.confirm(lang === 'ar' ? `مسح الرقم السري لـ ${u.full_name_ar}؟ هيحتاج يعمل واحد جديد.` : `Clear the PIN of ${u.full_name_en}? They will need to set a new one.`)) return;
+    if (!window.confirm(ar ? `مسح الرقم السري لـ ${u.full_name_ar}؟ هيحتاج يعمل واحد جديد.` : `Clear the PIN of ${u.full_name_en}? They will need to set a new one.`)) return;
     try {
       await apiRequest(`/api/auth/pin/${u.id}`, { method: 'DELETE' });
-      notify(lang === 'ar' ? 'تم مسح الرقم السري' : 'PIN cleared');
+      notify(ar ? 'تم مسح الرقم السري' : 'PIN cleared');
       load();
     } catch (err: any) {
       notify(err.message, 'error');
@@ -127,13 +141,6 @@ export const EmployeesPage: React.FC = () => {
 
   const [empUser, setEmpUser] = useState<any>(null);
   const [empForm, setEmpForm] = useState({ hire_date: '', termination_date: '', contract_type: '', contract_end_date: '', contract_notes: '' });
-  const CONTRACT_TYPES = [
-    { id: '', en: 'Not set', ar: 'غير محدد' },
-    { id: 'permanent', en: 'Permanent', ar: 'دائم' },
-    { id: 'fixed_term', en: 'Fixed term', ar: 'محدد المدة' },
-    { id: 'probation', en: 'Probation', ar: 'تحت التجربة' },
-    { id: 'part_time', en: 'Part time', ar: 'دوام جزئي' },
-  ];
   const [salaryHist, setSalaryHist] = useState<any[]>([]);
   const [salaryForm, setSalaryForm] = useState({ salary: '', reason: '' });
   const loadSalaryHist = async (id: number) => {
@@ -190,12 +197,6 @@ export const EmployeesPage: React.FC = () => {
   const [leaves, setLeaves] = useState<any[]>([]);
   const today = localIsoDate();
   const [leaveForm, setLeaveForm] = useState({ date_from: today, date_to: today, kind: 'vacation', hours: 2, note: '' });
-  const LEAVE_KINDS = [
-    { id: 'vacation', en: 'Vacation', ar: 'أجازة' },
-    { id: 'sick', en: 'Sick', ar: 'مرضية' },
-    { id: 'permission', en: 'Permission', ar: 'إذن' },
-    { id: 'unpaid', en: 'Unpaid', ar: 'بدون أجر' },
-  ];
 
   const openLeaveModal = async (u: any) => {
     setLeaveUser(u);
