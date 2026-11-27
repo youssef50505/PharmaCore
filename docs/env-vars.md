@@ -9,6 +9,7 @@
 | `PHARMACORE_ADMIN_PASSWORD` | فاضي | كلمة سر حساب المالك `admin` عند أول تشغيل. لو سبتها فاضية بتتولّد عشوائية وبتتطبع مرة واحدة في اللوج. |
 | `PHARMACORE_SECRET_KEY` | مفتاح تطوير ثابت | مفتاح توقيع الجلسات (JWT). **لازم** قيمة عشوائية طويلة في الإنتاج: `python -c "import secrets;print(secrets.token_urlsafe(48))"`. تغييره بيلغي كل الجلسات المفتوحة. |
 | `PHARMACORE_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | origins المتصفح المسموح لها تنادي الـ API، مفصولة بفواصل. مع HTTPS: `https://pharmacy.example.com`. |
+| `PHARMACORE_LOG_FORMAT` | `text` | `json` = سطر JSON واحد لكل رسالة في اللوج (ts, level, logger, message, request_id, exception) عشان Loki أو Datadog أو CloudWatch. `PHARMACORE_LOG_LEVEL` بيتحكم في المستوى زي الأول. |
 | `PHARMACORE_BACKUP_KEY` | فاضي (بدون تشفير) | لو متعيّن: النسخ الاحتياطية بتتشفّر، والاسترجاع مستحيل بدونها. خزّنها في مكان آمن خارج السيرفر. |
 | `PHARMACORE_DB_CONNECT_TIMEOUT` / `_POOL_TIMEOUT` / `_POOL_RECYCLE` / `_POOL_SIZE` / `_MAX_OVERFLOW` | `10` / `30` / `1800` / `10` / `20` | PostgreSQL فقط. ثواني الاتصال، ثواني الانتظار على الـ pool، عمر الاتصال، حجم الـ pool، والزيادة المسموحة. الأسماء الكاملة: `PHARMACORE_DB_CONNECT_TIMEOUT` وهكذا. شوف docs/resilience-review.md. |
 | `PHARMACORE_LOG_LEVEL` | `INFO` | مستوى اللوج: `DEBUG` أو `INFO` أو `WARNING` أو `ERROR`. |

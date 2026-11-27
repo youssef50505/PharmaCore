@@ -14,18 +14,17 @@ from .requestctx import RequestContextMiddleware, current_request_id
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
 from .routers import admin, advances, attendance_report, core, leaves, operations, owner_kpi, quick_switch, rota, session_hours, sessions_api, setup, shifts
-from .routers import daily_closing
+from .routers import daily_closing, system_status as system_status_router
 from .routers import report_extras
 from .security import branch_scope
 from .config_checks import deployment_warnings
+from .logging_setup import configure_logging
+from .system_status import record_server_error
 from .seed import _demo_enabled, seed_database
 
 BACKUP_SCHEDULER_TICK_SECONDS = 900
 
-logging.basicConfig(
-    level=os.getenv("PHARMACORE_LOG_LEVEL", "INFO").upper(),
-    format="%(asctime)s %(levelname)s %(name)s %(message)s",
-)
+configure_logging()
 logger = logging.getLogger("pharmacore")
 
 
@@ -190,6 +189,7 @@ async def security_headers(request: Request, call_next):
 app.include_router(core.router, dependencies=[Depends(branch_scope)])
 app.include_router(operations.router, dependencies=[Depends(branch_scope)])
 app.include_router(admin.router, dependencies=[Depends(branch_scope)])
+app.include_router(system_status_router.router, dependencies=[Depends(branch_scope)])
 app.include_router(shifts.router, dependencies=[Depends(branch_scope)])
 app.include_router(daily_closing.router, dependencies=[Depends(branch_scope)])
 app.include_router(report_extras.router, dependencies=[Depends(branch_scope)])
@@ -212,6 +212,7 @@ register_error_handlers(app)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Every API error answers JSON. The traceback goes to the server log, never to the client."""
     logger.exception("unhandled error on %s %s rid=%s", request.method, request.url.path, current_request_id())
+    record_server_error(request.method, request.url.path, current_request_id(), exc)
     return JSONResponse(
         status_code=500,
         content={"detail": "حصلت خطأ في السيرفر. حاول تاني. (Internal server error)", "request_id": current_request_id()},

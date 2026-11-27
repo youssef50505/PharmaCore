@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, FileSpreadsheet, X } from 'lucide-react';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import SystemHealthPanel from '../components/SystemHealthPanel';
 
 const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   LOGIN_SUCCESS: { en: 'Login', ar: 'تسجيل دخول' },
@@ -167,6 +168,8 @@ export const SecurityBackupPage: React.FC = () => {
           {lang === 'ar' ? 'إنشاء نسخة احتياطية الآن' : 'Create Backup Snapshot Now'}
         </button>
       </div>
+
+      <SystemHealthPanel refreshKey={backups.length} />
 
       {/* Backups List */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5">
