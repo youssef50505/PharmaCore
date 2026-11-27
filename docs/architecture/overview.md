@@ -137,16 +137,17 @@ One SQLAlchemy model set and one Alembic history serve both; migrations guard di
 sequenceDiagram
     participant U as User
     participant E as Electron main
-    participant B as Backend sidecar (FastAPI)
-    participant D as SQLite WAL
+    participant B as Backend sidecar (pharmacore-engine.exe)
+    participant D as SQLite WAL / LAN PG16
     U->>E: Launch app
-    E->>B: Spawn on a free loopback port
-    B->>D: Open DB, run migrations
-    B-->>E: Health OK
-    E->>U: Load SPA, pointed at the sidecar
+    E->>B: Spawn on loopback (Local) or proxy (LAN)
+    B->>D: Pre-flight --safe-upgrade backup + Alembic migrations
+    B-->>E: /api/health OK
+    E->>U: Serve SPA on loopback + hardware IPC bridge
     U->>E: Quit
     E->>B: Graceful shutdown
 ```
 
-The backend runs as a child process bound to loopback only; the SPA talks to it exactly as it does to a
-server. Backups and data export work the same way ([backup and restore](../restore-drill.md)).
+The desktop shell under `desktop/src/` is split into modular subsystems (`config`, `logging`, `sidecar`, `server`, `hardware`, `backup`, `updater`, `window`, `ipc`). Commercial Windows builds freeze the FastAPI backend via PyInstaller (`pharmacore-engine.exe`) inside an NSIS `.exe` installer so pharmacy PCs need zero Python or Node.js. In **Local Mode**, the sidecar runs on loopback with SQLite WAL under `%APPDATA%/PharmaCore ERP/data`; in **LAN Multi-POS Mode**, terminals proxy `/api/*` directly to a dedicated PostgreSQL 16 pharmacy server.
+
+See the [Commercial desktop & hardware operations guide](../operations/desktop-guide.md) for packaging, LAN setup, 80mm/58mm silent thermal printing, ESC/POS cash drawer kick, GS1 2D barcode scanners, and `--safe-upgrade` recovery, plus [backup and restore](../restore-drill.md).

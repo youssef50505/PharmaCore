@@ -53,6 +53,15 @@ cd frontend && npm ci && npm run dev
 
 The first start seeds demo data and demo accounts. For a real pharmacy see Configuration.
 
+## Desktop App (Windows)
+
+PharmaCore ships as a standalone Windows desktop application (Electron + bundled PyInstaller FastAPI engine) supporting both **Local Mode** (single-PC SQLite WAL in `%APPDATA%\PharmaCore ERP\data`) and **LAN Multi-POS Mode** (multiple counters connected to one PostgreSQL 16 pharmacy server), with silent 80mm/58mm thermal printing, ESC/POS cash drawer kick, GS1 2D barcode scanning, and USB backup export.
+
+- **Commercial Installer (Zero Python / Zero Node.js)**: Download `PharmaCore-ERP-Setup-*.exe` from the **Desktop Release (Windows x64)** workflow artifacts (built automatically on `v*` tags via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml)) and run the wizard — nothing else needs to be installed on the pharmacy PC.
+- **Run from Source on Windows**: After setting up `backend\.venv`, double-click [`start-desktop.bat`](start-desktop.bat) (verifies `.venv`, builds `frontend\dist` if needed, installs `desktop\node_modules` if needed, and starts Electron).
+
+Full packaging, LAN setup, hardware calibration, and safety guide: **[Desktop & Hardware Operations Guide](docs/operations/desktop-guide.md)**.
+
 ## Demo accounts
 
 Only exist while `PHARMACORE_DEMO_DATA` is not `0`.
@@ -122,6 +131,12 @@ npm run test         # vitest
 npm run test:e2e     # playwright (starts the API and the UI itself, see frontend/playwright.config.ts)
 ```
 
+Desktop & one-command Windows verification (runs backend `ruff` + parallel `pytest`, frontend `tsc`/`vitest`/`build`/400 KB bundle budget, and desktop `build`/`test`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1
+```
+
 ## Contributing
 
 Short version: branch from `main`, open a small pull request, keep CI green, never push to `main`. Details in [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -133,7 +148,7 @@ Start at the [documentation index](docs/README.md).
 - [Architecture](docs/architecture/architecture.md), [API overview](docs/architecture/api-overview.md)
 - [Roles and permissions](docs/security/roles-and-permissions.md), [Shifts and drawer](docs/architecture/shifts-and-drawer.md)
 - [Shared device mode](docs/architecture/shared-device-mode.md), [Session attribution](docs/architecture/session-attribution.md)
-- [Production readiness checklist](docs/operations/production-readiness.md), [Docker deployment (PostgreSQL + HTTPS)](docs/deployment-docker.md), [Migrations (Alembic)](docs/migrations.md)
+- [Production readiness checklist](docs/operations/production-readiness.md), [Commercial desktop & hardware operations guide](docs/operations/desktop-guide.md), [Docker deployment (PostgreSQL + HTTPS)](docs/deployment-docker.md), [Migrations (Alembic)](docs/migrations.md)
 - [Security and production](docs/security-production.md), [Vercel deployment](docs/deployment-vercel.md)
 - [Local setup and git flow](docs/setup-local.md), [Changelog](docs/operations/changelog.md)
 - [Environment variables (every variable and its default)](docs/env-vars.md), [Running the gates locally](docs/TESTING.md)
