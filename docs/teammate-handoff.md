@@ -33,3 +33,24 @@ Items in other lanes. Nothing here was changed in code.
 - `PurchaseOrder`, `SupplierCreditNote`, `StockTransfer`, `EmployeeAdvance`, `PayrollBonus`, `Leave`, `RotaEntry` record the user but not the session. Each of them writes an audit row (`PO_CREATED`, `SUPPLIER_RETURN`, `STOCK_TRANSFER`, `ADVANCE_CREATED`, `PAYROLL_BONUS_SET`, ...) and their stock movements are stamped, so the session can be found through the audit log today. Adding a column is only worth it if an owner report needs it on the row itself.
 - The audit filter group `money` covers `EXPENSE_`, `SUPPLIER_PAYMENT`, `PO_` only, so `SUPPLIER_RETURN`, `ADVANCE_` and `PAYROLL_BONUS` do not show under it (they show under "All activity"). Small change in `backend/app/routers/admin.py` `AUDIT_GROUPS` if the owner wants them there.
 
+
+# Performance findings (large-volume pass, medicines/stock/POS lanes)
+
+Measured on a scratch SQLite seeded with 5,000 medicines / 7,500 batches / 20,000 sales / 30,000 sale items (in-process calls, min of 3 runs). Dashboard and profit-loss were fixed in the same pass (PR #268); the items below are in the medicines/stock/POS/customers lanes, so they are reported here, not changed.
+
+## 9. `GET /api/medicines` returns the whole catalog: 711 ms, 5.9 MB at 5k medicines
+- `backend/app/routers/core.py` `list_medicines`: no `limit`/`offset`; it joinedloads every batch and serializes every medicine (`serialize_medicine` does per-row Decimal margin math). Grows linearly forever.
+- Suggested fix: add pagination (limit default ~100, max 500, plus offset or cursor), and compute low-stock in SQL instead of filtering after serialization. The Medicines page will also need "load more" or paging.
+
+## 10. `GET /api/sales` has a limit but no offset: older sales are unreachable
+- Fast at 20k rows (9 ms, limit=60), but without an offset/cursor the UI can never page past the 200 most recent.
+- Suggested fix: add `offset` (or `before_id` cursor, which indexes better) to `list_sales`.
+
+## 11. `GET /api/inventory/overview`: 637 ms, 3.4 MB at 7.5k batches
+- Returns every batch with medicine details, unpaginated. Suggested fix: paginate like #9, or aggregate per medicine server-side for the default view.
+
+## 12. `GET /api/expirations`: 387 ms, 2.7 MB
+- Same unpaginated shape. Suggested fix: paginate, and push the days-left window filtering into the query.
+
+## 13. Index added on `sale_items.medicine_id` (already done in PR #268)
+- It was the only foreign key on a hot join path without an index (product movement, best sellers, medicine sales history all join through it). Fresh databases get it from `models.py`; existing databases need `CREATE INDEX IF NOT EXISTS ix_sale_items_medicine_id ON sale_items (medicine_id);` once, or an alembic migration if the team starts versioning migrations.
