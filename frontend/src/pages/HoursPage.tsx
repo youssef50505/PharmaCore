@@ -3,6 +3,7 @@ import { formatNum } from '../i18n';
 import { Clock, LogIn, LogOut } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { formatHoursMin, formatTime } from '../dateFormat';
 import { OnNowPanel } from '../components/OnNowPanel';
 import { LoadError } from '../components/LoadError';
 import { SkeletonList } from '../components/Skeleton';
@@ -22,13 +23,6 @@ interface HoursData {
 
 const DAY_AR: Record<string, string> = { Saturday: 'السبت', Sunday: 'الأحد', Monday: 'الاثنين', Tuesday: 'الثلاثاء', Wednesday: 'الأربعاء', Thursday: 'الخميس', Friday: 'الجمعة' };
 const dayAr = (v: string) => (v || 'Friday').split(',').map((p) => DAY_AR[p.trim()] || p.trim()).join('، ');
-const fmtTime = (v: string | null, ar: boolean) =>
-  v ? new Date(v).toLocaleTimeString(ar ? 'ar-EG' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '-';
-const toAr = (s: string) => s.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
-const fmtHours = (h: number, ar: boolean) =>
-  ar
-    ? toAr(`${Math.floor(h)}س ${String(Math.round((h % 1) * 60)).padStart(2, '0')}د`)
-    : `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
 const SCHEDULE_AR: [RegExp, string][] = [[/^Full Day/, 'دوام كامل'], [/^Morning/, 'صباحي'], [/^Evening/, 'مسائي']];
 const scheduleLabel = (v: string, ar: boolean) => {
   if (!ar) return v;
@@ -106,7 +100,7 @@ export const HoursPage: React.FC = () => {
       <div className="grid grid-cols-2 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{ar ? 'إجمالي الساعات هذا الشهر' : 'Total hours this month'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{fmtHours(data?.total_hours || 0, ar)}</div>
+          <div className="text-2xl font-extrabold text-slate-900 mt-1">{formatHoursMin(data?.total_hours || 0, lang)}</div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{ar ? 'أيام العمل' : 'Days worked'}</div>
@@ -128,9 +122,9 @@ export const HoursPage: React.FC = () => {
             {(data?.records || []).map((r) => (
               <tr key={r.id}>
                 <td className="px-4 py-2.5 font-semibold">{r.work_date}</td>
-                <td className="px-4 py-2.5 font-mono">{fmtTime(r.check_in, ar)}</td>
-                <td className="px-4 py-2.5 font-mono">{r.open ? (ar ? 'شغال الآن' : 'Working now') : fmtTime(r.check_out, ar)}</td>
-                <td className="px-4 py-2.5 text-end font-bold">{fmtHours(r.hours, ar)}</td>
+                <td className="px-4 py-2.5 font-mono">{formatTime(r.check_in, lang)}</td>
+                <td className="px-4 py-2.5 font-mono">{r.open ? (ar ? 'شغال الآن' : 'Working now') : formatTime(r.check_out, lang)}</td>
+                <td className="px-4 py-2.5 text-end font-bold">{formatHoursMin(r.hours, lang)}</td>
               </tr>
             ))}
             {data && data.records.length === 0 && (
@@ -178,7 +172,7 @@ export const HoursPage: React.FC = () => {
                       <span className="text-amber-600" title={(ar ? 'أيام بدون تسجيل انصراف: ' : 'Days missing checkout: ') + e.unclosed_days.join(', ')}> ⚠{e.unclosed_days.length}</span>
                     )}
                   </td>
-                  <td className="px-4 py-2 text-end">{fmtHours(e.hours, ar)}</td>
+                  <td className="px-4 py-2 text-end">{formatHoursMin(e.hours, lang)}</td>
                   <td className={`px-4 py-2 text-end ${e.late_count ? 'text-amber-700 font-bold' : ''}`}>{e.late_count ? `${e.late_count} (${e.late_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
                   <td className={`px-4 py-2 text-end ${e.early_leave_count ? 'text-amber-700 font-bold' : ''}`}>{e.early_leave_count ? `${e.early_leave_count} (${e.early_leave_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
                   <td className={`px-4 py-2 text-end ${e.overtime_count ? 'text-emerald-700 font-bold' : ''}`} title={(e.overtime_days || []).map((d: any) => `${d.date}: ${d.minutes}m`).join(', ')}>{e.schedule_known && e.overtime_count ? `${e.overtime_count} (${e.overtime_minutes}${ar ? 'د' : 'm'})` : '-'}</td>

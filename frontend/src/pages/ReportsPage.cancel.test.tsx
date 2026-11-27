@@ -5,6 +5,9 @@ import { AppProvider } from '../context/AppContext';
 import { ReportsPage } from './ReportsPage';
 import { json } from '../test/helpers';
 
+vi.mock('../components/ProfitLoss', () => ({ ProfitLoss: () => null }));
+vi.mock('../components/ProductMovement', () => ({ ProductMovement: () => null }));
+
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
 
 describe('ReportsPage request cancellation', () => {
@@ -30,5 +33,30 @@ describe('ReportsPage request cancellation', () => {
     expect(signals.analytics!.aborted).toBe(false);
     unmount();
     expect(signals.analytics!.aborted).toBe(true);
+  });
+
+  it('aborts branch comparison and expiry-by-branch (and employee sales when shown) when the screen is left', async () => {
+    const signals: Record<string, AbortSignal | undefined> = {};
+    vi.stubGlobal('fetch', vi.fn((url: string, o?: RequestInit) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      for (const k of ['branch-comparison', 'employee-sales', 'expiry-by-branch']) {
+        if (url.includes(k)) { signals[k] = o?.signal as AbortSignal; return new Promise(() => {}); }
+      }
+      return Promise.resolve(json(200, []));
+    }));
+    const { unmount } = render(<AppProvider><ReportsPage /></AppProvider>);
+    await waitFor(() => expect(signals['branch-comparison'] && signals['expiry-by-branch']).toBeTruthy());
+    unmount();
+    for (const sig of Object.values(signals)) expect(sig!.aborted).toBe(true);
+  });
+
+  it('shows the period change in Arabic digits', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/reports/analytics')) return Promise.resolve(json(200, { summary: { total_sales: 10 }, change_pct: { total_sales: 12.5 }, daily: [] }));
+      return Promise.resolve(json(200, []));
+    }));
+    const { findByText } = render(<AppProvider><ReportsPage /></AppProvider>);
+    expect(await findByText(/١٢٫٥٪/)).toBeInTheDocument();
   });
 });
