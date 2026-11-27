@@ -3,10 +3,10 @@
 PharmaCore is a **Domain-Driven Modular Monolith**: one FastAPI backend, one React SPA, one database,
 shipped either as a Docker/PostgreSQL deployment or as an Electron desktop app with a bundled backend.
 
-> This page describes the target layout (`backend/app/{api,core,shared,models,schemas,modules}` and the
-> feature-sliced frontend). Older notes: [architecture.md](architecture.md) (original single-package layout),
-> [architecture-gaps](../architecture-gaps.md), and the product-level
-> [software factory blueprint](../software-factory-blueprint.md) (FR/NFR, market benchmark, desktop architecture).
+> Architecture maps: [Backend Architecture Map](../../backend/app/ARCHITECTURE_MAP.md) and
+> [Frontend Architecture Map](../../frontend/src/ARCHITECTURE_MAP.md). Historical notes:
+> [architecture.md](architecture.md) (original flat layout), [architecture-gaps](../architecture-gaps.md),
+> and the product [software factory blueprint](../software-factory-blueprint.md).
 
 ## System context
 
@@ -37,8 +37,8 @@ backend/app/
   models/        # SQLAlchemy models
   schemas/       # Pydantic schemas
   modules/<domain>/
-    api/         # FastAPI routers for the domain (thin: parse, authorize, call logic, shape response)
-    logic/       # business rules and services (no FastAPI imports)
+    api/         # FastAPI routers for the domain (thin: parse, authorize, call domain logic, shape response)
+    *.py         # domain logic & services (no FastAPI dependencies)
 ```
 
 ### Layering rules
@@ -78,14 +78,15 @@ flowchart TD
 
 ```
 frontend/src/
-  app/                 # bootstrap: providers, router, layout, route guards
+  app/                 # bootstrap, router, layout shell, cross-module integration guards
   shared/
     api/               # HTTP client, ETag/resilience, typed endpoints
-    i18n/              # translations (ar/en), direction helpers
-    lib/               # pure utilities (dates, CSV, formatting, GS1)
+    i18n/              # translations (ar/en), direction & date helpers
+    lib/               # pure utilities (CSV, formatting, GS1, desktop IPC)
     hooks/             # reusable hooks
-    ui/                # design-system components
-    types/             # shared types
+    state/             # AppContext (auth, lang, toast, branch state)
+    ui/                # design-system primitives (DialogBox, Skeleton, MedImage, LoadError)
+    types/             # shared TypeScript domain types
   modules/<m>/
     pages/             # route-level components
     components/        # module-private components

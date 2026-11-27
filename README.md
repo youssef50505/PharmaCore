@@ -87,11 +87,11 @@ Production checklist: [docs/security-production.md](docs/security-production.md)
 frontend/ (React SPA)  --REST /api/* + JWT-->  backend/app (FastAPI)  -->  SQLAlchemy  -->  SQLite / PostgreSQL
 ```
 
-- `backend/app/main.py` creates the app, CORS, routers and the automatic schema upgrades.
-- `backend/app/routers/` holds the endpoints in 26 modules, one per area: `core.py` (login, dashboard, medicines, POS), `operations.py` (inventory, suppliers, purchases, customers, drivers), `finance_api.py`, `users.py`, `attendance.py`, `branches.py`, `reports.py`, `notifications.py`, `backup_api.py`, `audit.py`, `settings_api.py`, `shifts.py`, `attendance_report.py`, plus advances, leaves, rota, returns, report extras, daily closing, owner KPIs, sessions, first-run setup, system status and the full-data export. Every route is listed in [docs/api-overview.md](docs/architecture/api-overview.md).
-- `permissions.py` is the single place where role rules live. `security.py` has JWT, password hashing and the audit log helper.
-- `frontend/src/pages/` has one file per screen; `i18n.ts` holds the Arabic and English helpers; `api.ts` wraps every request.
-- Money columns are exact `NUMERIC` (`Money` = 14,2 and `Price` = 14,4 in `models.py`), so SQL sums and comparisons do not drift. Money maths goes through the `Decimal` helpers in `app/services.py`; values read back through SQLAlchemy arrive as floats so the routers and the JSON API stay unchanged.
+- `backend/app/main.py` creates the app, CORS, security headers, and startup schema upgrades, mounting all routers from `backend/app/api/router_registry.py`.
+- `backend/app/` is structured as a **Domain-Driven Modular Monolith** across `core/`, `shared/`, `models/`, `schemas/`, `api/`, and bounded `modules/<domain>/` (`auth`, `catalog`, `inventory`, `pos`, `purchasing`, `customers`, `finance`, `hr`, `analytics`, `platform`). Full mapping: [backend/app/ARCHITECTURE_MAP.md](backend/app/ARCHITECTURE_MAP.md); routes: [docs/architecture/api-overview.md](docs/architecture/api-overview.md).
+- `app/core/permissions.py` is the single place where role rules live. `app/core/security.py` has JWT, password hashing and the audit log helper.
+- `frontend/src/` follows a **Feature-Sliced** layout (`app/`, `shared/`, `modules/<domain>/`) using `@/*` path aliases; `@/shared/i18n/i18n` holds Arabic/English helpers and `@/shared/api/api` wraps every request. Full mapping: [frontend/src/ARCHITECTURE_MAP.md](frontend/src/ARCHITECTURE_MAP.md).
+- Money columns are exact `NUMERIC` (`Money` = 14,2 and `Price` = 14,4 in `backend/app/models/base.py`), so SQL sums and comparisons do not drift. Money maths goes through the `Decimal` helpers in `backend/app/shared/services.py`; values read back through SQLAlchemy arrive as floats so the routers and the JSON API stay unchanged.
 
 More detail: [Architecture overview](docs/architecture/overview.md) (layers, module checklists, DB strategy, desktop sidecar), the [documentation index](docs/README.md), and the [original notes](docs/architecture/architecture.md).
 
@@ -101,7 +101,7 @@ Dashboard, medicines with batches and CSV import/export, POS with FEFO batch all
 
 ## Roles
 
-Owner (`admin`), shift manager, pharmacist, assistant, cashier, inventory manager, delivery. The database stores four roles (`admin`, `pharmacist`, `assistant`, `delivery`); `cashier`, `shift_manager` and `inventory_manager` are aliases that behave like one of those four (`app/permissions.py`). Finance and profit are owner-only. The full matrix is in [docs/roles-and-permissions.md](docs/security/roles-and-permissions.md).
+Owner (`admin`), shift manager, pharmacist, assistant, cashier, inventory manager, delivery. The database stores four roles (`admin`, `pharmacist`, `assistant`, `delivery`); `cashier`, `shift_manager` and `inventory_manager` are aliases that behave like one of those four (`app/core/permissions.py`). Finance and profit are owner-only. The full matrix is in [docs/roles-and-permissions.md](docs/security/roles-and-permissions.md).
 
 ## Tests
 

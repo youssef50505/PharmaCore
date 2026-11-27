@@ -5,6 +5,7 @@ so they stay at the `docs/` root until those references are updated.
 
 ## architecture/
 - [Overview](architecture/overview.md): modular monolith, frontend layout, layering rules, add-a-module checklists
+- [Backend architecture map](../backend/app/ARCHITECTURE_MAP.md) & [Frontend architecture map](../frontend/src/ARCHITECTURE_MAP.md)
 - [Original architecture notes](architecture/architecture.md), [API overview](architecture/api-overview.md)
 - [Branch scoping](architecture/branch-scoping.md), [Concurrency and lost updates](architecture/concurrency-lost-updates.md)
 - [Data integrity](architecture/data-integrity.md), [Timezone](architecture/timezone.md), [Network resilience](architecture/network-resilience.md)
@@ -21,7 +22,7 @@ so they stay at the `docs/` root until those references are updated.
 - Backup and restore: 📌 [Restore drill](restore-drill.md)
 - Upgrade: [Changelog](operations/changelog.md), [Upgrade audit](reviews/upgrade-audit.md)
 - Runtime: [System health](operations/system-health.md), [Diagnostics bundle](operations/diagnostics-bundle.md), [CI recovery](operations/ci-recovery.md), [Onboarding E2E](operations/onboarding-e2e.md)
-- 📌 [Teammate handoff](teammate-handoff.md) (read by `backend/app/go_live.py`)
+- 📌 [Teammate handoff](teammate-handoff.md) (read by `backend/app/modules/platform/go_live.py`)
 
 ## security/
 - [Roles and permissions](security/roles-and-permissions.md), [Login throttle](security/login-throttle.md), [Client IP](security/client-ip.md)
