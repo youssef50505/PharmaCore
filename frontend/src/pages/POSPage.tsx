@@ -207,15 +207,25 @@ export const POSPage: React.FC = () => {
   const submittingRef = useRef(false);
   const returnGuard = useSubmitGuard();
 
+  // Each load gets a number and only the newest may write state, so a slow answer for a previous branch cannot
+  // replace the current branch's stock. A failed load is shown, never thrown: after a sale it would otherwise
+  // look as if the sale itself had failed.
+  const loadSeq = useRef(0);
   const loadData = async () => {
-    const [meds, custs, sales] = await Promise.all([
-      fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`),
-      apiRequest<any[]>('/api/customers'),
-      apiRequest<SaleRecord[]>(`/api/sales?branch_id=${activeBranchId}&limit=40`),
-    ]);
-    setMedicines(meds);
-    setCustomers(custs);
-    setSalesHistory(sales);
+    const mine = ++loadSeq.current;
+    try {
+      const [meds, custs, sales] = await Promise.all([
+        fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`),
+        apiRequest<any[]>('/api/customers'),
+        apiRequest<SaleRecord[]>(`/api/sales?branch_id=${activeBranchId}&limit=40`),
+      ]);
+      if (mine !== loadSeq.current) return;
+      setMedicines(meds);
+      setCustomers(custs);
+      setSalesHistory(sales);
+    } catch (err: any) {
+      if (mine === loadSeq.current) notify(err.message, 'error');
+    }
   };
 
   useEffect(() => {
