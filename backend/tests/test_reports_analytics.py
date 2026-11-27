@@ -43,10 +43,18 @@ class AnalyticsTests(unittest.TestCase):
     def get(self, role, path):
         return self.client.get(path, headers={"Authorization": f"Bearer {self.tok[role]}"})
 
-    def test_all_time_has_no_comparison(self):
-        d = self.get("admin", "/api/reports/analytics").json()
+    def test_all_time_is_opt_in_and_has_no_comparison(self):
+        d = self.get("admin", "/api/reports/analytics?all_time=true").json()
         self.assertNotIn("previous_period", d)
         self.assertNotIn("daily", d)
+
+    def test_default_window_is_the_last_90_days_and_equals_the_explicit_range(self):
+        today = clock.today()
+        default = self.get("admin", "/api/reports/analytics").json()
+        explicit = self.get("admin", f"/api/reports/analytics?date_from={today - timedelta(days=89)}&date_to={today}").json()
+        self.assertEqual(default["period"]["days"], 90)
+        self.assertEqual(default, explicit)
+        self.assertEqual(self.get("admin", "/api/reports/analytics?all_time=true&date_from=2000-01-01&date_to=2000-01-07").json()["period"]["days"], 7)
 
     def test_period_totals_match_daily_series_and_comparison(self):
         today = clock.today()

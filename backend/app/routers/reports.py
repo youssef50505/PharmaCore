@@ -120,7 +120,8 @@ def _sales_totals(db: Session, start: datetime, end: datetime, branch_id: Option
     q = db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= start, Sale.created_at < end)
     if branch_id:
         q = q.filter(Sale.branch_id == branch_id)
-    sales = q.all()
+    # three columns, not whole Sale rows: hydrating every sale as an ORM object was the slow part (1.0 s for 150k rows)
+    sales = q.with_entities(Sale.total_amount, Sale.tax_amount, Sale.total_cost).all()
     total = sum((D(s.total_amount) for s in sales), Decimal("0"))
     profit = sum((D(s.total_amount) - D(s.tax_amount) - D(s.total_cost) for s in sales), Decimal("0"))
     return {"sales": total, "profit": profit, "count": len(sales)}
@@ -288,20 +289,25 @@ def _without_profit(result: dict) -> None:
         result["daily"] = strip(result["daily"])
 
 
+ANALYTICS_DEFAULT_DAYS = 90
+
+
 @router.get("/api/reports/analytics")
 def reports_analytics(
     branch_id: Optional[int] = Query(default=None),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
+    all_time: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
 ):
-    """Sales analytics. Without dates it covers all time. With dates it covers that period,
-    compares it with the previous period of the same length and returns a daily series."""
-    has_period = date_from is not None or date_to is not None
+    """Sales analytics for a period, compared with the previous period of the same length, with a daily series.
+    Without dates it covers the last ANALYTICS_DEFAULT_DAYS days (all-time scanned every sale: 1.6 s at 200k sales).
+    `all_time=true` and no dates keeps the old all-time totals."""
+    has_period = date_from is not None or date_to is not None or not all_time
     d_start = d_end = period_start = period_end = None
     if has_period:
-        d_start, d_end = report_period(30, date_from, date_to)
+        d_start, d_end = report_period(ANALYTICS_DEFAULT_DAYS, date_from, date_to)
         period_start = datetime.combine(d_start, datetime.min.time())
         period_end = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
     scope = _Scope(branch_id, period_start, period_end)
