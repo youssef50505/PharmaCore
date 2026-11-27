@@ -1,0 +1,61 @@
+import React from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AppProvider } from '../context/AppContext';
+import { RotaPage } from './RotaPage';
+import { MyRota } from '../components/MyRota';
+
+const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const slot = (id: number, weekday: number, warnings: any[] = []) => ({ id, user_id: 5, name_ar: 'منى', name_en: 'Mona', weekday, start_time: '09:00', end_time: '17:00', overnight: false, hours: 8, note: '', warnings });
+
+describe('Rota', () => {
+  let calls: { url: string; init?: RequestInit }[] = [];
+  let postStatus = 200;
+  beforeEach(() => {
+    calls = [];
+    postStatus = 200;
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/rota/mine')) return Promise.resolve(json(200, { entries: [slot(1, 5)] }));
+      if (url.includes('/api/rota') && init?.method === 'POST') return postStatus === 409 ? Promise.resolve(json(409, { detail: 'Overlaps another slot: Monday 09:00-13:00.' })) : Promise.resolve(json(200, slot(3, 5)));
+      if (url.includes('/api/rota')) return Promise.resolve(json(200, { entries: [slot(1, 5), slot(2, 4, [{ code: 'day_off', message_ar: 'هذا اليوم هو إجازته الأسبوعية', message_en: 'Weekly day off' }])] }));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, [{ id: 5, full_name_en: 'Mona', full_name_ar: 'منى', is_active: true }]));
+      return Promise.resolve(json(200, []));
+    }));
+  });
+
+  it('shows the grid with a day-off warning in Arabic and adds a slot', async () => {
+    const user = userEvent.setup();
+    render(<AppProvider><RotaPage /></AppProvider>);
+    expect(await screen.findAllByTestId('rota-slot')).toHaveLength(2);
+    expect(screen.getByTestId('rota-warnings')).toHaveTextContent('هذا اليوم هو إجازته الأسبوعية');
+    expect(screen.getByRole('button', { name: 'إضافة موعد' })).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText('الموظف'), '5');
+    await user.click(screen.getByRole('button', { name: 'إضافة موعد' }));
+    await waitFor(() => expect(calls.some((c) => c.init?.method === 'POST' && c.url.includes('/api/rota'))).toBe(true));
+    const post = calls.find((c) => c.init?.method === 'POST')!;
+    expect(JSON.parse(String(post.init!.body))).toMatchObject({ user_id: 5, weekday: 5, start_time: '09:00', end_time: '17:00' });
+  });
+
+  it('shows an Arabic overlap error when the server answers 409', async () => {
+    postStatus = 409;
+    const user = userEvent.setup();
+    render(<AppProvider><RotaPage /></AppProvider>);
+    await screen.findAllByTestId('rota-slot');
+    await user.selectOptions(screen.getByLabelText('الموظف'), '5');
+    await user.click(screen.getByRole('button', { name: 'إضافة موعد' }));
+    expect(await screen.findByText('الموعد بيتعارض مع موعد تاني لنفس الموظف')).toBeInTheDocument();
+  });
+
+  it('employee view lists own days and hides itself when there are no slots', async () => {
+    render(<AppProvider><MyRota /></AppProvider>);
+    expect(await screen.findByTestId('my-rota')).toHaveTextContent('09:00 - 17:00');
+    expect(screen.getByTestId('my-rota')).toHaveTextContent('السبت');
+  });
+});

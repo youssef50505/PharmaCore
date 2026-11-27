@@ -63,6 +63,12 @@ class User(Base):
     overtime_limit_hours = Column(Float, nullable=True)
     overtime_multiplier = Column(Float, nullable=True)
     is_active = Column(Boolean, default=True)
+    # Employment record (owner-only): hire/termination dates and contract terms.
+    hire_date = Column(Date, nullable=True)
+    termination_date = Column(Date, nullable=True)
+    contract_type = Column(String(30), default="")  # permanent | fixed_term | probation | part_time | ""
+    contract_end_date = Column(Date, nullable=True)
+    contract_notes = Column(String(500), default="")
     # Per-employee permission overrides on top of the role: JSON lists of keys
     # (capabilities like "see_profit" or pages like "page:finance"). Deny beats allow.
     perm_allow = Column(Text, default="[]")
