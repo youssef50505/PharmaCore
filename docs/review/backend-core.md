@@ -50,3 +50,8 @@ Status: reviewed = read in full. PR = fix merged. Left = reason given.
 |---|---|---|
 | Money/Price columns, constraints, Attendance, WorkSession, RotaEntry, AdvanceInstallment | reviewed earlier | clean |
 | Users, Branch, Leave, SalaryHistory, Sales, Returns, Purchase orders, Payments, AuditLog, Throttle, Idempotency, Payroll bonus/lock | reviewed | no logic bugs. Left, with reason: `purchase_order_items.purchase_order_id` has no index (lookup by order scans; needs a migration, perf only); `users.previous_role` sits between perm_allow and perm_deny (cosmetic, moving it changes column order); `work_sessions` has no unique "one open session per user" index (enforced in code under a lock; an index needs a data-dedupe migration first). |
+
+## schemas.py (full read)
+| Area | Status | Notes |
+|---|---|---|
+| All request models | reviewed | Price, cost, payment amount and debt fields now have `le=MAX_MONEY` and reject NaN/Infinity (test: tests/test_schema_money_caps.py fails if a float money field has no upper bound). Before, a huge finite value overflowed NUMERIC on PostgreSQL (500). |
