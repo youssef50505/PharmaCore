@@ -50,6 +50,58 @@ export interface DesktopBackupEntry {
   modifiedAt: string;
 }
 
+export interface DesktopReceiptMargins {
+  leftMm: number;
+  rightMm: number;
+  topMm: number;
+  bottomMm: number;
+}
+
+export interface DesktopPrinterCalibration {
+  paperWidthMm: 80 | 58;
+  margins: DesktopReceiptMargins;
+  horizontalOffsetDots: number;
+  arabicCodePage: number;
+  rawMode: boolean;
+  updatedAt?: string;
+}
+
+export interface DesktopScannerSample {
+  key: string;
+  at: number;
+}
+
+export interface DesktopScannerFields {
+  isGs1: boolean;
+  gtin: string;
+  ean13: string;
+  expiryDate: string | null;
+  batchNumber: string;
+  serialNumber: string;
+  isExpired: boolean;
+  checkDigitValid: boolean | null;
+  warnings: string[];
+}
+
+export interface DesktopScannerDiagnostics {
+  keystrokes: number;
+  durationMs: number;
+  averageGapMs: number;
+  maxGapMs: number;
+  charsPerSecond: number;
+  looksLikeScanner: boolean;
+  verdict: string;
+  raw: string;
+  scan: DesktopScannerFields;
+}
+
+export interface DesktopScannerScanEvent {
+  raw: string;
+  durationMs: number;
+  keystrokes: number;
+  scan: DesktopScannerFields;
+}
+
 export interface DesktopBridge {
   isDesktop: true;
   platform: string;
@@ -75,6 +127,15 @@ export interface DesktopBridge {
   checkForUpdates: () => Promise<DesktopUpdateInfo>;
   onStatusChange: (cb: (status: DesktopEngineStatus) => void) => () => void;
   onNavigate: (cb: (page: string) => void) => () => void;
+  getPrinterCalibration: () => Promise<DesktopPrinterCalibration>;
+  savePrinterCalibration: (partial: Partial<DesktopPrinterCalibration>) => Promise<DesktopPrinterCalibration>;
+  printCalibrationSlip: (options?: {
+    deviceName?: string;
+    paperWidthMm?: 80 | 58;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  setScannerCapture: (enabled: boolean) => Promise<{ ok: boolean; error?: string }>;
+  diagnoseScanner: (samples: DesktopScannerSample[]) => Promise<DesktopScannerDiagnostics>;
+  onScannerScan: (cb: (payload: DesktopScannerScanEvent) => void) => () => void;
 }
 
 declare global {
