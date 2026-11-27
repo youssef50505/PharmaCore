@@ -6,6 +6,7 @@
 #   2. backend full suite on PostgreSQL, only when PHARMACORE_TEST_PG is set
 #   3. frontend: tsc --noEmit, vitest run, vite build
 #   4. smoke e2e (Playwright, fresh throwaway sqlite db, CI=true)
+#   5. visual regression baselines (e2e/visual.spec.ts, Arabic RTL snapshots)
 #
 # Usage:
 #   ./scripts/verify.sh              # all gates
@@ -68,6 +69,12 @@ if [ "$SKIP_E2E" = 0 ]; then
     rm -f "'"$E2E_DB"'"
     CI=true E2E_DATABASE_URL="sqlite:///'"$E2E_DB"'" npx playwright test e2e/smoke.spec.ts e2e/arabic.spec.ts
     rc=$?; rm -f "'"$E2E_DB"'"; exit $rc'
+  E2E_DB2=$(mktemp -u /tmp/verify-e2e-visual-XXXXXX.db)
+  gate "e2e visual regression (Playwright)" visual.log bash -c '
+    cd "'"$ROOT"'/frontend"
+    rm -f "'"$E2E_DB2"'"
+    CI=true E2E_DATABASE_URL="sqlite:///'"$E2E_DB2"'" npx playwright test e2e/visual.spec.ts
+    rc=$?; rm -f "'"$E2E_DB2"'"; exit $rc'
 else
   echo "==> e2e smoke + Arabic flow (Playwright)"
   echo "    SKIP (--skip-e2e)"

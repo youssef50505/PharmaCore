@@ -14,6 +14,22 @@ runs every gate below and prints a PASS/FAIL summary at the end (exit code 0 onl
 2. backend full suite on PostgreSQL, only when `PHARMACORE_TEST_PG` is set (see below)
 3. frontend `tsc --noEmit`, `vitest run`, `npm run build`
 4. smoke e2e (`e2e/smoke.spec.ts` English + `e2e/arabic.spec.ts` Arabic/RTL core owner flow, fresh throwaway sqlite db, `CI=true`)
+5. visual regression baselines (`e2e/visual.spec.ts`) - see below
+
+### Visual regression baselines
+
+`e2e/visual.spec.ts` snapshots the key owner pages (login, dashboard, shifts, hours/payroll, security) in Arabic RTL at mobile (390x844) and desktop (1280x800), committed under `frontend/e2e/visual.spec.ts-snapshots/`. Comparison tolerance: `maxDiffPixelRatio: 0.02`. Volatile regions are masked, not compared: the dashboard's seed-relative KPI amounts/percentages/chart, the security audit log table (every login appends a row), the hours month input, toast areas.
+
+After an intentional UI change, regenerate and review the baselines:
+
+```bash
+cd frontend
+rm -f /tmp/pharmacore-e2e.db
+CI=true E2E_DATABASE_URL=sqlite:////tmp/pharmacore-e2e.db npx playwright test e2e/visual.spec.ts --update-snapshots
+git diff --stat e2e/visual.spec.ts-snapshots   # review what changed before committing
+```
+
+Baselines are environment-specific (system fonts shape the pixels): regenerate them if the test runner moves to a different machine or OS, and expect CI (ubuntu-latest) to need its own set the first time Actions runs again.
 
 Useful options:
 
