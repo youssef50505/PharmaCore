@@ -55,9 +55,12 @@ npm run dev
 
 ```bash
 cd backend
-pip install pytest httpx
-python -m pytest tests/ -q
+pip install -r requirements-dev.txt
+# كل ملف اختبار في process لوحده (زي الـ CI)، لأن كل ملف بيجهز قاعدة بيانات مؤقتة قبل ما يستورد التطبيق
+for f in tests/test_*.py; do python -m pytest "$f" -q || break; done
 ```
+
+الواجهة: `cd frontend && npm run build && npm run test`.
 
 ## طريقة الشغل بـ Git (الأساسيات)
 
