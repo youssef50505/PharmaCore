@@ -27,9 +27,12 @@ import {
   CircleHelp,
   Sun,
   Moon,
+  AlertTriangle,
+  RotateCcw,
 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { apiRequest } from '@/shared/api/api';
+import { DesktopEngineStatus, getDesktopBridge } from '@/shared/lib/desktop';
 import { ChangePasswordModal } from '@/modules/auth/components/ChangePasswordModal';
 import { SwitchUserModal } from '@/modules/auth/components/SwitchUserModal';
 import { SetPinModal } from '@/modules/auth/components/SetPinModal';
@@ -92,6 +95,49 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const [pinOpen, setPinOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [engineStatus, setEngineStatus] = useState<DesktopEngineStatus | null>(null);
+  const [restartingEngine, setRestartingEngine] = useState(false);
+
+  // Desktop Electron bridge integration: live engine status + tray/menu navigation
+  useEffect(() => {
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    let active = true;
+    desktop.getStatus?.().then((s) => { if (active) setEngineStatus(s); }).catch(() => {});
+    const unsubStatus = desktop.onStatusChange?.((next) => {
+      if (active) setEngineStatus(next);
+    });
+    const unsubNavigate = desktop.onNavigate?.((target) => {
+      if (active && NAV_ITEMS.some((item) => item.id === target)) {
+        setPage(target as PageId);
+        setMobileOpen(false);
+      }
+    });
+    return () => {
+      active = false;
+      unsubStatus?.();
+      unsubNavigate?.();
+    };
+  }, [setPage]);
+
+  const handleRestartEngine = async () => {
+    const desktop = getDesktopBridge();
+    if (!desktop || restartingEngine) return;
+    setRestartingEngine(true);
+    try {
+      const res = await desktop.restartBackend();
+      if (res.ok) {
+        notify(lang === 'ar' ? 'تم إرسال أمر إعادة تشغيل المحرك' : 'Engine restart initiated', 'info');
+      } else {
+        notify(res.error || (lang === 'ar' ? 'تعذرت إعادة تشغيل المحرك' : 'Failed to restart engine'), 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || (lang === 'ar' ? 'تعذرت إعادة تشغيل المحرك' : 'Failed to restart engine'), 'error');
+    } finally {
+      setRestartingEngine(false);
+    }
+  };
+
   // The idle lock screen asks for the switch screen with this event.
   useEffect(() => {
     const open = () => setSwitchOpen(true);
@@ -357,6 +403,41 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </button>
           </div>
         </header>
+
+        {/* Desktop Engine Status Banner (only visible in Electron when restarting or errored) */}
+        {(engineStatus?.state === 'restarting' || engineStatus?.state === 'error') && (
+          <div
+            role={engineStatus.state === 'error' ? 'alert' : 'status'}
+            data-testid="desktop-engine-banner"
+            className={`px-4 lg:px-6 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs font-semibold ${
+              engineStatus.state === 'error'
+                ? 'bg-rose-50 border-rose-200 text-rose-700'
+                : 'bg-amber-50 border-amber-200 text-amber-800'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                {engineStatus.state === 'restarting'
+                  ? lang === 'ar'
+                    ? 'جاري إعادة تشغيل محرك فارما كور المحلي...'
+                    : 'PharmaCore local engine is restarting...'
+                  : lang === 'ar'
+                  ? `تعذر تشغيل محرك فارما كور المحلي${engineStatus.lastError ? `: ${engineStatus.lastError}` : ''}`
+                  : `PharmaCore local engine error${engineStatus.lastError ? `: ${engineStatus.lastError}` : ''}`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleRestartEngine}
+              disabled={restartingEngine}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-bold cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              <RotateCcw className={`w-3.5 h-3.5 ${restartingEngine ? 'animate-spin' : ''}`} />
+              {lang === 'ar' ? 'إعادة التشغيل' : 'Restart'}
+            </button>
+          </div>
+        )}
 
         {/* Page Content */}
         <main id="main-content" tabIndex={-1} className="outline-none flex-1 p-4 lg:p-6 overflow-x-hidden max-w-[1600px] w-full mx-auto">

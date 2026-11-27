@@ -1,0 +1,177 @@
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AppProvider } from '@/shared/state/AppContext';
+import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
+import { DesktopBridge } from '@/shared/lib/desktop';
+import { SaleRecord } from '@/shared/types';
+
+const SAMPLE_SALE: SaleRecord = {
+  id: 101,
+  invoice_number: 'INV-2026-0042',
+  branch_id: 1,
+  branch_name_en: 'Main Branch',
+  branch_name_ar: 'الفرع الرئيسي',
+  customer_id: null,
+  customer_name_en: '',
+  customer_name_ar: '',
+  cashier_id: 1,
+  cashier_name_en: 'Dr. Omar',
+  cashier_name_ar: 'د. عمر',
+  subtotal: 150,
+  discount_amount: 0,
+  tax_amount: 0,
+  total_amount: 150,
+  total_cost: 100,
+  profit: 50,
+  amount_paid: 200,
+  change_amount: 50,
+  payment_method: 'cash',
+  status: 'completed',
+  loyalty_points_earned: 0,
+  loyalty_points_redeemed: 0,
+  notes: '',
+  created_at: '2026-11-27T12:00:00Z',
+  items: [
+    {
+      id: 1,
+      medicine_id: 10,
+      medicine_name_en: 'Panadol Extra',
+      medicine_name_ar: 'بنادول إكسترا',
+      batch_number: 'B-99',
+      quantity: 2,
+      unit_price: 75,
+      unit_cost: 50,
+      discount_amount: 0,
+      line_total: 150,
+    },
+  ],
+};
+
+function makeBridge(overrides: Partial<DesktopBridge> = {}): DesktopBridge {
+  return {
+    isDesktop: true,
+    platform: 'win32',
+    appVersion: '2.0.0',
+    getConfig: vi.fn(async () => ({
+      mode: 'local',
+      lanServerUrl: '',
+      localPort: 18420,
+      databaseUrl: '',
+      printerName: 'XP-80C',
+      silentPrint: true,
+      paperWidthMm: 80,
+      autoOpenCashDrawer: true,
+      updateFeedUrl: '',
+    })),
+    saveConfig: vi.fn(async (p) => ({
+      mode: 'local',
+      lanServerUrl: '',
+      localPort: 18420,
+      databaseUrl: '',
+      printerName: 'XP-80C',
+      silentPrint: true,
+      paperWidthMm: 80,
+      autoOpenCashDrawer: true,
+      updateFeedUrl: '',
+      ...p,
+    })),
+    getStatus: vi.fn(async () => ({
+      state: 'running',
+      mode: 'local',
+      apiUrl: 'http://127.0.0.1:18420',
+      restarts: 0,
+      version: '2.0.0',
+      isPackaged: true,
+    })),
+    listPrinters: vi.fn(async () => []),
+    printSilent: vi.fn(async () => ({ ok: true })),
+    printReceiptHtml: vi.fn(async () => ({ ok: true })),
+    printTestReceipt: vi.fn(async () => ({ ok: true })),
+    openCashDrawer: vi.fn(async () => ({ ok: true })),
+    openPath: vi.fn(async () => ({ ok: true })),
+    getLogs: vi.fn(async () => ({ ok: true, content: '', path: '' })),
+    listLocalBackups: vi.fn(async () => []),
+    exportBackupToDisk: vi.fn(async () => ({ ok: true })),
+    checkConnection: vi.fn(async () => ({ ok: true })),
+    discoverLanServers: vi.fn(async () => []),
+    restartBackend: vi.fn(async () => ({ ok: true })),
+    checkForUpdates: vi.fn(async () => ({ checked: true, currentVersion: '2.0.0', updateAvailable: false })),
+    onStatusChange: vi.fn(() => () => {}),
+    onNavigate: vi.fn(() => () => {}),
+    ...overrides,
+  };
+}
+
+describe('POSReceiptModal desktop thermal print & cash drawer', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
+    delete window.pharmacoreDesktop;
+  });
+
+  afterEach(() => {
+    delete window.pharmacoreDesktop;
+    vi.restoreAllMocks();
+  });
+
+  it('hides Open Drawer button in web browser mode', () => {
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{}} onClose={() => {}} />
+      </AppProvider>
+    );
+    expect(screen.queryByRole('button', { name: /Open Drawer/i })).not.toBeInTheDocument();
+  });
+
+  it('uses printReceiptHtml with thermal document and openDrawer=true for cash sales in desktop silentPrint mode', async () => {
+    const bridge = makeBridge();
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{ pharmacy_name_en: 'PharmaCore' }} onClose={() => {}} />
+      </AppProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+
+    await waitFor(() => expect(bridge.printReceiptHtml).toHaveBeenCalledTimes(1));
+    const [htmlArg, optsArg] = (bridge.printReceiptHtml as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(htmlArg).toContain('INV-2026-0042');
+    expect(htmlArg).toContain('width: 76mm;');
+    expect(optsArg).toEqual({
+      deviceName: 'XP-80C',
+      copies: 1,
+      paperWidthMm: 80,
+      openDrawer: true,
+    });
+
+    // Secondary Open Drawer button calls openCashDrawer
+    await user.click(screen.getByRole('button', { name: /Open Drawer/i }));
+    await waitFor(() => expect(bridge.openCashDrawer).toHaveBeenCalledWith('XP-80C'));
+  });
+
+  it('passes openDrawer=false for card sales even when autoOpenCashDrawer is enabled', async () => {
+    const bridge = makeBridge();
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+
+    render(
+      <AppProvider>
+        <POSReceiptModal
+          sale={{ ...SAMPLE_SALE, payment_method: 'card' }}
+          shop={{}}
+          onClose={() => {}}
+        />
+      </AppProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+    await waitFor(() => expect(bridge.printReceiptHtml).toHaveBeenCalledTimes(1));
+    const [, optsArg] = (bridge.printReceiptHtml as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(optsArg.openDrawer).toBe(false);
+  });
+});

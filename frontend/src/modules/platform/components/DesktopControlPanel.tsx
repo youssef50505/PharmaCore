@@ -1,0 +1,912 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowUpCircle,
+  Banknote,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FolderOpen,
+  HardDrive,
+  Monitor,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Terminal,
+  Wifi,
+} from 'lucide-react';
+import { useApp } from '@/shared/state/AppContext';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import {
+  DesktopBackupEntry,
+  DesktopConfig,
+  DesktopEngineStatus,
+  DesktopLanServer,
+  DesktopPrinterInfo,
+  DesktopUpdateInfo,
+  getDesktopBridge,
+} from '@/shared/lib/desktop';
+
+const STATUS_STYLES: Record<DesktopEngineStatus['state'], { badge: string; ar: string; en: string }> = {
+  running: {
+    badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    ar: 'يعمل بنجاح',
+    en: 'Running',
+  },
+  lan: {
+    badge: 'bg-teal-50 text-teal-700 border-teal-200',
+    ar: 'متصل بالشبكة (LAN)',
+    en: 'LAN Mode',
+  },
+  starting: {
+    badge: 'bg-amber-50 text-amber-700 border-amber-200',
+    ar: 'جاري البدء',
+    en: 'Starting',
+  },
+  restarting: {
+    badge: 'bg-amber-50 text-amber-700 border-amber-200',
+    ar: 'جاري إعادة التشغيل',
+    en: 'Restarting',
+  },
+  stopped: {
+    badge: 'bg-slate-100 text-slate-600 border-slate-200',
+    ar: 'متوقف',
+    en: 'Stopped',
+  },
+  error: {
+    badge: 'bg-rose-50 text-rose-700 border-rose-200',
+    ar: 'خطأ في المحرك',
+    en: 'Error',
+  },
+};
+
+function formatFileSize(bytes: number, lang: 'ar' | 'en'): string {
+  if (bytes >= 1024 * 1024) {
+    return `${formatNum(bytes / (1024 * 1024), lang, 2)} MB`;
+  }
+  if (bytes >= 1024) {
+    return `${formatNum(bytes / 1024, lang, 1)} KB`;
+  }
+  return `${formatNum(bytes, lang)} B`;
+}
+
+export const DesktopControlPanel: React.FC = () => {
+  const { lang, notify } = useApp();
+  const bridge = getDesktopBridge();
+  const ar = lang === 'ar';
+  const L = (a: string, e: string) => (ar ? a : e);
+
+  const [cfg, setCfg] = useState<DesktopConfig | null>(null);
+  const [status, setStatus] = useState<DesktopEngineStatus | null>(null);
+  const [printers, setPrinters] = useState<DesktopPrinterInfo[]>([]);
+  const [backups, setBackups] = useState<DesktopBackupEntry[]>([]);
+
+  const [saving, setSaving] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const [refreshingPrinters, setRefreshingPrinters] = useState(false);
+  const [testingPrint, setTestingPrint] = useState(false);
+  const [openingDrawer, setOpeningDrawer] = useState(false);
+
+  const [probingLan, setProbingLan] = useState(false);
+  const [lanProbe, setLanProbe] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [discoveringLan, setDiscoveringLan] = useState(false);
+  const [discoveredServers, setDiscoveredServers] = useState<DesktopLanServer[] | null>(null);
+
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<DesktopUpdateInfo | null>(null);
+
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [logTarget, setLogTarget] = useState<'backend' | 'desktop'>('backend');
+  const [logLoading, setLogLoading] = useState(false);
+  const [logContent, setLogContent] = useState('');
+  const [logPath, setLogPath] = useState('');
+
+  useEffect(() => {
+    if (!bridge) return;
+    let active = true;
+    bridge.getConfig().then((c) => { if (active) setCfg(c); }).catch(() => {});
+    bridge.getStatus?.().then((s) => { if (active) setStatus(s); }).catch(() => {});
+    bridge.listPrinters().then((p) => { if (active) setPrinters(p); }).catch(() => {});
+    bridge.listLocalBackups?.().then((b) => { if (active) setBackups(b); }).catch(() => {});
+    const unsub = bridge.onStatusChange?.((next) => {
+      if (active) setStatus(next);
+    });
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [bridge]);
+
+  const fetchLogs = useCallback(
+    async (target: 'backend' | 'desktop') => {
+      if (!bridge) return;
+      setLogLoading(true);
+      try {
+        const res = await bridge.getLogs(target, 120);
+        if (res.ok) {
+          setLogContent(res.content);
+          setLogPath(res.path);
+        } else {
+          setLogContent(L('تعذر قراءة ملف السجل.', 'Unable to read log file.'));
+          setLogPath(res.path || '');
+        }
+      } catch (err: any) {
+        setLogContent(err?.message || L('تعذر تحميل السجلات', 'Failed to load logs'));
+      } finally {
+        setLogLoading(false);
+      }
+    },
+    [bridge, ar]
+  );
+
+  useEffect(() => {
+    if (logsOpen && bridge) {
+      fetchLogs(logTarget);
+    }
+  }, [logsOpen, logTarget, bridge, fetchLogs]);
+
+  if (!bridge) return null;
+
+  const refreshPrinters = async () => {
+    setRefreshingPrinters(true);
+    try {
+      const list = await bridge.listPrinters();
+      setPrinters(list);
+      notify(L(`تم تحديث قائمة الطابعات (${formatNum(list.length, lang)})`, `Printers refreshed (${formatNum(list.length, lang)})`), 'info');
+    } catch (err: any) {
+      notify(err?.message || L('تعذر تحديث قائمة الطابعات', 'Failed to refresh printers'), 'error');
+    } finally {
+      setRefreshingPrinters(false);
+    }
+  };
+
+  const handleSaveConfig = async () => {
+    if (!cfg) return;
+    setSaving(true);
+    try {
+      const saved = await bridge.saveConfig(cfg);
+      setCfg(saved);
+      bridge.getStatus?.().then(setStatus).catch(() => {});
+      notify(L('تم حفظ إعدادات تطبيق الديسكتوب بنجاح', 'Desktop settings saved'));
+    } catch (err: any) {
+      notify(err?.message || L('تعذر حفظ إعدادات الديسكتوب', 'Error saving desktop config'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRestartEngine = async () => {
+    setRestarting(true);
+    try {
+      const res = await bridge.restartBackend();
+      if (res.ok) {
+        notify(L('تم إرسال أمر إعادة تشغيل المحرك', 'Engine restart initiated'), 'info');
+        bridge.getStatus?.().then(setStatus).catch(() => {});
+      } else {
+        notify(res.error || L('تعذر إعادة تشغيل المحرك', 'Failed to restart engine'), 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || L('تعذر إعادة تشغيل المحرك', 'Failed to restart engine'), 'error');
+    } finally {
+      setRestarting(false);
+    }
+  };
+
+  const handleTestLan = async () => {
+    if (!cfg?.lanServerUrl) return;
+    setProbingLan(true);
+    try {
+      const res = await bridge.checkConnection(cfg.lanServerUrl);
+      setLanProbe({
+        ok: res.ok,
+        msg: res.ok
+          ? L(`متصل بنجاح (${formatNum(res.latencyMs ?? 0, lang)} مللي ثانية)`, `Connected (${formatNum(res.latencyMs ?? 0, lang)} ms)`)
+          : res.detail || L('تعذر الاتصال بالسيرفر', 'Cannot reach server'),
+      });
+    } catch (err: any) {
+      setLanProbe({
+        ok: false,
+        msg: err?.message || L('تعذر الاتصال بالسيرفر', 'Cannot reach server'),
+      });
+    } finally {
+      setProbingLan(false);
+    }
+  };
+
+  const handleDiscoverLan = async () => {
+    setDiscoveringLan(true);
+    try {
+      const found = await bridge.discoverLanServers();
+      setDiscoveredServers(found);
+      if (found.length > 0) {
+        notify(
+          L(`تم العثور على ${formatNum(found.length, lang)} سيرفر على الشبكة`, `Found ${formatNum(found.length, lang)} server(s) on LAN`),
+          'success'
+        );
+      } else {
+        notify(L('لم يتم العثور على سيرفرات فارما كور على الشبكة المحلية', 'No PharmaCore servers found on LAN'), 'info');
+      }
+    } catch (err: any) {
+      notify(err?.message || L('تعذر البحث على الشبكة المحلية', 'LAN discovery failed'), 'error');
+      setDiscoveredServers([]);
+    } finally {
+      setDiscoveringLan(false);
+    }
+  };
+
+  const handleTestReceipt = async () => {
+    if (!cfg) return;
+    setTestingPrint(true);
+    try {
+      const res = await bridge.printTestReceipt({
+        deviceName: cfg.printerName || undefined,
+        paperWidthMm: cfg.paperWidthMm,
+      });
+      if (res.ok) {
+        notify(L('تم إرسال الإيصال التجريبي للطابعة', 'Test receipt sent to printer'));
+      } else {
+        notify(res.error || L('تعذرت طباعة الإيصال التجريبي', 'Test receipt print failed'), 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || L('تعذرت طباعة الإيصال التجريبي', 'Test receipt print failed'), 'error');
+    } finally {
+      setTestingPrint(false);
+    }
+  };
+
+  const handleOpenCashDrawer = async () => {
+    setOpeningDrawer(true);
+    try {
+      const res = await bridge.openCashDrawer(cfg?.printerName || undefined);
+      if (res.ok) {
+        notify(L('تم فتح درج الكاش بنجاح', 'Cash drawer opened'));
+      } else {
+        notify(res.error || L('تعذر فتح درج الكاش', 'Failed to open cash drawer'), 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || L('تعذر فتح درج الكاش', 'Failed to open cash drawer'), 'error');
+    } finally {
+      setOpeningDrawer(false);
+    }
+  };
+
+  const handleOpenPath = async (target: 'backups' | 'logs' | 'data') => {
+    try {
+      const res = await bridge.openPath(target);
+      if (!res.ok) {
+        notify(res.error || L('تعذر فتح المجلد', 'Could not open folder'), 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || L('تعذر فتح المجلد', 'Could not open folder'), 'error');
+    }
+  };
+
+  const handleExportBackup = async (filename?: string) => {
+    setExportingBackup(true);
+    try {
+      const res = await bridge.exportBackupToDisk(filename);
+      if (res.ok) {
+        notify(
+          res.savedTo
+            ? L(`تم تصدير النسخة الاحتياطية إلى: ${res.savedTo}`, `Backup exported to: ${res.savedTo}`)
+            : L('تم تصدير النسخة الاحتياطية بنجاح', 'Backup exported successfully')
+        );
+      } else if (res.error) {
+        notify(res.error, 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || L('تعذر تصدير النسخة الاحتياطية', 'Backup export failed'), 'error');
+    } finally {
+      setExportingBackup(false);
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdates(true);
+    try {
+      const info = await bridge.checkForUpdates();
+      setUpdateInfo(info);
+      if (info.error) {
+        notify(info.error, 'error');
+      } else if (info.updateAvailable) {
+        notify(
+          L(`يتوفر تحديث جديد: v${info.latestVersion}`, `Update available: v${info.latestVersion}`),
+          'info'
+        );
+      } else {
+        notify(L('تطبيق الديسكتوب محدّث لأحدث إصدار', 'Desktop app is up to date'));
+      }
+    } catch (err: any) {
+      notify(err?.message || L('تعذر التحقق من التحديثات', 'Update check failed'), 'error');
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const statusMeta = status ? STATUS_STYLES[status.state] : null;
+  const versionLabel = status?.version || bridge.appVersion || '2.0.0';
+
+  return (
+    <section
+      data-testid="desktop-control-panel"
+      className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5"
+    >
+      {/* 1. Live Engine Status Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-200">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Monitor className="w-5 h-5 text-teal-700 shrink-0" />
+            <h3 className="font-bold text-slate-900">
+              {L('مركز تحكم تطبيق الديسكتوب', 'Desktop Control Center')}
+            </h3>
+            <span
+              dir="ltr"
+              className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-teal-50 text-teal-800 border border-teal-200"
+            >
+              v{versionLabel}
+            </span>
+            {statusMeta && (
+              <span
+                data-testid="desktop-engine-state"
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${statusMeta.badge}`}
+              >
+                {L(statusMeta.ar, statusMeta.en)}
+              </span>
+            )}
+          </div>
+          {status && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+              <span>
+                {L('رابط الخدمة النشط:', 'Active API:')}{' '}
+                <code dir="ltr" className="font-mono font-semibold text-slate-700">
+                  {status.apiUrl}
+                </code>
+              </span>
+              {status.mode === 'local' && typeof status.pid === 'number' && (
+                <span>
+                  {L('معرف العملية (PID):', 'PID:')}{' '}
+                  <code dir="ltr" className="font-mono font-semibold text-slate-700">
+                    {status.pid}
+                  </code>
+                </span>
+              )}
+              {status.restarts > 0 && (
+                <span>
+                  {L('مرات إعادة التشغيل:', 'Restarts:')}{' '}
+                  <strong className="text-slate-700">{formatNum(status.restarts, lang)}</strong>
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={handleRestartEngine}
+          disabled={restarting}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer disabled:opacity-60"
+        >
+          <RotateCcw className={`w-3.5 h-3.5 text-teal-700 ${restarting ? 'animate-spin' : ''}`} />
+          {restarting ? L('جاري إعادة التشغيل...', 'Restarting...') : L('إعادة تشغيل المحرك', 'Restart Engine')}
+        </button>
+      </div>
+
+      {status?.lastError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <div className="font-bold">{L('آخر خطأ بالمحرك المحلي', 'Last Engine Error')}</div>
+            <div dir="ltr" className="font-mono text-[11px] break-all mt-0.5">
+              {status.lastError}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!cfg ? (
+        <p className="text-xs text-slate-500">{L('جاري تحميل إعدادات الديسكتوب...', 'Loading desktop configuration...')}</p>
+      ) : (
+        <div className="space-y-5 text-xs">
+          {/* 2. Deployment Mode & LAN Discovery */}
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
+            <div className="flex items-center gap-2 font-bold text-slate-800 text-sm">
+              <Wifi className="w-4 h-4 text-teal-700" />
+              {L('وضع التشغيل والشبكة المحلية (Local / LAN Multi-POS)', 'Deployment Mode & LAN Multi-POS')}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block">
+                <span className="font-semibold text-slate-700 block mb-1">
+                  {L('وضع التشغيل', 'Deployment Mode')}
+                </span>
+                <select
+                  aria-label={L('وضع التشغيل', 'Deployment Mode')}
+                  value={cfg.mode}
+                  onChange={(e) => {
+                    const nextMode = e.target.value === 'lan' ? 'lan' : 'local';
+                    setCfg({ ...cfg, mode: nextMode });
+                    setLanProbe(null);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                >
+                  <option value="local">
+                    {L('محلي مستقل (SQLite WAL مدمج)', 'Local Standalone (SQLite WAL)')}
+                  </option>
+                  <option value="lan">
+                    {L('شبكة محلية LAN (عدة نقاط بيع + PostgreSQL 16)', 'LAN Multi-POS Client (Central PostgreSQL 16)')}
+                  </option>
+                </select>
+              </label>
+
+              {cfg.mode === 'local' && (
+                <label className="block">
+                  <span className="font-semibold text-slate-700 block mb-1">
+                    {L('منفذ المحرك المحلي (Port)', 'Local Engine Port')}
+                  </span>
+                  <input
+                    type="number"
+                    min={1024}
+                    max={65535}
+                    dir="ltr"
+                    value={cfg.localPort}
+                    onChange={(e) => setCfg({ ...cfg, localPort: Number(e.target.value) || 18420 })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
+                  />
+                </label>
+              )}
+            </div>
+
+            {cfg.mode === 'lan' ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="flex-1 min-w-[220px]">
+                    <span className="font-semibold text-slate-700 block mb-1">
+                      {L('عنوان السيرفر الرئيسي على الشبكة', 'Central LAN Server URL')}
+                    </span>
+                    <input
+                      dir="ltr"
+                      value={cfg.lanServerUrl}
+                      onChange={(e) => {
+                        setCfg({ ...cfg, lanServerUrl: e.target.value });
+                        setLanProbe(null);
+                      }}
+                      placeholder="http://192.168.1.100:8000"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleTestLan}
+                    disabled={probingLan || !cfg.lanServerUrl.trim()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer disabled:opacity-60"
+                  >
+                    <Wifi className="w-3.5 h-3.5 text-teal-700" />
+                    {probingLan ? L('جاري الفحص...', 'Testing...') : L('فحص الاتصال', 'Test Connection')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDiscoverLan}
+                    disabled={discoveringLan}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-slate-100 font-bold text-teal-800 cursor-pointer disabled:opacity-60"
+                  >
+                    <Search className={`w-3.5 h-3.5 ${discoveringLan ? 'animate-pulse' : ''}`} />
+                    {discoveringLan
+                      ? L('جاري المسح...', 'Scanning LAN...')
+                      : L('اكتشاف سيرفرات الشبكة', 'Auto-Discover LAN Servers')}
+                  </button>
+                </div>
+
+                {lanProbe && (
+                  <div
+                    role="status"
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-bold ${
+                      lanProbe.ok
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : 'bg-rose-50 border-rose-200 text-rose-700'
+                    }`}
+                  >
+                    {lanProbe.ok ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+                    <span>{lanProbe.msg}</span>
+                  </div>
+                )}
+
+                {discoveredServers !== null && (
+                  <div className="space-y-1.5" data-testid="lan-discovered-list">
+                    <div className="text-[11px] font-semibold text-slate-600">
+                      {discoveredServers.length > 0
+                        ? L('السيرفرات المكتشفة على شبكة الصيدلية (اضغط للاختيار):', 'Discovered PharmaCore servers on LAN (click to select):')
+                        : L('لم يتم اكتشاف سيرفرات فارما كور نشطة على الشبكة.', 'No active PharmaCore servers discovered on LAN.')}
+                    </div>
+                    {discoveredServers.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {discoveredServers.map((srv) => (
+                          <button
+                            key={srv.url}
+                            type="button"
+                            onClick={() => {
+                              setCfg({ ...cfg, lanServerUrl: srv.url });
+                              setLanProbe({
+                                ok: true,
+                                msg: L(
+                                  `تم اختيار السيرفر (${formatNum(srv.latencyMs, lang)} مللي ثانية)`,
+                                  `Server selected (${formatNum(srv.latencyMs, lang)} ms)`
+                                ),
+                              });
+                            }}
+                            className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition ${
+                              cfg.lanServerUrl === srv.url
+                                ? 'border-teal-600 bg-teal-50 text-teal-800'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span dir="ltr" className="font-mono">{srv.url}</span>
+                            {srv.system && <span className="text-[10px] text-slate-500">({srv.system})</span>}
+                            <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[10px]">
+                              {formatNum(srv.latencyMs, lang)} ms
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <label className="block">
+                <span className="font-semibold text-slate-700 block mb-1">
+                  {L(
+                    'رابط قاعدة بيانات PostgreSQL اختياري (اتركه فارغاً لاستخدام SQLite WAL المحلي)',
+                    'Optional PostgreSQL Database URL (leave empty for local SQLite WAL)'
+                  )}
+                </span>
+                <input
+                  dir="ltr"
+                  value={cfg.databaseUrl}
+                  onChange={(e) => setCfg({ ...cfg, databaseUrl: e.target.value })}
+                  placeholder="postgresql://pharmacore:pass@127.0.0.1:5432/pharmacore"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
+                />
+              </label>
+            )}
+          </div>
+
+          {/* 3. Thermal Printer & Cash Drawer Hardware Panel */}
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-slate-800 text-sm">
+                <Printer className="w-4 h-4 text-teal-700" />
+                {L('الطابعة الحرارية ودرج الكاش', 'Thermal Printer & Cash Drawer')}
+              </div>
+              <button
+                type="button"
+                onClick={refreshPrinters}
+                disabled={refreshingPrinters}
+                aria-label={L('تحديث قائمة الطابعات', 'Refresh printers')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshingPrinters ? 'animate-spin' : ''}`} />
+                {L('تحديث الطابعات', 'Refresh Printers')}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="block sm:col-span-2">
+                <span className="font-semibold text-slate-700 block mb-1">
+                  {L('الطابعة الحرارية', 'Thermal Receipt Printer')}
+                </span>
+                <select
+                  aria-label={L('الطابعة الحرارية', 'Thermal Receipt Printer')}
+                  value={cfg.printerName}
+                  onChange={(e) => setCfg({ ...cfg, printerName: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                >
+                  <option value="">{L('الطابعة الافتراضية للنظام', 'System Default Printer')}</option>
+                  {printers.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.displayName}
+                      {p.isDefault ? ' ★' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="font-semibold text-slate-700 block mb-1">
+                  {L('عرض الورق الحراري', 'Paper Width')}
+                </span>
+                <select
+                  aria-label={L('عرض الورق الحراري', 'Paper Width')}
+                  value={String(cfg.paperWidthMm)}
+                  onChange={(e) => setCfg({ ...cfg, paperWidthMm: e.target.value === '58' ? 58 : 80 })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
+                >
+                  <option value="80">{L('80 مم (قياسي)', '80mm (Standard)')}</option>
+                  <option value="58">{L('58 مم (مدمج)', '58mm (Compact)')}</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="space-y-2">
+              <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white border border-slate-200/80 cursor-pointer">
+                <span>
+                  <span className="font-semibold text-slate-800 block">
+                    {L('طباعة صامتة فورية للإيصال بدون نافذة تأكيد', 'Silent instant receipt printing (no print dialog)')}
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    {L('يرسل الإيصال الحراري مباشرة للطابعة المحددة بسرعة الكاشير', 'Sends thermal receipts straight to the selected printer')}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  className="w-4 h-4 accent-teal-700 shrink-0"
+                  checked={cfg.silentPrint}
+                  onChange={(e) => setCfg({ ...cfg, silentPrint: e.target.checked })}
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white border border-slate-200/80 cursor-pointer">
+                <span>
+                  <span className="font-semibold text-slate-800 block">
+                    {L('فتح درج الكاش تلقائياً عند البيع النقدي', 'Auto-Open Cash Drawer on Cash Sale')}
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    {L('يرسل نبضة ESC/POS لفتح درج النقود فور طباعة فاتورة كاش', 'Sends an ESC/POS drawer kick pulse when printing cash receipts')}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  className="w-4 h-4 accent-teal-700 shrink-0"
+                  checked={cfg.autoOpenCashDrawer}
+                  onChange={(e) => setCfg({ ...cfg, autoOpenCashDrawer: e.target.checked })}
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleTestReceipt}
+                disabled={testingPrint}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer disabled:opacity-60"
+              >
+                <Printer className="w-3.5 h-3.5 text-teal-700" />
+                {testingPrint
+                  ? L('جاري الطباعة...', 'Printing...')
+                  : L('طباعة إيصال تجريبي', 'Print Test Receipt')}
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenCashDrawer}
+                disabled={openingDrawer}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer disabled:opacity-60"
+              >
+                <Banknote className="w-3.5 h-3.5 text-emerald-700" />
+                {openingDrawer
+                  ? L('جاري الفتح...', 'Opening...')
+                  : L('فتح درج الكاش', 'Open Cash Drawer')}
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveConfig}
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold cursor-pointer disabled:opacity-60 ms-auto"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {saving
+                  ? L('جاري الحفظ...', 'Saving...')
+                  : L('حفظ إعدادات الديسكتوب', 'Save Desktop Settings')}
+              </button>
+            </div>
+          </div>
+
+          {/* 4. Data, Backups, Diagnostics & Updates */}
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
+            <div className="flex items-center gap-2 font-bold text-slate-800 text-sm">
+              <HardDrive className="w-4 h-4 text-teal-700" />
+              {L('البيانات والنسخ الاحتياطي والتشخيص والتحديثات', 'Data, Backups, Diagnostics & Updates')}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleOpenPath('backups')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-teal-700" />
+                {L('مجلد النسخ الاحتياطي', 'Open Backups')}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenPath('logs')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-slate-500" />
+                {L('مجلد السجلات', 'Open Logs')}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenPath('data')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-slate-500" />
+                {L('مجلد البيانات', 'Open Data Folder')}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportBackup()}
+                disabled={exportingBackup}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-slate-100 font-bold text-teal-800 cursor-pointer disabled:opacity-60"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {exportingBackup
+                  ? L('جاري التصدير...', 'Exporting...')
+                  : L('تصدير آخر نسخة إلى فلاشة/قرص', 'Export Latest Backup to USB/Drive')}
+              </button>
+              <button
+                type="button"
+                onClick={handleCheckUpdates}
+                disabled={checkingUpdates}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer disabled:opacity-60"
+              >
+                <ArrowUpCircle className={`w-3.5 h-3.5 text-teal-700 ${checkingUpdates ? 'animate-spin' : ''}`} />
+                {checkingUpdates
+                  ? L('جاري الفحص...', 'Checking...')
+                  : L('التحقق من التحديثات', 'Check for Updates')}
+              </button>
+            </div>
+
+            {backups.length > 0 && (
+              <div className="p-2.5 rounded-xl bg-white border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                <div>
+                  <span className="font-bold text-slate-800">
+                    {L('آخر نسخة محلية:', 'Latest local backup:')}
+                  </span>{' '}
+                  <code dir="ltr" className="font-mono text-slate-700">{backups[0].name}</code>{' '}
+                  <span>({formatFileSize(backups[0].sizeBytes, lang)})</span>
+                  {' • '}
+                  <span>{formatDate(backups[0].modifiedAt, lang, true)}</span>
+                </div>
+                <span className="text-slate-500 font-semibold">
+                  {L(
+                    `إجمالي ${formatNum(backups.length, lang)} نسخة محفوظة`,
+                    `${formatNum(backups.length, lang)} local backups`
+                  )}
+                </span>
+              </div>
+            )}
+
+            {updateInfo && (
+              <div
+                data-testid="desktop-update-result"
+                role="status"
+                className={`p-3 rounded-xl border text-xs ${
+                  updateInfo.error
+                    ? 'bg-rose-50 border-rose-200 text-rose-700'
+                    : updateInfo.updateAvailable
+                    ? 'bg-teal-50 border-teal-200 text-teal-800'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                }`}
+              >
+                {updateInfo.error ? (
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{updateInfo.error}</span>
+                  </div>
+                ) : updateInfo.updateAvailable ? (
+                  <div className="space-y-1">
+                    <div className="font-bold">
+                      {L(
+                        `يتوفر تحديث جديد v${updateInfo.latestVersion} (الحالي v${updateInfo.currentVersion})`,
+                        `Update v${updateInfo.latestVersion} available (current v${updateInfo.currentVersion})`
+                      )}
+                    </div>
+                    {updateInfo.notes && <div className="text-[11px] opacity-90">{updateInfo.notes}</div>}
+                    {updateInfo.releaseUrl && (
+                      <a
+                        href={updateInfo.releaseUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-block underline font-bold"
+                      >
+                        {L('فتح صفحة التحديث', 'Open Release Page')}
+                      </a>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      {L(
+                        `أنت تعمل على أحدث إصدار (v${updateInfo.currentVersion})`,
+                        `You are on the latest version (v${updateInfo.currentVersion})`
+                      )}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Expandable In-App Live Log Viewer */}
+            <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setLogsOpen((prev) => !prev)}
+                aria-expanded={logsOpen}
+                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Terminal className="w-4 h-4 text-teal-700" />
+                  {L('عارض السجلات المباشر (Live Log Viewer)', 'In-App Live Log Viewer')}
+                </span>
+                {logsOpen ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
+              </button>
+
+              {logsOpen && (
+                <div className="p-3 border-t border-slate-200 space-y-2.5" data-testid="desktop-log-viewer">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5" role="tablist">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={logTarget === 'backend'}
+                        onClick={() => setLogTarget('backend')}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold cursor-pointer border ${
+                          logTarget === 'backend'
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        backend.log
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={logTarget === 'desktop'}
+                        onClick={() => setLogTarget('desktop')}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold cursor-pointer border ${
+                          logTarget === 'desktop'
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        desktop.log
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => fetchLogs(logTarget)}
+                      disabled={logLoading}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${logLoading ? 'animate-spin' : ''}`} />
+                      {L('تحديث السجل', 'Refresh Logs')}
+                    </button>
+                  </div>
+                  {logPath && (
+                    <div dir="ltr" className="text-[10px] font-mono text-slate-500 truncate">
+                      {logPath}
+                    </div>
+                  )}
+                  <pre
+                    dir="ltr"
+                    className="p-3 rounded-xl bg-slate-950 text-slate-100 font-mono text-[11px] leading-relaxed max-h-60 overflow-auto whitespace-pre-wrap break-words"
+                  >
+                    {logLoading
+                      ? L('جاري قراءة السجل...', 'Loading logs...')
+                      : logContent || L('لا توجد سجلات بعد.', 'No log entries yet.')}
+                  </pre>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};

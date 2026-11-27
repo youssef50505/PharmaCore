@@ -1,8 +1,10 @@
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { Layout } from '@/app/Layout';
+import type { DesktopEngineStatus } from '@/shared/lib/desktop';
 import type { AuthUser } from '@/shared/types';
 
 function jsonResponse(status: number, body: unknown) {
@@ -162,5 +164,95 @@ describe('Layout branch picker visibility', () => {
     renderLayout();
     await screen.findByText('page content');
     expect(await screen.findByLabelText('All Branches')).toBeInTheDocument();
+  });
+});
+
+describe('Layout desktop IPC integration', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
+  });
+
+  afterEach(() => {
+    delete window.pharmacoreDesktop;
+  });
+
+  it('subscribes to onNavigate and onStatusChange, shows engine error banner with restart button, and unsubscribes on unmount', async () => {
+    let statusCb: ((s: DesktopEngineStatus) => void) | undefined;
+    let navCb: ((p: string) => void) | undefined;
+    const unsubStatus = vi.fn();
+    const unsubNav = vi.fn();
+    const restartBackend = vi.fn(async () => ({ ok: true }));
+
+    window.pharmacoreDesktop = {
+      isDesktop: true,
+      platform: 'win32',
+      appVersion: '2.0.0',
+      getConfig: vi.fn(),
+      saveConfig: vi.fn(),
+      getStatus: vi.fn(async () => ({
+        state: 'running',
+        mode: 'local',
+        apiUrl: 'http://127.0.0.1:18420',
+        restarts: 0,
+        version: '2.0.0',
+        isPackaged: true,
+      })),
+      listPrinters: vi.fn(),
+      printSilent: vi.fn(),
+      printReceiptHtml: vi.fn(),
+      printTestReceipt: vi.fn(),
+      openCashDrawer: vi.fn(),
+      openPath: vi.fn(),
+      getLogs: vi.fn(),
+      listLocalBackups: vi.fn(),
+      exportBackupToDisk: vi.fn(),
+      checkConnection: vi.fn(),
+      discoverLanServers: vi.fn(),
+      restartBackend,
+      checkForUpdates: vi.fn(),
+      onStatusChange: vi.fn((cb) => {
+        statusCb = cb;
+        return unsubStatus;
+      }),
+      onNavigate: vi.fn((cb) => {
+        navCb = cb;
+        return unsubNav;
+      }),
+    };
+
+    mockSessionFetch(makeUser({ role: 'admin' }));
+    const user = userEvent.setup();
+    const { unmount } = renderLayout();
+
+    await screen.findByText('page content');
+    expect(screen.queryByTestId('desktop-engine-banner')).not.toBeInTheDocument();
+
+    act(() => {
+      navCb?.('settings');
+    });
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Settings'));
+
+    act(() => {
+      statusCb?.({
+        state: 'error',
+        mode: 'local',
+        apiUrl: 'http://127.0.0.1:18420',
+        restarts: 2,
+        lastError: 'Port 18420 busy',
+        version: '2.0.0',
+        isPackaged: true,
+      });
+    });
+
+    const banner = await screen.findByTestId('desktop-engine-banner');
+    expect(banner).toHaveTextContent('Port 18420 busy');
+
+    await user.click(within(banner).getByRole('button', { name: /Restart/i }));
+    expect(restartBackend).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(unsubStatus).toHaveBeenCalledTimes(1);
+    expect(unsubNav).toHaveBeenCalledTimes(1);
   });
 });
