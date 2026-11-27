@@ -85,6 +85,13 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "alert_expiry": _flag,
     "alert_payables": _flag,
     "alert_shift_difference": _flag,
+    # Payroll and scheduled backups read these; a negative divisor or a text value used to slip through.
+    "payroll_hours_divisor": _decimal(Decimal("1"), Decimal("744")),
+    "overtime_multiplier_day": _decimal(Decimal("0"), Decimal("10")),
+    "overtime_multiplier_night": _decimal(Decimal("0"), Decimal("10")),
+    "backup_auto_enabled": _choice("true", "false"),
+    "backup_interval_hours": _decimal(Decimal("0"), Decimal("8760")),
+    "backup_keep_last": _int(1, 1000),
     # Shared single-device mode (docs/shared-device-sessions-contract.md)
     "shared_device_mode": _choice("true", "false"),
     "session_pin_required": _choice("true", "false"),
