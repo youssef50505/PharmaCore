@@ -34,7 +34,8 @@ BACKUP_SUFFIXES = (".db", DUMP_SUFFIX)
 
 def _pg_url() -> str:
     """The live DATABASE_URL with its password, for pg_dump/pg_restore. Never log this."""
-    return engine.url.render_as_string(hide_password=False)
+    # libpq tools reject SQLAlchemy driver suffixes such as postgresql+psycopg2://
+    return engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
 
 
 def pg_tools_available() -> bool:

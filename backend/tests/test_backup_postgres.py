@@ -46,6 +46,12 @@ class PgBackupUnitTests(unittest.TestCase):
         self.assertEqual(out, dest_holder["path"])
         out.unlink()
 
+    def test_pg_url_drops_sqlalchemy_driver_suffix(self):
+        from sqlalchemy.engine import make_url
+        fake = mock.Mock(url=make_url("postgresql+psycopg2://u:p@db:5432/x"))
+        with mock.patch.object(backups, "engine", fake):
+            self.assertEqual(backups._pg_url(), "postgresql://u:p@db:5432/x")
+
     def test_pg_restore_drops_existing_objects(self):
         with mock.patch.object(backups.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             backups.pg_restore_from(Path("/tmp/x.dump"))

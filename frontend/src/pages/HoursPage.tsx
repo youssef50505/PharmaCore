@@ -3,6 +3,7 @@ import { Clock, LogIn, LogOut } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { OnNowPanel } from '../components/OnNowPanel';
+import { PayslipButton } from '../components/PayslipButton';
 import { RotaCompare } from '../components/RotaCompare';
 import { MyRota } from '../components/MyRota';
 import { SessionHoursPanel } from '../components/SessionHoursPanel';
@@ -66,7 +67,10 @@ export const HoursPage: React.FC = () => {
           <h3 className="font-bold text-slate-900 flex items-center gap-2"><Clock className="w-5 h-5 text-teal-700" />{ar ? 'ساعات عملي' : 'My Hours'}</h3>
           <p className="text-xs text-slate-500">{user ? `${user.username} • ${t(`role_${user.role}`)}` : ''}</p>
         </div>
-        <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => setMonth(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+<div className="flex items-center gap-2">
+          {user?.role === 'admin' && <PayslipButton month={month} />}
+                  <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => setMonth(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+        </div>
       </div>
 
       <MyRota />
