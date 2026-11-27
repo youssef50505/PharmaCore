@@ -43,3 +43,14 @@ describe('formatDate', () => {
         expect(formatDate('garbage', 'ar')).toBe('garbage');
     });
 });
+
+describe('formatPct withSign', () => {
+    it('keeps the explicit plus for positive values', () => {
+        expect(formatPct(7.6, 'en', true)).toBe('+7.6%');
+        expect(formatPct(-7.6, 'en', true)).toBe('-7.6%');
+        expect(formatPct(7.6, 'ar', true)).toContain('+');
+    });
+    it('defaults to no plus', () => {
+        expect(formatPct(7.6, 'en')).toBe('7.6%');
+    });
+});

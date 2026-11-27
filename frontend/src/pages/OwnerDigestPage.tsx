@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Printer, TrendingUp, TrendingDown, Wallet, PackageX, CalendarClock, Stamp, Banknote } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
-import { formatDate, formatEGP, formatNum } from '../i18n';
+import { formatDate, formatEGP, formatNum, formatPct } from '../i18n';
 import { SkeletonList } from '../components/Skeleton';
 import { LoadError } from '../components/LoadError';
 
@@ -110,7 +110,7 @@ export const OwnerDigestPage: React.FC = () => {
                 {data.vs_prev_pct !== null && (
                   <span className={`inline-flex items-center gap-1 text-xs font-bold ${data.vs_prev_pct >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
                     {data.vs_prev_pct >= 0 ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-                    {data.vs_prev_pct >= 0 ? '+' : ''}{data.vs_prev_pct}%
+                    {formatPct(data.vs_prev_pct, lang, true)}
                     {ar ? (period === 'daily' ? ' عن إمبارح' : ' عن الأسبوع اللي فات') : (period === 'daily' ? ' vs yesterday' : ' vs last week')}
                   </span>
                 )}
@@ -127,30 +127,30 @@ export const OwnerDigestPage: React.FC = () => {
               title={ar ? 'فرق الدرج' : 'Drawer variance'}
               value={formatEGP(data.drawer_variance.net_difference, lang)}
               sub={ar
-                ? `${data.drawer_variance.closed_shifts} شفت مقفل • ${data.drawer_variance.shifts_with_difference} فيهم فرق`
-                : `${data.drawer_variance.closed_shifts} closed shifts • ${data.drawer_variance.shifts_with_difference} with a difference`}
+                ? `${formatNum(data.drawer_variance.closed_shifts, lang)} شفت مقفل • ${formatNum(data.drawer_variance.shifts_with_difference, lang)} فيهم فرق`
+                : `${formatNum(data.drawer_variance.closed_shifts, lang)} closed shifts • ${formatNum(data.drawer_variance.shifts_with_difference, lang)} with a difference`}
               tone={Math.abs(data.drawer_variance.net_difference) >= 0.01 ? 'border-amber-200 bg-amber-50/60' : undefined}
             />
             <Stat
               icon={PackageX}
               title={ar ? 'النواقص' : 'Low stock'}
-              value={String(data.low_stock_count)}
+              value={formatNum(data.low_stock_count, lang)}
               sub={ar ? 'صنف عند الحد الأدنى أو أقل' : 'medicines at or below minimum'}
               tone={data.low_stock_count > 0 ? 'border-amber-200 bg-amber-50/60' : undefined}
             />
             <Stat
               icon={CalendarClock}
               title={ar ? 'الصلاحية' : 'Expiry'}
-              value={String(data.expiry.expiring_soon)}
+              value={formatNum(data.expiry.expiring_soon, lang)}
               sub={ar
-                ? `تشغيلة تنتهي خلال ${data.expiry.near_days} يوم${data.expiry.expired > 0 ? ` • ${data.expiry.expired} منتهية` : ''}`
-                : `batches expire within ${data.expiry.near_days} days${data.expiry.expired > 0 ? ` • ${data.expiry.expired} expired` : ''}`}
+                ? `تشغيلة تنتهي خلال ${formatNum(data.expiry.near_days, lang)} يوم${data.expiry.expired > 0 ? ` • ${formatNum(data.expiry.expired, lang)} منتهية` : ''}`
+                : `batches expire within ${formatNum(data.expiry.near_days, lang)} days${data.expiry.expired > 0 ? ` • ${formatNum(data.expiry.expired, lang)} expired` : ''}`}
               tone={data.expiry.expired > 0 ? 'border-rose-200 bg-rose-50/60' : data.expiry.expiring_soon > 0 ? 'border-amber-200 bg-amber-50/60' : undefined}
             />
             <Stat
               icon={Stamp}
               title={ar ? 'موافقات معلقة' : 'Pending approvals'}
-              value={String(data.pending_approvals.count)}
+              value={formatNum(data.pending_approvals.count, lang)}
               sub={ar
                 ? `طلبات سحب درج بانتظار موافقتك${data.pending_approvals.count > 0 ? ` • ${formatEGP(data.pending_approvals.total_amount, lang)}` : ''}`
                 : `drawer cash-out requests waiting${data.pending_approvals.count > 0 ? ` • ${formatEGP(data.pending_approvals.total_amount, lang)}` : ''}`}

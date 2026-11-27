@@ -148,10 +148,11 @@ export function formatEGP(value: number | undefined | null, lang: Lang = 'en'): 
 }
 
 /** Percent in the same digit style as formatEGP. In Arabic it is isolated left-to-right like the money format, so the sign stays in front of the digits. */
-export function formatPct(value: number | undefined | null, lang: Lang = 'en'): string {
+export function formatPct(value: number | undefined | null, lang: Lang = 'en', withSign = false): string {
   const num = Number(value || 0);
   const body = Math.abs(num).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
-  return lang === 'ar' ? `\u2066${num < 0 ? '-' : ''}${body}٪\u2069` : `${num < 0 ? '-' : ''}${body}%`;
+  const sign = num < 0 ? '-' : withSign ? '+' : '';
+  return lang === 'ar' ? `\u2066${sign}${body}٪\u2069` : `${sign}${body}%`;
 }
 
 /** Plain number in the same digit style as formatEGP (Arabic-Indic digits in the Arabic UI). Use it for counts, quantities and amounts without a currency. */
