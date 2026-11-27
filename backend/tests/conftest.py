@@ -80,3 +80,24 @@ def _isolate_module_state(request):
     yield
     _clear_throttle()
     _reset_export_guard()
+
+
+# Modules that test SQLite-only behaviour (PRAGMA statements, SQLite snapshot files, the SQLite
+# restore runbook, safe_upgrade backing up through the sqlite path). They are skipped in the
+# PostgreSQL run (PHARMACORE_TEST_PG) and keep running in the default SQLite run.
+SQLITE_ONLY_MODULES = {
+    "test_data_integrity": "uses PRAGMA foreign_keys to plant bad rows",
+    "test_migration_env_review": "checks PRAGMA foreign_keys after a migration",
+    "test_backup_temp_files": "inspects a SQLite snapshot file",
+    "test_restore_drill_sqlite": "SQLite restore runbook",
+    "test_safe_upgrade": "builds and backs up a SQLite database",
+}
+
+
+def pytest_collection_modifyitems(config, items):
+    if not _PG_URL:
+        return
+    for item in items:
+        reason = SQLITE_ONLY_MODULES.get(item.module.__name__.split(".")[-1])
+        if reason:
+            item.add_marker(pytest.mark.skip(reason=f"SQLite-only test ({reason})"))

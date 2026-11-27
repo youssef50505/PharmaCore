@@ -26,6 +26,8 @@ def cfg() -> Config:
 class EnvReviewTests(unittest.TestCase):
     def test_foreign_keys_are_on_again_after_a_migration_run_on_the_app_engine(self):
         command.upgrade(cfg(), "head")
+        if engine.dialect.name != "sqlite":
+            self.skipTest("foreign_keys is a SQLite pragma; PostgreSQL always enforces them")
         with engine.connect() as conn:
             self.assertEqual(conn.exec_driver_sql("PRAGMA foreign_keys").scalar(), 1)
 
