@@ -6,24 +6,75 @@ export interface DesktopConfig {
   printerName: string;
   silentPrint: boolean;
   paperWidthMm: 80 | 58;
+  autoOpenCashDrawer: boolean;
+  updateFeedUrl: string;
 }
 
 export interface DesktopPrinterInfo {
   name: string;
   displayName: string;
   isDefault: boolean;
+  status?: number;
+}
+
+export interface DesktopEngineStatus {
+  state: 'starting' | 'running' | 'restarting' | 'lan' | 'stopped' | 'error';
+  mode: 'local' | 'lan';
+  apiUrl: string;
+  pid?: number;
+  restarts: number;
+  lastError?: string;
+  version: string;
+  isPackaged: boolean;
+}
+
+export interface DesktopLanServer {
+  url: string;
+  latencyMs: number;
+  system?: string;
+}
+
+export interface DesktopUpdateInfo {
+  checked: boolean;
+  currentVersion: string;
+  latestVersion?: string;
+  updateAvailable: boolean;
+  releaseUrl?: string;
+  notes?: string;
+  error?: string;
+}
+
+export interface DesktopBackupEntry {
+  name: string;
+  sizeBytes: number;
+  modifiedAt: string;
 }
 
 export interface DesktopBridge {
   isDesktop: true;
   platform: string;
+  appVersion: string;
   getConfig: () => Promise<DesktopConfig>;
   saveConfig: (partial: Partial<DesktopConfig>) => Promise<DesktopConfig>;
+  getStatus: () => Promise<DesktopEngineStatus>;
   listPrinters: () => Promise<DesktopPrinterInfo[]>;
   printSilent: (options?: { deviceName?: string; copies?: number }) => Promise<{ ok: boolean; error?: string }>;
+  printReceiptHtml: (
+    html: string,
+    options?: { deviceName?: string; copies?: number; paperWidthMm?: 80 | 58; openDrawer?: boolean }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  printTestReceipt: (options?: { deviceName?: string; paperWidthMm?: 80 | 58 }) => Promise<{ ok: boolean; error?: string }>;
+  openCashDrawer: (deviceName?: string) => Promise<{ ok: boolean; error?: string }>;
   openPath: (target: 'backups' | 'logs' | 'data') => Promise<{ ok: boolean; error?: string }>;
+  getLogs: (target: 'backend' | 'desktop', lines?: number) => Promise<{ ok: boolean; content: string; path: string }>;
+  listLocalBackups: () => Promise<DesktopBackupEntry[]>;
+  exportBackupToDisk: (filename?: string) => Promise<{ ok: boolean; savedTo?: string; error?: string }>;
   checkConnection: (serverUrl: string) => Promise<{ ok: boolean; latencyMs?: number; detail?: string }>;
+  discoverLanServers: (port?: number) => Promise<DesktopLanServer[]>;
   restartBackend: () => Promise<{ ok: boolean; error?: string }>;
+  checkForUpdates: () => Promise<DesktopUpdateInfo>;
+  onStatusChange: (cb: (status: DesktopEngineStatus) => void) => () => void;
+  onNavigate: (cb: (page: string) => void) => () => void;
 }
 
 declare global {
@@ -41,4 +92,94 @@ export function getDesktopBridge(): DesktopBridge | null {
 
 export function isDesktopApp(): boolean {
   return getDesktopBridge() !== null;
+}
+
+/**
+ * Wraps an invoice's `.print-area` inner HTML in a self-contained, crisp
+ * thermal receipt document sized for 80mm (76mm printable) or 58mm (54mm printable) rolls.
+ */
+export function buildThermalReceiptDocument(
+  innerHtml: string,
+  lang: 'ar' | 'en',
+  paperWidthMm: 80 | 58
+): string {
+  const dir = lang === 'ar' ? 'rtl' : 'ltr';
+  const printableWidthMm = paperWidthMm === 58 ? 54 : 76;
+  const baseFontPx = paperWidthMm === 58 ? 10 : 12;
+  const headingFontPx = paperWidthMm === 58 ? 12 : 14;
+  const subFontPx = paperWidthMm === 58 ? 9 : 11;
+
+  return `<!DOCTYPE html>
+<html lang="${lang}" dir="${dir}">
+<head>
+<meta charset="utf-8" />
+<style>
+  @page { size: ${paperWidthMm}mm auto; margin: 0; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: ${printableWidthMm}mm;
+    background: #ffffff;
+    color: #000000;
+    font-family: 'Cairo', 'Courier New', Courier, monospace, sans-serif;
+    font-size: ${baseFontPx}px;
+    line-height: 1.35;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  *, *::before, *::after {
+    box-sizing: border-box;
+    color: #000000 !important;
+    background: transparent !important;
+    border-color: #000000 !important;
+    box-shadow: none !important;
+  }
+  .thermal-receipt {
+    width: ${printableWidthMm}mm;
+    padding: 2mm 1.5mm;
+    background: #ffffff !important;
+  }
+  img {
+    max-width: ${paperWidthMm === 58 ? 36 : 48}mm;
+    max-height: 18mm;
+    object-fit: contain;
+    display: block;
+    margin: 0 auto 4px;
+  }
+  .flex { display: flex; }
+  .justify-between { justify-content: space-between; }
+  .justify-center { justify-content: center; }
+  .items-center { align-items: center; }
+  .gap-2 { gap: 4px; }
+  .text-center { text-align: center; }
+  .font-mono { font-family: 'Courier New', Courier, monospace; }
+  .font-semibold { font-weight: 600; }
+  .font-bold { font-weight: 700; }
+  .font-extrabold { font-weight: 800; }
+  .text-base { font-size: ${headingFontPx}px; }
+  .text-sm { font-size: ${baseFontPx + 1}px; }
+  .text-xs { font-size: ${baseFontPx}px; }
+  .text-\\[11px\\], .text-\\[10px\\] { font-size: ${subFontPx}px; }
+  .border { border: none !important; }
+  .border-b { border-bottom: 1px dashed #000000; }
+  .border-t { border-top: 1px dashed #000000; }
+  .p-4 { padding: 0; }
+  .pb-2 { padding-bottom: 4px; }
+  .pb-3 { padding-bottom: 6px; }
+  .pt-1 { padding-top: 2px; }
+  .pt-2, .pt-2\\.5 { padding-top: 4px; }
+  .mt-0\\.5 { margin-top: 2px; }
+  .mt-1 { margin-top: 3px; }
+  .mb-1\\.5 { margin-bottom: 4px; }
+  .space-y-0\\.5 > * + * { margin-top: 2px; }
+  .space-y-1 > * + * { margin-top: 3px; }
+  .space-y-1\\.5 > * + * { margin-top: 4px; }
+  .space-y-3 > * + * { margin-top: 6px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="thermal-receipt">${innerHtml}</div>
+</body>
+</html>`;
 }

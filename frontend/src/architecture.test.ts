@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Layering rules for the feature-sliced layout (see ARCHITECTURE_MAP.md):
@@ -27,5 +27,14 @@ describe('architecture boundaries', () => {
   });
   it('modules/ do not import app', () => {
     expect(offenders('modules', /^@\/app(\/|$)/)).toEqual([]);
+  });
+  it('every feature module exposes a public index.ts barrel', () => {
+    const modulesDir = join(srcRoot, 'modules');
+    const moduleNames = readdirSync(modulesDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name);
+    expect(moduleNames.length).toBeGreaterThanOrEqual(13);
+    const missing = moduleNames.filter((m) => !existsSync(join(modulesDir, m, 'index.ts')));
+    expect(missing).toEqual([]);
   });
 });

@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
-import { Printer, FileDown, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { na } from '@/shared/i18n/na';
 import { SaleRecord } from '@/shared/types';
-import { getDesktopBridge } from '@/shared/lib/desktop';
+import { buildThermalReceiptDocument, getDesktopBridge, isDesktopApp } from '@/shared/lib/desktop';
 
 const RECEIPT_PAY_LABELS: Record<string, { ar: string; en: string }> = {
   cash: { ar: 'نقدي', en: 'Cash' },
@@ -33,12 +33,15 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
 }) => {
   const { lang, t, pick, money, notify } = useApp();
   const [copies, setCopies] = useState(1);
+  const [openingDrawer, setOpeningDrawer] = useState(false);
+  const receiptRef = useRef<HTMLDivElement>(null);
 
   if (!sale) return null;
 
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   const payInfo = RECEIPT_PAY_LABELS[sale.payment_method];
   const payLabel = payInfo ? L(payInfo.ar, payInfo.en) : sale.payment_method;
+  const desktop = isDesktopApp();
 
   const triggerPrint = async () => {
     if (onPrint) {
@@ -50,15 +53,50 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
       try {
         const cfg = await bridge.getConfig();
         if (cfg.silentPrint) {
-          const res = await bridge.printSilent({ deviceName: cfg.printerName || undefined, copies });
-          if (res.ok) return;
-          notify(res.error || L('تعذرت الطباعة الصامتة، جاري فتح نافذة الطباعة', 'Silent print failed, opening dialog'), 'info');
+          const paperWidthMm: 80 | 58 = cfg.paperWidthMm === 58 ? 58 : 80;
+          const openDrawer = Boolean(cfg.autoOpenCashDrawer && sale.payment_method === 'cash');
+          const firstCopy = receiptRef.current?.firstElementChild;
+          const innerHtml = firstCopy ? firstCopy.outerHTML : receiptRef.current?.innerHTML || '';
+          if (innerHtml && typeof bridge.printReceiptHtml === 'function') {
+            const doc = buildThermalReceiptDocument(innerHtml, lang, paperWidthMm);
+            const res = await bridge.printReceiptHtml(doc, {
+              deviceName: cfg.printerName || undefined,
+              copies,
+              paperWidthMm,
+              openDrawer,
+            });
+            if (res.ok) return;
+          }
+          if (typeof bridge.printSilent === 'function') {
+            const res = await bridge.printSilent({ deviceName: cfg.printerName || undefined, copies });
+            if (res.ok) return;
+            notify(res.error || L('تعذرت الطباعة الصامتة، جاري فتح نافذة الطباعة', 'Silent print failed, opening dialog'), 'info');
+          }
         }
       } catch {
         // fall back to window.print()
       }
     }
     window.print();
+  };
+
+  const handleOpenDrawer = async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge || openingDrawer) return;
+    setOpeningDrawer(true);
+    try {
+      const cfg = await bridge.getConfig().catch(() => null);
+      const res = await bridge.openCashDrawer(cfg?.printerName || undefined);
+      if (res.ok) {
+        notify(L('تم فتح درج الكاش', 'Cash drawer opened'), 'success');
+      } else {
+        notify(res.error || L('تعذر فتح درج الكاش', 'Failed to open cash drawer'), 'error');
+      }
+    } catch (err: any) {
+      notify(err?.message || L('تعذر فتح درج الكاش', 'Failed to open cash drawer'), 'error');
+    } finally {
+      setOpeningDrawer(false);
+    }
   };
 
   return (
@@ -70,7 +108,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="print-area">
+        <div ref={receiptRef} className="print-area">
           {Array.from({ length: copies }).map((_, ci) => (
             <div
               key={ci}
@@ -170,7 +208,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center gap-2 mt-4">
+        <div className="flex flex-wrap items-center gap-2 mt-4">
           <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 shrink-0">
             {L('عدد النسخ', 'Copies')}
             <input
@@ -202,6 +240,17 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
             <FileDown className="w-4 h-4" />
             {t('exportPdf')}
           </button>
+          {desktop && (
+            <button
+              type="button"
+              onClick={handleOpenDrawer}
+              disabled={openingDrawer}
+              className="px-3 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              <Banknote className="w-4 h-4 text-emerald-700" />
+              {L('فتح الدرج', 'Open Drawer')}
+            </button>
+          )}
           {extraActions}
         </div>
       </div>
