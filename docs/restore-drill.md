@@ -28,6 +28,13 @@ A backup that was never restored is not a backup. Use a **copy of the system, ne
 3. Change data, stop the API, replace the `.db` with the copy, start the API.
 4. Compare the numbers as above.
 
+### Automated drill (SQLite)
+`backend/tests/test_restore_drill_sqlite.py` executes these steps through the API on a scratch database:
+records the numbers, backs up, breaks data on purpose, restores with the exact-confirmation the endpoint
+demands, then proves every number matches, the deliberate change is gone, pre-restore sessions are dead
+and owner + cashier can log in. Run it after any change to backups or the restore path:
+`cd backend && python -m pytest tests/test_restore_drill_sqlite.py`
+
 ## Pass criteria
 - All recorded numbers match.
 - Login works for every role.
