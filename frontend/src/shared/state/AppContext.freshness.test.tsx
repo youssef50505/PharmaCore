@@ -29,8 +29,10 @@ const Who = () => {
 };
 
 // waitFor returns as soon as the condition holds; the ceiling only matters on a loaded machine
-// (the full suite runs ~40 jsdom workers), where the default 1s was too tight.
-const WAIT = 4000; // below the 5s test timeout
+// (the full suite runs ~40 jsdom workers), where 4s still timed out on the CI runner.
+// Passing tests are unaffected: these are ceilings, not delays.
+const WAIT = 15_000;
+vi.setConfig({ testTimeout: 30_000 });
 
 describe('signed out in another tab', () => {
   afterEach(() => localStorage.clear());
