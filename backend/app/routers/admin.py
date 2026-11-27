@@ -222,6 +222,9 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
         raise HTTPException(status_code=400, detail="Unknown expense category")
     if payload.payment_method not in EXPENSE_PAYMENT_METHODS:
         raise HTTPException(status_code=400, detail="Unknown payment method")
+    if money_float(D(payload.amount)) <= 0:
+        # 0.004 passes "greater than 0" but rounds to 0.00: a zero expense that looks like a real row
+        raise HTTPException(status_code=400, detail="Expense amount must be at least 0.01")
     br = db.query(Branch).filter(Branch.id == payload.branch_id).first()
     if not br:
         raise HTTPException(status_code=404, detail="Branch not found")

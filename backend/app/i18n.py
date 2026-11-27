@@ -102,6 +102,7 @@ EXACT: dict[str, str] = {
     "You can only correct attendance in your own branch.": "تقدر تصحح الحضور في فرعك بس.",
     "Expense date is in the future": "تاريخ المصروف في المستقبل.",
     "Expense not found": "المصروف غير موجود.",
+    "Expense amount must be at least 0.01": "مبلغ المصروف لازم يكون 0.01 جنيه على الأقل.",
     "Unknown expense category": "بند مصروف غير معروف.",
     "Unknown payment method": "طريقة دفع غير معروفة.",
     "Unknown group": "مجموعة غير معروفة.",
