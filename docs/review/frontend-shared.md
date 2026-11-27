@@ -13,16 +13,16 @@ Status values: reviewed / fixed (PR) / left (reason).
 | na.ts | "N/A" in the Arabic UI | fixed #501 |
 | dateFormat.ts | bare `YYYY-MM-DD` parsed as UTC (could show previous day) | fixed #501 |
 
-## Reviewed, planned fixes not yet merged
+## Fixed (continued)
 | File | Finding | Status |
 |---|---|---|
-| components/SessionHoursPanel.tsx | "1س 60د" rounding bug (round total minutes first) | planned |
-| components/ProfitLoss, RotaCompare, ProductMovement, OwnerKpiPanel | no stale-response guard when filters change quickly | planned |
-| components/OwnerKpiPanel | svg and cash bar lack Arabic aria-labels | planned |
-| components/ReturnInvoice | stale debounced search, fractional qty, no client validation, dead `defaultPrice` | planned |
-| components/SetupWizard | posts untrimmed username/names | planned |
-| components/IdleLock | app behind the lock overlay stays keyboard-reachable (needs `inert`) | planned |
-| NotificationBell, Layout drawer | Escape does not close | planned |
+| components/SessionHoursPanel.tsx | "1س 60د" rounding; local copy of the formatter | fixed #509 (new `src/formatHours.ts`, refactor: duplicate removed) |
+| components/ProfitLoss, RotaCompare, ProductMovement, OwnerKpiPanel | no stale-response guard | fixed #511 (RotaCompare also clears rows on month change) |
+| components/OwnerKpiPanel | svg and cash bar aria-labels English only | fixed #511 |
+| components/ReturnInvoice.tsx | stale debounced search, fractional qty, no client validation, dead `defaultPrice`, duplicated tablet-price formula | fixed #515 (`lineProblem`, `priceFor`) |
+| components/SetupWizard.tsx | posted untrimmed username/names | fixed #515 (`trimmedForm`, password untouched) |
+| components/IdleLock.tsx | app behind the lock overlay stayed keyboard-reachable | fixed (this PR: `inert` while locked) |
+| components/NotificationBell.tsx, Layout.tsx | Escape did not close dropdown / mobile drawer | fixed (this PR) |
 
 ## Left (needs visual baseline refresh or belongs to other owners)
 - Latin digits in ProductMovement, OnNowPanel count, Layout badge, NotificationBell badge.
@@ -35,5 +35,10 @@ Status values: reviewed / fixed (PR) / left (reason).
 ## Reviewed, no findings
 sharedDevice.ts, useDialogA11y.ts, Layout (except Escape), SwitchUserModal, LoginView, ChangePasswordModal, SetPinModal, PinNudge, DailyClosing, BranchOwnerPanel, WhoIsOn, SystemHealthPanel, MyRota, MedImage, DialogBox, LoadError, FirstDayChecklist, FirstStepsChecklist, HelpGuideModal (except path text), Skeleton, userDrafts.ts, localDate.ts, searchText.ts, useSubmitGuard.ts, useAbortSignal.ts, main.tsx, App.tsx.
 
+## i18n catalog
+- `i18n.ts` dictionary: 116 keys, each `{en, ar}`; scripted check found no empty value and no Arabic value without Arabic letters. Every `t('key')` call in the app resolves to a key (0 missing).
+- 48 keys are not referenced by a literal `t('...')` call. Left: some may be used through dynamic keys, removal needs a usage audit by the page owners.
+- Most UI text is inline `lang === 'ar' ? ... : ...`, not in the catalog (project idiom, left).
+
 ## Not yet read
-- Middle of the `i18n.ts` dictionary (Arabic/English key completeness), `types.ts`, existing `*.test.*` files.
+- `types.ts` and the remaining existing `*.test.*` files.
