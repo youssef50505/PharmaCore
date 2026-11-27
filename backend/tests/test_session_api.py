@@ -210,6 +210,20 @@ class SessionApiTests(unittest.TestCase):
         self.assertEqual(S.sessions_minutes(db, u.id, t.date(), datetime.now().date()), 5 * 60 + 2)
         db.close()
 
+    def test_parallel_logins_same_user_same_device_leave_one_open_session(self):
+        from concurrent.futures import ThreadPoolExecutor
+        def go(_):
+            return self.c.post("/api/auth/login", json={"username": "cashier", "password": "cash123"}, headers={"X-Device-Id": "pc9"}).status_code
+        for _round in range(3):
+            db = SessionLocal(); db.query(Attendance).delete(); db.query(WorkSession).delete(); db.commit(); db.close()
+            with ThreadPoolExecutor(8) as ex:
+                codes = list(ex.map(go, range(8)))
+            self.assertEqual(set(codes), {200})
+            db = SessionLocal()
+            self.assertEqual(db.query(WorkSession).filter(WorkSession.status == "open", WorkSession.device_id == "pc9").count(), 1)
+            self.assertEqual(db.query(Attendance).filter(Attendance.source == "session", Attendance.check_out.is_(None)).count(), 1)
+            db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

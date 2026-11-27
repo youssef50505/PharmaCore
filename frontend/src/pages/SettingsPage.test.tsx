@@ -23,6 +23,7 @@ function setup(role: string) {
   const fn = vi.fn((url: string) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
     if (url.includes('/api/settings')) return Promise.resolve(json(200, SETTINGS));
+    if (url.includes('/api/security/role-matrix')) return Promise.resolve(json(200, { roles: {}, capabilities: [] }));
     if (url.includes('/api/drivers')) return Promise.resolve(json(200, []));
     return Promise.resolve(json(200, {}));
   });
