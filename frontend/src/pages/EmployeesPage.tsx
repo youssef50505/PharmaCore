@@ -24,7 +24,7 @@ const ROLE_HINT: Record<string, { en: string; ar: string }> = {
   admin: { en: 'Sees everything, closes the shift and sees the expected cash first.', ar: 'يشوف كل حاجة ويقفل الشفت ويشوف المبلغ المتوقع قبل القفل.' },
   shift_manager: { en: 'Sells, runs the shift, closes it. Does not see pharmacy profit or finance.', ar: 'بيبيع ويدير الشفت ويقفله. مبيشوفش ربح الصيدلية ولا الماليات.' },
   pharmacist: { en: 'Sells, buys, can close the shift. No profit, no finance.', ar: 'بيبيع ويشتري ويقدر يقفل الشفت. مبيشوفش الربح ولا الماليات.' },
-  assistant: { en: 'Sells (also does the cashier work). Cannot close the shift. Purchases only if the owner allows it.', ar: 'بيبيع. مينفعش يقفل الشفت. المشتريات بس لو المدير سمح.' },
+  assistant: { en: 'Sells (also does the cashier work). Purchases only if the owner allows it.', ar: 'بيبيع (وبيقوم بشغل الكاشير). المشتريات بس لو المدير سمح.' },
   delivery: { en: 'Sees only his own working hours.', ar: 'بيشوف ساعات شغله هو بس.' },
   inventory_manager: { en: 'Stock, expiry, suppliers and reports. No profit.', ar: 'المخزون والصلاحيات والموردين والتقارير. مبيشوفش الربح.' },
 };

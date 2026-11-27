@@ -37,8 +37,9 @@ ROLE_PAGES = {
                       "employees", "shifts", "hours", "reports", "notifications", "barcodes"],
     "pharmacist": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
                    "shifts", "hours", "reports", "notifications", "barcodes"],
-    # The assistant sells and sees his own hours, nothing else (purchases only if the owner switches it on).
-    "assistant": ["pos", "hours"],
+    # The assistant sells, helps with medicines and customers, and works shifts (old cashier merged in:
+    # pages are the union of the old assistant and old cashier pages, so no existing account loses access).
+    "assistant": ["dashboard", "pos", "medicines", "customers", "shifts", "hours", "notifications", "barcodes"],
     "inventory_manager": ["dashboard", "medicines", "inventory", "expirations", "suppliers", "customers",
                           "hours", "reports", "notifications", "barcodes"],
     "delivery": ["dashboard", "hours"],
