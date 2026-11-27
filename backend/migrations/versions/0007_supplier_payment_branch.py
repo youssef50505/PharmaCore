@@ -49,9 +49,10 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
     if _has_column(bind):
+        # The app's start-up ALTER can add the column without the index, so only drop the index when it is there
+        # (a failed DROP INDEX would also abort the whole PostgreSQL transaction).
+        has_index = any(i["name"] == "ix_supplier_payments_branch_id" for i in sa.inspect(bind).get_indexes("supplier_payments"))
         with op.batch_alter_table("supplier_payments") as b:
-            try:
+            if has_index:
                 b.drop_index("ix_supplier_payments_branch_id")
-            except Exception:
-                pass
             b.drop_column("branch_id")
