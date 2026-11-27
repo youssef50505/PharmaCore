@@ -132,7 +132,7 @@ export const NotificationsPage: React.FC = () => {
             <button
               key={f}
               onClick={() => setFilter(f)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold capitalize cursor-pointer ${
+              className={`px-3.5 py-1.5 min-h-10 rounded-lg text-xs font-bold capitalize cursor-pointer ${
                 filter === f ? 'bg-teal-700 text-white' : 'text-slate-600'
               }`}
             >
@@ -168,7 +168,7 @@ export const NotificationsPage: React.FC = () => {
         </div>
         <button
           onClick={() => setShowMute((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
         >
           {lang === 'ar' ? 'كتم أنواع لي' : 'Mute types for me'}{muted.length > 0 ? ` (${muted.length})` : ''}
         </button>
@@ -176,7 +176,7 @@ export const NotificationsPage: React.FC = () => {
           <button
             key={f}
             onClick={() => apiDownload(`/api/reports/export?report_type=notifications&fmt=${f}&lang=${lang}`, `pharmacore_notifications.${f}`).catch(() => {})}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
           >
             <Download className="w-4 h-4 text-teal-700" />
             {f === 'xlsx' ? (lang === 'ar' ? 'تصدير Excel' : 'Export Excel') : (lang === 'ar' ? 'تصدير PDF' : 'Export PDF')}
@@ -184,14 +184,14 @@ export const NotificationsPage: React.FC = () => {
         ))}
         <button
           onClick={scanNow}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
         >
           <RefreshCw className="w-4 h-4 text-teal-700" />
           {lang === 'ar' ? 'فحص التنبيهات الآن' : 'Check alerts now'}
         </button>
         <button
           onClick={markAll}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
         >
           <CheckCheck className="w-4 h-4 text-teal-700" />
           {lang === 'ar' ? 'تحديد الكل كمقروء' : 'Mark All Read'}
@@ -205,7 +205,7 @@ export const NotificationsPage: React.FC = () => {
           <div className="font-bold mb-3">{lang === 'ar' ? 'مقدرناش نحمّل التنبيهات' : 'We could not load the alerts'}</div>
           <button
             onClick={() => { setLoading(true); load(); }}
-            className="px-3.5 py-1.5 rounded-xl bg-white border border-rose-200 text-xs font-bold cursor-pointer"
+            className="px-3.5 py-1.5 min-h-10 rounded-xl bg-white border border-rose-200 text-xs font-bold cursor-pointer"
           >
             {lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}
           </button>
@@ -268,7 +268,7 @@ export const NotificationsPage: React.FC = () => {
               {!n.is_read && (
                 <button
                   onClick={() => markRead(n.id)}
-                  className="px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white border border-slate-200 text-[11px] font-bold text-slate-700 shrink-0 cursor-pointer"
+                  className="px-2.5 py-1 min-h-10 rounded-lg bg-white/80 hover:bg-white border border-slate-200 text-[11px] font-bold text-slate-700 shrink-0 cursor-pointer"
                 >
                   {lang === 'ar' ? 'مقروء' : 'Mark read'}
                 </button>

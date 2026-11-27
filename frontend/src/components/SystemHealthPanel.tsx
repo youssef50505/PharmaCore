@@ -147,14 +147,14 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
           onClick={downloadDiagnostics}
           disabled={diagBusy}
           title={ar ? 'ملف واحد للدعم الفني: إصدارات، إعدادات من غير أسرار، آخر أخطاء. من غير أي بيانات عملاء أو مبيعات.' : 'One file for support: versions, config without secrets, recent errors. No customer or sales data.'}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-50"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-50"
         >
           <Download className="w-3.5 h-3.5" /> {ar ? 'تنزيل ملف التشخيص' : 'Download diagnostics'}
         </button>
         <button
           onClick={load}
           disabled={loading}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-50"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> {ar ? 'تحديث' : 'Refresh'}
         </button>

@@ -100,7 +100,7 @@ export const AdvancesPage: React.FC = () => {
         <label className="text-xs text-slate-500 sm:col-span-4">{ar ? 'ملاحظة' : 'Note'}
           <input maxLength={255} aria-label={ar ? 'ملاحظة' : 'Note'} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </label>
-        <button disabled={busy || !valid} onClick={create} className="px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل السلفة' : 'Record advance'}</button>
+        <button disabled={busy || !valid} onClick={create} className="px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل السلفة' : 'Record advance'}</button>
       </div>
 
       <div className="bg-white border border-slate-200 rounded-2xl p-4">
