@@ -6,7 +6,7 @@ medicine data is included, only counts, ids and request ids. Read-only."""
 import os
 import platform
 import sys
-from datetime import datetime, timedelta
+from datetime import timedelta
 from importlib import metadata
 
 from sqlalchemy import func

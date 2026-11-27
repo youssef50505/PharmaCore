@@ -1,6 +1,5 @@
 """Monthly payslip PDF (A4), one page per employee. Read only: it formats a row of the attendance report."""
 import io
-from typing import Optional
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT

@@ -4,7 +4,8 @@ import type { Lang } from './i18n';
 const loc = (lang: Lang) => (lang === 'ar' ? 'ar-EG' : 'en-GB');
 const toDate = (v: string | number | Date | null | undefined) => {
   if (v === null || v === undefined || v === '') return null;
-  const d = v instanceof Date ? v : new Date(v);
+  // a bare YYYY-MM-DD is a calendar day: parse it as local, not UTC, so it never shows the previous day
+  const d = v instanceof Date ? v : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00`) : new Date(v);
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
