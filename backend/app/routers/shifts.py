@@ -3,7 +3,7 @@
 Expected cash = opening cash + cash sales made during the shift - cash refunds paid during the shift
                 - cash expenses - cash supplier payments recorded during the shift.
 Only the owner sees the expected amount before closing. Shift manager and pharmacist count the drawer blind
-and the owner sees the difference afterwards. Assistant, cashier and delivery cannot close a shift.
+and the owner sees the difference afterwards. Any role that works a shift can close it (the owner can deny individuals).
 """
 from ..attribution import current_session_id
 from datetime import datetime
@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
 from ..models import AuditLog, Branch, Expense, Sale, Shift, ShiftHandover, ShiftMember, SupplierPayment, User
-from ..permissions import can_close_shift, can_see_expected_cash
+from ..permissions import can_close_shift, can_manage_drawer, can_see_expected_cash, can_see_shift_figures
 from ..schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
 from ..security import get_current_user, log_audit
 from ..sessions import close_session, shared_mode_on
@@ -118,6 +118,47 @@ def _figures(db: Session, shift: Shift) -> dict:
     }
 
 
+def _by_person(db: Session, shift: Shift) -> list:
+    """Owner only: cash in and out of the drawer during the shift, per person, with the sessions they worked under."""
+    start, opening = _segment(db, shift)
+    start, end = _window(shift, start)
+    acc: dict[int, dict] = {}
+
+    def row(uid, sid):
+        r = acc.setdefault(uid, {"user_id": uid, "session_ids": set(), "cash_sales": Decimal("0"), "cash_refunds": Decimal("0"),
+                                 "cash_expenses": Decimal("0"), "cash_supplier_payments": Decimal("0")})
+        if sid:
+            r["session_ids"].add(sid)
+        return r
+
+    for sl in db.query(Sale).filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
+                                    Sale.payment_method == "cash", Sale.status.in_(("completed", "refunded"))).all():
+        row(sl.cashier_id, sl.session_id)["cash_sales"] += D(sl.total_amount)
+    for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.created_at >= start, AuditLog.created_at <= end).all():
+        if not str(a.entity_id).isdigit() or a.user_id is None:
+            continue
+        sl = db.query(Sale).filter(Sale.id == int(a.entity_id), Sale.branch_id == shift.branch_id, Sale.payment_method == "cash").first()
+        if sl:
+            row(a.user_id, a.session_id)["cash_refunds"] += D(sl.total_amount)
+    for e in db.query(Expense).filter(Expense.branch_id == shift.branch_id, Expense.payment_method == "cash", Expense.created_at >= start,
+                                      Expense.created_at <= end, Expense.category != "supplier_payment").all():
+        if e.recorded_by:
+            row(e.recorded_by, e.session_id)["cash_expenses"] += D(e.amount)
+    for p in db.query(SupplierPayment).filter(SupplierPayment.payment_method == "cash", SupplierPayment.paid_at >= start,
+                                              SupplierPayment.paid_at <= end).all():
+        if p.paid_by:
+            row(p.paid_by, p.session_id)["cash_supplier_payments"] += D(p.amount)
+    users = {u.id: u for u in db.query(User).filter(User.id.in_(list(acc))).all()} if acc else {}
+    out = []
+    for uid, r in sorted(acc.items()):
+        net = r["cash_sales"] - r["cash_refunds"] - r["cash_expenses"] - r["cash_supplier_payments"]
+        out.append({"user_id": uid, "name": _name(users.get(uid)), "session_ids": sorted(r["session_ids"]),
+                    "cash_sales": money_float(r["cash_sales"]), "cash_refunds": money_float(r["cash_refunds"]),
+                    "cash_expenses": money_float(r["cash_expenses"]),
+                    "cash_supplier_payments": money_float(r["cash_supplier_payments"]), "net": money_float(net)})
+    return out
+
+
 def _name(u: Optional[User]) -> dict:
     return {"en": u.full_name_en if u else "", "ar": u.full_name_ar if u else ""}
 
@@ -168,12 +209,14 @@ def _out(db: Session, shift: Shift, user: User, with_figures: bool = True) -> di
         "handovers": [_handover_out(h, owner) for h in _handovers(db, shift)],
         "can_reopen": owner and shift.status == "closed",
     }
-    if can_close_shift(user) and with_figures:
+    if can_see_shift_figures(user) and with_figures:
         fig = _figures(db, shift)
         if not owner:
             for k in ("expected_cash", "cash_sales", "cash_refunds", "cash_expenses", "cash_supplier_payments"):
                 fig.pop(k, None)  # the drawer is counted blind
         data["figures"] = fig
+    if owner and with_figures:
+        data["by_person"] = _by_person(db, shift)
     if (can_close_shift(user) and with_figures) or owner:
         data["cash_outs"] = _cash_outs(db, shift)
     if owner:
@@ -432,7 +475,7 @@ def shift_cash_out(
     current_user: User = Depends(get_current_user),
 ):
     """Record money paid out of the drawer. It lowers the expected cash, so the closing count does not show a shortage."""
-    if not can_close_shift(current_user):
+    if not can_manage_drawer(current_user):
         raise HTTPException(status_code=403, detail="You are not allowed to record drawer payments.")
     if payload.category not in CASH_OUT_CATEGORIES:
         raise HTTPException(status_code=400, detail="Unknown category.")

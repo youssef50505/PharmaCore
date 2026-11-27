@@ -139,7 +139,7 @@ class ExportTests(unittest.TestCase):
         self.assertTrue(ws.sheet_view.rightToLeft)
         self.assertEqual([c.value for c in ws[1]], ["التاريخ", "النوع", "الأهمية", "العنوان", "الرسالة", "مقروء"])
         self.assertGreater(ws.max_row, 1)
-        self.assertIn(ws["B2"].value, ("نواقص", "الصلاحية", "مستحقات الموردين", "درج الشيفت", "الأمان", "النظام"))
+        self.assertIn(ws["B2"].value, ("نواقص", "الصلاحية", "مستحقات الموردين", "درج الشيفت", "الأمان", "النظام", "النسخ الاحتياطي", "المشتريات"))
         pdf = self.get("admin", "/api/reports/export?report_type=notifications&fmt=pdf&lang=ar")
         self.assertTrue(pdf.content.startswith(b"%PDF"))
         # muting every category empties the log for this user only

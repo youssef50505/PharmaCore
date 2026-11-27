@@ -35,7 +35,9 @@ export async function apiRequest<T = any>(
     headers,
   });
 
-  if (res.status === 401) {
+  if (res.status === 401 && token !== getStoredToken()) {
+    // the answer belongs to a token that was replaced meanwhile (user switch or unlock): ignore it
+  } else if (res.status === 401) {
     let code = '';
     try {
       code = String((await res.clone().json())?.detail || '');
@@ -47,6 +49,8 @@ export async function apiRequest<T = any>(
     } else if (code === 'session_locked') {
       // keep the token and the screen state (cart!): the lock screen takes over until the person unlocks
       window.dispatchEvent(new Event('pharmacore:session-locked'));
+    } else if (token && getStoredToken() !== token) {
+      // a request sent with the previous person's token (in flight during a user switch) must not sign the new person out
     } else {
       setStoredToken(null);
       window.dispatchEvent(new Event('pharmacore:unauthorized'));

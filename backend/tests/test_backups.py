@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.database import BACKUP_DIR, Base, SessionLocal, engine  # noqa: E402
+import app.database as _dbm  # noqa: E402
+from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 
@@ -44,7 +45,7 @@ class BackupTests(unittest.TestCase):
 
     def _cleanup(self, *names):
         for n in names:
-            p = BACKUP_DIR / n
+            p = _dbm.BACKUP_DIR / n
             if p.exists():
                 p.unlink()
 
@@ -101,7 +102,7 @@ class BackupTests(unittest.TestCase):
             self._cleanup(name)
 
     def test_restore_rejects_a_broken_file(self):
-        bad = BACKUP_DIR / "pharmacore_backup_broken_test.db"
+        bad = _dbm.BACKUP_DIR / "pharmacore_backup_broken_test.db"
         bad.write_bytes(b"this is not sqlite")
         try:
             r = self.client.post("/api/security/restore/pharmacore_backup_broken_test.db",

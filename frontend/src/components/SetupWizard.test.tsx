@@ -1,0 +1,54 @@
+import React from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { AppProvider } from '../context/AppContext';
+import { SetupWizard } from './SetupWizard';
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+function setup() {
+  localStorage.setItem('pharmacore_lang', 'ar');
+  const calls: { url: string; body?: any }[] = [];
+  const user = { id: 1, username: 'owner', role: 'admin', full_name_ar: 'أحمد المالك', full_name_en: 'Ahmed Owner', branch_id: 1, permissions: { pages: [] } };
+  const fn = vi.fn((url: string, opts?: any) => {
+    if (url.includes('/api/setup/bootstrap')) { calls.push({ url, body: JSON.parse(opts.body) }); return Promise.resolve(json(200, { status: 'ok' })); }
+    if (url.includes('/api/auth/login')) { calls.push({ url, body: JSON.parse(opts.body) }); return Promise.resolve(json(200, { access_token: 'tok', user })); }
+    if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+    if (url.includes('/api/sessions')) return Promise.resolve(json(200, { session: null }));
+    return Promise.resolve(json(200, {}));
+  });
+  vi.stubGlobal('fetch', fn);
+  render(<AppProvider><SetupWizard /></AppProvider>);
+  return calls;
+}
+
+describe('SetupWizard (Arabic first-run)', () => {
+  it('walks 3 steps and bootstraps then signs in', async () => {
+    const calls = setup();
+    // step 1: pharmacy + branch
+    fireEvent.change(screen.getByPlaceholderText('اسم الصيدلية بالعربي'), { target: { value: 'صيدلية النور' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم الصيدلية بالإنجليزي'), { target: { value: 'El Noor' } });
+    fireEvent.click(screen.getByText('التالي'));
+    // step 2: owner
+    fireEvent.change(screen.getByPlaceholderText('اسم المستخدم'), { target: { value: 'owner' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم المالك بالعربي'), { target: { value: 'أحمد المالك' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم المالك بالإنجليزي'), { target: { value: 'Ahmed Owner' } });
+    fireEvent.change(screen.getByLabelText('كلمة المرور (8 حروف على الأقل)'), { target: { value: 'Str0ng-Pass!' } });
+    fireEvent.click(screen.getByText('التالي'));
+    // step 3: currency/tax/hours then finish
+    fireEvent.change(screen.getByPlaceholderText(/ساعات العمل/), { target: { value: '9ص - 11م' } });
+    fireEvent.click(screen.getByText('ابدأ الشغل'));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/api/setup/bootstrap'))).toBe(true));
+    const boot = calls.find((c) => c.url.includes('/api/setup/bootstrap'))!.body;
+    expect(boot.pharmacy_name_ar).toBe('صيدلية النور');
+    expect(boot.owner_username).toBe('owner');
+    expect(boot.working_hours).toBe('9ص - 11م');
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/api/auth/login'))).toBe(true));
+  });
+
+  it('blocks next until required fields are filled', () => {
+    setup();
+    expect(screen.getByText('التالي')).toBeDisabled();
+  });
+});

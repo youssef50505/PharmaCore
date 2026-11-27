@@ -1,0 +1,58 @@
+"""Uniform validation errors (422): a readable Arabic `detail` string plus a machine-readable
+`errors` list. The frontend shows `detail` as-is, so it must be a plain string, not a raw
+pydantic array."""
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+_MESSAGES = {
+    "missing": "هذا الحقل مطلوب",
+    "string_too_short": "القيمة قصيرة جدًا",
+    "string_too_long": "القيمة طويلة جدًا",
+    "string_type": "يجب أن تكون القيمة نصًا",
+    "int_parsing": "يجب أن تكون القيمة رقمًا صحيحًا",
+    "int_type": "يجب أن تكون القيمة رقمًا صحيحًا",
+    "float_parsing": "يجب أن تكون القيمة رقمًا",
+    "float_type": "يجب أن تكون القيمة رقمًا",
+    "decimal_parsing": "يجب أن تكون القيمة رقمًا",
+    "bool_parsing": "القيمة يجب أن تكون نعم أو لا",
+    "greater_than": "القيمة أقل من الحد المسموح",
+    "greater_than_equal": "القيمة أقل من الحد المسموح",
+    "less_than": "القيمة أكبر من الحد المسموح",
+    "less_than_equal": "القيمة أكبر من الحد المسموح",
+    "date_parsing": "صيغة التاريخ غير صحيحة",
+    "date_from_datetime_parsing": "صيغة التاريخ غير صحيحة",
+    "datetime_parsing": "صيغة التاريخ والوقت غير صحيحة",
+    "json_invalid": "البيانات المرسلة ليست JSON صالحًا",
+    "value_error": "قيمة غير صالحة",
+    "literal_error": "قيمة غير مسموح بها",
+    "enum": "قيمة غير مسموح بها",
+}
+_DEFAULT = "قيمة غير صالحة"
+
+
+def _field(loc) -> str:
+    parts = [str(p) for p in loc if p not in ("body", "query", "path", "header", "cookie")]
+    return ".".join(parts)
+
+
+def format_validation_errors(errors) -> dict:
+    items = []
+    for e in errors:
+        items.append({"field": _field(e.get("loc", ())), "type": e.get("type", ""), "message": _MESSAGES.get(e.get("type", ""), _DEFAULT)})
+    first = items[0] if items else None
+    if first is None:
+        detail = "بيانات غير صالحة"
+    elif first["field"]:
+        detail = f"بيانات غير صالحة: {first['field']}: {first['message']}"
+    else:
+        detail = f"بيانات غير صالحة: {first['message']}"
+    return {"detail": detail, "errors": items}
+
+
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(status_code=422, content=format_validation_errors(exc.errors()))
+
+
+def register_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)
