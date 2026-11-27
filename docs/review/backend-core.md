@@ -44,3 +44,9 @@ Status: reviewed = read in full. PR = fix merged. Left = reason given.
 | system_status.py | reviewed | clean |
 | data_export.py | reviewed | clean (streams rows, REPEATABLE READ on PostgreSQL, temp file removed on failure) |
 | i18n.py | reviewed | clean |
+
+## models.py (full read)
+| Area | Status | Notes |
+|---|---|---|
+| Money/Price columns, constraints, Attendance, WorkSession, RotaEntry, AdvanceInstallment | reviewed earlier | clean |
+| Users, Branch, Leave, SalaryHistory, Sales, Returns, Purchase orders, Payments, AuditLog, Throttle, Idempotency, Payroll bonus/lock | reviewed | no logic bugs. Left, with reason: `purchase_order_items.purchase_order_id` has no index (lookup by order scans; needs a migration, perf only); `users.previous_role` sits between perm_allow and perm_deny (cosmetic, moving it changes column order); `work_sessions` has no unique "one open session per user" index (enforced in code under a lock; an index needs a data-dedupe migration first). |
