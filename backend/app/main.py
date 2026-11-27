@@ -1,6 +1,6 @@
 import asyncio
+import logging
 import os
-import traceback
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,13 +9,21 @@ from sqlalchemy import inspect, text
 from starlette.concurrency import run_in_threadpool
 
 from .backups import run_scheduled_backup_if_due
+from .errors import register_error_handlers
 from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
-from .routers import admin, advances, attendance_report, core, leaves, operations, quick_switch, session_hours, sessions_api, shifts
+from .routers import admin, advances, attendance_report, core, leaves, operations, quick_switch, rota, session_hours, sessions_api, shifts
 from .security import branch_scope
-from .seed import seed_database
+from .config_checks import deployment_warnings
+from .seed import _demo_enabled, seed_database
 
 BACKUP_SCHEDULER_TICK_SECONDS = 900
+
+logging.basicConfig(
+    level=os.getenv("PHARMACORE_LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+logger = logging.getLogger("pharmacore")
 
 
 async def _backup_scheduler():
@@ -26,7 +34,7 @@ async def _backup_scheduler():
         try:
             await run_in_threadpool(run_scheduled_backup_if_due)
         except Exception:
-            pass  # a failed tick never kills the scheduler
+            logger.exception("scheduled backup tick failed")  # a failed tick never kills the scheduler
 
 
 def _apply_safe_sqlite_migrations():
@@ -45,7 +53,7 @@ def _apply_safe_sqlite_migrations():
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
         "leaves": [("hours", "FLOAT")],
         "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1")],
-        "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'"), ("token_version", "INTEGER NOT NULL DEFAULT 0"), ("overtime_limit_hours", "FLOAT"), ("overtime_multiplier", "FLOAT"), ("pin_hash", "VARCHAR(255) DEFAULT ''"), ("pin_set_at", "TIMESTAMP")],
+        "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'"), ("token_version", "INTEGER NOT NULL DEFAULT 0"), ("overtime_limit_hours", "FLOAT"), ("overtime_multiplier", "FLOAT"), ("pin_hash", "VARCHAR(255) DEFAULT ''"), ("pin_set_at", "TIMESTAMP"), ("hire_date", "DATE"), ("termination_date", "DATE"), ("contract_type", "VARCHAR(30) DEFAULT ''"), ("contract_end_date", "DATE"), ("contract_notes", "VARCHAR(500) DEFAULT ''")],
     }
     # Indexes for the report/list queries. CREATE INDEX IF NOT EXISTS works on SQLite and
     # Postgres, so this is safe to run at every startup on old and new databases alike.
@@ -94,6 +102,15 @@ async def lifespan(app: FastAPI):
         seed_database(db)
     finally:
         db.close()
+    logger.info(
+        "PharmaCore starting: db=%s demo_data=%s cors_origins=%d backup_scheduler=%s",
+        "sqlite" if IS_SQLITE else "postgresql",
+        os.getenv("PHARMACORE_DEMO_DATA", "1"),
+        len(allowed_origins),
+        "on" if IS_SQLITE else "off",
+    )
+    for warning in deployment_warnings(IS_SQLITE, _demo_enabled(), allowed_origins):
+        logger.warning("CONFIG WARNING: %s", warning)
     scheduler = asyncio.create_task(_backup_scheduler()) if IS_SQLITE else None
     try:
         yield
@@ -131,18 +148,36 @@ app.include_router(attendance_report.router, dependencies=[Depends(branch_scope)
 app.include_router(sessions_api.router, dependencies=[Depends(branch_scope)])
 app.include_router(leaves.router, dependencies=[Depends(branch_scope)])
 app.include_router(advances.router, dependencies=[Depends(branch_scope)])
+app.include_router(rota.router, dependencies=[Depends(branch_scope)])
 app.include_router(quick_switch.router, dependencies=[Depends(branch_scope)])
 app.include_router(session_hours.router, dependencies=[Depends(branch_scope)])
+
+
+register_error_handlers(app)
 
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Every API error answers JSON. The traceback goes to the server log, never to the client."""
-    traceback.print_exc()
+    logger.exception("unhandled error on %s %s", request.method, request.url.path)
     return JSONResponse(status_code=500, content={"detail": "Internal server error. Please try again."})
 
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "system": "PharmaCore v1.0.1", "mode": "pharmacy-management-v1"}
+    """Liveness + a real database check, so a broken DB cannot hide behind a static 200."""
+    from sqlalchemy import text
+
+    try:
+        db = SessionLocal()
+        try:
+            db.execute(text("SELECT 1"))
+        finally:
+            db.close()
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "degraded", "database": "unreachable", "system": "PharmaCore v1.0.1"},
+        )
+    return {"status": "ok", "database": "ok", "system": "PharmaCore v1.0.1", "mode": "pharmacy-management-v1"}
 

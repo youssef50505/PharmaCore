@@ -162,6 +162,7 @@ export type PageId =
   | 'shifts'
   | 'hours'
   | 'advances'
+  | 'rota'
   | 'reports'
   | 'notifications'
   | 'barcodes'

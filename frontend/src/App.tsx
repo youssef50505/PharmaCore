@@ -20,6 +20,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { HoursPage } from './pages/HoursPage';
 import { ShiftsPage } from './pages/ShiftsPage';
 import { AdvancesPage } from './pages/AdvancesPage';
+import { RotaPage } from './pages/RotaPage';
 
 const AppRouter: React.FC = () => {
   const { user, authLoading, page } = useApp();
@@ -78,6 +79,8 @@ const AppRouter: React.FC = () => {
         return <ShiftsPage />;
       case 'advances':
         return <AdvancesPage />;
+      case 'rota':
+        return <RotaPage />;
       default:
         return <DashboardPage />;
     }

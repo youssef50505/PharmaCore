@@ -3,6 +3,7 @@ import { Clock, LogIn, LogOut } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { OnNowPanel } from '../components/OnNowPanel';
+import { MyRota } from '../components/MyRota';
 import { SessionHoursPanel } from '../components/SessionHoursPanel';
 
 interface HoursData {
@@ -46,7 +47,7 @@ export const HoursPage: React.FC = () => {
   useEffect(() => {
     load();
     if (canReport) apiRequest<any>(`/api/attendance/report?month=${month}`).then(setReport).catch(() => setReport(null));
-  }, [month]);
+  }, [month, canReport]);
 
   const toggle = async () => {
     try {
@@ -66,6 +67,8 @@ export const HoursPage: React.FC = () => {
         </div>
         <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => setMonth(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-sm" />
       </div>
+
+      <MyRota />
 
       {canReport && <OnNowPanel />}
 
@@ -133,6 +136,8 @@ export const HoursPage: React.FC = () => {
                 <th scope="col" className="px-4 py-2 text-end">{ar ? 'إجازات' : 'Leave'}</th>
                 <th scope="col" className="px-4 py-2 text-end">{ar ? 'غياب' : 'Absent'}</th>
                 {report.employees.some((e: any) => e.total_pay !== undefined) && <th scope="col" className="px-4 py-2 text-end">{ar ? 'المرتب' : 'Pay'}</th>}
+                {report.employees.some((e: any) => e.advance_deduction !== undefined) && <th scope="col" className="px-4 py-2 text-end">{ar ? 'خصم سلف' : 'Advance'}</th>}
+                {report.employees.some((e: any) => e.pay_after_advances !== undefined) && <th scope="col" className="px-4 py-2 text-end">{ar ? 'الصافي بعد السلف' : 'Net after advances'}</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -162,6 +167,15 @@ export const HoursPage: React.FC = () => {
                       {Math.round(e.total_pay).toLocaleString()}
                       {e.overtime_paid_hours > 0 && <div className="text-[10px] font-normal text-emerald-700">+{e.overtime_pay.toLocaleString()} {ar ? 'إضافي' : 'OT'}</div>}
                     </td>
+                  )}
+                  {e.advance_deduction !== undefined && (
+                    <td className={`px-4 py-2 text-end whitespace-nowrap ${e.advance_deduction ? 'text-rose-700 font-semibold' : 'text-slate-400'}`} title={e.advance_outstanding ? `${ar ? 'المتبقي' : 'Outstanding'}: ${e.advance_outstanding}` : ''}>
+                      {e.advance_deduction ? `-${Math.round(e.advance_deduction).toLocaleString()}` : '-'}
+                      {e.advance_outstanding > 0 && <div className="text-[10px] font-normal text-slate-500">{ar ? 'متبقي' : 'left'} {Math.round(e.advance_outstanding).toLocaleString()}</div>}
+                    </td>
+                  )}
+                  {e.pay_after_advances !== undefined && (
+                    <td className="px-4 py-2 text-end font-bold whitespace-nowrap">{Math.round(e.pay_after_advances).toLocaleString()}</td>
                   )}
                 </tr>
               ))}

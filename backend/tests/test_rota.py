@@ -1,0 +1,134 @@
+"""Weekly shift rota: owner edits, employees read their own, overlap conflicts, day-off and leave warnings, audit."""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_rota_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'rota.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import AuditLog, Leave, RotaEntry, User  # noqa: E402
+from app.seed import seed_database  # noqa: E402
+
+
+class RotaTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            cls.cashier = db.query(User).filter(User.username == "cashier").first().id
+            cls.pharm = db.query(User).filter(User.username == "pharmacist").first().id
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.h = {}
+        for role, (u, p) in {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123"), "shift": ("shift", "shift123")}.items():
+            r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
+            cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def setUp(self):
+        db = SessionLocal()
+        db.query(RotaEntry).delete()
+        db.query(Leave).delete()
+        db.commit()
+        db.close()
+
+    def add(self, user, weekday, s, e, expect=200, who="admin"):
+        r = self.c.post("/api/rota", json={"user_id": user, "weekday": weekday, "start_time": s, "end_time": e}, headers=self.h[who])
+        self.assertEqual(r.status_code, expect, r.text)
+        return r.json()
+
+    def test_owner_only_write_and_employee_reads_only_own(self):
+        self.add(self.cashier, 0, "09:00", "17:00")
+        self.add(self.pharm, 0, "09:00", "17:00")
+        self.add(self.cashier, 1, "09:00", "17:00", expect=403, who="cashier")
+        self.assertEqual(self.c.get("/api/rota", headers=self.h["cashier"]).status_code, 403)
+        mine = self.c.get("/api/rota/mine", headers=self.h["cashier"]).json()["entries"]
+        self.assertEqual({e["user_id"] for e in mine}, {self.cashier})
+        allrows = self.c.get("/api/rota", headers=self.h["admin"]).json()["entries"]
+        self.assertEqual({e["user_id"] for e in allrows}, {self.cashier, self.pharm})
+        self.assertEqual(self.c.get("/api/rota/mine").status_code, 401)
+
+    def test_overlap_is_rejected_but_touching_and_other_people_are_fine(self):
+        self.add(self.cashier, 2, "09:00", "13:00")
+        self.add(self.cashier, 2, "12:00", "15:00", expect=409)
+        self.add(self.cashier, 2, "13:00", "17:00")
+        self.add(self.pharm, 2, "12:00", "15:00")
+
+    def test_overnight_slot_overlaps_next_day_and_wraps_the_week(self):
+        self.add(self.cashier, 0, "22:00", "06:00")
+        self.add(self.cashier, 1, "05:00", "08:00", expect=409)
+        self.add(self.cashier, 1, "06:00", "08:00")
+        self.add(self.cashier, 6, "23:00", "07:00")
+        self.add(self.cashier, 0, "01:00", "02:00", expect=409)
+
+    def test_update_ignores_itself_and_delete_works(self):
+        a = self.add(self.cashier, 3, "09:00", "13:00")
+        r = self.c.put(f"/api/rota/{a['id']}", json={"end_time": "14:00"}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["end_time"], "14:00")
+        b = self.add(self.cashier, 3, "15:00", "18:00")
+        self.assertEqual(self.c.put(f"/api/rota/{b['id']}", json={"start_time": "13:30"}, headers=self.h["admin"]).status_code, 409)
+        self.assertEqual(self.c.put(f"/api/rota/{b['id']}", json={"start_time": "14:00"}, headers=self.h["cashier"]).status_code, 403)
+        self.assertEqual(self.c.delete(f"/api/rota/{b['id']}", headers=self.h["cashier"]).status_code, 403)
+        self.assertEqual(self.c.delete(f"/api/rota/{b['id']}", headers=self.h["admin"]).status_code, 200)
+        self.assertEqual(self.c.delete(f"/api/rota/{b['id']}", headers=self.h["admin"]).status_code, 404)
+
+    def test_validation(self):
+        base = {"user_id": self.cashier, "weekday": 1, "start_time": "09:00", "end_time": "17:00"}
+        for bad in ({"weekday": 7}, {"weekday": -1}, {"start_time": "9:00"}, {"end_time": "24:00"}, {"end_time": "09:00"}, {"user_id": 99999}):
+            body = {**base, **bad}
+            r = self.c.post("/api/rota", json=body, headers=self.h["admin"])
+            self.assertIn(r.status_code, (404, 422), bad)
+
+    def test_day_off_and_leave_warnings(self):
+        db = SessionLocal()
+        u = db.query(User).filter(User.id == self.cashier).first()
+        u.weekly_off = "Friday"
+        monday = date.today() - timedelta(days=date.today().weekday())
+        db.add(Leave(user_id=self.cashier, branch_id=u.branch_id or 1, date_from=monday + timedelta(days=2), date_to=monday + timedelta(days=2), kind="vacation"))
+        db.commit()
+        db.close()
+        self.add(self.cashier, 4, "09:00", "17:00")   # Friday = day off
+        self.add(self.cashier, 2, "09:00", "17:00")   # Wednesday = leave
+        self.add(self.cashier, 1, "09:00", "17:00")   # clean
+        rows = {e["weekday"]: e for e in self.c.get("/api/rota", headers=self.h["admin"]).json()["entries"]}
+        self.assertEqual([w["code"] for w in rows[4]["warnings"]], ["day_off"])
+        self.assertEqual([w["code"] for w in rows[2]["warnings"]], ["on_leave"])
+        self.assertEqual(rows[1]["warnings"], [])
+        self.assertTrue(rows[4]["warnings"][0]["message_ar"])
+
+    def test_week_hours_warning(self):
+        for d in range(6):
+            self.add(self.pharm, d, "08:00", "20:00")   # 72 h
+        rows = self.c.get("/api/rota/mine", headers=self.h["admin"]).json()["entries"]
+        self.assertEqual(rows, [])  # admin has no slots of their own
+        rows = self.c.get(f"/api/rota?user_id={self.pharm}", headers=self.h["admin"]).json()["entries"]
+        self.assertTrue(all(any(w["code"] == "week_hours" for w in e["warnings"]) for e in rows))
+
+    def test_audit_log(self):
+        a = self.add(self.cashier, 5, "10:00", "12:00")
+        self.c.put(f"/api/rota/{a['id']}", json={"note": "x"}, headers=self.h["admin"])
+        self.c.delete(f"/api/rota/{a['id']}", headers=self.h["admin"])
+        db = SessionLocal()
+        acts = {r.action for r in db.query(AuditLog).filter(AuditLog.entity_type == "rota_entry").all()}
+        db.close()
+        self.assertTrue({"ROTA_CREATED", "ROTA_UPDATED", "ROTA_DELETED"} <= acts)
+
+
+if __name__ == "__main__":
+    unittest.main()
