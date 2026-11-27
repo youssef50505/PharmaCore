@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AppProvider } from '../context/AppContext';
 import { EmployeesPage } from './EmployeesPage';
 import { json } from '../test/helpers';
@@ -73,6 +73,46 @@ describe('EmployeesPage staff management', () => {
     save.click();
     await screen.findByText('Attendance corrected');
     expect(puts).toHaveLength(0);
+  });
+
+  it('sends the wall clock the owner typed, not a browser-timezone instant', async () => {
+    const rec = {
+      id: 9, user_id: 2, user_name_en: 'Cash', user_name_ar: 'كاشير', role: 'assistant',
+      branch_name_en: 'Main', work_date: '2026-11-27',
+      check_in: '2026-11-27T09:15:00', check_out: '2026-11-27T17:00:00',
+      hours: 7.75, open: false, shift_name: 'Morning', status: 'present',
+    };
+    const bodies: any[] = [];
+    const user = {
+      id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin',
+      branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '',
+      permissions: { pages: ['employees'], manage_staff: true, view_staff: true },
+    };
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, staff));
+      if (url.includes('/api/branches')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+      if (url.includes('/api/attendance')) {
+        if (init?.method === 'PUT') { bodies.push(JSON.parse(String(init.body))); return Promise.resolve(json(200, rec)); }
+        return Promise.resolve(json(200, [rec]));
+      }
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'en');
+    render(<AppProvider><EmployeesPage /></AppProvider>);
+
+    (await screen.findByTitle('Correct times')).click();
+    const save = await screen.findByRole('button', { name: 'Save' });
+    const checkIn = document.querySelector('input[type="datetime-local"]') as HTMLInputElement;
+    fireEvent.change(checkIn, { target: { value: '2026-11-27T08:15' } });
+    fireEvent.click(save);
+    await screen.findByText('Attendance corrected');
+
+    // the pharmacy's wall clock goes over as typed; a timezone instant would shift the time
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].check_in).toBe('2026-11-27T08:15');
   });
 
   it('reopening the leave dialog never shows leaves left over from the previous open', async () => {

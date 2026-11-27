@@ -243,9 +243,13 @@ export const EmployeesPage: React.FC = () => {
         // Only send fields the user actually changed: datetime-local drops the
         // seconds, so resending an untouched value would shift the time (and can
         // make check-in == check-out on same-minute records, which the API rejects).
+        // The input holds the pharmacy's wall clock, so send it as typed: the API reads a
+        // naive datetime as app-local. Going through new Date(...).toISOString() used the
+        // browser's timezone instead, which shifted every correction made from a device set
+        // to another timezone (and on a UTC browser could push the time into the future).
         const body: any = {};
-        if (attForm.check_in && attForm.check_in !== toLocal(editAtt.check_in)) body.check_in = new Date(attForm.check_in).toISOString();
-        if (attForm.check_out && attForm.check_out !== toLocal(editAtt.check_out)) body.check_out = new Date(attForm.check_out).toISOString();
+        if (attForm.check_in && attForm.check_in !== toLocal(editAtt.check_in)) body.check_in = attForm.check_in;
+        if (attForm.check_out && attForm.check_out !== toLocal(editAtt.check_out)) body.check_out = attForm.check_out;
         if (Object.keys(body).length > 0) {
           await apiRequest(`/api/attendance/${editAtt.id}`, { method: 'PUT', body: JSON.stringify(body) });
         }
