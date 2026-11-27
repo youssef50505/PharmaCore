@@ -426,9 +426,11 @@ export const MedicinesPage: React.FC = () => {
                   </td>
                   <td className="px-4 py-3 text-end">
                     <div className="font-bold text-teal-700">{money(m.selling_price)}</div>
-                    <div className="text-[11px] text-slate-400">
-                      {money(m.purchase_price)} ({formatPct(m.margin_percent, lang)})
-                    </div>
+                    {m.purchase_price !== undefined && (
+                      <div className="text-[11px] text-slate-400">
+                        {money(m.purchase_price)} ({formatPct(m.margin_percent, lang)})
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-center">
                     <span
