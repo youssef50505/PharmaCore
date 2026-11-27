@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..monthcheck import check_year_month
 from ..database import get_db
 from ..models import Leave, User
 from ..security import get_current_user, log_audit, require_capability
@@ -61,8 +62,7 @@ def list_leaves(
         q = q.filter(Leave.user_id == user_id)
     if month:
         y, m = int(month[:4]), int(month[5:])
-        if not 1 <= m <= 12:
-            raise HTTPException(status_code=400, detail="Invalid month.")
+        check_year_month(y, m)
         first, last = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
         q = q.filter(Leave.date_from <= last, Leave.date_to >= first)
     return [_leave_dict(l) for l in q.order_by(Leave.date_from.desc(), Leave.id.desc()).offset(offset).limit(limit).all()]

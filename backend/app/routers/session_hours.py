@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
+from ..monthcheck import check_year_month
 from ..database import get_db
 from ..models import Attendance, User, WorkSession
 from ..permissions import has_role
@@ -66,8 +67,7 @@ def attendance_daily(
     db.commit()
     today = clock.today()
     y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
-    if not 1 <= m <= 12:
-        raise HTTPException(status_code=400, detail="Invalid month.")
+    check_year_month(y, m)
     first = date(y, m, 1)
     last = date(y + (m == 12), (m % 12) + 1, 1) - timedelta(days=1)
     days = daily_hours(db, _visible_users(db, current_user, user_id), first, last)

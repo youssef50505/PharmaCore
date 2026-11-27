@@ -79,6 +79,27 @@ def main() -> int:
 
     redacted = manifest.get("redacted_columns", {})
     loaded = {}
+    try:
+        _load(zf, manifest, redacted, loaded, args)
+    except ImportMismatch as exc:
+        for t, n in loaded.items():
+            print(f"{t}: {n} rows")
+        print("ROW COUNT MISMATCH:", exc.bad)
+        print("Nothing was imported (rolled back). Fix the export and run again.")
+        return 1
+    for t, n in loaded.items():
+        print(f"{t}: {n} rows")
+    print("Import complete. Row counts match the manifest.")
+    return 0
+
+
+class ImportMismatch(Exception):
+    def __init__(self, bad):
+        super().__init__("row count mismatch")
+        self.bad = bad
+
+
+def _load(zf, manifest, redacted, loaded, args) -> None:
     with engine.begin() as conn:
         if IS_SQLITE:
             conn.execute(text("PRAGMA foreign_keys=OFF"))
@@ -110,6 +131,10 @@ def main() -> int:
                 conn.execute(text(
                     f"SELECT setval(pg_get_serial_sequence('{table.name}', '{pk[0].name}'), "
                     f"(SELECT MAX({pk[0].name}) FROM {table.name}))"))
+        bad = [(t, info["rows"], loaded.get(t, 0)) for t, info in manifest["tables"].items() if loaded.get(t, 0) != info["rows"]]
+        if bad:
+            # Checked before commit: a mismatch must not leave a half-filled database that blocks a retry.
+            raise ImportMismatch(bad)
         if args.admin_password:
             from app.security import hash_password
             conn.execute(models.User.__table__.update().where(models.User.__table__.c.username == "admin")
@@ -117,15 +142,6 @@ def main() -> int:
     if IS_SQLITE:
         with engine.begin() as conn:
             conn.execute(text("PRAGMA foreign_keys=ON"))
-
-    bad = [(t, info["rows"], loaded.get(t, 0)) for t, info in manifest["tables"].items() if loaded.get(t, 0) != info["rows"]]
-    for t, n in loaded.items():
-        print(f"{t}: {n} rows")
-    if bad:
-        print("ROW COUNT MISMATCH:", bad)
-        return 1
-    print("Import complete. Row counts match the manifest.")
-    return 0
 
 
 if __name__ == "__main__":
