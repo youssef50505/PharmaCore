@@ -586,3 +586,20 @@ class AdvanceInstallment(Base):
     skip_reason = Column(String(255), default="")
 
     advance = relationship("EmployeeAdvance", back_populates="schedule")
+
+
+class RotaEntry(Base):
+    """One weekly recurring work slot for an employee (weekday 0=Monday..6=Sunday, HH:MM times).
+    An end time earlier than the start means the shift runs past midnight. Owner edits; employees read their own."""
+    __tablename__ = "rota_entries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    weekday = Column(Integer, nullable=False)
+    start_time = Column(String(5), nullable=False)
+    end_time = Column(String(5), nullable=False)
+    note = Column(String(120), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+
+    user = relationship("User", foreign_keys=[user_id])
