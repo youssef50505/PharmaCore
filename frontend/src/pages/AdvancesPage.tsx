@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { HandCoins } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { useAbortSignal, useMountSignal } from '../useAbortSignal';
 import { formatEGP } from '../i18n';
 import { localIsoDate } from '../localDate';
 
@@ -17,6 +18,8 @@ const STATUS_EN: Record<string, string> = { active: 'Active', settled: 'Settled'
 
 export const AdvancesPage: React.FC = () => {
   const { lang, notify } = useApp();
+  const nextSignal = useAbortSignal();
+  const mountSignal = useMountSignal();
   const ar = lang === 'ar';
   const st = (k: string) => (ar ? STATUS_AR[k] : STATUS_EN[k]) || k;
   const [users, setUsers] = useState<any[]>([]);
@@ -27,21 +30,23 @@ export const AdvancesPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
+    const signal = nextSignal();
     try {
       const [a, b] = await Promise.all([
-        apiRequest<{ advances: Advance[] }>('/api/advances'),
-        apiRequest<{ employees: Balance[]; total_outstanding: number }>('/api/advances/balances'),
+        apiRequest<{ advances: Advance[] }>('/api/advances', { signal }),
+        apiRequest<{ employees: Balance[]; total_outstanding: number }>('/api/advances/balances', { signal }),
       ]);
       setAdvances(a.advances);
       setBalances(b.employees);
       setTotal(b.total_outstanding);
     } catch (e: any) {
+      if (e?.name === 'AbortError') return;
       notify(e.message, 'error');
     }
   };
   useEffect(() => {
     load();
-    apiRequest<any[]>('/api/users').then((u) => setUsers(u.filter((x) => x.is_active !== false))).catch(() => setUsers([]));
+    apiRequest<any[]>('/api/users', { signal: mountSignal }).then((u) => setUsers(u.filter((x) => x.is_active !== false))).catch((e) => { if (e?.name !== 'AbortError') setUsers([]); });
   }, []);
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {

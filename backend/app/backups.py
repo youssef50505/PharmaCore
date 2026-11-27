@@ -57,6 +57,8 @@ def _encryption_key() -> Optional[bytes]:
 
 def backup_kind(name: str) -> Optional[str]:
     """The snapshot format from a backup filename, seeing through the .enc wrapper."""
+    if name.startswith("."):
+        return None  # working copies (.decrypting_*) are never backups
     inner = name[:-len(ENC_SUFFIX)] if name.endswith(ENC_SUFFIX) else name
     for suf in BACKUP_SUFFIXES:
         if inner.endswith(suf):
@@ -71,9 +73,45 @@ def encrypt_backup(path: Path) -> Path:
         return path
     from cryptography.fernet import Fernet
     dest = path.with_name(path.name + ENC_SUFFIX)
-    dest.write_bytes(Fernet(key).encrypt(path.read_bytes()))
-    path.unlink()
+    tmp = dest.with_name(dest.name + ".partial")
+    try:
+        _write_private(tmp, Fernet(key).encrypt(path.read_bytes()))
+        os.replace(tmp, dest)  # the .enc either exists complete or not at all
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    path.unlink()  # only after the encrypted copy is safely in place
     return dest
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    """Write data to path readable by the server user only, and flush it to disk."""
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def cleanup_stale_temp_files(max_age_seconds: int = 3600) -> list[str]:
+    """Remove leftover working files (.decrypting_*, *.partial) from a crash. A decrypted copy
+    left behind would defeat encryption at rest. Recent files are kept: they may be in use."""
+    removed = []
+    cutoff = time.time() - max_age_seconds
+    d = _backup_dir()
+    if not d.exists():
+        return removed
+    for p in list(d.glob(".decrypting_*")) + list(d.glob("*.partial")):
+        try:
+            if p.is_file() and p.stat().st_mtime < cutoff:
+                p.unlink()
+                removed.append(p.name)
+        except OSError:
+            pass
+    return removed
 
 
 def materialize_backup(path: Path) -> tuple[Path, bool]:
@@ -89,7 +127,7 @@ def materialize_backup(path: Path) -> tuple[Path, bool]:
     inner = path.name[:-len(ENC_SUFFIX)]
     tmp = path.with_name(f".decrypting_{inner}")
     try:
-        tmp.write_bytes(Fernet(key).decrypt(path.read_bytes()))
+        _write_private(tmp, Fernet(key).decrypt(path.read_bytes()))
     except InvalidToken:
         raise ValueError("This backup cannot be decrypted: the backup key is wrong.")
     return tmp, True
@@ -101,13 +139,26 @@ def _pg_url() -> str:
     return engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
 
 
+def _pg_conn() -> tuple[str, dict]:
+    """(connection URL without the password, environment carrying PGPASSWORD). The password
+    goes through the environment because command-line arguments are visible to every process
+    on the host."""
+    u = engine.url.set(drivername="postgresql")
+    env = dict(os.environ)
+    if u.password:
+        env["PGPASSWORD"] = u.password
+    from sqlalchemy.engine import URL
+    bare = URL.create(u.drivername, username=u.username, host=u.host, port=u.port, database=u.database, query=u.query)
+    return bare.render_as_string(hide_password=False), env
+
+
 def pg_tools_available() -> bool:
     return shutil.which("pg_dump") is not None and shutil.which("pg_restore") is not None
 
 
-def _run_pg(cmd: list[str], timeout: int = 600) -> None:
+def _run_pg(cmd: list[str], timeout: int = 600, env: Optional[dict] = None) -> None:
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     except FileNotFoundError:
         raise RuntimeError("pg_dump/pg_restore are not installed on this server.")
     if proc.returncode != 0:
@@ -117,13 +168,15 @@ def _run_pg(cmd: list[str], timeout: int = 600) -> None:
 
 def pg_dump_to(dest: Path) -> None:
     """Consistent snapshot of the live PostgreSQL database (pg_dump custom format)."""
-    _run_pg(["pg_dump", "--format=custom", "--file", str(dest), _pg_url()])
+    url, env = _pg_conn()
+    _run_pg(["pg_dump", "--format=custom", "--file", str(dest), url], env=env)
 
 
 def pg_restore_from(source: Path) -> None:
     """Replace the live PostgreSQL database with a snapshot. Drops existing objects first."""
+    url, env = _pg_conn()
     _run_pg(["pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges",
-             "--dbname", _pg_url(), str(source)], timeout=900)
+             "--dbname", url, str(source)], timeout=900, env=env)
 
 
 def _backup_dir() -> Path:
@@ -187,6 +240,7 @@ def list_backup_files() -> list[Path]:
     """Every snapshot in BACKUP_DIR, newest first, including pre-restore safety copies
     (they are real recovery points the owner may need to download)."""
     files = [p for suf in BACKUP_SUFFIXES + (ENC_SUFFIX,) for p in _backup_dir().glob(f"*{suf}")]
+    files = [p for p in files if not p.name.startswith(".")]
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
 
 

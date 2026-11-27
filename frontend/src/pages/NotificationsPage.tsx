@@ -2,11 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { Bell, CheckCheck, AlertTriangle, Info, ShieldAlert, RefreshCw, Download } from 'lucide-react';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { useAbortSignal, useMountSignal } from '../useAbortSignal';
 import { NotificationItem } from '../types';
 import { SkeletonList } from '../components/Skeleton';
 
 export const NotificationsPage: React.FC = () => {
   const { lang, pick, refreshGlobal, notify, branches } = useApp();
+  const nextSignal = useAbortSignal();
+  const mountSignal = useMountSignal();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -46,22 +49,24 @@ export const NotificationsPage: React.FC = () => {
   const FILTER_LABELS = { all: ['All', 'الكل'], unread: ['Unread', 'غير المقروء'], critical: ['Needs attention', 'محتاج متابعة'] } as const;
 
   const load = async () => {
+    const signal = nextSignal();
     try {
       const qs = branchId ? `?branch_id=${branchId}` : '';
-      const data = await apiRequest<NotificationItem[]>(`/api/notifications${qs}`);
+      const data = await apiRequest<NotificationItem[]>(`/api/notifications${qs}`, { signal });
       setItems(data);
       setLoadError(false);
     } catch (e: any) {
+      if (e?.name === 'AbortError') return;
       setLoadError(true);
       notify(lang === 'ar' ? 'تعذر تحميل التنبيهات. جرّب تاني.' : 'Could not load alerts. Try again.', 'error');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
     load();
-    apiRequest<{ muted: string[] }>('/api/notifications/preferences').then((p) => setMuted(Array.isArray(p?.muted) ? p.muted : [])).catch(() => {});
+    apiRequest<{ muted: string[] }>('/api/notifications/preferences', { signal: mountSignal }).then((p) => setMuted(Array.isArray(p?.muted) ? p.muted : [])).catch(() => {});
   }, [branchId]);
 
   const toggleMute = async (c: string) => {

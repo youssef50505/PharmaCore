@@ -160,6 +160,11 @@ async def lifespan(app: FastAPI):
     _apply_safe_sqlite_migrations()
     _ensure_bonus_unique_index()
     _merge_old_roles()
+    try:
+        from .backups import cleanup_stale_temp_files
+        cleanup_stale_temp_files()
+    except Exception:
+        logger.warning("could not clean old backup temp files", exc_info=True)
     db = SessionLocal()
     try:
         seed_database(db)
