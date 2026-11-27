@@ -561,3 +561,7 @@
 - أهم اللي ظهر: `/api/medicines` من غير بحث بيرجع الكتالوج كله (64 ميجا و16.7 ثانية عند 50 ألف دواء)، `/api/customers` من غير بحث مخلصش في 110 ثانية بسبب استعلام تجميع لكل عميل، وكل طلب `/api/sales` بينفذ حوالي 74 statement معظمها نفس استعلام التجميع مكرر.
 - توصيات مرتبة: pagination للكتالوج والعملاء، استعلام تجميع واحد بدل الحلقة، وفهارس `pg_trgm` للبحث (البحث الحالي `ILIKE '%q%'` بيعمل Seq Scan 50 مللي عند 50 ألف دواء، ومفيش btree يخدمه).
 
+
+## #420 — مفاتيح أجنبية ناقصة + تصحيح قياس الـ statements
+- migration `0006_register_missing_fks`: بتسجّل 11 مفتاح أجنبي كان شكله مفتاح ومش معرّف (جلسة العمل، الفرع، السواق) بـ `ON DELETE RESTRICT`، وقبلها بتعد يتامى لكل عمود وبتوقف برسالة فيها الجدول والعمود والعدد من غير ما تمسح أي صف. خمس أعمدة اتسابت من غير تعريف ومكتوب سبب كل واحد في الـ migration وفي `docs/database-erd.md` (`suppliers.tax_id`، `audit_logs.entity_id`، `work_sessions.device_id`، `stock_movements.reference_id`، و`cash_out_requests.expense_id` لأن فيه كود بيمسح المصروف).
+- `docs/database-load-and-search.md`: تصحيح — أرقام الـ statements المكررة على `/api/sales` كانت غلط (كان فيه حمل شغال في نفس الوقت). الـ N+1 الحقيقي في قايمة العملاء: استعلام تجميع لكل عميل، مسجل في `docs/teammate-handoff.md`.

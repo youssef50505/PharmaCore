@@ -46,21 +46,26 @@ would deliver. Latency per request and the SQL/statement counts are the parts th
 
 ### 2.1 Statements per request
 
-Counted from the PostgreSQL statement log for one isolated HTTP request (login excluded):
+Counted from the PostgreSQL statement log for one isolated HTTP request, with no other traffic on
+the server (login excluded from the counts):
 
-| Endpoint | Statements | Dominant repeated statement |
+| Endpoint | Statements | Note |
 | --- | --- | --- |
-| `GET /api/sales?limit=5` | 77 | 68 × `SELECT count(sales.id), coalesce(sum(sales.total_amount), 0.0)` |
-| `GET /api/sales?limit=20` | 73 | same 68 |
-| `GET /api/sales?limit=60` | 74 | same 68 |
-| `GET /api/customers?search=...` | 129 | 123 × same aggregate |
-| `GET /api/kpi/owner` | 93 | 73 × same aggregate |
+| any authenticated request (baseline) | ~25 | token decode, user lookup, session check, branch scope, settings; three of those look the user up again |
+| `GET /api/sales?limit=5` | ~12 on top of the baseline | no repeated statement; the page size does not change the count |
+| `GET /api/customers?search=...` | 1 aggregate per returned row | `SELECT count(sales.id), coalesce(sum(sales.total_amount), 0.0) ... WHERE customer_id = ?` runs inside the loop that builds the response |
 
-The count does not grow with page size, so this is a fixed loop in the request path rather than one
-query per returned row, and it is the largest single cost in these requests: roughly 70–120 extra
-round trips for a screen that should need 3–5. The exact line that drives the loop still needs one
-trace with parameters logged (`log_min_duration_statement=0` plus `log_parameter_max_length`); what
-is established here is that it is a per-row aggregate over `sales` repeated once per iteration.
+That last row is the real N+1: `app/routers/operations.py` (customer list) runs one `count`/`sum`
+query per customer inside the loop that serializes the response. With 20,005 customers and no search
+term that is 20,005 aggregate queries for one screen, which is why the request never finished
+(section 2).
+
+**Correction, same day.** An earlier version of this section reported ~68 identical aggregate
+statements on `/api/sales`, ~123 on `/api/customers?search=` and 93 on `/api/kpi/owner`, and said the
+count did not grow with page size. Those numbers were wrong: they were taken while an earlier load
+test still had requests in flight against the same server, so other endpoints' statements landed in
+the same log window. A clean trace on a quiet server shows `/api/sales` running no repeated
+aggregate at all. The N+1 that does exist is the per-row one in the customer list above.
 
 ## 3. Query plans (EXPLAIN ANALYZE, BUFFERS)
 
@@ -142,10 +147,7 @@ Two consequences worth stating plainly:
    a hard cap of 200 (the pattern `/api/sales` already uses). This is the single largest win and it
    is a small change; the frontend catalogue already has a search box, so the first page plus search
    covers the screen. Until then, the `low_stock_only` and search paths are the only safe ones.
-2. **Kill the per-row aggregate loop** (2.1). Replace it with one grouped query (`GROUP BY
-   customer_id`) and map the results in Python. Expected effect on `/api/sales` and
-   `/api/customers`: ~70–120 statements down to ~5, and the customers screen from seconds to tens of
-   milliseconds at any size.
+2. **Kill the per-row aggregate loop in the customer list** (2.1). Replace it with one grouped query (`GROUP BY customer_id`) and map the results in Python. Expected effect: 20,005 statements down to 2 at full size, and the customers screen from never-finishing to tens of milliseconds.
 3. **Index-backed search** (section 8): `pg_trgm` GIN indexes on the searched columns.
 4. **Set the analytics window.** Default `/api/reports/analytics` to the current month rather than
    all time, or cache the all-time totals in a summary table.

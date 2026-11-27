@@ -139,13 +139,26 @@ def _pg_url() -> str:
     return engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
 
 
+def _pg_conn() -> tuple[str, dict]:
+    """(connection URL without the password, environment carrying PGPASSWORD). The password
+    goes through the environment because command-line arguments are visible to every process
+    on the host."""
+    u = engine.url.set(drivername="postgresql")
+    env = dict(os.environ)
+    if u.password:
+        env["PGPASSWORD"] = u.password
+    from sqlalchemy.engine import URL
+    bare = URL.create(u.drivername, username=u.username, host=u.host, port=u.port, database=u.database, query=u.query)
+    return bare.render_as_string(hide_password=False), env
+
+
 def pg_tools_available() -> bool:
     return shutil.which("pg_dump") is not None and shutil.which("pg_restore") is not None
 
 
-def _run_pg(cmd: list[str], timeout: int = 600) -> None:
+def _run_pg(cmd: list[str], timeout: int = 600, env: Optional[dict] = None) -> None:
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     except FileNotFoundError:
         raise RuntimeError("pg_dump/pg_restore are not installed on this server.")
     if proc.returncode != 0:
@@ -155,13 +168,15 @@ def _run_pg(cmd: list[str], timeout: int = 600) -> None:
 
 def pg_dump_to(dest: Path) -> None:
     """Consistent snapshot of the live PostgreSQL database (pg_dump custom format)."""
-    _run_pg(["pg_dump", "--format=custom", "--file", str(dest), _pg_url()])
+    url, env = _pg_conn()
+    _run_pg(["pg_dump", "--format=custom", "--file", str(dest), url], env=env)
 
 
 def pg_restore_from(source: Path) -> None:
     """Replace the live PostgreSQL database with a snapshot. Drops existing objects first."""
+    url, env = _pg_conn()
     _run_pg(["pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges",
-             "--dbname", _pg_url(), str(source)], timeout=900)
+             "--dbname", url, str(source)], timeout=900, env=env)
 
 
 def _backup_dir() -> Path:
