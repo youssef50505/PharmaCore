@@ -12,7 +12,7 @@ from ..models import Notification, User
 from ..permissions import permissions_for
 from ..security import (
     LOGIN_FREE_TRIES,
-    _FAILED,
+    failed_login_count,
     check_login_rate_limit,
     clear_failed_logins,
     create_access_token,
@@ -50,7 +50,7 @@ def _weak_pin(pin: str) -> bool:
 
 
 # Anyone who can close the drawer, see expected cash or manage staff is never switchable by a plain tap.
-SENSITIVE_CAPS = ("close_shift", "see_expected_cash", "manage_staff")
+SENSITIVE_CAPS = ("manage_drawer", "see_expected_cash", "manage_staff")
 
 
 def _pin_required(db: Session) -> bool:
@@ -148,7 +148,7 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
             f"{current_user.username} failed to switch to user #{payload.user_id}: {reason}.",
             user=current_user, severity="warning", request=request,
         )
-        if _FAILED.get(key, (0, 0.0))[0] == LOGIN_FREE_TRIES:
+        if failed_login_count(key) == LOGIN_FREE_TRIES:
             # The throttle just kicked in for this person: tell the owner once per lockout.
             who = target.full_name_en if target else f"#{payload.user_id}"
             who_ar = target.full_name_ar if target else f"#{payload.user_id}"
