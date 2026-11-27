@@ -76,7 +76,7 @@ export const SetupWizard: React.FC = () => {
           <div className="w-11 h-11 rounded-2xl bg-teal-600 flex items-center justify-center"><Pill size={22} /></div>
           <div>
             <h1 className="text-xl font-bold">{ar ? 'إعداد الصيدلية لأول مرة' : 'First-run pharmacy setup'}</h1>
-            <p className="text-slate-400 text-sm">{ar ? 'خطوة واحدة وتشتغل' : 'One pass and you are running'}</p>
+            <p className="text-slate-400 text-sm">{ar ? '٣ خطوات وتشتغل' : 'Three quick steps and you are running'}</p>
           </div>
         </div>
 
