@@ -42,6 +42,9 @@ so they stay at the `docs/` root until those references are updated.
 - [Frontend hygiene audit](reviews/frontend-hygiene-audit.md), [i18n leftovers](reviews/i18n-leftovers.md), [Repo completeness audit](reviews/repo-completeness-audit.md)
 - 📌 [Performance review](performance-review.md), 📌 [Repo review](repo-review.md)
 
+## compliance/
+- [ETA e-receipt](compliance/eta-ereceipt.md): scope, builder, configuration, what the owner must supply, sandbox checks
+
 ## Assets
 - [erd/](erd/): ERD images per area
 - [screenshots/](screenshots/): UI screenshots used by the root README
