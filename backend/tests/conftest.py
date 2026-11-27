@@ -8,7 +8,7 @@ per-file runs CI does:
 * the first import binds to a throwaway temporary database, never backend/data/pharmacore.db;
 * before every test module, the backup directory (in app.database and the admin router) is reset
   to a temp folder, or to the module's own TEST_BACKUP_DIR if it declares one;
-* the in-memory login throttle is cleared before every module.
+* the DB-backed login throttle (login_throttle table) is cleared before every module.
 """
 import os
 import sys
@@ -29,12 +29,24 @@ _DEFAULT_BACKUPS.mkdir(parents=True, exist_ok=True)
 def _isolate_module_state(request):
     import app.database as db_mod
     import app.routers.admin as admin_mod
-    import app.security as sec
+    from app.models import LoginThrottle
+
+    def _clear_throttle():
+        # login throttle lives in the login_throttle table now (DB-backed), so a shared
+        # one-process database can leak waits across modules unless we clear it.
+        # A module that tore its own database down already has nothing to clear.
+        try:
+            LoginThrottle.__table__.create(bind=db_mod.engine, checkfirst=True)
+            with db_mod.SessionLocal() as db:
+                db.query(LoginThrottle).delete()
+                db.commit()
+        except Exception:
+            pass
 
     target = getattr(request.module, "TEST_BACKUP_DIR", _DEFAULT_BACKUPS)
     Path(target).mkdir(parents=True, exist_ok=True)
     db_mod.BACKUP_DIR = target
     admin_mod.BACKUP_DIR = target
-    sec._FAILED.clear()
+    _clear_throttle()
     yield
-    sec._FAILED.clear()
+    _clear_throttle()
