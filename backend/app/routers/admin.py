@@ -63,7 +63,7 @@ from ..permissions import (
 )
 from ..settings_rules import audit_summary, validate_settings
 from ..alerts import MUTABLE_CATEGORIES, get_muted, scan_alerts, scan_if_due, set_muted, visible_notifications as _visible_notifications
-from ..security import get_current_user, hash_password, log_audit, require_capability, require_roles
+from ..security import get_current_user, hash_password, in_own_branch, log_audit, require_capability, require_roles
 from ..services import (
     D,
     get_settings_dict,
@@ -216,13 +216,16 @@ def finance_summary(
     }
 
 
-def _check_expense(db: Session, payload: ExpenseCreate) -> None:
+def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional[int] = None) -> None:
     if payload.category not in EXPENSE_CATEGORIES:
         raise HTTPException(status_code=400, detail="Unknown expense category")
     if payload.payment_method not in EXPENSE_PAYMENT_METHODS:
         raise HTTPException(status_code=400, detail="Unknown payment method")
-    if not db.query(Branch).filter(Branch.id == payload.branch_id).first():
+    br = db.query(Branch).filter(Branch.id == payload.branch_id).first()
+    if not br:
         raise HTTPException(status_code=404, detail="Branch not found")
+    if not br.is_active and payload.branch_id != keep_branch_id:
+        raise HTTPException(status_code=400, detail="هذا الفرع موقوف. مينفعش تتسجل عليه مصروفات جديدة. (Branch is deactivated.)")
     if payload.expense_date and payload.expense_date > date.today() + timedelta(days=1):
         raise HTTPException(status_code=400, detail="Expense date is in the future")
 
@@ -259,9 +262,9 @@ def update_expense(
     current_user: User = Depends(require_capability("finance")),
 ):
     exp = db.query(Expense).filter(Expense.id == expense_id).first()
-    if not exp or exp.category == "supplier_payment":
+    if not exp or exp.category == "supplier_payment" or not in_own_branch(current_user, exp.branch_id):
         raise HTTPException(status_code=404, detail="Expense not found")
-    _check_expense(db, payload)
+    _check_expense(db, payload, keep_branch_id=exp.branch_id)
     before = f"{exp.category} {exp.amount:.2f} {exp.expense_date}"
     exp.branch_id = payload.branch_id
     exp.category = payload.category
@@ -282,7 +285,7 @@ def delete_expense(
     current_user: User = Depends(require_capability("finance")),
 ):
     exp = db.query(Expense).filter(Expense.id == expense_id).first()
-    if not exp or exp.category == "supplier_payment":
+    if not exp or exp.category == "supplier_payment" or not in_own_branch(current_user, exp.branch_id):
         raise HTTPException(status_code=404, detail="Expense not found")
     log_audit(db, "EXPENSE_DELETED", "expense", str(exp.id), f"{exp.category} {exp.amount:.2f} {exp.expense_date} {exp.description}", user=current_user)
     db.delete(exp)
@@ -367,8 +370,12 @@ def create_user(
         raise HTTPException(status_code=400, detail="Username already exists.")
     if not valid_role(payload.role):
         raise HTTPException(status_code=400, detail="Unknown role.")
-    if payload.branch_id is not None and not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
-        raise HTTPException(status_code=400, detail="Branch not found.")
+    if payload.branch_id is not None:
+        br = db.query(Branch).filter(Branch.id == payload.branch_id).first()
+        if not br:
+            raise HTTPException(status_code=400, detail="Branch not found.")
+        if not br.is_active:
+            raise HTTPException(status_code=400, detail="هذا الفرع موقوف. فعّله أولاً قبل إضافة موظفين له. (Branch is deactivated.)")
     # manage_staff is scoped: only the owner creates owner accounts or works across branches.
     # A non-owner manager creates staff inside his own branch only.
     branch_id = payload.branch_id
@@ -434,8 +441,12 @@ def update_user(
     data = payload.model_dump(exclude_unset=True)
     if "role" in data and not valid_role(data["role"]):
         raise HTTPException(status_code=400, detail="Unknown role.")
-    if data.get("branch_id") is not None and not db.query(Branch.id).filter(Branch.id == data["branch_id"]).first():
-        raise HTTPException(status_code=400, detail="Branch not found.")
+    if data.get("branch_id") is not None:
+        br = db.query(Branch).filter(Branch.id == data["branch_id"]).first()
+        if not br:
+            raise HTTPException(status_code=400, detail="Branch not found.")
+        if not br.is_active and br.id != u.branch_id:
+            raise HTTPException(status_code=400, detail="هذا الفرع موقوف. فعّله أولاً قبل نقل موظفين له. (Branch is deactivated.)")
     if not is_owner(current_user):
         # A non-owner manager edits only his own branch's staff: never an owner account,
         # never a promotion to owner, never a move to another branch.
@@ -1161,6 +1172,8 @@ def expiry_by_branch(
             t["near_batches"] += 1
     rows = []
     for br in db.query(Branch).order_by(Branch.id).all():
+        if not in_own_branch(current_user, br.id):
+            continue  # an inventory manager sees his own branch only; the owner sees all
         t = per.get(br.id, zero())
         rows.append({
             "branch_id": br.id, "name_en": br.name_en, "name_ar": br.name_ar,

@@ -263,6 +263,12 @@ def log_audit(
     db.add(entry)
 
 
+def in_own_branch(user: User, branch_id) -> bool:
+    """The owner reaches every branch; anyone else only the branch his account belongs to.
+    Use it on an object found by id (path parameter), which the router-level branch_scope guard cannot see."""
+    return is_owner(user.role) or (user.branch_id is not None and branch_id == user.branch_id)
+
+
 async def branch_scope(request: Request, db: Session = Depends(get_db)):
     """Router-level guard: a user who is not an admin works in his own branch only.
 
