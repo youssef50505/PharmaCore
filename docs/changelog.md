@@ -613,3 +613,31 @@
 - `docs/database-load-and-search.md`: قسم جديد بيقول إيه اللي اتحل (`/api/medicines` بقى بصفحات، فهارس `pg_trgm` في `0009`، `escape_like` و`normalize_query` في بحث الأدوية) وإيه اللي لسه مفتوح (`/api/customers` من غير صفحات ولسه استعلام لكل عميل، و`/api/reports/analytics` لسه كل الفترة).
 - `docs/api-overview.md`: `GET /api/medicines` بقى موثّق بـ `limit` (100، أقصى 500) و`offset` وهيدر `X-Total-Count`.
 - `.env.example` و`docs/env-vars.md`: `PHARMACORE_TZ`، `PHARMACORE_SLOW_MS`، `PHARMACORE_EXPORT_BURST` و`PHARMACORE_EXPORT_WINDOW_SEC` كانوا ناقصين واتضافوا.
+
+## #429 — مفاتيح أجنبية في الـ models (migration 0008)
+- الـ models بتعلن المفاتيح الناقصة، و`cash_out_requests.expense_id` بقى `ON DELETE SET NULL`.
+
+## #430 — استيراد CSV الأدوية
+- أخطاء الصفوف بتتعرض، وقيم `nan`/`inf` بتترفض، والبحث بدفعات، وحد حجم الملف أثناء القراءة.
+
+## #433 — جاهزية الـ API للإنتاج
+- أي طلب أبطأ من `PHARMACORE_SLOW_MS` (الافتراضي 2000ms) بيتسجل WARNING برقم الطلب (`X-Request-ID`).
+- التصدير (5 مسارات): تصدير واحد في المرة (التاني 409)، و10 تصديرات/60 ثانية للمستخدم (بعدها 429 + `Retry-After`)، من `PHARMACORE_EXPORT_BURST` و`PHARMACORE_EXPORT_WINDOW_SEC`.
+
+## #434 — مصروفات المالية وسقف الكاش
+- مصروفات الكاش لغير المالك بتتحسب تراكمي لكل شخص في اليوم على `cash_out_approval_threshold`؛ فوق السقف 403 برسالة تطلب طلب كاش أوت من الشيفت. المالك والدفع بنك/كارت/محفظة مش محسوبين. وإزالة كاش أوت بتمسح `expense_id` من الطلب.
+
+## #435 — قواعد المحاسبة
+- الـ P&L (شاشة، PDF، Excel) وملخص المالية: الإيراد صافي من الضريبة والضريبة بند لوحدها، والمرتجع بيتحسب يوم المرتجع بالسالب، وصافي الربح بيخصم المرتبات (المسجل + تقدير غير المسجل بتحذير). القواعد في `docs/accounting-rules.md` والكود في `app/accounting.py`.
+
+## #436 — جاهزية النشر
+- uvicorn هو PID 1 (`exec`)، و`stop_grace_period: 70s` عشان النسخة الاحتياطية تخلص، و`PHARMACORE_STRICT_CONFIG` الافتراضي 1 في compose.
+
+## #437 — تسجيل الخروج يلغي الـ token (migration 0010)
+- الـ token فيه `jti`، والخروج بيضيفه لجدول `revoked_tokens` لحد انتهائه (401 `session_closed`). الأجهزة التانية تفضل شغالة. الـ tokens القديمة من غير `jti` تكمل لحد انتهائها.
+
+## #439، #442 — الأداء (migration 0009)
+- `GET /api/medicines` بصفحات (`limit` الافتراضي 100، الأقصى 500، `offset`، والإجمالي في `X-Total-Count`). فهارس `pg_trgm` لبحث الأدوية والعملاء على PostgreSQL. قايمة العملاء بـ query مجمّعة واحدة بدل N+1 وتقسيم صفحات اختياري.
+
+## #443، #444
+- اختبارات حالات حافة فرق قفل الشيفت. و`If-Match`/412 للأدوية والموردين والعملاء بنفس الـ helper.

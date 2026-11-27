@@ -24,7 +24,7 @@ FORMAT_VERSION = 1
 # Columns that are blanked in the export. The loader puts an unusable value back, so people sign in via reset.
 REDACTED = {"users": ["password_hash", "pin_hash"]}
 # Transient state that is useless outside the running server.
-SKIPPED_TABLES = {"login_throttle"}
+SKIPPED_TABLES = {"login_throttle", "revoked_tokens"}
 
 README = """PharmaCore data export / تصدير بيانات فارما كور
 

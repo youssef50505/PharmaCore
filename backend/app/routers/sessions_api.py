@@ -10,7 +10,7 @@ from ..database import WRITE_LOCK, get_db
 from ..models import User, WorkSession
 from ..permissions import permissions_for
 from ..security import (
-    check_login_rate_limit, check_login_throttles, clear_failed_logins, clear_login_throttles, login_keys, record_failed_logins, create_access_token, decode_token, get_current_user,
+    check_login_rate_limit, check_login_throttles, is_token_revoked, revoke_token, clear_failed_logins, clear_login_throttles, login_keys, record_failed_logins, create_access_token, decode_token, get_current_user,
     log_audit, record_failed_login,
 )
 from ..services import get_settings_dict
@@ -66,6 +66,7 @@ def logout(request: Request, db: Session = Depends(get_db)):
     if not auth.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Authentication required.")
     payload = decode_token(auth[7:].strip())
+    revoke_token(payload)  # this token is dead from now on; other devices keep theirs
     sid = payload.get("sid")
     s = db.get(WorkSession, int(sid)) if sid else None
     if s is None or s.user_id != int(payload.get("sub") or 0):
@@ -110,6 +111,8 @@ def unlock(payload: UnlockIn, request: Request, db: Session = Depends(get_db)):
     if not auth.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Authentication required.")
     tok = decode_token(auth[7:].strip())
+    if is_token_revoked(tok, db):
+        raise HTTPException(status_code=401, detail="session_closed")
     user = db.query(User).filter(User.id == int(tok.get("sub") or 0), User.is_active == True).first()  # noqa: E712
     if not user:
         raise HTTPException(status_code=401, detail="User account not found or deactivated.")

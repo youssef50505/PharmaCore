@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..accounting import sale_effects, totals
 from ..database import get_db
 from ..guards import export_guard_dependency
 from ..models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, User
@@ -55,32 +56,27 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     lo = datetime.combine(first, datetime.min.time())
     hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
     # aggregate in SQL instead of loading every sale row of the month
-    sq = db.query(
-        Sale.status,
-        func.count(Sale.id),
-        func.coalesce(func.sum(Sale.total_amount), 0.0),
-        func.coalesce(func.sum(Sale.total_cost), 0.0),
-        func.coalesce(func.sum(Sale.tax_amount), 0.0),
-    ).filter(Sale.created_at >= lo, Sale.created_at < hi)
+    t = totals(sale_effects(db, lo, hi, branch_id))
     eq = db.query(Expense.category, func.coalesce(func.sum(Expense.amount), 0.0)).filter(
         Expense.expense_date >= first, Expense.expense_date <= last, Expense.category != "supplier_payment"
     )
     if branch_id:
-        sq = sq.filter(Sale.branch_id == branch_id)
         eq = eq.filter(Expense.branch_id == branch_id)
-    invoices = refunded_count = 0
-    revenue = cogs = tax = refunded_total = Decimal("0")
-    for status, n, amt, cost, taxamt in sq.group_by(Sale.status).all():
-        if status == "completed":
-            invoices, revenue, cogs, tax = int(n), D(str(amt)), D(str(cost)), D(str(taxamt))
-        elif status == "refunded":
-            refunded_count, refunded_total = int(n), D(str(amt))
+    invoices, revenue, cogs, tax = t["invoices"], t["revenue"], t["cogs"], t["tax"]
+    refunded_count, refunded_total = t["refunded_count"], t["refund_total"] - t["refund_tax"]
     by_cat: dict[str, Decimal] = {cat: D(str(amt)) for cat, amt in eq.group_by(Expense.category).all()}
     opex = sum(by_cat.values(), Decimal("0"))
     gross = revenue - cogs
+    users = db.query(User).filter(User.is_active == True)  # noqa: E712
+    if branch_id:
+        users = users.filter(User.branch_id == branch_id)
+    payroll_monthly = sum((D(u.salary or 0) for u in users.all()), Decimal("0"))
+    payroll_unrecorded = max(payroll_monthly - by_cat.get("salaries", Decimal("0")), Decimal("0"))
     return {
+        "payroll_monthly": payroll_monthly, "payroll_unrecorded": payroll_unrecorded,
+        "net_before_estimate": gross - opex,
         "invoices": invoices, "revenue": revenue, "cogs": cogs, "gross": gross, "tax": tax,
-        "opex_by_category": by_cat, "opex": opex, "net": gross - opex,
+        "opex_by_category": by_cat, "opex": opex, "net": gross - opex - payroll_unrecorded,
         "refunded_count": refunded_count, "refunded_total": refunded_total,
     }
 
@@ -100,12 +96,7 @@ def profit_loss(
     pfirst = (first - timedelta(days=1)).replace(day=1)
     prev = _pnl_numbers(db, pfirst, first - timedelta(days=1), branch_id)
 
-    uq = db.query(User).filter(User.is_active == True)  # noqa: E712
-    if branch_id:
-        uq = uq.filter(User.branch_id == branch_id)
-    payroll_monthly = sum((D(u.salary or 0) for u in uq.all()), Decimal("0"))
-    salaries_recorded = cur["opex_by_category"].get("salaries", Decimal("0"))
-    payroll_unrecorded = max(payroll_monthly - salaries_recorded, Decimal("0"))
+    payroll_monthly, payroll_unrecorded = cur["payroll_monthly"], cur["payroll_unrecorded"]
 
     def margin(x: dict) -> float:
         return float((x["gross"] / x["revenue"] * Decimal("100")).quantize(Decimal("0.1"))) if x["revenue"] else 0.0
@@ -120,8 +111,10 @@ def profit_loss(
         "net_margin_pct": float((cur["net"] / cur["revenue"] * Decimal("100")).quantize(Decimal("0.1"))) if cur["revenue"] else 0.0,
         "info": {
             "refunded_count": cur["refunded_count"], "refunded_total": money_float(cur["refunded_total"]),
-            "tax_included_in_revenue": money_float(cur["tax"]),
+            "tax_collected": money_float(cur["tax"]), "refunds_total": money_float(cur["refunded_total"]),
             "payroll_monthly_estimate": money_float(payroll_monthly), "payroll_not_recorded": money_float(payroll_unrecorded),
+            "payroll_estimated": payroll_unrecorded > 0, "payroll_estimate_deducted": money_float(payroll_unrecorded),
+            "net_profit_before_estimated_payroll": money_float(cur["net_before_estimate"]),
         },
         "previous": {
             "month": f"{pfirst.year:04d}-{pfirst.month:02d}", "revenue": money_float(prev["revenue"]),
@@ -147,7 +140,7 @@ def profit_loss_export(
     t = (lambda en, a: a if ar else en)
     m = lambda x: f"{x:.2f}"  # noqa: E731
     rows = [
-        [t("Revenue (completed sales)", "الإيرادات (المبيعات المكتملة)"), m(d["revenue"])],
+        [t("Revenue (net of tax, after refunds)", "الإيرادات (بدون الضريبة، بعد المرتجعات)"), m(d["revenue"])],
         [t("Cost of goods sold", "تكلفة البضاعة المباعة"), m(d["cogs"])],
         [t("Gross profit", "إجمالي الربح"), m(d["gross_profit"])],
         [t("Gross margin %", "هامش الربح الإجمالي %"), f"{d['gross_margin_pct']:.1f}"],
@@ -155,11 +148,11 @@ def profit_loss_export(
     rows += [[f"  {EXPENSE_AR.get(e['category'], e['category']) if ar else e['category']}", m(e["amount"])] for e in d["expenses"]]
     rows += [
         [t("Total operating expenses", "إجمالي المصروفات التشغيلية"), m(d["total_expenses"])],
+        [t("Estimated payroll (not recorded as an expense yet), deducted", "مرتبات تقديرية (لم تسجل كمصروف) محسومة"), m(d["info"]["payroll_estimate_deducted"])],
         [t("Net profit", "صافي الربح"), m(d["net_profit"])],
         [t("Net margin %", "هامش صافي الربح %"), f"{d['net_margin_pct']:.1f}"],
-        [t("Not deducted: payroll not recorded as expense", "غير محسوب: مرتبات غير مسجلة كمصروف"), m(d["info"]["payroll_not_recorded"])],
-        [t("Info: tax included in revenue", "معلومة: الضريبة المضمنة في الإيرادات"), m(d["info"]["tax_included_in_revenue"])],
-        [t("Info: refunded invoices (excluded from revenue)", "معلومة: فواتير مرتجعة (غير محسوبة في الإيرادات)"), m(d["info"]["refunded_total"])],
+        [t("Tax collected (owed to the tax authority, not revenue)", "الضريبة المحصلة (مستحقة للدولة وليست إيرادا)"), m(d["info"]["tax_collected"])],
+        [t("Info: refunds made this month (already taken out of revenue)", "معلومة: مرتجعات هذا الشهر (محسومة من الإيرادات)"), m(d["info"]["refunds_total"])],
     ]
     headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)")]
     stamp = clock.now().strftime("%Y-%m-%d %H:%M")
