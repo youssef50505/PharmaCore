@@ -2,7 +2,7 @@
 
 الهدف: تشغيل PharmaCore على سيرفر أو جهاز في الصيدلية بأمر واحد، بقاعدة PostgreSQL مش SQLite.
 
-> **حالة التحقق:** الـ API اتجرب فعلا على PostgreSQL 14 (تسجيل دخول، مبيعات، مرتجع، شفت، مصروفات، مالية). ملفات Docker نفسها لسه ما اتبنتش في CI ولا اتجربت على Docker حقيقي (مفيش Docker runner). جربها على جهاز فيه Docker قبل أول عميل.
+> **حالة التحقق:** الـ API اتجرب فعلا على PostgreSQL 14 (تسجيل دخول، مبيعات، مرتجع، شفت، مصروفات، مالية)، وشغل النماذج والترحيلات والاستعلامات اتأكد محليا على PostgreSQL 16 (نفس إصدار صورة الـ compose). السويت الكامل على 16 بيتشغل في job `postgres-smoke` في الـ CI. ملفات Docker نفسها لسه ما اتبنتش في CI ولا اتجربت على Docker حقيقي (مفيش Docker runner). جربها على جهاز فيه Docker قبل أول عميل.
 
 ## الخطوات
 
@@ -58,13 +58,10 @@ docker compose run --rm api python -m app.safe_upgrade   # نسخة احتياط
 docker compose up -d --build
 ```
 
-تعديلات الجداول بقت بـ Alembic (`backend/migrations`، شوف docs/migrations.md). أمر `safe_upgrade` بياخد نسخة احتياطية قبل أي ترحيل، وبيقف من غير ما يغير حاجة لو الترحيل فشل، وقاعدة قديمة من قبل Alembic بتتعلّم baseline الأول. شغّله قبل `up` في كل تحديث (الاختبار `tests/test_safe_upgrade.py`).
+تعديلات الجداول بقت بـ Alembic (`backend/migrations`، شوف docs/migrations.md). أمر `safe_upgrade` بياخد نسخة احتياطية قبل أي ترحيل، وبيقف من غير ما يغير حاجة لو الترحيل فشل، وقاعدة قديمة من قبل Alembic بتتعلّم baseline الأول. شغّله قبل `up` في كل تحديث (الاختبار `tests/test_safe_upgrade.py`). الـ API **مش** بيشغّل migrations لوحده عند الإقلاع.
 
 ## ملاحظات
 
 - الـ API بيشتغل worker واحد افتراضيا (`WEB_CONCURRENCY=1`). زوّدها بس مع PostgreSQL.
 - الـ healthcheck: `GET /api/health` بيرجع 200 لو قاعدة البيانات شغالة و503 لو لا.
 
-## تحديث النسخة وتعديلات قاعدة البيانات
-
-قبل `docker compose up -d --build` بنسخة جديدة شغّل `docker compose run --rm api python -m app.safe_upgrade` (بياخد نسخة احتياطية الأول ويقف من غير ما يمسح حاجة لو في بيانات تكسر قاعدة جديدة). الـ API مش بيشغل migrations لوحده. التفاصيل في [migrations.md](migrations.md).

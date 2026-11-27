@@ -3,7 +3,7 @@
 ## المتطلبات
 
 - Python 3.11 أو أحدث
-- Node.js 20 أو أحدث
+- Node.js 20.19 أو أحدث (أو 22.12+) — ده اللي Vite 8 بيطلبه
 - Git
 
 ## أول مرة: نزّل المشروع (clone)
@@ -31,7 +31,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 # Terminal 2: الـ Frontend على http://localhost:5173
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -68,7 +68,7 @@ python scripts/go_live_check.py
 cd backend
 pip install -r requirements-dev.txt
 # كل ملف اختبار في process لوحده (زي الـ CI)، لأن كل ملف بيجهز قاعدة بيانات مؤقتة قبل ما يستورد التطبيق
-for f in tests/test_*.py; do python -m pytest "$f" -q || break; done
+for f in tests/test_*.py; do python -m pytest "$f" -q || exit 1; done   # أو: ./scripts/verify.sh من جذر الريبو
 ```
 
 الواجهة: `cd frontend && npm run build && npm run test`.
@@ -114,7 +114,7 @@ git pull origin main
 ### قواعد الريبو ده
 
 - ممنوع الـ push المباشر على `main`؛ الشغل كله PRs صغيرة.
-- الـ CI (اختبارات backend + build frontend) لازم يبقى أخضر قبل الدمج.
+- الـ CI (لينت ruff + اختبارات backend + build وتيستات الواجهة + e2e + الدخان على PostgreSQL) لازم يبقى أخضر قبل الدمج.
 - ممنوع force push.
 - حدّث الـ branch بتاعك من main باستمرار (`git pull origin main` وانت عليه) عشان تقلل التعارضات.
 
