@@ -2,7 +2,7 @@
 // Logs in as admin (demo data), switches UI to Arabic, opens Settings, screenshots.
 import { chromium } from '@playwright/test';
 
-const out = process.argv[2] || '/downloads/shot.png';
+const out = process.argv[2] || './shot.png';
 const waitText = process.argv[3] || null;
 const scrollText = process.argv[4] || null;
 
@@ -17,7 +17,7 @@ await page.goto('http://localhost:5173/', { waitUntil: 'networkidle' });
 
 // login as admin
 await page.locator('input[type="text"]').first().fill('admin');
-await page.locator('input[type="password"]').first().fill('admin123');
+await page.locator('input[type="password"]').first().fill(process.env.PHARMACORE_QA_PASSWORD || 'admin123');
 await page.locator('button[type="submit"]').first().click();
 await page.waitForLoadState('networkidle');
 

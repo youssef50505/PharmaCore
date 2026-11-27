@@ -47,6 +47,8 @@ export async function apiRequest<T = any>(
     } else if (code === 'session_locked') {
       // keep the token and the screen state (cart!): the lock screen takes over until the person unlocks
       window.dispatchEvent(new Event('pharmacore:session-locked'));
+    } else if (token && getStoredToken() !== token) {
+      // a request sent with the previous person's token (in flight during a user switch) must not sign the new person out
     } else {
       setStoredToken(null);
       window.dispatchEvent(new Event('pharmacore:unauthorized'));
