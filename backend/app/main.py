@@ -133,19 +133,25 @@ async def lifespan(app: FastAPI):
         "sqlite" if IS_SQLITE else "postgresql",
         os.getenv("PHARMACORE_DEMO_DATA", "1"),
         len(allowed_origins),
-        "on" if IS_SQLITE else "off",
+        "on",
     )
     for warning in deployment_warnings(IS_SQLITE, _demo_enabled(), allowed_origins):
         logger.warning("CONFIG WARNING: %s", warning)
-    scheduler = asyncio.create_task(_backup_scheduler()) if IS_SQLITE else None
+    scheduler = asyncio.create_task(_backup_scheduler())  # self-gating: PostgreSQL needs pg_dump installed
     sweeper = asyncio.create_task(_session_sweeper()) if SESSION_SWEEP_SECONDS > 0 else None
     try:
         yield
     finally:
-        if scheduler:
-            scheduler.cancel()
-        if sweeper:
-            sweeper.cancel()
+        # Graceful shutdown: stop the background loops, wait for them to actually finish (a backup
+        # tick running in a worker thread is not abandoned half way by the cancel), then release
+        # every pooled database connection.
+        background = [t for t in (scheduler, sweeper) if t]
+        for task in background:
+            task.cancel()
+        if background:
+            await asyncio.gather(*background, return_exceptions=True)
+        engine.dispose()
+        logger.info("PharmaCore stopped cleanly")
 
 
 app = FastAPI(

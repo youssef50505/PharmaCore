@@ -142,13 +142,29 @@ def live_sqlite_path() -> Optional[Path]:
 
 
 def consistent_backup(src_path: Path, dst_path: Path) -> None:
-    """100% consistent, WAL-safe SQLite snapshot using the native SQLite Online Backup API."""
+    """100% consistent, WAL-safe SQLite snapshot using the native SQLite Online Backup API.
+
+    Written to a side file and moved into place with os.replace, so dst_path is either the old
+    file or the complete new one, never half written (a crash or a full disk mid-copy used to
+    leave a truncated snapshot that listed as a valid backup, or a half-restored live database).
+    """
+    dst_path = Path(dst_path)
+    tmp = dst_path.with_name(dst_path.name + ".partial")
     src_conn = sqlite3.connect(str(src_path), timeout=30)
-    dst_conn = sqlite3.connect(str(dst_path), timeout=30)
     try:
-        src_conn.backup(dst_conn)
+        dst_conn = sqlite3.connect(str(tmp), timeout=30)
+        try:
+            src_conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+        os.replace(tmp, dst_path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
     finally:
-        dst_conn.close()
         src_conn.close()
 
 
