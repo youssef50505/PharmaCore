@@ -30,14 +30,14 @@ export const WhoIsOn: React.FC = () => {
         .catch(() => {});
     load();
     const id = setInterval(load, 30_000);
-    // refresh right away when sessions change (shift close, switch, lock, logout)
+    // refresh right away when sessions change (shift close, switch, logout).
+    // Do NOT listen for pharmacore:session-locked here: a locked session makes this very
+    // call 401, apiRequest re-dispatches that event, and the listener would re-trigger itself forever.
     window.addEventListener('pharmacore:sessions-changed', load);
-    window.addEventListener('pharmacore:session-locked', load);
     return () => {
       alive = false;
       clearInterval(id);
       window.removeEventListener('pharmacore:sessions-changed', load);
-      window.removeEventListener('pharmacore:session-locked', load);
     };
   }, [cfg.on, user]);
 
