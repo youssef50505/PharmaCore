@@ -1528,13 +1528,10 @@ def export_report(
             rows = [r[:6] for r in rows]
             money_cols, text_cols = [], [2, 3]
     elif report_type == "financial":
-        expenses = (
-            db.query(Expense)
-            .options(joinedload(Expense.branch))
-            .filter(Expense.category != "supplier_payment")
-            .order_by(Expense.expense_date.desc())
-            .all()
-        )
+        eq = db.query(Expense).options(joinedload(Expense.branch)).filter(Expense.category != "supplier_payment")
+        if branch_id:
+            eq = eq.filter(Expense.branch_id == branch_id)
+        expenses = eq.order_by(Expense.expense_date.desc()).all()
         headers = ["Date", "Branch", "Category", "Description", "Method", "Amount (EGP)"]
         money_cols, text_cols = [5], [0]
         rows = [

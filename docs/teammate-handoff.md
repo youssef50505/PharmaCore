@@ -199,6 +199,15 @@ Shared fix already on main: `apiRequest` times out, passes caller aborts through
 - `new Date().toISOString().slice(0, 10)` (or `.slice(0, 7)`) gives the UTC day. In Egypt (UTC+2, UTC+3 in summer time) it returns yesterday between 00:00 and 02:00/03:00, and the previous month on the 1st. Use `localIsoDate()` / `localIsoMonth()` from `frontend/src/localDate.ts`. Already fixed on the Reports page. Still present in: `AdvancesPage.tsx` (advance_date default), `EmployeesPage.tsx` (today), `HoursPage.tsx` (default month, so the hours page opens on last month during the first hours of the 1st), `MedicinesPage.tsx` and `SuppliersPage.tsx` (expiry defaults, harmless).
 - Analytics `most_sold` / `least_sold` / category `units` add `SaleItem.quantity` across units, so a tablet sale counts like a whole box. Ranking is skewed toward loose-tablet products. Needs a decision on the unit shown (boxes plus loose tablets, as the product movement card does).
 
+## Medicines CSV import: 500 errors and bad values (data-transfer bug hunt, read-only, not fixed)
+`POST /api/medicines/import/csv` in `backend/app/routers/core.py` (`import_medicines_csv`). Reproduced on a fresh sqlite DB with the owner token:
+- Same barcode twice in one file: the lookup `db.query(Medicine).filter(barcode == ...)` does not see the first row (the session has autoflush off), so both rows are added and the commit raises `IntegrityError`. The client gets an unhandled 500 and nothing is imported. Fix: remember barcodes already seen in the file (dict barcode -> Medicine) and update that object, or `db.flush()` after each add.
+- `purchase_price` = `nan`: `float("nan")` passes the `< 0` check, then the commit fails with a NOT NULL `IntegrityError` (500). Fix: reject with `math.isfinite`.
+- `selling_price` = `inf`: accepted, returns 200 and stores infinity. Same `math.isfinite` fix.
+- One query per row (`.first()` inside the loop): a 5 MB file is tens of thousands of queries. Fix: load existing barcodes once with `WHERE barcode IN (...)`.
+- The size check runs after `await file.read()`, so the whole upload is in memory before the 5 MB check. Low risk behind a proxy limit, but a streaming read with a cap is safer.
+- Updating an existing medicine skips `strip()` on `name_ar` / `active_ingredient` fallbacks only when the cell is empty; fine. Errors give a row number, which is good; keep that.
+
 ## Found by the backup/upload review (teammate area: medicines CSV import, `POST /api/medicines/import/csv`)
 - The upload is read fully (`await file.read()`) before the 5 MB check, so a huge body is held in memory first. Read in chunks or cap with a Content-Length/body limit (Caddy already caps /api at 20 MB).
 - `float()` accepts `nan` and `inf`, and they pass the `< 0` checks, so a CSV can store a NaN or infinite price. Reject non-finite values.
