@@ -164,6 +164,7 @@
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
 | `GET /api/setup/state` / `POST /api/setup/bootstrap` | معالج الإعداد الأول (مرة واحدة على قاعدة فاضية) | عام |
+| `POST /api/admin/reset-demo-data` | استعادة بيانات الديمو (403 لو الديمو مقفول) | admin |
 | `PUT /api/payroll/bonus` | بونص شهري يدوي | admin |
 | `GET /api/payroll/payslips` | قسيمة مرتب PDF أو `fmt=xlsx` | admin |
 | `GET /api/users/{id}/salary-history` | تاريخ المرتب | admin |
@@ -175,4 +176,10 @@
 | `GET /api/reports/profit-loss` (+ `/export`) | أرباح وخسائر شهرية | admin |
 | `GET /api/kpi/owner` | مؤشرات المالك | admin |
 | `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة | admin |
+
+## إضافات (#255 - )
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/kpi/owner-digest` | موجز المالك اليومي/الأسبوعي: مبيعات ومقارنة، فرق الدرج، نواقص، صلاحيات، موافقات معلقة (`period=daily|weekly`) | admin |
 
