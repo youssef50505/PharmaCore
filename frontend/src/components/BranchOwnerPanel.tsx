@@ -108,11 +108,11 @@ export const BranchOwnerPanel: React.FC<{ branch: BranchItem; onClose: () => voi
           className="mt-5 pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm"
           onSubmit={(e) => { e.preventDefault(); patch(form, ar ? 'تم حفظ بيانات الفرع' : 'Branch saved'); }}
         >
-          <input aria-label={ar ? 'اسم الفرع (إنجليزي)' : 'Branch Name (EN)'} required value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-          <input aria-label={ar ? 'اسم الفرع (عربي)' : 'Branch Name (AR)'} required value={form.name_ar} onChange={(e) => setForm({ ...form, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-          <input aria-label={ar ? 'العنوان' : 'Address'} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-          <input aria-label={ar ? 'التليفون' : 'Phone'} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-          <input aria-label={ar ? 'مدير الفرع' : 'Branch Manager'} value={form.manager_name} onChange={(e) => setForm({ ...form, manager_name: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 sm:col-span-2" />
+          <input maxLength={120} aria-label={ar ? 'اسم الفرع (إنجليزي)' : 'Branch Name (EN)'} required value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+          <input maxLength={120} aria-label={ar ? 'اسم الفرع (عربي)' : 'Branch Name (AR)'} required value={form.name_ar} onChange={(e) => setForm({ ...form, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+          <input maxLength={255} aria-label={ar ? 'العنوان' : 'Address'} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+          <input maxLength={40} inputMode="tel" aria-label={ar ? 'التليفون' : 'Phone'} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+          <input maxLength={120} aria-label={ar ? 'مدير الفرع' : 'Branch Manager'} value={form.manager_name} onChange={(e) => setForm({ ...form, manager_name: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 sm:col-span-2" />
           <div className="sm:col-span-2 flex justify-between pt-1">
             {!branch.is_main ? (
               <button

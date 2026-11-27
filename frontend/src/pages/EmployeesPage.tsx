@@ -605,7 +605,7 @@ export const EmployeesPage: React.FC = () => {
             <div className="mt-5 pt-4 border-t border-slate-100">
               <h4 className="font-bold text-sm mb-2">{ar ? 'تاريخ المرتب (للمالك فقط)' : 'Salary history (owner only)'}</h4>
               <div className="grid grid-cols-[1fr_1fr_auto] gap-2 mb-3 text-sm">
-                <input type="number" min={0} step={50} aria-label={ar ? 'المرتب الجديد' : 'New salary'} placeholder={ar ? 'المرتب الجديد' : 'New salary'} value={salaryForm.salary} onChange={(e) => setSalaryForm({ ...salaryForm, salary: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+                <input max={100000000} inputMode="decimal" type="number" min={0} step={50} aria-label={ar ? 'المرتب الجديد' : 'New salary'} placeholder={ar ? 'المرتب الجديد' : 'New salary'} value={salaryForm.salary} onChange={(e) => setSalaryForm({ ...salaryForm, salary: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
                 <input maxLength={255} aria-label={ar ? 'السبب' : 'Reason'} placeholder={ar ? 'السبب' : 'Reason'} value={salaryForm.reason} onChange={(e) => setSalaryForm({ ...salaryForm, reason: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
                 <button type="button" onClick={saveSalary} className="px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل' : 'Record'}</button>
               </div>
@@ -648,7 +648,7 @@ export const EmployeesPage: React.FC = () => {
                   <span className="text-[11px] text-slate-500 shrink-0">{ar ? 'ساعة' : 'hrs'}</span>
                 </div>
               ) : (
-                <input aria-label={ar ? 'ملاحظة' : 'Note'} placeholder={ar ? 'ملاحظة' : 'Note'} value={leaveForm.note} onChange={(e) => setLeaveForm({ ...leaveForm, note: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+                <input maxLength={255} aria-label={ar ? 'ملاحظة' : 'Note'} placeholder={ar ? 'ملاحظة' : 'Note'} value={leaveForm.note} onChange={(e) => setLeaveForm({ ...leaveForm, note: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               )}
               <button type="submit" className="col-span-2 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل إجازة' : 'Add leave'}</button>
             </form>
@@ -710,10 +710,10 @@ export const EmployeesPage: React.FC = () => {
               <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-              <input required aria-label={ar ? 'اسم المستخدم' : 'Username'} placeholder={ar ? 'اسم المستخدم *' : 'Username *'} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={60} required aria-label={ar ? 'اسم المستخدم' : 'Username'} placeholder={ar ? 'اسم المستخدم *' : 'Username *'} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required type="password" aria-label={ar ? 'كلمة المرور' : 'Password'} placeholder={ar ? 'كلمة المرور *' : 'Password *'} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input required aria-label={ar ? 'الاسم بالكامل (EN)' : 'Full Name (EN)'} placeholder={ar ? 'الاسم بالكامل (EN) *' : 'Full Name (EN) *'} value={form.full_name_en} onChange={(e) => setForm({ ...form, full_name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input required aria-label="الاسم بالكامل (AR)" placeholder="الاسم بالكامل (AR) *" value={form.full_name_ar} onChange={(e) => setForm({ ...form, full_name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={120} required aria-label={ar ? 'الاسم بالكامل (EN)' : 'Full Name (EN)'} placeholder={ar ? 'الاسم بالكامل (EN) *' : 'Full Name (EN) *'} value={form.full_name_en} onChange={(e) => setForm({ ...form, full_name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={120} required aria-label="الاسم بالكامل (AR)" placeholder="الاسم بالكامل (AR) *" value={form.full_name_ar} onChange={(e) => setForm({ ...form, full_name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <div className="col-span-2">
                 <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} aria-label={ar ? 'الدور' : 'Role'} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
                   {ROLE_ORDER.map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
@@ -723,9 +723,9 @@ export const EmployeesPage: React.FC = () => {
               <select value={form.branch_id} onChange={(e) => setForm({ ...form, branch_id: Number(e.target.value) })} aria-label={ar ? 'الفرع' : 'Branch'} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
-              <input type="number" aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input aria-label={ar ? 'التليفون' : 'Phone'} placeholder={ar ? 'التليفون' : 'Phone'} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input aria-label={ar ? 'مواعيد الشفت' : 'Shift Schedule'} placeholder={ar ? 'مواعيد الشفت' : 'Shift Schedule'} value={form.shift_schedule} onChange={(e) => setForm({ ...form, shift_schedule: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input max={100000000} inputMode="decimal" type="number" aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={40} inputMode="tel" aria-label={ar ? 'التليفون' : 'Phone'} placeholder={ar ? 'التليفون' : 'Phone'} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={120} aria-label={ar ? 'مواعيد الشفت' : 'Shift Schedule'} placeholder={ar ? 'مواعيد الشفت' : 'Shift Schedule'} value={form.shift_schedule} onChange={(e) => setForm({ ...form, shift_schedule: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <select value={form.weekly_off} onChange={(e) => setForm({ ...form, weekly_off: e.target.value })} title={ar ? 'الإجازة الأسبوعية' : 'Weekly day off'} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {WEEK_DAYS.map((d) => <option key={d.en} value={d.en}>{ar ? `الإجازة: ${d.ar}` : `Day off: ${d.en}`}</option>)}
               </select>

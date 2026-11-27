@@ -112,7 +112,7 @@ export const ShiftsPage: React.FC = () => {
             <div className="flex items-end gap-3 flex-wrap">
               <label className="text-xs text-slate-500">
                 {ar ? 'الكاش في الدرج عند الفتح (ج.م)' : 'Cash in the drawer at opening (EGP)'}
-                <input type="number" min={0} step="0.01" value={opening} onChange={(e) => setOpening(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
+                <input max={100000000} inputMode="decimal" type="number" min={0} step="0.01" value={opening} onChange={(e) => setOpening(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
               </label>
               <button disabled={busy} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: Number(opening || 0), branch_id: cur?.branch_id, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
                 <PlayCircle className="w-4 h-4" />{ar ? 'فتح الشفت' : 'Open shift'}
@@ -218,7 +218,7 @@ export const ShiftsPage: React.FC = () => {
                 </label>
                 <label className="text-xs text-slate-500">
                   {ar ? 'المعدود للتسليم (ج.م)' : 'Drawer count to hand over (EGP)'}
-                  <input type="number" min={0} step="0.01" value={handCounted} onChange={(e) => setHandCounted(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-40" />
+                  <input max={100000000} inputMode="decimal" type="number" min={0} step="0.01" value={handCounted} onChange={(e) => setHandCounted(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-40" />
                 </label>
                 <button
                   disabled={busy || handCounted === '' || !handTo}
@@ -257,7 +257,7 @@ export const ShiftsPage: React.FC = () => {
                   {Object.keys(coCats).map((k) => <option key={k} value={k}>{ar ? coCats[k][1] : coCats[k][0]}</option>)}
                 </select>
                 <input aria-label={ar ? 'سبب المصروف' : 'Cash-out description'} placeholder={ar ? 'السبب (مثلا فاتورة كهرباء)' : 'Reason (e.g. electricity bill)'} value={co.description} maxLength={255} onChange={(e) => setCo({ ...co, description: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs flex-1 min-w-[160px]" />
-                <input aria-label={ar ? 'مبلغ المصروف' : 'Cash-out amount'} type="number" min={0} step="0.01" placeholder={ar ? 'المبلغ' : 'Amount'} value={co.amount} onChange={(e) => setCo({ ...co, amount: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-28" />
+                <input max={1000000} inputMode="decimal" aria-label={ar ? 'مبلغ المصروف' : 'Cash-out amount'} type="number" min={0} step="0.01" placeholder={ar ? 'المبلغ' : 'Amount'} value={co.amount} onChange={(e) => setCo({ ...co, amount: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-28" />
                 <input aria-label={ar ? 'رقم الإيصال' : 'Receipt no.'} placeholder={ar ? 'رقم الإيصال' : 'Receipt no.'} value={co.reference_no} maxLength={80} onChange={(e) => setCo({ ...co, reference_no: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-32" />
                 <button
                   disabled={busy || co.description.trim().length < 3 || !(Number(co.amount) > 0)}
@@ -280,7 +280,7 @@ export const ShiftsPage: React.FC = () => {
                       {isOwner ? (
                         <>
                           <button disabled={busy} onClick={() => act(() => apiRequest(`/api/cash-out-requests/${r.id}/approve`, { method: 'POST' }), ar ? 'اتوافق على المصروف' : 'Approved')} className="px-3 py-1 rounded-lg bg-teal-700 text-white font-bold cursor-pointer">{ar ? 'موافقة' : 'Approve'}</button>
-                          <input aria-label={ar ? 'سبب الرفض' : 'Reject reason'} placeholder={ar ? 'سبب الرفض' : 'Reason'} value={rejectNote[r.id] || ''} onChange={(e) => setRejectNote({ ...rejectNote, [r.id]: e.target.value })} className="px-2 py-1 rounded-lg border border-slate-200 w-28" />
+                          <input maxLength={255} aria-label={ar ? 'سبب الرفض' : 'Reject reason'} placeholder={ar ? 'سبب الرفض' : 'Reason'} value={rejectNote[r.id] || ''} onChange={(e) => setRejectNote({ ...rejectNote, [r.id]: e.target.value })} className="px-2 py-1 rounded-lg border border-slate-200 w-28" />
                           <button disabled={busy || (rejectNote[r.id] || '').trim().length < 3} onClick={() => act(() => apiRequest(`/api/cash-out-requests/${r.id}/reject`, { method: 'POST', body: JSON.stringify({ note: rejectNote[r.id] }) }), ar ? 'اترفض المصروف' : 'Rejected')} className="px-3 py-1 rounded-lg bg-rose-600 disabled:opacity-50 text-white font-bold cursor-pointer">{ar ? 'رفض' : 'Reject'}</button>
                         </>
                       ) : (
@@ -316,7 +316,7 @@ export const ShiftsPage: React.FC = () => {
               <div className="flex gap-3 flex-wrap items-end">
                 <label className="text-xs text-slate-500">
                   {ar ? 'الكاش المعدود (ج.م)' : 'Counted cash (EGP)'}
-                  <input type="number" min={0} step="0.01" value={counted} onChange={(e) => setCounted(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
+                  <input max={100000000} inputMode="decimal" type="number" min={0} step="0.01" value={counted} onChange={(e) => setCounted(e.target.value)} className="block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
                 </label>
                 <label className="text-xs text-slate-500 flex-1 min-w-[180px]">
                   {ar ? 'ملاحظات' : 'Notes'}

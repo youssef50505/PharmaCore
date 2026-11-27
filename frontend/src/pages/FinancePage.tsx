@@ -221,9 +221,9 @@ export const FinancePage: React.FC = () => {
               <option value="marketing">{tr('Marketing', 'تسويق')}</option>
               <option value="other">{tr('Other', 'أخرى')}</option>
             </select>
-            <input required aria-label={tr('Description', 'الوصف')} placeholder={tr('Description *', 'الوصف *')} value={expForm.description} onChange={(e) => setExpForm({ ...expForm, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+            <input maxLength={255} required aria-label={tr('Description', 'الوصف')} placeholder={tr('Description *', 'الوصف *')} value={expForm.description} onChange={(e) => setExpForm({ ...expForm, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
             <div className="grid grid-cols-2 gap-2">
-              <input required aria-label={tr('Amount', 'المبلغ')} type="number" step="0.01" min={1} value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input max={100000000} inputMode="decimal" required aria-label={tr('Amount', 'المبلغ')} type="number" step="0.01" min={1} value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <select aria-label={tr('Payment method', 'طريقة الدفع')} value={expForm.payment_method} onChange={(e) => setExpForm({ ...expForm, payment_method: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 <option value="cash">{tr('Cash', 'كاش')}</option>
                 <option value="bank_transfer">{tr('Bank Transfer', 'تحويل بنكي')}</option>
