@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { formatNum } from '../i18n';
 import { Clock, LogIn, LogOut } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
@@ -171,9 +172,9 @@ export const HoursPage: React.FC = () => {
                   <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>{e.schedule_known ? e.absent_count : '-'}</td>
                   {e.total_pay !== undefined && (
                     <td className="px-4 py-2 text-end font-semibold whitespace-nowrap" title={`${ar ? 'أساسي' : 'regular'}: ${e.regular_pay} + ${ar ? 'إضافي' : 'overtime'}: ${e.overtime_pay} (${e.overtime_paid_hours}${ar ? 'س' : 'h'} × ${e.overtime_multiplier})`}>
-                      {Math.round(e.total_pay).toLocaleString()}
-                      {e.overtime_paid_hours > 0 && <div className="text-[10px] font-normal text-emerald-700">+{e.overtime_pay.toLocaleString()} {ar ? 'إضافي' : 'OT'}</div>}
-                      {e.month_sales !== undefined && <div className="text-[10px] font-normal text-slate-500">{ar ? 'مبيعات الشهر' : 'Month sales'}: {Math.round(e.month_sales).toLocaleString()}</div>}
+                      {formatNum(e.total_pay, lang)}
+                      {e.overtime_paid_hours > 0 && <div className="text-[10px] font-normal text-emerald-700">+{formatNum(e.overtime_pay, lang, 2)} {ar ? 'إضافي' : 'OT'}</div>}
+                      {e.month_sales !== undefined && <div className="text-[10px] font-normal text-slate-500">{ar ? 'مبيعات الشهر' : 'Month sales'}: {formatNum(e.month_sales, lang)}</div>}
                       {e.bonus_amount !== undefined && (
                         <div className="text-[10px] font-normal text-violet-700 flex items-center justify-end gap-1">
                           <span>{ar ? 'بونص' : 'Bonus'}</span>
@@ -201,12 +202,12 @@ export const HoursPage: React.FC = () => {
                   )}
                   {e.advance_deduction !== undefined && (
                     <td className={`px-4 py-2 text-end whitespace-nowrap ${e.advance_deduction ? 'text-rose-700 font-semibold' : 'text-slate-400'}`} title={e.advance_outstanding ? `${ar ? 'المتبقي' : 'Outstanding'}: ${e.advance_outstanding}` : ''}>
-                      {e.advance_deduction ? `-${Math.round(e.advance_deduction).toLocaleString()}` : '-'}
-                      {e.advance_outstanding > 0 && <div className="text-[10px] font-normal text-slate-500">{ar ? 'متبقي' : 'left'} {Math.round(e.advance_outstanding).toLocaleString()}</div>}
+                      {e.advance_deduction ? `-${formatNum(e.advance_deduction, lang)}` : '-'}
+                      {e.advance_outstanding > 0 && <div className="text-[10px] font-normal text-slate-500">{ar ? 'متبقي' : 'left'} {formatNum(e.advance_outstanding, lang)}</div>}
                     </td>
                   )}
                   {e.pay_after_advances !== undefined && (
-                    <td className="px-4 py-2 text-end font-bold whitespace-nowrap">{Math.round(e.pay_after_advances).toLocaleString()}</td>
+                    <td className="px-4 py-2 text-end font-bold whitespace-nowrap">{formatNum(e.pay_after_advances, lang)}</td>
                   )}
                 </tr>
               ))}

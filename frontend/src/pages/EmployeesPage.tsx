@@ -1,3 +1,4 @@
+import { formatNum } from '../i18n';
 import React, { useEffect, useState } from 'react';
 import { DialogBox } from '../components/DialogBox';
 import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil, IdCard } from 'lucide-react';
@@ -363,7 +364,7 @@ export const EmployeesPage: React.FC = () => {
             <div className="p-3 border-b border-slate-100 flex items-center gap-2 font-bold text-sm">
               <Icon className="w-4 h-4 text-teal-700" />
               {ar ? sec.ar : sec.en}
-              <span className="text-xs font-normal text-slate-400">({list.length})</span>
+              <span className="text-xs font-normal text-slate-400">({formatNum(list.length, ar ? 'ar' : 'en')})</span>
             </div>
             {list.length === 0 ? (
               <div className="p-4 text-xs text-slate-400">{ar ? 'لا يوجد موظفون حتى الآن' : 'No employees yet'}</div>
