@@ -143,7 +143,7 @@ All pharmacy data lives in the Windows user profile outside the program install 
 ### Setting Up LAN Multi-POS Mode
 
 1. **Provision the Pharmacy Server PC**:
-   - Deploy FastAPI + PostgreSQL 16 on the main pharmacy PC (recommended: Docker Compose per [Docker deployment](../deployment-docker.md), or native Windows PostgreSQL 16 + FastAPI service).
+   - Run `deploy/lan/setup-server.ps1` (see [lan-multi-pos.md](lan-multi-pos.md)), or deploy FastAPI + PostgreSQL 16 on the main pharmacy PC (alternatives: Docker Compose per [Docker deployment](../deployment-docker.md), or native Windows PostgreSQL 16 + FastAPI service).
    - Assign a **static LAN IP** (or router DHCP reservation), e.g., `192.168.1.100`.
    - Allow inbound **TCP port `8000`** in Windows Defender Firewall scoped to the **Private** network profile only (never expose raw port `8000` to Public networks).
    - Ensure Windows Time (NTP) is synchronized across the server and all POS terminals so shift and invoice timestamps match (`PHARMACORE_TZ=Africa/Cairo`; see [env-vars.md](../env-vars.md)).
