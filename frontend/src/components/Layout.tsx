@@ -23,6 +23,7 @@ import {
   KeyRound,
   ArrowLeftRight,
   Hash,
+  FileText,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest } from '../api';
@@ -52,6 +53,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'finance', icon: Wallet, labelKey: 'nav_finance' },
   { id: 'employees', icon: UserCog, labelKey: 'nav_employees' },
   { id: 'reports', icon: BarChart3, labelKey: 'nav_reports' },
+  { id: 'digest', icon: FileText, labelKey: 'nav_digest' },
   { id: 'notifications', icon: Bell, labelKey: 'nav_notifications' },
   { id: 'barcodes', icon: QrCode, labelKey: 'nav_barcodes' },
   { id: 'branches', icon: Building2, labelKey: 'nav_branches' },

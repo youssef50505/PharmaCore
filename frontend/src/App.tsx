@@ -14,6 +14,7 @@ import { CustomersPage } from './pages/CustomersPage';
 import { FinancePage } from './pages/FinancePage';
 import { EmployeesPage } from './pages/EmployeesPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { OwnerDigestPage } from './pages/OwnerDigestPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { BarcodeStudioPage } from './pages/BarcodeStudioPage';
 import { BranchesPage } from './pages/BranchesPage';
@@ -80,6 +81,8 @@ const AppRouter: React.FC = () => {
         return <EmployeesPage />;
       case 'reports':
         return <ReportsPage />;
+      case 'digest':
+        return <OwnerDigestPage />;
       case 'notifications':
         return <NotificationsPage />;
       case 'barcodes':
