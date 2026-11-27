@@ -4,6 +4,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGri
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { formatPct } from '../i18n';
+import { DailyClosing } from '../components/DailyClosing';
 
 export const FinancePage: React.FC = () => {
   const { lang, pick, money, branches, selectedBranchId, notify } = useApp();
@@ -82,6 +83,7 @@ export const FinancePage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <DailyClosing />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
           {[7, 30, 90, 365].map((d) => (
