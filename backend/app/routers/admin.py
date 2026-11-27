@@ -6,7 +6,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -2272,11 +2272,15 @@ def export_audit_logs(
     branch_id: Optional[int] = Query(default=None),
     session_id: Optional[int] = Query(default=None),
     limit: int = Query(default=5000, ge=1, le=20000),
+    request: Request = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
     _guard: None = Depends(export_guard_dependency)):
     """Download the audit trail (same filters as the viewer) as CSV or Excel. Admin only."""
     logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None, session_id).limit(limit).all()
+    # Reading the audit trail in bulk is itself worth a trace (who, which format, how many rows).
+    log_audit(db, "AUDIT_LOG_EXPORTED", "system", "", f"{current_user.username} exported the audit log as {fmt}: {len(logs)} rows", user=current_user, request=request)
+    db.commit()
     ar = lang == "ar"
     sev_labels = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
     headers = (

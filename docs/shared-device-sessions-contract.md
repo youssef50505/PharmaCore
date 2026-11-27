@@ -79,3 +79,7 @@ All need a Bearer token. Errors are JSON `{detail}`.
 - Mirrored attendance rows are rebuilt on every sync, so their ids change. Do not deep-link them; use `session_id`.
 - Segment ending exactly at 00:00 produces no row on the next day.
 - Corrections: `POST /api/sessions/{id}/correct` (Lane E). `PUT /api/attendance/{id}` answers 409 `session_row_use_sessions_correct` for session rows.
+
+## Known limit: activity is reported by the browser
+
+The idle lock and the lock-time `last_activity_at` come from the client (heartbeats and the value sent on lock). The server bounds them (never before the session start, never after now, forgotten sessions are flagged `needs_review`), but a modified client could claim activity it did not have and so inflate counted hours. Detecting real activity on the server is not done on purpose; the owner reviews unusual hours in the session reports.
