@@ -5,7 +5,7 @@
 #   F401 استيرادات غير مستخدمة (40 موضع)، F541 (1)، F601 مفتاح قاموس مكرر (1، قيمته نفسها —
 #   تجميلي في admin.py:972). تتفعل بعد ما مالكو الملفات ينضفوها.
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 extend-exclude = ["frontend", "data", "backups"]
 
 [tool.ruff.lint]

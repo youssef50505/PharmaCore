@@ -233,7 +233,7 @@ export const DashboardPage: React.FC = () => {
                       <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 uppercase">{pmLabel(tx.payment_method)}</span>
                     </td>
                     <td className="px-4 py-3 text-end font-bold text-slate-900">{money(tx.total_amount)}</td>
-                    <td className="px-4 py-3 text-end text-xs text-slate-500">{new Date(tx.created_at).toLocaleDateString()}</td>
+                    <td className="px-4 py-3 text-end text-xs text-slate-500">{formatDate(tx.created_at, lang)}</td>
                   </tr>
                 ))}
                 {(!data?.recent_transactions || data.recent_transactions.length === 0) && (
@@ -521,7 +521,7 @@ export const DashboardPage: React.FC = () => {
                     </td>
                     <td className="px-4 py-3 text-end font-bold text-slate-900">{money(tx.total_amount)}</td>
                     <td className="px-4 py-3 text-end text-xs text-slate-500">
-                      {new Date(tx.created_at).toLocaleDateString()}
+                      {formatDate(tx.created_at, lang)}
                     </td>
                   </tr>
                 ))}

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import update
 from sqlalchemy.orm import Session, joinedload
 
+from .. import clock
 from ..database import WRITE_LOCK, get_db
 from datetime import date
 from ..models import Customer, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement, User
@@ -230,7 +231,7 @@ def create_return_invoice(
                 if not batch or batch.medicine_id != med.id or batch.branch_id != branch_id:
                     raise HTTPException(status_code=400, detail=f"That batch does not belong to {med.name_en} in this branch.")
             elif line.batch_number and line.expiry_date:
-                if line.expiry_date <= date.today():
+                if line.expiry_date <= clock.today():
                     raise HTTPException(status_code=400, detail=f"{med.name_en} is expired, it cannot go back to stock.")
                 batch = MedicineBatch(
                     medicine_id=med.id, branch_id=branch_id, batch_number=line.batch_number.strip(),
@@ -246,7 +247,7 @@ def create_return_invoice(
                 )
                 if not batch:
                     raise HTTPException(status_code=400, detail=f"{med.name_en} has no batch here. Give a batch number and expiry date.")
-            if batch.expiry_date and batch.expiry_date <= date.today():
+            if batch.expiry_date and batch.expiry_date <= clock.today():
                 raise HTTPException(status_code=400, detail=f"Batch {batch.batch_number} of {med.name_en} is expired, choose another batch.")
             plan.append((med, batch, unit, line.quantity, price, tpb))
 

@@ -19,3 +19,9 @@ Reviewed line by line on 2026-11-27. Method beyond reading: full upgrade, downgr
 | single head | yes | `alembic heads` returns one head (0012). Covered by `test_migrations.py`. | Clean |
 
 Left for a product decision: none.
+
+## Refactor (no behavior change)
+
+- 0011 and 0012 each carried a 50-line copy of the same `_convert` function, including an `if is_pg ... else ...` whose two branches were identical (dead code). Both now call `convert_money_columns` in `backend/app/migration_helpers.py`, split into small steps (existing columns, range check, rounding, PostgreSQL ALTER, SQLite batch).
+- 0006 and 0008 each had their own copy of the PostgreSQL constraint-name lookup. Both use `real_fk_name` from the same module.
+- Check: existing migration tests unchanged and green; up, down to 0001, up on SQLite and PostgreSQL with a seeded database gives identical row counts and money sums and zero schema drift.

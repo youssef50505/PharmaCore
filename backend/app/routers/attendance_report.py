@@ -16,6 +16,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from pydantic import BaseModel, Field
+from ..monthcheck import check_year_month
 from ..database import WRITE_LOCK, get_db
 from ..permissions import has_role
 from ..models import Attendance, Leave, PayrollBonus, PayrollMonthLock, Sale, SystemSetting, User, WorkSession
@@ -104,8 +105,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     """The attendance report computation, shared by the API endpoint and the payroll export."""
     today = clock.today()
     y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
-    if not 1 <= m <= 12 or not 2000 <= y <= 2100:
-        raise HTTPException(status_code=400, detail="Invalid month.")
+    check_year_month(y, m)
     first, last = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
     now = clock.now()
 

@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiDownload, apiRequest, setStoredToken } from './api';
 
+// these tests assert the Arabic client messages: the shared test setup pins English
+beforeEach(() => localStorage.setItem('pharmacore_lang', 'ar'));
+
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 describe('network resilience', () => {

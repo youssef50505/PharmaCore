@@ -76,6 +76,29 @@ describe('EmployeesPage staff management', () => {
     expect(puts).toHaveLength(0);
   });
 
+  it('reopening the leave dialog never shows leaves left over from the previous open', async () => {
+    setup(true);
+    const leave = { id: 5, user_id: 2, date_from: '2026-11-20', date_to: '2026-11-21', kind: 'vacation', hours: null, note: 'old-note-xyz' };
+    let leaveCalls = 0;
+    const base = (fetch as any).getMockImplementation();
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/leaves?')) {
+        leaveCalls += 1;
+        return leaveCalls === 1 ? Promise.resolve(json(200, [leave])) : Promise.resolve(json(500, { detail: 'boom' }));
+      }
+      return base(url, init);
+    }));
+    const open = await screen.findByRole('button', { name: 'Leave cashier' });
+    open.click();
+    await screen.findByText('old-note-xyz');
+    screen.getByRole('button', { name: 'Close' }).click();
+    await waitFor(() => expect(screen.queryByText('old-note-xyz')).not.toBeInTheDocument());
+    open.click();
+    await waitFor(() => expect(leaveCalls).toBe(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText('old-note-xyz')).not.toBeInTheDocument();
+  });
+
   it('hides role selects and the add button from non-managers', async () => {
     setup(false);
     await waitFor(() => expect(screen.getByText('Cash')).toBeInTheDocument());

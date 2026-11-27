@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
+from ..monthcheck import check_year_month
 from ..database import WRITE_LOCK, get_db
 from ..dedupe import pg_serialize
 from ..models import Attendance, Leave, RotaEntry, User
@@ -287,8 +288,7 @@ def compare_rows(db: Session, month: Optional[str], grace: int = 10) -> dict:
     check-in is absent. Only days up to now count toward 'scheduled so far' and the flags."""
     today = clock.today()
     y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
-    if not 1 <= m <= 12:
-        raise HTTPException(status_code=400, detail="Invalid month.")
+    check_year_month(y, m)
     first, last = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
     now = clock.now()
     entries = db.query(RotaEntry).options(joinedload(RotaEntry.user)).filter(RotaEntry.user_id.in_(

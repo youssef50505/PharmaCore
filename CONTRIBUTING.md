@@ -9,7 +9,7 @@
 3. CI must be green (backend tests, frontend build, vitest, e2e) before merging. The Vercel check can fail for commit-author permission reasons and is not a code problem, see [docs/deployment-vercel.md](docs/deployment-vercel.md).
 4. Every behaviour change comes with a test. Bug fixes come with a test that fails without the fix.
 5. Do not change repository settings, branch rules or automation as part of a code PR.
-6. Money: use `Decimal` helpers from `app/services.py`. A schema change on money columns needs owner approval first.
+6. Money: money columns are `Numeric` (`Money`/`Price` in `app/models.py`) and money maths goes through the `Decimal` helpers in `app/services.py`. A schema change on money columns needs owner approval first.
 7. Permissions: add rules in `app/permissions.py` only, never inline `if role == ...` in a router.
 8. Every user-visible string needs Arabic and English. Check the Arabic page in a real browser (RTL, digits, signs).
 
@@ -24,7 +24,7 @@ Short imperative sentence: `finance: add expense filters`. Prefix with the area.
 ## Run the checks locally
 
 ```bash
-cd backend && for f in tests/test_*.py; do python -m pytest "$f" -q || break; done
+cd backend && for f in tests/test_*.py; do python -m pytest "$f" -q || exit 1; done   # or: ./scripts/verify.sh
 cd ../frontend && npm run build && npm run test
 ```
 
