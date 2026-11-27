@@ -168,6 +168,7 @@ export type PageId =
   | 'barcodes'
   | 'branches'
   | 'security'
-  | 'settings';
+  | 'settings'
+  | 'digest';
 
 

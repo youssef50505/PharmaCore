@@ -159,3 +159,27 @@
 
 أخطاء 422 بترجع `detail` نص عربي و`errors` (الحقل، النوع، الرسالة).
 
+## إضافات (#208 - #254)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/setup/state` / `POST /api/setup/bootstrap` | معالج الإعداد الأول (مرة واحدة على قاعدة فاضية) | عام |
+| `POST /api/admin/reset-demo-data` | استعادة بيانات الديمو (403 لو الديمو مقفول) | admin |
+| `PUT /api/payroll/bonus` | بونص شهري يدوي | admin |
+| `GET /api/payroll/payslips` | قسيمة مرتب PDF أو `fmt=xlsx` | admin |
+| `GET /api/users/{id}/salary-history` | تاريخ المرتب | admin |
+| `POST /api/rota/copy` / `POST /api/rota/sync-weekly-off` / `GET /api/rota/compare` | نسخ الجدول، مزامنة يوم الراحة، الجدول مقابل الفعلي | admin |
+| `POST /api/shifts/{id}/cash-out`, `GET .../cash-out-requests` | مصروف من الدرج وطلبات الموافقة | أي دور شغال |
+| `POST /api/cash-out-requests/{id}/approve` / `reject`، `DELETE /api/cash-out-requests/{id}` | موافقة/رفض/إلغاء | admin، والطالب يلغي طلبه |
+| `GET /api/shifts/{id}/summary` | ملخص قفل A4 (شيفت مقفول) | admin |
+| `GET /api/finance/daily-closing` (+ `/export`) | إقفال اليوم | admin |
+| `GET /api/reports/profit-loss` (+ `/export`) | أرباح وخسائر شهرية | admin |
+| `GET /api/kpi/owner` | مؤشرات المالك | admin |
+| `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة | admin |
+
+## إضافات (#255 - )
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/kpi/owner-digest` | موجز المالك اليومي/الأسبوعي: مبيعات ومقارنة، فرق الدرج، نواقص، صلاحيات، موافقات معلقة (`period=daily|weekly`) | admin |
+

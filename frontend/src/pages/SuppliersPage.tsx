@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { formatNum } from '../i18n';
 import { DialogBox } from '../components/DialogBox';
 import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock } from 'lucide-react';
 import { apiRequest } from '../api';
@@ -225,13 +226,13 @@ export const SuppliersPage: React.FC = () => {
             onClick={() => setTab('orders')}
             className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'orders' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
           >
-            {lang === 'ar' ? 'أوامر الشراء' : 'Purchase Orders'} ({orders.length})
+            {lang === 'ar' ? 'أوامر الشراء' : 'Purchase Orders'} ({formatNum(orders.length, lang)})
           </button>
           <button
             onClick={() => setTab('suppliers')}
             className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'suppliers' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
           >
-            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({suppliers.length})
+            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({formatNum(suppliers.length, lang)})
           </button>
           {canManage && (
             <button
@@ -292,8 +293,8 @@ export const SuppliersPage: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-3">
                   <div className="text-end">
-                    <div className="text-sm font-extrabold text-slate-900">{money(po.total_amount)}</div>
-                    <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(po.paid_amount)}</div>
+                    <div className="text-sm whitespace-nowrap font-extrabold text-slate-900">{money(po.total_amount)}</div>
+                    <div className="text-[11px] whitespace-nowrap text-slate-400">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(po.paid_amount)}</div>
                   </div>
                   {po.status !== 'received' && po.status !== 'cancelled' && (
                     <button
@@ -320,7 +321,7 @@ export const SuppliersPage: React.FC = () => {
                   <div key={it.id} className="p-2.5 rounded-xl bg-slate-50 text-xs flex justify-between">
                     <div>
                       <div className="font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
-                      <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'الكمية' : 'Qty'}: {it.quantity_ordered} × {money(it.unit_cost)}</div>
+                      <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'الكمية' : 'Qty'}: {formatNum(it.quantity_ordered, lang)} × {money(it.unit_cost)}</div>
                     </div>
                     <div className="font-bold">{money(it.line_total)}</div>
                   </div>
@@ -674,7 +675,7 @@ export const SuppliersPage: React.FC = () => {
                 <div className={`font-extrabold text-sm mt-1 ${statement.balance_due > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{money(statement.balance_due)}</div>
               </div>
             </div>
-            <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'أوامر الشراء' : 'Purchase Orders'} ({statement.purchase_orders.length})</h4>
+            <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'أوامر الشراء' : 'Purchase Orders'} ({formatNum(statement.purchase_orders.length, lang)})</h4>
             <div className="space-y-1.5">
               {statement.purchase_orders.map((p: any) => (
                 <div key={p.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
@@ -689,7 +690,7 @@ export const SuppliersPage: React.FC = () => {
                 <div className="text-xs text-slate-400">{lang === 'ar' ? 'لا توجد أوامر شراء' : 'No purchase orders'}</div>
               )}
             </div>
-            <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'المدفوعات' : 'Payments'} ({statement.payments.length})</h4>
+            <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'المدفوعات' : 'Payments'} ({formatNum(statement.payments.length, lang)})</h4>
             <div className="space-y-1.5">
               {statement.payments.map((p: any) => (
                 <div key={p.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
@@ -712,7 +713,7 @@ export const SuppliersPage: React.FC = () => {
                       <option value="">{lang === 'ar' ? '-- اختر التشغيلة --' : '-- Select batch --'}</option>
                       {statement.batches.map((b: any) => (
                         <option key={b.batch_id} value={b.batch_id}>
-                          {pick(b.medicine_name_en, b.medicine_name_ar)} • {b.batch_number} • {b.quantity}
+                          {pick(b.medicine_name_en, b.medicine_name_ar)} • {b.batch_number} • {formatNum(b.quantity, lang)}
                         </option>
                       ))}
                     </select>
@@ -728,7 +729,7 @@ export const SuppliersPage: React.FC = () => {
                     {statement.credit_notes.map((n: any) => (
                       <div key={n.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-rose-50/60 text-xs">
                         <span className="font-mono font-bold text-rose-700">{n.credit_number}</span>
-                        <span className="font-semibold">{pick(n.medicine_name_en, n.medicine_name_ar)} × {n.quantity}</span>
+                        <span className="font-semibold">{pick(n.medicine_name_en, n.medicine_name_ar)} × {formatNum(n.quantity, lang)}</span>
                         <span className="text-slate-500">{n.reason}</span>
                         <span className="font-bold">{money(n.amount)}</span>
                       </div>

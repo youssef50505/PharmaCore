@@ -12,8 +12,9 @@ from sqlalchemy.orm import Session, joinedload
 from pydantic import BaseModel
 
 from ..backups import (
-    BACKUP_SUFFIXES, DUMP_SUFFIX, consistent_backup, create_backup_file, inspect_backup,
-    list_backup_files, live_sqlite_path, pg_dump_to, pg_restore_from, pg_tools_available,
+    BACKUP_SUFFIXES, DUMP_SUFFIX, backup_kind, consistent_backup, create_backup_file,
+    encrypt_backup, inspect_backup, list_backup_files, live_sqlite_path, materialize_backup,
+    pg_dump_to, pg_restore_from, pg_tools_available,
 )
 from ..database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from ..models import (
@@ -1898,7 +1899,8 @@ AUDIT_GROUPS = {
     "prices": ("MEDICINE_PRICE",),
     "staff": ("USER_", "PASSWORD_", "LOGIN_"),
     "sessions": ("SESSION_",),
-    "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "PO_"),
+    "cashouts": ("SHIFT_CASH_OUT",),
+    "money": ("EXPENSE_", "SUPPLIER_PAYMENT", "SUPPLIER_RETURN", "PO_", "ADVANCE_", "PAYROLL_BONUS"),
     "drivers": ("DRIVER_",),
     "attendance": ("ATTENDANCE_",),
 }
@@ -1991,18 +1993,19 @@ def export_audit_logs(
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
     branch_id: Optional[int] = Query(default=None),
+    session_id: Optional[int] = Query(default=None),
     limit: int = Query(default=5000, ge=1, le=20000),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
     """Download the audit trail (same filters as the viewer) as CSV or Excel. Admin only."""
-    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None).limit(limit).all()
+    logs = _audit_filtered_query(db, action, group, username, severity, q, date_from, date_to, branch_id, None, session_id).limit(limit).all()
     ar = lang == "ar"
     sev_labels = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
     headers = (
-        ["التاريخ", "المستخدم", "الإجراء", "النوع", "العنصر", "الخطورة", "التفاصيل", "IP"]
+        ["التاريخ", "المستخدم", "الإجراء", "النوع", "العنصر", "الخطورة", "التفاصيل", "IP", "الجلسة"]
         if ar
-        else ["Date", "User", "Action", "Entity Type", "Entity ID", "Severity", "Details", "IP"]
+        else ["Date", "User", "Action", "Entity Type", "Entity ID", "Severity", "Details", "IP", "Session"]
     )
     rows = [
         [
@@ -2014,6 +2017,7 @@ def export_audit_logs(
             (sev_labels.get(l.severity, l.severity) if ar else l.severity),
             l.details,
             l.ip_address,
+            l.session_id if l.session_id is not None else "",
         ]
         for l in logs
     ]
@@ -2061,7 +2065,10 @@ def create_backup(
             raise HTTPException(status_code=404, detail="SQLite database file not found.")
         except RuntimeError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
-        log_audit(db, "DATABASE_BACKUP", "system", dest.name, f"Created consistent backup {dest.name}", user=current_user)
+        detail = f"Created consistent backup {dest.name}"
+        if dest.name.endswith(".enc"):
+            detail += " (encrypted at rest)"
+        log_audit(db, "DATABASE_BACKUP", "system", dest.name, detail, user=current_user)
         db.commit()
         return {"filename": dest.name, "size_kb": round(dest.stat().st_size / 1024, 1)}
 
@@ -2073,12 +2080,22 @@ def download_backup(
 ):
     safe_name = Path(filename).name
     target = BACKUP_DIR / safe_name
-    if not target.exists() or target.suffix not in BACKUP_SUFFIXES:
+    if not target.exists() or backup_kind(safe_name) is None:
         raise HTTPException(status_code=404, detail="Backup file not found.")
+    try:
+        real, is_temp = materialize_backup(target)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    try:
+        content = real.read_bytes()
+    finally:
+        if is_temp:
+            real.unlink()
+    download_name = safe_name[:-4] if safe_name.endswith(".enc") else safe_name
     return Response(
-        content=target.read_bytes(),
+        content=content,
         media_type="application/octet-stream",
-        headers={"Content-Disposition": f"attachment; filename={safe_name}"},
+        headers={"Content-Disposition": f"attachment; filename={download_name}"},
     )
 
 
@@ -2096,7 +2113,7 @@ def restore_dry_run(
     """Inspect a snapshot the way a restore would, without touching the live database."""
     safe_name = Path(filename).name
     source = BACKUP_DIR / safe_name
-    if not source.exists() or source.suffix not in BACKUP_SUFFIXES:
+    if not source.exists() or backup_kind(safe_name) is None:
         raise HTTPException(status_code=404, detail="Backup file not found.")
     try:
         report = inspect_backup(source)
@@ -2125,7 +2142,8 @@ def restore_backup(
             detail=f"confirmation_required: restoring replaces the whole database. Send {{\"confirm\": \"{safe_name}\"}} to proceed.",
         )
     source = BACKUP_DIR / safe_name
-    if not source.exists() or source.suffix not in BACKUP_SUFFIXES:
+    kind = backup_kind(safe_name)
+    if not source.exists() or kind is None:
         raise HTTPException(status_code=404, detail="Backup file not found.")
 
     # Deep-check the file before overwriting the live database (header, integrity, core tables)
@@ -2135,40 +2153,50 @@ def restore_backup(
         raise HTTPException(status_code=400, detail=str(exc))
 
     live_path = live_sqlite_path()
-    if source.suffix == DUMP_SUFFIX:
-        if live_path is not None:
-            raise HTTPException(status_code=400, detail="This is a PostgreSQL backup; the server is running on SQLite.")
-        if not pg_tools_available():
-            raise HTTPException(status_code=400, detail="pg_restore is not installed on this server.")
-        with WRITE_LOCK:
-            ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}{DUMP_SUFFIX}"
-            db.close()
-            engine.dispose()
-            try:
-                pg_dump_to(safety_path)
-                pg_restore_from(source)
-            except RuntimeError as exc:
-                raise HTTPException(status_code=500, detail=str(exc))
-    else:
-        if live_path is None:
-            raise HTTPException(status_code=400, detail="This is a SQLite backup; the server is running on PostgreSQL.")
-        with WRITE_LOCK:
-            ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}.db"
-            if live_path.exists():
-                consistent_backup(live_path, safety_path)
+    plain_source, is_temp = materialize_backup(source)  # already validated above, cannot raise
+    try:
+        if kind == DUMP_SUFFIX:
+            if live_path is not None:
+                raise HTTPException(status_code=400, detail="This is a PostgreSQL backup; the server is running on SQLite.")
+            if not pg_tools_available():
+                raise HTTPException(status_code=400, detail="pg_restore is not installed on this server.")
+            with WRITE_LOCK:
+                ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}{DUMP_SUFFIX}"
+                db.close()
+                engine.dispose()
+                try:
+                    pg_dump_to(safety_path)
+                    safety_path = encrypt_backup(safety_path)
+                    pg_restore_from(plain_source)
+                except RuntimeError as exc:
+                    raise HTTPException(status_code=500, detail=str(exc))
+        else:
+            if live_path is None:
+                raise HTTPException(status_code=400, detail="This is a SQLite backup; the server is running on PostgreSQL.")
+            with WRITE_LOCK:
+                ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                safety_path = BACKUP_DIR / f"pre_restore_safety_{ts}.db"
+                if live_path.exists():
+                    consistent_backup(live_path, safety_path)
+                    safety_path = encrypt_backup(safety_path)
 
-            db.close()
-            engine.dispose()
-            # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
-            for sidecar in (Path(f"{live_path}-wal"), Path(f"{live_path}-shm")):
-                if sidecar.exists():
-                    try:
-                        sidecar.unlink()
-                    except OSError:
-                        pass
-            consistent_backup(source, live_path)
+                db.close()
+                engine.dispose()
+                # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
+                for sidecar in (Path(f"{live_path}-wal"), Path(f"{live_path}-shm")):
+                    if sidecar.exists():
+                        try:
+                            sidecar.unlink()
+                        except OSError:
+                            pass
+                consistent_backup(plain_source, live_path)
+    finally:
+        if is_temp:
+            try:
+                plain_source.unlink()
+            except OSError:
+                pass
 
     # The restore replaced the database, so the audit entry is written into the restored one.
     fresh = SessionLocal()

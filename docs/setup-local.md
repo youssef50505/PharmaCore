@@ -49,7 +49,7 @@ npm run dev
 | مدير شيفت (shift_manager) | `shift` | `shift123` |
 | صيدلي (pharmacist) | `pharmacist` | `pharma123` |
 | مساعد (assistant) | `assistant` | `assist123` |
-| كاشير (cashier) | `cashier` | `cash123` |
+| مساعد/كاشير (assistant، المستخدم `cashier`) | `cashier` | `cash123` |
 | مخزون (inventory_manager) | `inventory` | `inv123` |
 | ديليفري (delivery) | `delivery` | `deliver123` |
 

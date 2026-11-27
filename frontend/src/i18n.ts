@@ -16,6 +16,7 @@ const dict: Record<string, { en: string; ar: string }> = {
   nav_shifts: { en: 'Shift & Cash Drawer', ar: 'الشفت والدرج' },
   nav_rota: { en: 'Shift Rota', ar: 'جدول المناوبات' },
   nav_advances: { en: 'Advances & Loans', ar: 'السلف والقروض' },
+  nav_digest: { en: 'Owner Digest', ar: 'ملخص المالك' },
   nav_hours: { en: 'My Hours', ar: 'ساعات عملي' },
   nav_dashboard: { en: 'Dashboard', ar: 'لوحة التحكم' },
   nav_pos: { en: 'Point of Sale (POS)', ar: 'نقطة البيع (الكاشير)' },
@@ -151,4 +152,9 @@ export function formatPct(value: number | undefined | null, lang: Lang = 'en'): 
   const num = Number(value || 0);
   const body = Math.abs(num).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
   return lang === 'ar' ? `\u2066${num < 0 ? '-' : ''}${body}٪\u2069` : `${num < 0 ? '-' : ''}${body}%`;
+}
+
+/** Plain number in the same digit style as formatEGP (Arabic-Indic digits in the Arabic UI). Use it for counts, quantities and amounts without a currency. */
+export function formatNum(value: number | undefined | null, lang: Lang = 'en', maxFractionDigits = 0): string {
+  return Number(value || 0).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { maximumFractionDigits: maxFractionDigits });
 }

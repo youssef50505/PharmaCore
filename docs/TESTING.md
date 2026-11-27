@@ -1,0 +1,51 @@
+# Running the gates locally
+
+While GitHub Actions is unavailable (billing), these are the local gates a PR must pass before merging. Run them on the PR branch after merging current `main` into it.
+
+## Backend (pytest)
+
+Each test file owns its own throwaway SQLite database, so run one file per process. Running the whole directory in one process can cross-contaminate files.
+
+```bash
+cd backend
+pip install -r requirements.txt   # plus: pip install pytest alembic
+fail=0
+for f in tests/test_*.py; do
+  python -m pytest "$f" -q > /tmp/be-one.log 2>&1 || { echo "FAIL $f"; fail=1; }
+done
+echo "BACKEND-RESULT: $fail"      # must print 0
+```
+
+## Frontend (typecheck, unit tests, build)
+
+```bash
+cd frontend
+npm ci
+npx tsc --noEmit        # typecheck
+npx vitest run          # unit tests
+npm run build           # production build
+```
+
+## End-to-end (Playwright)
+
+The Playwright config boots its own backend (port 8000) and frontend (port 5173). Always use a fresh database file, otherwise leftover data masks failures. `CI=true` disables retries masking.
+
+```bash
+cd frontend
+CI=true E2E_DATABASE_URL=sqlite:////tmp/pharmacore-e2e.db npx playwright test
+# delete /tmp/pharmacore-e2e.db first if it exists
+```
+
+## PostgreSQL smoke (opt-in)
+
+`tests/test_smoke_postgres.py` covers the main flows against a real Postgres: login, shift open, cash sale (FEFO), shift close, payroll month report, and a real `pg_dump` backup. It is skipped unless `PHARMACORE_TEST_PG` points at a scratch database (same convention as `tests/test_backup_postgres.py`):
+
+```bash
+cd backend
+export PATH=<postgres bin dir>:$PATH          # pg_dump must match the server major version
+createdb -h localhost -p 55432 -U postgres pharmacore_smoke
+PHARMACORE_TEST_PG=postgresql+psycopg2://postgres@localhost:55432/pharmacore_smoke \
+  python -m pytest tests/test_smoke_postgres.py -q
+```
+
+The database is dropped and recreated on every run; never point it at real data. Create the cluster with UTF8 encoding (`initdb -E UTF8 --locale=C.UTF-8`), otherwise seeding Arabic data fails.

@@ -28,6 +28,21 @@ export const NotificationsPage: React.FC = () => {
     damage_loss: ['Damage & loss', 'التالف والفاقد'],
   };
   const catLabel = (c: string) => (CATEGORIES[c] ? CATEGORIES[c][lang === 'ar' ? 1 : 0] : c);
+  const relTime = (iso: string) => {
+    const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+    if (lang !== 'ar') {
+      if (mins < 1) return 'just now';
+      if (mins < 60) return `${mins}m ago`;
+      const h = Math.floor(mins / 60);
+      if (h < 24) return `${h}h ago`;
+      return new Date(iso).toLocaleString('en-GB');
+    }
+    if (mins < 1) return 'دلوقتي';
+    if (mins < 60) return `من ${mins} دقيقة`;
+    const h = Math.floor(mins / 60);
+    if (h < 24) return `من ${h} ساعة`;
+    return new Date(iso).toLocaleString('ar-EG');
+  };
   const FILTER_LABELS = { all: ['All', 'الكل'], unread: ['Unread', 'غير المقروء'], critical: ['Needs attention', 'محتاج متابعة'] } as const;
 
   const load = async () => {
@@ -218,6 +233,11 @@ export const NotificationsPage: React.FC = () => {
             <div className="flex items-center gap-2 mb-2 px-1">
               <span className="text-xs font-bold text-slate-500">{catLabel(g.key)}</span>
               <span className="text-[11px] text-slate-400">({g.items.length})</span>
+              {g.items.some((n) => !n.is_read) && (
+                <span className="text-[11px] font-bold text-rose-600">
+                  {lang === 'ar' ? `${g.items.filter((n) => !n.is_read).length} غير مقروء` : `${g.items.filter((n) => !n.is_read).length} unread`}
+                </span>
+              )}
             </div>
             <div className="space-y-2.5">
         {g.items.map((n) => {
@@ -239,7 +259,7 @@ export const NotificationsPage: React.FC = () => {
                   <div className="font-bold text-sm">{pick(n.title_en, n.title_ar)}</div>
                   <div className="text-xs opacity-90 mt-0.5">{pick(n.message_en, n.message_ar)}</div>
                   <div className="text-[11px] opacity-60 mt-1.5">
-                    {catLabel(n.category)} • {new Date(n.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB')}
+                    {catLabel(n.category)} • <span title={new Date(n.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB')}>{relTime(n.created_at)}</span>
                   </div>
                 </div>
               </div>

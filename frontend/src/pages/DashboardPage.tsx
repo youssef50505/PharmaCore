@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { formatNum } from '../i18n';
 import {
   TrendingUp,
   DollarSign,
@@ -262,7 +263,7 @@ export const DashboardPage: React.FC = () => {
     },
     {
       label: t('medicinesInStock'),
-      value: `${kpis.total_medicines || 0} / ${(kpis.total_stock_units || 0).toLocaleString()}`,
+      value: `${formatNum(kpis.total_medicines, lang)} / ${formatNum(kpis.total_stock_units, lang)}`,
       icon: Pill,
       accent: 'bg-indigo-50 text-indigo-700',
       onClick: () => setPage('medicines'),
