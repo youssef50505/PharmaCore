@@ -13,7 +13,8 @@ from .database import IS_SQLITE, Base, SessionLocal, engine
 from .attribution import SessionAttributionMiddleware
 from .routers import admin, advances, attendance_report, core, leaves, operations, quick_switch, rota, session_hours, sessions_api, shifts
 from .security import branch_scope
-from .seed import seed_database
+from .config_checks import deployment_warnings
+from .seed import _demo_enabled, seed_database
 
 BACKUP_SCHEDULER_TICK_SECONDS = 900
 
@@ -107,6 +108,8 @@ async def lifespan(app: FastAPI):
         len(allowed_origins),
         "on" if IS_SQLITE else "off",
     )
+    for warning in deployment_warnings(IS_SQLITE, _demo_enabled(), allowed_origins):
+        logger.warning("CONFIG WARNING: %s", warning)
     scheduler = asyncio.create_task(_backup_scheduler()) if IS_SQLITE else None
     try:
         yield
