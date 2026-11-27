@@ -9,31 +9,18 @@ from ..attribution import current_session_id
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional
-from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import WRITE_LOCK, get_db
 from ..models import AuditLog, Branch, Expense, Sale, Shift, ShiftHandover, ShiftMember, SupplierPayment, User
-from ..permissions import can_close_shift, can_manage_drawer, can_see_expected_cash, can_see_shift_figures
+from ..permissions import can_close_shift, can_see_expected_cash, can_see_shift_figures
 from ..schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
 from ..security import get_current_user, log_audit
-from ..sessions import close_session, shared_mode_on
-from ..models import WorkSession
 from ..services import D, money_float, money_round
 
 router = APIRouter()
-
-CASH_OUT_CATEGORIES = {"utilities", "maintenance", "other", "rent", "marketing"}
-
-
-class ShiftCashOut(BaseModel):
-    """Money taken out of the drawer during the shift (e.g. an electricity bill)."""
-    category: str = "utilities"
-    description: str = Field(min_length=3, max_length=255)
-    amount: float = Field(gt=0, le=1_000_000)
-    reference_no: str = Field(default="", max_length=80)
 
 
 def _branch_for(user: User, branch_id: Optional[int], db: Session) -> int:
@@ -131,20 +118,6 @@ def _handover_out(h: ShiftHandover, owner: bool) -> dict:
     return d
 
 
-def _cash_outs(db: Session, shift: Shift) -> list:
-    end = shift.closed_at or datetime.now()
-    rows = (
-        db.query(Expense)
-        .filter(Expense.branch_id == shift.branch_id, Expense.payment_method == "cash",
-                Expense.created_at >= shift.opened_at, Expense.created_at <= end,
-                Expense.category != "supplier_payment")
-        .order_by(Expense.id).all()
-    )
-    return [{"id": e.id, "at": e.created_at.isoformat() if e.created_at else None, "category": e.category,
-             "description": e.description, "amount": e.amount, "reference_no": e.reference_no or "",
-             "by": _name(e.recorder), "by_id": e.recorded_by} for e in rows]
-
-
 def _out(db: Session, shift: Shift, user: User, with_figures: bool = True) -> dict:
     owner = can_see_expected_cash(user)
     data = {
@@ -174,8 +147,6 @@ def _out(db: Session, shift: Shift, user: User, with_figures: bool = True) -> di
             for k in ("expected_cash", "cash_sales", "cash_refunds", "cash_expenses", "cash_supplier_payments"):
                 fig.pop(k, None)  # the drawer is counted blind
         data["figures"] = fig
-    if (can_close_shift(user) and with_figures) or owner:
-        data["cash_outs"] = _cash_outs(db, shift)
     if owner:
         data["opening_cash"] = shift.opening_cash
         data["expected_cash"] = shift.expected_cash
@@ -275,33 +246,15 @@ def close_shift(
         shift.closed_session_id = current_session_id()
         shift.status = "closed"
         shift.notes = payload.notes.strip()
-        ended: list = []
-        if shared_mode_on(db):
-            # the work day of the other members ends with the shift; the person closing keeps their own session
-            ids = [m.user_id for m in shift.members if m.user_id != current_user.id]
-            if ids:
-                for ws in db.query(WorkSession).filter(WorkSession.user_id.in_(ids), WorkSession.status == "open").all():
-                    close_session(db, ws, "shift_close", actor=current_user)
-                    ended.append(_name(ws.user) if getattr(ws, "user", None) else _name(db.query(User).get(ws.user_id)))
         log_audit(db, "SHIFT_CLOSED", "shift", str(shift.id),
                   f"Expected {shift.expected_cash:.2f}, counted {shift.counted_cash:.2f}, difference {shift.difference:.2f}. Reason: {reason}",
                   user=current_user, severity="warning" if abs(shift.difference) >= 0.01 else "info")
         db.commit()
     db.refresh(shift)
     out = _out(db, shift, current_user)
-    owner = can_see_expected_cash(current_user)
-    slip = {
-        "shift_id": shift.id, "branch_name_en": out["branch_name_en"], "branch_name_ar": out["branch_name_ar"],
-        "opened_at": out["opened_at"], "closed_at": out["closed_at"], "opened_by": out["opened_by"],
-        "closed_by": _name(current_user), "invoices": fig["invoices"], "sales_total": fig["sales_total"],
-        "by_method": fig["by_method"], "counted_cash": shift.counted_cash, "notes": shift.notes,
-        "cash_outs": _cash_outs(db, shift),
-    }
-    if owner:  # the owner's copy carries the expected cash and the variance; the closer's copy never does
-        slip.update(opening_cash=shift.opening_cash, expected_cash=shift.expected_cash, difference=shift.difference,
-                    difference_reason=shift.difference_reason, cash_sales=fig["cash_sales"], cash_refunds=fig["cash_refunds"])
-        return {**out, "slip": slip, "sessions_ended": ended}
-    return {"id": shift.id, "status": "closed", "closed_at": out["closed_at"], "invoices": fig["invoices"], "slip": slip, "sessions_ended": ended}
+    if not can_see_expected_cash(current_user):
+        out = {"id": shift.id, "status": "closed", "closed_at": out["closed_at"], "invoices": fig["invoices"]}
+    return out
 
 
 @router.get("/api/shifts")
@@ -422,61 +375,3 @@ def handover_shift(
     if not can_see_expected_cash(current_user):
         return {"id": shift.id, "status": "open", "handed_over_to": _name(nxt), "responsible": out["responsible"]}
     return out
-
-
-@router.post("/api/shifts/{shift_id}/cash-out")
-def shift_cash_out(
-    shift_id: int,
-    payload: ShiftCashOut,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Record money paid out of the drawer. It lowers the expected cash, so the closing count does not show a shortage."""
-    if not can_manage_drawer(current_user):
-        raise HTTPException(status_code=403, detail="You are not allowed to record drawer payments.")
-    if payload.category not in CASH_OUT_CATEGORIES:
-        raise HTTPException(status_code=400, detail="Unknown category.")
-    with WRITE_LOCK:
-        shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
-        if not shift:
-            raise HTTPException(status_code=404, detail="Shift not found.")
-        if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
-            raise HTTPException(status_code=403, detail="This shift belongs to another branch.")
-        if shift.status != "open":
-            raise HTTPException(status_code=400, detail="This shift is already closed.")
-        exp = Expense(branch_id=shift.branch_id, category=payload.category, description=payload.description.strip(),
-                      amount=money_float(D(payload.amount)), payment_method="cash", reference_no=payload.reference_no.strip(),
-                      recorded_by=current_user.id, session_id=current_session_id(), created_at=datetime.now())
-        db.add(exp)
-        db.flush()
-        log_audit(db, "SHIFT_CASH_OUT", "expense", str(exp.id),
-                  f"Shift {shift.id}: {exp.category} {exp.amount:.2f} EGP, {exp.description}, receipt {exp.reference_no or 'none'}",
-                  user=current_user, severity="warning" if not exp.reference_no else "info")
-        db.commit()
-    return {"id": exp.id, "amount": exp.amount, "cash_outs": _cash_outs(db, shift)}
-
-
-@router.delete("/api/shifts/{shift_id}/cash-out/{expense_id}")
-def shift_cash_out_void(
-    shift_id: int,
-    expense_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """The person who recorded a drawer payment (or the owner) can cancel it while the shift is still open."""
-    with WRITE_LOCK:
-        shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
-        exp = db.query(Expense).filter(Expense.id == expense_id).first()
-        if not shift or not exp or exp.branch_id != shift.branch_id:
-            raise HTTPException(status_code=404, detail="Record not found.")
-        if shift.status != "open":
-            raise HTTPException(status_code=400, detail="This shift is already closed.")
-        if not (can_see_expected_cash(current_user) or (can_close_shift(current_user) and exp.recorded_by == current_user.id)):
-            raise HTTPException(status_code=403, detail="Only the person who recorded it or the owner can cancel it.")
-        if exp.category == "supplier_payment" or exp.created_at < shift.opened_at:
-            raise HTTPException(status_code=400, detail="This record does not belong to the open shift.")
-        log_audit(db, "SHIFT_CASH_OUT_VOIDED", "expense", str(exp.id), f"Shift {shift.id}: {exp.description} {exp.amount:.2f} EGP",
-                  user=current_user, severity="warning")
-        db.delete(exp)
-        db.commit()
-    return {"ok": True}
