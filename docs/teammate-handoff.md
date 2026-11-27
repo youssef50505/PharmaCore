@@ -237,3 +237,10 @@ Also in my lane, not fixed (low risk): POST /api/notifications/scan can be run b
 - Measured: one customer returned = 1 aggregate statement; 20,005 customers with no search term = the request never finished in 110 s on PostgreSQL 16.2 (see `docs/database-load-and-search.md`).
 - FIXED (perf/customers-list PR): one grouped query per 500 customers, optional `limit` (1-1000) and `offset`, stable order (name, id). Without `limit` the whole list still returns, so the POS picker (which filters client side) is unchanged. Measured on PG 16.2 with perf_seed.sql plus 5,000 customers: before did not finish in 60 s (killed), after 0.4 s and 14 statements for all 5,005 rows, 4 statements for a page.
 - Correction for whoever reads the first version of `docs/database-load-and-search.md`: the "68 duplicate aggregate statements on `/api/sales`" line was a measurement artifact (an earlier load test still had requests in flight in the same log window). A clean trace shows `/api/sales` has no such loop. The doc is corrected in the same PR that added this note.
+
+## Fixed with owner approval (frontend double-submit and stale responses)
+Owner opened teammate areas (WhatsApp, Nov 27 09:32). Same helpers as elsewhere: `useSubmitGuard` (one write at a time), `useAbortSignal` (stale list answers dropped).
+- Medicines (#422): save, add batch, deactivate, CSV import, photo delete guarded.
+- Inventory: stock adjustment and stocktake guarded (a double click used to post the adjustment twice); overview load aborts when the branch changes.
+- Customers: add customer guarded; search answers no longer arrive out of order; load and history errors show a message instead of an unhandled rejection.
+- Still open: Expirations actions, POS partial guards.

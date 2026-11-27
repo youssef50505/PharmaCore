@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCircle } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { useSubmitGuard } from '../useSubmitGuard';
+import { useAbortSignal } from '../useAbortSignal';
 
 export const InventoryPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify, setPage } = useApp();
@@ -15,25 +17,35 @@ export const InventoryPage: React.FC = () => {
     reason: '',
   });
 
+  const guard = useSubmitGuard();
+  const nextSignal = useAbortSignal();
+
   const canEdit = user && ['admin', 'pharmacist', 'inventory_manager'].includes(user.role);
 
   const load = async () => {
+    const signal = nextSignal();
     const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
-    const res = await apiRequest(`/api/inventory/overview${qs}`);
-    setData(res);
+    try {
+      const res = await apiRequest(`/api/inventory/overview${qs}`, { signal });
+      if (!signal.aborted) setData(res);
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted) return;
+      notify(err.message, 'error');
+    }
   };
 
   useEffect(() => {
     load();
   }, [selectedBranchId]);
 
-  const handleAdjust = async (e: React.FormEvent) => {
+  const handleAdjust = (e: React.FormEvent) => {
     e.preventDefault();
     const batch = (data?.batches || []).find((b: any) => b.id === Number(adjForm.batch_id));
     if (!batch) {
       notify('Please select a batch', 'error');
       return;
     }
+    return guard(async () => {
     try {
       await apiRequest('/api/inventory/adjust', {
         method: 'POST',
@@ -52,9 +64,10 @@ export const InventoryPage: React.FC = () => {
     } catch (err: any) {
       notify(err.message, 'error');
     }
+    });
   };
 
-  const handleStocktake = async () => {
+  const handleStocktake = () => {
     const items = Object.entries(counts)
       .filter(([, val]) => val !== '')
       .map(([batchId, val]) => ({
@@ -66,6 +79,7 @@ export const InventoryPage: React.FC = () => {
       notify('Enter physical counts for at least one batch first.', 'info');
       return;
     }
+    return guard(async () => {
     try {
       const res = await apiRequest<{ adjusted_count: number }>('/api/inventory/stocktake', {
         method: 'POST',
@@ -77,6 +91,7 @@ export const InventoryPage: React.FC = () => {
     } catch (err: any) {
       notify(err.message, 'error');
     }
+    });
   };
 
   const val = data?.valuation || {};
