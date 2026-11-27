@@ -18,7 +18,7 @@ Slice: all of `backend/tests`, frontend unit tests (`frontend/src/**/*.test.*`) 
 | 3 | `POST /api/inventory/stocktake` let a pharmacist overwrite another branch's stock | all-or-nothing 403 on a foreign batch, test |
 | 4 | `POST /api/expirations/{id}/action` let a pharmacist dispose another branch's batch and book the loss | 404 on a foreign batch, test |
 | 5 | No test proved that every route needs a login | `test_auth_matrix.py` walks the OpenAPI schema (also: bootstrap locks with 409) |
-| 6 | `app/` still has 24 server-clock calls (swarm2-9 is swapping them) | `test_clock_usage_guard.py` ratchet |
+| 6 | `app/` had 24 server-clock calls (date.today/datetime.now) | swapped by swarm2-9 (#484); `test_clock_usage_guard.py` now fails on any new one |
 | 7 | `ReturnInvoice` (money out of the drawer, 213 lines) had no unit test | `ReturnInvoice.test.tsx`: payload, batch choice, double-click guard, price lock by role, quantity floor, error keeps lines |
 | 8 | `night-features.spec.ts` computed the rota weekday from the test machine's timezone, the backend uses Cairo | weekday via `Intl` with `Africa/Cairo` |
 | 9 | 27 test files repeated the same 4-line login loop | `tests/support.py::login_headers` (fails loudly on a refused login) |
@@ -37,11 +37,13 @@ Slice: all of `backend/tests`, frontend unit tests (`frontend/src/**/*.test.*`) 
 | test_accounting_rules.py | 5 | Accounting rules (docs/accounting-rules.md): revenue is net of tax, refunds count on the refund day as a negat | 5 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_advances.py | 11 | Employee advances and loans: owner-only, installments, outstanding balance, skip a month, cancel, audit. | 11 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_alert_rules.py | 7 | Alert rules: low stock, expiry, overdue payables, shift cash difference, settings switches, visibility. | 7 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
-| test_api_production_readiness.py | 6 | Production readiness of the API surface: slow-request logging, export rate/concurrency | 6 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
+| test_analytics_tax.py | 1 | Review: tax collected is a liability, not profit (docs/accounting-rules.md rule 1). The analytics | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
+| test_api_production_readiness.py | 7 | Production readiness of the API surface: slow-request logging, export rate/concurrency | 6 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_atomic_snapshots.py | 3 | A failed snapshot or restore never leaves a half-written file where a good one belongs. | 3 passed in 0.82s in 2s | clean: isolated db, no clock/sleep/order dependence found |
 | test_attendance_corrections.py | 3 | Attendance corrections: owner/shift-manager fixes a recorded row; validated and audit logged. | 3 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_attendance_edge.py | 2 | Edge cases in attendance: a branchless user on a database with no branches must get | 2 passed in 2s | clean: isolated db, no clock/sleep/order dependence found |
 | test_attendance_export.py | 2 | Payroll-ready attendance export through /api/reports/export?report_type=attendance. | 2 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
+| test_attendance_local_time.py | 1 | Review: stored attendance times are naive wall-clock time in the pharmacy zone (app/clock.py). | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
 | test_attendance_report.py | 7 | Attendance report: lateness, early leave, absence, access. | 7 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_audit.py | 2 | Audit trail: price edits are logged with old and new value, filters work, admin only. | 2 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_audit_export.py | 4 | Audit log viewer API: branch filter and CSV/Excel export (admin only). | 4 passed in 5s | clean: isolated db, no clock/sleep/order dependence found |
@@ -69,7 +71,8 @@ Slice: all of `backend/tests`, frontend unit tests (`frontend/src/**/*.test.*`) 
 | test_cashout_approval.py | 2 | Drawer cash-outs above the owner's threshold wait for approval and do not touch expected cash until approved. | 2 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_cashout_cumulative.py | 5 | The approval limit counts what a person already took out of the drawer in this shift (no splitting). Isolated  | 5 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_clock_timezone.py | 6 | The backend clock runs on Africa/Cairo wall time whatever the server timezone is. | 6 passed in 0.79s in 1s | clean: isolated db, no clock/sleep/order dependence found |
-| test_clock_usage_guard.py | 1 | Ratchet: backend code must use app.clock (pharmacy timezone), not the server clock. | (new, run in PR) | NEW. Ratchet: no new date.today()/datetime.now() in app/. |
+| test_clock_usage_guard.py | 1 | Backend code must use app.clock (pharmacy timezone), never the server clock. | (new, run in PR) | NEW. Fails on any date.today()/datetime.now() in app/. |
+| test_clock_year_rollover.py | 2 | Document numbers take their year from the Cairo clock, not the server (UTC) clock. | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
 | test_close_shift_edges.py | 5 | Close-shift difference edge cases: rounding, reason rule, blind closer, double close. Isolated DB. | 5 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_comprehensive_audit.py | 20 | PharmaCore v1.0 — Comprehensive QA, Financial, Inventory, Concurrency, Security & Stress Test Suite. | 20 passed in 5s | 0.1 s retry sleep while the isolated server starts (40 tries). Left. Its stocktake/expiry coverage is thin: see test_object_branch_access.py. |
 | test_config_checks.py | 9 | Startup warnings for unsafe production settings. | 9 passed in 1.93s in 3s | clean: isolated db, no clock/sleep/order dependence found |
@@ -86,11 +89,11 @@ Slice: all of `backend/tests`, frontend unit tests (`frontend/src/**/*.test.*`) 
 | test_deactivate_ends_sessions.py | 1 | Deactivating a user ends their old tokens for good: reactivating must not bring an old token back. | 1 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_denied_log.py | 6 | A 403 on a role/permission guard leaves one low-noise ACCESS_DENIED audit row, rate limited. | 6 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_deploy_client_ip.py | 4 | The client IP the API sees (audit log, PIN throttle) must not be forgeable by a request header. | 4 passed in 1.83s in 3s | clean: isolated db, no clock/sleep/order dependence found |
-| test_deploy_files.py | 4 | Deployment files stay consistent: the API image's pg client matches the database image, the API runs as a | 4 passed in 1.81s in 3s | clean: isolated db, no clock/sleep/order dependence found |
+| test_deploy_files.py | 14 | Deployment files stay consistent: the API image's pg client matches the database image, the API runs as a | 4 passed in 1.81s in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_deploy_production.py | 4 | Production deploy readiness of the Docker stack itself: SIGTERM must reach uvicorn (exec form), | 4 passed in 0.79s in 1s | clean: isolated db, no clock/sleep/order dependence found |
 | test_diagnostics.py | 3 | Diagnostics bundle: owner-only, complete, free of secrets, audited, and it changes nothing else. | 3 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_double_submit.py | 6 | Double-click / retry on owner-side money actions creates one row, not two (no schema change). | 6 passed in 6s | clean: isolated db, no clock/sleep/order dependence found |
-| test_drawer_by_person.py | 1 | Owner sees who put money in and took money out of the drawer during the shift, per person and per session. | 1 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
+| test_drawer_by_person.py | 3 | Owner sees who put money in and took money out of the drawer during the shift, per person and per session. | 1 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_drawer_edge_cases.py | 4 | Drawer edge cases found by an adversarial pass: amounts that round to zero, threshold on the rounded | 4 passed in 3s | Used datetime.now(): fixed to app.clock. |
 | test_drivers_audit.py | 2 | Audit trail: driver create/update/deactivate are logged and visible under the drivers group. | 2 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_employee_employment.py | 4 | Employment record (hire/termination dates, contract) is owner-only. Isolated DB. | 4 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
@@ -103,15 +106,18 @@ Slice: all of `backend/tests`, frontend unit tests (`frontend/src/**/*.test.*`) 
 | test_expense_edge_cases.py | 8 | Owner expenses: edge cases around amounts, text, dates, edit/delete of missing rows, Arabic errors. | 8 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_expiry_by_branch.py | 2 | Expiry value by branch: totals add up with the expired report, roles gated. Isolated DB. | 2 passed in 2s | clean: isolated db, no clock/sleep/order dependence found |
 | test_export_financial_branch.py | 2 | The financial report export must respect the branch filter (it used to list every branch's expenses). | 2 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
+| test_export_profit_tax.py | 1 | Review: the sales export TOTAL row and the daily profit export subtract tax from profit, | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
 | test_finance.py | 3 | Finance: net profit logic, branch filter, expense validation, edit and delete. | 3 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_finance_expense_threshold.py | 6 | Staff with the finance capability cannot skip the cash-out approval limit through /api/finance/expenses. Isola | 6 passed in 6s | clean: isolated db, no clock/sleep/order dependence found |
 | test_first_day.py | 2 | First-day checklist endpoint: each step flips when the thing is done, owner-only, read-only. | 2 passed in 6s | clean: isolated db, no clock/sleep/order dependence found |
 | test_fk_registration_migration.py | 10 | 0006 registers the foreign keys that were missing, and refuses to run on a database with orphans. | 8 passed in 5s | clean: isolated db, no clock/sleep/order dependence found |
 | test_go_live.py | 6 | Go-live readiness checks: each item fails on the unsafe state, passes on the safe one, and nothing is written. | 6 passed in 6.81s in 8s | clean: isolated db, no clock/sleep/order dependence found |
+| test_graceful_shutdown.py | 1 | Graceful shutdown: the lifespan cleanup must actually stop the background loops and say so. | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
 | test_health.py | 2 | Health endpoint: 200 with a real DB ping; 503 when the database is unreachable. | 2 passed in 2s | clean: isolated db, no clock/sleep/order dependence found |
 | test_idempotency_keys.py | 7 | Idempotency-Key on money-moving POSTs + one bonus row per employee and month. | 7 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_jwt_hardening.py | 5 | JWT handling: invalid tokens give 401 (never 500), and changing a password ends old sessions. | 5 passed in 6s | clean: isolated db, no clock/sleep/order dependence found |
 | test_leaves.py | 3 | Leave records: CRUD, access rules, and absence exclusion in the attendance report. | 3 passed in 5s | clean: isolated db, no clock/sleep/order dependence found |
+| test_local_update_scripts.py | 5 | Local update flow (one install per pharmacy, Windows or Linux): scripts/update.sh and | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
 | test_login_failure_notifications.py | 2 | Failed-login notifications are deduplicated per username and capped per window. | 2 passed in 9s | clean: isolated db, no clock/sleep/order dependence found |
 | test_login_throttle_db.py | 2 | Login throttle state lives in the DB, so it is shared across processes and survives restarts. | 2 passed in 7s | clean: isolated db, no clock/sleep/order dependence found |
 | test_login_throttle_pair.py | 5 | Login throttle is per username+IP (strict) plus a loose per-username guard across IPs. | 5 passed in 11s | clean: isolated db, no clock/sleep/order dependence found |
@@ -121,9 +127,12 @@ Slice: all of `backend/tests`, frontend unit tests (`frontend/src/**/*.test.*`) 
 | test_medicines_csv_import.py | 6 | Medicines CSV import: per-row errors instead of 500s, finite prices only, hard size cap, batched lookups. | 6 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_medicines_pagination.py | 9 | GET /api/medicines: default limit, offset paging with a stable order, total in X-Total-Count, | 9 passed in 4s | Used date.today(): fixed to app.clock. |
 | test_migration_0007.py | 3 | 0007 supplier_payments.branch_id: backfill from the payer, stop on unmappable rows, reversible. SQLite copy. | 3 passed in 3.24s in 4s | clean: isolated db, no clock/sleep/order dependence found |
+| test_migration_env_review.py | 2 | Alembic env.py and the 0007 downgrade: review fixes (docs/review/migrations.md). | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
 | test_migrations.py | 4 | Alembic: upgrading an empty database builds the same tables as the application, and head is the latest revisio | 4 passed in 2.50s in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_money_numeric.py | 4 | Money columns are exact NUMERIC: the model declares them, the migration rounds float noise and rolls back. Iso | 4 passed in 2.34s in 3s | clean: isolated db, no clock/sleep/order dependence found |
+| test_month_bounds.py | 1 | Every endpoint that takes ?month= answers 400 for a year it cannot compute, instead of a 500. | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
 | test_object_branch_access.py | 8 | Objects reached by id (path parameter or body id) must stay inside the caller's branch. | (new, run in PR) | NEW. Found 3 cross-branch holes (receipt PDF read, stocktake write, expired-batch disposal): fixed in the same PR. |
+| test_offline_frontend.py | 2 | Offline behavior: a pharmacy PC may have no internet, so the built app must not depend on | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
 | test_owner_digest.py | 4 | Owner digest endpoint: sales, drawer variance, low stock, expiring soon, pending approvals. | 4 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_owner_form_validation.py | 8 | Server-side limits on owner-owned forms: lengths match the columns, money is bounded and finite, | 8 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_owner_kpi.py | 4 | Owner KPI: today vs yesterday vs same day last week, payment split, top staff, shift variance. Owner only, rea | 4 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
@@ -133,6 +142,7 @@ Slice: all of `backend/tests`, frontend unit tests (`frontend/src/**/*.test.*`) 
 | test_payroll_bonus.py | 5 |  | 5 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_payroll_edge_cases.py | 19 | Payroll calculation edge cases: month boundaries, zero hours, bonus, advance larger than pay. | 19 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_payroll_hunt.py | 3 | Bug hunt: advances split into zero-money installments, and month fields that accept month 13/00. | 3 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
+| test_payroll_review.py | 3 | Line-by-line review of payroll inputs: settings that drive pay must be validated, and absurd months must not c | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
 | test_payslip.py | 4 | Payslip PDF and net_pay: owner only, one page per employee, numbers from the report. | 4 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_permission_overrides.py | 10 | Per-employee permission overrides: allow/deny on top of the role. Isolated temporary SQLite database. | 10 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_pg_restore_drill.py | 2 | The PostgreSQL restore drill script: refuses a non-PostgreSQL URL (always runs) and, when | 1 passed in 1s | clean: isolated db, no clock/sleep/order dependence found |
@@ -152,6 +162,10 @@ Slice: all of `backend/tests`, frontend unit tests (`frontend/src/**/*.test.*`) 
 | test_restore_sessions.py | 1 | A restore replaces the database, so every session opened before it must end. | 1 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_returns.py | 2 | Partial returns: stock, money, shift figures, roles. Isolated temporary SQLite database. | 2 passed in 4s | Used date.today() (server TZ): fixed to app.clock (PR below). |
 | test_returns_accounting.py | 4 | Partial returns refund what the customer really paid (invoice discount and tax included), add up to the invoic | 4 passed in 4s | Used date.today()/datetime.now(): fixed to app.clock. |
+| test_review_auth_settings.py | 3 | Slice review (auth, settings, backups): settings that drive payroll and backups must be validated. | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
+| test_review_core.py | 2 | Line-by-line review of backend/app core modules: regression tests. | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
+| test_review_import_atomic.py | 2 | A failed import (row count mismatch) must not leave a half-filled database behind. | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
+| test_review_throttle_race.py | 2 |  | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
 | test_role_dashboards.py | 5 | Role-based dashboards: each role gets the dashboard that matches his job. Isolated temporary SQLite database. | 5 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_role_matrix.py | 2 | Role/permission matrix endpoint (read-only, admin only). | 2 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_role_merge_migration.py | 6 | The 4-role merge: retired roles fold into MERGED_ROLES at startup, reversibly. | 6 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
@@ -182,6 +196,7 @@ Slice: all of `backend/tests`, frontend unit tests (`frontend/src/**/*.test.*`) 
 | test_shift_summary.py | 1 | Owner sees who put money in and took money out of the drawer during the shift, per person and per session. | 1 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_shifts.py | 1 | Shifts and cash drawer: expected cash, blind close, who may close. Isolated temporary SQLite database. | 1 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_smoke_postgres.py | 1 | End-to-end smoke of the main flows against a real PostgreSQL database. | 1 skipped in 2s | clean: isolated db, no clock/sleep/order dependence found |
+| test_staff_pay_fields.py | 5 | Review: a manager with manage_staff must not set pay (salary, overtime terms) for anyone; the | (new, run in PR) | clean: isolated db, no clock/sleep/order dependence found |
 | test_supplier_payment_branch.py | 4 | A cash supplier payment comes out of one branch's drawer, not every branch's. Isolated DB. | 4 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
 | test_system_status.py | 7 | System Health data for the owner: database size, last backup age, error counts, migration state, JSON logs. | 7 passed in 4s | clean: isolated db, no clock/sleep/order dependence found |
 | test_teammate_etag.py | 7 | Medicines, suppliers, customers: stale If-Match is refused with 412, fresh accepted, no header keeps working,  | 7 passed in 3s | clean: isolated db, no clock/sleep/order dependence found |
@@ -193,10 +208,11 @@ Slice: all of `backend/tests`, frontend unit tests (`frontend/src/**/*.test.*`) 
 
 ## Frontend unit tests (vitest)
 
-All files pass in one run (52 files, 201 tests at the time of this review). No `.only`, `.skip` or fixed dates.
+All files pass in one run (54 files, 229 tests at the time of this review). No `.only`, `.skip` or fixed dates.
 
 | File | Tests |
 |---|---|
+| src/api.download.test.ts | 7 |
 | src/api.etag.test.ts | 5 |
 | src/api.resilience.test.ts | 8 |
 | src/api.test.ts | 16 |
@@ -232,7 +248,7 @@ All files pass in one run (52 files, 201 tests at the time of this review). No `
 | src/localDate.test.ts | 2 |
 | src/pages/AdvancesPage.test.tsx | 1 |
 | src/pages/BranchesPage.test.tsx | 5 |
-| src/pages/EmployeesPage.test.tsx | 5 |
+| src/pages/EmployeesPage.test.tsx | 6 |
 | src/pages/ExpirationsPage.guard.test.tsx | 3 |
 | src/pages/FinancePage.test.tsx | 6 |
 | src/pages/HoursPage.cancel.test.tsx | 1 |
@@ -246,6 +262,7 @@ All files pass in one run (52 files, 201 tests at the time of this review). No `
 | src/pages/SettingsPage.test.tsx | 2 |
 | src/pages/ShiftsPage.test.tsx | 10 |
 | src/pages/SuppliersPage.test.tsx | 1 |
+| src/pages/noRawLocale.test.ts | 1 |
 | src/searchText.test.ts | 7 |
 | src/useAbortSignal.test.ts | 2 |
 | src/userDrafts.test.ts | 2 |
