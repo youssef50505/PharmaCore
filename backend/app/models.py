@@ -263,7 +263,7 @@ class StockMovement(Base):
     reference_id = Column(Integer, nullable=True)
     reason = Column(String(255), default="")
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    session_id = Column(Integer, nullable=True, index=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
     created_at = Column(DateTime, default=local_now, index=True)
 
     medicine = relationship("Medicine")
@@ -323,7 +323,7 @@ class SupplierPayment(Base):
     reference_no = Column(String(80), default="")
     notes = Column(String(255), default="")
     paid_by = Column(Integer, ForeignKey("users.id"), nullable=True)
-    session_id = Column(Integer, nullable=True, index=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True, index=True)  # drawer the cash came from
     paid_at = Column(DateTime, default=local_now)
 
@@ -389,7 +389,7 @@ class Sale(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
     cashier_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    session_id = Column(Integer, nullable=True, index=True)  # work session (shared device) that made the sale
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)  # work session (shared device) that made the sale
     subtotal = Column(Float, nullable=False, default=0.0)
     discount_amount = Column(Float, default=0.0)
     tax_amount = Column(Float, default=0.0)
@@ -406,7 +406,7 @@ class Sale(Base):
     customer_phone = Column(String(40), default="")
     customer_address = Column(String(255), default="")
     order_type = Column(String(20), default="pickup")
-    driver_id = Column(Integer, nullable=True)
+    driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="RESTRICT"), nullable=True)
     driver_name = Column(String(140), default="")
     created_at = Column(DateTime, default=local_now, index=True)
 
@@ -450,7 +450,7 @@ class Expense(Base):
     expense_date = Column(Date, default=date.today, index=True)
     reference_no = Column(String(80), default="")
     recorded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
-    session_id = Column(Integer, nullable=True, index=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
     created_at = Column(DateTime, default=local_now)
 
     branch = relationship("Branch")
@@ -500,8 +500,8 @@ class AuditLog(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    session_id = Column(Integer, nullable=True, index=True)
-    branch_id = Column(Integer, nullable=True)  # the acting user's branch when it happened
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id", ondelete="RESTRICT"), nullable=True)  # the acting user's branch when it happened
     username = Column(String(60), default="system")
     action = Column(String(80), nullable=False, index=True)
     entity_type = Column(String(60), default="")
@@ -603,8 +603,8 @@ class Shift(Base):
     reopened_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     reopened_at = Column(DateTime, nullable=True)
     reopen_reason = Column(String(255), default="")
-    opened_session_id = Column(Integer, nullable=True)
-    closed_session_id = Column(Integer, nullable=True)
+    opened_session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True)
+    closed_session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True)
 
     branch = relationship("Branch")
     opener = relationship("User", foreign_keys=[opened_by])
@@ -706,12 +706,12 @@ class CashOutRequest(Base):
     amount = Column(Float, nullable=False)
     reference_no = Column(String(80), default="")
     requested_by = Column(Integer, ForeignKey("users.id"), nullable=False)
-    session_id = Column(Integer, nullable=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True)
     status = Column(String(20), default="pending", index=True)  # pending, approved, rejected, cancelled, expired
     decided_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     decided_at = Column(DateTime, nullable=True)
     decision_note = Column(String(255), default="")
-    expense_id = Column(Integer, nullable=True)
+    expense_id = Column(Integer, ForeignKey("expenses.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=local_now)
 
     requester = relationship("User", foreign_keys=[requested_by])
