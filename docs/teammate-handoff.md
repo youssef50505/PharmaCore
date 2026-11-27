@@ -116,6 +116,8 @@ These files were written for the old 7 roles and broke when retired roles starte
 - `backend/tests/test_audit_trail_owner_actions.py`: `role="inventory_manager"` PUTs became `role="assistant"` (and the "pharmacist -> inventory_manager" assertion became "pharmacist -> assistant").
 - `backend/tests/test_data_protection.py`: the no-op PUT on user `inventory` now sends `role="pharmacist"` (the seeded user's post-migration role) instead of `inventory_manager`.
 
+- `backend/tests/test_authz_hunt.py` (`test_alert_scan_is_for_roles_that_handle_stock`): dropped the retired `shift_manager` / `inventory_manager` rows; scan is allowed for `pharmacist` (and admin), 403 for assistant/delivery.
+
 If the roles change again, these spots assume the current 4 roles.
 
 POST /api/notifications/scan was open to any logged-in user; fixed in #373 (`require_roles(["admin", "pharmacist", "inventory_manager"])`).
