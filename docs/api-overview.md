@@ -175,7 +175,7 @@
 | `GET /api/finance/daily-closing` (+ `/export`) | إقفال اليوم | admin |
 | `GET /api/reports/profit-loss` (+ `/export`) | أرباح وخسائر شهرية | admin |
 | `GET /api/kpi/owner` | مؤشرات المالك | admin |
-| `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة | admin |
+| `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة. التعديل بيقبل `If-Match` ويرجع 412 لو الفرع اتغيّر من حد تاني (`docs/concurrency-lost-updates.md`) | admin |
 
 ## إضافات (#255 - )
 
