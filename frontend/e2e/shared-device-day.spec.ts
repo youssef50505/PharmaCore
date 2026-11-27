@@ -25,7 +25,6 @@ test('a full day on the shared device (Arabic)', async ({ page, request }) => {
   await setMode('true');
   try {
     const phar = await login('pharmacist', 'pharma123', 'pc2'); // another person already on the machine
-    page.on('response', async (r) => { if (r.status() === 401 || r.url().includes('/auth/switch')) console.log('RESP', r.status(), r.request().method(), r.url().replace(/^https?:\/\/[^/]+/, ''), (await r.text().catch(() => '')).slice(0, 160)); });
     await page.addInitScript(() => localStorage.setItem('pharmacore_lang', 'ar'));
     await page.goto('/');
     await page.locator('input[type="text"]').first().fill('shift');
@@ -56,12 +55,9 @@ test('a full day on the shared device (Arabic)', async ({ page, request }) => {
     await shot('day-2-cashier-switched-ar');
     const cashToken = await token();
     expect(cashToken).not.toBe(smToken);
-    const dbg = await request.get('/api/auth/me', { headers: bearer(cashToken) });
-    console.log('ME', dbg.status(), (await dbg.text()).slice(0, 200), 'LS', (await page.evaluate(() => Object.keys(localStorage))).join(','));
 
     // 3. a cash sale stamped with the cashier's session
     const meta = await (await request.get('/api/medicines?limit=50', { headers: bearer(cashToken) })).json();
-    expect(Array.isArray(meta), JSON.stringify(meta).slice(0, 300)).toBeTruthy();
     const med = meta.find((m: any) => !m.requires_prescription && m.available_quantity > 5);
     const sale = await request.post('/api/sales', { headers: bearer(cashToken), data: { branch_id: cash.user.branch_id, items: [{ medicine_id: med.id, quantity: 1, unit: 'box' }], payment_method: 'cash', amount_paid: 100000 } });
     expect(sale.ok(), await sale.text()).toBeTruthy();
