@@ -243,4 +243,5 @@ Owner opened teammate areas (WhatsApp, Nov 27 09:32). Same helpers as elsewhere:
 - Medicines (#422): save, add batch, deactivate, CSV import, photo delete guarded.
 - Inventory: stock adjustment and stocktake guarded (a double click used to post the adjustment twice); overview load aborts when the branch changes.
 - Customers: add customer guarded; search answers no longer arrive out of order; load and history errors show a message instead of an unhandled rejection.
-- Still open: Expirations actions, POS partial guards.
+- Expirations: dispose and return-to-supplier guarded (a double click on "return" could credit the supplier twice); load aborts on branch change.
+- POS: checkout already had a guard plus Idempotency-Key; the partial-return confirm button had none and is now guarded (no UI test for it, the dialog needs a full POS fixture; the guard hook itself is covered by the other page tests).

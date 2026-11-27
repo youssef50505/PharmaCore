@@ -16,6 +16,7 @@ import {
   Keyboard,
 } from 'lucide-react';
 import { apiDownload, apiRequest, fetchAllMedicines } from '../api';
+import { useSubmitGuard } from '../useSubmitGuard';
 import { useApp } from '../context/AppContext';
 import { MedicineItem, SaleRecord } from '../types';
 import { MedImage } from '../components/MedImage';
@@ -206,6 +207,7 @@ export const POSPage: React.FC = () => {
   const scanInputRef = useRef<HTMLInputElement>(null);
   const paidRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
+  const returnGuard = useSubmitGuard();
 
   const loadData = async () => {
     const [meds, custs, sales] = await Promise.all([
@@ -511,7 +513,7 @@ export const POSPage: React.FC = () => {
       })()
     : 0;
 
-  const submitReturn = async () => {
+  const submitReturn = () => {
     if (!returnSale) return;
     const lines = Object.entries(returnQty)
       .filter(([, q]) => q > 0)
@@ -520,17 +522,19 @@ export const POSPage: React.FC = () => {
       notify(L('اختار كمية للمرتجع', 'Pick a quantity to return'), 'error');
       return;
     }
-    try {
-      await apiRequest(`/api/sales/${returnSale.id}/returns`, {
-        method: 'POST',
-        body: JSON.stringify({ items: lines, reason: returnReason }),
-      });
-      notify(L('تم تسجيل المرتجع وإرجاع الكميات للمخزون', 'Return saved and stock restored'), 'info');
-      setReturnSale(null);
-      loadData();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return returnGuard(async () => {
+      try {
+        await apiRequest(`/api/sales/${returnSale.id}/returns`, {
+          method: 'POST',
+          body: JSON.stringify({ items: lines, reason: returnReason }),
+        });
+        notify(L('تم تسجيل المرتجع وإرجاع الكميات للمخزون', 'Return saved and stock restored'), 'info');
+        setReturnSale(null);
+        loadData();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   // ---- Hold / resume ----

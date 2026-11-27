@@ -2,37 +2,50 @@ import React, { useEffect, useState } from 'react';
 import { CalendarX2, AlertTriangle, CheckCircle2, Trash2, Undo2, FileDown } from 'lucide-react';
 import { apiDownload, apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { useSubmitGuard } from '../useSubmitGuard';
+import { useAbortSignal } from '../useAbortSignal';
 
 export const ExpirationsPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify } = useApp();
   const [data, setData] = useState<any>(null);
   const [bucket, setBucket] = useState<'expired' | 'critical_30' | 'warning_90' | 'safe'>('expired');
 
+  const guard = useSubmitGuard();
+  const nextSignal = useAbortSignal();
+
   const canAct = user && ['admin', 'pharmacist', 'inventory_manager'].includes(user.role);
 
   const load = async () => {
+    const signal = nextSignal();
     const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
-    const res = await apiRequest(`/api/expirations${qs}`);
-    setData(res);
+    try {
+      const res = await apiRequest(`/api/expirations${qs}`, { signal });
+      if (!signal.aborted) setData(res);
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted) return;
+      notify(err.message, 'error');
+    }
   };
 
   useEffect(() => {
     load();
   }, [selectedBranchId]);
 
-  const handleAction = async (batchId: number, action: 'dispose' | 'return_supplier') => {
+  const handleAction = (batchId: number, action: 'dispose' | 'return_supplier') => {
     const msg =
       action === 'dispose'
         ? 'Confirm disposing this batch? Quantity will be set to 0 and logged as loss.'
         : 'Confirm returning this batch to supplier? Supplier balance will be credited.';
     if (!confirm(msg)) return;
-    try {
-      await apiRequest(`/api/expirations/${batchId}/action?action=${action}`, { method: 'POST' });
-      notify(action === 'dispose' ? 'Batch marked disposed' : 'Batch returned to supplier');
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        await apiRequest(`/api/expirations/${batchId}/action?action=${action}`, { method: 'POST' });
+        notify(action === 'dispose' ? 'Batch marked disposed' : 'Batch returned to supplier');
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   const c = data?.counts || {};
