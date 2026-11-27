@@ -172,3 +172,8 @@ Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backen
 ## Realtime and freshness findings (not changed, need a decision)
 - No optimistic locking anywhere: two people editing the same record (branch, employee, expense, medicine) means the last save silently wins. A fix needs a version or `updated_at` column and an `If-Match` style check, so it is a stored-data change. Not done.
 - Dashboard, Inventory and Customers pages load once on open and never refetch after another user's change; only the bell badge is now refreshed (focus and every 60 s). Those pages belong to teammate areas (inventory, customers) or are large; a shared "refetch on focus" hook would fix them.
+
+## Date logic findings (reports audit)
+
+- `new Date().toISOString().slice(0, 10)` (or `.slice(0, 7)`) gives the UTC day. In Egypt (UTC+2, UTC+3 in summer time) it returns yesterday between 00:00 and 02:00/03:00, and the previous month on the 1st. Use `localIsoDate()` / `localIsoMonth()` from `frontend/src/localDate.ts`. Already fixed on the Reports page. Still present in: `AdvancesPage.tsx` (advance_date default), `EmployeesPage.tsx` (today), `HoursPage.tsx` (default month, so the hours page opens on last month during the first hours of the 1st), `MedicinesPage.tsx` and `SuppliersPage.tsx` (expiry defaults, harmless).
+- Analytics `most_sold` / `least_sold` / category `units` add `SaleItem.quantity` across units, so a tablet sale counts like a whole box. Ranking is skewed toward loose-tablet products. Needs a decision on the unit shown (boxes plus loose tablets, as the product movement card does).
