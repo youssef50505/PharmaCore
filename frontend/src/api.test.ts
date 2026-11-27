@@ -75,16 +75,16 @@ describe('apiRequest', () => {
     await expect(apiRequest('/api/sales')).rejects.toThrow('Not enough stock');
   });
 
-  it('serializes non-string detail payloads', async () => {
+  it('turns a validation-list detail into readable text', async () => {
     (fetch as any).mockResolvedValueOnce(jsonResponse(422, { detail: [{ loc: ['qty'], msg: 'required' }] }));
-    await expect(apiRequest('/api/sales')).rejects.toThrow('"required"');
+    await expect(apiRequest('/api/sales')).rejects.toThrow('required');
   });
 
   it('falls back to an Arabic status message when the body is not JSON', async () => {
     (fetch as any).mockResolvedValueOnce(
       new Response('oops', { status: 500, headers: { 'content-type': 'text/plain' } })
     );
-    await expect(apiRequest('/api/boom')).rejects.toThrow('حصلت خطأ في السيرفر');
+    await expect(apiRequest('/api/boom')).rejects.toThrow('السيرفر مش متاح');
   });
 });
 
@@ -117,7 +117,7 @@ describe('stale 401 after a user switch', () => {
 
   it('falls back to an Arabic message on a 500 without detail', async () => {
     (fetch as any).mockResolvedValueOnce(jsonResponse(500, {}));
-    await expect(apiRequest('/api/x')).rejects.toThrow('حصلت خطأ في السيرفر');
+    await expect(apiRequest('/api/x')).rejects.toThrow('السيرفر مش متاح');
   });
 
   it('keeps the server detail when it exists', async () => {

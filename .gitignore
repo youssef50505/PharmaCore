@@ -25,6 +25,7 @@ upload_to_github.bat
 backend/data/.secret_key
 
 # Playwright
+test-results/
 frontend/test-results/
 frontend/playwright-report/
 

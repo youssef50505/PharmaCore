@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { formatNum } from '../i18n';
+import { useSubmitGuard } from '../useSubmitGuard';
 import { DialogBox } from '../components/DialogBox';
 import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock } from 'lucide-react';
 import { apiRequest } from '../api';
@@ -10,6 +11,7 @@ const PO_STATUS_AR: Record<string, string> = { pending: 'معلق', ordered: 'م
 
 export const SuppliersPage: React.FC = () => {
   const { user, lang, pick, money, branches, selectedBranchId, notify } = useApp();
+  const guard = useSubmitGuard();
   const [tab, setTab] = useState<'orders' | 'suppliers' | 'aging'>('orders');
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
@@ -54,23 +56,25 @@ export const SuppliersPage: React.FC = () => {
 
   const blankSupForm = { name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' };
 
-  const handleSaveSupplier = async (e: React.FormEvent) => {
+  const handleSaveSupplier = (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      if (editSupplierId) {
-        await apiRequest(`/api/suppliers/${editSupplierId}`, { method: 'PUT', body: JSON.stringify(supForm) });
-        notify(lang === 'ar' ? 'تم تحديث المورد' : 'Supplier updated');
-      } else {
-        await apiRequest('/api/suppliers', { method: 'POST', body: JSON.stringify(supForm) });
-        notify(lang === 'ar' ? 'تمت إضافة المورد' : 'Supplier added');
+    return guard(async () => {
+      try {
+        if (editSupplierId) {
+          await apiRequest(`/api/suppliers/${editSupplierId}`, { method: 'PUT', body: JSON.stringify(supForm) });
+          notify(lang === 'ar' ? 'تم تحديث المورد' : 'Supplier updated');
+        } else {
+          await apiRequest('/api/suppliers', { method: 'POST', body: JSON.stringify(supForm) });
+          notify(lang === 'ar' ? 'تمت إضافة المورد' : 'Supplier added');
+        }
+        setSupModal(false);
+        setEditSupplierId(null);
+        setSupForm(blankSupForm);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
       }
-      setSupModal(false);
-      setEditSupplierId(null);
-      setSupForm(blankSupForm);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    });
   };
 
   const openEditSupplier = (sup: any) => {
@@ -117,17 +121,19 @@ export const SuppliersPage: React.FC = () => {
     } catch (err: any) { notify(err.message, 'error'); }
   };
 
-  const handleReturn = async (e: React.FormEvent) => {
+  const handleReturn = (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      const r: any = await apiRequest(`/api/suppliers/${statement.supplier_id}/returns`, {
-        method: 'POST',
-        body: JSON.stringify({ batch_id: Number(returnForm.batch_id), quantity: Number(returnForm.quantity), reason: returnForm.reason }),
-      });
-      notify(lang === 'ar' ? `إشعار دائن ${r.credit_number}: ${money(r.amount)}` : `${r.credit_number}: ${money(r.amount)}`);
-      await openStatement({ id: statement.supplier_id });
-      load();
-    } catch (err: any) { notify(err.message, 'error'); }
+    return guard(async () => {
+      try {
+        const r: any = await apiRequest(`/api/suppliers/${statement.supplier_id}/returns`, {
+          method: 'POST',
+          body: JSON.stringify({ batch_id: Number(returnForm.batch_id), quantity: Number(returnForm.quantity), reason: returnForm.reason }),
+        });
+        notify(lang === 'ar' ? `إشعار دائن ${r.credit_number}: ${money(r.amount)}` : `${r.credit_number}: ${money(r.amount)}`);
+        await openStatement({ id: statement.supplier_id });
+        load();
+      } catch (err: any) { notify(err.message, 'error'); }
+    });
   };
 
   const handleCancelPO = async (po: any) => {
@@ -141,46 +147,50 @@ export const SuppliersPage: React.FC = () => {
     } catch (err: any) { notify(err.message, 'error'); }
   };
 
-  const handlePaySupplier = async (e: React.FormEvent) => {
+  const handlePaySupplier = (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      await apiRequest('/api/suppliers/payments', {
-        method: 'POST',
-        body: JSON.stringify({ supplier_id: paySupplier.id, ...payForm, amount: Number(payForm.amount) }),
-      });
-      notify(lang === 'ar' ? 'تم تسجيل دفعة المورد' : 'Supplier payment recorded');
-      setPaySupplier(null);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        await apiRequest('/api/suppliers/payments', {
+          method: 'POST',
+          body: JSON.stringify({ supplier_id: paySupplier.id, ...payForm, amount: Number(payForm.amount) }),
+        });
+        notify(lang === 'ar' ? 'تم تسجيل دفعة المورد' : 'Supplier payment recorded');
+        setPaySupplier(null);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
-  const handleCreatePO = async (e: React.FormEvent) => {
+  const handleCreatePO = (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      const cleanItems = poForm.items
-        .filter((i) => i.medicine_id)
-        .map((i) => ({
-          medicine_id: Number(i.medicine_id),
-          quantity_ordered: Number(i.quantity_ordered),
-          unit_cost: Number(i.unit_cost),
-        }));
-      await apiRequest('/api/purchases', {
-        method: 'POST',
-        body: JSON.stringify({
-          supplier_id: Number(poForm.supplier_id),
-          branch_id: Number(poForm.branch_id),
-          notes: poForm.notes,
-          items: cleanItems,
-        }),
-      });
-      notify(lang === 'ar' ? 'تم إنشاء أمر الشراء' : 'Purchase order created');
-      setPoModal(false);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        const cleanItems = poForm.items
+          .filter((i) => i.medicine_id)
+          .map((i) => ({
+            medicine_id: Number(i.medicine_id),
+            quantity_ordered: Number(i.quantity_ordered),
+            unit_cost: Number(i.unit_cost),
+          }));
+        await apiRequest('/api/purchases', {
+          method: 'POST',
+          body: JSON.stringify({
+            supplier_id: Number(poForm.supplier_id),
+            branch_id: Number(poForm.branch_id),
+            notes: poForm.notes,
+            items: cleanItems,
+          }),
+        });
+        notify(lang === 'ar' ? 'تم إنشاء أمر الشراء' : 'Purchase order created');
+        setPoModal(false);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   const openReceive = (po: any) => {
@@ -196,26 +206,28 @@ export const SuppliersPage: React.FC = () => {
     );
   };
 
-  const handleReceiveSubmit = async (e: React.FormEvent) => {
+  const handleReceiveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      await apiRequest(`/api/purchases/${receivePO.id}/receive`, {
-        method: 'POST',
-        body: JSON.stringify({
-          items: receiveLines.map((l) => ({
-            item_id: l.item_id,
-            quantity_received: Number(l.quantity_received),
-            batch_number: l.batch_number,
-            expiry_date: l.expiry_date,
-          })),
-        }),
-      });
-      notify(lang === 'ar' ? 'تم استلام أمر الشراء وإنشاء تشغيلات المخزون!' : 'Purchase order received & stock batches created!');
-      setReceivePO(null);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
+    return guard(async () => {
+      try {
+        await apiRequest(`/api/purchases/${receivePO.id}/receive`, {
+          method: 'POST',
+          body: JSON.stringify({
+            items: receiveLines.map((l) => ({
+              item_id: l.item_id,
+              quantity_received: Number(l.quantity_received),
+              batch_number: l.batch_number,
+              expiry_date: l.expiry_date,
+            })),
+          }),
+        });
+        notify(lang === 'ar' ? 'تم استلام أمر الشراء وإنشاء تشغيلات المخزون!' : 'Purchase order received & stock batches created!');
+        setReceivePO(null);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
   };
 
   return (

@@ -32,16 +32,44 @@ export async function apiRequest<T = any>(
     if (activeUserId != null) headers['X-Active-User-Id'] = String(activeUserId);
   }
 
+  // A request that never answers must not hang the screen forever: give up after a while.
+  // Writes get longer, and the message warns that the write may have gone through.
+  const isWrite = (options.method || 'GET').toUpperCase() !== 'GET';
+  const timeoutMs = options.body instanceof FormData ? 120_000 : isWrite ? 60_000 : 30_000;
+  const ctl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, timeoutMs);
+  const outer = options.signal;
+  const onOuterAbort = () => ctl.abort();
+  if (outer) {
+    if (outer.aborted) ctl.abort();
+    else outer.addEventListener('abort', onOuterAbort, { once: true });
+  }
+
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, {
-      ...options,
-      headers,
-    });
-  } catch {
+    res = await fetch(`${API_BASE}${path}`, { ...options, headers, signal: ctl.signal });
+    // Reads are safe to repeat: one quiet retry on a proxy/gateway hiccup. Writes are never retried automatically
+    // (the server has no idempotency key, so a retry could record a payment twice).
+    if (!isWrite && [502, 503, 504].includes(res.status) && !ctl.signal.aborted) {
+      await new Promise((r) => setTimeout(r, 600));
+      if (!ctl.signal.aborted) res = await fetch(`${API_BASE}${path}`, { ...options, headers, signal: ctl.signal });
+    }
+  } catch (e) {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', onOuterAbort);
+    // the caller left the screen / cancelled on purpose: not an error to show
+    if (outer?.aborted) throw e;
+    if (timedOut) {
+      throw new Error(isWrite
+        ? 'السيرفر تأخر في الرد. ممكن العملية تكون اتسجلت، راجع القائمة قبل ما تعيدها.'
+        : 'السيرفر تأخر في الرد. حاول تاني.');
+    }
     // network down / server unreachable: say it in Arabic, pages toast this message as-is
     throw new Error('مشكلة في الاتصال بالسيرفر. اتأكد من الشبكة وحاول تاني.');
   }
+  clearTimeout(timer);
+  outer?.removeEventListener('abort', onOuterAbort);
 
   if (res.status === 401 && token !== getStoredToken()) {
     // the answer belongs to a token that was replaced meanwhile (user switch or unlock): ignore it
@@ -74,14 +102,20 @@ export async function apiRequest<T = any>(
     let msg = '';
     try {
       const data = await res.json();
-      if (data?.detail) msg = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+      if (data?.detail) {
+        msg = typeof data.detail === 'string'
+          ? data.detail
+          : Array.isArray(data.detail)
+            ? data.detail.map((d: any) => (typeof d === 'string' ? d : d?.msg || '')).filter(Boolean).join('، ')
+            : '';
+      }
     } catch {
       // ignore json parse error
     }
     if (!msg) {
       // Arabic-friendly fallback when the server gave no readable detail
       msg = res.status >= 500
-        ? 'حصلت خطأ في السيرفر. حاول تاني.'
+        ? 'السيرفر مش متاح أو حصل فيه خطأ. حاول تاني بعد شوية.'
         : `فشل الطلب (${res.status}). حاول تاني.`;
     }
     throw new Error(msg);
@@ -94,19 +128,41 @@ export async function apiRequest<T = any>(
 
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {
-    return res.json() as Promise<T>;
+    try {
+      return (await res.json()) as T;
+    } catch {
+      throw new Error('رد غير مفهوم من السيرفر. حاول تاني.');
+    }
   }
   return (await res.text()) as unknown as T;
 }
 
 export async function apiDownload(path: string, fallbackFilename: string) {
   const token = getStoredToken();
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    'Accept-Language': localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar',
+  };
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
-  const res = await fetch(`${API_BASE}${path}`, { headers });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { headers });
+  } catch {
+    throw new Error('مشكلة في الاتصال بالسيرفر. اتأكد من الشبكة وحاول تاني.');
+  }
   if (!res.ok) {
-    throw new Error(`Download failed (${res.status})`);
+    if (res.status === 401 && token && token === getStoredToken()) {
+      setStoredToken(null);
+      window.dispatchEvent(new Event('pharmacore:unauthorized'));
+    }
+    let msg = '';
+    try {
+      const data = await res.json();
+      if (typeof data?.detail === 'string') msg = data.detail;
+    } catch {
+      // not json
+    }
+    throw new Error(res.status === 401 ? 'انتهت الجلسة. سجّل دخول تاني.' : msg || `فشل التحميل (${res.status}). حاول تاني.`);
   }
   const blob = await res.blob();
   const disp = res.headers.get('content-disposition') || '';
