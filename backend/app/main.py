@@ -80,7 +80,7 @@ def _apply_safe_sqlite_migrations():
         "sales": [("idempotency_key", "VARCHAR(120)"), ("wallet_fee", "FLOAT DEFAULT 0"), ("customer_name", "VARCHAR(140) DEFAULT ''"), ("customer_phone", "VARCHAR(40) DEFAULT ''"), ("customer_address", "VARCHAR(255) DEFAULT ''"), ("order_type", "VARCHAR(20) DEFAULT 'pickup'"), ("driver_id", "INTEGER"), ("driver_name", "VARCHAR(140) DEFAULT ''"), ("session_id", "INTEGER")],
         "shifts": [("difference_reason", "VARCHAR(255) DEFAULT ''"), ("reopened_by", "INTEGER"), ("reopened_at", "TIMESTAMP"), ("reopen_reason", "VARCHAR(255) DEFAULT ''"), ("opened_session_id", "INTEGER"), ("closed_session_id", "INTEGER")],
         "expenses": [("session_id", "INTEGER")],
-        "supplier_payments": [("session_id", "INTEGER")],
+        "supplier_payments": [("session_id", "INTEGER"), ("branch_id", "INTEGER")],
         "stock_movements": [("session_id", "INTEGER")],
         "audit_logs": [("session_id", "INTEGER"), ("branch_id", "INTEGER")],
         "attendance": [("source", "VARCHAR(12) DEFAULT 'manual'"), ("session_id", "INTEGER")],
