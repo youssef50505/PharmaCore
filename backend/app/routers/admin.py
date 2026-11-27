@@ -17,7 +17,7 @@ from ..backups import (
     encrypt_backup, inspect_backup, list_backup_files, live_sqlite_path, materialize_backup,
     pg_dump_to, pg_restore_from, pg_tools_available,
 )
-from ..accounting import sale_effects, totals as acct_totals
+from ..accounting import pct_change, sale_effects, totals as acct_totals
 from ..concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from ..guards import export_guard_dependency
 from ..dedupe import pg_serialize, window_start
@@ -995,13 +995,6 @@ def employee_sales_report(
     }
 
 
-def _pct_change(current: Decimal, previous: Decimal) -> Optional[float]:
-    """Percent change vs the previous period, or None when the previous period is zero."""
-    if previous == 0:
-        return None
-    return float(((current - previous) / abs(previous) * Decimal("100")).quantize(Decimal("0.1")))
-
-
 def _sales_totals(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
     q = db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= start, Sale.created_at < end)
     if branch_id:
@@ -1182,10 +1175,10 @@ def reports_analytics(
             "avg_ticket": money_float(prev_avg),
         }
         result["change_pct"] = {
-            "total_sales": _pct_change(total_sales_dec, prev["sales"]),
-            "total_profit": _pct_change(total_profit_dec, prev["profit"]),
-            "total_transactions": _pct_change(D(len(sales)), D(prev["count"])),
-            "avg_ticket": _pct_change(cur_avg, prev_avg),
+            "total_sales": pct_change(total_sales_dec, prev["sales"]),
+            "total_profit": pct_change(total_profit_dec, prev["profit"]),
+            "total_transactions": pct_change(D(len(sales)), D(prev["count"])),
+            "avg_ticket": pct_change(cur_avg, prev_avg),
         }
         result["daily"] = [
             {
@@ -1249,12 +1242,12 @@ def branch_comparison(
             "invoices": c["count"],
             "avg_ticket": money_float(c["sales"] / D(c["count"])) if c["count"] else 0.0,
             "previous_sales": money_float(p["sales"]),
-            "sales_change_pct": _pct_change(c["sales"], p["sales"]),
+            "sales_change_pct": pct_change(c["sales"], p["sales"]),
         }
         if show_profit:
             row["total_profit"] = money_float(c["profit"])
             row["margin_pct"] = float((c["profit"] / c["sales"] * D(100)).quantize(Decimal("0.1"))) if c["sales"] else 0.0
-            row["profit_change_pct"] = _pct_change(c["profit"], p["profit"])
+            row["profit_change_pct"] = pct_change(c["profit"], p["profit"])
         rows.append(row)
     total_sales = sum((D(r["total_sales"]) for r in rows), Decimal("0"))
     for r in rows:
