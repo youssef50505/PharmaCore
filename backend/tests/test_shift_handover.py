@@ -53,9 +53,12 @@ class HandoverTests(unittest.TestCase):
         finally:
             db.close()
         sid = self.call("shift_manager", "POST", "/api/shifts/open", {"opening_cash": 500}).json()["id"]
-        # cashier cannot hand over; the next person must be able to hold the drawer
+        # only the responsible person can hand over
         self.assertEqual(self.call("cashier", "POST", f"/api/shifts/{sid}/handover", {"to_user_id": self.ids["pharmacist"], "counted_cash": 500}).status_code, 403)
-        self.assertEqual(self.call("shift_manager", "POST", f"/api/shifts/{sid}/handover", {"to_user_id": self.ids["cashier"], "counted_cash": 500}).status_code, 400)
+        # any working role can hold the drawer now (owner's rule); handing to the current responsible still fails
+        self.assertEqual(self.call("shift_manager", "POST", f"/api/shifts/{sid}/handover", {"to_user_id": self.ids["cashier"], "counted_cash": 500}).status_code, 200)
+        self.assertEqual(self.call("shift_manager", "POST", f"/api/shifts/{sid}/handover", {"to_user_id": self.ids["pharmacist"], "counted_cash": 500}).status_code, 403)  # no longer responsible
+        self.assertEqual(self.call("cashier", "POST", f"/api/shifts/{sid}/handover", {"to_user_id": self.ids["shift_manager"], "counted_cash": 500}).status_code, 200)  # hand back
         self.assertEqual(self.call("shift_manager", "POST", f"/api/shifts/{sid}/handover", {"to_user_id": self.ids["shift_manager"], "counted_cash": 500}).status_code, 400)
         # 495 counted vs 500 expected: reason needed, and the message does not reveal the figure
         r = self.call("shift_manager", "POST", f"/api/shifts/{sid}/handover", {"to_user_id": self.ids["pharmacist"], "counted_cash": 495})
@@ -69,15 +72,15 @@ class HandoverTests(unittest.TestCase):
         self.assertEqual(self.call("shift_manager", "POST", f"/api/shifts/{sid}/handover", {"to_user_id": self.ids["pharmacist"], "counted_cash": 495}).status_code, 403)
         # owner sees the numbers, and the next expected cash starts from what was counted (495)
         adm = self.call("admin", "GET", "/api/shifts/current").json()["shift"]
-        self.assertEqual(len(adm["handovers"]), 1)
-        self.assertEqual(adm["handovers"][0]["expected_cash"], 500)
-        self.assertEqual(adm["handovers"][0]["difference"], -5)
+        self.assertEqual(len(adm["handovers"]), 3)
+        self.assertEqual(adm["handovers"][-1]["expected_cash"], 500)
+        self.assertEqual(adm["handovers"][-1]["difference"], -5)
         self.assertAlmostEqual(adm["figures"]["expected_cash"], 495, places=2)
         self.assertEqual(adm["responsible"]["en"], self.call("pharmacist", "GET", "/api/shifts/current").json()["shift"]["responsible"]["en"])
         # others see who took over, never the amounts
         sm = self.call("shift_manager", "GET", "/api/shifts/current").json()["shift"]
-        self.assertEqual(len(sm["handovers"]), 1)
-        self.assertNotIn("counted_cash", sm["handovers"][0])
+        self.assertEqual(len(sm["handovers"]), 3)
+        self.assertNotIn("counted_cash", sm["handovers"][-1])
         # the new person closes blind, counting 495: no difference for him
         r = self.call("pharmacist", "POST", f"/api/shifts/{sid}/close", {"counted_cash": 495})
         self.assertEqual(r.status_code, 200, r.text)
@@ -87,7 +90,7 @@ class HandoverTests(unittest.TestCase):
         self.assertEqual(self.call("admin", "POST", f"/api/shifts/{sid}/handover", {"to_user_id": self.ids["pharmacist"], "counted_cash": 0}).status_code, 400)
         db = SessionLocal()
         try:
-            self.assertEqual(db.query(AuditLog).filter(AuditLog.action == "SHIFT_HANDOVER").count(), 1)
+            self.assertEqual(db.query(AuditLog).filter(AuditLog.action == "SHIFT_HANDOVER").count(), 3)
         finally:
             db.close()
 
