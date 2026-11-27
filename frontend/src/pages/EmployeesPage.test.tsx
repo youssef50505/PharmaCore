@@ -9,7 +9,7 @@ const json = (status: number, body: unknown) =>
 
 const staff = [
   { id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', phone: '', salary: 0, is_active: true, shift_schedule: '' },
-  { id: 2, username: 'cashier', full_name_en: 'Cash', full_name_ar: 'كاشير', role: 'cashier', has_pin: true, branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', phone: '', salary: 5000, is_active: true, shift_schedule: '' },
+  { id: 2, username: 'cashier', full_name_en: 'Cash', full_name_ar: 'كاشير', role: 'assistant', has_pin: true, branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', phone: '', salary: 5000, is_active: true, shift_schedule: '' },
 ];
 
 function setup(manageStaff: boolean) {
@@ -42,7 +42,7 @@ describe('EmployeesPage staff management', () => {
 
   it('saving an unchanged attendance correction sends no PUT (same-minute records)', async () => {
     const rec = {
-      id: 9, user_id: 2, user_name_en: 'Cash', user_name_ar: 'كاشير', role: 'cashier',
+      id: 9, user_id: 2, user_name_en: 'Cash', user_name_ar: 'كاشير', role: 'assistant',
       branch_name_en: 'Main', work_date: '2026-11-27',
       check_in: '2026-11-27T09:15:38.622', check_out: '2026-11-27T09:15:40.100',
       hours: 0, open: false, shift_name: 'Morning', status: 'present',

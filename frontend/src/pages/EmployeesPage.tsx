@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { DialogBox } from '../components/DialogBox';
-import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, ShoppingBag, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil, IdCard } from 'lucide-react';
+import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil, IdCard } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 
@@ -17,7 +17,6 @@ const WEEK_DAYS = [
 const SECTIONS: { id: string; roles: string[]; en: string; ar: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'mgmt', roles: ['admin', 'shift_manager'], en: 'Management', ar: 'الإدارة', icon: ShieldCheck },
   { id: 'pharm', roles: ['pharmacist', 'assistant', 'inventory_manager'], en: 'Pharmacy team', ar: 'فريق الصيدلية', icon: Stethoscope },
-  { id: 'counter', roles: ['cashier'], en: 'Cashiers', ar: 'الكاشير', icon: ShoppingBag },
   { id: 'delivery', roles: ['delivery'], en: 'Delivery', ar: 'الدليفري', icon: Bike },
 ];
 
@@ -25,13 +24,12 @@ const ROLE_HINT: Record<string, { en: string; ar: string }> = {
   admin: { en: 'Sees everything, closes the shift and sees the expected cash first.', ar: 'يشوف كل حاجة ويقفل الشفت ويشوف المبلغ المتوقع قبل القفل.' },
   shift_manager: { en: 'Sells, runs the shift, closes it. Does not see pharmacy profit or finance.', ar: 'بيبيع ويدير الشفت ويقفله. مبيشوفش ربح الصيدلية ولا الماليات.' },
   pharmacist: { en: 'Sells, buys, can close the shift. No profit, no finance.', ar: 'بيبيع ويشتري ويقدر يقفل الشفت. مبيشوفش الربح ولا الماليات.' },
-  assistant: { en: 'Sells. Cannot close the shift. Purchases only if the owner allows it.', ar: 'بيبيع. مينفعش يقفل الشفت. المشتريات بس لو المدير سمح.' },
-  cashier: { en: 'Point of sale and customers only.', ar: 'نقطة البيع والعملاء بس.' },
+  assistant: { en: 'Sells (also does the cashier work). Purchases only if the owner allows it.', ar: 'بيبيع (وبيقوم بشغل الكاشير). المشتريات بس لو المدير سمح.' },
   delivery: { en: 'Sees only his own working hours.', ar: 'بيشوف ساعات شغله هو بس.' },
   inventory_manager: { en: 'Stock, expiry, suppliers and reports. No profit.', ar: 'المخزون والصلاحيات والموردين والتقارير. مبيشوفش الربح.' },
 };
 
-const ROLE_ORDER = ['admin', 'shift_manager', 'pharmacist', 'assistant', 'cashier', 'delivery', 'inventory_manager'];
+const ROLE_ORDER = ['admin', 'shift_manager', 'pharmacist', 'assistant', 'delivery', 'inventory_manager'];
 
 // Permission keys the owner can allow or deny per employee (same keys as the backend).
 const CAP_KEYS = ['see_profit', 'close_shift', 'see_expected_cash', 'manage_staff', 'view_staff', 'purchases', 'finance'];
@@ -736,3 +734,4 @@ export const EmployeesPage: React.FC = () => {
     </div>
   );
 };
+

@@ -4,20 +4,23 @@ Roles (what the owner asked for):
   admin           owner / general manager, sees everything
   shift_manager   doctor in charge of a shift
   pharmacist      regular doctor on shift
-  assistant       pharmacist assistant
-  cashier
+  assistant       pharmacist assistant (also does the cashier job; there is no separate cashier role anymore)
   delivery
   inventory_manager (kept from v1.0)
 
 Older code checks roles by name (for example require_roles(["admin", "pharmacist"])).
 To avoid touching every endpoint, a role can behave like another one through ROLE_ALIASES:
-a shift manager passes every check a pharmacist passes, an assistant passes every check a cashier passes.
+a shift manager passes every check a pharmacist passes, an assistant passes every check a cashier passes
+(the "cashier" name is only kept in those checks; accounts that still have the old cashier role are moved to assistant at startup).
 Rules that differ (profit, finance, closing a shift) are written with explicit roles below.
 """
 from typing import Iterable, Optional
 import json
 
-ROLES = ("admin", "shift_manager", "pharmacist", "assistant", "cashier", "delivery", "inventory_manager")
+ROLES = ("admin", "shift_manager", "pharmacist", "assistant", "delivery", "inventory_manager")
+
+# Old role name -> role it was merged into.
+MERGED_ROLES = {"cashier": "assistant"}
 
 ROLE_ALIASES = {
     "shift_manager": {"pharmacist"},
@@ -34,8 +37,9 @@ ROLE_PAGES = {
                       "employees", "shifts", "hours", "reports", "notifications", "barcodes"],
     "pharmacist": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
                    "shifts", "hours", "reports", "notifications", "barcodes"],
+    # The assistant sells, helps with medicines and customers, and works shifts (old cashier merged in:
+    # pages are the union of the old assistant and old cashier pages, so no existing account loses access).
     "assistant": ["dashboard", "pos", "medicines", "customers", "shifts", "hours", "notifications", "barcodes"],
-    "cashier": ["dashboard", "pos", "customers", "shifts", "hours", "notifications"],
     "inventory_manager": ["dashboard", "medicines", "inventory", "expirations", "suppliers", "customers",
                           "hours", "reports", "notifications", "barcodes"],
     "delivery": ["dashboard", "hours"],
@@ -180,3 +184,4 @@ def _apply(user_or_role, key: str, base: bool) -> bool:
     if key in allow:
         return True
     return base
+

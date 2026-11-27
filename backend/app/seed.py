@@ -123,7 +123,7 @@ def seed_database(db: Session):
             email="omar@pharmacore.eg",
             phone="01001234503",
             password_hash=hash_password("cash123"),
-            role="cashier",
+            role="assistant",
             branch_id=b_main.id,
             salary=7500.0,
             shift_schedule="Evening (16:00 - 00:00)",
@@ -583,7 +583,7 @@ def seed_database(db: Session):
                 branch_id=u.branch_id or b_main.id,
                 work_date=today,
                 check_in=now,
-                shift_name="Morning" if u.role != "cashier" else "Evening",
+                shift_name="Morning" if u.username != "cashier" else "Evening",
                 status="present",
             )
         )
@@ -686,3 +686,4 @@ def seed_database(db: Session):
         db.add(SystemSetting(key=k, value=v))
 
     db.commit()
+

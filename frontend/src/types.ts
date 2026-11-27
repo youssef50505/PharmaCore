@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'shift_manager' | 'pharmacist' | 'assistant' | 'cashier' | 'delivery' | 'inventory_manager';
+export type Role = 'admin' | 'shift_manager' | 'pharmacist' | 'assistant' | 'delivery' | 'inventory_manager';
 
 export interface Permissions {
   pages: string[];
@@ -169,4 +169,5 @@ export type PageId =
   | 'branches'
   | 'security'
   | 'settings';
+
 
