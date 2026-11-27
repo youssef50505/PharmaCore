@@ -78,7 +78,7 @@ def _apply_safe_sqlite_migrations():
     tables = set(insp.get_table_names())
     wanted = {
         "medicine_batches": [("selling_price", "FLOAT"), ("purchase_order_id", "INTEGER"), ("loose_units", "INTEGER NOT NULL DEFAULT 0")],
-        "sales": [("idempotency_key", "VARCHAR(120)"), ("wallet_fee", "FLOAT DEFAULT 0"), ("customer_name", "VARCHAR(140) DEFAULT ''"), ("customer_phone", "VARCHAR(40) DEFAULT ''"), ("customer_address", "VARCHAR(255) DEFAULT ''"), ("order_type", "VARCHAR(20) DEFAULT 'pickup'"), ("driver_id", "INTEGER"), ("driver_name", "VARCHAR(140) DEFAULT ''"), ("session_id", "INTEGER")],
+        "sales": [("idempotency_key", "VARCHAR(120)"), ("wallet_fee", "FLOAT DEFAULT 0"), ("customer_name", "VARCHAR(140) DEFAULT ''"), ("customer_phone", "VARCHAR(40) DEFAULT ''"), ("customer_address", "VARCHAR(255) DEFAULT ''"), ("order_type", "VARCHAR(20) DEFAULT 'pickup'"), ("driver_id", "INTEGER"), ("driver_name", "VARCHAR(140) DEFAULT ''"), ("session_id", "INTEGER"), ("eta_uuid", "VARCHAR(80) DEFAULT ''"), ("eta_status", "VARCHAR(20) DEFAULT 'pending_config'")],
         "shifts": [("difference_reason", "VARCHAR(255) DEFAULT ''"), ("reopened_by", "INTEGER"), ("reopened_at", "TIMESTAMP"), ("reopen_reason", "VARCHAR(255) DEFAULT ''"), ("opened_session_id", "INTEGER"), ("closed_session_id", "INTEGER")],
         "expenses": [("session_id", "INTEGER")],
         "supplier_payments": [("session_id", "INTEGER"), ("branch_id", "INTEGER")],
@@ -87,7 +87,7 @@ def _apply_safe_sqlite_migrations():
         "attendance": [("source", "VARCHAR(12) DEFAULT 'manual'"), ("session_id", "INTEGER")],
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
         "leaves": [("hours", "FLOAT")],
-        "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1")],
+        "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1"), ("egs_tax_code", "VARCHAR(60) DEFAULT ''")],
         "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'"), ("token_version", "INTEGER NOT NULL DEFAULT 0"), ("overtime_limit_hours", "FLOAT"), ("overtime_multiplier", "FLOAT"), ("pin_hash", "VARCHAR(255) DEFAULT ''"), ("pin_set_at", "TIMESTAMP"), ("hire_date", "DATE"), ("termination_date", "DATE"), ("contract_type", "VARCHAR(30) DEFAULT ''"), ("contract_end_date", "DATE"), ("contract_notes", "VARCHAR(500) DEFAULT ''"), ("previous_role", "VARCHAR(30)")],
     }
     # Indexes for the report/list queries. CREATE INDEX IF NOT EXISTS works on SQLite and
@@ -97,6 +97,7 @@ def _apply_safe_sqlite_migrations():
             ("ix_sales_cashier_id", "cashier_id"),
             ("ix_sales_status", "status"),
             ("ix_sales_branch_status_created", "branch_id, status, created_at"),
+            ("ix_sales_eta_uuid", "eta_uuid"),
         ],
         "sale_items": [("ix_sale_items_sale_id", "sale_id")],
         "attendance": [("ix_attendance_user_date", "user_id, work_date")],
@@ -109,11 +110,6 @@ def _apply_safe_sqlite_migrations():
     }
     fresh_units = False
     with engine.begin() as conn:
-        for table, idxs in wanted_indexes.items():
-            if table not in tables:
-                continue
-            for idx_name, cols in idxs:
-                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table} ({cols})"))
         for table, cols_wanted in wanted.items():
             if table not in tables:
                 continue
@@ -125,6 +121,11 @@ def _apply_safe_sqlite_migrations():
                         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_sales_idempotency_key ON sales (idempotency_key)"))
                     if table == "medicines" and name == "tablets_per_strip":
                         fresh_units = True
+        for table, idxs in wanted_indexes.items():
+            if table not in tables:
+                continue
+            for idx_name, cols in idxs:
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table} ({cols})"))
         if fresh_units:
             # First time only: read "24 Capsules" style package sizes as tablets per box. Strips stay 1 until a pharmacist sets them.
             import re
