@@ -44,7 +44,11 @@ export const OwnerKpiPanel: React.FC = () => {
   const sv = k.shift_variance;
   const card = 'bg-white rounded-2xl border border-slate-200 p-4';
   return (
-    <section data-testid="owner-kpi" aria-label={ar ? 'مؤشرات المالك' : 'Owner KPIs'} className="space-y-4">
+    <section data-testid="owner-kpi" aria-label={ar ? 'مؤشرات المالك' : 'Owner KPIs'} className="space-y-4 print-area">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-bold text-slate-700">{ar ? 'ملخص المالك' : 'Owner summary'} <span dir="ltr" className="hidden print:inline text-xs font-normal text-slate-500">{new Date().toLocaleDateString('en-GB')}</span></h2>
+        <button type="button" data-testid="kpi-print" onClick={() => window.print()} className="print:hidden text-xs px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50">{ar ? 'طباعة / PDF' : 'Print / PDF'}</button>
+      </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {[
           { label: ar ? 'النهارده' : 'Today', d: k.today, p: null as number | null, sub: '' },
