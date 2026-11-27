@@ -170,6 +170,17 @@ app.add_middleware(
 
 app.add_middleware(SessionAttributionMiddleware)
 app.add_middleware(RequestContextMiddleware)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Baseline browser protections on every response, errors included."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
+
 app.include_router(core.router, dependencies=[Depends(branch_scope)])
 app.include_router(operations.router, dependencies=[Depends(branch_scope)])
 app.include_router(admin.router, dependencies=[Depends(branch_scope)])

@@ -72,7 +72,10 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     check_login_rate_limit(rate_key)
 
     user = db.query(User).filter(User.username == uname).first()
-    if not user or not verify_password(payload.password, user.password_hash):
+    # Verify against the dummy hash for unknown usernames, so both paths cost the same
+    # work and response time cannot reveal whether a username exists.
+    password_ok = verify_password(payload.password, user.password_hash if user else DUMMY_PASSWORD_HASH)
+    if user is None or not password_ok:
         record_failed_login(rate_key)
         log_audit(
             db,
