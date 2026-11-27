@@ -19,6 +19,7 @@ from app.main import app  # noqa: E402
 from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
 from app import clock
+from support import login_headers  # noqa: E402
 
 
 class ReportExtrasTests(unittest.TestCase):
@@ -54,10 +55,7 @@ class ReportExtrasTests(unittest.TestCase):
         finally:
             db.close()
         cls.c = TestClient(app)
-        cls.h = {}
-        for role, (u, p) in {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123"), "cashier": ("cashier", "cash123")}.items():
-            r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
-            cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        cls.h = login_headers(cls.c, {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123"), "cashier": ("cashier", "cash123")})
 
     @classmethod
     def tearDownClass(cls):

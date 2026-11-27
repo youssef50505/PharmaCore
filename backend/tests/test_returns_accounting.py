@@ -4,7 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Medicine, MedicineBatch, Sale, SaleReturn, Shift, ShiftMember, User  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app.clock import now as clock_now, today as clock_today  # noqa: E402
 
 LOGINS = {"admin": ("admin", "admin123"), "shift_manager": ("shift", "shift123"), "assistant": ("assistant", "assist123")}
 
@@ -58,7 +59,7 @@ class ReturnAccountingTests(unittest.TestCase):
         try:
             metas = (db.query(MedicineBatch).join(Medicine, Medicine.id == MedicineBatch.medicine_id)
                      .filter(MedicineBatch.branch_id == self.branch, MedicineBatch.status == "active", MedicineBatch.quantity > 20,
-                             MedicineBatch.expiry_date > date.today(), Medicine.requires_prescription == False).limit(2).all())
+                             MedicineBatch.expiry_date > clock_today(), Medicine.requires_prescription == False).limit(2).all())
             ids = [b.medicine_id for b in metas]
         finally:
             db.close()
@@ -98,14 +99,14 @@ class ReturnAccountingTests(unittest.TestCase):
         db = SessionLocal()
         try:
             ret = db.query(SaleReturn).filter(SaleReturn.id == r.json()["id"]).first()
-            ret.created_at = datetime.now() + timedelta(days=2)
+            ret.created_at = clock_now() + timedelta(days=2)
             db.commit()
-            lo = datetime.combine(date.today() + timedelta(days=2), datetime.min.time())
+            lo = datetime.combine(clock_today() + timedelta(days=2), datetime.min.time())
             t = totals([x for x in sale_effects(db, lo, lo + timedelta(days=1)) if x["sign"] < 0])
             self.assertEqual(t["refund_total"], refund)
             self.assertGreater(t["refund_tax"], 0)
             self.assertGreater(t["refund_cost"], 0)
-            ret.created_at = datetime.now()
+            ret.created_at = clock_now()
             db.commit()
         finally:
             db.close()
@@ -113,9 +114,9 @@ class ReturnAccountingTests(unittest.TestCase):
     def test_daily_closing_counts_returns_and_other_branch_staff_get_404(self):
         s = self.sale(discount=0, tax=0, qty=3)
         a = s["items"][0]
-        before = self.call("admin", "GET", f"/api/finance/daily-closing?day={date.today().isoformat()}&branch_id={self.branch}").json()
+        before = self.call("admin", "GET", f"/api/finance/daily-closing?day={clock_today().isoformat()}&branch_id={self.branch}").json()
         r = self.call("assistant", "POST", f"/api/sales/{s['id']}/returns", {"items": [{"sale_item_id": a["id"], "quantity": 1}]})
-        after = self.call("admin", "GET", f"/api/finance/daily-closing?day={date.today().isoformat()}&branch_id={self.branch}").json()
+        after = self.call("admin", "GET", f"/api/finance/daily-closing?day={clock_today().isoformat()}&branch_id={self.branch}").json()
         self.assertEqual(after["returns"]["count"], before["returns"]["count"] + 1)
         self.assertAlmostEqual(after["returns"]["cash"] - before["returns"]["cash"], r.json()["refund_amount"], places=2)
         db = SessionLocal()

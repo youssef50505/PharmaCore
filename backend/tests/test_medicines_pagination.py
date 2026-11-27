@@ -4,7 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_medpage_"))
@@ -17,6 +17,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Medicine, MedicineBatch  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app.clock import now as clock_now, today as clock_today  # noqa: E402
 
 N_EXTRA = 130
 
@@ -40,7 +41,7 @@ class MedicinesPaginationTests(unittest.TestCase):
                 )
                 db.add(m)
                 db.flush()
-                db.add(MedicineBatch(medicine_id=m.id, branch_id=branch.id, batch_number=f"PG{i}", expiry_date=date.today() + timedelta(days=400),
+                db.add(MedicineBatch(medicine_id=m.id, branch_id=branch.id, batch_number=f"PG{i}", expiry_date=clock_today() + timedelta(days=400),
                                      quantity=100, initial_quantity=100, purchase_price=5, status="active"))
             db.add(Medicine(name_en="Discount 50% Cream", name_ar="كريم", brand_name="", active_ingredient="x", barcode="PCT50",
                             category="General", manufacturer="M", dosage_form="Cream", strength="1", package_size="1", purchase_price=5,

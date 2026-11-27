@@ -3,7 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import date
+
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_returns_"))
@@ -16,6 +16,7 @@ from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine, MedicineBatch, Shift, ShiftMember  # noqa: E402
 from app.seed import seed_database  # noqa: E402
+from app.clock import now as clock_now, today as clock_today  # noqa: E402
 
 LOGINS = {"admin": ("admin", "admin123"), "shift_manager": ("shift", "shift123"), "pharmacist": ("pharmacist", "pharma123"),
           "assistant": ("assistant", "assist123"), "delivery": ("delivery", "deliver123")}
@@ -61,7 +62,7 @@ class ReturnTests(unittest.TestCase):
         try:
             b = (db.query(MedicineBatch).join(Medicine, Medicine.id == MedicineBatch.medicine_id)
                  .filter(MedicineBatch.branch_id == self.branch, MedicineBatch.status == "active",
-                         MedicineBatch.quantity > 10, MedicineBatch.expiry_date > date.today(),
+                         MedicineBatch.quantity > 10, MedicineBatch.expiry_date > clock_today(),
                          Medicine.requires_prescription == False).first())
             med_id = b.medicine_id
         finally:
@@ -138,7 +139,7 @@ class ReturnTests(unittest.TestCase):
         try:
             b = (db.query(MedicineBatch).join(Medicine, Medicine.id == MedicineBatch.medicine_id)
                  .filter(MedicineBatch.branch_id == self.branch, MedicineBatch.status == "active",
-                         MedicineBatch.expiry_date > date.today()).first())
+                         MedicineBatch.expiry_date > clock_today()).first())
             med_id, batch_id, qty0 = b.medicine_id, b.id, b.quantity
             price = db.query(Medicine).filter(Medicine.id == med_id).first().selling_price
         finally:
