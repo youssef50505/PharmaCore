@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import re
@@ -5,7 +6,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -1676,6 +1677,24 @@ def mark_all_notifications_read(
 # =========================
 # 13. MULTI-BRANCH & TRANSFERS
 # =========================
+_BRANCH_EDITABLE = ("name_en", "name_ar", "code", "address", "phone", "manager_name", "is_active")
+
+
+def branch_etag(b: Branch) -> str:
+    """Strong entity tag from the fields a person can edit (no schema change). It changes exactly when an edit
+    would show up in the form, and not when sales or stock figures move."""
+    raw = json.dumps([getattr(b, k) for k in _BRANCH_EDITABLE], ensure_ascii=False, separators=(",", ":"))
+    return '"' + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16] + '"'
+
+
+def if_match_ok(header: Optional[str], current: str) -> bool:
+    """RFC 9110 13.1.1: If-Match uses strong comparison; `*` matches any existing record; a W/ tag never matches."""
+    if header is None:
+        return True
+    parts = [p.strip() for p in header.split(",") if p.strip()]
+    return "*" in parts or current in parts
+
+
 @router.get("/api/branches")
 def list_branches(
     db: Session = Depends(get_db),
@@ -1709,6 +1728,7 @@ def list_branches(
                 "manager_name": b.manager_name,
                 "is_main": b.is_main,
                 "is_active": b.is_active,
+                "etag": branch_etag(b),
                 "total_sales": money_float(D(sales_sum[0] or 0)),
                 "total_transactions": int(sales_sum[1] or 0),
                 "active_stock_units": int(stock_units or 0),
@@ -1799,10 +1819,19 @@ def update_branch(
     payload: BranchUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
+    if_match: Optional[str] = Header(default=None),
 ):
-    b = db.query(Branch).filter(Branch.id == branch_id).first()
+    # lock the row (PostgreSQL) so the tag check and the write are one step; the process lock covers SQLite
+    with WRITE_LOCK:
+        return _update_branch_locked(branch_id, payload, db, current_user, if_match)
+
+
+def _update_branch_locked(branch_id, payload, db, current_user, if_match):
+    b = db.query(Branch).filter(Branch.id == branch_id).with_for_update().first()
     if not b:
         raise HTTPException(status_code=404, detail="الفرع غير موجود.")
+    if not if_match_ok(if_match, branch_etag(b)):
+        raise HTTPException(status_code=412, detail="الفرع اتعدّل من شخص تاني بعد ما فتحته. حدّث الصفحة وجرّب تاني.")
     data = payload.model_dump(exclude_unset=True)
     if data.get("code") is not None:
         data["code"] = data["code"].strip()
@@ -1831,7 +1860,7 @@ def update_branch(
         log_audit(db, "BRANCH_UPDATED", "branch", str(b.id), f"Updated branch {b.name_en}: {diff}"[:2000], user=current_user,
                   severity="warning" if "is_active" in changed else "info")
     db.commit()
-    return {"id": b.id, "code": b.code, "is_active": b.is_active, "changed": sorted(changed)}
+    return {"id": b.id, "code": b.code, "is_active": b.is_active, "changed": sorted(changed), "etag": branch_etag(b)}
 
 
 @router.get("/api/branches/transfers")

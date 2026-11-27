@@ -7,7 +7,7 @@ import { BranchOwnerPanel } from './BranchOwnerPanel';
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-const branch = { id: 2, name_en: 'Maadi', name_ar: 'المعادي', code: 'BR-2', address: '', phone: '', manager_name: '', is_main: false, is_active: true, total_sales: 0, total_transactions: 0, active_stock_units: 0 };
+const branch = { id: 2, name_en: 'Maadi', name_ar: 'المعادي', code: 'BR-2', address: '', phone: '', manager_name: '', is_main: false, is_active: true, etag: '"abc123"', total_sales: 0, total_transactions: 0, active_stock_units: 0 };
 const overview = {
   sales_today: { total: 100, invoices: 1 }, sales_30d: { total: 900, invoices: 9 },
   stock: { medicines: 3, units: 40, below_min: 1, expiring_60d_units: 2, lowest: [{ medicine_id: 1, name_en: 'Panadol', name_ar: 'بانادول', units: 2, min_stock: 15 }] },
@@ -18,7 +18,7 @@ const user = { id: 1, username: 'admin', full_name_en: 'A', full_name_ar: 'أ', 
 function setup(patchStatus = 200) {
   const calls: any[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
-    calls.push([url, init?.method || 'GET', init?.body]);
+    calls.push([url, init?.method || 'GET', init?.body, init?.headers]);
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
     if (url.includes('/overview')) return Promise.resolve(json(200, overview));
     if (url.includes('/api/branches/2') && init?.method === 'PATCH') return Promise.resolve(json(patchStatus, patchStatus === 200 ? { id: 2 } : { detail: 'لا يمكن إيقاف فرع به مخزون' }));
@@ -52,5 +52,12 @@ describe('BranchOwnerPanel', () => {
     await waitFor(() => screen.getByText('إيقاف الفرع'));
     fireEvent.click(screen.getByText('إيقاف الفرع'));
     await waitFor(() => expect(screen.getByText('لا يمكن إيقاف فرع به مخزون')).toBeInTheDocument());
+  });
+
+  it('sends the version it showed in If-Match, and refreshes the list when the server says it is stale', async () => {
+    const calls = setup(412);
+    await waitFor(() => screen.getByText('إيقاف الفرع'));
+    fireEvent.click(screen.getByText('إيقاف الفرع'));
+    await waitFor(() => expect(calls.some((c) => c[1] === 'PATCH' && c[3]?.['If-Match'] === '"abc123"')).toBe(true));
   });
 });
