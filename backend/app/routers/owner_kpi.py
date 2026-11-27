@@ -66,9 +66,18 @@ def owner_kpi(
         "shifts_with_difference": sum(1 for d in diffs if abs(d) >= 0.01),
         "worst_difference": min(diffs, key=lambda d: -abs(d)) if diffs else 0.0,
     }
+    trend = [{"date": (today0 - timedelta(days=n)).date().isoformat(), "revenue": _day(db, today0 - timedelta(days=n), branch_id)["revenue"]}
+             for n in range(6, -1, -1)]
+    rq = db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0)).filter(
+        Sale.status == "refunded", Sale.created_at >= today0, Sale.created_at < today0 + timedelta(days=1))
+    wq = db.query(func.count(Sale.id)).filter(Sale.status == "refunded", Sale.created_at >= today0 - timedelta(days=6))
+    if branch_id:
+        rq, wq = rq.filter(Sale.branch_id == branch_id), wq.filter(Sale.branch_id == branch_id)
+    rc, ra = rq.one()
+    refunds = {"today_count": int(rc), "today_amount": round(float(ra), 2), "week_count": int(wq.scalar() or 0)}
     return {
         "today": today, "yesterday": yest, "last_week": week,
         "vs_yesterday_pct": _pct(today["revenue"], yest["revenue"]),
         "vs_last_week_pct": _pct(today["revenue"], week["revenue"]),
-        "payment_split": payment_split, "top_staff": top_staff, "shift_variance": shift_variance,
+        "payment_split": payment_split, "trend": trend, "refunds": refunds, "top_staff": top_staff, "shift_variance": shift_variance,
     }
