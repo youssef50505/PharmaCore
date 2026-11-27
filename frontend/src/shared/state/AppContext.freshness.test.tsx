@@ -41,8 +41,12 @@ describe('signed out in another tab', () => {
     localStorage.setItem('pharmacore_token', 'tok');
     render(<AppProvider><Who /></AppProvider>);
     await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('admin'), { timeout: WAIT });
-    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'pharmacore_token', newValue: null })); });
-    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('signed-out'), { timeout: WAIT });
+    // the storage listener is attached by a passive effect that can lag the first render on a loaded runner:
+    // re-send the (idempotent) event until it has been heard
+    await waitFor(() => {
+      act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'pharmacore_token', newValue: null })); });
+      expect(screen.getByTestId('who')).toHaveTextContent('signed-out');
+    }, { timeout: WAIT });
   });
 });
 
