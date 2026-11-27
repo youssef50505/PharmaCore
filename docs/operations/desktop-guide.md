@@ -218,12 +218,15 @@ Upgrading PharmaCore to a newer release never risks corrupting an existing pharm
 1. On startup in Local Mode, `desktop/src/sidecar` passes `--safe-upgrade` to `pharmacore-engine.exe` before serving HTTP requests.
 2. The engine flushes/checkpoints the SQLite WAL file and writes an atomic pre-upgrade snapshot to `%APPDATA%\PharmaCore ERP\backups\pre-upgrade-<timestamp>.db`.
 3. Only after the snapshot is verified on disk does Alembic apply pending schema migrations (see [migrations.md](../migrations.md)).
-4. If a migration fails, the engine aborts startup cleanly and logs the exact error — leaving the pre-upgrade snapshot intact for instant recovery via [Restore drill](../restore-drill.md).
+4. If the backup or a migration fails (non-zero exit, spawn failure, or no finish within 10 minutes), the desktop does **not** start the engine on that database. The status becomes `error` with a plain message that names the backup folder and the log file, and the app never retries a blocked upgrade in the background. The pre-upgrade snapshot stays intact for recovery via [Restore drill](../restore-drill.md).
 
 ### Crash Watchdog
 
 - `desktop/src/sidecar` continuously monitors the `pharmacore-engine.exe` process lifecycle and `/api/health` readiness.
 - If the local backend exits unexpectedly, the watchdog logs the exit code and stderr tail, then automatically restarts the engine using bounded exponential backoff.
+- An engine that stays alive but stops answering `/api/health` (3 failed probes, 15 s apart) is terminated (polite stop, then force kill) and restarted by the same watchdog.
+- A run that stays healthy for 2 minutes resets the crash counter, so rare crashes weeks apart never add up to a permanent error.
+- If something else already answers on the local port at start, the desktop reports the port conflict instead of showing a healthy engine that is not its own.
 - If repeated crashes exceed the retry budget within the watchdog window, the supervisor halts auto-restarts (preventing CPU thrashing) and presents a bilingual recovery screen with one-click **Restart Engine**, **Open Logs Folder**, and **Switch to LAN Mode** actions.
 
 ### Rotating Logs & Diagnostics
