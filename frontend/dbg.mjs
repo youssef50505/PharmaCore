@@ -1,0 +1,18 @@
+import { chromium } from '@playwright/test';
+const browser = await chromium.launch({ headless: true });
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+await ctx.addInitScript(() => { localStorage.setItem('pharmacore_lang', 'ar'); });
+const page = await ctx.newPage();
+const r0 = await page.request.post('http://localhost:5173/api/auth/login', { data: { username: 'admin', password: 'admin123' } });
+const t0 = (await r0.json()).access_token;
+await page.request.put('http://localhost:5173/api/settings', { headers: { Authorization: `Bearer ${t0}` }, data: { settings: { shared_device_mode: 'true' } } });
+await page.goto('http://localhost:5173/', { waitUntil: 'networkidle' });
+await page.screenshot({ path: '/tmp/login-shared.png' });
+console.log('inputs:', await page.locator('input').count());
+await page.locator('input[type="text"]').first().fill('admin');
+await page.locator('input[type="password"]').first().fill('admin123');
+await page.locator('button[type="submit"]').first().click();
+await page.waitForTimeout(4000);
+console.log('tok after login:', await page.evaluate(() => !!localStorage.getItem('pharmacore_token')));
+await page.screenshot({ path: '/tmp/after-login.png' });
+await browser.close();
