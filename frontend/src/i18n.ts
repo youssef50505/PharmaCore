@@ -16,6 +16,7 @@ const dict: Record<string, { en: string; ar: string }> = {
   nav_shifts: { en: 'Shift & Cash Drawer', ar: 'الشفت والدرج' },
   nav_rota: { en: 'Shift Rota', ar: 'جدول المناوبات' },
   nav_advances: { en: 'Advances & Loans', ar: 'السلف والقروض' },
+  nav_digest: { en: 'Owner Digest', ar: 'ملخص المالك' },
   nav_hours: { en: 'My Hours', ar: 'ساعات عملي' },
   nav_dashboard: { en: 'Dashboard', ar: 'لوحة التحكم' },
   nav_pos: { en: 'Point of Sale (POS)', ar: 'نقطة البيع (الكاشير)' },
