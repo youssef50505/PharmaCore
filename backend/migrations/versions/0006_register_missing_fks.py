@@ -18,6 +18,8 @@ Revises: 0005_bonus_unique_idempotency
 from alembic import op
 import sqlalchemy as sa
 
+from app.migration_helpers import real_fk_name
+
 revision = "0006_register_missing_fks"
 down_revision = "0005_bonus_unique_idempotency"
 branch_labels = None
@@ -63,24 +65,6 @@ def _existing_foreign_keys(bind, table: str) -> list:
         for column in fk.get("constrained_columns") or []:
             found.append((column, fk.get("referred_table")))
     return found
-
-
-def _real_constraint_name(bind, table: str, column: str, parent: str) -> str:
-    """The name the database actually holds. The baseline builds the schema from the models, so a
-    constraint can exist under SQLAlchemy's generated name instead of ours."""
-    if bind.dialect.name == "postgresql":
-        found = bind.execute(
-            sa.text(
-                "SELECT con.conname FROM pg_constraint con "
-                "JOIN pg_class rel ON rel.oid = con.conrelid "
-                "JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ANY (con.conkey) "
-                "WHERE con.contype = 'f' AND rel.relname = :t AND att.attname = :c"
-            ),
-            {"t": table, "c": column},
-        ).scalar()
-        if found:
-            return found
-    return _constraint_name(table, column, parent)
 
 
 def _has_foreign_key(bind, table: str, column: str, parent: str) -> bool:
@@ -135,4 +119,4 @@ def downgrade() -> None:
         if not _has_foreign_key(bind, table, column, parent):
             continue
         with op.batch_alter_table(table, naming_convention=NAMING) as batch:
-            batch.drop_constraint(_real_constraint_name(bind, table, column, parent), type_="foreignkey")
+            batch.drop_constraint(real_fk_name(bind, table, column, _constraint_name(table, column, parent)), type_="foreignkey")

@@ -211,6 +211,10 @@ def consistent_backup(src_path: Path, dst_path: Path) -> None:
             src_conn.backup(dst_conn)
         finally:
             dst_conn.close()
+        try:
+            os.chmod(tmp, 0o600)  # a snapshot holds every record: server user only
+        except OSError:
+            pass
         os.replace(tmp, dst_path)
     except BaseException:
         try:

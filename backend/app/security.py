@@ -10,6 +10,7 @@ import jwt
 from fastapi import Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from .database import DATA_DIR, SessionLocal, get_db
 from .models import AuditLog, LoginThrottle, RevokedToken, User
@@ -30,7 +31,10 @@ def _load_secret_key() -> str:
             if len(saved) >= 32:
                 return saved
         new_key = secrets.token_urlsafe(48)
-        key_file.write_text(new_key)
+        # Create with 0600 from the start so the key is never readable between write and chmod.
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(new_key)
         try:
             key_file.chmod(0o600)
         except OSError:
@@ -147,15 +151,23 @@ def record_failed_login(key: str):
     now = time.time()
     purge_stale_throttle_rows(now)
     with SessionLocal() as db:
-        row = db.get(LoginThrottle, key)
-        if row is None:
-            row = LoginThrottle(key=key, failures=0, last_failure=0.0)
-            db.add(row)
-        elif now - row.last_failure > LOGIN_FORGET_AFTER:
-            row.failures = 0
-        row.failures += 1
-        row.last_failure = now
-        db.commit()
+        for attempt in range(2):
+            row = db.get(LoginThrottle, key)
+            if row is None:
+                row = LoginThrottle(key=key, failures=0, last_failure=0.0)
+                db.add(row)
+            elif now - row.last_failure > LOGIN_FORGET_AFTER:
+                row.failures = 0
+            row.failures += 1
+            row.last_failure = now
+            try:
+                db.commit()
+                return
+            except IntegrityError:
+                # A concurrent first failure created the row; count ours on top of it.
+                db.rollback()
+                if attempt:
+                    raise
 
 
 def failed_login_count(key: str) -> int:
