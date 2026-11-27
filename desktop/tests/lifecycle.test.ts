@@ -83,3 +83,21 @@ describe('tray status labels and engine alerts', () => {
     expect(track({ ...base, state: 'error', lastError: 'again' })?.body).toBe('again');
   });
 });
+
+describe('LAN monitor follows the engine status', () => {
+  it('runs only in LAN mode and re-checks when the status repeats', async () => {
+    const { followEngineStatus } = await import('../src/lifecycle/lanMonitor');
+    const calls: string[] = [];
+    const follow = followEngineStatus({
+      start: () => calls.push('start'),
+      stop: () => calls.push('stop'),
+      checkNow: async () => { calls.push('check'); },
+    });
+    follow({ ...base, state: 'lan', mode: 'lan' });
+    follow({ ...base, state: 'lan', mode: 'lan' });
+    follow({ ...base, state: 'starting' });
+    follow({ ...base, state: 'error' });
+    expect(calls).toEqual(['start', 'check', 'start', 'check', 'stop', 'stop']);
+    expect(() => followEngineStatus(null)({ ...base, state: 'lan' })).not.toThrow();
+  });
+});

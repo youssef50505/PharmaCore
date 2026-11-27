@@ -38,7 +38,7 @@ so they stay at the `docs/` root until those references are updated.
 ## product/
 - [Features overview](product/features-overview.md), 📌 [Owner quick start](owner-quick-start.md) (linked from the in-app help)
 - 📌 [Clinical dataset: pharmacist review](product/clinical-dataset-review.md) (generated; interaction, look-alike, allergy and condition rules with sources and sign-off sheet)
-- [Software factory blueprint](software-factory-blueprint.md): FR/NFR, market benchmark and competitor analysis, desktop architecture
+- [Software factory blueprint](product/software-factory-blueprint.md): FR/NFR, market benchmark and competitor analysis, desktop architecture
 - [Roadmap](product/roadmap.md): releases v0.9 → v1.3, exit criteria, owner decision gates
 - [FR/NFR traceability matrix](product/traceability-matrix.md): each requirement to module to test, plus the gap and drift registers
 - [Competitor analysis](product/competitor-analysis.md): Egyptian and international vendors, vendor claims marked unverified

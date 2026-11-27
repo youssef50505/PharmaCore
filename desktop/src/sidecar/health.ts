@@ -1,8 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
-import os from 'node:os';
 import { URL } from 'node:url';
-import { DesktopLanServer, HealthCheckResult } from '../shared/types';
+import { HealthCheckResult } from '../shared/types';
 
 export function parseHealthSystem(body: string): { isPharmaCore: boolean; system?: string } {
   try {
@@ -72,82 +71,6 @@ export async function httpHealthCheck(targetBaseUrl: string, timeoutMs = 4000): 
   });
 }
 
-export function getLocalIpv4Subnets(): string[] {
-  const interfaces = os.networkInterfaces();
-  const prefixes = new Set<string>();
-
-  for (const entries of Object.values(interfaces)) {
-    if (!entries) continue;
-    for (const info of entries) {
-      if (info.family !== 'IPv4' || info.internal) continue;
-      if (info.address.startsWith('127.') || info.address.startsWith('169.254.')) continue;
-      const octets = info.address.split('.');
-      if (octets.length === 4) {
-        prefixes.add(`${octets[0]}.${octets[1]}.${octets[2]}`);
-      }
-    }
-  }
-
-  return Array.from(prefixes);
-}
-
-export interface DiscoverLanOptions {
-  timeoutMs?: number;
-  concurrency?: number;
-  hosts?: string[];
-  probeFn?: (url: string, timeoutMs: number) => Promise<HealthCheckResult>;
-}
-
-export async function discoverLanServers(
-  port = 8000,
-  options: DiscoverLanOptions = {}
-): Promise<DesktopLanServer[]> {
-  const validPort = Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 8000;
-  const timeoutMs = Math.max(100, options.timeoutMs ?? 350);
-  const concurrency = Math.max(1, Math.min(64, options.concurrency ?? 32));
-  const probe = options.probeFn ?? httpHealthCheck;
-
-  let targets: string[];
-  if (options.hosts) {
-    targets = options.hosts;
-  } else {
-    const subnets = getLocalIpv4Subnets();
-    targets = [];
-    for (const prefix of subnets) {
-      for (let host = 1; host <= 254; host++) {
-        targets.push(`http://${prefix}.${host}:${validPort}`);
-      }
-    }
-  }
-
-  if (targets.length === 0) {
-    return [];
-  }
-
-  const discovered: DesktopLanServer[] = [];
-  let cursor = 0;
-
-  async function worker(): Promise<void> {
-    while (cursor < targets.length) {
-      const idx = cursor;
-      cursor += 1;
-      const url = targets[idx];
-      const res = await probe(url, timeoutMs);
-      if (!res.ok) continue;
-      const parsed = parseHealthSystem(res.detail || '');
-      if (parsed.isPharmaCore || (res.system && /pharmacore/i.test(res.system))) {
-        discovered.push({
-          url,
-          latencyMs: res.latencyMs,
-          system: parsed.system ?? res.system ?? 'PharmaCore',
-        });
-      }
-    }
-  }
-
-  const workerCount = Math.min(concurrency, targets.length);
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
-
-  discovered.sort((a, b) => a.latencyMs - b.latencyMs);
-  return discovered;
-}
+// LAN discovery lives in server/discovery.ts (private subnets only, strict PharmaCore check, deadline).
+// Re-exported so existing importers keep working; ipc/handlers.ts can import it from there directly.
+export { discoverLanServers } from '../server/discovery';
