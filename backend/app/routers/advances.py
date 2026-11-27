@@ -115,13 +115,14 @@ def _create_advance_locked(db, request, current_user, emp, payload, total):
 
 @router.get("/api/advances")
 def list_advances(user_id: Optional[int] = Query(default=None), status: Optional[str] = Query(default=None, pattern="^(active|settled|cancelled)$"),
+                  limit: int = Query(default=300, ge=1, le=1000), offset: int = Query(default=0, ge=0),
                   db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
     q = db.query(EmployeeAdvance).options(joinedload(EmployeeAdvance.user), joinedload(EmployeeAdvance.schedule))
     if user_id:
         q = q.filter(EmployeeAdvance.user_id == user_id)
     if status:
         q = q.filter(EmployeeAdvance.status == status)
-    rows = q.order_by(EmployeeAdvance.id.desc()).limit(300).all()
+    rows = q.order_by(EmployeeAdvance.id.desc()).offset(offset).limit(limit).all()
     return {"advances": [_row(a) for a in rows]}
 
 

@@ -124,4 +124,20 @@ describe('stale 401 after a user switch', () => {
     (fetch as any).mockResolvedValueOnce(jsonResponse(400, { detail: 'الكمية غير كافية' }));
     await expect(apiRequest('/api/x')).rejects.toThrow('الكمية غير كافية');
   });
+
+  it('adds one Idempotency-Key to money-moving POSTs only, and keeps a caller-supplied key', async () => {
+    (fetch as any).mockImplementation(async () => jsonResponse(200, { ok: true }));
+    await apiRequest('/api/finance/expenses', { method: 'POST', body: '{}' });
+    await apiRequest('/api/finance/expenses', { method: 'POST', body: '{}' });
+    await apiRequest('/api/shifts/5/cash-out', { method: 'POST', body: '{}', headers: { 'Idempotency-Key': 'mine' } });
+    await apiRequest('/api/medicines', { method: 'POST', body: '{}' });
+    await apiRequest('/api/purchases', { method: 'GET' });
+    const keys = (fetch as any).mock.calls.map((c: any[]) => c[1].headers['Idempotency-Key']);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBeTruthy();
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(keys[2]).toBe('mine');
+    expect(keys[3]).toBeUndefined();
+    expect(keys[4]).toBeUndefined();
+  });
 });

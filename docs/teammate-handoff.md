@@ -184,6 +184,8 @@ Evidence and sources: `docs/search-review.md`. Shared helpers now exist: `backen
 - No optimistic locking anywhere: two people editing the same record (branch, employee, expense, medicine) means the last save silently wins. A fix needs a version or `updated_at` column and an `If-Match` style check, so it is a stored-data change. Not done.
 - Dashboard, Inventory and Customers pages load once on open and never refetch after another user's change; only the bell badge is now refreshed (focus and every 60 s). Those pages belong to teammate areas (inventory, customers) or are large; a shared "refetch on focus" hook would fix them.
 
+## Drawer and refund hooks in POS core (done by lane C, #388)
+- `core.py` `refund_sale` (`POST /api/sales/{id}/refund`): added one check at the top, staff (not owner) get 404 for a sale outside their branch, using `in_own_branch`. Before, the router branch guard could not see the sale id in the path, so a pharmacist of one branch could refund another branch's invoice. Nothing else in the POS refund changed.
 ## Network resilience in teammate pages (found in the effect-cleanup and double-submit audit, nothing changed)
 
 Shared fix already on main: `apiRequest` times out, passes caller aborts through, and `useSubmitGuard` (`frontend/src/useSubmitGuard.ts`) blocks double submits. See `docs/network-resilience.md`.
@@ -205,3 +207,8 @@ Shared fix already on main: `apiRequest` times out, passes caller aborts through
 - One query per row (`.first()` inside the loop): a 5 MB file is tens of thousands of queries. Fix: load existing barcodes once with `WHERE barcode IN (...)`.
 - The size check runs after `await file.read()`, so the whole upload is in memory before the 5 MB check. Low risk behind a proxy limit, but a streaming read with a cap is safer.
 - Updating an existing medicine skips `strip()` on `name_ar` / `active_ingredient` fallbacks only when the cell is empty; fine. Errors give a row number, which is good; keep that.
+
+## Found by the backup/upload review (teammate area: medicines CSV import, `POST /api/medicines/import/csv`)
+- The upload is read fully (`await file.read()`) before the 5 MB check, so a huge body is held in memory first. Read in chunks or cap with a Content-Length/body limit (Caddy already caps /api at 20 MB).
+- `float()` accepts `nan` and `inf`, and they pass the `< 0` checks, so a CSV can store a NaN or infinite price. Reject non-finite values.
+- No file-type check beyond UTF-8 decoding; fine for CSV, but there is no row-count cap.

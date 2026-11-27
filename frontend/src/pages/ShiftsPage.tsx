@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Wallet, PlayCircle, Lock, Repeat, Printer, ReceiptText } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
+import { useAbortSignal, useMountSignal } from '../useAbortSignal';
 import { LoadError } from '../components/LoadError';
 import { SkeletonList } from '../components/Skeleton';
 
@@ -18,6 +19,8 @@ const m_is_resp = (shift: any, id: number) => !!(shift?.members || []).find((m: 
 
 export const ShiftsPage: React.FC = () => {
   const { user, lang, money, pick, notify, selectedBranchId } = useApp();
+  const nextSignal = useAbortSignal();
+  const mountSignal = useMountSignal();
   const ar = lang === 'ar';
   const fmtDT = (v: string | null) => (v ? new Date(v).toLocaleString(ar ? 'ar-EG' : [], { dateStyle: 'short', timeStyle: 'short' }) : '-');
   const isOwner = !!user?.permissions?.see_expected_cash;
@@ -47,15 +50,17 @@ export const ShiftsPage: React.FC = () => {
   const [tick, setTick] = useState(0);
   const retry = () => { setErr(''); setTick((t) => t + 1); };
   const load = async () => {
+    const signal = nextSignal();
     try {
       setErr('');
-      const [c, h] = await Promise.all([apiRequest<any>(`/api/shifts/current${qs}`), apiRequest<any[]>(`/api/shifts${qs}`)]);
+      const [c, h] = await Promise.all([apiRequest<any>(`/api/shifts/current${qs}`, { signal }), apiRequest<any[]>(`/api/shifts${qs}`, { signal })]);
       setCur(c);
       setHistory(h);
     } catch (e: any) {
-      setErr(e?.message || 'load failed');
+      if (e?.name === 'AbortError') return;
+      setErr(e?.message || 'تعذر تحميل الشفتات');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   };
   useEffect(() => {
@@ -64,7 +69,7 @@ export const ShiftsPage: React.FC = () => {
   useEffect(() => {
     // only roles that may list staff ask for the list (the others would get 403)
     if (!user?.permissions?.view_staff || !user?.permissions?.close_shift) return;
-    apiRequest<any[]>('/api/users').then((u) => setStaff(u.filter((x) => x.is_active !== false))).catch(() => setStaff([]));
+    apiRequest<any[]>('/api/users', { signal: mountSignal }).then((u) => setStaff(u.filter((x) => x.is_active !== false))).catch((e) => { if (e?.name !== 'AbortError') setStaff([]); });
   }, [user?.permissions?.view_staff, user?.permissions?.close_shift]);
 
   const busyRef = useRef(false);
