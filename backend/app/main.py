@@ -86,7 +86,7 @@ def _apply_safe_sqlite_migrations():
         "attendance": [("source", "VARCHAR(12) DEFAULT 'manual'"), ("session_id", "INTEGER")],
         "sale_items": [("unit", "VARCHAR(10) DEFAULT 'box'")],
         "leaves": [("hours", "FLOAT")],
-        "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1"), ("egs_tax_code", "VARCHAR(60) DEFAULT ''")],
+        "medicines": [("strips_per_box", "INTEGER DEFAULT 1"), ("tablets_per_strip", "INTEGER DEFAULT 1"), ("egs_tax_code", "VARCHAR(60) DEFAULT ''"), ("gtin", "VARCHAR(14)"), ("official_price", "NUMERIC(14, 4)"), ("official_price_updated_at", "TIMESTAMP")],
         "users": [("perm_allow", "TEXT DEFAULT '[]'"), ("perm_deny", "TEXT DEFAULT '[]'"), ("weekly_off", "VARCHAR(40) DEFAULT 'Friday'"), ("token_version", "INTEGER NOT NULL DEFAULT 0"), ("overtime_limit_hours", "FLOAT"), ("overtime_multiplier", "FLOAT"), ("pin_hash", "VARCHAR(255) DEFAULT ''"), ("pin_set_at", "TIMESTAMP"), ("hire_date", "DATE"), ("termination_date", "DATE"), ("contract_type", "VARCHAR(30) DEFAULT ''"), ("contract_end_date", "DATE"), ("contract_notes", "VARCHAR(500) DEFAULT ''"), ("previous_role", "VARCHAR(30)")],
     }
     # Indexes for the report/list queries. CREATE INDEX IF NOT EXISTS works on SQLite and
@@ -120,6 +120,8 @@ def _apply_safe_sqlite_migrations():
                         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_sales_idempotency_key ON sales (idempotency_key)"))
                     if table == "medicines" and name == "tablets_per_strip":
                         fresh_units = True
+                    if table == "medicines" and name == "gtin":
+                        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_medicines_gtin ON medicines (gtin)"))
         for table, idxs in wanted_indexes.items():
             if table not in tables:
                 continue
