@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { AppProvider } from '../context/AppContext';
 import { RotaPage } from './RotaPage';
 import { MyRota } from '../components/MyRota';
+import { RotaCompare } from '../components/RotaCompare';
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -22,6 +23,7 @@ describe('Rota', () => {
     vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
       calls.push({ url, init });
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/rota/compare')) return Promise.resolve(json(200, { month: '2026-03', employees: [{ user_id: 5, name_ar: 'منى', name_en: 'Mona', scheduled_hours: 32, scheduled_so_far: 32, actual_hours: 23.75, difference: -8.25, late_count: 1, late_minutes: 30, early_leave_count: 1, early_leave_minutes: 45, absent_count: 1 }] }));
       if (url.includes('/api/rota/mine')) return Promise.resolve(json(200, { entries: [slot(1, 5)] }));
       if (url.includes('/api/rota') && init?.method === 'POST') return postStatus === 409 ? Promise.resolve(json(409, { detail: 'Overlaps another slot: Monday 09:00-13:00.' })) : Promise.resolve(json(200, slot(3, 5)));
       if (url.includes('/api/rota')) return Promise.resolve(json(200, { entries: [slot(1, 5), slot(2, 4, [{ code: 'day_off', message_ar: 'هذا اليوم هو إجازته الأسبوعية', message_en: 'Weekly day off' }])] }));
@@ -64,6 +66,18 @@ describe('Rota', () => {
     await user.click(screen.getByRole('button', { name: 'الإجازة = الأيام الفاضية' }));
     await waitFor(() => expect(calls.some((c) => c.url.includes('/api/rota/sync-weekly-off'))).toBe(true));
     expect(JSON.parse(String(calls.find((c) => c.url.includes('sync-weekly-off'))!.init!.body))).toEqual({ user_id: 5, direction: 'rota_to_off' });
+  });
+
+  it('compares scheduled and actual hours with flags', async () => {
+    render(<AppProvider><RotaCompare month="2026-03" /></AppProvider>);
+    const row = await screen.findByTestId('rota-compare-row');
+    expect(row).toHaveTextContent('منى');
+    expect(row).toHaveTextContent('32.0');
+    expect(row).toHaveTextContent('23.8');
+    expect(row).toHaveTextContent('-8.3');
+    expect(row).toHaveTextContent('1 (30 د)');
+    expect(row).toHaveTextContent('1 (45 د)');
+    expect(calls.some((c) => c.url.includes('/api/rota/compare?month=2026-03'))).toBe(true);
   });
 
   it('employee view lists own days and hides itself when there are no slots', async () => {
