@@ -473,7 +473,7 @@ export const EmployeesPage: React.FC = () => {
                               onClick={() => resetPin(u)}
                               title={ar ? 'مسح الرقم السري (PIN)' : 'Clear PIN'}
                               aria-label={`${ar ? 'مسح الرقم السري' : 'Clear PIN'} ${u.username}`}
-                              className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-300 cursor-pointer"
+                              className="p-1.5 min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-300 cursor-pointer"
                             >
                               <Hash className="w-3.5 h-3.5" />
                             </button>
@@ -483,7 +483,7 @@ export const EmployeesPage: React.FC = () => {
                               onClick={() => openPermModal(u)}
                               title={t('customPermissions')}
                               aria-label={`${t('customPermissions')} ${u.username}`}
-                              className={`p-1.5 rounded-lg border cursor-pointer ${(u.perm_allow?.length || u.perm_deny?.length) ? 'border-teal-300 bg-teal-50 text-teal-700' : 'border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300'}`}
+                              className={`p-1.5 min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border cursor-pointer ${(u.perm_allow?.length || u.perm_deny?.length) ? 'border-teal-300 bg-teal-50 text-teal-700' : 'border-slate-200 text-slate-400 hover:text-teal-700 hover:border-teal-300'}`}
                             >
                               <KeyRound className="w-3.5 h-3.5" />
                             </button>
