@@ -21,7 +21,7 @@
 | P0-5 | **CI على PostgreSQL**: كل الاختبارات على SQLite، فأي حاجة تخص PostgreSQL (أقفال `FOR UPDATE`، أنواع، ALTER) مش متغطية | ⬜ | job بخدمة postgres بيشغل smoke test زي اللي اتجرب هنا (دخول، بيع، مرتجع، شفت، مالية، نسخ احتياطي). |
 | P0-6 | **GitHub Actions متوقف بسبب الفوترة** | 👤 | المالك: Settings > Billing and plans. التفاصيل في [ci-recovery.md](ci-recovery.md). |
 | P0-7 | **حماية فرع main** | 👤 | المالك: يطلب PR و CI أخضر (backend, frontend, frontend-tests, e2e) قبل الدمج. مفيش عندنا صلاحية admin. |
-| P0-8 | **Float إلى Numeric للفلوس** | 👤 | شوف الخطة تحت. ممنوع الدمج قبل موافقة المالك. |
+| P0-8 | **Float إلى Numeric للفلوس** | ✅ | المالك وافق. اتنفذ في `0005_money_numeric`، شوف [migrations.md](migrations.md). |
 | P0-9 | **استرجاع تجريبي (restore drill)** قبل التسليم: نسخة، مسح، استرجاع، مقارنة الأرقام | 🟨 | الخطوات مكتوبة في docs/restore-drill.md. لسه محتاجة تتنفذ مرة قبل أول عميل. |
 | P0-10 | **ترخيص (LICENSE)** | 👤 | المالك يختار. لمنتج تجاري خاص عادة "all rights reserved". ملف الخطوط DejaVu محتاج NOTICE. |
 

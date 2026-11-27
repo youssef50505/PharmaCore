@@ -4,6 +4,7 @@ from sqlalchemy import (
     Integer,
     String,
     Float,
+    Numeric,
     Boolean,
     Date,
     DateTime,
@@ -17,6 +18,13 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship
 from .database import Base
 from . import db_constraints
+
+
+# Money is stored as exact NUMERIC (no binary float drift in SQL SUM/compare). asdecimal=False keeps the
+# Python side a float, so routers, schemas and the JSON API are unchanged. Totals use 2 decimals, per-unit
+# prices and costs 4. Money maths still goes through the Decimal helpers in services.py.
+Money = Numeric(14, 2, asdecimal=False)
+Price = Numeric(14, 4, asdecimal=False)
 
 
 def local_now() -> datetime:
@@ -57,7 +65,7 @@ class User(Base):
     password_hash = Column(String(255), nullable=False)
     role = Column(String(30), nullable=False, default="pharmacist")
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True)
-    salary = Column(Float, default=0.0)
+    salary = Column(Money, default=0.0)
     shift_schedule = Column(String(120), default="Morning (09:00 - 17:00)")
     # Weekly day off per employee (day name, e.g. "Friday"; comma-separated names allowed). Default Friday.
     weekly_off = Column(String(120), default="Friday")
@@ -95,8 +103,8 @@ class SalaryHistory(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    old_salary = Column(Float, nullable=True)
-    new_salary = Column(Float, nullable=False)
+    old_salary = Column(Money, nullable=True)
+    new_salary = Column(Money, nullable=False)
     reason = Column(String(255), default="")
     changed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     changed_at = Column(DateTime, default=local_now)
@@ -179,7 +187,7 @@ class Supplier(Base):
     address = Column(String(255), default="")
     tax_id = Column(String(60), default="")
     payment_terms = Column(String(80), default="Net 30")
-    balance_due = Column(Float, default=0.0)
+    balance_due = Column(Money, default=0.0)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=local_now)
 
@@ -280,8 +288,8 @@ class PurchaseOrder(Base):
     supplier_id = Column(Integer, ForeignKey("suppliers.id"), nullable=False)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
     status = Column(String(30), default="pending")  # pending, partial, received, cancelled
-    total_amount = Column(Float, default=0.0)
-    paid_amount = Column(Float, default=0.0)
+    total_amount = Column(Money, default=0.0)
+    paid_amount = Column(Money, default=0.0)
     order_date = Column(Date, default=date.today)
     expected_date = Column(Date, nullable=True)
     received_date = Column(Date, nullable=True)
@@ -318,7 +326,7 @@ class SupplierPayment(Base):
     id = Column(Integer, primary_key=True, index=True)
     supplier_id = Column(Integer, ForeignKey("suppliers.id"), nullable=False)
     purchase_order_id = Column(Integer, ForeignKey("purchase_orders.id"), nullable=True)
-    amount = Column(Float, nullable=False)
+    amount = Column(Money, nullable=False)
     payment_method = Column(String(40), default="bank_transfer")
     reference_no = Column(String(80), default="")
     notes = Column(String(255), default="")
@@ -340,8 +348,8 @@ class SupplierCreditNote(Base):
     purchase_order_id = Column(Integer, ForeignKey("purchase_orders.id"), nullable=True)
     medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=True)
     quantity = Column(Integer, default=0)
-    amount = Column(Float, nullable=False)
-    applied_amount = Column(Float, default=0.0)
+    amount = Column(Money, nullable=False)
+    applied_amount = Column(Money, default=0.0)
     reason = Column(String(255), default="")
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=local_now)
@@ -444,7 +452,7 @@ class Expense(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     category = Column(String(60), nullable=False)
     description = Column(String(255), nullable=False)
-    amount = Column(Float, nullable=False)
+    amount = Column(Money, nullable=False)
     payment_method = Column(String(40), default="cash")
     expense_date = Column(Date, default=date.today, index=True)
     reference_no = Column(String(80), default="")
@@ -526,7 +534,7 @@ class PayrollBonus(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     month = Column(String(7), nullable=False, index=True)  # "2026-11"
-    amount = Column(Float, nullable=False, default=0.0)
+    amount = Column(Money, nullable=False, default=0.0)
     note = Column(String(255), default="")
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=local_now)
@@ -590,12 +598,12 @@ class Shift(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     opened_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     opened_at = Column(DateTime, default=local_now, index=True)
-    opening_cash = Column(Float, nullable=False, default=0.0)
+    opening_cash = Column(Money, nullable=False, default=0.0)
     closed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     closed_at = Column(DateTime, nullable=True)
-    expected_cash = Column(Float, nullable=True)   # worked out by the system at close time
-    counted_cash = Column(Float, nullable=True)    # what the person counted in the drawer
-    difference = Column(Float, nullable=True)      # counted - expected
+    expected_cash = Column(Money, nullable=True)   # worked out by the system at close time
+    counted_cash = Column(Money, nullable=True)    # what the person counted in the drawer
+    difference = Column(Money, nullable=True)      # counted - expected
     status = Column(String(20), default="open", index=True)  # open, closed
     notes = Column(String(255), default="")
     difference_reason = Column(String(255), default="")  # why the drawer was short or over
@@ -632,9 +640,9 @@ class ShiftHandover(Base):
     shift_id = Column(Integer, ForeignKey("shifts.id"), nullable=False, index=True)
     from_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     to_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    counted_cash = Column(Float, nullable=False, default=0.0)
-    expected_cash = Column(Float, nullable=False, default=0.0)  # owner only
-    difference = Column(Float, nullable=False, default=0.0)     # owner only
+    counted_cash = Column(Money, nullable=False, default=0.0)
+    expected_cash = Column(Money, nullable=False, default=0.0)  # owner only
+    difference = Column(Money, nullable=False, default=0.0)     # owner only
     reason = Column(String(255), default="")
     notes = Column(String(255), default="")
     created_at = Column(DateTime, default=local_now, index=True)
@@ -649,7 +657,7 @@ class EmployeeAdvance(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    amount = Column(Float, nullable=False)
+    amount = Column(Money, nullable=False)
     advance_date = Column(Date, nullable=False)
     note = Column(String(255), default="")
     installments = Column(Integer, nullable=False, default=1)
@@ -668,7 +676,7 @@ class AdvanceInstallment(Base):
     id = Column(Integer, primary_key=True, index=True)
     advance_id = Column(Integer, ForeignKey("employee_advances.id"), nullable=False, index=True)
     period = Column(String(7), nullable=False, index=True)   # YYYY-MM
-    amount = Column(Float, nullable=False)
+    amount = Column(Money, nullable=False)
     status = Column(String(10), default="due")               # due, paid, skipped
     skip_reason = Column(String(255), default="")
 
@@ -702,7 +710,7 @@ class CashOutRequest(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
     category = Column(String(60), nullable=False)
     description = Column(String(255), nullable=False)
-    amount = Column(Float, nullable=False)
+    amount = Column(Money, nullable=False)
     reference_no = Column(String(80), default="")
     requested_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     session_id = Column(Integer, nullable=True)
