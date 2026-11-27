@@ -4,6 +4,10 @@ import { apiRequest } from '../api';
 import { useApp } from '../context/AppContext';
 import { AuthUser } from '../types';
 
+/** Text fields are sent trimmed (the form validates the trimmed value); the password is sent exactly as typed. */
+const trimmedForm = <T extends Record<string, string>>(f: T): T =>
+  Object.fromEntries(Object.entries(f).map(([k, v]) => [k, k === 'owner_password' ? v : v.trim()])) as T;
+
 /** First-run setup wizard: shown instead of the login screen when /api/setup/state says the
  * database is empty (fresh production deployment). Creates the pharmacy, first branch and owner
  * account through POST /api/setup/bootstrap (one-shot on the server), then signs the owner in. */
@@ -38,7 +42,7 @@ export const SetupWizard: React.FC = () => {
     setError('');
     setLoading(true);
     try {
-      await apiRequest('/api/setup/bootstrap', { method: 'POST', body: JSON.stringify(f) });
+      await apiRequest('/api/setup/bootstrap', { method: 'POST', body: JSON.stringify(trimmedForm(f)) });
       const res = await apiRequest<{ access_token: string; user: AuthUser }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ username: f.owner_username.trim(), password: f.owner_password }),

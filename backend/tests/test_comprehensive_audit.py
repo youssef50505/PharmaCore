@@ -32,7 +32,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 import app.database as db_mod
-import app.routers.admin as admin_router_mod
+import app.routers.backup_api as backup_router_mod
 from app.database import Base, SessionLocal, engine
 from app.models import (
     AuditLog,
@@ -57,8 +57,7 @@ from app import clock
 # Redirect backup paths strictly to temp directory so production backups are never touched
 db_mod.DB_PATH = TEST_DB_PATH
 db_mod.BACKUP_DIR = TEST_BACKUP_DIR
-admin_router_mod.DB_PATH = TEST_DB_PATH
-admin_router_mod.BACKUP_DIR = TEST_BACKUP_DIR
+backup_router_mod.BACKUP_DIR = TEST_BACKUP_DIR
 
 import asyncio
 import uvicorn

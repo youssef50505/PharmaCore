@@ -14,7 +14,7 @@ To avoid touching every endpoint, a role can behave like another one through ROL
 a pharmacist passes every check a shift manager or inventory manager passes, an assistant
 passes every check a cashier passes. Rules that differ (profit, finance) are written below.
 """
-from typing import Iterable, Optional
+from typing import Optional
 import json
 
 ROLES = ("admin", "pharmacist", "assistant", "delivery")

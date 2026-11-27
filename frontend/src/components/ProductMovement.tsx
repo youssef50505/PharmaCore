@@ -14,7 +14,11 @@ export const ProductMovement: React.FC = () => {
     if (!allowed) return;
     const qs = new URLSearchParams({ days: String(days), limit: '10' });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
-    apiRequest(`/api/reports/product-movement?${qs.toString()}`).then(setD).catch((e) => notify(e.message, 'error'));
+    let stale = false;
+    apiRequest(`/api/reports/product-movement?${qs.toString()}`)
+      .then((r) => { if (!stale) setD(r); })
+      .catch((e) => { if (!stale) notify(e.message, 'error'); });
+    return () => { stale = true; };
   }, [allowed, days, selectedBranchId]);
 
   if (!allowed || !d) return null;

@@ -39,4 +39,18 @@ describe('NotificationBell', () => {
     await user.click(item);
     expect(calls.some((c) => c.startsWith('POST') && c.includes('/api/notifications/5/read'))).toBe(true);
   });
+
+  it('closes the dropdown with Escape', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(USER));
+      if (url.includes('/api/notifications')) return Promise.resolve(json(ALERTS));
+      return Promise.resolve(json([]));
+    }));
+    const user = userEvent.setup();
+    render(<AppProvider><NotificationBell /></AppProvider>);
+    await user.click(await screen.findByRole('button', { name: 'التنبيهات' }));
+    expect(await screen.findByText('عرض كل التنبيهات')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByText('عرض كل التنبيهات')).toBeNull();
+  });
 });

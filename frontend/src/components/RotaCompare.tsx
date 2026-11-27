@@ -13,7 +13,12 @@ export const RotaCompare: React.FC<{ month: string }> = ({ month }) => {
   const ar = lang === 'ar';
   const [rows, setRows] = useState<Row[]>([]);
   useEffect(() => {
-    apiRequest<{ employees?: Row[] }>(`/api/rota/compare?month=${month}`).then((r) => setRows(Array.isArray(r?.employees) ? (r.employees as Row[]) : [])).catch(() => setRows([]));
+    let stale = false;
+    setRows([]); // do not show the previous month while the new one loads
+    apiRequest<{ employees?: Row[] }>(`/api/rota/compare?month=${month}`)
+      .then((r) => { if (!stale) setRows(Array.isArray(r?.employees) ? (r.employees as Row[]) : []); })
+      .catch(() => { if (!stale) setRows([]); });
+    return () => { stale = true; };
   }, [month]);
   if (rows.length === 0) return null;
   const h = (n: number) => n.toFixed(1);

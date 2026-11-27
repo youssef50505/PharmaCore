@@ -46,6 +46,26 @@ describe('SetupWizard (Arabic first-run)', () => {
     await waitFor(() => expect(calls.some((c) => c.url.includes('/api/auth/login'))).toBe(true));
   });
 
+  it('sends trimmed text values but the password untouched', async () => {
+    const calls = setup();
+    fireEvent.change(screen.getByPlaceholderText('اسم الصيدلية بالعربي'), { target: { value: '  صيدلية النور ' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم الصيدلية بالإنجليزي'), { target: { value: ' El Noor  ' } });
+    fireEvent.click(screen.getByText('التالي'));
+    fireEvent.change(screen.getByPlaceholderText('اسم المستخدم'), { target: { value: ' owner ' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم المالك بالعربي'), { target: { value: ' أحمد ' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم المالك بالإنجليزي'), { target: { value: 'Ahmed ' } });
+    fireEvent.change(screen.getByLabelText('كلمة المرور (8 حروف على الأقل)'), { target: { value: ' Str0ng-Pass! ' } });
+    fireEvent.click(screen.getByText('التالي'));
+    fireEvent.click(screen.getByText('ابدأ الشغل'));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/api/setup/bootstrap'))).toBe(true));
+    const boot = calls.find((c) => c.url.includes('/api/setup/bootstrap'))!.body;
+    expect(boot.pharmacy_name_ar).toBe('صيدلية النور');
+    expect(boot.pharmacy_name_en).toBe('El Noor');
+    expect(boot.owner_username).toBe('owner');
+    expect(boot.owner_full_name_en).toBe('Ahmed');
+    expect(boot.owner_password).toBe(' Str0ng-Pass! ');
+  });
+
   it('warns about a non-English username before the last step', () => {
     setup();
     for (const [ph, v] of [['اسم الصيدلية بالعربي', 'ص'], ['اسم الصيدلية بالإنجليزي', 'P'], ['اسم الفرع الأول بالعربي', 'ف'], ['اسم الفرع الأول بالإنجليزي', 'B']]) {
