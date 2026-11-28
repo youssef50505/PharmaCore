@@ -147,6 +147,16 @@ def main() -> int:
         return 2
     api.login(args.username, args.password)
 
+    shift_status, shift_state = api.call("GET", f"/api/shifts/current?branch_id={args.branch_id}")
+    if shift_status != 200:
+        print(f"could not read the branch shift: {shift_status} {shift_state}", file=sys.stderr)
+        return 2
+    if shift_state.get("shift") is None:
+        shift_status, shift_body = api.call("POST", "/api/shifts/open", {"branch_id": args.branch_id, "opening_cash": 0})
+        if shift_status != 200:
+            print(f"could not open a shift for the POS load test: {shift_status} {shift_body}", file=sys.stderr)
+            return 2
+
     report = {"base_url": args.base_url, "terminals": args.terminals, "checks": []}
 
     def check(name: str, passed: bool, detail: str):

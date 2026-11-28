@@ -44,6 +44,14 @@ class RolesTests(unittest.TestCase):
             cls.tok[role] = r.json()["access_token"]
             cls.me[role] = r.json()["user"]
 
+        branch_id = cls.me["shift_manager"]["branch_id"]
+        opened = cls.client.post(
+            "/api/shifts/open",
+            json={"branch_id": branch_id, "opening_cash": 0},
+            headers={"Authorization": f"Bearer {cls.tok['admin']}"},
+        )
+        assert opened.status_code == 200, opened.text
+
     @classmethod
     def tearDownClass(cls):
         engine.dispose()

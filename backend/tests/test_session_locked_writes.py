@@ -56,6 +56,19 @@ class LockedWriteTests(unittest.TestCase):
         return {"branch_id": branch, "items": [{"medicine_id": mid, "quantity": 1, "unit": "box"}], "payment_method": "cash", "amount_paid": 100000}
 
     def test_locked_session_cannot_write_then_unlock_stamps_new_session(self):
+        db = SessionLocal()
+        try:
+            branch = db.query(User).filter(User.username == "cashier").first().branch_id
+        finally:
+            db.close()
+        admin = self._login("admin", "admin123")
+        opened = self.c.post(
+            "/api/shifts/open",
+            json={"branch_id": branch, "opening_cash": 0},
+            headers={"Authorization": f"Bearer {admin['access_token']}"},
+        )
+        self.assertEqual(opened.status_code, 200, opened.text)
+
         info = self._login("cashier", "cash123")
         tok, sid, branch = info["access_token"], info["session"]["id"], info["user"]["branch_id"]
         h = {"Authorization": f"Bearer {tok}"}

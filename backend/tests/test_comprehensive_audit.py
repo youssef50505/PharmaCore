@@ -139,6 +139,10 @@ class ComprehensivePharmacyAuditTests(unittest.TestCase):
         cls.pharma_tok = SERVER.login("pharmacist", "pharma123")
         cls.cashier_tok = SERVER.login("cashier", "cash123")
         cls.inv_tok = SERVER.login("inventory", "inv123")
+        shift_status, shift_body = SERVER.req(
+            "/api/shifts/open", "POST", {"branch_id": 1, "opening_cash": 0}, token=cls.admin_tok
+        )
+        assert shift_status == 200, f"Open shift failed: {shift_body}"
 
     @classmethod
     def tearDownClass(cls):

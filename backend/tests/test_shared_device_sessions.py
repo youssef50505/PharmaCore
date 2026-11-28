@@ -677,6 +677,15 @@ class SharedDeviceFlowTests(unittest.TestCase):
             mid = b.medicine_id
         finally:
             db.close()
+        # Open the drawer on a different device so the cashier's live session stays active.
+        _shift_info, shift_headers = self.login("shift", device="drawer-terminal")
+        opened = self.c.post(
+            "/api/shifts/open",
+            json={"branch_id": branch, "opening_cash": 0},
+            headers=shift_headers,
+        )
+        self.assertEqual(opened.status_code, 200, opened.text)
+
         sale_body = {
             "branch_id": branch,
             "items": [{"medicine_id": mid, "quantity": 1, "unit": "box"}],

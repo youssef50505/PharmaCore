@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import AuditLog, Expense, Medicine, MedicineBatch, Sale, StockMovement, User  # noqa: E402
+from app.models import AuditLog, Expense, Medicine, MedicineBatch, Sale, Shift, ShiftMember, StockMovement, User  # noqa: E402
 from app.core.security import create_access_token  # noqa: E402
 from app.modules.finance.finance_service import EXPENSE_CATEGORIES  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
@@ -60,6 +60,25 @@ class AttributionTests(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
+    def setUp(self):
+        db = SessionLocal()
+        try:
+            db.query(ShiftMember).delete()
+            db.query(Shift).delete()
+            db.commit()
+        finally:
+            db.close()
+
+    def _open_shift_for_branch(self, branch):
+        admin = self.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        self.assertEqual(admin.status_code, 200, admin.text)
+        opened = self.c.post(
+            "/api/shifts/open",
+            json={"branch_id": branch, "opening_cash": 0},
+            headers={"Authorization": f"Bearer {admin.json()['access_token']}"},
+        )
+        self.assertEqual(opened.status_code, 200, opened.text)
+
     def _sale_body(self, branch):
         db = SessionLocal()
         try:
@@ -80,6 +99,7 @@ class AttributionTests(unittest.TestCase):
             db.close()
 
     def test_sale_and_refund_carry_session(self):
+        self._open_shift_for_branch(self._branch())
         tok, uid = token_with_sid("cashier", 501)
         r = self.c.post("/api/sales", json=self._sale_body(self._branch()), headers={"Authorization": f"Bearer {tok}"})
         self.assertEqual(r.status_code, 200, r.text)
@@ -166,6 +186,7 @@ class AttributionTests(unittest.TestCase):
                 self.assertIn("token_invalid", response.text)
 
     def test_old_token_without_sid_still_works(self):
+        self._open_shift_for_branch(self._branch())
         tok, _ = token_with_sid("cashier", None)
         import jwt
         from app.core import security
@@ -211,6 +232,7 @@ class AttributionTests(unittest.TestCase):
             db.close()
 
     def test_session_id_visible_in_sale_and_audit_api(self):
+        self._open_shift_for_branch(self._branch())
         tok, _ = token_with_sid("cashier", 601)
         r = self.c.post("/api/sales", json=self._sale_body(self._branch()), headers={"Authorization": f"Bearer {tok}"})
         self.assertEqual(r.status_code, 200, r.text)
@@ -252,6 +274,7 @@ class AttributionTests(unittest.TestCase):
                 db.close()
 
     def test_screen_user_mismatch_refused_and_audited(self):
+        self._open_shift_for_branch(self._branch())
         tok, uid = token_with_sid("cashier", 504)
         _, other = token_with_sid("pharmacist", 505)
         h = {"Authorization": f"Bearer {tok}", "X-Active-User-Id": str(other)}
