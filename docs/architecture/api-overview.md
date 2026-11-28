@@ -388,6 +388,12 @@
 | `sale_not_found` | No such sale (404). |
 | `sale_has_returns` | The invoice already has returns, use a return for the rest (400). |
 | `sale_not_completed` | Only completed sales can be refunded (400). |
+| `return_item_not_on_invoice` | The item does not belong to the invoice being returned (400). |
+| `return_quantity_exceeds` | The quantity is more than what is left to return (400). |
+| `refund_method_invalid` | Refund method is not cash, card, instapay or wallet (400). |
+| `branch_required` | The request needs a branch and none was given (400). |
+| `refund_price_forbidden` | Only the owner or a pharmacist may change the refund price (403). |
+| `return_batch_required` | The medicine has no batch in the branch, give a batch number and expiry date (400). |
 
 **hr and analytics**
 

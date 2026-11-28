@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Optional
 
+from app.core import clock
+
 GS = "\x1d"
 FIXED = {"01": 14, "17": 6}
 VARIABLE_MAX = {"21": 20, "10": 20}
@@ -109,5 +111,5 @@ def parse(scan: str) -> PackCode:
 
 def expiry_problem(code: PackCode, today: Optional[date] = None) -> str:
     """Empty when the pack can be sold. Expiry date is the last day the pack is valid."""
-    today = today or date.today()
+    today = today or clock.today()
     return "pack is expired" if code.expiry < today else ""
