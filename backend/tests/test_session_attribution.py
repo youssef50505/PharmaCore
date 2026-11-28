@@ -156,7 +156,7 @@ class AttributionTests(unittest.TestCase):
         finally:
             db.close()
 
-        for invalid_sid in ("not-a-number", 0, -1, [], {}):
+        for invalid_sid in ("not-a-number", 0, -1, 1.5, True, [], {}):
             with self.subTest(sid=invalid_sid):
                 malformed = dict(payload)
                 malformed["sid"] = invalid_sid

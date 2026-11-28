@@ -324,8 +324,11 @@ def _user_from_token(
         raise ApiError(401, "session_expired", "Session expired. Please sign in again.")
     if "sid" in payload and payload["sid"] is not None:
         from app.modules.auth.sessions import assert_session_owner, enforce_session
+        raw_sid = payload["sid"]
+        if isinstance(raw_sid, (bool, float)):
+            raise ApiError(401, "token_invalid", "Invalid authentication token.")
         try:
-            sid = int(payload["sid"])
+            sid = int(raw_sid)
         except (TypeError, ValueError, OverflowError):
             raise ApiError(401, "token_invalid", "Invalid authentication token.")
         if sid <= 0:
