@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { printPage } from '@/shared/lib/print';
-import JsBarcode from 'jsbarcode';
+import JsBarcode from 'jsbarcode/src/JsBarcode.js';
 import QRCode from 'qrcode';
 import { ScanBarcode, Printer, ShoppingCart, Search } from 'lucide-react';
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
