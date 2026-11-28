@@ -23,6 +23,13 @@ export const IPC_CHANNELS = {
   SCANNER_SET_CAPTURE: 'pharmacore:scanner-set-capture',
   SCANNER_DIAGNOSE: 'pharmacore:scanner-diagnose',
   SCANNER_SCAN: 'pharmacore:scanner-scan',
+  GET_BACKUP_STATUS: 'pharmacore:get-backup-status',
+  BACKUP_NOW: 'pharmacore:backup-now',
+  RUN_SAFE_UPGRADE: 'pharmacore:run-safe-upgrade',
+  SETUP_GET_STATE: 'pharmacore:setup-get-state',
+  SETUP_PICK_FOLDER: 'pharmacore:setup-pick-folder',
+  SETUP_CHECK_FOLDER: 'pharmacore:setup-check-folder',
+  SETUP_COMPLETE: 'pharmacore:setup-complete',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
