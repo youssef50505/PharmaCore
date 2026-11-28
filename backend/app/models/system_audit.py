@@ -53,6 +53,19 @@ class AuditLog(Base):
     ip_address = Column(String(60), default="127.0.0.1")
     severity = Column(String(20), default="info")
     created_at = Column(DateTime, default=local_now, index=True)
+    # Tamper evidence: HMAC-SHA256 of this row chained to the previous row's hash, keyed with the
+    # server secret (app.core.audit_integrity). NULL on rows written before migration 0020 (legacy).
+    entry_hash = Column(String(64), nullable=True)
+
+
+class AuditChainState(Base):
+    """Single-row table (id=1) holding the current audit chain tip. Writers take the row with
+    SELECT ... FOR UPDATE so concurrent processes extend the chain one at a time."""
+    __tablename__ = "audit_chain_state"
+
+    id = Column(Integer, primary_key=True)
+    tip = Column(String(64), nullable=False)
+    updated_at = Column(DateTime, default=local_now)
 
 
 class LoginThrottle(Base):

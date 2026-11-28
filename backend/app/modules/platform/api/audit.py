@@ -109,6 +109,17 @@ def list_audit_logs(
     ]
 
 
+@router.get("/api/security/audit-logs/verify")
+def verify_audit_logs(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Replay the audit hash chain: any edit, delete or reorder of a sealed row fails the check.
+    Rows from before migration 0020 are unsealed and reported as legacy. Owner only."""
+    from app.core.audit_integrity import verify_audit_chain
+    return verify_audit_chain(db)
+
+
 @router.get("/api/security/audit-logs/export")
 def export_audit_logs(
     fmt: str = Query(default="csv", pattern="^(csv|xlsx)$"),

@@ -59,6 +59,17 @@ Why it matters: silent updates on a pharmacy PC mean a bad release reaches every
 best with a signed installer.
 Default if unanswered: keep the current notice-and-download behaviour.
 
+### 7. Server secret from the environment on the LAN server (سر السيرفر على جهاز الشبكة)
+
+Question: on the multi-device LAN server, should the installer set PHARMACORE_SECRET_KEY as a machine
+environment variable instead of letting the backend auto-generate the secret file next to the database?
+Why it matters: the JWT secret now also seals the audit log hash chain (migration 0020). With the default
+secret file, someone who steals the database or a backup plus that file can forge login tokens and re-seal
+a tampered audit trail. A secret that lives only in the server's environment means a stolen copy of the
+data alone cannot do either.
+Default if unanswered: keep the auto-generated file (single-PC shops have nothing else), and document the
+environment-variable step in the LAN server setup guide for multi-device installs.
+
 ## Answered / not a decision
 
 - **Cashier role merged into assistant** (old-repo PR #44): already implemented in this repository.

@@ -55,6 +55,7 @@ from app.models.hr_payroll import (
 from app.models.eta_outbox import EtaOutbox, EtaPosChain
 from app.models.eptts import EpttsEvent, SaleItemSerial
 from app.models.system_audit import (
+    AuditChainState,
     AuditLog,
     IdempotencyKey,
     LoginThrottle,
@@ -109,6 +110,7 @@ __all__ = [
     "_rota_constraint_ddl",
     "Notification",
     "AuditLog",
+    "AuditChainState",
     "LoginThrottle",
     "RevokedToken",
     "IdempotencyKey",
@@ -119,3 +121,6 @@ __all__ = [
     "SaleItemSerial",
     "EpttsEvent",
 ]
+
+# Registers the audit-seal before_insert listener (after attribution's stamp, by import order).
+from app.core import audit_integrity as _audit_integrity  # noqa: E402,F401
