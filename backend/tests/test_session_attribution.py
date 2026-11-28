@@ -141,6 +141,30 @@ class AttributionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401, response.text)
         self.assertIn("session_user_mismatch", response.text)
 
+    def test_malformed_session_claim_is_rejected_as_unauthorized(self):
+        import jwt
+        from app.core import security
+
+        db = SessionLocal()
+        try:
+            cashier = db.query(User).filter(User.username == "cashier").first()
+            payload = jwt.decode(
+                create_access_token(cashier),
+                security.SECRET_KEY,
+                algorithms=[security.ALGORITHM],
+            )
+        finally:
+            db.close()
+
+        for invalid_sid in ("not-a-number", 0, -1, [], {}):
+            with self.subTest(sid=invalid_sid):
+                malformed = dict(payload)
+                malformed["sid"] = invalid_sid
+                token = jwt.encode(malformed, security.SECRET_KEY, algorithm=security.ALGORITHM)
+                response = self.c.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+                self.assertEqual(response.status_code, 401, response.text)
+                self.assertIn("token_invalid", response.text)
+
     def test_old_token_without_sid_still_works(self):
         tok, _ = token_with_sid("cashier", None)
         import jwt

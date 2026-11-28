@@ -322,9 +322,14 @@ def _user_from_token(
     # A password change bumps token_version, which ends every session started before it.
     if int(payload.get("tv") or 0) != int(user.token_version or 0):
         raise ApiError(401, "session_expired", "Session expired. Please sign in again.")
-    if payload.get("sid"):
+    if "sid" in payload and payload["sid"] is not None:
         from app.modules.auth.sessions import assert_session_owner, enforce_session
-        sid = int(payload["sid"])
+        try:
+            sid = int(payload["sid"])
+        except (TypeError, ValueError, OverflowError):
+            raise ApiError(401, "token_invalid", "Invalid authentication token.")
+        if sid <= 0:
+            raise ApiError(401, "token_invalid", "Invalid authentication token.")
         assert_session_owner(db, sid, user.id)
         if enforce_session_state:
             enforce_session(db, sid)
