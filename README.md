@@ -137,6 +137,36 @@ Desktop & one-command Windows verification (runs backend `ruff` + parallel `pyte
 powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1
 ```
 
+**Developer workflow — `Makefile`:** the Makefile replaces the above with a unified, cross-platform interface. Run any gate from the repo root:
+
+```bash
+make backend-setup    # Python venv + all backend dependencies
+make backend-tests    # all backend tests (one file per process)
+make backend-lint     # ruff check (syntax + undefined names)
+make frontend-setup   # npm ci (frontend)
+make frontend-dev     # Vite dev server on port 5173
+make frontend-build   # tsc + vite build + bundle budget check
+make frontend-tests   # vitest run
+make desktop-setup    # npm ci (desktop)
+make desktop-build    # tsc -p tsconfig.json
+make desktop-tests    # vitest run (desktop)
+make e2e              # Playwright smoke + Arabic + a11y
+make e2e-visual       # Playwright visual regression
+make verify           # full local gate (backend + frontend + desktop)
+make verify-full      # full local gate incl. e2e (Playwright)
+make verify-no-e2e    # full local gate minus e2e
+make pg-smoke         # PostgreSQL smoke test
+make go-live          # run go_live_check.py on current config
+make logs             # print last 100 lines of desktop + backend logs
+make clean            # remove build artifacts and caches
+make reset            # clean + reinstall all dependencies (dev reset)
+make docker-up        # start the full stack with docker-compose
+make docker-down      # stop the full stack
+```
+
+Complete target list: `make help` from the repo root.
+
+## Contributing
 ## Contributing
 
 Short version: branch from `main`, open a small pull request, keep CI green, never push to `main`. Details in [CONTRIBUTING.md](CONTRIBUTING.md).
