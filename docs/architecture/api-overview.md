@@ -286,6 +286,14 @@
 | `branch_forbidden` | The user may only work in their own branch (403). |
 | `branch_invalid` | Branch is unknown or inactive (400). |
 | `branch_not_found` | No such branch. |
+| `branch_code_taken` | The branch code is already used (400). |
+| `branch_changed_elsewhere` | The branch was edited by someone else (412, ETag mismatch). |
+| `branch_main_cannot_deactivate` | The main branch cannot be deactivated (400). |
+| `branch_last_active` | The last active branch cannot be deactivated (400). |
+| `branch_has_staff` | The branch still has active staff (400). |
+| `branch_has_stock` | The branch still has stock (400). |
+| `transfer_same_branch` | A transfer needs two different branches (400). |
+| `transfer_branch_inactive` | A transfer cannot start or end at a deactivated branch (400). |
 | `record_not_found` | The record does not exist or does not belong to this shift/branch (404). |
 | `amount_too_small` | Amount is below 0.01 (400). |
 | `reason_required` | A written reason is required, for example when the drawer count differs (409). |
