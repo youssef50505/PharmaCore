@@ -38,7 +38,7 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    "notifications.py", "attendance.py", "reports.py",
                    # the rules of those routers moved into services; the English details moved with them
                    "branch_service.py", "finance_service.py", "shift_lifecycle.py", "cash_out.py", "shift_read_model.py", "attendance_service.py", "reports_service.py",
-                   "advance_service.py", "rota_service.py"]
+                   "advance_service.py", "rota_service.py", "session_hours_router.py"]
 
 
 def _has_arabic(s: str) -> bool:
