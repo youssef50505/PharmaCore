@@ -65,3 +65,16 @@ describe('formatDayMonth', () => {
         expect(formatDayMonth('2026-11-27', 'en')).toContain('27');
     });
 });
+
+import { localizeDigits } from './i18n';
+describe('localizeDigits', () => {
+  it('converts digits and separators in Arabic', () => {
+    expect(localizeDigits('قيمتها 1,392.00 ج.م.', 'ar')).toBe('قيمتها ١٬٣٩٢٫٠٠ ج.م.');
+    expect(localizeDigits('3 مورد', 'ar')).toBe('٣ مورد');
+  });
+  it('keeps trailing sentence dots and English text', () => {
+    expect(localizeDigits('انتهت 5.', 'ar')).toBe('انتهت ٥.');
+    expect(localizeDigits('1,392.00 EGP', 'en')).toBe('1,392.00 EGP');
+    expect(localizeDigits(null, 'ar')).toBe('');
+  });
+});
