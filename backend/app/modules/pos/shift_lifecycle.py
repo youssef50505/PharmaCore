@@ -1,0 +1,341 @@
+"""Shift lifecycle: open, close, reopen, handover, corrections, listings.
+
+Business rules for the drawer live here; the router only binds HTTP to these functions.
+Errors are `ApiError` with stable codes (app/core/error_codes.py).
+"""
+from typing import Optional
+
+from sqlalchemy.orm import Session, joinedload
+
+from app.core import clock
+from app.core.attribution import current_session_id
+from app.core.database import WRITE_LOCK
+from app.core.errors import ApiError
+from app.core.permissions import (
+    can_close_shift,
+    can_see_expected_cash,
+    can_see_shift_figures,
+)
+from app.core.security import log_audit
+from app.models import (
+    CashOutRequest, Shift, ShiftCorrection, ShiftHandover,
+    ShiftMember, User, WorkSession,
+)
+from app.modules.auth.sessions import close_session, shared_mode_on
+from app.shared.dedupe import pg_serialize, window_start
+from app.shared.services import D, money_float, money_round
+from app.modules.pos.shift_read_model import (
+    CORRECTION_TYPES, resolve_branch, shift_figures, person_name, close_slip, shift_out,
+)
+from app.modules.pos.schemas import ShiftCorrectionIn
+from app.schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
+
+def closed_view(db, shift, current_user, ended, fig=None):
+    fig = fig or shift_figures(db, shift)
+    out = shift_out(db, shift, current_user)
+    owner = can_see_expected_cash(current_user)
+    slip = close_slip(db, shift, fig, person_name(current_user), owner)
+    if owner:  # the owner's copy carries the expected cash and the variance; the closer's copy never does
+        return {**out, "slip": slip, "sessions_ended": ended}
+    return {"id": shift.id, "status": "closed", "closed_at": out["closed_at"], "invoices": fig["invoices"], "slip": slip, "sessions_ended": ended}
+
+
+def correction_out(c: ShiftCorrection) -> dict:
+    return {
+        "id": c.id,
+        "shift_id": c.shift_id,
+        "correction_type": c.correction_type,
+        "adjustment_amount": money_float(D(c.adjustment_amount)),
+        "reason": c.reason,
+        "created_by": person_name(c.creator),
+        "created_at": c.created_at.isoformat() if c.created_at else None,
+    }
+
+
+def current_shift(db: Session, current_user: User, branch_id: Optional[int]):
+    bid = resolve_branch(current_user, branch_id, db)
+    shift = (
+        db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer), joinedload(Shift.members).joinedload(ShiftMember.user))
+        .filter(Shift.branch_id == bid, Shift.status == "open").first()
+    )
+    return {"branch_id": bid, "shift": shift_out(db, shift, current_user) if shift else None,
+            "can_open": can_close_shift(current_user)}
+
+
+def open_shift(db: Session, current_user: User, payload: ShiftOpen):
+    if not can_close_shift(current_user):
+        raise ApiError(403, "shift_open_forbidden", "Permission denied. You do not have permission to open a shift.")
+    bid = resolve_branch(current_user, payload.branch_id, db)
+    with WRITE_LOCK:
+        # WRITE_LOCK only covers one process; on PostgreSQL with several workers two opens could both pass the
+        # "no open shift" check, so serialize per branch with a transaction-scoped advisory lock too.
+        pg_serialize(db, f"shift-open:{bid}")
+        if db.query(Shift.id).filter(Shift.branch_id == bid, Shift.status == "open").first():
+            raise ApiError(400, "shift_already_open", "This branch already has an open shift.")
+        member_ids = list(dict.fromkeys([current_user.id] + list(payload.member_ids)))
+        staff = db.query(User).filter(User.id.in_(member_ids)).all()
+        if len(staff) != len(member_ids):
+            raise ApiError(400, "staff_not_found", "Unknown staff member.")
+        for u in staff:
+            if not u.is_active:
+                raise ApiError(400, "staff_inactive", f"{u.username} is deactivated.")
+            if u.branch_id and u.branch_id != bid:
+                raise ApiError(400, "staff_wrong_branch", f"{u.username} belongs to another branch.")
+        busy = (
+            db.query(ShiftMember, Shift).join(Shift, Shift.id == ShiftMember.shift_id)
+            .filter(Shift.status == "open", ShiftMember.user_id.in_(member_ids)).first()
+        )
+        if busy:
+            who = db.query(User).filter(User.id == busy[0].user_id).first()
+            raise ApiError(400, "staff_in_open_shift", f"{who.username} is already in an open shift.")
+        shift = Shift(branch_id=bid, opened_by=current_user.id, opened_session_id=current_session_id(), opened_at=clock.now(),
+                      opening_cash=money_float(D(payload.opening_cash)), status="open")
+        shift.members = [ShiftMember(user_id=u.id, is_responsible=(u.id == current_user.id)) for u in staff]
+        db.add(shift)
+        db.flush()
+        log_audit(db, "SHIFT_OPENED", "shift", str(shift.id), f"Opening cash {shift.opening_cash:.2f}, staff {len(shift.members)}", user=current_user)
+        db.commit()
+    db.refresh(shift)
+    return shift_out(db, shift, current_user)
+
+
+def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftClose):
+    if not can_close_shift(current_user):
+        raise ApiError(403, "shift_close_forbidden", "You are not allowed to close the shift.")
+    with WRITE_LOCK:
+        shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
+        if not shift:
+            raise ApiError(404, "shift_not_found", "Shift not found.")
+        if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
+            raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
+        if shift.status != "open":
+            # The same closer sending the same count again within seconds is a double-click: show the slip again.
+            if (shift.closed_by == current_user.id and shift.closed_at and shift.closed_at >= window_start()
+                    and abs(float(shift.counted_cash or 0) - float(payload.counted_cash)) < 0.005):
+                return closed_view(db, shift, current_user, [])
+            raise ApiError(400, "shift_closed", "This shift is already closed.")
+        shift.closed_at = clock.now()
+        fig = shift_figures(db, shift)
+        counted = D(payload.counted_cash)
+        expected = D(fig["expected_cash"])
+        shift.expected_cash = money_float(expected)
+        shift.counted_cash = money_float(counted)
+        diff = money_float(money_round(counted - expected))
+        reason = payload.difference_reason.strip()
+        if abs(diff) >= 0.01 and len(reason) < 3:
+            db.rollback()
+            raise ApiError(409, "reason_required", "reason_required: the drawer does not match, write the reason.")
+        shift.difference = diff
+        shift.difference_reason = reason
+        shift.closed_by = current_user.id
+        shift.closed_session_id = current_session_id()
+        shift.status = "closed"
+        shift.notes = payload.notes.strip()
+        for pend in db.query(CashOutRequest).filter(CashOutRequest.shift_id == shift.id, CashOutRequest.status == "pending").all():
+            pend.status = "expired"
+            pend.decided_at = clock.now()
+            log_audit(db, "SHIFT_CASH_OUT_REQUEST_EXPIRED", "cash_out_request", str(pend.id),
+                      f"Shift {shift.id} closed while {pend.amount:.2f} EGP ({pend.description}) was still waiting. It was not counted as paid out.",
+                      user=current_user, severity="warning")
+        ended: list = []
+        if shared_mode_on(db):
+            # the work day of the other members ends with the shift; the person closing keeps their own session
+            ids = [m.user_id for m in shift.members if m.user_id != current_user.id]
+            if ids:
+                for ws in db.query(WorkSession).filter(WorkSession.user_id.in_(ids), WorkSession.status == "open").all():
+                    close_session(db, ws, "shift_close", actor=current_user)
+                    ended.append(person_name(ws.user) if getattr(ws, "user", None) else person_name(db.query(User).get(ws.user_id)))
+        log_audit(db, "SHIFT_CLOSED", "shift", str(shift.id),
+                  f"Expected {shift.expected_cash:.2f}, counted {shift.counted_cash:.2f}, difference {shift.difference:.2f}. Reason: {reason}",
+                  user=current_user, severity="warning" if abs(shift.difference) >= 0.01 else "info")
+        db.commit()
+    db.refresh(shift)
+    return closed_view(db, shift, current_user, ended, fig)
+
+
+def shift_summary(db: Session, current_user: User, shift_id: int):
+    """Owner only: the printable close summary of a closed shift, with per-person drawer movements and cash-out requests."""
+    if not can_see_expected_cash(current_user):
+        raise ApiError(403, "shift_owner_only", "Only the owner can print the full shift summary.")
+    shift = db.query(Shift).filter(Shift.id == shift_id).first()
+    if not shift:
+        raise ApiError(404, "shift_not_found", "Shift not found.")
+    if shift.status != "closed":
+        raise ApiError(400, "shift_not_closed", "The shift is still open.")
+    return close_slip(db, shift, shift_figures(db, shift), person_name(shift.closer), True)
+
+
+def list_shift_corrections(db: Session, current_user: User, shift_id: int):
+    """Corrections recorded on a shift, newest first, with their net effect on the drawer."""
+    if not can_see_shift_figures(current_user):
+        raise ApiError(403, "shift_corrections_forbidden", "You are not allowed to see shift corrections.")
+    shift = db.query(Shift).filter(Shift.id == shift_id).first()
+    if not shift:
+        raise ApiError(404, "shift_not_found", "Shift not found.")
+    if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
+        raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
+    rows = (
+        db.query(ShiftCorrection)
+        .options(joinedload(ShiftCorrection.creator))
+        .filter(ShiftCorrection.shift_id == shift.id)
+        .order_by(ShiftCorrection.created_at.desc(), ShiftCorrection.id.desc())
+        .all()
+    )
+    net = sum((D(r.adjustment_amount) for r in rows), D(0))
+    return {
+        "shift_id": shift.id,
+        "status": shift.status,
+        "count": len(rows),
+        "net_adjustment": money_float(net),
+        "corrections": [correction_out(r) for r in rows],
+    }
+
+
+def add_shift_correction(db: Session, current_user: User, shift_id: int, payload: ShiftCorrectionIn):
+    """Owner only: record an administrative correction on a closed shift.
+
+    The shift's expected/counted/difference figures are never rewritten; the correction is an extra line so the
+    books can be explained later without reopening the shift (a reopen unlocks the drawer and clears the count).
+    """
+    if not can_see_expected_cash(current_user):
+        raise ApiError(403, "shift_owner_only", "Only the owner can record corrections on a closed shift.")
+    kind = (payload.correction_type or "cash_adjustment").strip()
+    if kind not in CORRECTION_TYPES:
+        raise ApiError(400, "correction_type_invalid", f"Unknown correction type. Use one of: {', '.join(sorted(CORRECTION_TYPES))}.")
+    reason = payload.reason.strip()
+    if len(reason) < 3:
+        raise ApiError(400, "correction_reason_required", "A correction needs a reason (at least 3 characters).")
+    with WRITE_LOCK:
+        shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
+        if not shift:
+            raise ApiError(404, "shift_not_found", "Shift not found.")
+        if shift.status != "closed":
+            raise ApiError(400, "shift_not_closed", "Corrections apply to closed shifts only. Close the shift first.")
+        amount = money_float(D(payload.adjustment_amount))
+        correction = ShiftCorrection(
+            shift_id=shift.id,
+            branch_id=shift.branch_id,
+            correction_type=kind,
+            adjustment_amount=amount,
+            reason=reason,
+            created_by=current_user.id,
+            created_at=clock.now(),
+        )
+        db.add(correction)
+        db.flush()
+        log_audit(
+            db,
+            "SHIFT_CORRECTION_ADDED",
+            "shift",
+            str(shift.id),
+            f"{kind} {amount:+.2f} EGP on closed shift #{shift.id}: {reason}. "
+            f"Shift figures unchanged (expected {shift.expected_cash}, counted {shift.counted_cash}, difference {shift.difference}).",
+            user=current_user,
+            severity="warning",
+        )
+        db.commit()
+        db.refresh(correction)
+    return correction_out(correction)
+
+
+def list_shifts(db: Session, current_user: User, branch_id: Optional[int], limit: int):
+    q = db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer), joinedload(Shift.members).joinedload(ShiftMember.user))
+    if current_user.role != "admin" and current_user.branch_id:
+        q = q.filter(Shift.branch_id == current_user.branch_id)
+    elif branch_id:
+        q = q.filter(Shift.branch_id == branch_id)
+    rows = q.order_by(Shift.opened_at.desc()).limit(limit).all()
+    return [shift_out(db, s, current_user, with_figures=False) for s in rows]
+
+
+def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftReopen):
+    """A closed shift is locked. Only the owner can reopen it, with a written reason that is logged."""
+    if not can_see_expected_cash(current_user):
+        raise ApiError(403, "shift_owner_only", "Only the owner can reopen a closed shift.")
+    with WRITE_LOCK:
+        shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
+        if not shift:
+            raise ApiError(404, "shift_not_found", "Shift not found.")
+        pg_serialize(db, f"shift-open:{shift.branch_id}")  # same key as open_shift: a reopen races an open of the same branch
+        if shift.status != "closed":
+            raise ApiError(400, "shift_not_closed", "This shift is not closed.")
+        if db.query(Shift.id).filter(Shift.branch_id == shift.branch_id, Shift.status == "open").first():
+            raise ApiError(400, "shift_already_open", "Another shift is open in this branch. Close it first.")
+        busy = (
+            db.query(ShiftMember).join(Shift, Shift.id == ShiftMember.shift_id)
+            .filter(Shift.status == "open", ShiftMember.user_id.in_([m.user_id for m in shift.members] or [0])).first()
+        )
+        if busy:
+            raise ApiError(400, "staff_in_open_shift", "A member of this shift is already in another open shift.")
+        before = f"expected {shift.expected_cash}, counted {shift.counted_cash}, difference {shift.difference}"
+        shift.status = "open"
+        shift.closed_at = None
+        shift.closed_by = None
+        shift.expected_cash = shift.counted_cash = shift.difference = None
+        shift.reopened_by = current_user.id
+        shift.reopened_at = clock.now()
+        shift.reopen_reason = payload.reason.strip()
+        log_audit(db, "SHIFT_REOPENED", "shift", str(shift.id), f"Reason: {shift.reopen_reason}. Was: {before}",
+                  user=current_user, severity="warning")
+        db.commit()
+    db.refresh(shift)
+    return shift_out(db, shift, current_user)
+
+
+def handover_shift(db: Session, current_user: User, shift_id: int, payload: ShiftHandoverIn):
+    """Hand the drawer to the next person without closing the shift. The outgoing person counts blind."""
+    if not can_close_shift(current_user):
+        raise ApiError(403, "drawer_forbidden", "You are not allowed to hand over the drawer.")
+    with WRITE_LOCK:
+        shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
+        if not shift:
+            raise ApiError(404, "shift_not_found", "Shift not found.")
+        if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
+            raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
+        if shift.status != "open":
+            raise ApiError(400, "shift_closed", "This shift is closed.")
+        responsible = next((m for m in shift.members if m.is_responsible), None)
+        if current_user.role != "admin" and (not responsible or responsible.user_id != current_user.id):
+            raise ApiError(403, "drawer_not_responsible", "Only the person responsible for the drawer can hand it over.")
+        if payload.to_user_id == current_user.id:
+            raise ApiError(400, "handover_same_user", "Choose another person to take the drawer.")
+        nxt = db.query(User).filter(User.id == payload.to_user_id).first()
+        if not nxt or not nxt.is_active:
+            raise ApiError(400, "staff_not_found", "Unknown or deactivated staff member.")
+        if nxt.branch_id and nxt.branch_id != shift.branch_id:
+            raise ApiError(400, "staff_wrong_branch", f"{nxt.username} belongs to another branch.")
+        if not can_close_shift(nxt):
+            raise ApiError(400, "staff_cannot_hold_drawer", f"{nxt.username} cannot be responsible for the drawer.")
+        other = (db.query(ShiftMember).join(Shift, Shift.id == ShiftMember.shift_id)
+                 .filter(Shift.status == "open", Shift.id != shift.id, ShiftMember.user_id == nxt.id).first())
+        if other:
+            raise ApiError(400, "staff_in_open_shift", f"{nxt.username} is already in another open shift.")
+        expected = D(shift_figures(db, shift)["expected_cash"])
+        counted = D(payload.counted_cash)
+        diff = money_float(money_round(counted - expected))
+        reason = payload.difference_reason.strip()
+        if abs(diff) >= 0.01 and len(reason) < 3:
+            raise ApiError(409, "reason_required", "reason_required: the drawer does not match, write the reason.")
+        who = current_user.id
+        row = ShiftHandover(shift_id=shift.id, from_user_id=who, to_user_id=nxt.id,
+                            counted_cash=money_float(counted), expected_cash=money_float(expected),
+                            difference=diff, reason=reason, notes=payload.notes.strip(), created_at=clock.now())
+        db.add(row)
+        for m in shift.members:
+            m.is_responsible = False
+        target = next((m for m in shift.members if m.user_id == nxt.id), None)
+        if target:
+            target.is_responsible = True
+        else:
+            shift.members.append(ShiftMember(user_id=nxt.id, is_responsible=True))
+        db.flush()
+        log_audit(db, "SHIFT_HANDOVER", "shift", str(shift.id),
+                  f"Drawer handed from user {who} to {nxt.id}. Expected {row.expected_cash:.2f}, counted {row.counted_cash:.2f}, "
+                  f"difference {diff:.2f}. Reason: {reason}",
+                  user=current_user, severity="warning" if abs(diff) >= 0.01 else "info")
+        db.commit()
+    db.refresh(shift)
+    out = shift_out(db, shift, current_user)
+    if not can_see_expected_cash(current_user):
+        return {"id": shift.id, "status": "open", "handed_over_to": person_name(nxt), "responsible": out["responsible"]}
+    return out

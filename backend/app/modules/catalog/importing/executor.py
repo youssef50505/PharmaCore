@@ -1,0 +1,104 @@
+"""Writes a plan to the database in the caller's transaction. Nothing here commits: the service does, once, at the end."""
+import datetime as dt
+import json
+from decimal import Decimal
+
+from sqlalchemy.orm import Session
+
+from app.core import clock
+from app.models import CatalogImportRun, Medicine, MedicineBatch, MedicinePriceHistory
+from app.modules.catalog.importing.planner import Plan
+from app.shared.services import money_float
+
+_MONEY = ("purchase_price", "selling_price", "official_price")
+
+
+def _db_value(f: str, v):
+    return money_float(v) if f in _MONEY and v is not None else v
+
+
+def _history(db: Session, med_id: int, field: str, old, new, rule: str, run: CatalogImportRun, eff, user_id, batch_id=None):
+    db.add(MedicinePriceHistory(
+        medicine_id=med_id, batch_id=batch_id, field=field,
+        old_value=None if old is None else money_float(Decimal(str(old))), new_value=money_float(Decimal(str(new))),
+        rule=rule, run_id=run.id, effective_date=eff, user_id=user_id))
+
+
+def _apply_price(db: Session, med: Medicine, ch, run: CatalogImportRun, eff, user_id) -> dict:
+    stats = {"official": 0, "selling": 0, "batches_capped": 0}
+    if ch.official_changed:
+        _history(db, med.id, "official_price", ch.old_official, ch.new_official, ch.selling_rule if ch.old_official is None else "file", run, eff, user_id)
+        med.official_price = money_float(ch.new_official)
+        stats["official"] = 1
+    med.official_price_updated_at = clock.now()
+    if ch.selling_changed:
+        _history(db, med.id, "selling_price", ch.old_selling, ch.new_selling, ch.selling_rule, run, eff, user_id)
+        med.selling_price = money_float(ch.new_selling)
+        stats["selling"] = 1
+    # Stock already on the shelf keeps its price on an increase; on a decrease it may not stay above the new official price.
+    if ch.old_official is not None and ch.new_official < ch.old_official:
+        batches = (db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med.id, MedicineBatch.status == "active",
+                                                   MedicineBatch.selling_price.isnot(None)).all())
+        for b in batches:
+            if Decimal(str(b.selling_price)) > ch.new_official:
+                _history(db, med.id, "batch_selling_price", b.selling_price, ch.new_official, "capped", run, eff, user_id, batch_id=b.id)
+                b.selling_price = money_float(ch.new_official)
+                stats["batches_capped"] += 1
+    return stats
+
+
+def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
+    """Apply create/update items. Returns counters. `run` must already be flushed (it has an id)."""
+    user_id = getattr(user, "id", None)
+    stats = {"created": 0, "updated": 0, "official_prices": 0, "selling_prices": 0, "batches_capped": 0}
+    ids = [it.medicine_id for it in plan.items if it.action == "update" and it.medicine_id]
+    meds = {}
+    for k in range(0, len(ids), 500):
+        for m in db.query(Medicine).filter(Medicine.id.in_(ids[k:k + 500])).all():
+            meds[m.id] = m
+    now = clock.now()
+    for it in plan.items:
+        if it.action == "create":
+            d = it.data
+            med = Medicine(
+                barcode=d["barcode"], name_en=d["name_en"], name_ar=d["name_ar"], brand_name=d.get("brand_name", ""),
+                active_ingredient=d.get("active_ingredient", ""), category=d.get("category", "General"),
+                manufacturer=d.get("manufacturer", ""), dosage_form=d.get("dosage_form", "Tablet"),
+                strength=d.get("strength", ""), package_size=d.get("package_size", ""),
+                purchase_price=money_float(d["purchase_price"]), selling_price=money_float(d["selling_price"]),
+                min_stock=d["min_stock"], requires_prescription=d.get("requires_prescription", False),
+                storage_requirements=d.get("storage_requirements") or "Room temp (<25°C)",
+                strips_per_box=d.get("strips_per_box", 1), tablets_per_strip=d.get("tablets_per_strip", 1),
+                gtin=d.get("gtin") or None, egs_tax_code=d.get("egs_code", ""),
+            )
+            db.add(med)
+            db.flush()
+            it.medicine_id = med.id
+            stats["created"] += 1
+            if it.price:
+                med.official_price = money_float(it.price.new_official)
+                med.official_price_updated_at = now
+                _history(db, med.id, "official_price", None, it.price.new_official, "set", run, it.effective_date, user_id)
+                stats["official_prices"] += 1
+            continue
+        if it.action != "update":
+            continue
+        med = meds[it.medicine_id]
+        for f, (_old, new) in it.changes.items():
+            col = "egs_tax_code" if f == "egs_code" else f
+            setattr(med, col, _db_value(f, new))
+        if it.changes:
+            stats["updated"] += 1
+        if it.price:
+            s = _apply_price(db, med, it.price, run, it.effective_date, user_id)
+            stats["official_prices"] += s["official"]
+            stats["selling_prices"] += s["selling"]
+            stats["batches_capped"] += s["batches_capped"]
+            if not it.changes:
+                stats["updated"] += 1
+    return stats
+
+
+def summary_json(plan: Plan, stats: dict, limit: int = 200) -> str:
+    skipped = [it.as_dict() for it in plan.items if it.action in ("error", "conflict", "unmatched", "held")]
+    return json.dumps({"counts": plan.counts(), "stats": stats, "skipped": skipped[:limit], "skipped_total": len(skipped)}, ensure_ascii=False)

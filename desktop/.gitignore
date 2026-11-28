@@ -1,0 +1,6 @@
+sidecar-dist/
+sidecar-build/
+dist/
+release/
+node_modules/
+.csp-build/

@@ -1,0 +1,190 @@
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager
+from fastapi import Depends, FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from app.modules.platform.backups import run_scheduled_backup_if_due
+from app.core.errors import AUTH_ERROR_RESPONSES, error_body, register_error_handlers
+from app.core.requestctx import RequestContextMiddleware, current_request_id
+from app.core.concurrency import bootstrap_lock
+from app.core.database import IS_SQLITE, Base, SessionLocal, engine
+from app.core.db_availability import RETRY_AFTER_SECONDS, UNAVAILABLE_BODY, is_database_unavailable
+from app.core.attribution import SessionAttributionMiddleware
+from app.core.idempotency import IdempotencyMiddleware
+from app.api.router_registry import register_routers
+from app.core.schema_guard import assert_schema_current
+from app.core.config_checks import blocking_config_errors, deployment_warnings, strict_enabled
+from app.core.envvars import env_int
+from app.core.logging_setup import configure_logging
+from app.modules.platform.system_status import record_server_error
+from app.modules.platform.seed import _demo_enabled, seed_database
+
+BACKUP_SCHEDULER_TICK_SECONDS = 900
+
+configure_logging()
+logger = logging.getLogger("pharmacore")
+
+
+async def _backup_scheduler():
+    """Periodic tick for scheduled backups. The due-check itself lives in app.modules.platform.backups
+    so tests can call it directly; this loop only wakes it up."""
+    while True:
+        await asyncio.sleep(BACKUP_SCHEDULER_TICK_SECONDS)
+        try:
+            await run_in_threadpool(run_scheduled_backup_if_due)
+        except Exception:
+            logger.exception("scheduled backup tick failed")  # a failed tick never kills the scheduler
+
+
+SESSION_SWEEP_SECONDS = env_int("PHARMACORE_SESSION_SWEEP_SECONDS", 60, minimum=0)
+
+
+async def _session_sweeper():
+    """Closes idle and forgotten work sessions on a timer (shared-device mode only does work)."""
+    from app.modules.auth.sessions import run_sweep_once
+    while True:
+        await asyncio.sleep(SESSION_SWEEP_SECONDS)
+        try:
+            await run_in_threadpool(run_sweep_once)
+        except Exception:
+            logger.exception("session sweep tick failed")  # never kills the loop
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    problems = blocking_config_errors(
+        IS_SQLITE, _demo_enabled(), os.getenv("PHARMACORE_SECRET_KEY", ""), os.getenv("PHARMACORE_ADMIN_PASSWORD", ""),
+        os.getenv("PHARMACORE_LOG_LEVEL", ""), strict_enabled(os.getenv("PHARMACORE_STRICT_CONFIG")),
+    )
+    if problems:
+        for p_ in problems:
+            logger.error("CONFIG ERROR: %s", p_)
+        raise RuntimeError("Refusing to start (PHARMACORE_STRICT_CONFIG=1): " + " | ".join(problems))
+    with bootstrap_lock(engine):  # N uvicorn workers boot at once: take turns (LAN multi-POS server)
+        Base.metadata.create_all(bind=engine)
+        assert_schema_current()  # never alters the schema: `python -m app.safe_upgrade` does, see docs/migrations.md
+        try:
+            from app.modules.platform.backups import cleanup_stale_temp_files
+            cleanup_stale_temp_files()
+        except Exception:
+            logger.warning("could not clean old backup temp files", exc_info=True)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+        finally:
+            db.close()
+    logger.info(
+        "PharmaCore starting: db=%s demo_data=%s cors_origins=%d backup_scheduler=%s",
+        "sqlite" if IS_SQLITE else "postgresql",
+        os.getenv("PHARMACORE_DEMO_DATA", "1"),
+        len(allowed_origins),
+        "on",
+    )
+    for warning in deployment_warnings(IS_SQLITE, _demo_enabled(), allowed_origins):
+        logger.warning("CONFIG WARNING: %s", warning)
+    scheduler = asyncio.create_task(_backup_scheduler())  # self-gating: PostgreSQL needs pg_dump installed
+    sweeper = asyncio.create_task(_session_sweeper()) if SESSION_SWEEP_SECONDS > 0 else None
+    try:
+        yield
+    finally:
+        # Graceful shutdown: stop the background loops, wait for them to actually finish (a backup
+        # tick running in a worker thread is not abandoned half way by the cancel), then release
+        # every pooled database connection.
+        background = [t for t in (scheduler, sweeper) if t]
+        for task in background:
+            task.cancel()
+        if background:
+            await asyncio.gather(*background, return_exceptions=True)
+        engine.dispose()
+        logger.info("PharmaCore stopped cleanly")
+
+
+app = FastAPI(
+    title="PharmaCore — Complete Pharmacy Management System API",
+    version="2.0.0",
+    lifespan=lifespan,
+)
+
+allowed_origins_env = os.getenv(
+    "PHARMACORE_CORS_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000",
+)
+allowed_origins = [o.strip() for o in allowed_origins_env.split(",") if o.strip()]
+
+app.add_middleware(IdempotencyMiddleware)  # inside the attribution check: a stale screen is refused first
+app.add_middleware(SessionAttributionMiddleware)
+# CORS wraps the two middlewares above: their early answers (409 active_user_mismatch, 422/409 idempotency)
+# must carry the CORS headers too, or a cross-origin browser cannot read them.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Total-Count"],
+)
+
+app.add_middleware(RequestContextMiddleware)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Baseline browser protections on every response, errors included."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
+
+register_routers(app)
+
+
+register_error_handlers(app)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Every API error answers JSON. The traceback goes to the server log, never to the client."""
+    if is_database_unavailable(exc):
+        logger.error("database unavailable on %s %s rid=%s: %s", request.method, request.url.path, current_request_id(), type(exc).__name__)
+        return JSONResponse(
+            status_code=503,
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+            content=error_body(503, UNAVAILABLE_BODY["detail"], UNAVAILABLE_BODY["code"]),
+        )
+    logger.exception("unhandled error on %s %s rid=%s", request.method, request.url.path, current_request_id())
+    record_server_error(request.method, request.url.path, current_request_id(), exc)
+    return JSONResponse(
+        status_code=500,
+        content=error_body(500, "حصلت خطأ في السيرفر. حاول تاني. (Internal server error)", "internal_error"),
+    )
+
+
+@app.get(
+    "/api/health",
+    responses={
+        503: {"description": "The database is unreachable; the process is up but cannot serve data."},
+    },
+)
+def health():
+    """Liveness + a real database check, so a broken DB cannot hide behind a static 200."""
+    from sqlalchemy import text
+
+    try:
+        db = SessionLocal()
+        try:
+            db.execute(text("SELECT 1"))
+        finally:
+            db.close()
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "degraded", "database": "unreachable", "system": "PharmaCore v1.0.1"},
+        )
+    return {"status": "ok", "database": "ok", "system": "PharmaCore v1.0.1", "mode": "pharmacy-management-v1"}
+
+

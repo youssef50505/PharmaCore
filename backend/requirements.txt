@@ -1,0 +1,16 @@
+fastapi==0.165.0
+starlette==1.7.0
+uvicorn[standard]==0.54.0
+sqlalchemy==2.0.58
+pydantic==2.14.4
+python-multipart==0.0.34
+PyJWT==2.15.1
+reportlab==5.1.2
+openpyxl==3.1.5
+psycopg2-binary==2.9.13
+arabic-reshaper==3.1.0
+python-bidi==0.6.12
+alembic==1.20.1
+cryptography==50.0.2
+pillow==13.0.0
+tzdata==2026.6

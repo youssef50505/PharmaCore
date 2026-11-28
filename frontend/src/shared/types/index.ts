@@ -1,0 +1,178 @@
+export type Role = 'admin' | 'pharmacist' | 'assistant' | 'delivery';
+
+export interface Permissions {
+  pages: string[];
+  see_profit: boolean;
+  close_shift: boolean;
+  see_expected_cash: boolean;
+  manage_staff: boolean;
+  view_staff: boolean;
+  purchases: boolean;
+  finance: boolean;
+}
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  full_name_en: string;
+  full_name_ar: string;
+  role: Role;
+  branch_id: number | null;
+  branch_name_en: string;
+  branch_name_ar: string;
+  email: string;
+  permissions?: Permissions;
+}
+
+export interface BranchItem {
+  id: number;
+  name_en: string;
+  name_ar: string;
+  code: string;
+  address: string;
+  phone: string;
+  manager_name: string;
+  is_main: boolean;
+  is_active: boolean;
+  etag?: string;
+  total_sales: number;
+  total_transactions: number;
+  active_stock_units: number;
+}
+
+export interface BatchItem {
+  id: number;
+  branch_id: number;
+  branch_name_en: string;
+  branch_name_ar: string;
+  batch_number: string;
+  manufacture_date: string | null;
+  expiry_date: string;
+  quantity: number;
+  initial_quantity: number;
+  purchase_price: number;
+  status: string;
+  days_left: number;
+}
+
+export interface MedicineItem {
+  id: number;
+  name_en: string;
+  name_ar: string;
+  brand_name: string;
+  active_ingredient: string;
+  barcode: string;
+  category: string;
+  manufacturer: string;
+  dosage_form: string;
+  strength: string;
+  package_size: string;
+  purchase_price: number;
+  selling_price: number;
+  /** official public price from the price list; null until a list was loaded */
+  official_price?: number | null;
+  margin_percent: number;
+  min_stock: number;
+  storage_requirements: string;
+  image_url: string;
+  strips_per_box: number;
+  tablets_per_strip: number;
+  available_tablets: number;
+  requires_prescription: boolean;
+  is_active: boolean;
+  available_quantity: number;
+  expired_quantity: number;
+  is_low_stock: boolean;
+  nearest_expiry: string | null;
+  nearest_batch_number: string | null;
+  days_to_expiry: number | null;
+  is_near_expiry: boolean;
+  batches: BatchItem[];
+}
+
+export interface SaleRecord {
+  id: number;
+  invoice_number: string;
+  branch_id: number;
+  branch_name_en: string;
+  branch_name_ar: string;
+  customer_id: number | null;
+  customer_name_en: string;
+  customer_name_ar: string;
+  cashier_id: number;
+  cashier_name_en: string;
+  cashier_name_ar: string;
+  subtotal: number;
+  discount_amount: number;
+  tax_amount: number;
+  total_amount: number;
+  total_cost: number;
+  profit: number;
+  amount_paid: number;
+  change_amount: number;
+  payment_method: string;
+  status: string;
+  loyalty_points_earned: number;
+  loyalty_points_redeemed: number;
+  notes: string;
+  customer_name?: string;
+  customer_phone?: string;
+  customer_address?: string;
+  customer_code?: string;
+  order_type?: string;
+  driver_id?: number | null;
+  driver_name?: string;
+  wallet_fee?: number;
+  created_at: string;
+  items: {
+    id: number;
+    medicine_id: number;
+    medicine_name_en: string;
+    medicine_name_ar: string;
+    batch_number: string;
+    quantity: number;
+    unit?: string;
+    unit_price: number;
+    unit_cost: number;
+    discount_amount: number;
+    line_total: number;
+    returned_quantity?: number;
+  }[];
+}
+
+export interface NotificationItem {
+  id: number;
+  title_en: string;
+  title_ar: string;
+  message_en: string;
+  message_ar: string;
+  category: string;
+  severity: 'critical' | 'warning' | 'info';
+  is_read: boolean;
+  branch_id?: number | null;
+  created_at: string;
+}
+
+export type PageId =
+  | 'dashboard'
+  | 'medicines'
+  | 'pos'
+  | 'inventory'
+  | 'expirations'
+  | 'suppliers'
+  | 'customers'
+  | 'finance'
+  | 'employees'
+  | 'shifts'
+  | 'hours'
+  | 'advances'
+  | 'rota'
+  | 'reports'
+  | 'notifications'
+  | 'barcodes'
+  | 'branches'
+  | 'security'
+  | 'settings'
+  | 'digest';
+
+

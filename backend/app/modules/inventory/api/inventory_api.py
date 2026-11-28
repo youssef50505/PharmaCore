@@ -1,0 +1,75 @@
+"""HTTP routes only: the logic lives in `app.modules.inventory.stock_service`."""
+
+from typing import List, Optional
+from app.shared.pagination import MAX_LIMIT
+from fastapi import APIRouter, Depends, Query, Response
+from sqlalchemy.orm import Session
+from app.core.access import require_page
+from app.core.database import get_db
+from app.models import User
+from app.schemas import StockAdjustmentIn, StocktakeItemIn
+from app.core.security import require_roles
+from app.modules.inventory import stock_service
+
+
+from app.modules.inventory.stock_service import (  # noqa: F401  (names other modules and tests import from here)
+    batch_sell_price as _batch_sell_price,
+    stock_valuation as _stock_valuation,
+    reorder_suggestions as _reorder_suggestions,
+    overview_batch_row as _overview_batch_row,
+    movement_row as _movement_row,
+    recent_movements as _recent_movements,
+)
+
+router = APIRouter()
+
+
+@router.get("/api/inventory/overview")
+def inventory_overview(
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page("inventory")),
+):
+    return stock_service.inventory_overview(branch_id=branch_id, db=db, current_user=current_user)
+
+
+@router.post("/api/inventory/adjust")
+def adjust_inventory(
+    payload: StockAdjustmentIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    return stock_service.adjust_inventory(payload=payload, db=db, current_user=current_user)
+
+
+@router.post("/api/inventory/stocktake")
+def apply_stocktake(
+    items: List[StocktakeItemIn],
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+):
+    return stock_service.apply_stocktake(items=items, db=db, current_user=current_user)
+
+
+@router.get("/api/expirations")
+def list_expirations(
+    response: Response,
+    branch_id: Optional[int] = Query(default=None),
+    limit: Optional[int] = Query(default=None, ge=1, le=MAX_LIMIT),
+    offset: int = Query(default=0, ge=0),
+    days: Optional[int] = Query(default=None, ge=0, le=3650),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page("expirations")),
+):
+    return stock_service.list_expirations(response=response, branch_id=branch_id, limit=limit, offset=offset, days=days, db=db, current_user=current_user)
+
+
+@router.post("/api/expirations/{batch_id}/action")
+def handle_expired_batch(
+    batch_id: int,
+    action: str = Query(pattern="^(dispose|return_supplier)$"),
+    reason: str = Query(default=""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    return stock_service.handle_expired_batch(batch_id=batch_id, action=action, reason=reason, db=db, current_user=current_user)

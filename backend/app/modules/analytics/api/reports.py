@@ -1,0 +1,94 @@
+"""Sales analytics, branch comparison, expiry by branch and the report exports.
+
+HTTP routes only: the logic lives in `app.modules.analytics.reports_service`."""
+
+from datetime import date
+from typing import Optional
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+from app.core.database import get_db
+from app.core.guards import export_guard_dependency
+from app.models import User
+from app.core.security import get_current_user, require_capability, require_roles
+from app.modules.analytics import reports_service
+
+
+
+from app.modules.analytics.reports_service import (  # noqa: F401  (names other modules and tests import from here)
+    sales_totals as _sales_totals,
+    smallest_units as _smallest_units,
+    medicine_rows as _medicine_rows,
+    employee_performance as _employee_performance,
+    category_breakdown as _category_breakdown,
+    period_comparison as _period_comparison,
+    without_profit as _without_profit,
+    check_export_access as _check_export_access,
+    ANALYTICS_DEFAULT_DAYS,
+)
+
+router = APIRouter()
+
+
+@router.get("/api/reports/employee-sales")
+def employee_sales_report(
+    branch_id: Optional[int] = Query(default=None),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    user_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_capability("view_staff")),
+):
+    """Per-employee sales report: invoices, net sales, discounts and refunds for a period."""
+    return reports_service.employee_sales_report(branch_id=branch_id, date_from=date_from, date_to=date_to, user_id=user_id, db=db, current_user=current_user)
+
+
+@router.get("/api/reports/analytics")
+def reports_analytics(
+    branch_id: Optional[int] = Query(default=None),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    all_time: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    """Sales analytics for a period, compared with the previous period of the same length, with a daily series.
+    Without dates it covers the last ANALYTICS_DEFAULT_DAYS days (all-time scanned every sale: 1.6 s at 200k sales).
+    `all_time=true` and no dates keeps the old all-time totals."""
+    return reports_service.reports_analytics(branch_id=branch_id, date_from=date_from, date_to=date_to, all_time=all_time, db=db, current_user=current_user)
+
+
+@router.get("/api/reports/branch-comparison")
+def branch_comparison(
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Sales, profit and invoices per branch for a period, with the change against the previous
+    period of the same length. Owner only (it compares branches)."""
+    return reports_service.branch_comparison(date_from=date_from, date_to=date_to, db=db, current_user=current_user)
+
+
+@router.get("/api/reports/expiry-by-branch")
+def expiry_by_branch(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Cost value of expired and soon-to-expire stock per branch. The window follows the
+    near_expiry_days setting. Cost data, so owner and inventory manager only."""
+    return reports_service.expiry_by_branch(db=db, current_user=current_user)
+
+
+@router.get("/api/reports/export")
+def export_report(
+    report_type: str = Query(pattern="^(sales|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging|notifications)$"),
+    fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
+    branch_id: Optional[int] = Query(default=None),
+    month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    lang: str = Query(default="en", pattern="^(en|ar)$"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _guard: None = Depends(export_guard_dependency)):
+    return reports_service.export_report(report_type=report_type, fmt=fmt, branch_id=branch_id, month=month, date_from=date_from, date_to=date_to, lang=lang, db=db, current_user=current_user, _guard=_guard)

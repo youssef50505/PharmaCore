@@ -1,0 +1,345 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { apiRequest, clearEtags, getStoredToken, setActiveUserId, setStoredToken } from '@/shared/api/api';
+import { formatEGP, Lang, pickLang, translate } from '@/shared/i18n/i18n';
+import { AuthUser, BranchItem, PageId } from '@/shared/types';
+import { restoreDrafts, stashDrafts } from '@/shared/lib/userDrafts';
+import { clearPageHash, pageFromHash, writePageHash } from '@/shared/lib/routeHash';
+
+interface Toast {
+  id: number;
+  message: string;
+  type: 'success' | 'error' | 'info';
+}
+
+export type ThemeMode = 'light' | 'dark';
+
+interface AppContextValue {
+  user: AuthUser | null;
+  authLoading: boolean;
+  lang: Lang;
+  setLang: (l: Lang) => void;
+  toggleLang: () => void;
+  theme: ThemeMode;
+  setTheme: (t: ThemeMode) => void;
+  toggleTheme: () => void;
+  t: (key: string) => string;
+  pick: (en?: string | null, ar?: string | null) => string;
+  money: (val?: number | null) => string;
+  page: PageId;
+  setPage: (p: PageId) => void;
+  branches: BranchItem[];
+  selectedBranchId: number | null;
+  setSelectedBranchId: (id: number | null) => void;
+  unreadNotifications: number;
+  refreshGlobal: () => Promise<void>;
+  loginSuccess: (token: string, user: AuthUser) => void;
+  logout: () => void;
+  switchUser: (userId: number, cred: { pin?: string; password?: string }) => Promise<void>;
+  notify: (message: string, type?: 'success' | 'error' | 'info') => void;
+  posQuickBarcode: string | null;
+  setPosQuickBarcode: (code: string | null) => void;
+}
+
+// First page a user may open (the delivery role has only "hours").
+const firstPage = (u: AuthUser | null): PageId => {
+  const pages = u?.permissions?.pages;
+  if (!pages || pages.includes('dashboard')) return 'dashboard';
+  return (pages[0] as PageId) || 'hours';
+};
+
+// A deep link (#/pos) wins over the default landing page, but only for a page this person may open:
+// pasting someone else's link must not skip the permission check the sidebar enforces.
+const landingPage = (u: AuthUser | null): PageId => {
+  const linked = pageFromHash(typeof window === 'undefined' ? '' : window.location.hash);
+  const pages = u?.permissions?.pages;
+  if (linked && (!pages || pages.includes(linked))) return linked;
+  return firstPage(u);
+};
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  // Arabic-first product: a brand-new browser starts in Arabic; the toggle persists per browser.
+  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar'));
+  // Light-first default for visual baseline compatibility; persists per browser.
+  const [theme, setThemeState] = useState<ThemeMode>(() => (localStorage.getItem('pharmacore_theme') === 'dark' ? 'dark' : 'light'));
+  // Deep links: the page lives in the URL hash, so a refresh (or a desktop reload) keeps the screen
+  // the person was on instead of dropping them back on the dashboard.
+  const [page, setPageState] = useState<PageId>(() =>
+    (typeof window === 'undefined' ? null : pageFromHash(window.location.hash)) ?? 'dashboard'
+  );
+  const [branches, setBranches] = useState<BranchItem[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [posQuickBarcode, setPosQuickBarcode] = useState<string | null>(null);
+
+  const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, message, type }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((x) => x.id !== id));
+    }, 3800);
+  }, []);
+
+  const setLang = useCallback((next: Lang) => {
+    setLangState(next);
+    localStorage.setItem('pharmacore_lang', next);
+  }, []);
+
+  const toggleLang = useCallback(() => {
+    setLang(lang === 'en' ? 'ar' : 'en');
+  }, [lang, setLang]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  }, [lang]);
+
+  const setTheme = useCallback((next: ThemeMode) => {
+    setThemeState(next);
+    localStorage.setItem('pharmacore_theme', next);
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setThemeState((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('pharmacore_theme', next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    document.documentElement.style.colorScheme = theme;
+  }, [theme]);
+
+  const setPage = useCallback((next: PageId) => {
+    setPageState(next);
+    writePageHash(next);
+  }, []);
+
+  // Back/forward and a hand-edited hash change the page without going through setPage.
+  const userForHash = React.useRef<AuthUser | null>(null);
+  userForHash.current = user;
+  useEffect(() => {
+    const onHashChange = () => {
+      const linked = pageFromHash(window.location.hash);
+      if (!linked) return;
+      const pages = userForHash.current?.permissions?.pages;
+      // A link to a page this person may not open leaves them where they are rather than blanking the screen.
+      if (pages && !pages.includes(linked)) return;
+      setPageState(linked);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const refreshGlobal = useCallback(async () => {
+    if (!getStoredToken()) return;
+    try {
+      const [brList, notifs] = await Promise.all([
+        apiRequest<BranchItem[]>('/api/branches'),
+        apiRequest<any[]>('/api/notifications?unread_only=true'),
+      ]);
+      setBranches(brList);
+      setUnreadNotifications(notifs.length);
+    } catch {
+      // ignore background refresh errors
+    }
+  }, []);
+
+  useEffect(() => {
+    const init = async () => {
+      const token = getStoredToken();
+      if (!token) {
+        setAuthLoading(false);
+        return;
+      }
+      try {
+        const me = await apiRequest<AuthUser>('/api/auth/me');
+        setUser(me);
+        const landing = landingPage(me);
+        setPageState(landing);
+        writePageHash(landing, 'replace');
+        await refreshGlobal();
+      } catch {
+        setStoredToken(null);
+        setUser(null);
+      } finally {
+        setAuthLoading(false);
+      }
+    };
+    init();
+
+    const onUnauthorized = () => {
+      setUser((prev) => {
+        stashDrafts(prev?.id);
+        return null;
+      });
+    };
+    // Another tab switched the person on this shared device: show who is really logged in now.
+    const onMismatch = async () => {
+      try {
+        const me = await apiRequest<AuthUser>('/api/auth/me');
+        setActiveUserId(me.id);
+        setUser(me);
+        const landing = landingPage(me);
+        setPageState(landing);
+        writePageHash(landing, 'replace');
+        notify(translate(localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar', 'user_changed_notice'), 'error');
+      } catch {
+        setUser(null);
+      }
+    };
+    window.addEventListener('pharmacore:unauthorized', onUnauthorized);
+    window.addEventListener('pharmacore:user-mismatch', onMismatch);
+    return () => {
+      window.removeEventListener('pharmacore:unauthorized', onUnauthorized);
+      window.removeEventListener('pharmacore:user-mismatch', onMismatch);
+    };
+  }, [refreshGlobal, notify]);
+
+  useEffect(() => {
+    setActiveUserId(user ? user.id : null);
+  }, [user]);
+
+  // Keep the bell badge and branch figures fresh: poll once a minute while the tab is visible, and
+  // refetch the moment the tab gets focus or becomes visible again (a cashier leaves the tab open all day).
+  const signedIn = !!user;
+  useEffect(() => {
+    if (!signedIn) return;
+    const tick = () => { if (!document.hidden) refreshGlobal(); };
+    const onVisible = () => { if (!document.hidden) refreshGlobal(); };
+    const id = window.setInterval(tick, 60_000);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    // signed out in another tab: this tab must not keep showing a session that is gone
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'pharmacore_token' && !e.newValue) window.dispatchEvent(new Event('pharmacore:unauthorized'));
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [signedIn, refreshGlobal]);
+
+  const loginSuccess = useCallback(
+    (token: string, u: AuthUser) => {
+      setStoredToken(token);
+      restoreDrafts(u.id);
+      setUser(u);
+      const landing = landingPage(u);
+      setPageState(landing);
+      writePageHash(landing, 'replace');
+      setSelectedBranchId(null);
+      clearEtags();
+      refreshGlobal();
+    },
+    [refreshGlobal]
+  );
+
+  const userRef = React.useRef<AuthUser | null>(null);
+  userRef.current = user;
+
+  const switchUser = useCallback(
+    async (userId: number, cred: { pin?: string; password?: string }) => {
+      const res = await apiRequest<{ access_token: string; user: AuthUser }>('/api/auth/switch', {
+        method: 'POST',
+        body: JSON.stringify({ user_id: userId, ...cred }),
+      });
+      stashDrafts(userRef.current?.id);
+      setStoredToken(res.access_token);
+      restoreDrafts(res.user.id);
+      setUser(res.user);
+      const landing = landingPage(res.user);
+      setPageState(landing);
+      writePageHash(landing, 'replace');
+      setSelectedBranchId(null);
+      clearEtags();
+      refreshGlobal();
+    },
+    [refreshGlobal]
+  );
+
+  const logout = useCallback(() => {
+    stashDrafts(userRef.current?.id);
+    // Tell the server so the work session (and the counted hours) ends now, not at the idle sweep.
+    const token = getStoredToken();
+    if (token) {
+      fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(() => {});
+    }
+    setStoredToken(null);
+    setUser(null);
+    setPageState('dashboard');
+    clearPageHash();
+    setSelectedBranchId(null);
+    clearEtags();
+  }, []);
+
+  const t = useCallback((k: string) => translate(lang, k), [lang]);
+  const pick = useCallback((en?: string | null, ar?: string | null) => pickLang(lang, en, ar), [lang]);
+  const money = useCallback((val?: number | null) => formatEGP(val, lang), [lang]);
+
+  return (
+    <AppContext.Provider
+      value={{
+        user,
+        authLoading,
+        lang,
+        setLang,
+        toggleLang,
+        theme,
+        setTheme,
+        toggleTheme,
+        t,
+        pick,
+        money,
+        page,
+        setPage,
+        branches,
+        selectedBranchId,
+        setSelectedBranchId,
+        unreadNotifications,
+        refreshGlobal,
+        loginSuccess,
+        logout,
+        switchUser,
+        notify,
+        posQuickBarcode,
+        setPosQuickBarcode,
+      }}
+    >
+      {children}
+      {/* Global Toast Stack */}
+      <div role="status" aria-live="polite" className="fixed bottom-4 end-4 z-50 flex flex-col gap-2 max-w-sm">
+        {toasts.map((toast) => (
+          <div
+            key={toast.id}
+            role={toast.type === 'error' ? 'alert' : undefined}
+            className={`px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white transition-all ${
+              toast.type === 'error'
+                ? 'bg-rose-600'
+                : toast.type === 'info'
+                ? 'bg-slate-800'
+                : 'bg-teal-700'
+            }`}
+          >
+            {toast.message}
+          </div>
+        ))}
+      </div>
+    </AppContext.Provider>
+  );
+};
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}

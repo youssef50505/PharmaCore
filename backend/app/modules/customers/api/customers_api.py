@@ -1,0 +1,70 @@
+"""Customers and delivery drivers: HTTP routes only. The rules live in `app.modules.customers.customers_service`."""
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Header, Query
+from app.shared.pagination import MAX_LIMIT
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.security import get_current_user
+from app.models import User
+from app.modules.customers import customers_service as svc
+from app.modules.customers.customers_schemas import DriverIn
+from app.schemas import CustomerCreate, CustomerUpdate
+
+router = APIRouter()
+
+
+@router.get("/api/customers")
+def list_customers(
+    search: str = Query(default=""),
+    limit: Optional[int] = Query(default=None, ge=1, le=MAX_LIMIT),  # no limit = the whole list, which the POS picker filters client side
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return svc.list_customers(db, current_user, search, limit, offset)
+
+
+@router.post("/api/customers")
+def create_customer(
+    payload: CustomerCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return svc.create_customer(db, current_user, payload)
+
+
+@router.put("/api/customers/{customer_id}")
+def update_customer(
+    customer_id: int,
+    payload: CustomerUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    if_match: Optional[str] = Header(default=None),
+):
+    return svc.update_customer(db, current_user, customer_id, payload, if_match)
+
+
+@router.get("/api/customers/{customer_id}/purchases")
+def customer_purchases(
+    customer_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return svc.customer_purchases(db, customer_id)
+
+
+@router.get("/api/drivers")
+def list_drivers(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return svc.list_drivers(db)
+
+
+@router.post("/api/drivers")
+def create_driver(payload: DriverIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return svc.create_driver(db, current_user, payload)
+
+
+@router.put("/api/drivers/{driver_id}")
+def update_driver(driver_id: int, payload: DriverIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return svc.update_driver(db, current_user, driver_id, payload)

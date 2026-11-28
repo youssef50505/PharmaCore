@@ -1,0 +1,252 @@
+"""Decides what a file would do. Reads snapshots, never the database, never writes."""
+import datetime as dt
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Optional
+
+from app.modules.catalog.importing import normalize as N
+from app.modules.catalog.importing.dedupe import Candidate, merge_rows
+from app.modules.catalog.importing.matching import MedicineIndex, MedSnap
+from app.modules.catalog.importing.prices import PriceChange, ZERO, is_large, plan_price_change
+from app.modules.catalog.importing.schema import ImportOptions
+from app.modules.catalog.importing.validation import CleanRow, Issue
+
+# Stored defaults count as "blank": a pharmacist never typed them, so the catalog may replace them.
+_BLANK_LIKE = {
+    "category": {"", "general"},
+    "storage_requirements": {"", "room temp (<25°c)", "room temperature (15-25°c)"},
+    "dosage_form": {""},
+}
+_TEXT_MASTER = ("name_en", "name_ar", "brand_name", "active_ingredient", "category", "manufacturer", "dosage_form",
+                "strength", "package_size", "storage_requirements")
+
+
+@dataclass
+class PlanItem:
+    action: str                       # create | update | unchanged | conflict | error | unmatched | held
+    lines: list
+    label: str
+    medicine_id: Optional[int] = None
+    data: dict = field(default_factory=dict)        # create: the full new record
+    changes: dict = field(default_factory=dict)     # update: field -> (old, new)
+    price: Optional[PriceChange] = None
+    effective_date: Optional[dt.date] = None
+    via: str = ""
+    issues: list = field(default_factory=list)
+    reason: str = ""
+    held_price: str = ""              # a price change that waits for the owner's confirmation
+
+    def as_dict(self) -> dict:
+        d = {"action": self.action, "lines": self.lines, "label": self.label, "issues": [i.as_dict() for i in self.issues]}
+        if self.medicine_id:
+            d["medicine_id"] = self.medicine_id
+        if self.reason:
+            d["reason"] = self.reason
+        if self.held_price:
+            d["held_price"] = self.held_price
+        if self.via:
+            d["matched_by"] = self.via
+        if self.changes:
+            d["changes"] = {k: [_s(a), _s(b)] for k, (a, b) in self.changes.items()}
+        if self.price:
+            p = self.price
+            d["price"] = {"old_official": _s(p.old_official), "new_official": _s(p.new_official), "old_selling": _s(p.old_selling),
+                          "new_selling": _s(p.new_selling), "change_pct": _s(p.pct), "selling_rule": p.selling_rule}
+        return d
+
+
+def _s(v):
+    return None if v is None else (str(v) if isinstance(v, (Decimal, dt.date)) else v)
+
+
+@dataclass
+class Plan:
+    kind: str
+    items: list = field(default_factory=list)
+    new_id_counter: int = 0
+
+    def counts(self) -> dict:
+        c: dict[str, int] = {}
+        for it in self.items:
+            c[it.action] = c.get(it.action, 0) + 1
+        return c
+
+
+def _blank(field_name: str, value) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in _BLANK_LIKE.get(field_name, {""})
+    return False
+
+
+def _snap_value(m: MedSnap, f: str):
+    return getattr(m, f)
+
+
+def _master_changes(m: MedSnap, d: dict, options: ImportOptions) -> dict:
+    ch: dict = {}
+    for f in _TEXT_MASTER:
+        if f not in d:
+            continue
+        old, new = _snap_value(m, f), d[f]
+        if old == new:
+            continue
+        copied_ar = f == "name_ar" and old == m.name_en and new != old
+        if _blank(f, old) or copied_ar or (options.overwrite and old != new):
+            ch[f] = (old, new)
+    for f in ("strips_per_box", "tablets_per_strip"):
+        if f in d:
+            old, new = _snap_value(m, f), d[f]
+            if old != new and (old in (None, 1) or options.overwrite):
+                ch[f] = (old, new)
+    if "requires_prescription" in d:
+        old, new = m.requires_prescription, d["requires_prescription"]
+        if old != new and (new is True or options.overwrite):
+            ch["requires_prescription"] = (old, new)
+    if d.get("gtin") and not m.gtin_effective:
+        ch["gtin"] = (None, d["gtin"])
+    if d.get("egs_code") and not m.egs_code:
+        ch["egs_code"] = ("", d["egs_code"])
+    if options.overwrite:
+        for f in ("purchase_price", "selling_price"):
+            if f in d and Decimal(str(_snap_value(m, f) or 0)) != d[f]:
+                ch[f] = (_snap_value(m, f), d[f])
+        if "min_stock" in d and m.min_stock != d["min_stock"]:
+            ch["min_stock"] = (m.min_stock, d["min_stock"])
+    return ch
+
+
+def _price_for_update(m: MedSnap, d: dict, options: ImportOptions, item: PlanItem):
+    new_official = d.get("official_price")
+    if new_official is None:
+        return
+    ch = plan_price_change(m.official_price, Decimal(str(m.selling_price or 0)), new_official)
+    # An explicit selling price in an "overwrite" run wins over the follow rule, but never above the official price.
+    if options.overwrite and "selling_price" in d:
+        sp = min(d["selling_price"], new_official)
+        ch.new_selling, ch.selling_rule = sp, "file"
+        item.changes.pop("selling_price", None)
+    if not ch.official_changed and not ch.selling_changed:
+        return
+    if is_large(ch, options.max_price_change_pct) and not options.allow_large_price_changes:
+        item.issues.append(Issue("large_price_change", "official_price",
+                                 f"Official price moves {ch.pct}% ({ch.old_official} to {ch.new_official}): held. Re-run with 'allow large changes' after checking.", "warning"))
+        item.held_price = f"Price change of {ch.pct}% is above the {options.max_price_change_pct}% safety limit."
+        return
+    item.price = ch
+
+
+def plan_catalog(rows: list[CleanRow], existing: list[MedSnap], options: ImportOptions) -> Plan:
+    index = MedicineIndex(existing)
+    plan = Plan("catalog")
+    next_id = -1
+    good = [r for r in rows if r.ok]
+    for r in rows:
+        if not r.ok:
+            plan.items.append(PlanItem("error", [r.line], r.label(), issues=r.issues, reason="; ".join(i.message for i in r.errors)))
+    for cand in merge_rows(good):
+        if cand.conflict:
+            plan.items.append(PlanItem("conflict", cand.lines, cand.label(), issues=cand.issues, reason=cand.conflict))
+            continue
+        d = cand.data
+        match = index.find(d)
+        if match.status == "conflict":
+            plan.items.append(PlanItem("conflict", cand.lines, cand.label(), issues=cand.issues, reason=match.reason))
+            continue
+        if match.status == "match":
+            m = match.medicine
+            item = PlanItem("update", cand.lines, cand.label(), medicine_id=m.id, via=match.via, issues=list(cand.issues))
+            item.changes = _master_changes(m, d, options)
+            _price_for_update(m, d, options, item)
+            if item.action == "update" and not item.changes and not item.price:
+                item.action, item.reason = ("held", item.held_price) if item.held_price else ("unchanged", "")
+            plan.items.append(item)
+            continue
+        # create
+        rec = dict(d)
+        item = PlanItem("create", cand.lines, cand.label(), issues=list(cand.issues))
+        for have, miss, lang in (("name_ar", "name_en", "English"), ("name_en", "name_ar", "Arabic")):
+            if have in rec and miss not in rec:
+                rec[miss] = rec[have]
+                item.issues.append(Issue("name_copied", miss, f"No {lang} name: the other name is used for both.", "warning"))
+        barcode = rec.get("barcode") or (N.gtin_to_barcode(rec["gtin"]) if rec.get("gtin") else "")
+        if not barcode:
+            if options.generate_missing_barcodes:
+                pk = N.product_key(rec.get("name_en", ""), rec.get("name_ar", ""), rec.get("strength", ""), rec.get("dosage_form", ""),
+                                   rec.get("package_size", ""), rec.get("manufacturer", "")) or str(cand.lines[0])
+                attempt = 0
+                barcode = N.internal_barcode(pk, attempt)
+                while barcode in index.barcodes_taken:
+                    attempt += 1
+                    barcode = N.internal_barcode(pk, attempt)
+                item.issues.append(Issue("barcode_generated", "barcode", f"No barcode: in-store barcode {barcode} generated.", "warning"))
+            else:
+                item.action = "error"
+                item.reason = "No barcode or GTIN. Add one, or run with 'generate in-store barcodes'."
+                item.issues.append(Issue("missing_barcode", "barcode", item.reason, "error"))
+                plan.items.append(item)
+                continue
+        rec["barcode"] = barcode
+        official = rec.get("official_price")
+        selling = rec.get("selling_price")
+        if official is not None:
+            selling = min(selling, official) if selling is not None else official
+        if selling is None:
+            selling = ZERO
+            item.issues.append(Issue("no_price", "selling_price", "No price in the file: selling price is 0. Set it before selling.", "warning"))
+        rec["selling_price"] = selling
+        rec.setdefault("purchase_price", ZERO)
+        rec.setdefault("min_stock", 15)
+        item.data = rec
+        if official is not None:
+            item.price = PriceChange(None, official, ZERO, selling, None, "set")
+        plan.items.append(item)
+        index.add_new(MedSnap(id=next_id, name_en=rec.get("name_en", ""), name_ar=rec.get("name_ar", ""), barcode=barcode,
+                              gtin=rec.get("gtin", ""), egs_code=rec.get("egs_code", ""), manufacturer=rec.get("manufacturer", ""),
+                              strength=rec.get("strength", ""), dosage_form=rec.get("dosage_form", ""), package_size=rec.get("package_size", "")))
+        next_id -= 1
+    plan.items.sort(key=lambda i: i.lines[0])
+    return plan
+
+
+def plan_price_list(rows: list[CleanRow], existing: list[MedSnap], options: ImportOptions, today: dt.date) -> Plan:
+    """A price list never creates medicines: a row either finds one medicine or is reported."""
+    index = MedicineIndex(existing)
+    plan = Plan("price_list")
+    for r in rows:
+        if not r.ok:
+            plan.items.append(PlanItem("error", [r.line], r.label(), issues=r.issues, reason="; ".join(i.message for i in r.errors)))
+    for cand in merge_rows([r for r in rows if r.ok]):
+        d = cand.data
+        if cand.conflict:
+            plan.items.append(PlanItem("conflict", cand.lines, cand.label(), issues=cand.issues, reason=cand.conflict))
+            continue
+        match = index.find(d)
+        if match.status == "conflict":
+            plan.items.append(PlanItem("conflict", cand.lines, cand.label(), issues=cand.issues, reason=match.reason))
+            continue
+        if match.status == "none":
+            plan.items.append(PlanItem("unmatched", cand.lines, cand.label(), issues=cand.issues,
+                                       reason="No medicine in the catalog matches this row. Import it into the catalog first."))
+            continue
+        m = match.medicine
+        item = PlanItem("update", cand.lines, cand.label(), medicine_id=m.id, via=match.via, issues=list(cand.issues),
+                        effective_date=d.get("effective_date"))
+        if item.effective_date and item.effective_date > today:
+            item.action = "held"
+            item.reason = f"Effective date {item.effective_date} is in the future. Import the list on or after that day."
+            plan.items.append(item)
+            continue
+        old_col = d.get("old_official_price")
+        if old_col is not None and m.official_price is not None and old_col != m.official_price:
+            item.issues.append(Issue("old_price_mismatch", "old_official_price",
+                                     f"The file says the old price was {old_col}, the catalog has {m.official_price}.", "warning"))
+        _price_for_update(m, {"official_price": d["official_price"]}, ImportOptions(
+            overwrite=False, allow_large_price_changes=options.allow_large_price_changes,
+            max_price_change_pct=options.max_price_change_pct), item)
+        if not item.price:
+            item.action, item.reason = ("held", item.held_price) if item.held_price else ("unchanged", "")
+        plan.items.append(item)
+    plan.items.sort(key=lambda i: i.lines[0])
+    return plan

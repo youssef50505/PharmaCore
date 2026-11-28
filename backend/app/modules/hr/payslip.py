@@ -1,0 +1,124 @@
+"""Monthly payslip PDF (A4), one page per employee. Read only: it formats a row of the attendance report."""
+import io
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from app.shared.services import _escape, _register_fonts, shape_ar
+
+ROLE_AR = {"admin": "المدير", "pharmacist": "صيدلي", "assistant": "مساعد", "shift_manager": "مدير وردية", "inventory_manager": "مدير مخزون",
+           "delivery": "مندوب توصيل", "cashier": "كاشير"}
+
+
+def net_pay(e: dict) -> float:
+    return round(float(e.get("total_pay", 0)) + float(e.get("bonus_amount", 0)) - float(e.get("advance_deduction", 0)), 2)
+
+
+def _money(v: float, ar: bool) -> str:
+    return f"{v:,.2f} " + ("ج.م" if ar else "EGP")
+
+
+def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, str], lang: str = "ar") -> bytes:
+    ar = lang == "ar"
+    ok = _register_fonts()
+    base, bold = ("PCSans", "PCSans-Bold") if ok else ("Helvetica", "Helvetica-Bold")
+    t = (lambda s: shape_ar(s)) if ar else (lambda s: s)
+    align = TA_RIGHT if ar else TA_LEFT
+    styles = getSampleStyleSheet()
+    title = ParagraphStyle("t", parent=styles["Title"], fontName=bold, fontSize=17, alignment=TA_CENTER)
+    sub = ParagraphStyle("s", parent=styles["Normal"], fontName=base, fontSize=10.5, alignment=TA_CENTER, textColor=colors.HexColor("#475569"))
+    cell = ParagraphStyle("c", parent=styles["Normal"], fontName=base, fontSize=10.5, leading=15, alignment=align)
+    cellb = ParagraphStyle("cb", parent=cell, fontName=bold)
+    small = ParagraphStyle("sm", parent=cell, fontSize=8.5, textColor=colors.HexColor("#64748b"))
+
+    def P(text, style=cell):
+        return Paragraph(_escape(t(str(text))), style)
+
+    def row(label, value, style=cell):
+        pair = [P(label, cellb), P(value, style)]
+        return pair[::-1] if ar else pair  # RTL: label on the right
+
+    name = settings.get("pharmacy_name_ar" if ar else "pharmacy_name_en", "PharmaCore")
+    story = []
+    for n, e in enumerate(employees):
+        if n:
+            story.append(PageBreak())
+        story += [P(name, title), P(("قسيمة مرتب شهر " if ar else "Payslip for ") + month, sub), Spacer(1, 14)]
+        emp_name = e["name_ar"] if ar and e.get("name_ar") else e["name_en"]
+        role = ROLE_AR.get(e.get("role", ""), e.get("role", "")) if ar else e.get("role", "")
+        info = [
+            row("الموظف" if ar else "Employee", emp_name),
+            row("الوظيفة" if ar else "Role", role),
+            row("الجدول" if ar else "Schedule", e.get("schedule") or "-"),
+            row("أيام العمل" if ar else "Days worked", e["days_worked"]),
+            row("إجمالي الساعات" if ar else "Total hours", f"{e['hours']:.2f}"),
+        ]
+        reg_h = e["hours"] - e.get("overtime_paid_hours", 0)
+        earn = [
+            row("المرتب الأساسي" if ar else "Base salary", _money(e["salary"], ar)),
+            row("سعر الساعة" if ar else "Hourly rate", _money(e["hourly_rate"], ar)),
+            row(("أجر الساعات العادية (%.2f ساعة)" % reg_h) if ar else "Regular pay (%.2f h)" % reg_h, _money(e["regular_pay"], ar)),
+            row(("أجر الإضافي (%.2f ساعة × %s)" % (e.get("overtime_paid_hours", 0), e.get("overtime_multiplier"))) if ar else "Overtime pay (%.2f h x %s)" % (e.get("overtime_paid_hours", 0), e.get("overtime_multiplier")), _money(e["overtime_pay"], ar)),
+            row(("مكافأة" + (f" ({e['bonus_note']})" if e.get("bonus_note") else "")) if ar else "Bonus" + (f" ({e['bonus_note']})" if e.get("bonus_note") else ""), _money(e.get("bonus_amount", 0), ar)),
+        ]
+        ded = []
+        for ln in e.get("advance_lines", []):
+            if ln["status"] == "skipped":
+                continue
+            ded.append(row((f"قسط سلفة {ln['period']}" + (f" - {ln['note']}" if ln.get("note") else "")) if ar else f"Advance installment {ln['period']}" + (f" - {ln['note']}" if ln.get("note") else ""), "- " + _money(ln["amount"], ar)))
+        if not ded:
+            ded.append(row("خصومات" if ar else "Deductions", _money(0, ar)))
+        flags = [row("تأخير" if ar else "Late", (f"{e['late_count']} مرة، {e['late_minutes']} دقيقة" if ar else f"{e['late_count']} ({e['late_minutes']} min)")),
+                 row("خروج بدري" if ar else "Early leave", (f"{e['early_leave_count']} مرة، {e['early_leave_minutes']} دقيقة" if ar else f"{e['early_leave_count']} ({e['early_leave_minutes']} min)")),
+                 row("غياب (أيام)" if ar else "Absent (days)", e["absent_count"])]
+
+        def block(heading, rows_):
+            tb = Table([[P(heading, cellb), ""]] + rows_, colWidths=[300, 215] if ar else [215, 300])
+            tb.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e6f4f1")), ("SPAN", (0, 0), (-1, 0)),
+                                    ("LINEBELOW", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                                    ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
+            return tb
+        for heading, rows_ in (("بيانات الموظف" if ar else "Employee", info), ("المستحقات" if ar else "Earnings", earn),
+                               ("الخصومات" if ar else "Deductions", ded), ("الحضور" if ar else "Attendance", flags)):
+            story += [block(heading, rows_), Spacer(1, 10)]
+        net = Table([[P("صافي المرتب" if ar else "NET PAY", ParagraphStyle("n", parent=cellb, fontSize=13)), P(_money(net_pay(e), ar), ParagraphStyle("n2", parent=cellb, fontSize=13))][::-1 if ar else 1]],
+                    colWidths=[300, 215] if ar else [215, 300])
+        net.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#0f766e")), ("TEXTCOLOR", (0, 0), (-1, -1), colors.white),
+                                 ("TOPPADDING", (0, 0), (-1, -1), 9), ("BOTTOMPADDING", (0, 0), (-1, -1), 9)]))
+        for c in net._cellvalues[0]:
+            c.style = ParagraphStyle("nw", parent=c.style, textColor=colors.white)
+        story += [net, Spacer(1, 42)]
+        sig = Table([[P("توقيع الموظف" if ar else "Employee signature", small), P("توقيع المالك" if ar else "Owner signature", small)][::-1 if ar else 1]],
+                    colWidths=[257, 257])
+        sig.setStyle(TableStyle([("LINEABOVE", (0, 0), (-1, 0), 0.6, colors.HexColor("#94a3b8")), ("TOPPADDING", (0, 0), (-1, -1), 4)]))
+        story += [sig]
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=40, rightMargin=40, topMargin=44, bottomMargin=36)
+    doc.build(story or [P("-")])
+    return buf.getvalue()
+
+
+def build_payslips_xlsx(employees: list[dict], month: str, lang: str = "ar") -> bytes:
+    """One row per employee with every pay component as a number, plus a total row. Read only."""
+    from app.shared.services import build_excel_report
+    ar = lang == "ar"
+    headers = (["الموظف", "الوظيفة", "أيام العمل", "الساعات", "المرتب الأساسي", "سعر الساعة", "أجر الساعات العادية", "ساعات إضافي", "أجر الإضافي",
+                "المكافأة", "خصم السلف", "صافي المرتب", "تأخير (مرات)", "خروج بدري (مرات)", "غياب (أيام)"] if ar else
+               ["Employee", "Role", "Days", "Hours", "Base salary", "Hourly rate", "Regular pay", "Overtime hours", "Overtime pay",
+                "Bonus", "Advance deduction", "Net pay", "Late (times)", "Early leave (times)", "Absent (days)"])
+    rows = []
+    for e in employees:
+        rows.append([
+            (e.get("name_ar") or e["name_en"]) if ar else e["name_en"],
+            ROLE_AR.get(e.get("role", ""), e.get("role", "")) if ar else e.get("role", ""),
+            e["days_worked"], round(e["hours"], 2), e["salary"], e["hourly_rate"], e["regular_pay"], e.get("overtime_paid_hours", 0), e["overtime_pay"],
+            e.get("bonus_amount", 0.0), e.get("advance_deduction", 0.0), net_pay(e), e["late_count"], e["early_leave_count"], e["absent_count"],
+        ])
+    if rows:
+        tot = lambda i: round(sum(r[i] for r in rows), 2)  # noqa: E731
+        rows.append(["الإجمالي" if ar else "TOTAL", "", tot(2), tot(3), tot(4), "", tot(6), tot(7), tot(8), tot(9), tot(10), tot(11), tot(12), tot(13), tot(14)])
+    title = (f"مرتبات {month}" if ar else f"Payroll {month}")
+    return build_excel_report(title, headers, rows, lang=lang, money_cols=[4, 5, 6, 8, 9, 10, 11], text_cols=[0, 1])

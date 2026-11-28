@@ -1,0 +1,170 @@
+"""Report exports: Arabic PDF/Excel, numeric money cells, RTL sheets, profit hidden from non-owners. Isolated DB."""
+import io
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_exports_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'exports.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+from openpyxl import load_workbook  # noqa: E402
+
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.guards import export_guard  # noqa: E402
+from app.main import app  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.shared.services import build_excel_report, build_pdf_report, shape_ar  # noqa: E402
+from app.core import clock
+
+
+class ExportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+        finally:
+            db.close()
+        cls.client = TestClient(app)
+        cls.tok = {}
+        for role, (u, p) in {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123")}.items():
+            r = cls.client.post("/api/auth/login", json={"username": u, "password": p})
+            assert r.status_code == 200, r.text
+            cls.tok[role] = r.json()["access_token"]
+
+    def setUp(self):
+        # export rate-limit memory is process-wide state; isolate it per test
+        export_guard.reset()
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def get(self, role, path):
+        return self.client.get(path, headers={"Authorization": f"Bearer {self.tok[role]}"})
+
+    def test_arabic_pdf_for_every_report(self):
+        for t in ("sales", "inventory", "low_stock", "expired", "financial", "suppliers", "purchases"):
+            r = self.get("admin", f"/api/reports/export?report_type={t}&fmt=pdf&lang=ar")
+            self.assertEqual(r.status_code, 200, t)
+            self.assertTrue(r.content.startswith(b"%PDF"), t)
+            self.assertIn(b"DejaVuSans", r.content, t)  # the embedded Arabic-capable font
+
+    def test_xlsx_arabic_headers_rtl_and_numbers(self):
+        r = self.get("admin", "/api/reports/export?report_type=sales&fmt=xlsx&lang=ar")
+        self.assertEqual(r.status_code, 200)
+        ws = load_workbook(io.BytesIO(r.content)).active
+        self.assertTrue(ws.sheet_view.rightToLeft)
+        self.assertEqual(ws["A1"].value, "الفاتورة")
+        self.assertIsInstance(ws["E2"].value, (int, float))
+        self.assertEqual(ws["E2"].number_format, "#,##0.00")
+        self.assertIsInstance(ws["A2"].value, str)  # invoice number stays text
+
+    def test_english_xlsx_is_ltr_with_numeric_money(self):
+        r = self.get("admin", "/api/reports/export?report_type=purchases&fmt=xlsx")
+        ws = load_workbook(io.BytesIO(r.content)).active
+        self.assertFalse(ws.sheet_view.rightToLeft)
+        self.assertEqual(ws["A1"].value, "PO Number")
+
+    def test_sales_export_hides_profit_from_non_owner(self):
+        for lang in ("en", "ar"):
+            r = self.get("pharmacist", f"/api/reports/export?report_type=sales&fmt=xlsx&lang={lang}")
+            self.assertEqual(r.status_code, 200)
+            ws = load_workbook(io.BytesIO(r.content)).active
+            heads = [c.value for c in ws[1]]
+            self.assertEqual(len(heads), 6)
+            self.assertFalse(any("Profit" in str(h) or "الربح" in str(h) for h in heads))
+        r = self.get("admin", "/api/reports/export?report_type=sales&fmt=xlsx")
+        self.assertEqual(len(next(iter(load_workbook(io.BytesIO(r.content)).active.iter_rows(max_row=1)))), 7)
+
+    def test_negative_numbers_stay_numeric_and_formulas_are_escaped(self):
+        data = build_excel_report("t", ["a", "b"], [["-5.50", "=SUM(A1)"]], money_cols=[0])
+        ws = load_workbook(io.BytesIO(data)).active
+        self.assertEqual(ws["A2"].value, -5.5)
+        self.assertEqual(ws["B2"].value, "'=SUM(A1)")
+
+    def test_shape_ar_leaves_latin_alone_and_shapes_arabic(self):
+        self.assertEqual(shape_ar("INV-001"), "INV-001")
+        self.assertNotEqual(shape_ar("مرحبا"), "مرحبا")
+
+    def test_attendance_export_in_arabic(self):
+        r = self.get("admin", "/api/reports/export?report_type=attendance&fmt=xlsx&lang=ar")
+        self.assertEqual(r.status_code, 200)
+        ws = load_workbook(io.BytesIO(r.content)).active
+        self.assertEqual(ws["A1"].value, "الموظف")
+        self.assertTrue(ws.sheet_view.rightToLeft)
+        r = self.get("admin", "/api/reports/export?report_type=attendance&fmt=pdf&lang=ar")
+        self.assertTrue(r.content.startswith(b"%PDF"))
+
+    def test_daily_profit_export_matches_analytics(self):
+        from datetime import date, timedelta
+        t = clock.today()
+        qs = f"date_from={t - timedelta(days=13)}&date_to={t}"
+        an = self.get("admin", f"/api/reports/analytics?{qs}").json()
+        r = self.get("admin", f"/api/reports/export?report_type=daily_profit&fmt=xlsx&lang=ar&{qs}")
+        self.assertEqual(r.status_code, 200)
+        ws = load_workbook(io.BytesIO(r.content)).active
+        rows = list(ws.iter_rows(values_only=True))
+        self.assertEqual(len(rows), 1 + 14 + 1)  # header, 14 days, total
+        self.assertAlmostEqual(rows[-1][2], an["summary"]["total_sales"], places=2)
+        self.assertAlmostEqual(rows[-1][3], an["summary"]["total_profit"], places=2)
+        self.assertEqual(rows[0][0], "التاريخ")
+        for role in ("pharmacist",):
+            self.assertEqual(self.get(role, f"/api/reports/export?report_type=daily_profit&fmt=pdf&{qs}").status_code, 403)
+
+    def test_payables_aging_export_totals(self):
+        aging = self.get("admin", "/api/purchases/payables-aging").json()
+        r = self.get("admin", "/api/reports/export?report_type=payables_aging&fmt=xlsx")
+        self.assertEqual(r.status_code, 200)
+        rows = list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        due = sum(a["balance_due"] for a in aging["suppliers"])
+        if aging["suppliers"]:
+            self.assertAlmostEqual(rows[-1][7], due, places=2)
+        self.assertEqual(self.get("admin", "/api/reports/export?report_type=payables_aging&fmt=pdf&lang=ar").status_code, 200)
+        self.assertEqual(self.get("pharmacist", "/api/reports/export?report_type=payables_aging&fmt=pdf").status_code, 403)  # owner-only: supplier money
+
+    def test_shape_ar_keeps_dates_in_reading_order(self):
+        self.assertIn("2026-11-27 00:55", shape_ar("تاريخ الإصدار: 2026-11-27 00:55"))
+
+    def test_shape_ar_number_first_strings_read_rtl(self):
+        # A string that starts with a number used to resolve LTR, printing "دقيقة 25" with
+        # the unit before its number. Forced RTL base direction keeps number + unit together.
+        out = shape_ar("3 مرة، 25 دقيقة")
+        self.assertTrue(out.endswith("3"), out)  # first in RTL reading order sits at the far left of the visual string
+        self.assertIn("25", out)
+
+    def test_pdf_builder_handles_markup_characters(self):
+        data = build_pdf_report("A & B <x>", "s", ["h"], [["1 < 2 & 3"]], lang="ar")
+        self.assertTrue(data.startswith(b"%PDF"))
+
+
+    def test_notifications_log_export_arabic_and_respects_mute(self):
+        self.get("admin", "/api/notifications")  # triggers the alert scan
+        r = self.get("admin", "/api/reports/export?report_type=notifications&fmt=xlsx&lang=ar")
+        self.assertEqual(r.status_code, 200)
+        ws = load_workbook(io.BytesIO(r.content)).active
+        self.assertTrue(ws.sheet_view.rightToLeft)
+        self.assertEqual([c.value for c in ws[1]], ["التاريخ", "النوع", "الأهمية", "العنوان", "الرسالة", "مقروء"])
+        self.assertGreater(ws.max_row, 1)
+        self.assertIn(ws["B2"].value, ("نواقص", "الصلاحية", "مستحقات الموردين", "درج الشيفت", "الأمان", "النظام", "النسخ الاحتياطي", "المشتريات"))
+        pdf = self.get("admin", "/api/reports/export?report_type=notifications&fmt=pdf&lang=ar")
+        self.assertTrue(pdf.content.startswith(b"%PDF"))
+        # muting every category empties the log for this user only
+        h = {"Authorization": f"Bearer {self.tok['admin']}"}
+        self.client.put("/api/notifications/preferences", json={"muted": ["low_stock", "expiry", "payables_overdue", "shift_difference"]}, headers=h)
+        try:
+            ws2 = load_workbook(io.BytesIO(self.get("admin", "/api/reports/export?report_type=notifications&fmt=xlsx&lang=ar").content)).active
+            cats = {ws2.cell(row=i, column=2).value for i in range(2, ws2.max_row + 1)}
+            self.assertFalse(cats & {"نواقص", "الصلاحية", "مستحقات الموردين", "درج الشيفت"})
+        finally:
+            self.client.put("/api/notifications/preferences", json={"muted": []}, headers=h)
+
+
+if __name__ == "__main__":
+    unittest.main()

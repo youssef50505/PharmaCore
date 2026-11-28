@@ -1,0 +1,718 @@
+import { ChildProcess, SpawnOptions, spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { getActiveApiTarget } from '../config/store';
+import { RotatingFileLogger } from '../logging/logger';
+import { DesktopConfig, DesktopEngineStatus, HealthCheckResult, UserDataDirs } from '../shared/types';
+import { buildEngineFailure, TailBuffer } from './failure';
+import { httpHealthCheck } from './health';
+
+export interface LaunchSpec {
+  kind: 'frozen' | 'python';
+  command: string;
+  cwd: string;
+  args: string[];
+  upgradeArgs: string[];
+}
+
+export interface SidecarManagerOptions {
+  isPackaged: boolean;
+  resourcesPath: string;
+  repoRoot: string;
+  appVersion: string;
+  dirs: UserDataDirs;
+  secretKey: string;
+  logger: RotatingFileLogger;
+  backendLogger: RotatingFileLogger;
+  platform?: NodeJS.Platform;
+  envSource?: NodeJS.ProcessEnv;
+  spawnFn?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
+  healthCheckFn?: (url: string, timeoutMs?: number) => Promise<HealthCheckResult>;
+  existsSyncFn?: (filePath: string) => boolean;
+  statSizeFn?: (filePath: string) => number;
+  sleepFn?: (ms: number) => Promise<void>;
+  backoffMs?: number[];
+  maxRestarts?: number;
+  healthPollAttempts?: number;
+  healthPollIntervalMs?: number;
+  stopGraceMs?: number;
+  /** Longest a pre-start backup + migration may run before it counts as failed. */
+  upgradeTimeoutMs?: number;
+  /** A running engine that stays up this long is considered stable and its crash counter resets. */
+  stableAfterMs?: number;
+  /** How often a running engine is probed for hangs. 0 disables the hang watchdog. */
+  watchdogIntervalMs?: number;
+  /** Consecutive failed probes before a hung engine is killed and restarted. */
+  watchdogFailureThreshold?: number;
+}
+
+const DEFAULT_BACKOFF_MS = [1000, 3000, 6000];
+const DEFAULT_MAX_RESTARTS = 3;
+const DEFAULT_UPGRADE_TIMEOUT_MS = 10 * 60_000;
+const DEFAULT_STABLE_AFTER_MS = 2 * 60_000;
+const DEFAULT_WATCHDOG_INTERVAL_MS = 15_000;
+const DEFAULT_WATCHDOG_FAILURES = 3;
+
+/** The configured local port is already answered by something else. */
+export class PortInUseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PortInUseError';
+  }
+}
+
+/** The pre-start backup or migration did not finish cleanly. The engine must not run on that database. */
+export class UpgradeBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UpgradeBlockedError';
+  }
+}
+
+export function resolveSqliteFilePath(databaseUrl: string, dataDir: string): string | null {
+  const trimmed = databaseUrl.trim();
+  if (!trimmed) {
+    return path.join(dataDir, 'pharmacore.db');
+  }
+  if (/^sqlite:\/\/\//i.test(trimmed)) {
+    const rawPath = trimmed.replace(/^sqlite:\/\/\//i, '');
+    return rawPath;
+  }
+  return null;
+}
+
+export class SidecarManager extends EventEmitter {
+  private readonly opts: Required<
+    Pick<
+      SidecarManagerOptions,
+      | 'isPackaged'
+      | 'resourcesPath'
+      | 'repoRoot'
+      | 'appVersion'
+      | 'dirs'
+      | 'secretKey'
+      | 'logger'
+      | 'backendLogger'
+      | 'platform'
+      | 'envSource'
+      | 'spawnFn'
+      | 'healthCheckFn'
+      | 'existsSyncFn'
+      | 'statSizeFn'
+      | 'sleepFn'
+      | 'backoffMs'
+      | 'maxRestarts'
+      | 'healthPollAttempts'
+      | 'healthPollIntervalMs'
+      | 'stopGraceMs'
+      | 'upgradeTimeoutMs'
+      | 'stableAfterMs'
+      | 'watchdogIntervalMs'
+      | 'watchdogFailureThreshold'
+    >
+  >;
+
+  private proc: ChildProcess | null = null;
+  private currentConfig: DesktopConfig | null = null;
+  private stopping = false;
+  private restartTimer: NodeJS.Timeout | null = null;
+  private status: DesktopEngineStatus;
+  private generation = 0;
+  private launching = false;
+  private stableTimer: NodeJS.Timeout | null = null;
+  private watchdogTimer: NodeJS.Timeout | null = null;
+  private watchdogBusy = false;
+  private watchdogFailures = 0;
+  /** Output of the current launch (upgrade step and engine), for the failure screen. */
+  private readonly output = new TailBuffer();
+
+  constructor(options: SidecarManagerOptions) {
+    super();
+    this.opts = {
+      platform: process.platform,
+      envSource: process.env,
+      spawnFn: spawn,
+      healthCheckFn: httpHealthCheck,
+      existsSyncFn: fs.existsSync,
+      statSizeFn: (p: string) => {
+        try {
+          return fs.statSync(p).size;
+        } catch {
+          return 0;
+        }
+      },
+      sleepFn: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
+      backoffMs: DEFAULT_BACKOFF_MS,
+      maxRestarts: DEFAULT_MAX_RESTARTS,
+      healthPollAttempts: 60,
+      healthPollIntervalMs: 500,
+      stopGraceMs: 3000,
+      upgradeTimeoutMs: DEFAULT_UPGRADE_TIMEOUT_MS,
+      stableAfterMs: DEFAULT_STABLE_AFTER_MS,
+      watchdogIntervalMs: DEFAULT_WATCHDOG_INTERVAL_MS,
+      watchdogFailureThreshold: DEFAULT_WATCHDOG_FAILURES,
+      ...options,
+    };
+
+    this.status = {
+      state: 'stopped',
+      mode: 'local',
+      apiUrl: 'http://127.0.0.1:18420',
+      restarts: 0,
+      version: this.opts.appVersion,
+      isPackaged: this.opts.isPackaged,
+    };
+  }
+
+  /** The backup folder can change in setup or Settings; the next engine start uses the new folders. */
+  setDirs(dirs: UserDataDirs): void {
+    this.opts.dirs = dirs;
+  }
+
+  getStatus(): DesktopEngineStatus {
+    return { ...this.status };
+  }
+
+  onStatusChange(cb: (status: DesktopEngineStatus) => void): () => void {
+    this.on('status', cb);
+    return () => {
+      this.off('status', cb);
+    };
+  }
+
+  /** Records an error state together with a plain-language explanation of what went wrong. */
+  private failWith(
+    phase: 'upgrade' | 'start' | 'running',
+    message: string,
+    patch: Partial<DesktopEngineStatus>,
+    extra: { exitCode?: number | null; portInUse?: boolean } = {}
+  ): void {
+    const failure = buildEngineFailure({
+      message,
+      logTail: this.output.tail(60),
+      phase,
+      exitCode: extra.exitCode,
+      portInUse: extra.portInUse,
+      backupDir: this.opts.dirs.backupDir,
+      logFile: this.opts.backendLogger.filePath,
+    });
+    this.emitStatus({ ...patch, state: 'error', pid: undefined, lastError: message, failure });
+  }
+
+  private emitStatus(patch: Partial<DesktopEngineStatus>): void {
+    this.status = {
+      ...this.status,
+      ...patch,
+      version: this.opts.appVersion,
+      isPackaged: this.opts.isPackaged,
+    };
+    this.emit('status', this.getStatus());
+  }
+
+  resolveBackendRoot(): string {
+    return this.opts.isPackaged
+      ? path.join(this.opts.resourcesPath, 'backend')
+      : path.join(this.opts.repoRoot, 'backend');
+  }
+
+  resolvePythonExecutable(backendRoot: string): string {
+    const envPython = this.opts.envSource.PHARMACORE_PYTHON || '';
+    const candidates = [
+      path.join(backendRoot, '.venv', 'Scripts', 'python.exe'),
+      path.join(backendRoot, '.venv', 'bin', 'python'),
+      envPython,
+    ].filter(Boolean);
+
+    for (const candidate of candidates) {
+      if ((candidate.includes('/') || candidate.includes('\\')) && this.opts.existsSyncFn(candidate)) {
+        return candidate;
+      }
+    }
+    return this.opts.platform === 'win32' ? 'python' : 'python3';
+  }
+
+  resolveLaunchSpec(cfg: DesktopConfig): LaunchSpec {
+    const exeName = this.opts.platform === 'win32' ? 'pharmacore-engine.exe' : 'pharmacore-engine';
+    if (this.opts.isPackaged) {
+      const frozenPath = path.join(this.opts.resourcesPath, 'engine', exeName);
+      if (this.opts.existsSyncFn(frozenPath)) {
+        return {
+          kind: 'frozen',
+          command: frozenPath,
+          cwd: path.dirname(frozenPath),
+          args: ['--host', '127.0.0.1', '--port', String(cfg.localPort)],
+          upgradeArgs: ['--safe-upgrade'],
+        };
+      }
+    }
+
+    const backendRoot = this.resolveBackendRoot();
+    const python = this.resolvePythonExecutable(backendRoot);
+    return {
+      kind: 'python',
+      command: python,
+      cwd: backendRoot,
+      args: ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', String(cfg.localPort)],
+      upgradeArgs: ['-m', 'app.modules.platform.safe_upgrade'],
+    };
+  }
+
+  buildEnv(cfg: DesktopConfig): Record<string, string> {
+    const dbPath = path.join(this.opts.dirs.dataDir, 'pharmacore.db').replace(/\\/g, '/');
+    const explicitDemo = this.opts.envSource.PHARMACORE_DEMO_DATA;
+    const demoData = explicitDemo !== undefined ? explicitDemo : this.opts.isPackaged ? '0' : '1';
+
+    const baseEnv: Record<string, string> = {};
+    for (const [key, value] of Object.entries(this.opts.envSource)) {
+      if (typeof value === 'string') {
+        baseEnv[key] = value;
+      }
+    }
+
+    return {
+      ...baseEnv,
+      PHARMACORE_DATA_DIR: this.opts.dirs.dataDir,
+      PHARMACORE_BACKUP_DIR: this.opts.dirs.backupDir,
+      PHARMACORE_SECRET_KEY: this.opts.envSource.PHARMACORE_SECRET_KEY || this.opts.secretKey,
+      PHARMACORE_DEMO_DATA: demoData,
+      DATABASE_URL: cfg.databaseUrl.trim() || `sqlite:///${dbPath}`,
+      PYTHONUNBUFFERED: '1',
+    };
+  }
+
+  private hasExistingDatabase(cfg: DesktopConfig): boolean {
+    const sqliteFile = resolveSqliteFilePath(cfg.databaseUrl, this.opts.dirs.dataDir);
+    if (sqliteFile !== null) {
+      return this.opts.existsSyncFn(sqliteFile) && this.opts.statSizeFn(sqliteFile) > 0;
+    }
+    // External database URL (e.g. PostgreSQL): run safe upgrade (idempotent on empty or populated DB)
+    return cfg.databaseUrl.trim().length > 0;
+  }
+
+  async runSafeUpgradeIfNeeded(
+    cfg: DesktopConfig,
+    spec: LaunchSpec,
+    env: Record<string, string>,
+    options: { force?: boolean } = {}
+  ): Promise<{ ran: boolean; ok: boolean; code?: number }> {
+    if (!options.force && !this.hasExistingDatabase(cfg)) {
+      this.opts.logger.info('Fresh database detected — skipping pre-start safe_upgrade');
+      return { ran: false, ok: true };
+    }
+
+    this.opts.logger.info(`Running pre-start safe_upgrade (${spec.command} ${spec.upgradeArgs.join(' ')})`);
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let proc: ChildProcess;
+
+      try {
+        proc = this.opts.spawnFn(spec.command, spec.upgradeArgs, {
+          cwd: spec.cwd,
+          env,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.opts.logger.warn(`safe_upgrade failed to spawn: ${msg}`);
+        resolve({ ran: true, ok: false, code: -1 });
+        return;
+      }
+
+      const onUpgradeOutput = (chunk: Buffer | string): void => {
+        this.opts.backendLogger.writeRaw(chunk);
+        this.output.push(chunk);
+      };
+      proc.stdout?.on('data', onUpgradeOutput);
+      proc.stderr?.on('data', onUpgradeOutput);
+
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          this.opts.logger.warn(`safe_upgrade timed out after ${this.opts.upgradeTimeoutMs}ms`);
+          try {
+            proc.kill();
+          } catch {
+            // ignore
+          }
+          resolve({ ran: true, ok: false, code: -2 });
+        }
+      }, this.opts.upgradeTimeoutMs);
+
+      proc.once('error', (err) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          this.opts.logger.warn(`safe_upgrade process error: ${err.message}`);
+          resolve({ ran: true, ok: false, code: -1 });
+        }
+      });
+
+      proc.once('exit', (code) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          const ok = code === 0;
+          if (ok) {
+            this.opts.logger.info('safe_upgrade completed cleanly');
+          } else {
+            this.opts.logger.warn(`safe_upgrade exited with code ${String(code)}`);
+          }
+          resolve({ ran: true, ok, code: code ?? -1 });
+        }
+      });
+    });
+  }
+
+  /**
+   * "Safe upgrade" button on the engine error screen: stop anything running, back up, migrate, and report.
+   * The caller starts the engine again when it returns ok.
+   */
+  async upgradeNow(cfg: DesktopConfig): Promise<{ ok: boolean; code?: number; error?: string }> {
+    if (cfg.mode !== 'local') return { ok: false, error: 'This PC is a LAN terminal: the server owns the database.' };
+    await this.stop({ silentStatus: true });
+    this.output.clear();
+    const spec = this.resolveLaunchSpec(cfg);
+    const env = this.buildEnv(cfg);
+    const apiUrl = getActiveApiTarget(cfg);
+    this.emitStatus({ state: 'starting', mode: 'local', apiUrl, pid: undefined, restarts: 0, lastError: undefined, failure: undefined });
+    const result = await this.runSafeUpgradeIfNeeded(cfg, spec, env, { force: true });
+    if (result.ok) return { ok: true, code: result.code };
+    const msg = `Database upgrade did not finish (code ${result.code ?? 'unknown'}). Your data was not changed.`;
+    this.failWith('upgrade', msg, { apiUrl }, { exitCode: result.code });
+    return { ok: false, code: result.code, error: msg };
+  }
+
+  async start(cfg: DesktopConfig, options: { resetRestarts?: boolean } = {}): Promise<void> {
+    const resetRestarts = options.resetRestarts ?? true;
+    await this.stop({ silentStatus: true });
+    const generation = ++this.generation;
+    this.currentConfig = { ...cfg };
+    this.stopping = false;
+
+    const apiUrl = getActiveApiTarget(cfg);
+    if (cfg.mode === 'lan') {
+      this.opts.logger.info(`Configured in LAN mode targeting ${apiUrl}`);
+      this.emitStatus({
+        state: 'lan',
+        mode: 'lan',
+        apiUrl,
+        pid: undefined,
+        restarts: 0,
+        lastError: undefined,
+        failure: undefined,
+      });
+      return;
+    }
+
+    const restarts = resetRestarts ? 0 : this.status.restarts;
+    this.emitStatus({
+      state: restarts > 0 ? 'restarting' : 'starting',
+      mode: 'local',
+      apiUrl,
+      pid: undefined,
+      restarts,
+      lastError: resetRestarts ? undefined : this.status.lastError,
+      failure: undefined,
+    });
+
+    await this.launchLocalProcess(cfg, generation);
+  }
+
+  /** True when a newer start() or a stop() replaced the run this launch belongs to. */
+  private isSuperseded(generation: number): boolean {
+    return this.stopping || generation !== this.generation;
+  }
+
+  private async launchLocalProcess(cfg: DesktopConfig, generation: number): Promise<void> {
+    this.launching = true;
+    try {
+      await this.launchLocalProcessInner(cfg, generation);
+    } finally {
+      this.launching = false;
+    }
+  }
+
+  private async launchLocalProcessInner(cfg: DesktopConfig, generation: number): Promise<void> {
+    this.output.clear();
+    const spec = this.resolveLaunchSpec(cfg);
+    const env = this.buildEnv(cfg);
+    const localUrl = `http://127.0.0.1:${cfg.localPort}`;
+
+    // Something already answers on our port: a second engine would die on bind, and the window would
+    // talk to the wrong process. Say so instead of reporting a healthy engine that is not ours.
+    const occupied = await this.opts.healthCheckFn(localUrl, 800);
+    if (this.isSuperseded(generation)) return;
+    if (occupied.ok) {
+      const msg = `Port ${cfg.localPort} is already in use by another program or a previous PharmaCore engine. Close it or change the local port in Settings.`;
+      this.opts.logger.error(msg);
+      this.failWith('start', msg, { apiUrl: localUrl }, { portInUse: true });
+      throw new PortInUseError(msg);
+    }
+
+    const upgrade = await this.runSafeUpgradeIfNeeded(cfg, spec, env);
+    if (this.isSuperseded(generation)) return;
+    if (upgrade.ran && !upgrade.ok) {
+      const msg =
+        `Database upgrade did not finish (code ${upgrade.code ?? 'unknown'}), so the engine was not started to protect your data. ` +
+        `Your data was not changed; the latest backup is in ${this.opts.dirs.backupDir}. Details: ${this.opts.backendLogger.filePath}`;
+      this.opts.logger.error(msg);
+      this.failWith('upgrade', msg, { apiUrl: localUrl }, { exitCode: upgrade.code });
+      throw new UpgradeBlockedError(msg);
+    }
+
+    this.opts.logger.info(`Spawning local backend [${spec.kind}]: ${spec.command} ${spec.args.join(' ')}`);
+
+    let proc: ChildProcess;
+    try {
+      proc = this.opts.spawnFn(spec.command, spec.args, {
+        cwd: spec.cwd,
+        env,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.opts.logger.error(`Failed to spawn backend: ${msg}`);
+      this.failWith('start', `Failed to spawn backend: ${msg}`, { apiUrl: localUrl });
+      throw new Error(msg);
+    }
+
+    this.proc = proc;
+
+    const onOutput = (chunk: Buffer | string): void => {
+      this.opts.backendLogger.writeRaw(chunk);
+      this.output.push(chunk);
+    };
+    proc.stdout?.on('data', onOutput);
+    proc.stderr?.on('data', onOutput);
+
+    let spawnError: Error | null = null;
+    proc.on('error', (err) => {
+      spawnError = err;
+      this.opts.logger.error(`Backend process error: ${err.message}`);
+    });
+
+    let exitedEarly = false;
+    let earlyExitDetail = '';
+    let earlyExitCode: number | null = null;
+    proc.once('exit', (code, signal) => {
+      exitedEarly = true;
+      earlyExitCode = code;
+      earlyExitDetail = `Backend exited with code ${String(code)}${signal ? ` (signal ${signal})` : ''}`;
+      this.handleProcessExit(proc, code, signal);
+    });
+
+    for (let attempt = 0; attempt < this.opts.healthPollAttempts; attempt++) {
+      if (this.isSuperseded(generation)) return;
+      if (spawnError) {
+        const msg = `Failed to start backend process: ${(spawnError as Error).message}`;
+        this.failWith('start', msg, { apiUrl: localUrl });
+        throw new Error(msg);
+      }
+      if (exitedEarly) {
+        // let the last lines of output arrive before they are read for the failure screen
+        await this.opts.sleepFn(50);
+        this.failWith('start', earlyExitDetail, { apiUrl: localUrl }, { exitCode: earlyExitCode });
+        throw new Error(`${earlyExitDetail}. Check logs at ${this.opts.backendLogger.filePath}`);
+      }
+      const check = await this.opts.healthCheckFn(localUrl, 800);
+      if (this.isSuperseded(generation)) return;
+      if (check.ok && !exitedEarly) {
+        this.opts.logger.info(`Local backend healthy on ${localUrl} (pid=${proc.pid ?? 'n/a'})`);
+        this.emitStatus({
+          state: 'running',
+          mode: 'local',
+          apiUrl: localUrl,
+          pid: proc.pid,
+          lastError: undefined,
+          failure: undefined,
+        });
+        this.armStableTimer(generation);
+        this.armWatchdog(generation, localUrl, proc);
+        return;
+      }
+      await this.opts.sleepFn(this.opts.healthPollIntervalMs);
+    }
+
+    const timeoutMsg = `FastAPI local engine did not respond on ${localUrl}/api/health. Check logs at ${this.opts.backendLogger.filePath}`;
+    this.opts.logger.error(timeoutMsg);
+    this.failWith('start', timeoutMsg, { apiUrl: localUrl, pid: proc.pid });
+    throw new Error(timeoutMsg);
+  }
+
+  /** After a stable stretch the crash counter starts over, so crashes weeks apart never add up to a permanent error. */
+  private armStableTimer(generation: number): void {
+    this.clearStableTimer();
+    if (this.opts.stableAfterMs <= 0) return;
+    this.stableTimer = setTimeout(() => {
+      this.stableTimer = null;
+      if (this.isSuperseded(generation) || this.status.state !== 'running') return;
+      if (this.status.restarts > 0) {
+        this.opts.logger.info('Engine stable; resetting crash counter');
+        this.emitStatus({ restarts: 0 });
+      }
+    }, this.opts.stableAfterMs);
+    this.stableTimer.unref?.();
+  }
+
+  /** Detects an engine that is alive but not answering (deadlock, frozen disk) and restarts it. */
+  private armWatchdog(generation: number, localUrl: string, proc: ChildProcess): void {
+    this.clearWatchdog();
+    if (this.opts.watchdogIntervalMs <= 0) return;
+    this.watchdogFailures = 0;
+    this.watchdogTimer = setInterval(() => {
+      if (this.watchdogBusy) return;
+      if (this.isSuperseded(generation) || this.proc !== proc || this.status.state !== 'running') return;
+      this.watchdogBusy = true;
+      void this.opts
+        .healthCheckFn(localUrl, 2000)
+        .then(async (res) => {
+          if (this.isSuperseded(generation) || this.proc !== proc) return;
+          if (res.ok) {
+            this.watchdogFailures = 0;
+            return;
+          }
+          this.watchdogFailures += 1;
+          this.opts.logger.warn(
+            `Engine health probe failed (${this.watchdogFailures}/${this.opts.watchdogFailureThreshold}): ${res.detail ?? ''}`
+          );
+          if (this.watchdogFailures >= this.opts.watchdogFailureThreshold) {
+            this.opts.logger.error('Engine is not responding; terminating it so the watchdog can restart it');
+            this.clearWatchdog();
+            await this.terminate(proc);
+          }
+        })
+        .finally(() => {
+          this.watchdogBusy = false;
+        });
+    }, this.opts.watchdogIntervalMs);
+    this.watchdogTimer.unref?.();
+  }
+
+  private clearStableTimer(): void {
+    if (this.stableTimer) {
+      clearTimeout(this.stableTimer);
+      this.stableTimer = null;
+    }
+  }
+
+  private clearWatchdog(): void {
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+  }
+
+  private handleProcessExit(exitedProc: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
+    // An exit from a process we already replaced or stopped is not a crash.
+    if (this.proc !== exitedProc) return;
+    this.proc = null;
+    this.clearStableTimer();
+    this.clearWatchdog();
+
+    if (this.stopping || !this.currentConfig || this.currentConfig.mode !== 'local') return;
+    // While a launch is polling for health it reports the early exit itself and the caller decides what to do.
+    if (this.launching) return;
+
+    const detail = `Backend process exited unexpectedly (code=${String(code)}, signal=${String(signal)})`;
+    this.opts.logger.warn(detail);
+    if (this.status.state !== 'running' && this.status.state !== 'restarting') return;
+    this.scheduleRestart(detail);
+  }
+
+  /** The single place that decides between another attempt and giving up. */
+  private scheduleRestart(reason: string): void {
+    if (this.stopping || !this.currentConfig || this.currentConfig.mode !== 'local') return;
+    if (this.restartTimer) return;
+
+    if (this.status.restarts >= this.opts.maxRestarts) {
+      const fatalMsg = `${reason}. Exceeded max automatic restarts (${this.opts.maxRestarts}).`;
+      this.opts.logger.error(fatalMsg);
+      this.failWith('running', fatalMsg, {});
+      return;
+    }
+
+    const attemptIndex = this.status.restarts;
+    const delayMs = this.opts.backoffMs[attemptIndex] ?? this.opts.backoffMs[this.opts.backoffMs.length - 1] ?? 6000;
+    const nextRestarts = this.status.restarts + 1;
+    this.opts.logger.warn(`Scheduling backend auto-restart #${nextRestarts} in ${delayMs}ms`);
+    this.emitStatus({ state: 'restarting', pid: undefined, restarts: nextRestarts, lastError: reason });
+
+    const cfgSnapshot = { ...this.currentConfig };
+    const generation = this.generation;
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (this.isSuperseded(generation)) return;
+      this.launchLocalProcess(cfgSnapshot, generation).catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.opts.logger.error(`Auto-restart #${nextRestarts} failed: ${msg}`);
+        // Retrying cannot fix a blocked upgrade or an occupied port, and the user must see that message.
+        if (err instanceof UpgradeBlockedError || err instanceof PortInUseError) return;
+        this.scheduleRestart(msg);
+      });
+    }, delayMs);
+  }
+
+  /** Ask politely, then force. Resolves once the process is gone or the grace period ended. */
+  private terminate(proc: ChildProcess): Promise<void> {
+    if (proc.killed && proc.exitCode !== null) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (!done) {
+          done = true;
+          resolve();
+        }
+      };
+
+      const timer = setTimeout(() => {
+        try {
+          if (this.opts.platform === 'win32' && proc.pid) {
+            this.opts.spawnFn('taskkill', ['/pid', String(proc.pid), '/f', '/t'], { windowsHide: true });
+          } else {
+            proc.kill('SIGKILL');
+          }
+        } catch {
+          // ignore force kill errors
+        }
+        finish();
+      }, this.opts.stopGraceMs);
+
+      proc.once('exit', () => {
+        clearTimeout(timer);
+        finish();
+      });
+
+      try {
+        proc.kill();
+      } catch {
+        clearTimeout(timer);
+        finish();
+      }
+    });
+  }
+
+  async stop(options: { silentStatus?: boolean } = {}): Promise<void> {
+    this.stopping = true;
+    this.generation += 1;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
+    this.clearStableTimer();
+    this.clearWatchdog();
+
+    const proc = this.proc;
+    this.proc = null;
+    if (proc) {
+      await this.terminate(proc);
+    }
+
+    if (!options.silentStatus) {
+      this.emitStatus({ state: 'stopped', pid: undefined });
+    }
+  }
+}

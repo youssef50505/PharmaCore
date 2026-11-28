@@ -1,0 +1,197 @@
+"""Arabic translations for API error details (owner-owned routers).
+
+The frontend shows `detail` as-is. Routers keep raising English HTTPException details
+(the English default and every status code are unchanged); the HTTP exception handler
+passes the detail through here when the caller asked for Arabic.
+
+Language selection: the app sends its UI language in `X-UI-Lang` / `Accept-Language`
+(frontend api.ts). Arabic is opt-in per request; anything not found in the catalog
+passes through untouched, so machine codes the frontend pattern-matches
+('session_locked', 'active_user_mismatch', 'reason_required: ...', ...) keep working.
+
+Scope: owner-owned routers only (shifts, advances, leaves, rota, and the owner
+sections of admin: employees/branches/expenses/security/attendance). Teammate-owned
+routers (medicines, stock, POS/sales, customers) are intentionally not covered here;
+their strings simply never match the catalog.
+"""
+import re
+
+from starlette.requests import Request
+
+_AR_DAY_NAMES = {
+    "Monday": "الاثنين",
+    "Tuesday": "الثلاثاء",
+    "Wednesday": "الأربعاء",
+    "Thursday": "الخميس",
+    "Friday": "الجمعة",
+    "Saturday": "السبت",
+    "Sunday": "الأحد",
+}
+
+# Exact-match catalog: English detail -> Arabic detail.
+# Keys must stay byte-identical to the routers' English strings (including a missing
+# trailing period where the router omits one). tests/test_error_i18n.py scans the
+# covered routers and fails when a static detail is missing here.
+EXACT: dict[str, str] = {
+    "Another request changed this at the same time (duplicate or already used). Refresh and try again.":
+        "حد تاني غيّر ده في نفس اللحظة (مكرر أو مستخدم بالفعل). حدّث الصفحة وجرب تاني.",
+    "Another export is running right now. Try again in a moment.":
+        "في تصدير شغال دلوقتي. جرب تاني بعد لحظة.",
+    "Too many exports in a short time. Please wait and try again.":
+        "تصدير كتير في وقت قصير. استنى شوية وجرب تاني.",
+    "This shift is already closed.": "الشفت ده مقفول بالفعل.",
+    "This shift is closed.": "الشفت ده مقفول.",
+    "This shift is not closed.": "الشفت ده لسه مفتوح.",
+    "The shift is still open.": "الشفت لسه مفتوح.",
+    "Shift not found.": "الشفت غير موجود.",
+    "You are not allowed to see shift corrections.": "غير مسموح لك بعرض تصحيحات الشفت.",
+    "Only the owner can record corrections on a closed shift.": "المالك فقط يمكنه تسجيل تصحيحات على شفت مغلق.",
+    "A correction needs a reason (at least 3 characters).": "التصحيح يحتاج سببًا (3 أحرف على الأقل).",
+    "Corrections apply to closed shifts only. Close the shift first.": "التصحيحات تخص الشفتات المغلقة فقط. أغلق الشفت أولًا.",
+    "This shift belongs to another branch.": "الشفت ده تابع لفرع تاني.",
+    "Another shift is open in this branch. Close it first.": "في شفت مفتوح في الفرع ده. اقفله الأول.",
+    "This branch already has an open shift.": "الفرع ده عنده شفت مفتوح بالفعل.",
+    "A member of this shift is already in another open shift.": "في عضو من الشفت ده موجود في شفت مفتوح تاني.",
+    "Only the owner, shift manager or pharmacist opens a shift.": "بس المالك أو مدير الشفت أو الدكتور الصيدلي يقدروا يفتحوا شفت.",
+    "Permission denied. You do not have permission to open a shift.": "صلاحياتك لا تسمح بفتح شيفت.",
+    "You are not allowed to close the shift.": "مش مسموح ليك تقفل الشفت.",
+    "You are not allowed to hand over the drawer.": "مش مسموح ليك تسلم الدرج.",
+    "Only the person responsible for the drawer can hand it over.": "بس المسؤول عن الدرج يقدر يسلمه.",
+    "Choose another person to take the drawer.": "اختار شخص تاني يستلم الدرج.",
+    "Unknown or deactivated staff member.": "موظف غير معروف أو موقوف.",
+    "Unknown staff member.": "موظف غير معروف.",
+    "Only the owner can reopen a closed shift.": "بس المالك يقدر يعيد فتح شفت مقفول.",
+    "Only the owner can print the full shift summary.": "بس المالك يقدر يطبع ملخص الشفت الكامل.",
+    "Only the owner approves drawer payments.": "بس المالك يوافق على مصروفات الدرج.",
+    "Only the owner decides on drawer payments.": "بس المالك يقرر في مصروفات الدرج.",
+    "The shift is closed, the request can not be approved.": "الشفت مقفول، مش ممكن الموافقة على الطلب.",
+    "This request was already decided.": "الطلب ده اتقرر قبل كده.",
+    "Request not found.": "الطلب غير موجود.",
+    "You are not allowed to record drawer payments.": "مش مسموح ليك تسجل مصروفات من الدرج.",
+    "Unknown category.": "بند غير معروف.",
+    "Record not found.": "السجل غير موجود.",
+    "This record does not belong to the open shift.": "السجل ده مش تابع للشفت المفتوح.",
+    "Only the person who recorded it or the owner can cancel it.": "بس اللي سجله أو المالك يقدروا يلغوه.",
+    "Only the person who asked or the owner can cancel it.": "بس صاحب الطلب أو المالك يقدروا يلغوه.",
+    # 'reason_required' is a protocol prefix the frontend pattern-matches; keep it, translate the rest.
+    "reason_required: the drawer does not match, write the reason.": "reason_required: الدرج مش مطابق، اكتب السبب.",
+    # advances
+    "Advance not found.": "السلفة غير موجودة.",
+    "Advance is not active.": "السلفة دي مش نشطة.",
+    "Advance amount is too small.": "مبلغ السلفة صغير جداً (أقل حاجة ٠٫٠١ جنيه).",
+    "Too many installments for this amount (each must be at least 0.01).": "عدد الأقساط كبير على المبلغ ده (القسط لازم يكون ٠٫٠١ جنيه على الأقل).",
+    "Invalid month.": "الشهر غير صحيح.",
+    "No installment in that month.": "مفيش قسط في الشهر ده.",
+    "That month is already skipped.": "الشهر ده متأجل بالفعل.",
+    # leaves
+    "Leave not found.": "الإجازة غير موجودة.",
+    "Employee not found.": "الموظف غير موجود.",
+    "User not found.": "المستخدم غير موجود.",
+    "End date is before the start date.": "تاريخ النهاية قبل تاريخ البداية.",
+    "A permission is for part of one day; use vacation for full days.": "الإذن لجزء من يوم واحد؛ استخدم إجازة للأيام الكاملة.",
+    "A permission needs the excused hours.": "الإذن لازم يحدد ساعات الاستئذان.",
+    "Hours only apply to permission leave.": "الساعات تنطبق على إذن فقط.",
+    "You can only record leave for your own branch.": "تقدر تسجل إجازات لفرعك بس.",
+    "You can only remove leave from your own branch.": "تقدر تمسح إجازات من فرعك بس.",
+    # rota
+    "Slot not found.": "الفترة غير موجودة.",
+    "Nothing to copy.": "مفيش حاجة للنسخ.",
+    "Give from_weekday and to_weekdays.": "حدد from_weekday و to_weekdays.",
+    "Start and end time are the same.": "وقت البداية والنهاية واحد.",
+    "The rota needs at least one slot and at least one free day.": "الجدول محتاج فترة واحدة على الأقل ويوم أجازة واحد على الأقل.",
+    "Choose a different employee, or days of the same employee, not both.": "اختار موظف مختلف، أو أيام لنفس الموظف، مش الاتنين.",
+    # admin: employees / branches / expenses / security / attendance
+    "Branch not found.": "الفرع غير موجود.",
+    "Branch not found": "الفرع غير موجود.",
+    "Branch code already exists.": "كود الفرع مستخدم بالفعل.",
+    "No branch exists yet. Ask the owner to create a branch first.": "مفيش فرع لسه. اطلب من المالك ينشئ فرع الأول.",
+    "Source and destination branches must be different.": "فرع المصدر وفرع الوجهة لازم يكونوا مختلفين.",
+    "A check-in time is required.": "وقت الحضور مطلوب.",
+    "Attendance record not found.": "سجل الحضور غير موجود.",
+    "Attendance times cannot be in the future.": "أوقات الحضور مينفعش تكون في المستقبل.",
+    "Check-out must be after check-in.": "الانصراف لازم يكون بعد الحضور.",
+    "Times must belong to the record's day (night shifts may end the next morning).": "الأوقات لازم تكون في نفس يوم السجل (الشفتات الليلية ممكن تنتهي الصبح).",
+    "You can only correct attendance in your own branch.": "تقدر تصحح الحضور في فرعك بس.",
+    "Session not found.": "الجلسة مش موجودة.",
+    "You cannot see this person's hours.": "مش مسموح لك تشوف ساعات الشخص ده.",
+    "You can only correct sessions in your own branch.": "تقدر تصحح جلسات فرعك بس.",
+    "Session times cannot be in the future.": "أوقات الجلسة ما ينفعش تكون في المستقبل.",
+    "Session end must be after its start.": "نهاية الجلسة لازم تكون بعد بدايتها.",
+    "A session cannot be longer than 24 hours.": "الجلسة ما ينفعش تزيد عن 24 ساعة.",
+    "The corrected time overlaps another session of the same person.": "الوقت المصحَّح بيتداخل مع جلسة تانية لنفس الشخص.",
+    "Expense date is in the future": "تاريخ المصروف في المستقبل.",
+    "Expense not found": "المصروف غير موجود.",
+    "Expense amount must be at least 0.01": "مبلغ المصروف لازم يكون 0.01 جنيه على الأقل.",
+    "Amount must be at least 0.01.": "المبلغ لازم يكون 0.01 جنيه على الأقل.",
+    "Unknown expense category": "بند مصروف غير معروف.",
+    "Unknown payment method": "طريقة دفع غير معروفة.",
+    "Unknown group": "مجموعة غير معروفة.",
+    "Unknown role.": "دور غير معروف.",
+    "Username already exists.": "اسم المستخدم مستخدم بالفعل.",
+    "You cannot change your own permissions.": "مينفعش تغير صلاحيات نفسك.",
+    "You cannot change your own role or deactivate yourself.": "مينفعش تغير دورك أو توقف نفسك.",
+    "At least one active admin is required.": "لازم يكون في مدير نشط واحد على الأقل.",
+    "The only active admin must keep staff management.": "المدير النشط الوحيد لازم يحتفظ بإدارة الموظفين.",
+    "Permission denied.": "مش مسموح.",
+    "Permission denied. Required permission: view_staff": "مش مسموح. الصلاحية المطلوبة: view_staff",
+    "This report is for the owner only.": "التقرير ده للمالك بس.",
+    "Period too long (max 2 years)": "الفترة طويلة جدًا (الحد الأقصى سنتين).",
+    "date_from must be before date_to": "date_from لازم يكون قبل date_to",
+    "Backup file not found.": "ملف النسخة الاحتياطية غير موجود.",
+    "SQLite database file not found.": "ملف قاعدة بيانات SQLite غير موجود.",
+    "This is a PostgreSQL backup; the server is running on SQLite.": "دي نسخة PostgreSQL؛ السيرفر شغال على SQLite.",
+    "This is a SQLite backup; the server is running on PostgreSQL.": "دي نسخة SQLite؛ السيرفر شغال على PostgreSQL.",
+    "pg_restore is not installed on this server.": "pg_restore مش متثبت على السيرفر ده.",
+    # code prefix kept: API consumers may pattern-match 'attendance_managed_by_sessions'
+    "attendance_managed_by_sessions: this row is mirrored from a work session. Correct the session instead (POST /api/sessions/{id}/correct).": "attendance_managed_by_sessions: السجل ده متزامن من جلسة عمل. صحح الجلسة بدلًا منه (POST /api/sessions/{id}/correct).",
+}
+
+# Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
+# filled from the match groups in order). Day names are re-mapped to Arabic.
+PATTERNS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"^(\S+) belongs to another branch\.$"), "{0} تابع لفرع تاني."),
+    (re.compile(r"^(\S+) cannot be responsible for the drawer\.$"), "{0} مش ممكن يكون مسؤول عن الدرج."),
+    (re.compile(r"^(\S+) is already in another open shift\.$"), "{0} موجود في شفت مفتوح تاني."),
+    (re.compile(r"^(\S+) is already in an open shift\.$"), "{0} موجود في شفت مفتوح بالفعل."),
+    (re.compile(r"^(\S+) is deactivated\.$"), "{0} موقوف."),
+    (re.compile(r"^Leave range is too long \(max (\d+) days\)\.$"), "مدة الإجازة طويلة جدًا (الحد الأقصى {0} يوم)."),
+    (re.compile(r"^Unknown leave kind\. Use one of: (.+)\.$"), "نوع الإجازة غير معروف. استخدم واحد من: {0}."),
+    (re.compile(r"^Overlaps an existing leave \((.+) to (.+)\)\.$"), "بتتعارض مع إجازة موجودة (من {0} لـ {1})."),
+    (re.compile(r"^Overlaps another slot: (\w+) (\S+)-(\S+)\.$"), "بتتعارض مع فترة تانية: {day0} {1}-{2}."),
+    (re.compile(r"^Copy would overlap an existing slot on (\w+)\. Use replace to clear the target first\.$"), "النسخ هيتعارض مع فترة موجودة يوم {day0}. استخدم replace عشان تمسح الهدف الأول."),
+    (re.compile(r"^Unknown permission keys: (.+)$"), "مفاتيح صلاحيات غير معروفة: {0}"),
+    (re.compile(r"^Invalid settings\. (.+)$"), "إعدادات غير صحيحة. {0}"),
+]
+
+
+def wants_arabic(request: Request) -> bool:
+    """Arabic only when the caller asked for it; English stays the default."""
+    ui = (request.headers.get("x-ui-lang") or "").strip().lower()
+    if ui:
+        return ui.startswith("ar")
+    al = (request.headers.get("accept-language") or "").strip().lower()
+    return al.startswith("ar")
+
+
+def translate_detail(detail: str) -> str:
+    """English detail -> Arabic detail, or the original string when no rule matches."""
+    hit = EXACT.get(detail)
+    if hit is not None:
+        return hit
+    for rx, template in PATTERNS:
+        m = rx.match(detail)
+        if m:
+            groups = list(m.groups())
+            out = template
+            for i, g in enumerate(groups):
+                out = out.replace("{" + str(i) + "}", g)
+                out = out.replace("{day" + str(i) + "}", _AR_DAY_NAMES.get(g, g))
+            return out
+    return detail
+
+
+def localize_detail(detail, request: Request):
+    """Hook for the HTTP exception handler: translate only string details, only for ar."""
+    if not isinstance(detail, str) or not wants_arabic(request):
+        return detail
+    return translate_detail(detail)

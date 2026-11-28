@@ -1,0 +1,154 @@
+from datetime import datetime
+from sqlalchemy import (
+    Column,
+    Integer,
+    String,
+    Float,
+    Numeric,
+    Boolean,
+    Date,
+    DateTime,
+    Text,
+    ForeignKey,
+    CheckConstraint,
+    Index,
+    event,
+    text,
+)
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.orm import relationship
+from app.core.database import Base
+from app.core import clock
+from app.core import db_constraints
+from app.models.base import Money, Price, local_now
+
+
+class Driver(Base):
+    __tablename__ = "drivers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(140), nullable=False)
+    phone = Column(String(40), default="")
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=local_now)
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name_en = Column(String(140), nullable=False)
+    name_ar = Column(String(140), default="")
+    phone = Column(String(40), unique=True, nullable=False, index=True)
+    email = Column(String(120), default="")
+    address = Column(String(255), default="")
+    allergies = Column(String(255), default="")
+    chronic_conditions = Column(String(255), default="")
+    notes = Column(Text, default="")
+    loyalty_points = Column(Integer, default=0)
+    debt_balance = Column(Money, default=0.0)
+    next_refill_date = Column(Date, nullable=True)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=local_now)
+
+
+class Sale(Base):
+    __tablename__ = "sales"
+    __table_args__ = (
+        Index("ix_sales_branch_status_created", "branch_id", "status", "created_at"),
+        Index("ix_sales_customer_created", "customer_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    invoice_number = Column(String(60), unique=True, nullable=False, index=True)
+    idempotency_key = Column(String(120), unique=True, nullable=True, index=True)
+    wallet_fee = Column(Money, default=0.0)  # fee added when paying by Vodafone/Orange Cash
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
+    cashier_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)  # work session (shared device) that made the sale
+    subtotal = Column(Money, nullable=False, default=0.0)
+    discount_amount = Column(Money, default=0.0)
+    tax_amount = Column(Money, default=0.0)
+    total_amount = Column(Money, nullable=False, default=0.0)
+    total_cost = Column(Money, default=0.0)
+    amount_paid = Column(Money, default=0.0)
+    change_amount = Column(Money, default=0.0)
+    payment_method = Column(String(40), default="cash")
+    status = Column(String(30), default="completed", index=True)
+    loyalty_points_earned = Column(Integer, default=0)
+    loyalty_points_redeemed = Column(Integer, default=0)
+    notes = Column(String(255), default="")
+    customer_name = Column(String(140), default="")
+    customer_phone = Column(String(40), default="")
+    customer_address = Column(String(255), default="")
+    order_type = Column(String(20), default="pickup")
+    driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="RESTRICT"), nullable=True)
+    driver_name = Column(String(140), default="")
+    eta_uuid = Column(String(80), default="", index=True)
+    eta_status = Column(String(20), default="pending_config")
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    branch = relationship("Branch")
+    customer = relationship("Customer")
+    cashier = relationship("User")
+    items = relationship("SaleItem", back_populates="sale", cascade="all, delete-orphan")
+
+
+class SaleItem(Base):
+    __tablename__ = "sale_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    sale_id = Column(Integer, ForeignKey("sales.id"), nullable=False, index=True)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False, index=True)
+    batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=True)
+    medicine_name_en = Column(String(160), nullable=False)
+    medicine_name_ar = Column(String(160), default="")
+    batch_number = Column(String(80), default="")
+    quantity = Column(Integer, nullable=False)
+    unit = Column(String(10), default="box")   # box, or tablet when sold by strip/tablet (quantity is then in tablets)
+    unit_price = Column(Price, nullable=False)
+    unit_cost = Column(Price, default=0.0)
+    discount_amount = Column(Money, default=0.0)
+    line_total = Column(Money, nullable=False)
+
+    sale = relationship("Sale", back_populates="items")
+    medicine = relationship("Medicine")
+    batch = relationship("MedicineBatch")
+    return_items = relationship("SaleReturnItem", back_populates="sale_item")
+
+
+class SaleReturn(Base):
+    """A return on an invoice. It can cover only some of the items or only some of the quantity."""
+    __tablename__ = "sale_returns"
+
+    id = Column(Integer, primary_key=True, index=True)
+    sale_id = Column(Integer, ForeignKey("sales.id"), nullable=True, index=True)  # empty for a stand-alone return invoice
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    refund_method = Column(String(40), default="cash")  # how the money went back (same as the sale payment)
+    refund_amount = Column(Money, default=0.0)
+    reason = Column(String(255), default="")
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    sale = relationship("Sale")
+    user = relationship("User")
+    items = relationship("SaleReturnItem", back_populates="sale_return", cascade="all, delete-orphan")
+
+
+class SaleReturnItem(Base):
+    __tablename__ = "sale_return_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    return_id = Column(Integer, ForeignKey("sale_returns.id"), nullable=False, index=True)
+    sale_item_id = Column(Integer, ForeignKey("sale_items.id"), nullable=True, index=True)  # empty when not tied to an invoice
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=True)
+    batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=True)
+    unit = Column(String(10), default="box")
+    unit_price = Column(Price, default=0.0)
+    quantity = Column(Integer, nullable=False)  # box or tablet, see unit
+    amount = Column(Money, default=0.0)
+
+    sale_return = relationship("SaleReturn", back_populates="items")
+    sale_item = relationship("SaleItem", back_populates="return_items")
+    medicine = relationship("Medicine")

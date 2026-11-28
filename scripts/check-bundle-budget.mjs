@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+// Bundle size budget for the frontend build (frontend/dist).
+// Run after `npm run build`. Thresholds are documented in docs/TESTING.md;
+// raise them only with a justification in the PR.
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Budgets in KB of gzipped JS. Set after route-based code-splitting landed
+// (entry 93 KB, heaviest chunk 97.5 KB recharts, total 341 KB) with ~15% headroom.
+const ENTRY_MAX_KB = 110;
+const CHUNK_MAX_KB = 130;
+const TOTAL_MAX_KB = 400;
+
+const assets = join(dirname(fileURLToPath(import.meta.url)), '..', 'frontend', 'dist', 'assets');
+const files = readdirSync(assets).filter((f) => f.endsWith('.js'));
+if (files.length === 0) {
+  console.error('no JS files in frontend/dist/assets - run npm run build first');
+  process.exit(2);
+}
+
+let total = 0;
+let fail = 0;
+const rows = [];
+for (const f of files) {
+  const kb = gzipSync(readFileSync(join(assets, f))).length / 1024;
+  total += kb;
+  rows.push([f, kb]);
+}
+rows.sort((a, b) => b[1] - a[1]);
+
+console.log('file                                                      gzip KB');
+for (const [f, kb] of rows.slice(0, 10)) console.log(`${f.padEnd(56)}${kb.toFixed(1)}`);
+if (rows.length > 10) console.log(`... and ${rows.length - 10} more chunks`);
+
+const entry = rows.find(([f]) => f.startsWith('index-'));
+const heaviest = rows[0];
+if (!entry || entry[1] > ENTRY_MAX_KB) {
+  console.error(`ENTRY OVER BUDGET: ${entry?.[0]} is ${entry?.[1].toFixed(1)} KB (max ${ENTRY_MAX_KB})`);
+  fail = 1;
+}
+if (heaviest[1] > CHUNK_MAX_KB) {
+  console.error(`CHUNK OVER BUDGET: ${heaviest[0]} is ${heaviest[1].toFixed(1)} KB (max ${CHUNK_MAX_KB})`);
+  fail = 1;
+}
+if (total > TOTAL_MAX_KB) {
+  console.error(`TOTAL OVER BUDGET: ${total.toFixed(1)} KB (max ${TOTAL_MAX_KB})`);
+  fail = 1;
+}
+console.log(`entry ${entry ? entry[1].toFixed(1) : '?'} KB (max ${ENTRY_MAX_KB}), heaviest ${heaviest[1].toFixed(1)} KB (max ${CHUNK_MAX_KB}), total ${total.toFixed(1)} KB (max ${TOTAL_MAX_KB})`);
+process.exit(fail);

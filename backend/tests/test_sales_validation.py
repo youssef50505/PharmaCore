@@ -1,0 +1,108 @@
+"""Sales: payment method whitelist, credit needs a customer, amount caps, line rounding adds up, receipt branch scope."""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_salesval_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'salesval.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core import security as sec  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Customer, Medicine, MedicineBatch, Sale, User  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+
+
+class SalesValidationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            db.add(User(username="b2staff", full_name_en="B2", full_name_ar="ب٢", password_hash=sec.hash_password("b2pass123"),
+                        role="pharmacist", branch_id=2, salary=1.0, is_active=True))
+            cust = Customer(name_en="Debtor", name_ar="مدين", phone="01000000099")
+            db.add(cust)
+            med = Medicine(name_en="Split Med", name_ar="دواء", barcode="SPLIT-1", purchase_price=5.0, selling_price=10.0, min_stock=0)
+            db.add(med)
+            db.flush()
+            for i in range(3):  # three one-box batches, so one box line is split across three batches
+                db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number=f"S{i}", quantity=1, purchase_price=5.0,
+                                     expiry_date=date.today() + timedelta(days=100 + i), status="active"))
+            db.commit()
+            cls.cust_id, cls.split_med = cust.id, med.id
+            cls.plain_med = db.query(Medicine).filter(Medicine.id != med.id, Medicine.requires_prescription == False).first().id  # noqa: E712
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        r = cls.c.post("/api/auth/login", json={"username": "b2staff", "password": "b2pass123"})
+        cls.h2 = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def sale(self, **over):
+        body = {"branch_id": 1, "items": [{"medicine_id": self.plain_med, "quantity": 1}], "payment_method": "cash", "amount_paid": 100000}
+        body.update(over)
+        return self.c.post("/api/sales", headers=self.h, json=body)
+
+    def count(self):
+        db = SessionLocal()
+        try:
+            return db.query(Sale).count()
+        finally:
+            db.close()
+
+    def test_unknown_payment_method_is_refused(self):
+        before = self.count()
+        for m in ("bitcoin", "", "CASH", "bank_transfer"):
+            r = self.sale(payment_method=m)
+            self.assertEqual(r.status_code, 400, (m, r.text))
+        self.assertEqual(self.count(), before)
+
+    def test_credit_sale_needs_a_customer_and_books_the_debt(self):
+        before = self.count()
+        self.assertEqual(self.sale(payment_method="credit", amount_paid=0).status_code, 400)
+        self.assertEqual(self.count(), before)
+        r = self.sale(payment_method="credit", amount_paid=0, customer_id=self.cust_id)
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            self.assertAlmostEqual(db.get(Customer, self.cust_id).debt_balance, r.json()["total_amount"], places=2)
+        finally:
+            db.close()
+
+    def test_absurd_amounts_are_refused(self):
+        for over in ({"amount_paid": 1e15}, {"amount_paid": "NaN"}, {"discount_amount": 1e15},
+                     {"items": [{"medicine_id": self.plain_med, "quantity": 10**9}]},
+                     {"items": [{"medicine_id": self.plain_med, "quantity": 1, "discount_amount": 1e15}]}):
+            self.assertEqual(self.sale(**over).status_code, 422, over)
+
+    def test_split_line_discounts_add_up_to_the_item_discount(self):
+        r = self.sale(items=[{"medicine_id": self.split_med, "quantity": 3, "discount_amount": 0.10}])
+        self.assertEqual(r.status_code, 200, r.text)
+        s = r.json()
+        self.assertEqual(len(s["items"]), 3)
+        self.assertAlmostEqual(sum(i["discount_amount"] for i in s["items"]), 0.10, places=2)
+        self.assertAlmostEqual(sum(i["line_total"] for i in s["items"]), 29.90, places=2)
+        self.assertAlmostEqual(s["subtotal"], 29.90, places=2)
+
+    def test_receipt_pdf_is_not_visible_to_another_branch(self):
+        sid = self.sale().json()["id"]
+        self.assertEqual(self.c.get(f"/api/sales/{sid}/receipt/pdf", headers=self.h).status_code, 200)
+        self.assertEqual(self.c.get(f"/api/sales/{sid}/receipt/pdf", headers=self.h2).status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

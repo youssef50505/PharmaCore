@@ -1,0 +1,77 @@
+﻿barcode,gtin,egs_code,name_en,name_ar,brand_name,active_ingredient,category,manufacturer,dosage_form,strength,package_size,strips_per_box,tablets_per_strip,requires_prescription,official_price,purchase_price,selling_price,min_stock
+6222928318676,06222928318676,EG-938643-292831,Panadol,بانادول,Panadol,Paracetamol,Analgesic,GlaxoSmithKline,Tablet,500 mg,24 Tablets,2,12,no,36.50,29.93,36.50,10
+6221889242402,06221889242402,EG-336391-188924,Panadol Extra,بانادول اكسترا,Panadol Extra,Paracetamol + Caffeine,Analgesic,GlaxoSmithKline,Tablet,500 mg/65 mg,24 Tablets,2,12,no,48.00,39.36,48.00,10
+6227464259100,06227464259100,EG-190417-746425,Cataflam,كاتافلام,Cataflam,Diclofenac Potassium,NSAID,Novartis,Tablet,50 mg,20 Tablets,2,10,no,52.25,42.84,52.25,10
+6224552771797,06224552771797,EG-387678-455277,Voltaren,فولتارين,Voltaren,Diclofenac Sodium,NSAID,Novartis,Tablet,50 mg,20 Tablets,2,10,no,61.00,50.02,61.00,10
+6223025168430,06223025168430,EG-417908-302516,Voltaren,فولتارين,Voltaren,Diclofenac Sodium,NSAID,Novartis,Tablet,75 mg,20 Tablets,2,10,no,74.50,61.09,74.50,10
+6223921491878,06223921491878,EG-706385-392149,Brufen,بروفين,Brufen,Ibuprofen,NSAID,Abbott,Tablet,400 mg,30 Tablets,3,10,no,44.75,36.70,44.75,10
+6228258074800,06228258074800,EG-400650-825807,Brufen,بروفين,Brufen,Ibuprofen,NSAID,Abbott,Tablet,600 mg,30 Tablets,3,10,no,63.00,51.66,63.00,10
+6229780355399,06229780355399,EG-496956-978035,Augmentin,اوجمنتين,Augmentin,Amoxicillin + Clavulanic acid,Antibiotic,GlaxoSmithKline,Tablet,625 mg,14 Tablets,2,7,yes,118.00,96.76,118.00,10
+6223114468144,06223114468144,EG-244573-311446,Augmentin,اوجمنتين,Augmentin,Amoxicillin + Clavulanic acid,Antibiotic,GlaxoSmithKline,Tablet,1 g,14 Tablets,2,7,yes,168.50,138.17,168.50,10
+6229837567669,06229837567669,EG-390392-983756,Augmentin,اوجمنتين,Augmentin,Amoxicillin + Clavulanic acid,Antibiotic,GlaxoSmithKline,Suspension,228 mg/5 ml,100 ml,1,1,yes,92.00,75.44,92.00,10
+6226841051771,06226841051771,EG-861244-684105,Amoxil,اموكسيل,Amoxil,Amoxicillin,Antibiotic,GlaxoSmithKline,Capsule,500 mg,16 Capsules,2,8,yes,58.00,47.56,58.00,10
+6225933405935,06225933405935,EG-960412-593340,Zithromax,زيثروماكس,Zithromax,Azithromycin,Antibiotic,Pfizer,Tablet,500 mg,3 Tablets,1,3,yes,112.50,92.25,112.50,10
+6222655490416,06222655490416,EG-124684-265549,Flagyl,فلاجيل,Flagyl,Metronidazole,Antibiotic,Sanofi,Tablet,500 mg,20 Tablets,2,10,yes,27.50,22.55,27.50,10
+6229883648558,06229883648558,EG-303132-988364,Ciprofar,سيبروفار,Ciprofar,Ciprofloxacin,Antibiotic,Pharco,Tablet,500 mg,10 Tablets,1,10,yes,49.00,40.18,49.00,10
+6221543089879,06221543089879,EG-187725-154308,Concor,كونكور,Concor,Bisoprolol,Cardiovascular,Merck,Tablet,5 mg,30 Tablets,3,10,yes,86.00,70.52,86.00,10
+6225862050794,06225862050794,EG-601519-586205,Concor,كونكور,Concor,Bisoprolol,Cardiovascular,Merck,Tablet,10 mg,30 Tablets,3,10,yes,119.00,97.58,119.00,10
+6229330631577,06229330631577,EG-931197-933063,Norvasc,نورفاسك,Norvasc,Amlodipine,Cardiovascular,Pfizer,Tablet,5 mg,30 Tablets,3,10,yes,78.50,64.37,78.50,10
+6222086876421,06222086876421,EG-176122-208687,Norvasc,نورفاسك,Norvasc,Amlodipine,Cardiovascular,Pfizer,Tablet,10 mg,30 Tablets,3,10,yes,115.00,94.30,115.00,10
+6226404556651,06226404556651,EG-210074-640455,Lipitor,ليبيتور,Lipitor,Atorvastatin,Cardiovascular,Pfizer,Tablet,10 mg,30 Tablets,3,10,yes,136.00,111.52,136.00,10
+6222210693696,06222210693696,EG-150490-221069,Lipitor,ليبيتور,Lipitor,Atorvastatin,Cardiovascular,Pfizer,Tablet,20 mg,30 Tablets,3,10,yes,198.00,162.36,198.00,10
+6227288981010,06227288981010,EG-337094-728898,Lipitor,ليبيتور,Lipitor,Atorvastatin,Cardiovascular,Pfizer,Tablet,40 mg,30 Tablets,3,10,yes,275.00,225.50,275.00,10
+6227766951696,06227766951696,EG-707527-776695,Cardura,كارديورا,Cardura,Doxazosin,Cardiovascular,Pfizer,Tablet,4 mg,20 Tablets,2,10,yes,92.75,76.06,92.75,10
+6223395130914,06223395130914,EG-542242-339513,Lasix,لازيكس,Lasix,Furosemide,Diuretic,Sanofi,Tablet,40 mg,20 Tablets,2,10,yes,21.50,17.63,21.50,10
+6221867189439,06221867189439,EG-890668-186718,Aspocid,اسبوسيد,Aspocid,Aspirin,Cardiovascular,Pharco,Tablet,75 mg,30 Tablets,3,10,no,18.00,14.76,18.00,10
+6223156396498,06223156396498,EG-844669-315639,Plavix,بلافيكس,Plavix,Clopidogrel,Cardiovascular,Sanofi,Tablet,75 mg,28 Tablets,2,14,yes,322.00,264.04,322.00,10
+6222863048904,06222863048904,EG-826327-286304,Glucophage,جلوكوفاج,Glucophage,Metformin,Antidiabetic,Merck,Tablet,500 mg,50 Tablets,5,10,yes,46.25,37.92,46.25,10
+6229268441620,06229268441620,EG-273529-926844,Glucophage,جلوكوفاج,Glucophage,Metformin,Antidiabetic,Merck,Tablet,850 mg,30 Tablets,3,10,yes,49.00,40.18,49.00,10
+6222651974156,06222651974156,EG-634917-265197,Glucophage,جلوكوفاج,Glucophage,Metformin,Antidiabetic,Merck,Tablet,1000 mg,30 Tablets,3,10,yes,58.50,47.97,58.50,10
+6228182076345,06228182076345,EG-782761-818207,Amaryl,اماريل,Amaryl,Glimepiride,Antidiabetic,Sanofi,Tablet,2 mg,30 Tablets,3,10,yes,69.00,56.58,69.00,10
+6222248795690,06222248795690,EG-870547-224879,Amaryl,اماريل,Amaryl,Glimepiride,Antidiabetic,Sanofi,Tablet,4 mg,30 Tablets,3,10,yes,98.00,80.36,98.00,10
+6220282148038,06220282148038,EG-329145-028214,Januvia,جانوفيا,Januvia,Sitagliptin,Antidiabetic,MSD,Tablet,100 mg,28 Tablets,2,14,yes,548.00,449.36,548.00,10
+6224482392987,06224482392987,EG-361321-448239,Lantus,لانتوس,Lantus,Insulin glargine,Antidiabetic,Sanofi,Injection,100 IU/ml,10 ml vial,1,1,yes,612.00,501.84,612.00,10
+6229050313944,06229050313944,EG-182146-905031,Nexium,نكسيوم,Nexium,Esomeprazole,Gastrointestinal,AstraZeneca,Tablet,20 mg,14 Tablets,2,7,yes,154.00,126.28,154.00,10
+6221362119467,06221362119467,EG-481203-136211,Nexium,نكسيوم,Nexium,Esomeprazole,Gastrointestinal,AstraZeneca,Tablet,40 mg,14 Tablets,2,7,yes,209.00,171.38,209.00,10
+6226571711754,06226571711754,EG-138384-657171,Controloc,كونترولوك,Controloc,Pantoprazole,Gastrointestinal,Takeda,Tablet,40 mg,14 Tablets,2,7,yes,132.50,108.65,132.50,10
+6227079698431,06227079698431,EG-585225-707969,Antinal,انتينال,Antinal,Nifuroxazide,Gastrointestinal,Amoun,Capsule,200 mg,24 Capsules,2,12,no,39.00,31.98,39.00,10
+6225660093580,06225660093580,EG-632030-566009,Buscopan,بسكوبان,Buscopan,Hyoscine butylbromide,Gastrointestinal,Sanofi,Tablet,10 mg,20 Tablets,2,10,no,34.25,28.08,34.25,10
+6226164121397,06226164121397,EG-291033-616412,Motilium,موتيليوم,Motilium,Domperidone,Gastrointestinal,Janssen,Tablet,10 mg,30 Tablets,3,10,no,41.00,33.62,41.00,10
+6228564543809,06228564543809,EG-888328-856454,Digestin,ديجستين,Digestin,Pancreatin,Gastrointestinal,EVA Pharma,Tablet,,30 Tablets,3,10,no,29.50,24.19,29.50,10
+6225464435678,06225464435678,EG-671273-546443,Ventolin,فنتولين,Ventolin,Salbutamol,Respiratory,GlaxoSmithKline,Inhaler,100 mcg,200 doses,1,1,yes,42.50,34.85,42.50,10
+6228938288756,06228938288756,EG-833949-893828,Symbicort,سيمبيكورت,Symbicort,Budesonide + Formoterol,Respiratory,AstraZeneca,Inhaler,160/4.5 mcg,120 doses,1,1,yes,396.00,324.72,396.00,10
+6221339661388,06221339661388,EG-193965-133966,Flumox,فلوموكس,Flumox,Amoxicillin,Antibiotic,EIPICO,Capsule,500 mg,16 Capsules,2,8,yes,36.00,29.52,36.00,10
+6223095682225,06223095682225,EG-532628-309568,Claritine,كلارتين,Claritine,Loratadine,Antihistamine,Bayer,Tablet,10 mg,10 Tablets,1,10,no,33.50,27.47,33.50,10
+6222455280590,06222455280590,EG-880897-245528,Telfast,تلفاست,Telfast,Fexofenadine,Antihistamine,Sanofi,Tablet,120 mg,10 Tablets,1,10,no,65.00,53.30,65.00,10
+6229344135696,06229344135696,EG-403063-934413,Telfast,تلفاست,Telfast,Fexofenadine,Antihistamine,Sanofi,Tablet,180 mg,10 Tablets,1,10,no,78.00,63.96,78.00,10
+6227341911466,06227341911466,EG-392226-734191,Zyrtec,زيرتك,Zyrtec,Cetirizine,Antihistamine,UCB,Tablet,10 mg,20 Tablets,2,10,no,38.00,31.16,38.00,10
+6229002940150,06229002940150,EG-522596-900294,Mucosolvan,ميوكوسولفان,Mucosolvan,Ambroxol,Respiratory,Sanofi,Syrup,30 mg/5 ml,120 ml,1,1,no,35.75,29.32,35.75,10
+6224464160689,06224464160689,EG-470592-446416,Bepanthen,بيبانثين,Bepanthen,Dexpanthenol,Dermatology,Bayer,Cream,5%,30 g,1,1,no,78.00,63.96,78.00,10
+6220948777381,06220948777381,EG-800128-094877,Fucidin,فيوسيدين,Fucidin,Fusidic acid,Dermatology,LEO Pharma,Cream,2%,15 g,1,1,yes,57.50,47.15,57.50,10
+6229796867374,06229796867374,EG-537691-979686,Betadine,بيتادين,Betadine,Povidone iodine,Antiseptic,Mundipharma,Solution,10%,120 ml,1,1,no,31.00,25.42,31.00,10
+6220038375022,06220038375022,EG-682570-003837,Dermazole,ديرمازول,Dermazole,Ketoconazole,Dermatology,Pharco,Cream,2%,20 g,1,1,no,24.50,20.09,24.50,10
+6226750346562,06226750346562,EG-894087-675034,Voltaren Emulgel,فولتارين ايمولجيل,Voltaren Emulgel,Diclofenac diethylamine,NSAID,Novartis,Gel,1%,50 g,1,1,no,64.00,52.48,64.00,10
+6224530291187,06224530291187,EG-103243-453029,Otrivin,اوتريفين,Otrivin,Xylometazoline,Respiratory,GlaxoSmithKline,Spray,0.1%,10 ml,1,1,no,29.75,24.40,29.75,10
+6220113103861,06220113103861,EG-995491-011310,Vitamin C,فيتامين سي,Vitamin C,Ascorbic acid,Vitamins,Pharco,Tablet,1000 mg,20 Tablets,2,10,no,38.50,31.57,38.50,10
+6221574523311,06221574523311,EG-692140-157452,Neurobion,نيوروبيون,Neurobion,Vitamin B1 + B6 + B12,Vitamins,Merck,Tablet,,30 Tablets,3,10,no,47.25,38.74,47.25,10
+6228425000717,06228425000717,EG-788108-842500,Calcium Sandoz,كالسيوم ساندوز,Calcium Sandoz,Calcium,Vitamins,Novartis,Tablet,500 mg,20 Tablets,2,10,no,72.00,59.04,72.00,10
+6228067809174,06228067809174,EG-832617-806780,Ferrous Fumarate,حديد فومارات,Ferrous Fumarate,Iron,Vitamins,Memphis,Capsule,350 mg,30 Capsules,3,10,no,31.50,25.83,31.50,10
+6227825613138,06227825613138,EG-838759-782561,Folic Acid,فوليك اسيد,Folic Acid,Folic acid,Vitamins,Memphis,Tablet,5 mg,20 Tablets,2,10,no,14.00,11.48,14.00,10
+6226477584445,06226477584445,EG-664624-647758,Cymbalta,سيمبالتا,Cymbalta,Duloxetine,Neurology,Eli Lilly,Capsule,30 mg,14 Capsules,2,7,yes,188.00,154.16,188.00,10
+6225517558286,06225517558286,EG-386979-551755,Cymbalta,سيمبالتا,Cymbalta,Duloxetine,Neurology,Eli Lilly,Capsule,60 mg,14 Capsules,2,7,yes,266.00,218.12,266.00,10
+6225196436875,06225196436875,EG-758966-519643,Xanax,زاناكس,Xanax,Alprazolam,Psychiatric,Pfizer,Tablet,0.5 mg,30 Tablets,3,10,yes,26.00,21.32,26.00,10
+6221678583242,06221678583242,EG-311437-167858,Neurontin,نيورونتين,Neurontin,Gabapentin,Neurology,Pfizer,Capsule,300 mg,30 Capsules,3,10,yes,162.00,132.84,162.00,10
+6227073367203,06227073367203,EG-230454-707336,Levothyrox,ليفوثيروكس,Levothyrox,Levothyroxine,Endocrine,Merck,Tablet,50 mcg,50 Tablets,5,10,yes,41.50,34.03,41.50,10
+6222602572899,06222602572899,EG-162878-260257,Levothyrox,ليفوثيروكس,Levothyrox,Levothyroxine,Endocrine,Merck,Tablet,100 mcg,50 Tablets,5,10,yes,48.00,39.36,48.00,10
+6223525529137,06223525529137,EG-324630-352552,Cortal,كورتال,Cortal,Prednisolone,Endocrine,EIPICO,Tablet,5 mg,20 Tablets,2,10,yes,13.75,11.28,13.75,10
+6220113778328,06220113778328,EG-243228-011377,Duphaston,دوفاستون,Duphaston,Dydrogesterone,Gynecology,Abbott,Tablet,10 mg,20 Tablets,2,10,yes,158.00,129.56,158.00,10
+6223982592422,06223982592422,EG-210686-398259,Cipro IV,سيبرو وريد,Cipro IV,Ciprofloxacin,Antibiotic,Pharco,Injection,200 mg/100 ml,100 ml bag,1,1,yes,38.00,31.16,38.00,10
+6222566519459,06222566519459,EG-895313-256651,Rocephin,روسيفين,Rocephin,Ceftriaxone,Antibiotic,Roche,Injection,1 g,1 vial,1,1,yes,69.50,56.99,69.50,10
+6220758963936,06220758963936,EG-184053-075896,Oral Rehydration Salts,املاح معالجة الجفاف,Oral Rehydration Salts,ORS,Gastrointestinal,EIPICO,Sachet,,10 Sachets,1,10,no,16.50,13.53,16.50,10
+6223931144733,06223931144733,EG-266004-393114,Bisolvon,بيزولفون,Bisolvon,Bromhexine,Respiratory,Sanofi,Syrup,4 mg/5 ml,100 ml,1,1,no,22.00,18.04,22.00,10
+6223960432481,06223960432481,EG-246586-396043,Pediatric Paracetamol,باراسيتامول اطفال,Pediatric Paracetamol,Paracetamol,Analgesic,EVA Pharma,Suppository,125 mg,10 Suppositories,1,10,no,19.75,16.20,19.75,10
+6223721322075,06223721322075,EG-236325-372132,Nurofen,نوروفين,Nurofen,Ibuprofen,Analgesic,Reckitt,Syrup,100 mg/5 ml,100 ml,1,1,no,53.00,43.46,53.00,10
+6227156762376,06227156762376,EG-520467-715676,Dolo-Neurobion,دولو نيوروبيون,Dolo-Neurobion,Diclofenac + B vitamins,NSAID,Merck,Capsule,,20 Capsules,2,10,yes,84.00,68.88,84.00,10
+6226083579132,06226083579132,EG-933312-608357,Arcoxia,اركوكسيا,Arcoxia,Etoricoxib,NSAID,MSD,Tablet,60 mg,14 Tablets,2,7,yes,139.00,113.98,139.00,10
+6221962506780,06221962506780,EG-991507-196250,Arcoxia,اركوكسيا,Arcoxia,Etoricoxib,NSAID,MSD,Tablet,90 mg,14 Tablets,2,7,yes,168.00,137.76,168.00,10
+6226962109627,06226962109627,EG-241466-696210,Arcoxia,اركوكسيا,Arcoxia,Etoricoxib,NSAID,MSD,Tablet,120 mg,14 Tablets,2,7,yes,199.00,163.18,199.00,10

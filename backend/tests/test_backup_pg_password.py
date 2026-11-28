@@ -1,0 +1,47 @@
+"""The database password must reach pg_dump/pg_restore through the environment, never on the command line
+(argv is readable by every process on the host via ps / /proc)."""
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from sqlalchemy.engine import make_url  # noqa: E402
+
+from app.modules.platform import backups  # noqa: E402
+
+SECRET = "s3cr3t/pa:ss@word"
+
+
+class PgPasswordTests(unittest.TestCase):
+    def _run(self, fn, *a):
+        fake = mock.Mock(url=make_url("postgresql+psycopg2://u:" + "s3cr3t%2Fpa%3Ass%40word" + "@db:5432/x"))
+        with mock.patch.object(backups, "engine", fake), \
+             mock.patch.object(backups.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            fn(*a)
+        return run.call_args
+
+    def _check(self, call):
+        cmd = call[0][0]
+        self.assertFalse(any(SECRET in c or "s3cr3t" in c for c in cmd), cmd)
+        self.assertEqual(call[1]["env"]["PGPASSWORD"], SECRET)
+        self.assertIn("postgresql://u@db:5432/x", cmd)
+
+    def test_dump_keeps_password_off_argv(self):
+        self._check(self._run(backups.pg_dump_to, Path("/tmp/x.dump")))
+
+    def test_restore_keeps_password_off_argv(self):
+        self._check(self._run(backups.pg_restore_from, Path("/tmp/x.dump")))
+
+    def test_no_password_url_sets_no_env_password(self):
+        fake = mock.Mock(url=make_url("postgresql://u@db/x"))
+        with mock.patch.object(backups, "engine", fake):
+            url, env = backups._pg_conn()
+        self.assertEqual(url, "postgresql://u@db/x")
+        self.assertNotIn("PGPASSWORD", env)
+
+
+if __name__ == "__main__":
+    unittest.main()

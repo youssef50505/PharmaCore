@@ -1,0 +1,518 @@
+# نظرة على الـ API (API Overview)
+
+كل الـ endpoints تحت `/api`. المصادقة بـ JWT Bearer token من `POST /api/auth/login`. شكل الأخطاء الموحّد وأكوادها في آخر الصفحة. الردود خطأ: 401 (مش مسجل)، 403 (ممنوع للدور أو الفرع)، 409 (تعارض منطقي زي سبب الفرق في الشيفت).
+
+الصلاحيات المختصرة: "أي مستخدم" = أي حساب مسجل دخوله. غير كده مذكور صراحة. اعزل الفروع بيتطبق تلقائيا على أي حد مش `admin` (شوف `docs/security-production.md`).
+
+## المصادقة والنواة (`api/core.py` بيجمّع الـ routers بس، المنطق في `modules/*/*_service.py`)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `POST /api/auth/login` | تسجيل الدخول، بيرجع token + الدور + الصفحات المسموحة | عام (مع throttle) |
+| `POST /api/auth/change-password` | تغيير كلمة السر | أي مستخدم |
+| `GET /api/auth/me` | بيانات المستخدم الحالي وصلاحياته | أي مستخدم |
+| `GET /api/dashboard/summary` | ملخص الـ dashboard (الربح للمالك بس) | أي مستخدم |
+| `GET /api/medicines` | قائمة الأدوية، صفحة واحدة: `limit` (افتراضي 100، أقصى 500) و`offset`، وعدد النتائج الكلي في هيدر `X-Total-Count` | أي مستخدم |
+| `POST /api/medicines` | إضافة دواء | admin, pharmacist, inventory_manager |
+| `PUT /api/medicines/{id}` | تعديل دواء | admin, pharmacist, inventory_manager |
+| `DELETE /api/medicines/{id}` | حذف دواء | admin, inventory_manager |
+| `GET /api/medicines/barcode/{barcode}` | بحث بالباركود | أي مستخدم |
+| `GET /api/medicines/export/csv` | تصدير CSV | أي مستخدم |
+| `POST /api/medicines/import/csv` | استيراد CSV | admin, pharmacist, inventory_manager |
+| `POST /api/medicines/batches` | إضافة تشغيلة (batch) | admin, pharmacist, inventory_manager |
+| `GET /api/medicines/{id}/history` | حركة الدواء | أي مستخدم |
+| `GET/PUT/DELETE /api/medicines/{id}/image` | صورة الدواء | قراءة: أي مستخدم، تعديل/حذف: admin, pharmacist, inventory_manager |
+| `POST /api/sales` | بيع جديد (FEFO، خصومات بحدود الدور، idempotency) | أي مستخدم |
+| `GET /api/sales` | قائمة المبيعات | أي مستخدم |
+| `POST /api/sales/{id}/refund` | مرتجع للفاتورة كلها (الطريقة القديمة) | admin, pharmacist |
+| `POST /api/sales/{sale_id}/returns` | مرتجع جزئي: كميات لكل بند مع معاينة المبلغ قبل التأكيد | admin, pharmacist, cashier |
+| `POST /api/returns` | إنشاء مرتجع | admin, pharmacist, cashier |
+| `GET /api/returns` | قائمة المرتجعات | admin, pharmacist, cashier |
+| `GET /api/sales/{id}/receipt/pdf` | إيصال PDF | أي مستخدم |
+
+## العمليات (`api/operations.py`)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/inventory/overview` | نظرة المخزون والتقييم | أي مستخدم (التقييم بالتكلفة للمالك بس) |
+| `POST /api/inventory/adjust` | تسوية/تالف | admin, pharmacist, inventory_manager |
+| `POST /api/inventory/stocktake` | جرد فعلي | admin, pharmacist, inventory_manager |
+| `GET /api/expirations` | الصلاحيات (منتهي/حرج/تحذير/آمن) | أي مستخدم |
+| `POST /api/expirations/{batch_id}/action` | إتلاف أو رجوع للمورد | admin, pharmacist, inventory_manager |
+| `GET /api/suppliers` | قائمة الموردين | أي مستخدم |
+| `POST /api/suppliers` | إضافة مورد | admin, inventory_manager |
+| `PUT /api/suppliers/{id}` | تعديل مورد | admin, inventory_manager |
+| `POST /api/suppliers/{id}/deactivate` | إيقاف مورد (مرفوض لو عليه رصيد) | admin, inventory_manager |
+| `POST /api/suppliers/{id}/reactivate` | إعادة تفعيل مورد | admin, inventory_manager |
+| `GET /api/suppliers/{id}/payments` | سجل دفعات المورد | أي مستخدم |
+| `GET /api/suppliers/{id}/statement` | كشف حساب مورد (مشتريات/دفعات/رصيد) | أي مستخدم |
+| `GET /api/suppliers/{id}/price-history` | تاريخ أسعار المورد | أي مستخدم |
+| `GET /api/purchases/payables-aging` | مستحقات الموردين بالتأخير | admin, inventory_manager |
+| `POST /api/suppliers/payments` | تسجيل دفعة لمورد | admin, inventory_manager |
+| `GET /api/purchases` | أوامر الشراء | أي مستخدم |
+| `POST /api/purchases` | إنشاء أمر شراء | can_purchase (شوف الأدوار) |
+| `POST /api/purchases/{id}/receive` | استلام أمر شراء كتشغيلات FEFO | can_purchase |
+| `POST /api/purchases/{id}/cancel` | إلغاء أمر شراء | admin, inventory_manager |
+| `GET/POST/PUT /api/customers...` | العملاء والمرضى (الملاحظات السرية محمية بالدور) | أي مستخدم |
+| `GET/POST/PUT /api/drivers...` | السائقون | أي مستخدم |
+
+`can_purchase` = admin, shift_manager, pharmacist, inventory_manager، والـ assistant لو إعداد `assistant_can_purchase` شغال.
+
+## الإدارة (finance_api.py, users.py, attendance.py, branches.py, reports.py, notifications.py, backup_api.py, audit.py, settings_api.py)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/finance/summary` | P&L: إيراد، COGS، مصروفات، صافي ربح، مرتبات، حركة كاش | admin |
+| `POST/PUT/DELETE /api/finance/expenses...` | تسجيل/تعديل/حذف مصروف (مع audit) | admin |
+| `GET /api/users` | قائمة الموظفين | admin, shift_manager |
+| `PUT /api/users/{id}/permissions` | صلاحيات إضافية/ممنوعة لموظف | حق manage_staff |
+| `GET /api/reports/employee-sales` | تقرير مبيعات الموظفين | حق view_staff |
+| `POST /api/users` | إضافة موظف | admin |
+| `PUT /api/users/{id}` | تعديل/تعطيل موظف | admin |
+| `GET /api/attendance` | سجل الحضور | أي مستخدم (المحتوى حسب الدور) |
+| `GET /api/attendance/me` | حضوري أنا | أي مستخدم |
+| `POST /api/attendance/toggle` | check-in / check-out | أي مستخدم |
+| `GET /api/attendance/report` | تقرير حضور شهري: ساعات، تأخير، انصراف مبكر، غياب (`month=YYYY-MM`، سماحية `grace` بالدقائق) | أي مستخدم (المالك: كل الفروع، مدير الشيفت: فرعه) |
+| `GET /api/reports/analytics` | تقارير تحليلية | admin, pharmacist, inventory_manager |
+| `GET /api/reports/export` | تصدير PDF/Excel | admin, pharmacist, inventory_manager |
+| `GET /api/notifications` + قراءة | التنبيهات | أي مستخدم |
+| `GET /api/branches` | قائمة الفروع | أي مستخدم |
+| `POST /api/branches` | إضافة فرع | admin |
+| `GET/POST /api/branches/transfers` | تحويلات مخزون بين الفروع (FEFO) | عرض: أي مستخدم، إنشاء: admin, inventory_manager, pharmacist |
+| `GET /api/security/audit-logs` | سجل التدقيق (فلاتر: `group`, `username`, نص، فترة، خطورة، `before_id`) | admin |
+| `GET/POST /api/security/backups...` | النسخ الاحتياطي والاسترجاع والتحميل | admin |
+| `GET /api/settings` | إعدادات الصيدلية | أي مستخدم |
+| `PUT /api/settings` | تعديل الإعدادات | admin |
+
+## الجلسات والجهاز المشترك (sessions + auth)
+
+شغالة بس لما `shared_device_mode` يكون مفعّل. التفاصيل الكاملة في `docs/shared-device-sessions-contract.md` ودليل المستخدم `docs/shared-device-mode.md`.
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `POST /api/auth/login` | الدخول بيفتح جلسة شغل وبيرجع `session` مع الـ token | عام (مع throttle) |
+| `POST /api/auth/logout` | قفل الجلسة الحالية (انصراف) | أي مستخدم |
+| `POST /api/auth/switch` | تبديل سريع لمستخدم تاني على نفس الجهاز (PIN/كلمة سر + rate limit) | عام على الجهاز |
+| `PUT /api/auth/pin` + `DELETE /api/auth/pin/{user_id}` | تعيين/حذف الـ PIN | المستخدم نفسه / المالك |
+| `GET /api/auth/switch-roster` | قائمة المستخدمين اللي يتبدلوا على الجهاز | عام على الجهاز |
+| `POST /api/sessions/heartbeat` | تحديث آخر نشاط (كل ~30 ثانية من الواجهة) | أي مستخدم |
+| `POST /api/sessions/lock` + `/unlock` | قفل/فتح الجلسة (الخمول أو يدوي) | أي مستخدم |
+| `GET /api/sessions/current` | مين شغال دلوقتي (المحتوى حسب الدور) | أي مستخدم |
+| `GET /api/sessions` | سجل الجلسات بالساعات (المالك الكل، مدير الشيفت فرعه، الباقي نفسه بس) | أي مستخدم |
+| `POST /api/sessions/{id}/correct` | تصحيح نهاية جلسة منسية بوقت محدد (متسجل في الـ audit) | admin, shift_manager |
+
+## الشيفتات (shifts.py)
+
+شوف `docs/shifts-and-drawer.md` للتفاصيل الكاملة.
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/shifts/current` | الشيفت المفتوح | أي مستخدم (الأرقام حسب الدور) |
+| `POST /api/shifts/open` | فتح | admin, shift_manager, pharmacist |
+| `POST /api/shifts/{id}/close` | قفل (blind) | admin, shift_manager, pharmacist |
+| `GET /api/shifts` | السجل | أي مستخدم |
+| `POST /api/shifts/{id}/reopen` | إعادة فتح بسبب مكتوب | admin بس |
+
+## صحة النظام
+
+| Method & Path | الوصف |
+| --- | --- |
+| `GET /api/health` | فحص حالة بسيط من غير مصادقة |
+
+## إضافات لاحقة (#42 - #80)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `POST/GET/DELETE /api/leaves` | سجل الإجازات | حق `view_staff` / `manage_staff` |
+| `PUT /api/attendance/{id}` | تصحيح حضور/انصراف مسجل (مع audit) | `manage_staff` |
+| `GET /api/attendance/daily` / `review` | ساعات كل شخص يوميا، ومراجعة تسجيلات الخروج المنسية | حسب الدور |
+| `GET /api/reports/branch-comparison` | مقارنة الفروع | admin |
+| `GET /api/reports/analytics` | بيقبل `date_from` و `date_to` ويرجع مقارنة بالفترة السابقة | admin, pharmacist, inventory_manager |
+| `GET /api/reports/export` | `report_type` بقى فيه `attendance`, `purchases`, `daily_profit`, `payables_aging`، و `lang=ar|en` | حسب النوع |
+| `POST /api/suppliers/{id}/returns` | مرتجع لمورد بإشعار دائن | admin, inventory_manager |
+| `GET /api/suppliers/{id}/returnable-batches` | التشغيلات اللي ينفع ترجع للمورد | admin, inventory_manager |
+| `POST /api/shifts/{id}/handover` | تسليم الدرج (blind) | المسؤول عن الشيفت |
+| `PUT /api/auth/pin` / `GET /api/auth/switch-roster` / `POST /api/auth/switch` | PIN وتبديل المستخدم السريع | أي مستخدم |
+| `POST /api/security/restore/{filename}` | لازم body فيه `confirm` باسم الملف | admin |
+
+## إضافات (#81 - #155)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `POST /api/auth/logout` | إنهاء جلسة العمل | أي مستخدم |
+| `/api/sessions/{heartbeat,lock,unlock,current,close}` و `GET /api/sessions` | جلسات العمل (وضع الجهاز المشترك) | أي مستخدم |
+| `GET /api/attendance/on-now` | مين شغال دلوقتي | `view_staff` |
+| `GET /api/reports/expiry-by-branch` | قيمة المنتهي والقريب من الانتهاء لكل فرع | admin, inventory_manager |
+| `GET /api/security/audit-logs/export` | تصدير سجل التدقيق CSV/Excel (وفلتر `branch_id`, `session_id`) | admin |
+| `GET/PUT /api/notifications/preferences` | كتم أنواع تنبيهات لنفسك | أي مستخدم |
+| `/api/advances` | سلف الموظفين وأقساطها | admin |
+| `report_type=notifications` في `/api/reports/export` | تصدير سجل التنبيهات | حسب الدور والفرع |
+
+ملاحظات: أخطاء 401 ممكن تكون `session_locked` (الشاشة مقفولة، ما تمسحش الـ token) أو `session_closed`. كتابة من شاشة مستخدم قديم بترجع 409 `active_user_mismatch`.
+
+## إضافات (#157 - #207)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/security/role-matrix` | مصفوفة الأدوار والصفحات والقدرات من القواعد الحية | admin |
+| `POST /api/advances/settle` | تسوية أقساط السلف بعد المرتبات (`period`) | admin |
+| `GET/POST /api/rota`، `PUT/DELETE /api/rota/{id}` | جدول المناوبات الأسبوعي (تداخل = 409) | admin |
+| `GET /api/rota/mine` | مناوباتي | أي مستخدم |
+| `GET /api/branches/transfers` | بيرجع تحويلات فرع المستخدم بس لغير المالك | أي مستخدم |
+| `GET /api/health` | بيفحص قاعدة البيانات فعلا | عام |
+
+أخطاء 422 بترجع `detail` نص عربي و`errors` (الحقل، النوع، الرسالة). ومن #326: هيدر `Accept-Language: ar|en` بيختار لغة `detail` في راوترات المالك لكل طلب (الواجهة بتبعته حسب لغة التطبيق) — التفاصيل في `docs/backend-i18n-handoff.md`.
+
+## إضافات (#208 - #254)
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/setup/state` / `POST /api/setup/bootstrap` | معالج الإعداد الأول (مرة واحدة على قاعدة فاضية) | عام |
+| `POST /api/admin/reset-demo-data` | استعادة بيانات الديمو (403 لو الديمو مقفول) | admin |
+| `PUT /api/payroll/bonus` | بونص شهري يدوي | admin |
+| `GET /api/payroll/payslips` | قسيمة مرتب PDF أو `fmt=xlsx` | admin |
+| `GET /api/users/{id}/salary-history` | تاريخ المرتب | admin |
+| `POST /api/rota/copy` / `POST /api/rota/sync-weekly-off` / `GET /api/rota/compare` | نسخ الجدول، مزامنة يوم الراحة، الجدول مقابل الفعلي | admin |
+| `POST /api/shifts/{id}/cash-out`, `GET .../cash-out-requests` | مصروف من الدرج وطلبات الموافقة | أي دور شغال |
+| `POST /api/cash-out-requests/{id}/approve` / `reject`، `DELETE /api/cash-out-requests/{id}` | موافقة/رفض/إلغاء | admin، والطالب يلغي طلبه |
+| `GET /api/shifts/{id}/summary` | ملخص قفل A4 (شيفت مقفول) | admin |
+| `GET /api/finance/daily-closing` (+ `/export`) | إقفال اليوم | admin |
+| `GET /api/reports/profit-loss` (+ `/export`) | أرباح وخسائر شهرية | admin |
+| `GET /api/kpi/owner` | مؤشرات المالك | admin |
+| `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة. التعديل بيقبل `If-Match` ويرجع 412 لو الفرع اتغيّر من حد تاني (`docs/concurrency-lost-updates.md`) | admin |
+
+## إضافات (#255 - )
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/kpi/owner-digest` | موجز المالك اليومي/الأسبوعي: مبيعات ومقارنة، فرق الدرج، نواقص، صلاحيات، موافقات معلقة (`period=daily|weekly`) | admin |
+| `GET /api/admin/system-status` | صحة النظام: حجم القاعدة، آخر نسخة احتياطية، أخطاء آخر 24 ساعة، حالة الـ migrations | admin |
+| `GET /api/admin/diagnostics` | ملف JSON واحد للدعم الفني: إصدارات، إعدادات من غير أسرار، آخر نسخة احتياطية، آخر أخطاء السيرفر، ملخص فحص سلامة البيانات (docs/diagnostics-bundle.md) | admin |
+| `GET /api/admin/first-day` | قايمة تجهيز أول يوم للمالك (كلمة السر، مفتاح التشفير، نسخة احتياطية، فحص الاسترجاع، الفروع، الموظفين). قراءة فقط (docs/go-live-readiness.md) | admin |
+| `GET /api/admin/data-integrity` | فحص سلامة البيانات (قراءة فقط): يرجّع أعداد وأمثلة IDs للصفوف المشبوهة | admin |
+| `GET /api/admin/export/full` | تصدير كل البيانات ZIP (CSV + manifest)، الاستيراد بسكريبت `import_export_zip.py` | admin |
+| `GET /api/payroll/locks` | الشهور المقفولة (شهر، وقت القفل، مين قفله، ملاحظة) | admin |
+| `POST /api/payroll/lock` | قفل شهر رواتب خلص: 409 `month_not_finished` للشهر الحالي أو اللي جاي، و409 `payroll_month_locked` لو مقفول قبله | admin |
+| `POST /api/payroll/unlock` | فتح شهر مقفول بسبب مكتوب إجباري (422 `reason_required`، و404 `not_locked`) | admin |
+
+## إضافات لم تكن موثّقة (راجعتها مقابل الكود)
+
+الجدول ده بيغطي المسارات الموجودة في الـ OpenAPI وما كانتش مذكورة فوق. الصلاحية مأخوذة من الكود نفسه (`backend/app/routers/`).
+
+| Method & Path | الوصف | الصلاحية |
+| --- | --- | --- |
+| `GET /api/advances/balances` | المتبقي على كل موظف عليه سلفة نشطة | admin |
+| `POST /api/advances/{advance_id}/cancel` | إلغاء سلفة | admin |
+| `POST /api/advances/{advance_id}/skip` | تأجيل قسط | admin |
+| `GET /api/attendance/review` | الجلسات اللي النظام قفلها كنسيان تسجيل خروج، لتصحيحها | حق view_staff |
+| `POST /api/cash-out-requests/{request_id}/reject` | رفض طلب دفعة من الدرج (المالك بس يقرر) | admin |
+| `GET /api/shifts/{shift_id}/cash-out-requests` | طلبات الدفع من درج الشيفت | أي مستخدم |
+| `DELETE /api/shifts/{shift_id}/cash-out/{expense_id}` | إلغاء دفعة درج والشيفت لسه مفتوح | اللي سجّلها أو المالك |
+| `PUT /api/customers/{customer_id}` | تعديل عميل (`If-Match`؛ رصيد الدين للمالك والصيدلي بس) | أي مستخدم (الدين: admin, pharmacist) |
+| `GET /api/customers/{customer_id}/purchases` | مشتريات عميل | أي مستخدم |
+| `PUT /api/drivers/{driver_id}` | تعديل سائق | admin, pharmacist |
+| `PUT/DELETE /api/finance/expenses/{expense_id}` | تعديل/حذف مصروف (`If-Match` على التعديل) | حق finance |
+| `GET /api/finance/daily-closing/export` | تصدير تقفيل اليوم (محكوم بحد التصدير) | admin |
+| `DELETE /api/leaves/{leave_id}` | حذف إجازة | حق manage_staff |
+| `POST /api/notifications/read-all` و `POST /api/notifications/{notif_id}/read` | تعليم التنبيهات كمقروءة | أي مستخدم |
+| `POST /api/notifications/scan` | تشغيل قواعد التنبيه دلوقتي (نواقص، صلاحية، مستحقات، فرق درج) | admin, pharmacist, inventory_manager |
+| `GET /api/reports/product-movement` | الأكتر مبيعا والراكد في آخر N يوم (`days`، `limit`، `branch_id`) | admin, pharmacist, inventory_manager |
+| `GET /api/reports/profit-loss/export` | تصدير الأرباح والخسائر PDF/Excel (محكوم بحد التصدير) | نفس صلاحية التقرير نفسه |
+| `POST /api/security/backup` | إنشاء نسخة احتياطية | admin |
+| `GET /api/security/backup/download/{filename}` | تحميل نسخة | admin |
+| `POST /api/security/restore/{filename}/dry-run` | فحص نسخة كما لو هتتسترجع، من غير ما يتلمس الداتا الحية | admin |
+| `POST /api/sessions/unlock` | نفس الشخص يفتح جلسة مقفولة بالـ token القديم + كلمة السر/PIN ويطلع بجلسة جديدة | صاحب الجلسة |
+| `GET /api/suppliers/{supplier_id}/credit-notes` | إشعارات دائن المورد (فلوس الموردين للمالك بس) | admin |
+
+## شكل الخطأ الموحّد وأكواد الأخطاء (Error envelope)
+
+كل رد خطأ من الباك إند (route, validation, تعارض قاعدة بيانات, middleware, خطأ 500) بنفس الشكل، ومبني من دالة واحدة `error_body` في `backend/app/core/errors.py`:
+
+```json
+{"detail": "Shift not found.", "code": "shift_not_found", "request_id": "0c3e5ad1a76d437d"}
+```
+
+| الحقل | المعنى |
+| --- | --- |
+| `detail` | نص مقروء (إنجليزي افتراضي، عربي لو الطلب فيه `X-UI-Lang: ar`). الواجهة بتعرضه زي ما هو. النصوص اللي هي كود قديم (`session_locked`, `payroll_month_locked`...) مش اتغيرت. |
+| `code` | معرّف ثابت للآلة. الواجهة والتكاملات بتتفرع على `code` مش على صياغة `detail`. بيتغيّر؟ لأ، بعد ما يتنشر ثابت. |
+| `request_id` | نفس `X-Request-ID` علشان نلاقي الطلب في لوج السيرفر. |
+| `errors` | قائمة حقول (field, type, message) في 422 بس. |
+
+طريقة تحديد `code`: (1) `ApiError(status, "code", detail)` صريح من الـ services، (2) لو الـ `detail` نفسه كود (`reason_required: ...`) يبقى الكود هو أول كلمة، (3) غير كده كود عام حسب حالة HTTP. عناوين `detail` الأخرى (مثلا dict في استيراد الكتالوج `{"code", "message"}`) بتحتفظ بالكود بتاعها.
+
+### أكواد عامة حسب حالة HTTP
+
+| الحالة | `code` |
+| --- | --- |
+| 400 | `bad_request` |
+| 401 | `unauthorized` |
+| 402 | `payment_required` |
+| 403 | `forbidden` |
+| 404 | `not_found` |
+| 405 | `method_not_allowed` |
+| 406 | `not_acceptable` |
+| 408 | `request_timeout` |
+| 409 | `conflict` |
+| 410 | `gone` |
+| 412 | `precondition_failed` |
+| 413 | `payload_too_large` |
+| 415 | `unsupported_media_type` |
+| 422 | `validation_error` |
+| 423 | `locked` |
+| 428 | `precondition_required` |
+| 429 | `rate_limited` |
+| 500 | `internal_error` |
+| 501 | `not_implemented` |
+| 503 | `service_unavailable` |
+
+### أكواد محددة (raise من الـ services)
+
+القائمة الرسمية في `backend/app/core/error_codes.py`؛ `tests/test_error_envelope.py` بيفشل لو كود اتعمله raise ومش في الجدول، أو لو كود مش متوثق هنا.
+
+**envelope**
+
+| `code` | المعنى |
+| --- | --- |
+| `validation_error` | Request body, query or path failed validation (see `errors`). |
+| `conflict_concurrent_change` | A unique/foreign-key conflict from two racing requests (409). |
+| `database_unavailable` | The database cannot be reached (503, Retry-After set). |
+| `internal_error` | Unhandled server error (500). The traceback stays in the server log. |
+| `idempotency_key_invalid` | Idempotency-Key header is malformed (422). |
+| `idempotency_key_reused` | Idempotency-Key reused with a different request body (422). |
+| `idempotency_request_in_progress` | Another request with the same Idempotency-Key is still running (409). |
+| `active_user_mismatch` | The screen belongs to a different signed-in user than the session header (409). |
+| `page_forbidden` | The role has no access to this menu page (403). |
+| `branch_forbidden` | The user may only work in their own branch (403). |
+| `branch_invalid` | Branch is unknown or inactive (400). |
+| `branch_not_found` | No such branch. |
+| `branch_code_taken` | The branch code is already used (400). |
+| `branch_changed_elsewhere` | The branch was edited by someone else (412, ETag mismatch). |
+| `branch_main_cannot_deactivate` | The main branch cannot be deactivated (400). |
+| `branch_last_active` | The last active branch cannot be deactivated (400). |
+| `branch_has_staff` | The branch still has active staff (400). |
+| `branch_has_stock` | The branch still has stock (400). |
+| `transfer_same_branch` | A transfer needs two different branches (400). |
+| `transfer_branch_inactive` | A transfer cannot start or end at a deactivated branch (400). |
+| `record_not_found` | The record does not exist or does not belong to this shift/branch (404). |
+| `amount_too_small` | Amount is below 0.01 (400). |
+| `reason_required` | A written reason is required, for example when the drawer count differs (409). |
+
+**shifts and drawer**
+
+| `code` | المعنى |
+| --- | --- |
+| `shift_not_found` | No such shift (404). |
+| `shift_closed` | The shift is already closed (400). |
+| `shift_not_closed` | The operation needs a closed shift (400). |
+| `shift_wrong_branch` | The shift belongs to another branch (403). |
+| `shift_already_open` | The branch already has an open shift (400). |
+| `shift_open_forbidden` | The role may not open a shift (403). |
+| `shift_close_forbidden` | The user may not close the shift (403). |
+| `shift_owner_only` | Only the owner may do this on a shift (403). |
+| `shift_corrections_forbidden` | The user may not see shift corrections (403). |
+| `correction_type_invalid` | Unknown correction type (400). |
+| `correction_reason_required` | A correction needs a reason of at least 3 characters (400). |
+| `drawer_forbidden` | The user may not hand over the drawer or record drawer payments (403). |
+| `drawer_not_responsible` | Only the person responsible for the drawer can hand it over (403). |
+| `handover_same_user` | A drawer cannot be handed to the same person (400). |
+| `staff_not_found` | Unknown or unavailable staff member (400). |
+| `staff_inactive` | Staff member is deactivated (400). |
+| `staff_wrong_branch` | Staff member belongs to another branch (400). |
+| `staff_in_open_shift` | Staff member is already in another open shift (400). |
+| `staff_cannot_hold_drawer` | Staff member's role cannot be responsible for a drawer (400). |
+| `cash_out_category_invalid` | Unknown cash-out category (400). |
+| `cash_out_not_in_shift` | The payment does not belong to the open shift (400). |
+| `cash_out_cancel_forbidden` | Only the requester or the owner can cancel (403). |
+| `cash_out_decide_forbidden` | Only the owner approves or rejects drawer payments (403). |
+| `cash_out_request_decided` | The cash-out request was already decided (400). |
+| `cash_out_request_not_found` | No such cash-out request (404). |
+
+**purchasing and suppliers**
+
+| `code` | المعنى |
+| --- | --- |
+| `purchasing_forbidden` | The user may not create or receive purchase orders (403). |
+| `purchase_order_not_found` | No such purchase order (404). |
+| `po_empty` | A purchase order needs at least one item (400). |
+| `po_receive_empty` | Receiving needs at least one item (400). |
+| `po_status_invalid` | The order status does not allow receiving (400). |
+| `po_item_not_found` | No such purchase order item (404). |
+| `po_receive_exceeds_remaining` | Received quantity is more than what is still on order (400). |
+| `po_already_cancelled` | The order is already cancelled (400). |
+| `po_has_payments` | The order has payments, return the goods instead (409). |
+| `po_stock_moved` | Received stock was already sold or moved (400). |
+| `po_wrong_supplier` | The order belongs to a different supplier (400). |
+| `po_nothing_received` | Nothing was received on the order, so it cannot be paid (400). |
+| `batch_expired` | The batch is already expired (400). |
+| `batch_dates_invalid` | Expiry date must be after manufacture date (400). |
+| `batch_number_required` | Batch number is empty (400). |
+| `batch_duplicate` | The batch number already exists for this medicine and branch (400). |
+| `batch_not_found` | No such batch (404). |
+| `batch_mismatch` | The batch does not belong to that medicine and branch (400). |
+| `batch_not_active` | The batch is expired, disposed or returned (400). |
+| `batch_empty` | The batch has no stock (400). |
+| `batch_wrong_supplier` | The batch was not supplied by this supplier (400). |
+| `batch_not_returnable` | Only active batches can be returned to a supplier (400). |
+| `batch_quantity_insufficient` | Fewer units in stock than the return asks for (400). |
+| `supplier_not_found` | No such supplier (404). |
+| `supplier_already_active` | The supplier is already active (400). |
+| `supplier_already_inactive` | The supplier is already deactivated (400). |
+| `supplier_has_balance` | Settle the outstanding balance before deactivating (400). |
+| `supplier_no_balance` | The supplier has no outstanding balance to pay (400). |
+| `supplier_changed_elsewhere` | The supplier was edited by someone else (412, ETag mismatch). |
+| `payment_amount_too_small` | Supplier payment is below 0.01 EGP (400). |
+| `payment_exceeds_balance` | Payment is more than the supplier balance due (400). |
+| `payment_exceeds_po_balance` | Payment is more than what is still owed on the order (400). |
+
+**stock**
+
+| `code` | المعنى |
+| --- | --- |
+| `movement_type_invalid` | Unsupported stock movement type (400). |
+| `stock_insufficient` | Not enough stock for the request (400). |
+| `stock_conflict` | A concurrent sale took the stock first (409). |
+
+**sales**
+
+| `code` | المعنى |
+| --- | --- |
+| `sale_cart_empty` | The cart is empty (400). |
+| `sale_duplicate_line` | A medicine appears twice in the same unit on the invoice (400). |
+| `payment_method_invalid` | Unsupported payment method (400). |
+| `payment_insufficient` | Amount paid is less than the total (400). |
+| `credit_needs_customer` | A credit sale needs a registered customer (400). |
+| `customer_not_found` | No such customer (404). |
+| `customer_phone_taken` | A customer with this phone number already exists (400). |
+| `customer_changed_elsewhere` | The customer was edited by someone else (412, ETag mismatch). |
+| `customer_debt_forbidden` | Only the owner or a pharmacist may change a customer debt balance (403). |
+| `driver_forbidden` | Only the owner or a pharmacist may manage drivers (403). |
+| `driver_name_required` | A driver needs a name of at least 2 characters (400). |
+| `driver_not_found` | No such driver (404). |
+| `loyalty_insufficient` | The customer has too few loyalty points (400). |
+| `medicine_not_found` | No such medicine (404). |
+| `quantity_invalid` | Quantity or unit is not valid for the medicine (400). |
+| `discount_exceeds_line` | Item discount is more than the line subtotal (400). |
+| `discount_exceeds_total` | Total discount is more than the invoice value (400). |
+| `discount_cap_cashier` | Cashier discount cap (10%) exceeded (403). |
+| `discount_needs_admin` | Discounts above the pharmacist cap (20%) need the owner (403). |
+| `delivery_driver_required` | A delivery sale needs a driver (400). |
+| `delivery_driver_invalid` | Driver is unknown or inactive (400). |
+| `delivery_address_required` | A delivery sale needs an address (400). |
+| `sale_not_found` | No such sale (404). |
+| `sale_has_returns` | The invoice already has returns, use a return for the rest (400). |
+| `sale_not_completed` | Only completed sales can be refunded (400). |
+| `return_item_not_on_invoice` | The item does not belong to the invoice being returned (400). |
+| `return_quantity_exceeds` | The quantity is more than what is left to return (400). |
+| `refund_method_invalid` | Refund method is not cash, card, instapay or wallet (400). |
+| `branch_required` | The request needs a branch and none was given (400). |
+| `refund_price_forbidden` | Only the owner or a pharmacist may change the refund price (403). |
+| `return_batch_required` | The medicine has no batch in the branch, give a batch number and expiry date (400). |
+
+**hr and analytics**
+
+| `code` | المعنى |
+| --- | --- |
+| `attendance_managed_by_sessions` | The row is mirrored from a work session, correct the session instead (409). |
+| `branch_missing` | No branch exists yet (400). |
+| `attendance_not_found` | No such attendance record (404). |
+| `check_in_required` | A check-in time is required (400). |
+| `attendance_time_future` | Attendance times cannot be in the future (400). |
+| `check_out_before_check_in` | Check-out must be after check-in (400). |
+| `attendance_day_mismatch` | Times must belong to the record's day (400). |
+| `attendance_report_forbidden` | The user may not use the attendance report or payroll action (403). |
+| `payroll_month_locked` | The payroll month is locked (409). |
+| `month_not_finished` | The month is not over yet (409). |
+| `not_locked` | The payroll month is not locked (404). |
+| `employee_not_found` | No such employee (404). |
+| `month_invalid` | Month is not YYYY-MM (422, or 400 on the report extras). |
+| `permission_required` | A named permission is required (403). |
+| `report_forbidden` | The role may not view this report (403). |
+| `report_owner_only` | Owner-only report (403). |
+| `expense_category_invalid` | Unknown expense category (400). |
+| `expense_date_future` | Expense date is in the future (400). |
+| `expense_not_found` | No such expense (404). |
+| `expense_changed_elsewhere` | The expense was edited by someone else (412, ETag mismatch). |
+| `expense_cash_over_limit` | Cash expense is above the approval limit, send it as a shift cash-out request (403). |
+| `branch_inactive` | The branch is deactivated and takes no new expenses or staff (400). |
+| `branch_unlinked` | The account is not linked to a branch (403). |
+| `shortage_status_invalid` | Unknown shortage status (400). |
+| `shortage_item_required` | A shortage needs an item name or a medicine (400). |
+| `shortage_not_found` | No such shortage request (404). |
+| `advance_not_found` | No such advance (404). |
+| `advance_amount_too_small` | The advance amount rounds to less than 0.01 (422). |
+| `advance_installments_too_many` | Too many installments for the amount, each must be at least 0.01 (422). |
+| `advance_not_active` | The advance is settled or cancelled (409). |
+| `advance_installment_not_found` | The advance has no installment in that month (404). |
+| `advance_month_already_skipped` | That month is already skipped (409). |
+| `rota_times_equal` | A rota slot cannot start and end at the same time (422). |
+| `rota_slot_overlap` | The slot overlaps another slot of the employee (409). |
+| `rota_slot_not_found` | No such rota slot (404). |
+| `rota_copy_target_invalid` | Copy needs a different employee or days of the same employee, not both (422). |
+| `rota_nothing_to_copy` | The source has no slots to copy (422). |
+| `rota_copy_days_required` | Copying days needs from_weekday and to_weekdays (422). |
+| `rota_copy_overlap` | The copy would overlap an existing slot, use replace (409). |
+| `rota_sync_not_possible` | The rota needs at least one slot and one free day to sync (422). |
+| `leave_kind_invalid` | Unknown leave kind (400). |
+| `leave_dates_invalid` | Leave end date is before the start date (400). |
+| `leave_permission_single_day` | A permission covers part of one day (400). |
+| `leave_hours_required` | A permission needs the excused hours (400). |
+| `leave_hours_not_allowed` | Hours only apply to permission leave (400). |
+| `leave_range_too_long` | The leave range is longer than the maximum (400). |
+| `leave_overlap` | The leave overlaps an existing leave of the employee (400). |
+| `leave_not_found` | No such leave record (404). |
+| `username_taken` | The username is already used (400). |
+| `role_invalid` | Unknown role (400). |
+| `owner_only` | Only the owner may do this (403). |
+| `user_not_found` | No such user account (404). |
+| `last_admin_required` | The change would leave no active admin or no admin with staff management (400). |
+| `self_role_change_forbidden` | A user cannot change their own role or deactivate themselves (400). |
+| `employment_dates_invalid` | Employment end or contract end is before the hire date (400). |
+| `user_changed_elsewhere` | The user was edited by someone else (412, ETag mismatch). |
+| `self_permission_change_forbidden` | A user cannot change their own permissions (400). |
+| `permission_key_invalid` | Unknown permission keys (400). |
+| `permission_grant_exceeds_own` | A user can only grant permissions they hold (403). |
+| `hours_forbidden` | The user may not see this person's hours (403). |
+| `session_not_found` | No such work session (404). |
+| `session_time_future` | Session times cannot be in the future (400). |
+| `session_end_before_start` | Session end must be after its start (400). |
+| `session_too_long` | A session cannot be longer than 24 hours (400). |
+| `session_overlap` | The corrected time overlaps another session of the same person (409). |
+| `account_deactivated` | The account is deactivated (403). |
+| `current_password_wrong` | The current password is wrong (400). |
+| `new_password_unchanged` | The new password equals the old one (400). |
+| `pin_invalid` | PIN must be 4 to 8 digits and not obvious (400). |
+| `pin_or_password_wrong` | Wrong PIN or password on a user switch (403). |
+| `already_signed_in` | Switch target is the signed-in user (400). |
+| `pin_or_password_required` | A PIN or password is required (400). |
+| `no_session` | The user has no open work session (409). |
+| `session_closed` | The work session was ended, sign in again (401). |
+| `session_locked` | The work session is locked (401). |
+| `unlock_forbidden` | Only the person who locked the session can unlock it (403). |
+| `setup_already_done` | First-run setup was already completed (409). |
+| `settings_invalid` | Setup settings failed validation (422). |
+| `demo_reset_unavailable` | Demo reset is not available on this server (403). |
+| `invalid_credentials` | Wrong username or password (401). |
+| `authentication_required` | No valid sign-in on the request (401). |
+| `user_inactive` | The user account is missing or deactivated (401). |
+| `session_expired` | The sign-in expired (401). |
+| `audit_group_invalid` | Unknown audit log group (400). |
+| `backup_source_missing` | The SQLite database file to back up was not found (404). |
+| `backup_failed` | Creating or restoring a backup failed on the server (500). |
+| `backup_not_found` | No such backup file (404). |
+| `backup_invalid` | The backup file failed its checks (400). |
+| `confirmation_required` | Restore needs the backup name sent back as confirmation (409). |
+| `backup_engine_mismatch` | The backup was made on a different database engine than the server runs (400). |
+| `pg_restore_missing` | pg_restore is not installed on the server (400). |
+| `muted_invalid` | Muted alert categories must be a list of known categories (422). |
+| `einvoice_invalid` | The receipt cannot be built, `detail.problems` lists why (422). |
+| `einvoice_conflict` | The receipt cannot be re-issued in its current state (409). |
+| `eptts_invalid` | The EPTTS request failed its checks (422). |
+| `purchasing_forbidden` | The user has no purchasing access (403). |
+| `date_range_invalid` | date_from is not before date_to (400). |
+| `date_range_too_long` | The report period is longer than 2 years (400). |
+| `export_rate_limited` | Too many exports in a short time (429, Retry-After set). |
+| `export_in_progress` | Another export is running right now (409). |
+| `login_throttled` | Too many failed sign-ins, wait (429, Retry-After set). |
+| `token_invalid` | The bearer token is malformed or has bad claims (401). |
+| `role_forbidden` | The user's role is not allowed on this route (403). |
