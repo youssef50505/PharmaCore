@@ -8,7 +8,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 import jwt
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Request, status
+from app.core.errors import ApiError
 from starlette.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.exc import IntegrityError
@@ -123,9 +124,9 @@ def check_login_rate_limit(key: str, free: int | None = None, base: int | None =
         wait = delay - max(0.0, now - row.last_failure)
         if wait > 0:
             secs = max(1, math.ceil(wait))
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Too many failed attempts. Try again in {secs} seconds.",
+            raise ApiError(
+                429, "login_throttled",
+                f"Too many failed attempts. Try again in {secs} seconds.",
                 headers={"Retry-After": str(secs)},
             )
 
@@ -284,9 +285,9 @@ def decode_token(token: str) -> dict:
     try:
         return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM], options=REQUIRED_CLAIMS)
     except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired. Please sign in again.")
+        raise ApiError(401, "session_expired", "Session expired. Please sign in again.")
     except jwt.InvalidTokenError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
+        raise ApiError(401, "token_invalid", "Invalid authentication token.")
 
 
 def _user_from_token(
@@ -296,7 +297,7 @@ def _user_from_token(
     request: Optional[Request] = None,
 ) -> User:
     if not credentials or not credentials.credentials:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
+        raise ApiError(401, "authentication_required", "Authentication required.")
     token_str = credentials.credentials
     cached = getattr(getattr(request, "state", None), "_auth_cache", None) if request is not None else None
     if cached is not None and cached[0] == id(db) and cached[1] == token_str:
@@ -310,17 +311,17 @@ def _user_from_token(
             try:
                 user_id = int(payload.get("sub") or 0)
             except (TypeError, ValueError):
-                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token.")
+                raise ApiError(401, "token_invalid", "Invalid authentication token.")
             user = db.query(User).filter(User.id == user_id, User.is_active == True).first()  # noqa: E712
             if user and request is not None:
                 request.state._auth_cache = (id(db), token_str, payload, user)
     if is_token_revoked(payload, db):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="session_closed")
+        raise ApiError(401, "session_closed", "session_closed")
     if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account not found or deactivated.")
+        raise ApiError(401, "user_inactive", "User account not found or deactivated.")
     # A password change bumps token_version, which ends every session started before it.
     if int(payload.get("tv") or 0) != int(user.token_version or 0):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired. Please sign in again.")
+        raise ApiError(401, "session_expired", "Session expired. Please sign in again.")
     if enforce_session_state and payload.get("sid"):
         from app.modules.auth.sessions import enforce_session
         enforce_session(db, int(payload["sid"]))
@@ -393,9 +394,9 @@ def require_roles(allowed_roles: Iterable[str]):
     def checker(request: Request, current_user: User = Depends(get_current_user)) -> User:
         if not (effective_roles(current_user) & allowed):
             log_denied(current_user, request, "role " + "/".join(sorted(allowed)))
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Permission denied. Required role: {', '.join(sorted(allowed))}",
+            raise ApiError(
+                403, "role_forbidden",
+                f"Permission denied. Required role: {', '.join(sorted(allowed))}",
             )
         return current_user
 
@@ -409,9 +410,9 @@ def require_capability(capability: str):
     def checker(request: Request, current_user: User = Depends(get_current_user)) -> User:
         if not permissions_for(current_user).get(capability, False):
             log_denied(current_user, request, "permission " + capability)
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Permission denied. Required permission: {capability}",
+            raise ApiError(
+                403, "permission_required",
+                f"Permission denied. Required permission: {capability}",
             )
         return current_user
 
@@ -483,9 +484,9 @@ async def branch_scope(request: Request, db: Session = Depends(get_db)):
         # Owner decision: a non-admin account without a branch is blocked, not
         # silently given access to every branch. He can still read his own session.
         if request.url.path not in ("/api/auth/me", "/api/auth/change-password"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="حسابك غير مرتبط بأي فرع. تواصل مع المالك لربط حسابك بفرع أولاً.",
+            raise ApiError(
+                403, "branch_unlinked",
+                "حسابك غير مرتبط بأي فرع. تواصل مع المالك لربط حسابك بفرع أولاً.",
             )
         return
     own = user.branch_id
@@ -500,7 +501,7 @@ async def branch_scope(request: Request, db: Session = Depends(get_db)):
     pairs = parse_qsl(request.scope.get("query_string", b"").decode(), keep_blank_values=True)
     for k, v in pairs:
         if k.endswith("branch_id") and v != "" and _bad(v):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only work in your own branch.")
+            raise ApiError(403, "branch_forbidden", "You can only work in your own branch.")
     if request.method == "GET" and not any(k == "branch_id" and v != "" for k, v in pairs):
         pairs = [(k, v) for k, v in pairs if k != "branch_id"] + [("branch_id", str(own))]
         request.scope["query_string"] = urlencode(pairs).encode()
@@ -515,4 +516,4 @@ async def branch_scope(request: Request, db: Session = Depends(get_db)):
         if isinstance(body, dict):
             for k, v in body.items():
                 if k.endswith("branch_id") and _bad(v):
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only work in your own branch.")
+                    raise ApiError(403, "branch_forbidden", "You can only work in your own branch.")
