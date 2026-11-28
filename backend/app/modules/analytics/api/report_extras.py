@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.monthcheck import check_year_month
 from app.modules.finance.accounting import pct_change, sale_effects, totals
+from app.core.errors import ApiError
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
 from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, User
@@ -32,12 +33,12 @@ EXPENSE_AR = {"salaries": "المرتبات", "rent": "الإيجار", "utiliti
 def _month_bounds(month: Optional[str]) -> tuple[date, date, str]:
     if month:
         if not re.fullmatch(r"\d{4}-\d{2}", month):
-            raise HTTPException(status_code=400, detail="month must look like 2026-11")
+            raise ApiError(400, "month_invalid", "month must look like 2026-11")
         y, m = int(month[:4]), int(month[5:])
         try:
             check_year_month(y, m)
         except HTTPException:
-            raise HTTPException(status_code=400, detail="month must look like 2026-11")
+            raise ApiError(400, "month_invalid", "month must look like 2026-11")
     else:
         t = clock.today()
         y, m = t.year, t.month
@@ -46,7 +47,7 @@ def _month_bounds(month: Optional[str]) -> tuple[date, date, str]:
 
 def _owner(user: User) -> None:
     if not can_see_profit(user):
-        raise HTTPException(status_code=403, detail="This report is for the owner only.")
+        raise ApiError(403, "report_owner_only", "This report is for the owner only.")
 
 
 def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int]) -> dict:
@@ -87,7 +88,7 @@ def profit_loss(
 ):
     _owner(current_user)
     if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
-        raise HTTPException(status_code=400, detail="Branch not found.")
+        raise ApiError(400, "branch_invalid", "Branch not found.")
     first, last, label = _month_bounds(month)
     cur = _pnl_numbers(db, first, last, branch_id)
     pfirst = (first - timedelta(days=1)).replace(day=1)
@@ -173,9 +174,9 @@ def product_movement(
 ):
     """Best sellers in the last N days, and slow movers: stocked products that did not sell in that window."""
     if not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
-        raise HTTPException(status_code=403, detail="Permission denied.")
+        raise ApiError(403, "report_forbidden", "Permission denied.")
     if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
-        raise HTTPException(status_code=400, detail="Branch not found.")
+        raise ApiError(400, "branch_invalid", "Branch not found.")
     show_cost = can_see_profit(current_user)
     since = datetime.combine(clock.today() - timedelta(days=days - 1), datetime.min.time())
 

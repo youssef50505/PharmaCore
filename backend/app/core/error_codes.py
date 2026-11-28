@@ -170,7 +170,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "month_not_finished": "The month is not over yet (409).",
     "not_locked": "The payroll month is not locked (404).",
     "employee_not_found": "No such employee (404).",
-    "month_invalid": "Month is not YYYY-MM (422).",
+    "month_invalid": "Month is not YYYY-MM (422, or 400 on the report extras).",
     "permission_required": "A named permission is required (403).",
     "report_forbidden": "The role may not view this report (403).",
     "report_owner_only": "Owner-only report (403).",
@@ -250,6 +250,10 @@ SPECIFIC_CODES: dict[str, str] = {
     "backup_engine_mismatch": "The backup was made on a different database engine than the server runs (400).",
     "pg_restore_missing": "pg_restore is not installed on the server (400).",
     "muted_invalid": "Muted alert categories must be a list of known categories (422).",
+    "einvoice_invalid": "The receipt cannot be built, `detail.problems` lists why (422).",
+    "einvoice_conflict": "The receipt cannot be re-issued in its current state (409).",
+    "eptts_invalid": "The EPTTS request failed its checks (422).",
+    "purchasing_forbidden": "The user has no purchasing access (403).",
 }
 
 _MACHINE_TOKEN = re.compile(r"^[a-z][a-z0-9_]*$")

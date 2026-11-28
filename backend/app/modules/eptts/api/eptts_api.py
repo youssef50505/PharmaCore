@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.errors import ApiError
 from app.core.database import get_db
 from app.core.permissions import is_owner
 from app.core.security import in_own_branch, require_roles
@@ -40,7 +41,7 @@ def _branch(current_user: User, branch_id: Optional[int]) -> Optional[int]:
     if is_owner(current_user.role):
         return branch_id
     if not current_user.branch_id:
-        raise HTTPException(status_code=403, detail="Your account is not linked to a branch.")
+        raise ApiError(403, "branch_unlinked", "Your account is not linked to a branch.")
     return current_user.branch_id
 
 
@@ -54,14 +55,14 @@ def check(payload: CheckIn, db: Session = Depends(get_db), current_user: User = 
 def record(sale_id: int, payload: PacksIn, db: Session = Depends(get_db), current_user: User = Depends(require_roles(ROLES))):
     sale = db.get(Sale, sale_id)
     if sale is None:
-        raise HTTPException(status_code=404, detail="Sale not found.")
+        raise ApiError(404, "sale_not_found", "Sale not found.")
     if not in_own_branch(current_user, sale.branch_id):
-        raise HTTPException(status_code=403, detail="You can only work in your own branch.")
+        raise ApiError(403, "branch_forbidden", "You can only work in your own branch.")
     try:
         rows = service.record_packs(db, sale_id, [p.model_dump() for p in payload.packs])
     except (Gs1Error, ValueError) as exc:
         db.rollback()
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise ApiError(422, "eptts_invalid", str(exc))
     return {"recorded": len(rows)}
 
 

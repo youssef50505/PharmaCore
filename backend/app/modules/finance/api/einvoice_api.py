@@ -5,10 +5,11 @@ import json
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.errors import ApiError
 from app.core.database import get_db
 from app.modules.finance.einvoice import ReceiptBuildError, build_sale_receipt, qr_content
 from app.models import EtaOutbox
@@ -31,9 +32,9 @@ def _resolve_branch(current_user: User, branch_id: Optional[int]) -> Optional[in
     if is_owner(current_user.role):
         return branch_id
     if not current_user.branch_id:
-        raise HTTPException(status_code=403, detail="Your account is not linked to a branch.")
+        raise ApiError(403, "branch_unlinked", "Your account is not linked to a branch.")
     if branch_id is not None and branch_id != current_user.branch_id:
-        raise HTTPException(status_code=403, detail="You can only work in your own branch.")
+        raise ApiError(403, "branch_forbidden", "You can only work in your own branch.")
     return current_user.branch_id
 
 
@@ -73,7 +74,7 @@ def get_einvoice_status(
 
 def _owner_only(current_user: User) -> None:
     if not is_owner(current_user.role):
-        raise HTTPException(status_code=403, detail="Only the owner can do this.")
+        raise ApiError(403, "owner_only", "Only the owner can do this.")
 
 
 @router.get("/api/einvoice/queue")
@@ -115,9 +116,9 @@ def reissue_receipt(
     try:
         row = reissue(db, outbox_id)
     except ReceiptBuildError as exc:
-        raise HTTPException(status_code=422, detail={"problems": exc.problems})
+        raise ApiError(422, "einvoice_invalid", {"problems": exc.problems})
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+        raise ApiError(409, "einvoice_conflict", str(exc))
     return {"id": row.id, "uuid": row.uuid, "status": row.status}
 
 
@@ -149,9 +150,9 @@ def get_sale_einvoice_payload(
         .first()
     )
     if not sale:
-        raise HTTPException(status_code=404, detail="Sale not found.")
+        raise ApiError(404, "sale_not_found", "Sale not found.")
     if not in_own_branch(current_user, sale.branch_id):
-        raise HTTPException(status_code=403, detail="You can only work in your own branch.")
+        raise ApiError(403, "branch_forbidden", "You can only work in your own branch.")
 
     settings = get_settings_dict(db)
     cfg = load_config(settings, sale.branch)
