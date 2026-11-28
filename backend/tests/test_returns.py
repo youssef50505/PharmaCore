@@ -131,6 +131,46 @@ class ReturnTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(self.call("delivery", "GET", "/api/returns").status_code, 403)
 
+    def test_fully_refunded_sale_does_not_create_invoice_less_return_capacity(self):
+        # A fully refunded invoice has already restored its stock; it must not authorize
+        # a second, invoice-less refund for the same units.
+        db = SessionLocal()
+        try:
+            med = Medicine(
+                name_en="Fully Refunded Return Guard", name_ar="حماية المرتجع المسترد بالكامل",
+                barcode="RET-FULL-REFUND-001", purchase_price=10.0, selling_price=20.0,
+                min_stock=0, requires_prescription=False, strips_per_box=1, tablets_per_strip=10,
+            )
+            db.add(med)
+            db.flush()
+            batch = MedicineBatch(
+                medicine_id=med.id, branch_id=self.branch, batch_number="RET-FULL-REFUND-BATCH",
+                expiry_date=clock_today() + timedelta(days=300), quantity=10, initial_quantity=10,
+                loose_units=0, purchase_price=10.0, status="active",
+            )
+            db.add(batch)
+            db.commit()
+            medicine_id, batch_id = med.id, batch.id
+        finally:
+            db.close()
+
+        sale = self.call("assistant", "POST", "/api/sales", {
+            "branch_id": self.branch,
+            "items": [{"medicine_id": medicine_id, "quantity": 1, "unit": "box"}],
+            "payment_method": "cash",
+            "amount_paid": 100000,
+        })
+        self.assertEqual(sale.status_code, 200, sale.text)
+        refunded = self.call("admin", "POST", f"/api/sales/{sale.json()['id']}/refund")
+        self.assertEqual(refunded.status_code, 200, refunded.text)
+
+        duplicate = self.call("assistant", "POST", "/api/returns", {
+            "items": [{"medicine_id": medicine_id, "quantity": 1, "batch_id": batch_id}],
+            "refund_method": "cash",
+        })
+        self.assertEqual(duplicate.status_code, 400, duplicate.text)
+        self.assertEqual(self.batch_qty(batch_id), 10)
+
     def test_return_invoice_without_old_sale(self):
         # An open shift so the drawer is counted.
         if self.call("admin", "GET", "/api/shifts/current").json().get("shift") is None:
