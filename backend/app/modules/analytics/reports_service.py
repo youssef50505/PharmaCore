@@ -245,7 +245,8 @@ def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], d
         q = q.filter(Sale.branch_id == branch_id)
     if user_id:
         q = q.filter(Sale.cashier_id == user_id)
-    sales = q.all()
+    # columns only (whole Sale objects were the cost at 50k+ invoices a month)
+    sales = q.with_entities(Sale.id, Sale.cashier_id, Sale.status, Sale.total_amount, Sale.discount_amount).all()
 
     rows: dict = {}
     for s in sales:
@@ -262,12 +263,15 @@ def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], d
             r["refunds_total"] += D(s.total_amount)
 
     # partial returns on invoices that are still open count as refunds too
-    open_ids = {s.id: s.cashier_id for s in sales if s.status == "completed"}
-    if open_ids:
-        for ret in db.query(SaleReturn).filter(SaleReturn.sale_id.in_(list(open_ids))).all():
-            r = rows[open_ids[ret.sale_id]]
-            r["refunds_count"] += 1
-            r["refunds_total"] += D(ret.refund_amount)
+    # Joined to the same sales filter instead of an IN list of every sale id: SQLite refuses more than
+    # 32,766 bound values, and a busy month has more completed invoices than that.
+    open_q = q.filter(Sale.status == "completed").with_entities(Sale.id.label("sid"), Sale.cashier_id.label("cid")).subquery()
+    for refund_amount, cid in (
+        db.query(SaleReturn.refund_amount, open_q.c.cid).join(open_q, open_q.c.sid == SaleReturn.sale_id).all()
+    ):
+        r = rows[cid]
+        r["refunds_count"] += 1
+        r["refunds_total"] += D(refund_amount)
 
     # return invoices without an old sale count for the employee who made them
     loose = db.query(SaleReturn).filter(
