@@ -487,6 +487,7 @@
 | `pin_or_password_required` | A PIN or password is required (400). |
 | `no_session` | The user has no open work session (409). |
 | `session_closed` | The work session was ended, sign in again (401). |
+| `session_user_mismatch` | The work session does not belong to the authenticated user (401). |
 | `session_locked` | The work session is locked (401). |
 | `unlock_forbidden` | Only the person who locked the session can unlock it (403). |
 | `setup_already_done` | First-run setup was already completed (409). |
