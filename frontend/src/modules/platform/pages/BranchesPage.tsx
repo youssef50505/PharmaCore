@@ -92,7 +92,7 @@ export const BranchesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'فروع الصيدلية والمقارنة' : 'Pharmacy Branches & Performance'}</h3>
           <p className="text-xs text-slate-500">{lang === 'ar' ? 'قاعدة بيانات مركزية مع مخزون FEFO مستقل لكل فرع' : 'Centralized database with isolated per-branch FEFO inventories'}</p>
@@ -100,7 +100,7 @@ export const BranchesPage: React.FC = () => {
         {user?.role === 'admin' && (
           <button
             onClick={() => setBranchModal(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             {lang === 'ar' ? 'إضافة فرع' : 'Add Branch'}
@@ -109,7 +109,7 @@ export const BranchesPage: React.FC = () => {
       </div>
 
       {/* Branch Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {branches.map((b) => (
           <div key={b.id} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
             <div className="flex items-start justify-between">

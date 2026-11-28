@@ -378,13 +378,13 @@ export const EmployeesPage: React.FC = () => {
     <div className="space-y-6">
       {err && <LoadError onRetry={retry} />}
       {!err && loading && <SkeletonList label={ar ? 'جاري تحميل فريق العمل' : 'Loading staff'} />}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="font-bold text-slate-900">{ar ? 'فريق العمل والصلاحيات' : 'Employees & Role-Based Access'}</h3>
           <p className="text-xs text-slate-500">{ar ? 'الموظفين مقسمين حسب الوظيفة، وكل وظيفة ليها صلاحيات محددة' : 'Staff grouped by role. Each role has its own limits.'}</p>
         </div>
         {isAdmin && (
-          <button onClick={() => setModalOpen(true)} className="inline-flex items-center gap-1.5 px-4 py-2 max-lg:min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+          <button onClick={() => setModalOpen(true)} className="inline-flex items-center gap-1.5 px-4 py-2 max-lg:min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0">
             <Plus className="w-4 h-4" />
             {ar ? 'إضافة موظف' : 'Add Employee'}
           </button>
@@ -408,35 +408,35 @@ export const EmployeesPage: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {list.map((u) => (
                     <tr key={u.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3">
-                        <div className="font-bold text-slate-900">{pick(u.full_name_en, u.full_name_ar)}</div>
-                        <div className="text-xs font-mono text-slate-500 whitespace-nowrap">@{u.username} • {u.phone}</div>
+                      <td className="px-3 py-2.5">
+                        <div className="font-bold text-slate-900 whitespace-nowrap">{pick(u.full_name_en, u.full_name_ar)}</div>
+                        <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap">@{u.username} • {u.phone}</div>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-2.5">
                         {roleSelect(u)}
-                        <div className="text-[11px] text-slate-500 mt-0.5">{pick(u.branch_name_en, u.branch_name_ar)}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 whitespace-nowrap">{pick(u.branch_name_en, u.branch_name_ar)}</div>
                         {u.needs_branch && (
                           <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
                             ⚠ {ar ? 'بدون فرع - اربطه بفرع' : 'No branch - assign one'}
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-600">
-                        <div>{u.shift_schedule}</div>
+                      <td className="px-3 py-2.5 text-xs text-slate-600">
+                        <div className="whitespace-nowrap text-[11px]">{u.shift_schedule}</div>
                         <select
                           value={u.weekly_off || 'Friday'}
                           disabled={!isAdmin}
                           onChange={(e) => update(u, { weekly_off: e.target.value }, ar ? 'تم تحديث الإجازة' : 'Day off updated')}
                           title={ar ? 'الإجازة الأسبوعية' : 'Weekly day off'}
                           aria-label={`${ar ? 'الإجازة الأسبوعية' : 'Weekly day off'} ${u.username}`}
-                          className="max-lg:min-h-[44px] mt-0.5 px-1.5 py-0.5 min-h-10 rounded-lg border border-slate-200 bg-white text-[11px] disabled:opacity-70"
+                          className="max-lg:min-h-[44px] mt-0.5 px-1.5 py-0.5 min-h-9 rounded-lg border border-slate-200 bg-white text-[11px] disabled:opacity-70"
                         >
                           {WEEK_DAYS.map((d) => <option key={d.en} value={d.en}>{ar ? `الإجازة: ${d.ar}` : `Off: ${d.en}`}</option>)}
                         </select>
                       </td>
                       {isAdmin && (
-                        <td className="px-4 py-3 text-end text-xs font-semibold">
-                          <div>{money(u.salary)}</div>
+                        <td className="px-3 py-2.5 text-end text-xs font-semibold">
+                          <div className="whitespace-nowrap tabular-nums">{money(u.salary)}</div>
                           <div className="flex flex-wrap items-center justify-end gap-1 mt-1 font-normal">
                             <input
                               type="number" min={0} step={1}
@@ -448,7 +448,7 @@ export const EmployeesPage: React.FC = () => {
                                 const v = e.target.value === '' ? null : Number(e.target.value);
                                 if (v !== (u.overtime_limit_hours ?? null)) update(u, { overtime_limit_hours: v }, ar ? 'تم تحديث حد الإضافي' : 'Overtime limit updated');
                               }}
-                              className="w-24 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
+                              className="w-20 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
                             />
                             <input
                               type="number" min={0} step={0.05}
@@ -460,13 +460,13 @@ export const EmployeesPage: React.FC = () => {
                                 const v = e.target.value === '' ? null : Number(e.target.value);
                                 if (v !== (u.overtime_multiplier ?? null)) update(u, { overtime_multiplier: v }, ar ? 'تم تحديث مضاعف الإضافي' : 'Overtime multiplier updated');
                               }}
-                              className="w-24 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
+                              className="w-20 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
                             />
                           </div>
                         </td>
                       )}
-                      <td className="px-4 py-3 text-center">
-                        <div className="flex items-center justify-center gap-1.5">
+                      <td className="px-3 py-2.5 text-center">
+                        <div className="flex flex-wrap items-center justify-center gap-1">
                           <button
                             disabled={!isAdmin || u.id === user?.id}
                             onClick={() => update(u, { is_active: !u.is_active }, u.is_active ? 'Deactivated' : 'Activated')}

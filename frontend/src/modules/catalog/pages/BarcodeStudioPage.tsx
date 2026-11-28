@@ -34,11 +34,11 @@ export const BarcodeStudioPage: React.FC = () => {
       try {
         JsBarcode(barcodeSvgRef.current, selected.barcode, {
           format: 'CODE128',
-          width: 1.8,
-          height: 54,
+          width: 1.5,
+          height: 52,
           displayValue: true,
-          fontSize: 13,
-          margin: 6,
+          fontSize: 12,
+          margin: 4,
         });
       } catch {
         // invalid barcode format: clear the old drawing so the previous medicine's barcode is not shown for this one
@@ -100,11 +100,11 @@ export const BarcodeStudioPage: React.FC = () => {
       </form>
 
       {selected && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           {/* Live Barcode + QR Card */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
-            <div className="flex items-start justify-between">
-              <div>
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-5 min-w-0">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
                 <h3 className="text-lg font-extrabold text-slate-900">{pick(selected.name_en, selected.name_ar)}</h3>
                 <p className="text-xs text-slate-500">{selected.active_ingredient} • {selected.strength} • {selected.dosage_form}</p>
               </div>
@@ -113,7 +113,7 @@ export const BarcodeStudioPage: React.FC = () => {
                   setPosQuickBarcode(selected.barcode);
                   setPage('pos');
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
               >
                 <ShoppingCart className="w-4 h-4" />
                 {lang === 'ar' ? 'إضافة للكاشير' : 'Send to POS'}
@@ -121,37 +121,37 @@ export const BarcodeStudioPage: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center p-4 rounded-2xl bg-slate-50 border border-slate-200">
-              <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200">
+              <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200 min-w-0 overflow-hidden">
                 <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'باركود CODE-128' : 'CODE-128 BARCODE'}</div>
-                <svg ref={barcodeSvgRef} />
+                <svg ref={barcodeSvgRef} className="max-w-full h-auto" />
               </div>
-              <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200">
+              <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200 min-w-0 overflow-hidden">
                 <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'رمز QR الداخلي' : 'INTERNAL QR CODE'}</div>
-                {qrDataUrl && <img src={qrDataUrl} alt={pick('Medicine QR', 'QR الدواء')} className="w-32 h-32" />}
+                {qrDataUrl && <img src={qrDataUrl} alt={pick('Medicine QR', 'QR الدواء')} className="w-28 h-28 sm:w-32 sm:h-32 max-w-full h-auto" />}
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3 text-center text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center text-xs">
               <div className="p-3 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'السعر' : 'Price'}</div>
-                <div className="font-extrabold text-teal-700 mt-0.5">{money(selected.selling_price)}</div>
+                <div className="font-extrabold text-teal-700 mt-0.5 tabular-nums">{money(selected.selling_price)}</div>
               </div>
               <div className="p-3 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'المتاح' : 'Available'}</div>
-                <div className="font-extrabold text-slate-900 mt-0.5">{formatNum(selected.available_quantity, lang)}</div>
+                <div className="font-extrabold text-slate-900 mt-0.5 tabular-nums">{formatNum(selected.available_quantity, lang)}</div>
               </div>
               <div className="p-3 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'أقرب صلاحية (FEFO)' : 'FEFO Expiry'}</div>
-                <div className="font-extrabold text-slate-900 mt-0.5">{formatDate(selected.nearest_expiry, lang)}</div>
+                <div className="font-extrabold text-slate-900 mt-0.5 tabular-nums">{formatDate(selected.nearest_expiry, lang)}</div>
               </div>
             </div>
           </div>
 
           {/* Printable Sticker Sheet */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            <div className="flex items-center justify-between">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'طباعة ملصقات الباركود' : 'Printable Barcode Label Sheet'}</h3>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <input
                   aria-label={lang === 'ar' ? 'عدد الملصقات' : 'Label copies'}
                   type="number"
@@ -163,7 +163,7 @@ export const BarcodeStudioPage: React.FC = () => {
                 />
                 <button
                   onClick={() => printPage(lang)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
                 >
                   <Printer className="w-4 h-4" />
                   {lang === 'ar' ? 'طباعة الملصقات' : 'Print Labels'}
@@ -171,16 +171,16 @@ export const BarcodeStudioPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="print-area grid grid-cols-2 sm:grid-cols-3 gap-2.5 p-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50/50">
+            <div className="print-area grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 p-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50/50">
               {Array.from({ length: labelCopies }).map((_, i) => (
-                <div key={i} className="bg-white p-2.5 rounded-xl border border-slate-300 text-center space-y-1">
+                <div key={i} className="bg-white p-2.5 rounded-xl border border-slate-300 text-center space-y-1 min-w-0 overflow-hidden">
                   <div className="text-[11px] font-bold text-slate-900 truncate">{pick(selected.name_en, selected.name_ar)}</div>
-                  <div className="font-mono text-[10px] tracking-widest bg-slate-900 text-white py-1 rounded">
+                  <div className="font-mono text-[10px] tracking-normal bg-slate-900 text-white py-1 px-1.5 rounded truncate" dir="ltr">
                     {selected.barcode}
                   </div>
-                  <div className="flex justify-between text-[10px] font-bold text-slate-700 pt-0.5">
-                    <span>{money(selected.selling_price)}</span>
-                    <span>{lang === 'ar' ? 'الصلاحية' : 'Exp'}: {selected.nearest_expiry?.slice(2, 7) || '-'}</span>
+                  <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 text-[10px] font-bold text-slate-700 pt-0.5">
+                    <span className="whitespace-nowrap">{money(selected.selling_price)}</span>
+                    <span className="whitespace-nowrap">{lang === 'ar' ? 'الصلاحية' : 'Exp'}: {selected.nearest_expiry?.slice(2, 7) || '-'}</span>
                   </div>
                 </div>
               ))}

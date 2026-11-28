@@ -48,7 +48,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
   const { lang, t, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   return (
-  <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
       <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الخصم', 'Discount')}</div>
       <div className="p-3 space-y-2.5 text-xs">
@@ -90,13 +90,13 @@ export const POSTotalsPanel: React.FC<Props> = ({
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
       <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('تفاصيل الدفع', 'Payment')}</div>
       <div className="p-3 space-y-2.5">
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-2 gap-1.5">
           {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => (
             <button
               key={pm}
               type="button"
               onClick={() => setPaymentMethod(pm)}
-              className={`py-2 px-1 leading-tight rounded-lg text-[11px] font-bold border transition cursor-pointer ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+              className={`py-2 px-2 leading-tight rounded-lg text-[11px] font-bold border transition cursor-pointer whitespace-nowrap truncate ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
             >
               {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
             </button>
@@ -117,19 +117,19 @@ export const POSTotalsPanel: React.FC<Props> = ({
           />
         </div>
         <div className="grid grid-cols-2 gap-2">
-          <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-end">
+          <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-end min-w-0">
             <div className="text-[11px] text-slate-500">{t('changeDue')}</div>
-            <div className="text-lg font-extrabold text-emerald-700">{hasCart ? money(changeDue) : '—'}</div>
+            <div className="text-base xl:text-lg font-extrabold text-emerald-700 tabular-nums truncate">{hasCart ? money(changeDue) : '—'}</div>
           </div>
-          <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-end">
+          <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-end min-w-0">
             <div className="text-[11px] text-slate-500">{L('المتبقي', 'Remaining')}</div>
-            <div className="text-lg font-extrabold text-rose-700">{hasCart ? money(underpaid ? -diff : 0) : '—'}</div>
+            <div className="text-base xl:text-lg font-extrabold text-rose-700 tabular-nums truncate">{hasCart ? money(underpaid ? -diff : 0) : '—'}</div>
           </div>
         </div>
       </div>
     </div>
   
-    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col">
+    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col md:col-span-2 xl:col-span-1">
       <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الإجماليات', 'Totals')}</div>
       <div className="p-3 space-y-1.5 text-xs flex-1">
         <div className="flex justify-between text-slate-600"><span>{L('الإجمالي', 'Gross total')}</span><span>{money(grossSubtotal)}</span></div>

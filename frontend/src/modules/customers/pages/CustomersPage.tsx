@@ -136,8 +136,8 @@ export const CustomersPage: React.FC = () => {
                   <Shield className="w-3.5 h-3.5 text-teal-600" />
                   {lang === 'ar' ? 'البيانات الصحية (محمية بالصلاحيات)' : 'Clinical Profile (Role-Protected)'}
                 </div>
-                <div><span className="text-slate-400">{pick('Allergies:', 'الحساسية:')}</span> <span className="font-medium text-rose-700">{na(c.allergies)}</span></div>
-                <div><span className="text-slate-400">{pick('Chronic:', 'الأمراض المزمنة:')}</span> <span className="font-medium text-slate-700">{na(c.chronic_conditions)}</span></div>
+                <div className="flex flex-wrap items-baseline gap-1"><span className="text-slate-400 shrink-0">{pick('Allergies:', 'الحساسية:')}</span> <span className="font-medium text-rose-700 break-words" dir="auto">{na(c.allergies)}</span></div>
+                <div className="flex flex-wrap items-baseline gap-1"><span className="text-slate-400 shrink-0">{pick('Chronic:', 'الأمراض المزمنة:')}</span> <span className="font-medium text-slate-700 break-words" dir="auto">{na(c.chronic_conditions)}</span></div>
               </div>
 
               <div className="mt-2 text-xs text-slate-600 space-y-0.5">
@@ -177,15 +177,15 @@ export const CustomersPage: React.FC = () => {
               <h3 className="font-bold">{pick('Add Customer / Patient', 'إضافة عميل / مريض')}</h3>
               <button onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={handleSave} className="grid grid-cols-2 gap-3 text-sm">
+            <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <input required dir="auto" placeholder="اسم العميل (بالعربي) *" value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder={pick('Phone Number *', 'رقم الموبايل *')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input required dir="auto" placeholder="العنوان بالتفصيل (الشارع، المنطقة، المدينة) *" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
+              <input required dir="auto" placeholder="العنوان بالتفصيل (الشارع، المنطقة، المدينة) *" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="sm:col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
               <input placeholder={pick('Email', 'البريد الإلكتروني')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder={pick('Allergies (e.g. Penicillin)', 'الحساسية (مثال: بنسلين)')} value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder={pick('Chronic Conditions', 'الأمراض المزمنة')} value={form.chronic_conditions} onChange={(e) => setForm({ ...form, chronic_conditions: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input type="date" value={form.next_refill_date} onChange={(e) => setForm({ ...form, next_refill_date: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <div className="col-span-2 flex justify-end gap-2 pt-2">
+              <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{pick('Cancel', 'إلغاء')}</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{pick('Save Customer', 'حفظ العميل')}</button>
               </div>

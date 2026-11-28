@@ -149,7 +149,7 @@ export const SettingsPage: React.FC = () => {
   const setField = (k: string, v: string) => setSettings((prev) => ({ ...prev, [k]: v }));
 
   return (
-    <div className="space-y-6 max-w-3xl">
+    <div className="space-y-6 max-w-5xl w-full">
       <div className="bg-white rounded-2xl border border-slate-200 p-6">
         <div className="mb-4">
           <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'المظهر والسمة الإكلينيكية' : 'Appearance & Clinical Theme'}</h3>

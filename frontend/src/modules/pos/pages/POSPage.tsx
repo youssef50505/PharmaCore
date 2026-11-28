@@ -802,7 +802,7 @@ export const POSPage: React.FC = () => {
                   else if (e.key === 'Escape') { setCustOpen(false); (e.target as HTMLInputElement).blur(); }
                 }}
                 placeholder={L('عميل: رقم / اسم / تليفون (Alt+C)', 'Customer: no. / name / phone (Alt+C)')}
-                className="w-56 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
+                className="w-full sm:w-56 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
               />
               {selectedCustomer && (
                 <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setCustomerId(''); setCustQuery(''); setRedeemPoints(0); setAddr(''); }} className="absolute end-1.5 top-1 text-slate-400 hover:text-rose-600 cursor-pointer text-xs">✕</button>

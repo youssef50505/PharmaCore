@@ -145,6 +145,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     return () => window.removeEventListener('pharmacore:switch-user', open);
   }, []);
 
+  // Reset viewport scroll to top whenever the active screen changes so navigating
+  // from lower sidebar items never lands scrolled halfway down a new page.
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0 });
+  }, [page]);
+
   // Escape closes the mobile drawer
   useEffect(() => {
     if (!mobileOpen) return;
@@ -194,7 +200,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
       {/* Sidebar */}
       <aside
-        className={`fixed lg:static inset-y-0 start-0 z-50 w-64 bg-slate-900 text-slate-200 flex flex-col transition-transform duration-200 ${
+        className={`fixed lg:sticky lg:top-0 inset-y-0 start-0 z-50 h-screen lg:h-dvh w-64 shrink-0 bg-slate-900 text-slate-200 flex flex-col transition-transform duration-200 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full rtl:translate-x-full lg:translate-x-0 lg:rtl:translate-x-0'
         }`}
       >
@@ -251,19 +257,29 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
         {/* User Footer */}
         {user && (
-          <div className="p-3 border-t border-slate-800 bg-slate-950/50">
-            <div className="flex items-center justify-between gap-2 px-2 py-1.5">
-              <div className="min-w-0">
+          <div className="p-3 border-t border-slate-800 bg-slate-950/60 shrink-0 space-y-2">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="min-w-0 flex-1">
                 <div className="text-xs font-bold text-white truncate">
                   {pick(user.full_name_en, user.full_name_ar)}
                 </div>
                 <div className="text-[11px] text-teal-400 truncate">{t(`role_${user.role}`)}</div>
               </div>
               <button
+                onClick={logout}
+                title={t('logout')}
+                aria-label={t('logout')}
+                className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition cursor-pointer shrink-0"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-4 gap-1 pt-1 border-t border-slate-800/80">
+              <button
                 onClick={() => setSwitchOpen(true)}
                 title={lang === 'ar' ? 'تبديل المستخدم' : 'Switch user'}
                 aria-label={lang === 'ar' ? 'تبديل المستخدم' : 'Switch user'}
-                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+                className="flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
               >
                 <ArrowLeftRight className="w-4 h-4" />
               </button>
@@ -271,7 +287,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 onClick={() => setPinOpen(true)}
                 title={lang === 'ar' ? 'الرقم السري للتبديل' : 'Quick-switch PIN'}
                 aria-label={lang === 'ar' ? 'الرقم السري للتبديل' : 'Quick-switch PIN'}
-                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+                className="flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
               >
                 <Hash className="w-4 h-4" />
               </button>
@@ -279,7 +295,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 onClick={() => setPwOpen(true)}
                 title={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
                 aria-label={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
-                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+                className="flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
               >
                 <KeyRound className="w-4 h-4" />
               </button>
@@ -288,17 +304,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 title={lang === 'ar' ? 'دليل البدء السريع' : 'Quick-start guide'}
                 aria-label={lang === 'ar' ? 'دليل البدء السريع' : 'Quick-start guide'}
                 data-testid="help-open"
-                className="p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+                className="flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
               >
                 <CircleHelp className="w-4 h-4" />
-              </button>
-              <button
-                onClick={logout}
-                title={t('logout')}
-                aria-label={t('logout')}
-                className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
               </button>
             </div>
           </div>
@@ -329,7 +337,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </h2>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <WhoIsOn />
             {/* Branch Filter */}
             {page !== 'pos' && (!allowedPages || allowedPages.includes('dashboard')) && branches.length > 1 && (
@@ -337,7 +345,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               aria-label={t('allBranches')}
               value={selectedBranchId ?? ''}
               onChange={(e) => setSelectedBranchId(e.target.value ? Number(e.target.value) : null)}
-              className="hidden sm:block text-xs font-semibold bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-slate-700 outline-none focus:border-teal-600 whitespace-nowrap max-w-[190px] shrink-0"
+              className="hidden sm:block text-xs font-semibold bg-slate-100 border border-slate-200 rounded-xl px-2.5 py-2 text-slate-700 outline-none focus:border-teal-600 whitespace-nowrap max-w-[155px] xl:max-w-[190px] shrink-0"
             >
               <option value="">{t('allBranches')}</option>
               {branches.map((b) => (
@@ -352,9 +360,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             {page !== 'pos' && (!allowedPages || allowedPages.includes('pos')) && (
               <button
                 onClick={() => setPage('pos')}
-                className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition cursor-pointer"
+                className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
               >
-                <ShoppingCart className="w-3.5 h-3.5" />
+                <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
                 {lang === 'ar' ? 'نقطة البيع' : 'Quick POS'}
               </button>
             )}
@@ -364,7 +372,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               onClick={handleAttendanceToggle}
               title={t('checkInOut')}
               aria-label={t('checkInOut')}
-              className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+              className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer shrink-0"
             >
               <Clock className="w-4 h-4" />
             </button>
@@ -388,7 +396,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   : (lang === 'ar' ? 'الوضع الليلي' : 'Dark mode')
               }
               aria-pressed={theme === 'dark'}
-              className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+              className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer shrink-0"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
             </button>
@@ -396,9 +404,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             {/* Language / RTL Switch */}
             <button
               onClick={toggleLang}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 transition cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Languages className="w-4 h-4 text-teal-700" />
+              <Languages className="w-4 h-4 text-teal-700 shrink-0" />
               {lang === 'en' ? 'عربي' : 'EN'}
             </button>
           </div>

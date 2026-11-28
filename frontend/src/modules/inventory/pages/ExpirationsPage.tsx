@@ -110,17 +110,17 @@ export const ExpirationsPage: React.FC = () => {
       </div>
 
       {/* Action Bar */}
-      <div className="flex items-center justify-between">
-        <div className="text-xs text-slate-500">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs text-slate-500 flex-1 min-w-[220px]">
           {lang === 'ar'
             ? 'النظام يطبق قاعدة FEFO تلقائياً في الكاشير ويمنع بيع أي تشغيلة منتهية الصلاحية.'
             : 'FEFO (First Expired, First Out) is strictly enforced at POS; expired batches cannot be sold.'}
         </div>
         <button
           onClick={() => apiDownload('/api/reports/export?report_type=expired&fmt=pdf', 'expiration_report.pdf')}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
         >
-          <FileDown className="w-4 h-4" />
+          <FileDown className="w-4 h-4 shrink-0" />
           {lang === 'ar' ? 'تقرير الصلاحيات PDF' : 'Expiration Report PDF'}
         </button>
       </div>
@@ -144,29 +144,29 @@ export const ExpirationsPage: React.FC = () => {
               <tr key={b.id} className="hover:bg-slate-50">
                 <td className="px-4 py-3 font-bold text-slate-900">{pick(b.medicine_name_en, b.medicine_name_ar)}</td>
                 <td className="px-4 py-3 text-xs text-slate-600">{pick(b.branch_name_en, b.branch_name_ar)}</td>
-                <td className="px-4 py-3 font-mono text-xs">{b.batch_number}</td>
-                <td className="px-4 py-3 text-xs">
-                  <span className={`font-bold ${b.days_left <= 0 ? 'text-rose-600' : b.days_left <= 30 ? 'text-amber-700' : 'text-slate-700'}`}>
+                <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{b.batch_number}</td>
+                <td className="px-4 py-3 text-xs whitespace-nowrap">
+                  <span className={`font-bold ${b.days_left <= 0 ? 'text-rose-600' : b.days_left <= 30 ? 'text-amber-700' : 'text-slate-700'}`} dir="ltr">
                     {b.expiry_date} ({b.days_left <= 0 ? `${Math.abs(b.days_left)}d ago` : `${b.days_left}d left`})
                   </span>
                 </td>
-                <td className="px-4 py-3 text-center font-bold">{b.quantity}</td>
-                <td className="px-4 py-3 text-end font-semibold">{money(b.cost_value)}</td>
+                <td className="px-4 py-3 text-center font-bold tabular-nums">{b.quantity}</td>
+                <td className="px-4 py-3 text-end font-semibold whitespace-nowrap tabular-nums">{money(b.cost_value)}</td>
                 {canAct && (
                   <td className="px-4 py-3 text-end">
                     <div className="inline-flex gap-1.5">
                       <button
                         onClick={() => handleAction(b.id, 'return_supplier')}
-                        className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
-                        <Undo2 className="w-3.5 h-3.5" />
+                        <Undo2 className="w-3.5 h-3.5 shrink-0" />
                         {lang === 'ar' ? 'مرتجع للمورد' : 'Return'}
                       </button>
                       <button
                         onClick={() => handleAction(b.id, 'dispose')}
-                        className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
                         {lang === 'ar' ? 'إعدام' : 'Dispose'}
                       </button>
                     </div>

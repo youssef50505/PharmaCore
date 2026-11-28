@@ -332,8 +332,8 @@ export const MedicinesPage: React.FC = () => {
     <div className="space-y-5">
       {/* Toolbar */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
-          <div className="relative flex-1 min-w-[220px]">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+          <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -352,7 +352,7 @@ export const MedicinesPage: React.FC = () => {
               <option key={c} value={c}>{c === 'All' ? L('كل الفئات', 'All Categories') : c}</option>
             ))}
           </select>
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer whitespace-nowrap">
             <input
               type="checkbox"
               checked={lowStockOnly}
@@ -363,12 +363,12 @@ export const MedicinesPage: React.FC = () => {
           </label>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => apiDownload('/api/medicines/export/csv', 'medicines_catalog.csv')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold cursor-pointer whitespace-nowrap"
           >
-            <Download className="w-4 h-4" />
+            <Download className="w-4 h-4 shrink-0" />
             {t('exportCsv')}
           </button>
           {canManage && (
@@ -376,23 +376,23 @@ export const MedicinesPage: React.FC = () => {
               <input ref={fileRef} type="file" accept=".csv" className="hidden" onChange={handleCsvImport} />
               <button
                 onClick={() => fileRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
-                <Upload className="w-4 h-4" />
+                <Upload className="w-4 h-4 shrink-0" />
                 {t('importCsv')}
               </button>
               <button
                 onClick={() => setShowImport(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
-                <FileSpreadsheet className="w-4 h-4" />
+                <FileSpreadsheet className="w-4 h-4 shrink-0" />
                 {pick('Import catalog & prices', 'استيراد الكتالوج والأسعار')}
               </button>
               <button
                 onClick={openNew}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-4 h-4 shrink-0" />
                 {lang === 'ar' ? 'إضافة دواء' : 'Add Medicine'}
               </button>
             </>

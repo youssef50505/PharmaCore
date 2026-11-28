@@ -39,18 +39,18 @@ export const POSCartTable: React.FC<Props> = ({
   const { lang, t, pick, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   return (
-    <div className="overflow-x-auto min-h-[46vh]">
-      <table className="w-full text-xs min-w-[980px]">
-        <thead className="bg-slate-100 text-slate-600">
+    <div className="overflow-x-auto min-h-[180px] max-h-[36vh] xl:max-h-[42vh] overflow-y-auto">
+      <table className="w-full text-xs min-w-[820px]">
+        <thead className="bg-slate-100 text-slate-600 sticky top-0 z-10">
           <tr>
             <th className="px-2 py-2 w-8 text-center">#</th>
             <th className="px-2 py-2 text-start">{L('الكود', 'Code')}</th>
             <th className="px-2 py-2 text-start">{L('الصنف', 'Item')}</th>
-            <th className="px-2 py-2 text-center w-20">{L('علبة', 'Box')}</th>
-            <th className="px-2 py-2 text-center w-20">{L('شريط', 'Strip')}</th>
-            <th className="px-2 py-2 text-center w-20">{L('قرص', 'Tablet')}</th>
+            <th className="px-2 py-2 text-center w-16">{L('علبة', 'Box')}</th>
+            <th className="px-2 py-2 text-center w-16">{L('شريط', 'Strip')}</th>
+            <th className="px-2 py-2 text-center w-16">{L('قرص', 'Tablet')}</th>
             <th className="px-2 py-2 text-end">{L('السعر', 'Price')}</th>
-            <th className="px-2 py-2 text-center w-36">{L('خصم (قيمة / %)', 'Disc. (EGP / %)')}</th>
+            <th className="px-2 py-2 text-center w-32">{L('خصم (قيمة / %)', 'Disc. (EGP / %)')}</th>
             <th className="px-2 py-2 text-end">{L('الإجمالي', 'Total')}</th>
             <th className="px-2 py-2 text-center">{L('تشغيلة / صلاحية', 'Batch / Exp')}</th>
             <th className="px-2 py-2 text-center">{L('الرصيد', 'Stock')}</th>

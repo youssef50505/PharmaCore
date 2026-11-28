@@ -102,26 +102,26 @@ export const InventoryPage: React.FC = () => {
   return (
     <div className="space-y-5">
       {/* Valuation Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
           <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'إجمالي العبوات النشطة' : 'Total Active Units'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{formatNum(val.total_active_units, lang)}</div>
+          <div className="text-xl xl:text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">{formatNum(val.total_active_units, lang)}</div>
           <div className="text-[11px] text-slate-400">{val.total_batches || 0} {lang === 'ar' ? 'تشغيلة' : 'active batches'}</div>
         </div>
         {val.cost_value !== undefined && (
-          <div className="bg-white p-4 rounded-2xl border border-slate-200">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
             <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'تقييم التكلفة' : 'Cost Valuation'}</div>
-            <div className="text-2xl font-extrabold text-slate-900 mt-1">{money(val.cost_value)}</div>
+            <div className="text-xl xl:text-2xl font-extrabold text-slate-900 mt-1 tabular-nums whitespace-nowrap">{money(val.cost_value)}</div>
           </div>
         )}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
           <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'قيمة البيع المتوقعة' : 'Retail Valuation'}</div>
-          <div className="text-2xl font-extrabold text-teal-700 mt-1">{money(val.retail_value)}</div>
+          <div className="text-xl xl:text-2xl font-extrabold text-teal-700 mt-1 tabular-nums whitespace-nowrap">{money(val.retail_value)}</div>
         </div>
         {val.potential_profit !== undefined && (
-          <div className="bg-white p-4 rounded-2xl border border-slate-200">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
             <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'هامش الربح المتوقع' : 'Potential Gross Profit'}</div>
-            <div className="text-2xl font-extrabold text-emerald-700 mt-1">{money(val.potential_profit)}</div>
+            <div className="text-xl xl:text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums whitespace-nowrap">{money(val.potential_profit)}</div>
           </div>
         )}
       </div>

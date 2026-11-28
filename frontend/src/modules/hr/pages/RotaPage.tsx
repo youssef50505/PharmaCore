@@ -82,8 +82,8 @@ export const RotaPage: React.FC = () => {
         <p className="text-xs text-slate-500">{ar ? 'مواعيد ثابتة كل أسبوع لكل موظف. كل موظف بيشوف مواعيده في صفحة ساعات عملي.' : 'Fixed weekly slots per employee. Each employee sees their own on My Hours.'}</p>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 grid gap-3 sm:grid-cols-6 items-end">
-        <label className="text-xs text-slate-500 sm:col-span-2">{ar ? 'الموظف' : 'Employee'}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 items-end">
+        <label className="text-xs text-slate-500 sm:col-span-2 xl:col-span-2">{ar ? 'الموظف' : 'Employee'}
           <select aria-label={ar ? 'الموظف' : 'Employee'} value={form.user_id} onChange={(e) => setForm({ ...form, user_id: e.target.value })} className={inp}>
             <option value="">{ar ? 'اختار موظف' : 'Choose'}</option>
             {users.map((u) => <option key={u.id} value={u.id}>{ar ? u.full_name_ar : u.full_name_en}</option>)}
@@ -100,8 +100,8 @@ export const RotaPage: React.FC = () => {
         <label className="text-xs text-slate-500">{ar ? 'إلى' : 'To'}
           <input aria-label={ar ? 'إلى' : 'To'} type="time" value={form.end_time} onChange={(e) => setForm({ ...form, end_time: e.target.value })} className={inp} />
         </label>
-        <button disabled={busy || !valid} onClick={add} className="px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">{ar ? 'إضافة موعد' : 'Add slot'}</button>
-        <div className="sm:col-span-6 text-[11px] text-slate-400">{ar ? 'لو وقت النهاية أقل من البداية يبقى الموعد بيعدي منتصف الليل.' : 'An end time earlier than the start means the shift runs past midnight.'}</div>
+        <button disabled={busy || !valid} onClick={add} className="px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer whitespace-nowrap">{ar ? 'إضافة موعد' : 'Add slot'}</button>
+        <div className="sm:col-span-2 xl:col-span-6 text-[11px] text-slate-400">{ar ? 'لو وقت النهاية أقل من البداية يبقى الموعد بيعدي منتصف الليل.' : 'An end time earlier than the start means the shift runs past midnight.'}</div>
       </div>
 
       {warned.length > 0 && (

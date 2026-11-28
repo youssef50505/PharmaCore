@@ -144,23 +144,23 @@ export const ReportsPage: React.FC = () => {
         <h3 className="font-bold text-slate-900 mb-3">
           {lang === 'ar' ? 'مركز تصدير التقارير (PDF و Excel)' : 'One-Click Export Center (PDF & Excel)'}
         </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
           {canViewStaff && (
-            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
-              <div className="text-xs font-bold text-slate-800">
-                {lang === 'ar' ? 'تقرير الحضور (شيت المرتبات)' : 'Attendance (payroll sheet)'}
-                <input type="month" aria-label={lang === 'ar' ? 'الشهر' : 'Month'} value={attMonth} onChange={(e) => setAttMonth(e.target.value)} className="mt-1 block px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-normal" />
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-col justify-between gap-2.5 min-w-0">
+              <div className="text-xs font-bold text-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <span>{lang === 'ar' ? 'تقرير الحضور (شيت المرتبات)' : 'Attendance (payroll sheet)'}</span>
+                <input type="month" aria-label={lang === 'ar' ? 'الشهر' : 'Month'} value={attMonth} onChange={(e) => setAttMonth(e.target.value)} className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-normal bg-white" />
               </div>
-              <div className="flex gap-1.5 shrink-0">
+              <div className="flex items-center justify-end gap-1.5 shrink-0">
                 <button
                   onClick={() => dl('attendance', 'pdf')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-9 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
                 >
                   <FileDown className="w-3.5 h-3.5" /> PDF
                 </button>
                 <button
                   onClick={() => dl('attendance', 'xlsx')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-9 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
                 </button>
@@ -168,18 +168,18 @@ export const ReportsPage: React.FC = () => {
             </div>
           )}
           {REPORT_EXPORTS.filter((r) => (r.id !== 'daily_profit' || sum.total_profit !== undefined) && (r.id !== 'payables_aging' || ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || ''))).map((r) => (
-            <div key={r.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
+            <div key={r.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-col justify-between gap-2.5 min-w-0">
               <div className="text-xs font-bold text-slate-800">{lang === 'ar' ? r.ar : r.en}</div>
-              <div className="flex gap-1.5 shrink-0">
+              <div className="flex items-center justify-end gap-1.5 shrink-0">
                 <button
                   onClick={() => dl(r.id, 'pdf')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-9 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
                 >
                   <FileDown className="w-3.5 h-3.5" /> PDF
                 </button>
                 <button
                   onClick={() => dl(r.id, 'xlsx')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-9 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
                 </button>
