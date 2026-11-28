@@ -253,6 +253,9 @@ def dataset_info() -> dict:
     return {
         "version": ds.DATASET_VERSION,
         "review_status": ds.REVIEW_STATUS,
+        # Wording the UI may show next to alerts while the dataset is unreviewed.
+        "notice_en": ds.DRAFT_NOTICE_EN if ds.REVIEW_STATUS != "reviewed" else "",
+        "notice_ar": ds.DRAFT_NOTICE_AR if ds.REVIEW_STATUS != "reviewed" else "",
         "counts": {
             "interaction_rules": len(ds.DDI_RULES),
             "lasa_pairs": len(ds.LASA_PAIRS),
