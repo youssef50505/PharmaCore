@@ -126,7 +126,7 @@ class EnvelopeOverHttpTests(unittest.TestCase):
         self._check(self.c.get("/api/no-such-endpoint"), 404, "not_found")
 
     def test_missing_token(self):
-        self._check(self.c.get("/api/shifts"), 401, "unauthorized")
+        self._check(self.c.get("/api/shifts"), 401, "authentication_required")
 
     def test_validation_has_code_and_field_errors(self):
         body = self._check(self.c.post("/api/auth/login", json={"username": "admin"}), 422, "validation_error")
