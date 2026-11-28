@@ -180,6 +180,10 @@ SPECIFIC_CODES: dict[str, str] = {
     "expense_changed_elsewhere": "The expense was edited by someone else (412, ETag mismatch).",
     "expense_cash_over_limit": "Cash expense is above the approval limit, send it as a shift cash-out request (403).",
     "branch_inactive": "The branch is deactivated and takes no new expenses (400).",
+    "branch_unlinked": "The account is not linked to a branch (403).",
+    "shortage_status_invalid": "Unknown shortage status (400).",
+    "shortage_item_required": "A shortage needs an item name or a medicine (400).",
+    "shortage_not_found": "No such shortage request (404).",
 }
 
 _MACHINE_TOKEN = re.compile(r"^[a-z][a-z0-9_]*$")

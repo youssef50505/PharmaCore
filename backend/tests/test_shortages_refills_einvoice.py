@@ -30,6 +30,7 @@ from app.models import AuditLog, Branch, Customer, Medicine, Sale, SaleItem, Sys
 from app.modules.auth.api import auth_api
 from app.modules.finance.api import einvoice_api
 from app.modules.inventory.api import shortages  # noqa: E402
+from app.modules.inventory import shortage_service  # noqa: E402
 from app.core.security import branch_scope, hash_password  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
@@ -318,12 +319,12 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
     # 3. Chronic Refill Radar & WhatsApp normalization
     # ------------------------------------------------------------------
     def test_whatsapp_url_normalization(self):
-        self.assertTrue(shortages.whatsapp_url("01001234567", "hi").startswith("https://wa.me/201001234567?text="))
-        self.assertTrue(shortages.whatsapp_url("+20 111-222-3333", "hi").startswith("https://wa.me/201112223333?text="))
-        self.assertTrue(shortages.whatsapp_url("00201234567890", "hi").startswith("https://wa.me/201234567890?text="))
-        self.assertTrue(shortages.whatsapp_url("٠١٥٥٩٨٧٦٥٤٣", "hi").startswith("https://wa.me/201559876543?text="))
-        self.assertEqual(shortages.whatsapp_url("", "hi"), "")
-        self.assertEqual(shortages.whatsapp_url("no-digits", "hi"), "")
+        self.assertTrue(shortage_service.whatsapp_url("01001234567", "hi").startswith("https://wa.me/201001234567?text="))
+        self.assertTrue(shortage_service.whatsapp_url("+20 111-222-3333", "hi").startswith("https://wa.me/201112223333?text="))
+        self.assertTrue(shortage_service.whatsapp_url("00201234567890", "hi").startswith("https://wa.me/201234567890?text="))
+        self.assertTrue(shortage_service.whatsapp_url("٠١٥٥٩٨٧٦٥٤٣", "hi").startswith("https://wa.me/201559876543?text="))
+        self.assertEqual(shortage_service.whatsapp_url("", "hi"), "")
+        self.assertEqual(shortage_service.whatsapp_url("no-digits", "hi"), "")
 
     def test_refill_radar_due_calculation_and_branch_sale_scoping(self):
         today = clock.today()
