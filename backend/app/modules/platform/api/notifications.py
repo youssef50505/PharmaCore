@@ -1,6 +1,6 @@
 """Notification list, preferences and read marks."""
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.modules.platform.alerts import (
@@ -11,6 +11,7 @@ from app.modules.platform.alerts import (
     set_muted,
     visible_notifications as _visible_notifications,
 )
+from app.core.errors import ApiError
 from app.core.database import get_db
 from app.models import Notification, User
 from app.core.security import get_current_user, require_roles
@@ -66,7 +67,7 @@ def put_notification_preferences(
     """Mute alert types for yourself only. Other users and the alert rules themselves are not affected."""
     muted = payload.get("muted")
     if not isinstance(muted, list) or any(not isinstance(c, str) or c not in MUTABLE_CATEGORIES for c in muted):
-        raise HTTPException(status_code=422, detail="muted must be a list of: " + ", ".join(MUTABLE_CATEGORIES))
+        raise ApiError(422, "muted_invalid", "muted must be a list of: " + ", ".join(MUTABLE_CATEGORIES))
     return {"muted": set_muted(db, current_user, muted)}
 
 

@@ -2,7 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
@@ -21,6 +21,7 @@ from app.modules.platform.backups import (
     pg_restore_from,
     pg_tools_available,
 )
+from app.core.errors import ApiError
 from app.core.database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from app.models import User
 from app.core.security import log_audit, require_roles
@@ -49,9 +50,9 @@ def create_backup(
         try:
             dest = create_backup_file()
         except FileNotFoundError:
-            raise HTTPException(status_code=404, detail="SQLite database file not found.")
+            raise ApiError(404, "backup_source_missing", "SQLite database file not found.")
         except RuntimeError as exc:
-            raise HTTPException(status_code=500, detail=str(exc))
+            raise ApiError(500, "backup_failed", str(exc))
         detail = f"Created consistent backup {dest.name}"
         if dest.name.endswith(".enc"):
             detail += " (encrypted at rest)"
@@ -68,11 +69,11 @@ def download_backup(
     safe_name = Path(filename).name
     target = BACKUP_DIR / safe_name
     if not target.exists() or backup_kind(safe_name) is None:
-        raise HTTPException(status_code=404, detail="Backup file not found.")
+        raise ApiError(404, "backup_not_found", "Backup file not found.")
     try:
         real, is_temp = materialize_backup(target)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise ApiError(400, "backup_invalid", str(exc))
     try:
         content = real.read_bytes()
     finally:
@@ -101,13 +102,13 @@ def restore_dry_run(
     safe_name = Path(filename).name
     source = BACKUP_DIR / safe_name
     if not source.exists() or backup_kind(safe_name) is None:
-        raise HTTPException(status_code=404, detail="Backup file not found.")
+        raise ApiError(404, "backup_not_found", "Backup file not found.")
     try:
         report = inspect_backup(source)
     except ValueError as exc:
         log_audit(db, "BACKUP_DRY_RUN_FAILED", "system", safe_name, str(exc), user=current_user, severity="warning")
         db.commit()
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise ApiError(400, "backup_invalid", str(exc))
     log_audit(db, "BACKUP_DRY_RUN", "system", safe_name,
               f"{current_user.username} verified {safe_name}: {len(report['tables'])} tables, {report['counts'].get('users', 0)} users",
               user=current_user)
@@ -124,20 +125,20 @@ def restore_backup(
 ):
     safe_name = Path(filename).name
     if not payload or payload.confirm != safe_name:
-        raise HTTPException(
-            status_code=409,
-            detail=f"confirmation_required: restoring replaces the whole database. Send {{\"confirm\": \"{safe_name}\"}} to proceed.",
+        raise ApiError(
+            409, "confirmation_required",
+            f"confirmation_required: restoring replaces the whole database. Send {{\"confirm\": \"{safe_name}\"}} to proceed.",
         )
     source = BACKUP_DIR / safe_name
     kind = backup_kind(safe_name)
     if not source.exists() or kind is None:
-        raise HTTPException(status_code=404, detail="Backup file not found.")
+        raise ApiError(404, "backup_not_found", "Backup file not found.")
 
     # Deep-check the file before overwriting the live database (header, integrity, core tables)
     try:
         inspect_backup(source)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise ApiError(400, "backup_invalid", str(exc))
 
     live_path = live_sqlite_path()
     plain_source, is_temp = materialize_backup(source)  # already validated above, cannot raise
@@ -167,9 +168,9 @@ def _safety_stamp() -> str:
 def _restore_postgres(db: Session, plain_source: Path, live_path) -> Path:
     """Replace a PostgreSQL database from a dump; returns the encrypted pre-restore safety copy."""
     if live_path is not None:
-        raise HTTPException(status_code=400, detail="This is a PostgreSQL backup; the server is running on SQLite.")
+        raise ApiError(400, "backup_engine_mismatch", "This is a PostgreSQL backup; the server is running on SQLite.")
     if not pg_tools_available():
-        raise HTTPException(status_code=400, detail="pg_restore is not installed on this server.")
+        raise ApiError(400, "pg_restore_missing", "pg_restore is not installed on this server.")
     with WRITE_LOCK:
         safety_path = BACKUP_DIR / f"pre_restore_safety_{_safety_stamp()}{DUMP_SUFFIX}"
         db.close()
@@ -179,14 +180,14 @@ def _restore_postgres(db: Session, plain_source: Path, live_path) -> Path:
             safety_path = encrypt_backup(safety_path)
             pg_restore_from(plain_source)
         except RuntimeError as exc:
-            raise HTTPException(status_code=500, detail=str(exc))
+            raise ApiError(500, "backup_failed", str(exc))
     return safety_path
 
 
 def _restore_sqlite(db: Session, plain_source: Path, live_path) -> Path:
     """Replace the SQLite file from a snapshot; returns the pre-restore safety copy."""
     if live_path is None:
-        raise HTTPException(status_code=400, detail="This is a SQLite backup; the server is running on PostgreSQL.")
+        raise ApiError(400, "backup_engine_mismatch", "This is a SQLite backup; the server is running on PostgreSQL.")
     with WRITE_LOCK:
         safety_path = BACKUP_DIR / f"pre_restore_safety_{_safety_stamp()}.db"
         if live_path.exists():
