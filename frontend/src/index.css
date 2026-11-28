@@ -76,9 +76,27 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   background: #3a5666;
 }
 
-/* Refined clinical obsidian sidebar and subtle card polish */
+/* Refined clinical obsidian sidebar, dark subtle scrollbar, and subtle card polish */
 aside.bg-slate-900 {
   background-color: var(--color-obsidian-900);
+}
+aside ::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+aside ::-webkit-scrollbar-track {
+  background: transparent;
+}
+aside ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 9999px;
+}
+aside ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+}
+aside nav {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
 }
 html:not(.dark) main .bg-white.rounded-2xl {
   box-shadow: 0 1px 2px 0 rgba(12, 24, 33, 0.04);

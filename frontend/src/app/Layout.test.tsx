@@ -256,3 +256,45 @@ describe('Layout desktop IPC integration', () => {
     expect(unsubNav).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Responsive Sidebar collapse & grouping', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
+  });
+
+  it('toggles collapsed mini-rail state and persists pharmacore_sidebar_collapsed', async () => {
+    mockSessionFetch(makeUser({ role: 'admin' }));
+    const user = userEvent.setup();
+    renderLayout();
+
+    await screen.findByText('page content');
+    const aside = document.querySelector('aside');
+    expect(aside).toHaveAttribute('data-collapsed', 'false');
+
+    const collapseBtn = screen.getByTestId('sidebar-collapse-toggle');
+    await user.click(collapseBtn);
+    expect(aside).toHaveAttribute('data-collapsed', 'true');
+    expect(localStorage.getItem('pharmacore_sidebar_collapsed')).toBe('1');
+
+    await user.click(collapseBtn);
+    expect(aside).toHaveAttribute('data-collapsed', 'false');
+    expect(localStorage.getItem('pharmacore_sidebar_collapsed')).toBe('0');
+  });
+
+  it('hides empty section headers for restricted roles', async () => {
+    mockSessionFetch(
+      makeUser({
+        role: 'delivery',
+        permissions: { ...FULL_PERMS, see_profit: false, manage_staff: false, view_staff: false, purchases: false, finance: false, pages: ['hours'] },
+      })
+    );
+    renderLayout();
+
+    const nav = screen.getByRole('navigation');
+    await within(nav).findByText('My Hours');
+    expect(within(nav).getByText('Team & HR')).toBeInTheDocument();
+    expect(within(nav).queryByText('Pharmacy & Stock')).not.toBeInTheDocument();
+    expect(within(nav).queryByText('System & Admin')).not.toBeInTheDocument();
+  });
+});

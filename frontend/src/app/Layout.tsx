@@ -1,30 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
-  LayoutDashboard,
   ShoppingCart,
-  Pill,
-  Boxes,
-  CalendarClock,
-  Truck,
-  Users,
-  Wallet,
-  UserCog,
-  BarChart3,
-  Bell,
-  QrCode,
-  Building2,
-  ShieldCheck,
-  Settings,
   Languages,
-  LogOut,
   Menu,
-  X,
   Clock,
-  KeyRound,
-  ArrowLeftRight,
-  Hash,
-  FileText,
-  CircleHelp,
   Sun,
   Moon,
   AlertTriangle,
@@ -42,35 +21,17 @@ import { IdleLock } from '@/modules/auth/components/IdleLock';
 import { PinNudge } from '@/modules/auth/components/PinNudge';
 import { WhoIsOn } from '@/modules/hr/components/WhoIsOn';
 import { NotificationBell } from '@/modules/notifications/components/NotificationBell';
+import { NAV_ITEMS, Sidebar } from '@/app/Sidebar';
 
-interface NavItem {
-  id: PageId;
-  icon: React.ComponentType<{ className?: string }>;
-  labelKey: string;
+const SIDEBAR_COLLAPSE_KEY = 'pharmacore_sidebar_collapsed';
+
+function readInitialCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
-
-const NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', icon: LayoutDashboard, labelKey: 'nav_dashboard' },
-  { id: 'pos', icon: ShoppingCart, labelKey: 'nav_pos' },
-  { id: 'medicines', icon: Pill, labelKey: 'nav_medicines' },
-  { id: 'inventory', icon: Boxes, labelKey: 'nav_inventory' },
-  { id: 'expirations', icon: CalendarClock, labelKey: 'nav_expirations' },
-  { id: 'suppliers', icon: Truck, labelKey: 'nav_suppliers' },
-  { id: 'customers', icon: Users, labelKey: 'nav_customers' },
-  { id: 'finance', icon: Wallet, labelKey: 'nav_finance' },
-  { id: 'employees', icon: UserCog, labelKey: 'nav_employees' },
-  { id: 'reports', icon: BarChart3, labelKey: 'nav_reports' },
-  { id: 'digest', icon: FileText, labelKey: 'nav_digest' },
-  { id: 'notifications', icon: Bell, labelKey: 'nav_notifications' },
-  { id: 'barcodes', icon: QrCode, labelKey: 'nav_barcodes' },
-  { id: 'branches', icon: Building2, labelKey: 'nav_branches' },
-  { id: 'security', icon: ShieldCheck, labelKey: 'nav_security' },
-  { id: 'shifts', icon: Wallet, labelKey: 'nav_shifts' },
-  { id: 'hours', icon: Clock, labelKey: 'nav_hours' },
-  { id: 'advances', icon: Wallet, labelKey: 'nav_advances' },
-  { id: 'rota', icon: CalendarClock, labelKey: 'nav_rota' },
-  { id: 'settings', icon: Settings, labelKey: 'nav_settings' },
-];
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
@@ -91,12 +52,25 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     notify,
   } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialCollapsed);
   const [pwOpen, setPwOpen] = useState(false);
   const [pinOpen, setPinOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [engineStatus, setEngineStatus] = useState<DesktopEngineStatus | null>(null);
   const [restartingEngine, setRestartingEngine] = useState(false);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   // Desktop Electron bridge integration: live engine status + tray/menu navigation
   useEffect(() => {
@@ -148,19 +122,40 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   // Reset viewport scroll to top whenever the active screen changes so navigating
   // from lower sidebar items never lands scrolled halfway down a new page.
   useEffect(() => {
-    window.scrollTo({ top: 0, left: 0 });
+    try {
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, left: 0 });
+      }
+    } catch {
+      // jsdom does not implement scrollTo
+    }
   }, [page]);
 
-  // Escape closes the mobile drawer
+  // Auto-close the mobile drawer if the window expands to desktop width
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setMobileOpen(false);
+    };
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  // Lock body scroll and listen for Escape while mobile drawer is open
   useEffect(() => {
     if (!mobileOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileOpen(false); };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKey);
+    };
   }, [mobileOpen]);
 
   const allowedPages = user?.permissions?.pages;
-  const allowedNav = NAV_ITEMS.filter((item) => !allowedPages || allowedPages.includes(item.id));
 
   const handleAttendanceToggle = async () => {
     try {
@@ -190,128 +185,25 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       >
         {lang === 'ar' ? 'تخطي إلى المحتوى' : 'Skip to content'}
       </a>
-      {/* Mobile Backdrop */}
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 bg-slate-900/50 z-40 lg:hidden"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
-
-      {/* Sidebar */}
-      <aside
-        className={`fixed lg:sticky lg:top-0 inset-y-0 start-0 z-50 h-screen lg:h-dvh w-64 shrink-0 bg-slate-900 text-slate-200 flex flex-col transition-transform duration-200 ${
-          mobileOpen ? 'translate-x-0' : '-translate-x-full rtl:translate-x-full lg:translate-x-0 lg:rtl:translate-x-0'
-        }`}
-      >
-        <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-teal-600 flex items-center justify-center shadow-sm">
-              <Pill className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <div className="font-bold text-white leading-tight text-base">{t('appName')}</div>
-              <div className="text-[11px] text-teal-400 font-medium">v1.0 • Pharmacy ERP</div>
-            </div>
-          </div>
-          <button
-            aria-label={lang === 'ar' ? 'إغلاق القائمة' : 'Close menu'}
-            className="lg:hidden p-1.5 rounded-lg hover:bg-slate-800 text-slate-400"
-            onClick={() => setMobileOpen(false)}
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <nav aria-label={lang === 'ar' ? 'القائمة الرئيسية' : 'Main navigation'} className="flex-1 overflow-y-auto p-3 space-y-1">
-          {allowedNav.map((item) => {
-            const Icon = item.icon;
-            const active = page === item.id;
-            return (
-              <button
-                key={item.id}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => {
-                  setPage(item.id);
-                  setMobileOpen(false);
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
-                  active
-                    ? 'bg-teal-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <span className="flex items-center gap-3 truncate">
-                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-400'}`} />
-                  <span className="truncate">{t(item.labelKey)}</span>
-                </span>
-                {item.id === 'notifications' && unreadNotifications > 0 && (
-                  <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-rose-500 text-white">
-                    {unreadNotifications}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* User Footer */}
-        {user && (
-          <div className="p-3 border-t border-slate-800 bg-slate-950/60 shrink-0 space-y-2">
-            <div className="flex items-center justify-between gap-2 px-1">
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-bold text-white truncate">
-                  {pick(user.full_name_en, user.full_name_ar)}
-                </div>
-                <div className="text-[11px] text-teal-400 truncate">{t(`role_${user.role}`)}</div>
-              </div>
-              <button
-                onClick={logout}
-                title={t('logout')}
-                aria-label={t('logout')}
-                className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition cursor-pointer shrink-0"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-4 gap-1 pt-1 border-t border-slate-800/80">
-              <button
-                onClick={() => setSwitchOpen(true)}
-                title={lang === 'ar' ? 'تبديل المستخدم' : 'Switch user'}
-                aria-label={lang === 'ar' ? 'تبديل المستخدم' : 'Switch user'}
-                className="flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
-              >
-                <ArrowLeftRight className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => setPinOpen(true)}
-                title={lang === 'ar' ? 'الرقم السري للتبديل' : 'Quick-switch PIN'}
-                aria-label={lang === 'ar' ? 'الرقم السري للتبديل' : 'Quick-switch PIN'}
-                className="flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
-              >
-                <Hash className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => setPwOpen(true)}
-                title={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
-                aria-label={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
-                className="flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
-              >
-                <KeyRound className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => setHelpOpen(true)}
-                title={lang === 'ar' ? 'دليل البدء السريع' : 'Quick-start guide'}
-                aria-label={lang === 'ar' ? 'دليل البدء السريع' : 'Quick-start guide'}
-                data-testid="help-open"
-                className="flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
-              >
-                <CircleHelp className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        )}
-      </aside>
+      <Sidebar
+        user={user}
+        lang={lang}
+        t={t}
+        pick={pick}
+        page={page}
+        setPage={setPage}
+        allowedPages={allowedPages}
+        unreadNotifications={unreadNotifications}
+        mobileOpen={mobileOpen}
+        setMobileOpen={setMobileOpen}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={toggleSidebarCollapsed}
+        onSwitchUser={() => setSwitchOpen(true)}
+        onOpenPin={() => setPinOpen(true)}
+        onOpenPassword={() => setPwOpen(true)}
+        onOpenHelp={() => setHelpOpen(true)}
+        onLogout={logout}
+      />
       <IdleLock />
       <PinNudge />
       {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} />}
