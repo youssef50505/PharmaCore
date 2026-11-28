@@ -14,12 +14,8 @@ THIN_ROUTERS = [
     "inventory/api/inventory_api.py", "pos/api/returns.py", "inventory/api/branches.py", "customers/api/customers_api.py", "finance/api/finance_api.py", "inventory/api/shortages.py", "analytics/api/dashboard_api.py", "analytics/api/reports.py",
     "hr/api/attendance.py", "hr/api/attendance_report.py",
 ]
-# Service -> router imports that still exist, each a lazy import of logic that sits in an HR router (advances, rota).
-# The list may only shrink: extract `month_deductions` and `compare_rows` into hr services, then delete the entry.
-KNOWN_SERVICE_TO_ROUTER = {
-    ("modules/hr/attendance_report_service.py", "app.modules.hr.api.advances"),
-    ("modules/hr/attendance_report_service.py", "app.modules.hr.api.rota"),
-}
+# Service -> router imports that still exist. The list may only shrink; it is empty now.
+KNOWN_SERVICE_TO_ROUTER: set[tuple[str, str]] = set()
 DB_CALLS = {"query", "execute", "add", "commit", "flush", "delete", "rollback"}
 
 

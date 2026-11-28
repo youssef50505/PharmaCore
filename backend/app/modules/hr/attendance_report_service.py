@@ -274,7 +274,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             **(_extras(u.id) if current_user.role == "admin" else {}),
         })
     if current_user.role == "admin" and out:
-        from app.modules.hr.api.advances import month_deductions  # owner only: advances are never shown to a shift manager
+        from app.modules.hr.advance_service import month_deductions  # owner only: advances are never shown to a shift manager
         ded = month_deductions(db, [e["user_id"] for e in out], f"{y:04d}-{m:02d}")
         for e in out:
             d = ded[e["user_id"]]
@@ -284,7 +284,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             if "total_pay" in e:
                 e["pay_after_advances"] = round(e["total_pay"] - float(d["deduction"]), 2)
                 e["net_pay"] = round(e["total_pay"] + float(e.get("bonus_amount", 0)) - float(d["deduction"]), 2)
-        from app.modules.hr.api.rota import compare_rows  # owner only: scheduled-vs-actual from the weekly rota
+        from app.modules.hr.rota_service import compare_rows  # owner only: scheduled-vs-actual from the weekly rota
         rota = {r["user_id"]: r for r in compare_rows(db, f"{y:04d}-{m:02d}", grace)["employees"]}
         for e in out:
             r = rota.get(e["user_id"])

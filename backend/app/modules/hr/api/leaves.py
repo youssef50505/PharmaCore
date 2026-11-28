@@ -6,10 +6,11 @@ the attendance report counts it separately as leave.
 import calendar
 from datetime import date
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.errors import ApiError
 from app.core.monthcheck import check_year_month
 from app.core.database import get_db
 from app.models import Leave, User
@@ -75,31 +76,31 @@ def create_leave(
     current_user: User = Depends(require_capability("manage_staff")),
 ):
     if payload.kind not in LEAVE_KINDS:
-        raise HTTPException(status_code=400, detail=f"Unknown leave kind. Use one of: {', '.join(LEAVE_KINDS)}.")
+        raise ApiError(400, "leave_kind_invalid", f"Unknown leave kind. Use one of: {', '.join(LEAVE_KINDS)}.")
     if payload.date_to < payload.date_from:
-        raise HTTPException(status_code=400, detail="End date is before the start date.")
+        raise ApiError(400, "leave_dates_invalid", "End date is before the start date.")
     if payload.kind == "permission":
         # a permission is partial-day: single day, with the hours he is excused for
         if payload.date_to != payload.date_from:
-            raise HTTPException(status_code=400, detail="A permission is for part of one day; use vacation for full days.")
+            raise ApiError(400, "leave_permission_single_day", "A permission is for part of one day; use vacation for full days.")
         if not payload.hours:
-            raise HTTPException(status_code=400, detail="A permission needs the excused hours.")
+            raise ApiError(400, "leave_hours_required", "A permission needs the excused hours.")
     elif payload.hours is not None:
-        raise HTTPException(status_code=400, detail="Hours only apply to permission leave.")
+        raise ApiError(400, "leave_hours_not_allowed", "Hours only apply to permission leave.")
     if (payload.date_to - payload.date_from).days + 1 > MAX_RANGE_DAYS:
-        raise HTTPException(status_code=400, detail=f"Leave range is too long (max {MAX_RANGE_DAYS} days).")
+        raise ApiError(400, "leave_range_too_long", f"Leave range is too long (max {MAX_RANGE_DAYS} days).")
     target = db.query(User).filter(User.id == payload.user_id).first()
     if not target:
-        raise HTTPException(status_code=404, detail="User not found.")
+        raise ApiError(404, "employee_not_found", "User not found.")
     if current_user.role != "admin" and target.branch_id != current_user.branch_id:
-        raise HTTPException(status_code=403, detail="You can only record leave for your own branch.")
+        raise ApiError(403, "branch_forbidden", "You can only record leave for your own branch.")
     overlap = (
         db.query(Leave)
         .filter(Leave.user_id == target.id, Leave.date_from <= payload.date_to, Leave.date_to >= payload.date_from)
         .first()
     )
     if overlap:
-        raise HTTPException(status_code=400, detail=f"Overlaps an existing leave ({overlap.date_from} to {overlap.date_to}).")
+        raise ApiError(400, "leave_overlap", f"Overlaps an existing leave ({overlap.date_from} to {overlap.date_to}).")
     l = Leave(
         user_id=target.id,
         branch_id=target.branch_id,
@@ -125,9 +126,9 @@ def delete_leave(
 ):
     l = db.query(Leave).filter(Leave.id == leave_id).first()
     if not l:
-        raise HTTPException(status_code=404, detail="Leave not found.")
+        raise ApiError(404, "leave_not_found", "Leave not found.")
     if current_user.role != "admin" and l.branch_id != current_user.branch_id:
-        raise HTTPException(status_code=403, detail="You can only remove leave from your own branch.")
+        raise ApiError(403, "branch_forbidden", "You can only remove leave from your own branch.")
     log_audit(db, "LEAVE_DELETED", "leave", str(l.id), f"Removed leave {l.kind} for user {l.user_id} {l.date_from}..{l.date_to}", user=current_user)
     db.delete(l)
     db.commit()
