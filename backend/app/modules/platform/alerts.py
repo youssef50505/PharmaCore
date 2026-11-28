@@ -114,36 +114,52 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
     want_exp = rule_enabled(settings, "expiry")
     if not (want_low or want_exp):
         return 0
-    meds = {m.id: m for m in db.query(Medicine).filter(Medicine.is_active == True).all()}  # noqa: E712
     branches = {b.id: b for b in db.query(Branch).all()}
-    batches = db.query(MedicineBatch).filter(MedicineBatch.medicine_id.in_(meds.keys())).all() if meds else []
+    # Columns of active medicines' batches in one joined query: no Medicine/batch objects and no IN list of
+    # medicine ids (SQLite refuses more than 32,766 bound values; the scan used to fail at 100k medicines).
+    rows = (
+        db.query(MedicineBatch.branch_id, MedicineBatch.medicine_id, MedicineBatch.quantity, MedicineBatch.status,
+                 MedicineBatch.expiry_date, MedicineBatch.purchase_price, Medicine.min_stock)
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .filter(Medicine.is_active == True)  # noqa: E712
+        .all()
+    )
 
     avail: dict[tuple[int, int], int] = {}
+    min_stock: dict[int, int] = {}
     expired: dict[int, list] = {}
     near: dict[int, list] = {}
-    for b in batches:
-        key = (b.branch_id, b.medicine_id)
+    for bid_, mid_, qty, status, expiry, cost, mn in rows:
+        key = (bid_, mid_)
         avail.setdefault(key, 0)
-        if b.quantity <= 0 or b.status in ("disposed", "returned"):
+        min_stock[mid_] = mn
+        if qty <= 0 or status in ("disposed", "returned"):
             continue
-        if b.expiry_date <= today:
-            expired.setdefault(b.branch_id, []).append(b)
+        if expiry <= today:
+            expired.setdefault(bid_, []).append((qty, cost))
         else:
-            if b.status == "active":
-                avail[key] += b.quantity
-            if b.expiry_date <= today + timedelta(days=near_days):
-                near.setdefault(b.branch_id, []).append(b)
+            if status == "active":
+                avail[key] += qty
+            if expiry <= today + timedelta(days=near_days):
+                near.setdefault(bid_, []).append((qty, cost))
+
+    # names only for the medicines that are actually low (the alert lists five and counts the rest)
+    low_ids = sorted({mid for (_b, mid), q in avail.items() if q <= min_stock[mid]})
+    meds: dict[int, tuple] = {}
+    for i in range(0, len(low_ids), 500):
+        for mid, ne, na in db.query(Medicine.id, Medicine.name_en, Medicine.name_ar).filter(Medicine.id.in_(low_ids[i:i + 500])).all():
+            meds[mid] = (ne, na)
 
     for bid, br in branches.items():
         bn_en, bn_ar = br.name_en, (br.name_ar or br.name_en)
         if want_low:
             low = sorted(
-                ((meds[mid], q) for (b2, mid), q in avail.items() if b2 == bid and q <= meds[mid].min_stock),
-                key=lambda t: (t[1], t[0].name_en),
+                ((meds[mid], q) for (b2, mid), q in avail.items() if b2 == bid and q <= min_stock[mid]),
+                key=lambda t: (t[1], t[0][0]),
             )
             if low:
-                names_en = ", ".join(f"{m.name_en} ({q})" for m, q in low[:5])
-                names_ar = "، ".join(f"{m.name_ar} ({q})" for m, q in low[:5])
+                names_en = ", ".join(f"{m[0]} ({q})" for m, q in low[:5])
+                names_ar = "، ".join(f"{m[1]} ({q})" for m, q in low[:5])
                 more = len(low) - 5
                 created += _upsert(
                     db, category="low_stock", branch_id=bid, severity="warning",
@@ -154,7 +170,7 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
         if want_exp:
             exp = expired.get(bid, [])
             if exp:
-                value = sum((D(b.quantity) * D(b.purchase_price) for b in exp), Decimal("0"))
+                value = sum((D(qty) * D(cost) for qty, cost in exp), Decimal("0"))
                 created += _upsert(
                     db, category="expiry", branch_id=bid, severity="critical",
                     title_en=f"Expired stock: {bn_en}", title_ar=f"مخزون منتهي الصلاحية: {bn_ar}",
@@ -163,7 +179,7 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
                 )
             nr = near.get(bid, [])
             if nr:
-                value = sum((D(b.quantity) * D(b.purchase_price) for b in nr), Decimal("0"))
+                value = sum((D(qty) * D(cost) for qty, cost in nr), Decimal("0"))
                 created += _upsert(
                     db, category="expiry", branch_id=bid, severity="warning",
                     title_en=f"Expiring within {near_days} days: {bn_en}", title_ar=f"قرب انتهاء الصلاحية خلال {near_days} يوم: {bn_ar}",
