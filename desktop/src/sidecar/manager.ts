@@ -5,6 +5,7 @@ import path from 'node:path';
 import { getActiveApiTarget } from '../config/store';
 import { RotatingFileLogger } from '../logging/logger';
 import { DesktopConfig, DesktopEngineStatus, HealthCheckResult, UserDataDirs } from '../shared/types';
+import { buildEngineFailure, TailBuffer } from './failure';
 import { httpHealthCheck } from './health';
 
 export interface LaunchSpec {
@@ -123,6 +124,8 @@ export class SidecarManager extends EventEmitter {
   private watchdogTimer: NodeJS.Timeout | null = null;
   private watchdogBusy = false;
   private watchdogFailures = 0;
+  /** Output of the current launch (upgrade step and engine), for the failure screen. */
+  private readonly output = new TailBuffer();
 
   constructor(options: SidecarManagerOptions) {
     super();
@@ -162,6 +165,11 @@ export class SidecarManager extends EventEmitter {
     };
   }
 
+  /** The backup folder can change in setup or Settings; the next engine start uses the new folders. */
+  setDirs(dirs: UserDataDirs): void {
+    this.opts.dirs = dirs;
+  }
+
   getStatus(): DesktopEngineStatus {
     return { ...this.status };
   }
@@ -171,6 +179,25 @@ export class SidecarManager extends EventEmitter {
     return () => {
       this.off('status', cb);
     };
+  }
+
+  /** Records an error state together with a plain-language explanation of what went wrong. */
+  private failWith(
+    phase: 'upgrade' | 'start' | 'running',
+    message: string,
+    patch: Partial<DesktopEngineStatus>,
+    extra: { exitCode?: number | null; portInUse?: boolean } = {}
+  ): void {
+    const failure = buildEngineFailure({
+      message,
+      logTail: this.output.tail(60),
+      phase,
+      exitCode: extra.exitCode,
+      portInUse: extra.portInUse,
+      backupDir: this.opts.dirs.backupDir,
+      logFile: this.opts.backendLogger.filePath,
+    });
+    this.emitStatus({ ...patch, state: 'error', pid: undefined, lastError: message, failure });
   }
 
   private emitStatus(patch: Partial<DesktopEngineStatus>): void {
@@ -266,9 +293,10 @@ export class SidecarManager extends EventEmitter {
   async runSafeUpgradeIfNeeded(
     cfg: DesktopConfig,
     spec: LaunchSpec,
-    env: Record<string, string>
+    env: Record<string, string>,
+    options: { force?: boolean } = {}
   ): Promise<{ ran: boolean; ok: boolean; code?: number }> {
-    if (!this.hasExistingDatabase(cfg)) {
+    if (!options.force && !this.hasExistingDatabase(cfg)) {
       this.opts.logger.info('Fresh database detected — skipping pre-start safe_upgrade');
       return { ran: false, ok: true };
     }
@@ -293,8 +321,12 @@ export class SidecarManager extends EventEmitter {
         return;
       }
 
-      proc.stdout?.on('data', (chunk: Buffer | string) => this.opts.backendLogger.writeRaw(chunk));
-      proc.stderr?.on('data', (chunk: Buffer | string) => this.opts.backendLogger.writeRaw(chunk));
+      const onUpgradeOutput = (chunk: Buffer | string): void => {
+        this.opts.backendLogger.writeRaw(chunk);
+        this.output.push(chunk);
+      };
+      proc.stdout?.on('data', onUpgradeOutput);
+      proc.stderr?.on('data', onUpgradeOutput);
 
       const timer = setTimeout(() => {
         if (!settled) {
@@ -334,6 +366,25 @@ export class SidecarManager extends EventEmitter {
     });
   }
 
+  /**
+   * "Safe upgrade" button on the engine error screen: stop anything running, back up, migrate, and report.
+   * The caller starts the engine again when it returns ok.
+   */
+  async upgradeNow(cfg: DesktopConfig): Promise<{ ok: boolean; code?: number; error?: string }> {
+    if (cfg.mode !== 'local') return { ok: false, error: 'This PC is a LAN terminal: the server owns the database.' };
+    await this.stop({ silentStatus: true });
+    this.output.clear();
+    const spec = this.resolveLaunchSpec(cfg);
+    const env = this.buildEnv(cfg);
+    const apiUrl = getActiveApiTarget(cfg);
+    this.emitStatus({ state: 'starting', mode: 'local', apiUrl, pid: undefined, restarts: 0, lastError: undefined, failure: undefined });
+    const result = await this.runSafeUpgradeIfNeeded(cfg, spec, env, { force: true });
+    if (result.ok) return { ok: true, code: result.code };
+    const msg = `Database upgrade did not finish (code ${result.code ?? 'unknown'}). Your data was not changed.`;
+    this.failWith('upgrade', msg, { apiUrl }, { exitCode: result.code });
+    return { ok: false, code: result.code, error: msg };
+  }
+
   async start(cfg: DesktopConfig, options: { resetRestarts?: boolean } = {}): Promise<void> {
     const resetRestarts = options.resetRestarts ?? true;
     await this.stop({ silentStatus: true });
@@ -351,6 +402,7 @@ export class SidecarManager extends EventEmitter {
         pid: undefined,
         restarts: 0,
         lastError: undefined,
+        failure: undefined,
       });
       return;
     }
@@ -363,6 +415,7 @@ export class SidecarManager extends EventEmitter {
       pid: undefined,
       restarts,
       lastError: resetRestarts ? undefined : this.status.lastError,
+      failure: undefined,
     });
 
     await this.launchLocalProcess(cfg, generation);
@@ -383,6 +436,7 @@ export class SidecarManager extends EventEmitter {
   }
 
   private async launchLocalProcessInner(cfg: DesktopConfig, generation: number): Promise<void> {
+    this.output.clear();
     const spec = this.resolveLaunchSpec(cfg);
     const env = this.buildEnv(cfg);
     const localUrl = `http://127.0.0.1:${cfg.localPort}`;
@@ -394,7 +448,7 @@ export class SidecarManager extends EventEmitter {
     if (occupied.ok) {
       const msg = `Port ${cfg.localPort} is already in use by another program or a previous PharmaCore engine. Close it or change the local port in Settings.`;
       this.opts.logger.error(msg);
-      this.emitStatus({ state: 'error', apiUrl: localUrl, lastError: msg, pid: undefined });
+      this.failWith('start', msg, { apiUrl: localUrl }, { portInUse: true });
       throw new PortInUseError(msg);
     }
 
@@ -405,7 +459,7 @@ export class SidecarManager extends EventEmitter {
         `Database upgrade did not finish (code ${upgrade.code ?? 'unknown'}), so the engine was not started to protect your data. ` +
         `Your data was not changed; the latest backup is in ${this.opts.dirs.backupDir}. Details: ${this.opts.backendLogger.filePath}`;
       this.opts.logger.error(msg);
-      this.emitStatus({ state: 'error', apiUrl: localUrl, lastError: msg, pid: undefined });
+      this.failWith('upgrade', msg, { apiUrl: localUrl }, { exitCode: upgrade.code });
       throw new UpgradeBlockedError(msg);
     }
 
@@ -422,14 +476,18 @@ export class SidecarManager extends EventEmitter {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.opts.logger.error(`Failed to spawn backend: ${msg}`);
-      this.emitStatus({ state: 'error', apiUrl: localUrl, lastError: msg, pid: undefined });
+      this.failWith('start', `Failed to spawn backend: ${msg}`, { apiUrl: localUrl });
       throw new Error(msg);
     }
 
     this.proc = proc;
 
-    proc.stdout?.on('data', (chunk: Buffer | string) => this.opts.backendLogger.writeRaw(chunk));
-    proc.stderr?.on('data', (chunk: Buffer | string) => this.opts.backendLogger.writeRaw(chunk));
+    const onOutput = (chunk: Buffer | string): void => {
+      this.opts.backendLogger.writeRaw(chunk);
+      this.output.push(chunk);
+    };
+    proc.stdout?.on('data', onOutput);
+    proc.stderr?.on('data', onOutput);
 
     let spawnError: Error | null = null;
     proc.on('error', (err) => {
@@ -439,8 +497,10 @@ export class SidecarManager extends EventEmitter {
 
     let exitedEarly = false;
     let earlyExitDetail = '';
+    let earlyExitCode: number | null = null;
     proc.once('exit', (code, signal) => {
       exitedEarly = true;
+      earlyExitCode = code;
       earlyExitDetail = `Backend exited with code ${String(code)}${signal ? ` (signal ${signal})` : ''}`;
       this.handleProcessExit(proc, code, signal);
     });
@@ -449,11 +509,13 @@ export class SidecarManager extends EventEmitter {
       if (this.isSuperseded(generation)) return;
       if (spawnError) {
         const msg = `Failed to start backend process: ${(spawnError as Error).message}`;
-        this.emitStatus({ state: 'error', apiUrl: localUrl, lastError: msg, pid: undefined });
+        this.failWith('start', msg, { apiUrl: localUrl });
         throw new Error(msg);
       }
       if (exitedEarly) {
-        this.emitStatus({ state: 'error', apiUrl: localUrl, lastError: earlyExitDetail, pid: undefined });
+        // let the last lines of output arrive before they are read for the failure screen
+        await this.opts.sleepFn(50);
+        this.failWith('start', earlyExitDetail, { apiUrl: localUrl }, { exitCode: earlyExitCode });
         throw new Error(`${earlyExitDetail}. Check logs at ${this.opts.backendLogger.filePath}`);
       }
       const check = await this.opts.healthCheckFn(localUrl, 800);
@@ -466,6 +528,7 @@ export class SidecarManager extends EventEmitter {
           apiUrl: localUrl,
           pid: proc.pid,
           lastError: undefined,
+          failure: undefined,
         });
         this.armStableTimer(generation);
         this.armWatchdog(generation, localUrl, proc);
@@ -476,7 +539,7 @@ export class SidecarManager extends EventEmitter {
 
     const timeoutMsg = `FastAPI local engine did not respond on ${localUrl}/api/health. Check logs at ${this.opts.backendLogger.filePath}`;
     this.opts.logger.error(timeoutMsg);
-    this.emitStatus({ state: 'error', apiUrl: localUrl, lastError: timeoutMsg, pid: proc.pid });
+    this.failWith('start', timeoutMsg, { apiUrl: localUrl, pid: proc.pid });
     throw new Error(timeoutMsg);
   }
 
@@ -568,7 +631,7 @@ export class SidecarManager extends EventEmitter {
     if (this.status.restarts >= this.opts.maxRestarts) {
       const fatalMsg = `${reason}. Exceeded max automatic restarts (${this.opts.maxRestarts}).`;
       this.opts.logger.error(fatalMsg);
-      this.emitStatus({ state: 'error', pid: undefined, lastError: fatalMsg });
+      this.failWith('running', fatalMsg, {});
       return;
     }
 

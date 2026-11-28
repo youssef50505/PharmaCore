@@ -10,6 +10,9 @@ export interface AppMenuOptions {
   onOpenCashDrawer: () => Promise<{ ok: boolean; error?: string }>;
   onRestartEngine: () => Promise<{ ok: boolean; error?: string }>;
   onCheckUpdates: () => Promise<DesktopUpdateInfo>;
+  onBackupNow: () => Promise<{ ok: boolean; file?: string; error?: string; skipped?: string }>;
+  /** DevTools give full access to the page and the bridge, so they exist in development builds only. */
+  allowDevTools: boolean;
   onQuit: () => void;
 }
 
@@ -28,9 +31,20 @@ export function setupApplicationMenu(options: AppMenuOptions): Menu {
           },
         },
         {
+          label: 'نسخة احتياطية الآن / Back Up Now',
+          click: async () => {
+            const res = await options.onBackupNow();
+            void dialog.showMessageBox({
+              type: res.ok ? 'info' : 'error',
+              title: 'PharmaCore',
+              message: res.ok ? `تم إنشاء نسخة احتياطية والتحقق منها / Backup created and verified\n${res.file ?? ''}` : `تعذر إنشاء النسخة / Backup failed\n${res.error ?? res.skipped ?? ''}`,
+            });
+          },
+        },
+        {
           label: 'مجلد النسخ الاحتياطي / Backups Folder',
           click: () => {
-            void shell.openPath(dirs.backupDir);
+            void shell.openPath(options.getDirs().backupDir);
           },
         },
         {
@@ -104,7 +118,7 @@ export function setupApplicationMenu(options: AppMenuOptions): Menu {
         { label: 'الحجم الافتراضي / Reset Zoom', role: 'resetZoom' },
         { type: 'separator' },
         { label: 'ملء الشاشة / Toggle Fullscreen', role: 'togglefullscreen' },
-        { label: 'أدوات المطور / Toggle DevTools', role: 'toggleDevTools' },
+        ...(options.allowDevTools ? [{ label: 'أدوات المطور / Toggle DevTools', role: 'toggleDevTools' } as MenuItemConstructorOptions] : []),
       ],
     },
     {

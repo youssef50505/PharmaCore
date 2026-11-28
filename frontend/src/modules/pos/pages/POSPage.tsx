@@ -1,50 +1,43 @@
-import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ScanBarcode,
   Trash2,
   RotateCcw,
-  CheckCircle2,
   ShieldCheck,
   ShoppingCart,
   ReceiptText,
   PauseCircle,
   PlayCircle,
-  Loader2,
   Keyboard,
   AlertTriangle,
-  ArrowLeftRight,
   ClipboardList,
 } from 'lucide-react';
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDate, formatPct } from '@/shared/i18n/i18n';
+import { formatDate } from '@/shared/i18n/i18n';
 import { matchesSearch, normalizeSearch } from '@/shared/lib/searchText';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
 import { MedicineItem, SaleRecord } from '@/shared/types';
-import { MedImage } from '@/shared/ui/MedImage';
 import { ReturnInvoice } from '@/modules/pos/components/ReturnInvoice';
 import { POSSalesHistoryTable } from '@/modules/pos/components/POSSalesHistoryTable';
 import { POSReturnModal } from '@/modules/pos/components/POSReturnModal';
+import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
+import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
+import { POSTotalsPanel, Pay } from '@/modules/pos/components/POSTotalsPanel';
 import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
 import { AlternativesModal, AlternativeMedicine } from '@/modules/catalog/components/AlternativesModal';
 import { ClinicalAlertsBanner, ClinicalAlert } from '@/modules/catalog/components/ClinicalAlertsBanner';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
 import {
   Unit,
-  WALLET_FEE_PCT,
   computeTotals,
   lineCount,
   lineGross,
   lineTabs,
-  maxQty,
   poolTablets,
   splitLineDiscount,
   stripsOk,
-  tabsPerBox,
-  tabletsOk,
-  unitPrice,
   unitSize,
-  unitsFor,
 } from '@/modules/pos/lib/posMath';
 
 
@@ -53,15 +46,6 @@ const DRAFT_KEY = 'pharmacore_pos_tabs_v2';
 const loadDraft = (): any => {
   try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}') || {}; } catch { return {}; }
 };
-
-interface CartLine {
-  lid: string;
-  medicine: MedicineItem;
-  boxes: number;
-  strips: number;
-  tabs: number;
-  discount: number; // EGP on the whole line
-}
 
 interface HeldCart {
   id: string;
@@ -79,13 +63,6 @@ const UNIT_LABEL: Record<Unit, { ar: string; en: string }> = {
   tablet: { ar: 'قرص', en: 'Tablet' },
 };
 
-type Pay = 'cash' | 'card' | 'instapay' | 'wallet';
-const PAY_LABELS: Record<Pay, { ar: string; en: string }> = {
-  cash: { ar: 'نقدي', en: 'Cash' },
-  card: { ar: 'فيزا', en: 'Visa' },
-  instapay: { ar: 'إنستاباي', en: 'InstaPay' },
-  wallet: { ar: 'فودافون / أورانج كاش', en: 'Vodafone / Orange Cash' },
-};
 // Max combined discount (% of the invoice) by role. Matches the server rule for cashiers (10%).
 const DISCOUNT_CAP: Record<string, number> = { assistant: 10, pharmacist: 20, admin: 100 };
 
@@ -95,7 +72,6 @@ export const POSPage: React.FC = () => {
     lang,
     t,
     pick,
-    money,
     branches,
     selectedBranchId,
     notify,
@@ -656,7 +632,6 @@ export const POSPage: React.FC = () => {
     return () => window.removeEventListener('keydown', fn);
   }, []);
 
-  const expiryText = (m: MedicineItem) => (m.nearest_expiry ? m.nearest_expiry.slice(0, 7) : '-');
 
   return (
     <div className="space-y-3">
@@ -899,86 +874,18 @@ export const POSPage: React.FC = () => {
 
           {/* Search opens as its own dialog (F2 or "/"), closes with Esc */}
           {searchOpen && (
-            <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-start justify-center p-4 pt-16" onMouseDown={(e) => { if (e.target === e.currentTarget) closeSearch(); }}>
-              <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
-                <div className="p-3 border-b border-slate-100 relative">
-                  <ScanBarcode className="w-5 h-5 text-teal-700 absolute start-6 top-6" />
-                  <input
-                    ref={scanInputRef}
-                    autoFocus
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    onKeyDown={handleSearchKey}
-                    placeholder={t('scanOrSearch')}
-                    className="w-full ps-11 pe-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:border-teal-600 focus:bg-white outline-none"
-                  />
-                </div>
-                <div className="max-h-[55vh] overflow-y-auto divide-y divide-slate-100">
-                  {search.trim() === '' && <div className="text-center text-xs text-slate-400 py-8">{L('اكتب اسم الدواء أو الباركود. ↑ ↓ للتنقل، Enter للإضافة، Esc للإغلاق', 'Type a name or barcode. Arrows to move, Enter to add, Esc to close')}</div>}
-                  {search.trim() !== '' && filteredMeds.length === 0 && (
-                    <div className="text-center py-8 space-y-2.5">
-                      <div className="text-xs text-slate-400">{L('مفيش نتائج', 'No results')}</div>
-                      <button
-                        type="button"
-                        onClick={() => { setShortageSeed({ itemName: search.trim(), medicineId: null }); setShortageOpen(true); }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
-                      >
-                        <ClipboardList className="w-3.5 h-3.5" />
-                        {L('تسجيل في سجل النواقص', 'Log to Shortage Radar')}
-                      </button>
-                    </div>
-                  )}
-                  {search.trim() !== '' && filteredMeds.slice(0, 30).map((med, i) => {
-                    const out = med.available_quantity <= 0 && (med.available_tablets || 0) <= 0;
-                    const active = i === hi;
-                    return (
-                      <div
-                        key={med.id}
-                        ref={active ? (el) => el?.scrollIntoView?.({ block: 'nearest' }) : undefined}
-                        className={`flex items-center gap-2 px-3 py-2 ${active ? 'bg-teal-50' : 'bg-white hover:bg-slate-50'}`}
-                      >
-                        <button
-                          type="button"
-                          disabled={out}
-                          onClick={() => pickMedicine(med)}
-                          className={`flex-1 min-w-0 flex items-center gap-3 text-start ${out ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'}`}
-                        >
-                          <MedImage src={med.image_url} name={med.name_en} size={44} />
-                          <div className="flex-1 min-w-0">
-                            <div className="font-bold text-sm text-slate-900 truncate">{pick(med.name_en, med.name_ar)} <span className="font-normal text-slate-500 text-xs">{med.strength}</span></div>
-                            <div className="text-[11px] text-slate-400 truncate">{med.active_ingredient} • {med.nearest_batch_number || '-'} • {expiryText(med)}</div>
-                          </div>
-                          <div className="text-end shrink-0">
-                            <div className="font-extrabold text-teal-700 text-sm">{money(med.selling_price)}</div>
-                            <div className={`text-[11px] font-bold ${out ? 'text-rose-600' : med.is_low_stock ? 'text-amber-700' : 'text-emerald-700'}`}>{out ? L('نفد', 'Out') : `${med.available_quantity} ${L('علبة', 'box')}`}</div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setAltReplaceLid(null); setAltMedicineId(med.id); }}
-                          title={L('البدائل بالمادة الفعالة', 'Smart alternatives')}
-                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-[11px] font-bold cursor-pointer"
-                        >
-                          <ArrowLeftRight className="w-3.5 h-3.5" />
-                          {L('بدائل', 'Alt')}
-                        </button>
-                        {out && (
-                          <button
-                            type="button"
-                            onClick={() => { setShortageSeed({ itemName: pick(med.name_en, med.name_ar), medicineId: med.id }); setShortageOpen(true); }}
-                            title={L('تسجيل ناقص', 'Log shortage')}
-                            className="shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold cursor-pointer"
-                          >
-                            <ClipboardList className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+            <POSSearchDialog
+              search={search}
+              onSearchChange={setSearch}
+              filteredMeds={filteredMeds}
+              hi={hi}
+              inputRef={scanInputRef}
+              onKeyDown={handleSearchKey}
+              onPick={pickMedicine}
+              onAlternatives={(id) => { setAltReplaceLid(null); setAltMedicineId(id); }}
+              onLogShortage={(itemName, medicineId) => { setShortageSeed({ itemName, medicineId }); setShortageOpen(true); }}
+              onClose={closeSearch}
+            />
           )}
 
           {/* Clinical Safety Guardrails */}
@@ -1002,253 +909,50 @@ export const POSPage: React.FC = () => {
                 )}
               </span>
             </div>
-            <div className="overflow-x-auto min-h-[46vh]">
-              <table className="w-full text-xs min-w-[980px]">
-                <thead className="bg-slate-100 text-slate-600">
-                  <tr>
-                    <th className="px-2 py-2 w-8 text-center">#</th>
-                    <th className="px-2 py-2 text-start">{L('الكود', 'Code')}</th>
-                    <th className="px-2 py-2 text-start">{L('الصنف', 'Item')}</th>
-                    <th className="px-2 py-2 text-center w-20">{L('علبة', 'Box')}</th>
-                    <th className="px-2 py-2 text-center w-20">{L('شريط', 'Strip')}</th>
-                    <th className="px-2 py-2 text-center w-20">{L('قرص', 'Tablet')}</th>
-                    <th className="px-2 py-2 text-end">{L('السعر', 'Price')}</th>
-                    <th className="px-2 py-2 text-center w-36">{L('خصم (قيمة / %)', 'Disc. (EGP / %)')}</th>
-                    <th className="px-2 py-2 text-end">{L('الإجمالي', 'Total')}</th>
-                    <th className="px-2 py-2 text-center">{L('تشغيلة / صلاحية', 'Batch / Exp')}</th>
-                    <th className="px-2 py-2 text-center">{L('الرصيد', 'Stock')}</th>
-                    <th className="px-2 py-2 w-8"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {cart.length === 0 && (
-                    <tr>
-                      <td colSpan={12} className="py-10 text-center text-slate-400">{t('emptyCart')}</td>
-                    </tr>
-                  )}
-                  {insertAt === 0 && searchOpen && (<tr className="bg-amber-50"><td colSpan={12} className="px-3 py-2 text-xs text-amber-700">{L('اختار الصنف الجديد...', 'Pick the new item...')}</td></tr>)}
-                  {cart.map((line, idx) => (
-                    <Fragment key={line.lid}>
-                    <tr
-                      onClick={() => setSelRow(idx)}
-                      onFocus={() => setSelRow(idx)}
-                      className={`${selRow === idx ? 'bg-teal-50' : 'hover:bg-slate-50'} cursor-pointer`}
-                    >
-                      <td className="px-2 py-1.5 text-center text-slate-400">{idx + 1}</td>
-                      <td className="px-2 py-1.5 font-mono text-[11px] text-slate-500">{line.medicine.barcode}</td>
-                      <td className="px-2 py-1.5">
-                        <div className="flex items-center gap-2">
-                          <MedImage src={line.medicine.image_url} name={line.medicine.name_en} size={32} />
-                          <div className="min-w-0">
-                            <div className="font-bold text-slate-900 truncate">{pick(line.medicine.name_en, line.medicine.name_ar)}</div>
-                            <div className="text-[10px] text-slate-400 truncate">{line.medicine.strength} {line.medicine.requires_prescription ? '• Rx' : ''}</div>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-2 py-1.5 text-center">
-                        <input
-                          type="number"
-                          min={0}
-                          
-                          value={line.boxes}
-                          onFocus={(e) => e.target.select()}
-                          onChange={(e) => setPart(line.lid, 'boxes', Number(e.target.value))}
-                          {...(idx === cart.length - 1 && !stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
-                          data-r={idx} data-c={0} onKeyDown={(e) => navCell(e, idx)}
-                          className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
-                        />
-                      </td>
-                      <td className="px-2 py-1.5 text-center">
-                        <input
-                          type="number"
-                          min={0}
-                          max={Math.max(1, line.medicine.strips_per_box || 1)}
-                          disabled={!stripsOk(line.medicine)}
-                          value={line.strips}
-                          onFocus={(e) => e.target.select()}
-                          onChange={(e) => setPart(line.lid, 'strips', Number(e.target.value))}
-                          {...(idx === cart.length - 1 && stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
-                          data-r={idx} data-c={1} onKeyDown={(e) => navCell(e, idx)}
-                          className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
-                        />
-                      </td>
-                      <td className="px-2 py-1.5 text-center">
-                        <input
-                          type="number"
-                          min={0}
-                          disabled={!tabletsOk(line.medicine)}
-                          value={line.tabs}
-                          onFocus={(e) => e.target.select()}
-                          onChange={(e) => setPart(line.lid, 'tabs', Number(e.target.value))}
-                          data-r={idx} data-c={2} onKeyDown={(e) => navCell(e, idx)}
-                          className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
-                        />
-                      </td>
-                      <td className="px-2 py-1.5 text-end">{money(unitPrice(line.medicine, 'box'))}{stripsOk(line.medicine) && <div className="text-[10px] text-slate-400">{L('شريط', 'Strip')} {money(unitPrice(line.medicine, 'strip'))}</div>}</td>
-                      <td className="px-2 py-1.5 text-center">
-                        <div className="flex items-center justify-center gap-1">
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.5"
-                            title={L('خصم بالقيمة', 'Discount (EGP)')}
-                            value={line.discount}
-                            onFocus={(e) => e.target.select()}
-                            onChange={(e) => setLineDiscount(line.lid, Number(e.target.value))}
-                            data-r={idx} data-c={3} onKeyDown={(e) => navCell(e, idx)}
-                            className="w-16 text-center py-1 rounded-lg border border-slate-300"
-                          />
-                          <input
-                            type="number"
-                            min={0}
-                            max={100}
-                            step="0.5"
-                            title={L('خصم %', 'Discount %')}
-                            value={lineGross(line) > 0 ? Number(((line.discount / lineGross(line)) * 100).toFixed(1)) : 0}
-                            onFocus={(e) => e.target.select()}
-                            onChange={(e) => setLineDiscountPct(line.lid, Number(e.target.value))}
-                            data-r={idx} data-c={4} onKeyDown={(e) => navCell(e, idx)}
-                            className="w-14 text-center py-1 rounded-lg border border-slate-300"
-                          />
-                          <span className="text-slate-400">%</span>
-                        </div>
-                      </td>
-                      <td className="px-2 py-1.5 text-end font-extrabold text-teal-700">
-                        {money(Math.max(0, lineGross(line) - line.discount))}
-                      </td>
-                      <td className="px-2 py-1.5 text-center text-[11px] text-slate-500">
-                        {line.medicine.nearest_batch_number} • {expiryText(line.medicine)}
-                      </td>
-                      <td className="px-2 py-1.5 text-center text-slate-600">{Math.floor((poolTablets(line.medicine) - lineTabs(line)) / tabsPerBox(line.medicine))} {L('علبة', 'Box')}{tabsPerBox(line.medicine) > 1 && (poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine) > 0 ? ` +${(poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine)} ${L('قرص', 'tab')}` : ''}</td>
-                      <td className="px-2 py-1.5 text-center">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            title={L('البدائل بالمادة الفعالة', 'Alternatives')}
-                            onClick={(e) => { e.stopPropagation(); setAltReplaceLid(line.lid); setAltMedicineId(line.medicine.id); }}
-                            className="p-1 text-slate-400 hover:text-teal-700 cursor-pointer"
-                          >
-                            <ArrowLeftRight className="w-4 h-4" />
-                          </button>
-                          <button type="button" onClick={(e) => { e.stopPropagation(); removeLine(line.lid); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer">
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                    {insertAt === idx + 1 && searchOpen && (<tr className="bg-amber-50"><td colSpan={12} className="px-3 py-2 text-xs text-amber-700">{L('اختار الصنف الجديد...', 'Pick the new item...')}</td></tr>)}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <POSCartTable
+              cart={cart}
+              searchOpen={searchOpen}
+              insertAt={insertAt}
+              selRow={selRow}
+              setSelRow={setSelRow}
+              setPart={setPart}
+              setLineDiscount={setLineDiscount}
+              setLineDiscountPct={setLineDiscountPct}
+              navCell={navCell}
+              removeLine={removeLine}
+              onAlternatives={(lid, medicineId) => { setAltReplaceLid(lid); setAltMedicineId(medicineId); }}
+            />
           </div>
 
           {/* Totals and payment */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-              <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الخصم', 'Discount')}</div>
-              <div className="p-3 space-y-2.5 text-xs">
-                <div>
-                  <label className="text-[11px] font-semibold text-slate-500">{t('discount')} (EGP) — {L('الحد الأقصى', 'max')} {formatPct(cap, lang)}</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.5"
-                    value={invoiceDiscount}
-                    onFocus={(e) => e.target.select()}
-                    onChange={(e) => setInvoiceDiscount(Math.max(0, Number(e.target.value)))}
-                    className={`w-full mt-1 px-2.5 py-2 rounded-xl border bg-white text-xs ${overCap || overSubtotal ? 'border-rose-400' : 'border-slate-200'}`}
-                  />
-                  {(overCap || overSubtotal) && (
-                    <div className="mt-1 text-[11px] font-semibold text-rose-600">
-                      {overSubtotal
-                        ? L('الخصم أكبر من قيمة الفاتورة', 'Discount is bigger than the invoice')
-                        : L(`الخصم ${formatPct(discountPct, lang)} أعلى من المسموح (${formatPct(cap, lang)}). محتاج موافقة صيدلي/مدير.`, `Discount ${formatPct(discountPct, lang)} is above your limit (${formatPct(cap, lang)}). A pharmacist/manager must approve.`)}
-                    </div>
-                  )}
-                </div>
-                {selectedCustomer && selectedCustomer.loyalty_points > 0 && (
-                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-teal-50 border border-teal-200">
-                    <span className="text-teal-800 font-semibold">{L(`نقاط الولاء: ${selectedCustomer.loyalty_points}`, `Loyalty: ${selectedCustomer.loyalty_points} pts`)}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={selectedCustomer.loyalty_points}
-                      value={redeemPoints}
-                      onChange={(e) => setRedeemPoints(Math.min(selectedCustomer.loyalty_points, Math.max(0, Number(e.target.value))))}
-                      className="w-20 px-2 py-1 rounded-lg border border-teal-300 bg-white text-xs"
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-              <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('تفاصيل الدفع', 'Payment')}</div>
-              <div className="p-3 space-y-2.5">
-                <div className="grid grid-cols-4 gap-1.5">
-                  {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => (
-                    <button
-                      key={pm}
-                      type="button"
-                      onClick={() => setPaymentMethod(pm)}
-                      className={`py-2 px-1 leading-tight rounded-lg text-[11px] font-bold border transition cursor-pointer ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
-                    >
-                      {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
-                    </button>
-                  ))}
-                </div>
-                <div>
-                  <label className="text-[11px] font-semibold text-slate-500">{t('amountPaid')} (F4)</label>
-                  <input
-                    ref={paidRef}
-                    type="number"
-                    min={0}
-                    step="0.5"
-                    value={amountPaid}
-                    placeholder={hasCart ? String(amountDue) : ''}
-                    onChange={(e) => setAmountPaid(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') handleCompleteSale(); }}
-                    className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-lg font-extrabold text-emerald-700"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-end">
-                    <div className="text-[11px] text-slate-500">{t('changeDue')}</div>
-                    <div className="text-lg font-extrabold text-emerald-700">{hasCart ? money(changeDue) : '—'}</div>
-                  </div>
-                  <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-end">
-                    <div className="text-[11px] text-slate-500">{L('المتبقي', 'Remaining')}</div>
-                    <div className="text-lg font-extrabold text-rose-700">{hasCart ? money(underpaid ? -diff : 0) : '—'}</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col">
-              <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الإجماليات', 'Totals')}</div>
-              <div className="p-3 space-y-1.5 text-xs flex-1">
-                <div className="flex justify-between text-slate-600"><span>{L('الإجمالي', 'Gross total')}</span><span>{money(grossSubtotal)}</span></div>
-                <div className="flex justify-between text-slate-600"><span>{L('الضريبة', 'Tax')} (0%)</span><span>{money(0)}</span></div>
-                <div className="flex justify-between text-emerald-700 font-semibold"><span>{t('discount')}</span><span>-{money(lineDiscounts + invoiceDiscount + loyaltyDiscount)}</span></div>
-                {walletFee > 0 && (
-                  <div className="flex justify-between text-amber-700 font-semibold"><span>{L(`رسوم المحفظة (${formatPct(WALLET_FEE_PCT, lang)})`, `Wallet fee (${formatPct(WALLET_FEE_PCT, lang)})`)}</span><span>+{money(walletFee)}</span></div>
-                )}
-                <div className="flex justify-between text-base font-extrabold text-slate-900 pt-1.5 border-t border-slate-200">
-                  <span>{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</span><span className="text-teal-700">{money(amountDue)}</span>
-                </div>
-              </div>
-              <button
-                disabled={blocked}
-                onClick={handleCompleteSale}
-                className="m-3 mt-0 py-3.5 rounded-2xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition cursor-pointer"
-              >
-                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                {submitting ? L('جاري الحفظ...', 'Saving...') : `${t('completeSale')} (F9)`}
-              </button>
-            </div>
-          </div>
+          <POSTotalsPanel
+            cap={cap}
+            invoiceDiscount={invoiceDiscount}
+            setInvoiceDiscount={setInvoiceDiscount}
+            overCap={overCap}
+            overSubtotal={overSubtotal}
+            discountPct={discountPct}
+            selectedCustomer={selectedCustomer}
+            redeemPoints={redeemPoints}
+            setRedeemPoints={setRedeemPoints}
+            paymentMethod={paymentMethod}
+            setPaymentMethod={setPaymentMethod}
+            amountPaid={amountPaid}
+            setAmountPaid={setAmountPaid}
+            paidRef={paidRef}
+            hasCart={hasCart}
+            amountDue={amountDue}
+            changeDue={changeDue}
+            underpaid={underpaid}
+            diff={diff}
+            grossSubtotal={grossSubtotal}
+            lineDiscounts={lineDiscounts}
+            loyaltyDiscount={loyaltyDiscount}
+            walletFee={walletFee}
+            blocked={blocked}
+            submitting={submitting}
+            onComplete={handleCompleteSale}
+          />
         </div>
       ) : (
         /* Sales History & Refunds */

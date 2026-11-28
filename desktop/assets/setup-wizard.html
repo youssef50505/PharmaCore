@@ -1,0 +1,216 @@
+<!doctype html>
+<html dir="rtl" lang="ar">
+<head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rEP/iUo/N8mIVrUgGxl4O8E0xKxzGch1UQ/+/Ss2mvE='; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PharmaCore ERP</title>
+  <style>
+    :root { --bg:#061318; --surface:#0c1f27; --border:#1e3f4d; --teal:#14b8a6; --text:#eef7f8; --muted:#93b4bf; --warn:#fbbf24; --danger:#f87171; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; background:radial-gradient(circle at 20% 15%, #0f3a40 0%, var(--bg) 58%); color:var(--text); font-family:"Segoe UI",Tahoma,system-ui,sans-serif; }
+    main { width:100%; max-width:760px; background:var(--surface); border:1px solid var(--border); border-radius:20px; padding:28px; box-shadow:0 24px 60px rgba(0,0,0,.5); }
+    h1 { margin:0 0 4px; font-size:22px; }
+    h2 { margin:18px 0 6px; font-size:18px; }
+    .en { color:var(--muted); direction:ltr; text-align:left; font-size:13px; }
+    .steps { display:flex; gap:6px; margin:14px 0 18px; }
+    .steps i { flex:1; height:5px; border-radius:3px; background:var(--border); }
+    .steps i.on { background:var(--teal); }
+    label { display:block; margin:12px 0 4px; font-size:14px; }
+    label span { color:var(--muted); font-size:12px; margin-inline-start:6px; }
+    input[type=text], input[type=password], input[type=number], select { width:100%; padding:9px 11px; border-radius:9px; border:1px solid var(--border); background:#04100f; color:var(--text); font:inherit; }
+    input.ltr { direction:ltr; text-align:left; }
+    .row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .choice { display:flex; gap:12px; margin:8px 0; }
+    .choice label { flex:1; margin:0; padding:14px; border:1px solid var(--border); border-radius:12px; cursor:pointer; }
+    .choice input { margin-inline-end:8px; }
+    .check { display:flex; align-items:center; gap:8px; margin:10px 0; }
+    .inline { display:flex; gap:8px; align-items:center; }
+    .inline input { flex:1; }
+    button { font:inherit; padding:9px 16px; border-radius:10px; border:1px solid var(--border); background:#112a34; color:var(--text); cursor:pointer; }
+    button.primary { background:var(--teal); border-color:var(--teal); color:#042f2b; font-weight:600; }
+    button:disabled { opacity:.55; cursor:default; }
+    .nav { display:flex; justify-content:space-between; margin-top:24px; }
+    .msg { min-height:1.4em; margin-top:10px; font-size:13px; color:var(--warn); }
+    .msg.ok { color:#5eead4; }
+    .msg.bad { color:var(--danger); }
+    ul.lan { list-style:none; padding:0; margin:8px 0; }
+    ul.lan li { padding:6px 0; }
+    [hidden] { display:none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>مرحبًا بك في PharmaCore ERP</h1>
+    <div class="en">Welcome to PharmaCore ERP. Let's set this PC up.</div>
+    <div class="steps" id="bar"><i></i><i></i><i></i><i></i><i></i></div>
+
+    <section data-step="0">
+      <h2>1. نوع التشغيل <span class="en">Mode</span></h2>
+      <div class="choice">
+        <label><input type="radio" name="mode" value="local" checked /> جهاز واحد أو السيرفر الرئيسي<br /><span class="en">This PC runs the pharmacy (local server)</span></label>
+        <label><input type="radio" name="mode" value="lan" /> جهاز فرعي متصل بسيرفر الشبكة<br /><span class="en">Terminal connected to a LAN server</span></label>
+      </div>
+      <div id="lan-box" hidden>
+        <label>عنوان السيرفر <span>Server address</span></label>
+        <div class="inline"><input type="text" id="lan-url" class="ltr" placeholder="http://192.168.1.10:8000" /><button id="lan-find">بحث / Find</button><button id="lan-test">اختبار / Test</button></div>
+        <ul class="lan" id="lan-list"></ul>
+      </div>
+    </section>
+
+    <section data-step="1" hidden>
+      <h2>2. حساب المالك <span class="en">Owner account</span></h2>
+      <div id="acct-skip" hidden>تم العثور على بيانات سابقة على هذا الجهاز، لا حاجة لحساب جديد.<div class="en">Existing data found on this PC. No new account needed.</div></div>
+      <div id="acct-form">
+        <div class="row">
+          <div><label>اسم الصيدلية (عربي)</label><input type="text" id="ph-ar" /></div>
+          <div><label>Pharmacy name (English)</label><input type="text" id="ph-en" class="ltr" /></div>
+          <div><label>اسم الفرع (عربي)</label><input type="text" id="br-ar" value="الفرع الرئيسي" /></div>
+          <div><label>Branch name (English)</label><input type="text" id="br-en" class="ltr" value="Main Branch" /></div>
+          <div><label>اسم المالك (عربي)</label><input type="text" id="ow-ar" /></div>
+          <div><label>Owner name (English)</label><input type="text" id="ow-en" class="ltr" /></div>
+          <div><label>اسم المستخدم <span>Username</span></label><input type="text" id="ow-user" class="ltr" autocomplete="off" /></div>
+          <div><label>كلمة المرور (8 أحرف على الأقل) <span>Password</span></label><input type="password" id="ow-pass" class="ltr" autocomplete="new-password" /></div>
+        </div>
+      </div>
+    </section>
+
+    <section data-step="2" hidden>
+      <h2>3. النسخ الاحتياطي <span class="en">Backups</span></h2>
+      <label>مجلد النسخ الاحتياطي <span>Backup folder</span></label>
+      <div class="inline"><input type="text" id="bk-dir" class="ltr" /><button id="bk-pick">اختيار / Browse</button></div>
+      <div class="check"><input type="checkbox" id="bk-on" checked /> <label for="bk-on" style="margin:0">نسخ احتياطي تلقائي <span>Automatic backups</span></label></div>
+      <div class="row">
+        <div><label>كل (ساعة) <span>Every (hours)</span></label><input type="number" id="bk-hours" min="1" max="168" value="12" /></div>
+        <div><label>عدد النسخ المحفوظة <span>Copies to keep</span></label><input type="number" id="bk-keep" min="3" max="365" value="14" /></div>
+      </div>
+      <div class="check"><input type="checkbox" id="bk-exit" checked /> <label for="bk-exit" style="margin:0">نسخة عند إغلاق البرنامج <span>Back up on exit</span></label></div>
+      <div class="en">Tip: choose a folder on another drive or a USB disk so a disk failure does not take the backups with it.</div>
+    </section>
+
+    <section data-step="3" hidden>
+      <h2>4. الطابعة <span class="en">Printer</span></h2>
+      <label>طابعة الإيصالات <span>Receipt printer</span></label>
+      <select id="pr-name"></select>
+      <div class="row">
+        <div><label>عرض الورق <span>Paper width</span></label><select id="pr-width"><option value="80">80 mm</option><option value="58">58 mm</option></select></div>
+        <div class="check" style="align-self:end"><input type="checkbox" id="pr-drawer" /> <label for="pr-drawer" style="margin:0">فتح درج النقدية تلقائيًا <span>Open cash drawer</span></label></div>
+      </div>
+      <div class="inline" style="margin-top:12px"><button id="pr-test">إيصال تجريبي / Test receipt</button><button id="pr-cal">ورقة المعايرة / Calibration slip</button></div>
+      <div class="en" style="margin-top:8px">يمكنك ضبط الهوامش لاحقًا من الإعدادات ← التحكم في سطح المكتب. / Fine-tune margins later in Settings, Desktop control panel.</div>
+    </section>
+
+    <section data-step="4" hidden>
+      <h2>5. تأكيد <span class="en">Finish</span></h2>
+      <p id="summary"></p>
+    </section>
+
+    <div class="msg" id="msg" role="status"></div>
+    <div class="nav"><button id="back">رجوع / Back</button><button id="next" class="primary">التالي / Next</button></div>
+  </main>
+  <script>
+    (function () {
+      var bridge = window.pharmacoreDesktop;
+      var $ = function (id) { return document.getElementById(id); };
+      var step = 0, last = 4, state = null, busy = false;
+      var NAMES = { config: 0, engine: 4, account: 1, backup: 2, finish: 4 };
+      function msg(text, cls) { var m = $('msg'); m.textContent = text || ''; m.className = 'msg' + (cls ? ' ' + cls : ''); }
+      function mode() { return document.querySelector('input[name=mode]:checked').value; }
+      function show(n) {
+        step = n;
+        Array.prototype.forEach.call(document.querySelectorAll('section'), function (s) { s.hidden = Number(s.getAttribute('data-step')) !== n; });
+        Array.prototype.forEach.call($('bar').children, function (b, i) { b.className = i <= n ? 'on' : ''; });
+        $('back').hidden = n === 0;
+        $('next').textContent = n === last ? 'ابدأ التشغيل / Finish' : 'التالي / Next';
+        if (n === last) summarize();
+        msg('');
+      }
+      function summarize() {
+        var m = mode() === 'lan' ? 'جهاز فرعي ← ' + $('lan-url').value : 'سيرفر محلي';
+        $('summary').textContent = m + ' | النسخ: ' + $('bk-dir').value + (($('bk-on').checked) ? ' (كل ' + $('bk-hours').value + ' ساعة)' : ' (متوقف)') + ' | الطابعة: ' + ($('pr-name').value || 'الافتراضية');
+      }
+      function setBusy(on) { busy = on; $('next').disabled = on; $('back').disabled = on; }
+      function skipAccount() { return mode() === 'lan' || (state && state.hasExistingData); }
+      function validate() {
+        if (step === 0 && mode() === 'lan' && !/^https?:\/\//i.test($('lan-url').value.trim())) { msg('اكتب عنوان السيرفر / Enter the server address', 'bad'); return false; }
+        if (step === 1 && !skipAccount()) {
+          var need = ['ph-ar', 'ph-en', 'br-ar', 'br-en', 'ow-ar', 'ow-en', 'ow-user', 'ow-pass'];
+          for (var i = 0; i < need.length; i++) if (!$(need[i]).value.trim()) { msg('أكمل كل الحقول / Fill in every field', 'bad'); return false; }
+          if ($('ow-pass').value.length < 8) { msg('كلمة المرور قصيرة / Password too short (8+)', 'bad'); return false; }
+        }
+        return true;
+      }
+      function nextStep() { var n = step + 1; if (n === 1 && skipAccount()) n = 2; return n; }
+      function prevStep() { var n = step - 1; if (n === 1 && skipAccount()) n = 0; return n; }
+      function gather() {
+        var input = {
+          mode: mode(),
+          lanServerUrl: mode() === 'lan' ? $('lan-url').value.trim() : '',
+          backup: { dir: $('bk-dir').value.trim(), enabled: $('bk-on').checked, intervalHours: Number($('bk-hours').value) || 12, keep: Number($('bk-keep').value) || 14, onExit: $('bk-exit').checked },
+          printer: { name: $('pr-name').value, paperWidthMm: Number($('pr-width').value) === 58 ? 58 : 80, autoOpenCashDrawer: $('pr-drawer').checked }
+        };
+        if (!skipAccount()) {
+          input.admin = { pharmacyNameAr: $('ph-ar').value.trim(), pharmacyNameEn: $('ph-en').value.trim(), branchNameAr: $('br-ar').value.trim(), branchNameEn: $('br-en').value.trim(), ownerUsername: $('ow-user').value.trim(), ownerFullNameAr: $('ow-ar').value.trim(), ownerFullNameEn: $('ow-en').value.trim(), ownerPassword: $('ow-pass').value };
+        }
+        return input;
+      }
+      function finish() {
+        setBusy(true); msg('جارٍ التجهيز، قد يستغرق دقيقة… / Setting up, this can take a minute…');
+        bridge.setup.complete(gather()).then(function (r) {
+          if (r && r.ok) { msg('تم / Done', 'ok'); return; }
+          setBusy(false);
+          msg((r && r.error) || 'فشل الإعداد / Setup failed', 'bad');
+          if (r && r.step && NAMES[r.step] !== undefined && r.step !== 'engine') show(NAMES[r.step]);
+        }).catch(function (e) { setBusy(false); msg(String(e && e.message || e), 'bad'); });
+      }
+      $('next').addEventListener('click', function () { if (busy || !validate()) return; if (step === last) finish(); else show(nextStep()); });
+      $('back').addEventListener('click', function () { if (!busy) show(prevStep()); });
+      Array.prototype.forEach.call(document.querySelectorAll('input[name=mode]'), function (r) {
+        r.addEventListener('change', function () { $('lan-box').hidden = mode() !== 'lan'; });
+      });
+      $('lan-test').addEventListener('click', function () {
+        msg('جارٍ الاختبار… / Testing…');
+        bridge.checkConnection($('lan-url').value.trim()).then(function (r) { msg(r.ok ? 'متصل / Connected (' + r.latencyMs + ' ms)' : (r.detail || 'غير متاح / Unreachable'), r.ok ? 'ok' : 'bad'); }).catch(function (e) { msg(String(e && e.message || e), 'bad'); });
+      });
+      $('lan-find').addEventListener('click', function () {
+        msg('جارٍ البحث في الشبكة… / Scanning…');
+        bridge.discoverLanServers().then(function (list) {
+          var ul = $('lan-list'); ul.textContent = '';
+          msg(list.length ? '' : 'لم يتم العثور على سيرفر / No server found', list.length ? '' : 'bad');
+          list.forEach(function (s) {
+            var li = document.createElement('li'); var b = document.createElement('button');
+            b.textContent = s.url + ' (' + s.latencyMs + ' ms)';
+            b.addEventListener('click', function () { $('lan-url').value = s.url; });
+            li.appendChild(b); ul.appendChild(li);
+          });
+        }).catch(function (e) { msg(String(e && e.message || e), 'bad'); });
+      });
+      $('bk-pick').addEventListener('click', function () {
+        bridge.setup.pickFolder().then(function (r) { if (r.ok && r.path) { $('bk-dir').value = r.path; checkDir(); } else if (r.error) msg(r.error, 'bad'); });
+      });
+      function checkDir() {
+        bridge.setup.checkFolder($('bk-dir').value.trim()).then(function (r) { msg(r.ok ? 'المجلد صالح / Folder is writable' : (r.error || 'المجلد غير صالح / Folder not usable'), r.ok ? 'ok' : 'bad'); });
+      }
+      $('bk-dir').addEventListener('change', checkDir);
+      $('pr-test').addEventListener('click', function () {
+        bridge.printTestReceipt({ deviceName: $('pr-name').value || undefined, paperWidthMm: Number($('pr-width').value) === 58 ? 58 : 80 }).then(function (r) { msg(r.ok ? 'أُرسل / Sent' : (r.error || 'Failed'), r.ok ? 'ok' : 'bad'); });
+      });
+      $('pr-cal').addEventListener('click', function () {
+        bridge.printCalibrationSlip({ deviceName: $('pr-name').value || undefined, paperWidthMm: Number($('pr-width').value) === 58 ? 58 : 80 }).then(function (r) { msg(r.ok ? 'أُرسل / Sent' : (r.error || 'Failed'), r.ok ? 'ok' : 'bad'); });
+      });
+      if (!bridge) { msg('الجسر غير متاح / Desktop bridge unavailable', 'bad'); return; }
+      Promise.all([bridge.setup.getState(), bridge.listPrinters().catch(function () { return []; })]).then(function (res) {
+        state = res[0];
+        $('bk-dir').value = state.backupDir || state.defaultBackupDir;
+        $('bk-on').checked = state.autoBackupEnabled; $('bk-hours').value = state.autoBackupIntervalHours; $('bk-keep').value = state.autoBackupKeep; $('bk-exit').checked = state.backupOnExit;
+        $('pr-width').value = String(state.paperWidthMm); $('pr-drawer').checked = state.autoOpenCashDrawer;
+        if (state.mode === 'lan') { document.querySelector('input[name=mode][value=lan]').checked = true; $('lan-box').hidden = false; $('lan-url').value = state.lanServerUrl; }
+        $('acct-skip').hidden = !state.hasExistingData; $('acct-form').hidden = state.hasExistingData;
+        var sel = $('pr-name'); var d = document.createElement('option'); d.value = ''; d.textContent = 'الطابعة الافتراضية / System default'; sel.appendChild(d);
+        res[1].forEach(function (p) { var o = document.createElement('option'); o.value = p.name; o.textContent = p.displayName + (p.isDefault ? ' *' : ''); if (p.name === state.printerName) o.selected = true; sel.appendChild(o); });
+        show(0);
+      }).catch(function (e) { msg(String(e && e.message || e), 'bad'); });
+    })();
+  </script>
+</body>
+</html>
