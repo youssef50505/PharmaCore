@@ -73,7 +73,7 @@ def status(branch_id: Optional[int] = Query(default=None), db: Session = Depends
 
 
 @router.get("/api/eptts/events")
-def events(status: Optional[str] = Query(default=None), limit: int = Query(default=100, ge=1, le=500),
+def events(status: Optional[str] = Query(default=None), limit: int = Query(default=100, ge=1, le=MAX_LIMIT),
            db: Session = Depends(get_db), current_user: User = Depends(require_roles(("admin", "pharmacist")))):
     q = db.query(EpttsEvent)
     b = _branch(current_user, None)

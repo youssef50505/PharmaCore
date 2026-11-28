@@ -2,6 +2,7 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, Query
+from app.shared.pagination import MAX_LIMIT
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -17,7 +18,7 @@ router = APIRouter()
 @router.get("/api/customers")
 def list_customers(
     search: str = Query(default=""),
-    limit: Optional[int] = Query(default=None, ge=1, le=1000),  # no limit = the whole list, which the POS picker filters client side
+    limit: Optional[int] = Query(default=None, ge=1, le=MAX_LIMIT),  # no limit = the whole list, which the POS picker filters client side
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
