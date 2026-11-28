@@ -677,6 +677,13 @@ class SharedDeviceFlowTests(unittest.TestCase):
             mid = b.medicine_id
         finally:
             db.close()
+        admin_body, admin_headers = self.login("admin")
+        opened = self.c.post(
+            "/api/shifts/open",
+            json={"branch_id": branch, "opening_cash": 0},
+            headers=admin_headers,
+        )
+        self.assertEqual(opened.status_code, 200, opened.text)
         sale_body = {
             "branch_id": branch,
             "items": [{"medicine_id": mid, "quantity": 1, "unit": "box"}],

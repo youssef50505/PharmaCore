@@ -64,6 +64,12 @@ class YearRollover(unittest.TestCase):
 
     def test_invoice_credit_note_and_transfer_use_cairo_year(self):
         with mock.patch.object(clock, "datetime", _FakeDatetime):
+            opened = self.c.post(
+                "/api/shifts/open",
+                headers=self.h,
+                json={"branch_id": self.main, "opening_cash": 0},
+            )
+            self.assertEqual(opened.status_code, 200, opened.text)
             sale = self.c.post("/api/sales", headers=self.h, json={
                 "branch_id": self.main, "items": [{"medicine_id": self.mid, "quantity": 1, "unit": "box"}],
                 "payment_method": "cash", "amount_paid": 100000})
