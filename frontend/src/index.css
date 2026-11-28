@@ -54,49 +54,89 @@ aside :focus-visible {
   outline-color: #5eead4;
 }
 
-/* Custom sleek scrollbar */
+/* Modern floating pill scrollbar — accent-aware gradient on hover, zero native Windows arrows.
+   Note: scrollbar-width/scrollbar-color are scoped to Firefox-only via @supports so Chromium/Electron
+   always renders the custom floating ::-webkit-scrollbar design instead of native arrow boxes. */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 10px;
+  height: 10px;
 }
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: color-mix(in srgb, var(--color-clinical-600) 24%, #94a3b8);
+  border: 3px solid transparent;
   border-radius: 9999px;
+  background-clip: content-box;
+  min-height: 36px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: linear-gradient(180deg, var(--color-clinical-500), var(--color-clinical-700));
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:active {
+  background: var(--color-clinical-700);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:horizontal:hover {
+  background: linear-gradient(90deg, var(--color-clinical-500), var(--color-clinical-700));
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 html.dark ::-webkit-scrollbar-thumb {
-  background: #2a414f;
+  background: color-mix(in srgb, var(--color-teal-400) 26%, #334155);
+  border: 3px solid transparent;
+  background-clip: content-box;
 }
 html.dark ::-webkit-scrollbar-thumb:hover {
-  background: #3a5666;
+  background: linear-gradient(180deg, var(--color-teal-400), var(--color-teal-600));
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+html.dark ::-webkit-scrollbar-thumb:active {
+  background: var(--color-teal-400);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(15, 118, 110, 0.35) transparent;
+  }
 }
 
-/* Refined clinical obsidian sidebar, dark subtle scrollbar, and subtle card polish */
+/* Refined clinical obsidian sidebar, whisper-thin glowing pill scrollbar, and subtle card polish */
 aside.bg-slate-900 {
   background-color: var(--color-obsidian-900);
 }
 aside ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
-}
-aside ::-webkit-scrollbar-track {
-  background: transparent;
+  width: 8px;
+  height: 8px;
 }
 aside ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: rgba(255, 255, 255, 0.12);
+  border: 3px solid transparent;
   border-radius: 9999px;
+  background-clip: content-box;
+}
+aside:hover ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-teal-400) 40%, rgba(255, 255, 255, 0.2));
+  border: 2.5px solid transparent;
+  background-clip: content-box;
 }
 aside ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.42);
-}
-aside nav {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
+  background: linear-gradient(180deg, var(--color-teal-400), var(--color-teal-600));
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 html:not(.dark) main .bg-white.rounded-2xl {
   box-shadow: 0 1px 2px 0 rgba(12, 24, 33, 0.04);
