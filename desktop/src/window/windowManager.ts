@@ -47,26 +47,42 @@ export class WindowManager {
   }
 
   private resolveVisibleBounds(saved: WindowBounds): WindowBounds {
-    if (saved.x === undefined || saved.y === undefined) {
-      return saved;
-    }
     try {
-      const display = screen.getDisplayMatching({
-        x: saved.x,
-        y: saved.y,
-        width: saved.width,
-        height: saved.height,
-      });
+      const display =
+        saved.x !== undefined && saved.y !== undefined
+          ? screen.getDisplayMatching({
+              x: saved.x,
+              y: saved.y,
+              width: saved.width,
+              height: saved.height,
+            })
+          : screen.getPrimaryDisplay();
       const area = display.workArea;
+      const clampedW = Math.min(saved.width, area.width);
+      const clampedH = Math.min(saved.height, area.height);
+      if (saved.x === undefined || saved.y === undefined) {
+        return {
+          width: clampedW,
+          height: clampedH,
+          isMaximized: saved.isMaximized,
+        };
+      }
       const visibleX = saved.x >= area.x - 100 && saved.x < area.x + area.width - 100;
       const visibleY = saved.y >= area.y - 50 && saved.y < area.y + area.height - 100;
       if (!visibleX || !visibleY) {
-        return { width: saved.width, height: saved.height, isMaximized: saved.isMaximized };
+        return { width: clampedW, height: clampedH, isMaximized: saved.isMaximized };
       }
+      return {
+        x: Math.max(area.x, Math.min(saved.x, area.x + Math.max(0, area.width - clampedW))),
+        y: Math.max(area.y, Math.min(saved.y, area.y + Math.max(0, area.height - clampedH))),
+        width: clampedW,
+        height: clampedH,
+        isMaximized: saved.isMaximized,
+      };
     } catch {
       // screen API fallback
+      return saved;
     }
-    return saved;
   }
 
   private scheduleSaveBounds(): void {
@@ -110,8 +126,8 @@ export class WindowManager {
       y: saved.y,
       width: saved.width,
       height: saved.height,
-      minWidth: 1024,
-      minHeight: 700,
+      minWidth: 760,
+      minHeight: 540,
       title: 'PharmaCore ERP',
       icon,
       backgroundColor: '#061318',

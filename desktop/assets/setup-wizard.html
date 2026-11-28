@@ -37,6 +37,13 @@
     ul.lan { list-style:none; padding:0; margin:8px 0; }
     ul.lan li { padding:6px 0; }
     [hidden] { display:none !important; }
+    @media (max-width: 680px) {
+      body { padding: 12px; align-items: flex-start; }
+      main { padding: 18px; border-radius: 16px; }
+      .row { grid-template-columns: 1fr; }
+      .choice { flex-direction: column; }
+      .inline { flex-wrap: wrap; }
+    }
   </style>
 </head>
 <body>
