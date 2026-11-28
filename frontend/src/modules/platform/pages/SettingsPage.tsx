@@ -22,6 +22,7 @@ const SHARED_DEVICE_NUMBERS = [
 const ALERT_RULES = [
   { key: 'alert_low_stock', en: 'Low stock', ar: 'نواقص المخزون', hintEn: 'Medicines at or below their minimum stock, per branch', hintAr: 'أدوية وصلت للحد الأدنى أو أقل، لكل فرع' },
   { key: 'alert_expiry', en: 'Expired and near-expiry stock', ar: 'المنتهي وقريب الانتهاء', hintEn: 'Uses the near-expiry window above', hintAr: 'بيستخدم فترة التحذير اللي فوق' },
+  { key: 'clinical_alerts_enabled', en: 'Clinical hints at POS (draft, pending pharmacist review)', ar: 'تنبيهات التداخل الدوائي في الكاشير (مسودة، لم تُراجع من صيدلي)', hintEn: 'Interaction and duplicate-therapy hints. Never blocks a sale', hintAr: 'تنبيهات التداخل وتكرار العلاج. لا تمنع البيع' },
   { key: 'alert_payables', en: 'Overdue supplier payables', ar: 'مستحقات الموردين المتأخرة', hintEn: 'Based on each supplier payment terms', hintAr: 'حسب شروط الدفع لكل مورد' },
   { key: 'alert_shift_difference', en: 'Shift cash difference', ar: 'فرق درج الشيفت', hintEn: 'When counted cash differs from expected at close', hintAr: 'لما الكاش المعدود يختلف عن المتوقع عند القفل' },
 ];

@@ -169,3 +169,14 @@ export function formatDayMonth(value: string | Date, lang: Lang = 'en'): string 
 }
 
 export { formatDate } from '@/shared/i18n/dateFormat';
+
+/** Server-written text (notifications, alerts) carries Western digits like "1,392.00". In the Arabic UI show them as Arabic-Indic digits with Arabic separators, the same style as formatEGP. English text is returned unchanged. */
+export function localizeDigits(text: string | null | undefined, lang: Lang): string {
+  const s = text ?? '';
+  if (lang !== 'ar') return s;
+  const digits = '٠١٢٣٤٥٦٧٨٩';
+  return s
+    .replace(/(\d),(?=\d)/g, '$1٬')
+    .replace(/(\d)\.(?=\d)/g, '$1٫')
+    .replace(/\d/g, (d) => digits[Number(d)]);
+}

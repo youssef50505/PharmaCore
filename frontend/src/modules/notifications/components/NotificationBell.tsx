@@ -3,6 +3,7 @@ import { AlertTriangle, Bell, Info, ShieldAlert } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { NotificationItem } from '@/shared/types';
+import { localizeDigits } from '@/shared/i18n/i18n';
 
 /** Bell with a small list of the latest unread alerts (already limited to what this user may see). */
 export const NotificationBell: React.FC = () => {
@@ -70,8 +71,8 @@ export const NotificationBell: React.FC = () => {
                 <button key={n.id} onClick={() => openItem(n)} className="w-full text-start px-4 py-3 hover:bg-slate-50 flex gap-2.5 cursor-pointer">
                   <Icon className={`w-4 h-4 mt-0.5 shrink-0 ${tone}`} />
                   <span className="min-w-0">
-                    <span className="block text-xs font-bold text-slate-900 truncate">{pick(n.title_en, n.title_ar)}</span>
-                    <span className="block text-[11px] text-slate-500 line-clamp-2">{pick(n.message_en, n.message_ar)}</span>
+                    <span className="block text-xs font-bold text-slate-900 truncate">{localizeDigits(pick(n.title_en, n.title_ar), lang)}</span>
+                    <span className="block text-[11px] text-slate-500 line-clamp-2">{localizeDigits(pick(n.message_en, n.message_ar), lang)}</span>
                   </span>
                 </button>
               );

@@ -16,6 +16,7 @@ export interface ClinicalAlert {
 export interface ClinicalAlertsBannerProps {
   alerts: ClinicalAlert[];
   loading?: boolean;
+  notice?: { en: string; ar: string };
   onMedicineClick?: (medicineId: number) => void;
 }
 
@@ -43,6 +44,7 @@ const STYLE_BY_SEVERITY = {
 export const ClinicalAlertsBanner: React.FC<ClinicalAlertsBannerProps> = ({
   alerts,
   loading = false,
+  notice,
   onMedicineClick,
 }) => {
   const { lang } = useApp();
@@ -138,6 +140,9 @@ export const ClinicalAlertsBanner: React.FC<ClinicalAlertsBannerProps> = ({
               </div>
             );
           })}
+          {notice && (
+            <div className="text-[10px] opacity-75 leading-snug pt-0.5">{L(notice.ar, notice.en)}</div>
+          )}
         </div>
       )}
     </div>

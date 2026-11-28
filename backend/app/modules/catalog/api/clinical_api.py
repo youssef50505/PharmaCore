@@ -17,6 +17,7 @@ from app.modules.catalog.clinical import (
 )
 from app.core.database import get_db
 from app.modules.catalog.gs1 import parse_gs1_barcode
+from app.shared.services import get_settings_dict
 from app.models import Branch, Customer, Medicine, MedicineBatch, User
 from app.core.permissions import can_see_cost, is_owner
 from app.core.security import require_roles
@@ -177,6 +178,16 @@ def check_clinical_safety(
     current_user: User = Depends(require_roles(_CLINICAL_ROLES)),
 ):
     del current_user  # authenticated & role-checked via dependency
+    info = dataset_info()
+    notice = {
+        "dataset_version": info["version"],
+        "review_status": info["review_status"],
+        "notice_en": info["notice_en"],
+        "notice_ar": info["notice_ar"],
+    }
+    # Owner switch (Settings > Alert Rules). On by default; the hint never blocks a sale either way.
+    if get_settings_dict(db).get("clinical_alerts_enabled", "1") == "0":
+        return {"alerts": [], "summary": {"critical": 0, "warning": 0, "info": 0}, "enabled": False, **notice}
     ids = [int(mid) for mid in dict.fromkeys(payload.medicine_ids)]
     medicines: list[Medicine] = []
     if ids:
@@ -196,7 +207,7 @@ def check_clinical_safety(
         "warning": sum(1 for a in alerts if a["severity"] == "warning"),
         "info": sum(1 for a in alerts if a["severity"] == "info"),
     }
-    return {"alerts": alerts, "summary": summary}
+    return {"alerts": alerts, "summary": summary, "enabled": True, **notice}
 
 
 @router.get("/api/clinical/dataset")
