@@ -109,10 +109,11 @@ def _low_stock_count(db: Session, branch_id: Optional[int], today) -> int:
     )
     if branch_id:
         q = q.filter(MedicineBatch.branch_id == branch_id)
-    avail = {}
-    for bid, mid, qty, min_stock in q.group_by(MedicineBatch.branch_id, MedicineBatch.medicine_id, Medicine.min_stock).all():
-        avail[(bid, mid)] = (int(qty or 0), min_stock)
-    return sum(1 for qty, min_stock in avail.values() if qty <= min_stock)
+    # HAVING does the comparison inside the database: no per-row Python at 200k batch rows
+    grouped = q.group_by(MedicineBatch.branch_id, MedicineBatch.medicine_id, Medicine.min_stock).having(
+        func.sum(MedicineBatch.quantity) <= Medicine.min_stock
+    )
+    return int(db.query(func.count()).select_from(grouped.with_entities(MedicineBatch.medicine_id).subquery()).scalar() or 0)
 
 
 def _expiry_counts(db: Session, branch_id: Optional[int], today, near_days: int) -> dict:

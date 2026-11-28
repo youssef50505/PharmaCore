@@ -69,7 +69,8 @@ in-process TestClient, SQLite WAL, 100,000 medicines, 200,000 batches, 200,000 s
 | `/api/reports/expiry-by-branch` | 0.45 s | 0.18 s | read 4 columns per batch instead of whole batch objects |
 | `/api/reports/analytics` (90 days) | 1.98 s | 1.87 s | small gain: only the 24 shown medicine rows are built, the rest is row reading for 100k distinct medicines sold |
 | `/api/dashboard/summary` | 0.99 s | 1.07 s | loads every active medicine (teammate area, see teammate-handoff #16) |
-| `/api/kpi/owner-digest` | 0.68 s | 0.75 s | not changed yet |
+| `/api/kpi/owner-digest` | 0.72 s | 0.42 s | low-stock comparison moved into SQL (HAVING) instead of 200k rows in Python |
+| `/api/reports/employee-sales` (30 days) | 0.31 s | 0.07 s | columns instead of Sale objects. Also a crash fix: with more than 32,766 completed invoices in the period it sent one id per invoice in an IN list and failed on SQLite; now a join (test added) |
 | `/api/reports/analytics` (all time) | 1.83 s | 1.93 s | scans all history on purpose |
 | `/api/expirations` | 10.5 s | 10.2 s | 70 MB unpaginated response (teammate-handoff #17) |
 | POS, 4 cashiers + 1 writer | 86 sales/s, p95 50 ms | 86 sales/s, p95 51 ms | no failures |
