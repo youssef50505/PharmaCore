@@ -258,6 +258,9 @@ SPECIFIC_CODES: dict[str, str] = {
     "date_range_too_long": "The report period is longer than 2 years (400).",
     "export_rate_limited": "Too many exports in a short time (429, Retry-After set).",
     "export_in_progress": "Another export is running right now (409).",
+    "login_throttled": "Too many failed sign-ins, wait (429, Retry-After set).",
+    "token_invalid": "The bearer token is malformed or has bad claims (401).",
+    "role_forbidden": "The user's role is not allowed on this route (403).",
 }
 
 _MACHINE_TOKEN = re.compile(r"^[a-z][a-z0-9_]*$")
