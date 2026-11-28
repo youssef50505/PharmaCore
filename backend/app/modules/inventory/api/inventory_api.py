@@ -55,7 +55,7 @@ def apply_stocktake(
 def list_expirations(
     response: Response,
     branch_id: Optional[int] = Query(default=None),
-    limit: Optional[int] = Query(default=None, ge=1, le=1000),
+    limit: Optional[int] = Query(default=None, ge=1, le=MAX_LIMIT),
     offset: int = Query(default=0, ge=0),
     days: Optional[int] = Query(default=None, ge=0, le=3650),
     db: Session = Depends(get_db),
