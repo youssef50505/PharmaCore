@@ -382,3 +382,14 @@ class HighLoadDbTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MovementCustomerIndexTests(unittest.TestCase):
+    def test_indexes_exist_after_create_all(self):
+        from sqlalchemy import inspect
+
+        insp = inspect(engine)
+        mov = {i["name"]: i["column_names"] for i in insp.get_indexes("stock_movements")}
+        sal = {i["name"]: i["column_names"] for i in insp.get_indexes("sales")}
+        self.assertEqual(mov["ix_stock_movements_reference"], ["reference_type", "reference_id", "created_at"])
+        self.assertEqual(sal["ix_sales_customer_created"], ["customer_id", "created_at"])

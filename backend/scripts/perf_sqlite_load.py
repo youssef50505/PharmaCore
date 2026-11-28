@@ -46,7 +46,7 @@ from sqlalchemy import insert, text  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, Sale, SaleItem, StockMovement  # noqa: E402
+from app.models import Customer, Medicine, MedicineBatch, Sale, SaleItem, StockMovement  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -90,21 +90,35 @@ bulk(MedicineBatch.__table__, ({
     "loose_units": 0, "initial_quantity": 240, "purchase_price": 5 + g % 50, "status": "active", "created_at": now}
     for g in range(M) for b in branches))
 n_sales = max(1, args.sale_items // 5)  # about 5 lines per basket
+n_cust = max(1000, M // 5)
+bulk(Customer.__table__, ({
+    "name_en": f"Perf Customer {g}", "name_ar": f"عميل {g}", "phone": f"01{g:09d}", "address": f"شارع {g % 900}",
+    "loyalty_points": 0, "debt_balance": 0, "is_active": True, "created_at": now} for g in range(1, n_cust + 1)))
 bulk(Sale.__table__, ({
     "invoice_number": f"PERF-{g}", "branch_id": branches[g % len(branches)], "cashier_id": users[g % len(users)],
     "subtotal": 100 + g % 200, "total_amount": 100 + g % 200, "total_cost": 60 + g % 120, "amount_paid": 100 + g % 200,
+    "customer_id": (g % n_cust) + 1 if g % 3 == 0 else None,
     "payment_method": "card" if g % 5 == 0 else "cash", "status": "refunded" if g % 97 == 0 else "completed",
     "created_at": now - timedelta(seconds=int(g * 365 * 86400 / n_sales))} for g in range(1, n_sales + 1)))
 bulk(SaleItem.__table__, ({
     "sale_id": s, "medicine_id": mid0 + (s * 37 + k * 1009) % M, "medicine_name_en": "Perf Med", "medicine_name_ar": "دواء",
     "batch_number": "", "quantity": 1 + s % 3, "unit": "box", "unit_price": 25 + s % 60, "unit_cost": 15 + s % 40,
     "discount_amount": 0, "line_total": (25 + s % 60) * (1 + s % 3)} for s in range(1, n_sales + 1) for k in range(5)))
+# one stock movement per sale line (reference SALE) plus a REFUND movement for every refunded sale
+bulk(StockMovement.__table__, ({
+    "medicine_id": mid0 + (s * 37 + k * 1009) % M, "branch_id": branches[s % len(branches)], "movement_type": "sale",
+    "quantity_change": -(1 + s % 3), "reference_type": "SALE", "reference_id": s,
+    "created_at": now - timedelta(seconds=int(s * 365 * 86400 / n_sales))} for s in range(1, n_sales + 1) for k in range(5)))
+bulk(StockMovement.__table__, ({
+    "medicine_id": mid0 + s % M, "branch_id": branches[s % len(branches)], "movement_type": "refund", "quantity_change": 1,
+    "reference_type": "REFUND", "reference_id": s,
+    "created_at": now - timedelta(seconds=int(s * 365 * 86400 / n_sales))} for s in range(97, n_sales + 1, 97)))
 with engine.begin() as conn:
     conn.execute(text("ANALYZE"))
     conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
 build = time.perf_counter() - t0
 size_mb = sum(p.stat().st_size for p in TMP.glob("load.db*")) / 1e6
-print(f"engine=sqlite medicines={M:,} batches={M * len(branches):,} sales={n_sales:,} sale_items={n_sales * 5:,}")
+print(f"engine=sqlite medicines={M:,} batches={M * len(branches):,} sales={n_sales:,} sale_items={n_sales * 5:,} stock_movements={n_sales * 5 + n_sales // 97:,} customers={n_cust:,}")
 print(f"build {build:.0f}s, database {size_mb:.0f} MB\n")
 
 logging.disable(logging.INFO)
@@ -116,7 +130,8 @@ paths = [
     "/api/finance/daily-closing", "/api/reports/profit-loss", "/api/reports/product-movement",
     "/api/reports/analytics", "/api/reports/employee-sales", "/api/reports/branch-comparison",
     "/api/reports/expiry-by-branch", "/api/expirations", "/api/medicines?limit=100", "/api/medicines?search=para",
-    "/api/sales", "/api/security/audit-logs",
+    "/api/sales", "/api/security/audit-logs", "/api/customers?limit=50", f"/api/medicines/{mid0 + 5}/history",
+    "/api/finance/summary?period=year",
 ]
 print(f"{'endpoint':42} {'status':>6} {'best s':>8} {'worst s':>8} {'KB':>7}")
 for p in paths:
