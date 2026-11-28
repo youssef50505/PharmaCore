@@ -210,41 +210,50 @@ def product_movement(
         bq = bq.filter(MedicineBatch.branch_id == branch_id)
     stock = {mid: (int(q or 0), D(v or 0)) for mid, q, v in bq.group_by(MedicineBatch.medicine_id).all()}
 
-    relevant_ids = set(sold.keys()) | set(stock.keys())
-    meds = (
-        {m.id: m for m in db.query(Medicine).filter(Medicine.is_active == True, Medicine.id.in_(relevant_ids)).all()}  # noqa: E712
-        if relevant_ids
-        else {}
-    )
+    # Active filter without a giant IN list: SQLite refuses more than 32,766 bound values, and a 100k
+    # catalogue used to crash this report. Inactive medicines are few, so read those ids instead.
+    inactive = {r[0] for r in db.query(Medicine.id).filter(Medicine.is_active == False).all()}  # noqa: E712
+
+    ranked = sorted(((mid, r) for mid, r in sold.items() if mid not in inactive),
+                    key=lambda kv: (kv[1]["revenue"], kv[1]["boxes"]), reverse=True)[:limit]
+    slow_all = sorted(((mid, qty, value) for mid, (qty, value) in stock.items() if mid not in sold and mid not in inactive),
+                      key=lambda x: x[2] if show_cost else Decimal(x[1]), reverse=True)
+    slow_pick = slow_all[:limit * 2]
+
+    # Only the rows that are shown are loaded (at most 3 x limit medicines).
+    wanted = [mid for mid, _ in ranked] + [mid for mid, _, _ in slow_pick]
+    meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(wanted)).all()} if wanted else {}
 
     def name(m: Medicine) -> dict:
         return {"medicine_id": m.id, "name_en": m.name_en, "name_ar": m.name_ar, "barcode": m.barcode, "category": m.category}
 
-    ranked = sorted(sold.items(), key=lambda kv: (kv[1]["revenue"], kv[1]["boxes"]), reverse=True)
     top = []
     for mid, r in ranked:
-        if mid not in meds or len(top) >= limit:
+        if mid not in meds:
             continue
         row = {**name(meds[mid]), "boxes_sold": r["boxes"], "loose_units_sold": r["loose"], "revenue": money_float(r["revenue"])}
         if show_cost:
             row["profit"] = money_float(r["revenue"] - r["cost"])
         top.append(row)
 
-    last_sale = dict(
-        db.query(SaleItem.medicine_id, func.max(Sale.created_at)).join(Sale, Sale.id == SaleItem.sale_id)
-        .filter(Sale.status == "completed", *([Sale.branch_id == branch_id] if branch_id else [])).group_by(SaleItem.medicine_id).all()
-    )
+    last_sale = {}
+    if slow_pick:
+        last_sale = dict(
+            db.query(SaleItem.medicine_id, func.max(Sale.created_at)).join(Sale, Sale.id == SaleItem.sale_id)
+            .filter(Sale.status == "completed", SaleItem.medicine_id.in_([mid for mid, _, _ in slow_pick]),
+                    *([Sale.branch_id == branch_id] if branch_id else [])).group_by(SaleItem.medicine_id).all()
+        )
     slow = []
-    for mid, (qty, value) in stock.items():
-        if mid in meds and mid not in sold:
-            ls = last_sale.get(mid)
-            row = {**name(meds[mid]), "stock_boxes": qty, "last_sale": ls.date().isoformat() if ls else None,
-                   "days_since_last_sale": (clock.today() - ls.date()).days if ls else None}
-            if show_cost:
-                row["stock_cost_value"] = money_float(value)
-            slow.append((value if show_cost else Decimal(qty), row))
-    slow.sort(key=lambda x: x[0], reverse=True)
-    out = {"days": days, "branch_id": branch_id, "top": top, "slow": [r for _, r in slow[:limit * 2]], "slow_total": len(slow)}
+    for mid, qty, value in slow_pick:
+        if mid not in meds:
+            continue
+        ls = last_sale.get(mid)
+        row = {**name(meds[mid]), "stock_boxes": qty, "last_sale": ls.date().isoformat() if ls else None,
+               "days_since_last_sale": (clock.today() - ls.date()).days if ls else None}
+        if show_cost:
+            row["stock_cost_value"] = money_float(value)
+        slow.append(row)
+    out = {"days": days, "branch_id": branch_id, "top": top, "slow": slow, "slow_total": len(slow_all)}
     if show_cost:
-        out["slow_stock_cost_value"] = money_float(sum((stock[mid][1] for mid in stock if mid in meds and mid not in sold), Decimal("0")))
+        out["slow_stock_cost_value"] = money_float(sum((v for _, _, v in slow_all), Decimal("0")))
     return out
