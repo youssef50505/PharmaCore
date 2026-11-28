@@ -34,13 +34,6 @@ FAILED_LOGIN_NOTE_WINDOW = timedelta(minutes=15)
 FAILED_LOGIN_NOTE_CAP = 20  # per window, across all usernames, so spraying names cannot flood the bell
 
 
-def _verify_password(password: str, stored_hash: str) -> bool:
-    """Delegate through core.verify_password if tests monkeypatch app.api.core.verify_password."""
-    core_mod = sys.modules.get(f"{__package__}.core")
-    fn = getattr(core_mod, "verify_password", verify_password) if core_mod is not None else verify_password
-    return fn(password, stored_hash)
-
-
 def _notify_failed_login(db: Session, uname: str) -> None:
     """One owner notification per username per window, and a global cap per window.
     Every failure is still written to the audit log; this only keeps the bell readable."""
@@ -76,7 +69,7 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     user = db.query(User).filter(User.username == uname).first()
     # Verify against the dummy hash for unknown usernames, so both paths cost the same
     # work and response time cannot reveal whether a username exists.
-    password_ok = _verify_password(payload.password, user.password_hash if user else DUMMY_PASSWORD_HASH)
+    password_ok = verify_password(payload.password, user.password_hash if user else DUMMY_PASSWORD_HASH)
     if user is None or not password_ok:
         record_failed_logins(rate_keys)
         log_audit(
@@ -145,7 +138,7 @@ def change_password(
     """Any signed-in user changes his own password. Needs the current one."""
     key = f"pwchange:{current_user.id}"
     check_login_rate_limit(key)
-    if not _verify_password(payload.current_password, current_user.password_hash):
+    if not verify_password(payload.current_password, current_user.password_hash):
         record_failed_login(key)
         log_audit(
             db,

@@ -174,7 +174,7 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
 
 
 def _payables(db: Session) -> int:
-    from app.api.operations import _payables_aging  # local import: avoids a router import cycle
+    from app.modules.purchasing.purchases_service import compute_payables_aging as _payables_aging
 
     aging = _payables_aging(db)
     total = sum((D(a["overdue_total"]) for a in aging), Decimal("0"))

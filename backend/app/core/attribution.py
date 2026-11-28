@@ -15,6 +15,7 @@ from typing import Optional
 import jwt
 from sqlalchemy import event
 
+from app.core.errors import error_body
 from app.models import AuditLog, Expense, Sale, StockMovement, SupplierPayment
 
 _session_id: ContextVar[Optional[int]] = ContextVar("pharmacore_session_id", default=None)
@@ -84,7 +85,7 @@ class SessionAttributionMiddleware:
             from starlette.concurrency import run_in_threadpool
             from starlette.responses import JSONResponse
             await run_in_threadpool(_audit_mismatch, claims, shown, path, method)
-            return await JSONResponse({"detail": "active_user_mismatch"}, status_code=409)(scope, receive, send)
+            return await JSONResponse(error_body(409, "active_user_mismatch"), status_code=409)(scope, receive, send)
         tok = _session_id.set(sid)
         try:
             await self.app(scope, receive, send)

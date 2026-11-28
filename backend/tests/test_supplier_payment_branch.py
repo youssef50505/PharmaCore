@@ -61,7 +61,7 @@ class SupplierPaymentBranchTests(unittest.TestCase):
         engine.dispose()
 
     def expected(self, sid):
-        from app.modules.pos.api.shifts import _figures
+        from app.modules.pos.shift_read_model import shift_figures as _figures
         db = SessionLocal()
         try:
             return _figures(db, db.query(Shift).filter(Shift.id == sid).first())["expected_cash"]

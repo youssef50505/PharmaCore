@@ -23,7 +23,12 @@ from app.models import (  # noqa: E402
     Sale,
     SequenceCounter,
 )
-from app.api import core, operations  # noqa: E402
+from app.api import core, operations  # noqa: E402,F401
+from app.core.access import require_page  # noqa: E402
+from app.modules.analytics.dashboard_service import dashboard_data  # noqa: E402
+from app.modules.auth.api import auth_api  # noqa: E402
+from app.modules.pos.sales_service import serialize_sale  # noqa: E402
+from app.modules.purchasing.purchases_service import compute_payables_aging  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -144,18 +149,18 @@ class RouterParityAndPagingTests(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
-    def test_openapi_routes_and_legacy_reexports_intact(self):
+    def test_openapi_routes_and_service_entry_points_intact(self):
         spec = app.openapi()
         paths = spec["paths"]
         for path, method in EXPECTED_PATHS:
             self.assertIn(path, paths, f"Missing OpenAPI path: {path}")
             self.assertIn(method, paths[path], f"Missing method {method.upper()} on {path}")
         self.assertGreaterEqual(len(paths), 40)
-        self.assertTrue(callable(core._serialize_sale))
-        self.assertTrue(callable(core._dashboard_data))
-        self.assertEqual(core.FAILED_LOGIN_NOTE_CAP, 20)
-        self.assertTrue(callable(operations._payables_aging))
-        self.assertTrue(callable(operations.require_page))
+        self.assertTrue(callable(serialize_sale))
+        self.assertTrue(callable(dashboard_data))
+        self.assertEqual(auth_api.FAILED_LOGIN_NOTE_CAP, 20)
+        self.assertTrue(callable(compute_payables_aging))
+        self.assertTrue(callable(require_page))
 
     def test_expirations_pagination_and_days_filter(self):
         today = clock.today()

@@ -32,6 +32,22 @@ backend/app/
     platform/     api/{settings_api,notifications,audit,backup_api,system_status_router,data_export_router,diagnostics}.py + {settings_rules,alerts,backups,pg_restore_errors,system_status,data_export,integrity,go_live,safe_upgrade,seed}.py
 ```
 
+## Layers inside a module (routers are thin)
+
+```
+modules/<domain>/api/<x>_api.py     HTTP only: path, status, Depends, response model; one call into the service
+modules/<domain>/<x>_service.py     business rules, queries, transactions; raises ApiError(status, code, detail)
+modules/<domain>/<x>_schemas.py     request bodies the router and the service both need
+core/errors.py + core/error_codes.py  the single error envelope {detail, code, request_id} and the code table
+core/access.py                      guards shared by several routers (require_page, require_own_branch)
+```
+
+Rules (checked by `tests/test_service_layering.py` and `tests/test_error_envelope.py`): routers under 500 lines and
+without `db.query/add/commit`, no service imports a router package, services raise `ApiError` with a code listed in
+`core/error_codes.py` and documented in `docs/architecture/api-overview.md`. `app/api/core.py` and `operations.py` only
+compose routers; import symbols from the real module. Shifts: `pos/shift_read_model.py` (figures and slips),
+`pos/shift_lifecycle.py`, `pos/cash_out.py`.
+
 ## Module Mapping Table (Old -> New)
 
 | Previous Location | New Modular Location |

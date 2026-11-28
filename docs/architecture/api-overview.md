@@ -1,10 +1,10 @@
 # نظرة على الـ API (API Overview)
 
-كل الـ endpoints تحت `/api`. المصادقة بـ JWT Bearer token من `POST /api/auth/login`. الردود خطأ: 401 (مش مسجل)، 403 (ممنوع للدور أو الفرع)، 409 (تعارض منطقي زي سبب الفرق في الشيفت).
+كل الـ endpoints تحت `/api`. المصادقة بـ JWT Bearer token من `POST /api/auth/login`. شكل الأخطاء الموحّد وأكوادها في آخر الصفحة. الردود خطأ: 401 (مش مسجل)، 403 (ممنوع للدور أو الفرع)، 409 (تعارض منطقي زي سبب الفرق في الشيفت).
 
 الصلاحيات المختصرة: "أي مستخدم" = أي حساب مسجل دخوله. غير كده مذكور صراحة. اعزل الفروع بيتطبق تلقائيا على أي حد مش `admin` (شوف `docs/security-production.md`).
 
-## المصادقة والنواة (core.py)
+## المصادقة والنواة (`api/core.py` بيجمّع الـ routers بس، المنطق في `modules/*/*_service.py`)
 
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
@@ -30,7 +30,7 @@
 | `GET /api/returns` | قائمة المرتجعات | admin, pharmacist, cashier |
 | `GET /api/sales/{id}/receipt/pdf` | إيصال PDF | أي مستخدم |
 
-## العمليات (operations.py)
+## العمليات (`api/operations.py`)
 
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
@@ -224,3 +224,188 @@
 | `POST /api/sessions/unlock` | نفس الشخص يفتح جلسة مقفولة بالـ token القديم + كلمة السر/PIN ويطلع بجلسة جديدة | صاحب الجلسة |
 | `GET /api/suppliers/{supplier_id}/credit-notes` | إشعارات دائن المورد (فلوس الموردين للمالك بس) | admin |
 
+## شكل الخطأ الموحّد وأكواد الأخطاء (Error envelope)
+
+كل رد خطأ من الباك إند (route, validation, تعارض قاعدة بيانات, middleware, خطأ 500) بنفس الشكل، ومبني من دالة واحدة `error_body` في `backend/app/core/errors.py`:
+
+```json
+{"detail": "Shift not found.", "code": "shift_not_found", "request_id": "0c3e5ad1a76d437d"}
+```
+
+| الحقل | المعنى |
+| --- | --- |
+| `detail` | نص مقروء (إنجليزي افتراضي، عربي لو الطلب فيه `X-UI-Lang: ar`). الواجهة بتعرضه زي ما هو. النصوص اللي هي كود قديم (`session_locked`, `payroll_month_locked`...) مش اتغيرت. |
+| `code` | معرّف ثابت للآلة. الواجهة والتكاملات بتتفرع على `code` مش على صياغة `detail`. بيتغيّر؟ لأ، بعد ما يتنشر ثابت. |
+| `request_id` | نفس `X-Request-ID` علشان نلاقي الطلب في لوج السيرفر. |
+| `errors` | قائمة حقول (field, type, message) في 422 بس. |
+
+طريقة تحديد `code`: (1) `ApiError(status, "code", detail)` صريح من الـ services، (2) لو الـ `detail` نفسه كود (`reason_required: ...`) يبقى الكود هو أول كلمة، (3) غير كده كود عام حسب حالة HTTP. عناوين `detail` الأخرى (مثلا dict في استيراد الكتالوج `{"code", "message"}`) بتحتفظ بالكود بتاعها.
+
+### أكواد عامة حسب حالة HTTP
+
+| الحالة | `code` |
+| --- | --- |
+| 400 | `bad_request` |
+| 401 | `unauthorized` |
+| 402 | `payment_required` |
+| 403 | `forbidden` |
+| 404 | `not_found` |
+| 405 | `method_not_allowed` |
+| 406 | `not_acceptable` |
+| 408 | `request_timeout` |
+| 409 | `conflict` |
+| 410 | `gone` |
+| 412 | `precondition_failed` |
+| 413 | `payload_too_large` |
+| 415 | `unsupported_media_type` |
+| 422 | `validation_error` |
+| 423 | `locked` |
+| 428 | `precondition_required` |
+| 429 | `rate_limited` |
+| 500 | `internal_error` |
+| 501 | `not_implemented` |
+| 503 | `service_unavailable` |
+
+### أكواد محددة (raise من الـ services)
+
+القائمة الرسمية في `backend/app/core/error_codes.py`؛ `tests/test_error_envelope.py` بيفشل لو كود اتعمله raise ومش في الجدول، أو لو كود مش متوثق هنا.
+
+**envelope**
+
+| `code` | المعنى |
+| --- | --- |
+| `validation_error` | Request body, query or path failed validation (see `errors`). |
+| `conflict_concurrent_change` | A unique/foreign-key conflict from two racing requests (409). |
+| `database_unavailable` | The database cannot be reached (503, Retry-After set). |
+| `internal_error` | Unhandled server error (500). The traceback stays in the server log. |
+| `idempotency_key_invalid` | Idempotency-Key header is malformed (422). |
+| `idempotency_key_reused` | Idempotency-Key reused with a different request body (422). |
+| `idempotency_request_in_progress` | Another request with the same Idempotency-Key is still running (409). |
+| `active_user_mismatch` | The screen belongs to a different signed-in user than the session header (409). |
+| `page_forbidden` | The role has no access to this menu page (403). |
+| `branch_forbidden` | The user may only work in their own branch (403). |
+| `branch_invalid` | Branch is unknown or inactive (400). |
+| `branch_not_found` | No such branch. |
+| `record_not_found` | The record does not exist or does not belong to this shift/branch (404). |
+| `amount_too_small` | Amount is below 0.01 (400). |
+| `reason_required` | A written reason is required, for example when the drawer count differs (409). |
+
+**shifts and drawer**
+
+| `code` | المعنى |
+| --- | --- |
+| `shift_not_found` | No such shift (404). |
+| `shift_closed` | The shift is already closed (400). |
+| `shift_not_closed` | The operation needs a closed shift (400). |
+| `shift_wrong_branch` | The shift belongs to another branch (403). |
+| `shift_already_open` | The branch already has an open shift (400). |
+| `shift_open_forbidden` | The role may not open a shift (403). |
+| `shift_close_forbidden` | The user may not close the shift (403). |
+| `shift_owner_only` | Only the owner may do this on a shift (403). |
+| `shift_corrections_forbidden` | The user may not see shift corrections (403). |
+| `correction_type_invalid` | Unknown correction type (400). |
+| `correction_reason_required` | A correction needs a reason of at least 3 characters (400). |
+| `drawer_forbidden` | The user may not hand over the drawer or record drawer payments (403). |
+| `drawer_not_responsible` | Only the person responsible for the drawer can hand it over (403). |
+| `handover_same_user` | A drawer cannot be handed to the same person (400). |
+| `staff_not_found` | Unknown or unavailable staff member (400). |
+| `staff_inactive` | Staff member is deactivated (400). |
+| `staff_wrong_branch` | Staff member belongs to another branch (400). |
+| `staff_in_open_shift` | Staff member is already in another open shift (400). |
+| `staff_cannot_hold_drawer` | Staff member's role cannot be responsible for a drawer (400). |
+| `cash_out_category_invalid` | Unknown cash-out category (400). |
+| `cash_out_not_in_shift` | The payment does not belong to the open shift (400). |
+| `cash_out_cancel_forbidden` | Only the requester or the owner can cancel (403). |
+| `cash_out_decide_forbidden` | Only the owner approves or rejects drawer payments (403). |
+| `cash_out_request_decided` | The cash-out request was already decided (400). |
+| `cash_out_request_not_found` | No such cash-out request (404). |
+
+**purchasing and suppliers**
+
+| `code` | المعنى |
+| --- | --- |
+| `purchasing_forbidden` | The user may not create or receive purchase orders (403). |
+| `purchase_order_not_found` | No such purchase order (404). |
+| `po_empty` | A purchase order needs at least one item (400). |
+| `po_receive_empty` | Receiving needs at least one item (400). |
+| `po_status_invalid` | The order status does not allow receiving (400). |
+| `po_item_not_found` | No such purchase order item (404). |
+| `po_receive_exceeds_remaining` | Received quantity is more than what is still on order (400). |
+| `po_already_cancelled` | The order is already cancelled (400). |
+| `po_has_payments` | The order has payments, return the goods instead (409). |
+| `po_stock_moved` | Received stock was already sold or moved (400). |
+| `po_wrong_supplier` | The order belongs to a different supplier (400). |
+| `po_nothing_received` | Nothing was received on the order, so it cannot be paid (400). |
+| `batch_expired` | The batch is already expired (400). |
+| `batch_dates_invalid` | Expiry date must be after manufacture date (400). |
+| `batch_number_required` | Batch number is empty (400). |
+| `batch_duplicate` | The batch number already exists for this medicine and branch (400). |
+| `batch_not_found` | No such batch (404). |
+| `batch_mismatch` | The batch does not belong to that medicine and branch (400). |
+| `batch_not_active` | The batch is expired, disposed or returned (400). |
+| `batch_empty` | The batch has no stock (400). |
+| `batch_wrong_supplier` | The batch was not supplied by this supplier (400). |
+| `batch_not_returnable` | Only active batches can be returned to a supplier (400). |
+| `batch_quantity_insufficient` | Fewer units in stock than the return asks for (400). |
+| `supplier_not_found` | No such supplier (404). |
+| `supplier_already_active` | The supplier is already active (400). |
+| `supplier_already_inactive` | The supplier is already deactivated (400). |
+| `supplier_has_balance` | Settle the outstanding balance before deactivating (400). |
+| `supplier_no_balance` | The supplier has no outstanding balance to pay (400). |
+| `supplier_changed_elsewhere` | The supplier was edited by someone else (412, ETag mismatch). |
+| `payment_amount_too_small` | Supplier payment is below 0.01 EGP (400). |
+| `payment_exceeds_balance` | Payment is more than the supplier balance due (400). |
+| `payment_exceeds_po_balance` | Payment is more than what is still owed on the order (400). |
+
+**stock**
+
+| `code` | المعنى |
+| --- | --- |
+| `movement_type_invalid` | Unsupported stock movement type (400). |
+| `stock_insufficient` | Not enough stock for the request (400). |
+| `stock_conflict` | A concurrent sale took the stock first (409). |
+
+**sales**
+
+| `code` | المعنى |
+| --- | --- |
+| `sale_cart_empty` | The cart is empty (400). |
+| `sale_duplicate_line` | A medicine appears twice in the same unit on the invoice (400). |
+| `payment_method_invalid` | Unsupported payment method (400). |
+| `payment_insufficient` | Amount paid is less than the total (400). |
+| `credit_needs_customer` | A credit sale needs a registered customer (400). |
+| `customer_not_found` | No such customer (404). |
+| `loyalty_insufficient` | The customer has too few loyalty points (400). |
+| `medicine_not_found` | No such medicine (404). |
+| `quantity_invalid` | Quantity or unit is not valid for the medicine (400). |
+| `discount_exceeds_line` | Item discount is more than the line subtotal (400). |
+| `discount_exceeds_total` | Total discount is more than the invoice value (400). |
+| `discount_cap_cashier` | Cashier discount cap (10%) exceeded (403). |
+| `discount_needs_admin` | Discounts above the pharmacist cap (20%) need the owner (403). |
+| `delivery_driver_required` | A delivery sale needs a driver (400). |
+| `delivery_driver_invalid` | Driver is unknown or inactive (400). |
+| `delivery_address_required` | A delivery sale needs an address (400). |
+| `sale_not_found` | No such sale (404). |
+| `sale_has_returns` | The invoice already has returns, use a return for the rest (400). |
+| `sale_not_completed` | Only completed sales can be refunded (400). |
+
+**hr and analytics**
+
+| `code` | المعنى |
+| --- | --- |
+| `attendance_managed_by_sessions` | The row is mirrored from a work session, correct the session instead (409). |
+| `branch_missing` | No branch exists yet (400). |
+| `attendance_not_found` | No such attendance record (404). |
+| `check_in_required` | A check-in time is required (400). |
+| `attendance_time_future` | Attendance times cannot be in the future (400). |
+| `check_out_before_check_in` | Check-out must be after check-in (400). |
+| `attendance_day_mismatch` | Times must belong to the record's day (400). |
+| `attendance_report_forbidden` | The user may not use the attendance report or payroll action (403). |
+| `payroll_month_locked` | The payroll month is locked (409). |
+| `month_not_finished` | The month is not over yet (409). |
+| `not_locked` | The payroll month is not locked (404). |
+| `employee_not_found` | No such employee (404). |
+| `month_invalid` | Month is not YYYY-MM (422). |
+| `permission_required` | A named permission is required (403). |
+| `report_forbidden` | The role may not view this report (403). |
+| `report_owner_only` | Owner-only report (403). |

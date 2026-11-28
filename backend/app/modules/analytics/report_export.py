@@ -145,7 +145,7 @@ def _rota_cells(e: dict) -> list[str]:
 
 
 def _attendance_sheet(req: ExportRequest) -> Sheet:
-    from app.modules.hr.api.attendance_report import build_report
+    from app.modules.hr.attendance_report_service import build_report
     rep = build_report(req.db, req.user, req.month, req.branch_id, grace=10)
     emps = rep["employees"]
     with_rota = bool(emps) and "rota_difference" in emps[0]  # owner only
@@ -237,7 +237,7 @@ def _daily_profit_sheet(req: ExportRequest) -> Sheet:
 
 
 def _payables_aging_sheet(req: ExportRequest) -> Sheet:
-    from app.api.operations import _payables_aging
+    from app.modules.purchasing.purchases_service import compute_payables_aging as _payables_aging
     aging = _payables_aging(req.db)
     buckets = ("current", "1-30", "31-60", "61-90", "90+")
     rows = [

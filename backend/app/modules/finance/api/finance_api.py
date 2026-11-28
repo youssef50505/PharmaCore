@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Header, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.modules.pos.shift_read_model import cash_out_threshold as _cash_out_threshold
 from app.core import clock
 from app.modules.finance.accounting import sale_effects, totals as acct_totals
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
@@ -184,7 +185,6 @@ def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exc
     Cash above the limit (this person's cash expenses on that date plus this one) must go through the shift
     cash-out request so the owner approves it. The owner, who sees the expected cash, is never limited.
     """
-    from app.modules.pos.api.shifts import _cash_out_threshold  # lazy: shifts imports this module's helpers elsewhere
     if payload.payment_method != "cash" or payload.category == "supplier_payment" or can_see_expected_cash(user):
         return
     limit = _cash_out_threshold(db)

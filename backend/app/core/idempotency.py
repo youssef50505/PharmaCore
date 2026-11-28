@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core import clock
 from app.core.attribution import _claims, _int
+from app.core.errors import error_body
 
 TTL = timedelta(hours=24)
 STALE_RUNNING = timedelta(minutes=5)
@@ -94,7 +95,7 @@ class IdempotencyMiddleware:
             return await self.app(scope, receive, send)  # header is optional; no valid token: the endpoint answers 401
         key = raw_key.decode("latin-1").strip()
         if not 1 <= len(key) <= 120:
-            return await JSONResponse({"detail": "idempotency_key_invalid"}, status_code=422)(scope, receive, send)
+            return await JSONResponse(error_body(422, "idempotency_key_invalid"), status_code=422)(scope, receive, send)
 
         chunks, more = [], True
         while more:
@@ -108,9 +109,9 @@ class IdempotencyMiddleware:
         state, info = await run_in_threadpool(_begin, user_id, key, path, hashlib.sha256(body).hexdigest())
 
         if state == "mismatch":
-            return await JSONResponse({"detail": "idempotency_key_reused"}, status_code=422)(scope, receive, send)
+            return await JSONResponse(error_body(422, "idempotency_key_reused"), status_code=422)(scope, receive, send)
         if state == "busy":
-            return await JSONResponse({"detail": "idempotency_request_in_progress"}, status_code=409)(scope, receive, send)
+            return await JSONResponse(error_body(409, "idempotency_request_in_progress"), status_code=409)(scope, receive, send)
         if state == "replay":
             status, text, ctype = info
             resp = Response(text, status_code=status, media_type=ctype, headers={"Idempotent-Replayed": "true"})

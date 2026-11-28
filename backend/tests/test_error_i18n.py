@@ -35,7 +35,9 @@ SKIP_STRINGS = {
 COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    # admin.py was split into these; together they are the old admin.py surface
                    "users.py", "backup_api.py", "settings_api.py", "audit.py", "branches.py", "finance_api.py",
-                   "notifications.py", "attendance.py", "reports.py"]
+                   "notifications.py", "attendance.py", "reports.py",
+                   # the rules of those routers moved into services; the English details moved with them
+                   "shift_lifecycle.py", "cash_out.py", "shift_read_model.py", "attendance_service.py", "reports_service.py"]
 
 
 def _has_arabic(s: str) -> bool:
@@ -115,7 +117,8 @@ class ErrorI18nTests(unittest.TestCase):
         for name in COVERED_ROUTERS:
             matches = [p for p in app_dir.rglob(name) if "api" in p.parts]
             src = (matches[0] if matches else next(app_dir.rglob(name))).read_text(encoding="utf-8")
-            for s in re.findall(r'detail="([^"]+)"', src):
+            literals = re.findall(r'detail="([^"]+)"', src) + re.findall(r'ApiError\(\d+, "[a-z_]+", "([^"]+)"', src)
+            for s in literals:
                 if _has_arabic(s) or s in SKIP_STRINGS:
                     continue
                 if s not in EXACT:

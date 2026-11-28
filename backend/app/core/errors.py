@@ -1,16 +1,51 @@
-"""Uniform validation errors (422): a readable Arabic `detail` string plus a machine-readable
-`errors` list. The frontend shows `detail` as-is, so it must be a plain string, not a raw
-pydantic array."""
+"""The single API error envelope.
+
+Every error response the backend produces has this JSON shape::
+
+    {"detail": <str | object>, "code": <str>, "request_id": <str>, "errors": [...]  # errors: 422 only}
+
+* `detail`  human-readable text (English by default, Arabic on request, see app/core/i18n.py). The frontend
+            shows it as-is. Existing clients also pattern-match machine strings placed here
+            (`session_locked`, `payroll_month_locked`, ...), so those stay byte-identical.
+* `code`    stable machine-readable identifier. Clients branch on this, never on `detail` wording.
+            Explicit codes come from `ApiError(status, code, detail)`; a legacy `HTTPException` whose detail is
+            already a machine token (`session_locked`) uses that token; everything else gets the status default
+            from `app/core/error_codes.py`.
+* `request_id` the X-Request-ID of the failed request, for support lookups in the server log.
+* `errors`  per-field list on 422 validation failures.
+
+All producers (route exceptions, validation, DB conflicts, middleware early answers, the catch-all 500) build
+the body through `error_body`, so the shape cannot drift.
+"""
 import logging
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.core.error_codes import code_for
 from app.core.i18n import localize_detail
 from app.core.requestctx import current_request_id
+
+
+class ApiError(HTTPException):
+    """HTTPException with a stable machine code. Subclasses FastAPI's HTTPException, so every existing
+    `except HTTPException` and the default handler path keep working; only the envelope gains `code`."""
+
+    def __init__(self, status_code: int, code: str, detail=None, headers: dict | None = None):
+        super().__init__(status_code=status_code, detail=detail if detail is not None else code, headers=headers)
+        self.code = code
+
+
+def error_body(status_code: int, detail, code: str | None = None, request: Request | None = None, **extra) -> dict:
+    """Build the one error envelope. `request` (when given) localizes a string detail."""
+    if request is not None:
+        detail = localize_detail(detail, request)
+    body = {"detail": detail, "code": code or code_for(status_code, detail), "request_id": current_request_id()}
+    body.update(extra)
+    return body
 
 _MESSAGES = {
     "missing": "هذا الحقل مطلوب",
@@ -60,8 +95,8 @@ def format_validation_errors(errors) -> dict:
 
 
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    content = format_validation_errors(exc.errors())
-    content["request_id"] = current_request_id()
+    formatted = format_validation_errors(exc.errors())
+    content = error_body(422, formatted["detail"], "validation_error", errors=formatted["errors"])
     return JSONResponse(status_code=422, content=content)
 
 
@@ -71,7 +106,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     the English default, status codes and machine-code details are unchanged."""
     return JSONResponse(
         status_code=exc.status_code,
-        content={"detail": localize_detail(exc.detail, request), "request_id": current_request_id()},
+        content=error_body(exc.status_code, exc.detail, getattr(exc, "code", None), request),
         headers=getattr(exc, "headers", None),
     )
 
@@ -83,21 +118,22 @@ async def integrity_exception_handler(request: Request, exc: IntegrityError):
     logging.getLogger("pharmacore").warning("integrity conflict on %s %s: %s", request.method, request.url.path,
                                             str(getattr(exc, "orig", exc))[:300])
     detail = "Another request changed this at the same time (duplicate or already used). Refresh and try again."
-    return JSONResponse(
-        status_code=409,
-        content={"detail": localize_detail(detail, request), "request_id": current_request_id()},
-    )
+    return JSONResponse(status_code=409, content=error_body(409, detail, "conflict_concurrent_change", request))
 
 
 # Documented on every owner-router include in main.py (FastAPI additional-responses docs). Every
 # endpoint behind those routers requires a bearer token (401) and most are role/capability gated
-# (403); the JSON error body is always {"detail": str, "request_id": str} (+ "errors" on 422).
+# (403); the JSON error body is always {"detail", "code", "request_id"} (+ "errors" on 422).
 _ERROR_BODY = {
     "application/json": {
         "schema": {
             "type": "object",
-            "properties": {"detail": {"type": "string"}, "request_id": {"type": "string"}},
-            "required": ["detail", "request_id"],
+            "properties": {
+                "detail": {"type": "string"},
+                "code": {"type": "string", "description": "Stable machine-readable error code."},
+                "request_id": {"type": "string"},
+            },
+            "required": ["detail", "code", "request_id"],
         }
     }
 }

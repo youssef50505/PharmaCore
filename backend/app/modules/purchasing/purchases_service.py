@@ -1,0 +1,405 @@
+"""Purchase orders: creation, receiving into FEFO batches, cancelling, and the payables-aging read model."""
+
+from datetime import timedelta
+from decimal import Decimal
+from typing import Optional
+from sqlalchemy.orm import Session, joinedload
+from app.core import clock
+from app.core.database import WRITE_LOCK
+from app.models import (
+    Medicine,
+    MedicineBatch,
+    Notification,
+    PurchaseOrder,
+    PurchaseOrderItem,
+    StockMovement,
+    Supplier,
+    User,
+)
+from app.core.permissions import has_role
+from app.schemas import PurchaseOrderCreate, ReceivePORequest
+from app.core.security import log_audit
+from app.shared.services import (
+    D,
+    get_settings_dict,
+    money_float,
+    money_round,
+    next_sequence_number,
+    payment_terms_days,
+)
+from app.core.access import require_own_branch
+from app.core.errors import ApiError
+
+
+BUCKET_KEYS = ("current", "1-30", "31-60", "61-90", "90+")
+
+
+def po_received_value(po) -> Decimal:
+    """What the pharmacy actually owes for a PO: received quantity x unit cost, never the ordered quantity."""
+    return sum((money_round(D(i.quantity_received) * D(i.unit_cost)) for i in po.items), Decimal("0"))
+
+
+def compute_payables_aging(db: Session) -> list:
+    """Per-supplier payable buckets by due date (receipt date + payment terms).
+    On-account payments are allocated to the oldest open POs first (FIFO)."""
+    today = clock.today()
+    out = []
+    for sup in db.query(Supplier).filter(Supplier.is_active == True).all():
+        bal = D(sup.balance_due)
+        if bal <= Decimal("0"):
+            continue
+        days = payment_terms_days(sup.payment_terms)
+        pos = (
+            db.query(PurchaseOrder)
+            .options(joinedload(PurchaseOrder.items))
+            .filter(PurchaseOrder.supplier_id == sup.id, PurchaseOrder.status.in_(["received", "partial"]))
+            .order_by(PurchaseOrder.order_date.asc())
+            .all()
+        )
+        buckets = {k: Decimal("0") for k in BUCKET_KEYS}
+        overdue_pos = []
+        max_overdue = 0
+        remaining = bal
+        for p in pos:
+            po_outstanding = max(po_received_value(p) - D(p.paid_amount), Decimal("0"))
+            if po_outstanding <= Decimal("0") or remaining <= Decimal("0"):
+                continue
+            owed = min(po_outstanding, remaining)
+            remaining -= owed
+            base = p.received_date or p.order_date or today
+            due = base + timedelta(days=days)
+            od = (today - due).days
+            if od <= 0:
+                buckets["current"] += owed
+            elif od <= 30:
+                buckets["1-30"] += owed
+            elif od <= 60:
+                buckets["31-60"] += owed
+            elif od <= 90:
+                buckets["61-90"] += owed
+            else:
+                buckets["90+"] += owed
+            if od > 0:
+                max_overdue = max(max_overdue, od)
+                overdue_pos.append(
+                    {"po_number": p.po_number, "due_date": due.isoformat(), "days_overdue": od, "outstanding": money_float(owed)}
+                )
+        # balance not allocatable to a received/partial PO (e.g. goods not received yet) is not overdue
+        buckets["current"] += max(remaining, Decimal("0"))
+        entry = {
+            "supplier_id": sup.id,
+            "name_en": sup.name_en,
+            "name_ar": sup.name_ar,
+            "payment_terms": sup.payment_terms,
+            "balance_due": money_float(bal),
+            "buckets": {k: money_float(v) for k, v in buckets.items()},
+            "overdue_total": money_float(bal - buckets["current"]),
+            "max_days_overdue": max_overdue,
+            "overdue_pos": overdue_pos,
+        }
+        out.append(entry)
+    out.sort(key=lambda e: e["balance_due"], reverse=True)
+    return out
+
+
+def payables_aging(db: Session, current_user: User):
+    aging = compute_payables_aging(db)
+    overdue_suppliers = [e for e in aging if e["overdue_total"] > 0]
+    overdue_total = sum((D(e["overdue_total"]) for e in overdue_suppliers), Decimal("0"))
+    if overdue_suppliers:
+        # one shared overdue notification (same one the background scan keeps fresh), and only when the owner left the rule on
+        from app.modules.platform.alerts import _payables, rule_enabled
+        if rule_enabled(get_settings_dict(db), "payables"):
+            _payables(db)
+            db.commit()
+    return {
+        "as_of": clock.today().isoformat(),
+        "overdue_total": money_float(overdue_total),
+        "suppliers": aging,
+    }
+
+
+def list_purchase_orders(branch_id: Optional[int], db: Session, current_user: User):
+    q = (
+        db.query(PurchaseOrder)
+        .options(
+            joinedload(PurchaseOrder.supplier),
+            joinedload(PurchaseOrder.branch),
+            joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.medicine),
+        )
+        .order_by(PurchaseOrder.created_at.desc())
+    )
+    if branch_id:
+        q = q.filter(PurchaseOrder.branch_id == branch_id)
+    orders = q.all()
+    return [
+        {
+            "id": po.id,
+            "po_number": po.po_number,
+            "supplier_id": po.supplier_id,
+            "supplier_name_en": po.supplier.name_en if po.supplier else "",
+            "supplier_name_ar": po.supplier.name_ar if po.supplier else "",
+            "branch_id": po.branch_id,
+            "branch_name_en": po.branch.name_en if po.branch else "",
+            "status": po.status,
+            "total_amount": po.total_amount,
+            "paid_amount": po.paid_amount,
+            "order_date": po.order_date.isoformat() if po.order_date else None,
+            "expected_date": po.expected_date.isoformat() if po.expected_date else None,
+            "received_date": po.received_date.isoformat() if po.received_date else None,
+            "notes": po.notes,
+            "items": [
+                {
+                    "id": it.id,
+                    "medicine_id": it.medicine_id,
+                    "medicine_name_en": it.medicine.name_en if it.medicine else "",
+                    "medicine_name_ar": it.medicine.name_ar if it.medicine else "",
+                    "quantity_ordered": it.quantity_ordered,
+                    "quantity_received": it.quantity_received,
+                    "quantity_remaining": max(0, it.quantity_ordered - it.quantity_received),
+                    "unit_cost": it.unit_cost,
+                    "line_total": money_float(D(it.quantity_ordered) * D(it.unit_cost)),
+                    "batch_number": it.batch_number,
+                    "expiry_date": it.expiry_date.isoformat() if it.expiry_date else None,
+                }
+                for it in po.items
+            ],
+        }
+        for po in orders
+    ]
+
+
+def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_user: User):
+    if not payload.items:
+        raise ApiError(400, "po_empty", "Purchase order must contain at least one item.")
+    with WRITE_LOCK:
+        seq_val = next_sequence_number(db, "po", start_at=102)
+        po_number = f"PO-{clock.today().year}-{seq_val:04d}"
+        total = money_float(sum((D(i.quantity_ordered) * D(i.unit_cost) for i in payload.items), Decimal("0")))
+
+        po = PurchaseOrder(
+            po_number=po_number,
+            supplier_id=payload.supplier_id,
+            branch_id=payload.branch_id,
+            status="pending",
+            total_amount=total,
+            paid_amount=0.0,
+            order_date=clock.today(),
+            expected_date=payload.expected_date or (clock.today() + timedelta(days=3)),
+            notes=payload.notes,
+            created_by=current_user.id,
+            items=[
+                PurchaseOrderItem(
+                    medicine_id=i.medicine_id,
+                    quantity_ordered=i.quantity_ordered,
+                    unit_cost=money_float(D(i.unit_cost)),
+                )
+                for i in payload.items
+            ],
+        )
+        db.add(po)
+        db.flush()
+        db.add(
+            Notification(
+                title_en=f"New Purchase Order {po_number}",
+                title_ar=f"أمر شراء جديد {po_number}",
+                message_en=f"Created purchase order worth {total:,.2f} EGP.",
+                message_ar=f"تم إنشاء أمر شراء بقيمة {total:,.2f} ج.م.",
+                category="purchase",
+                severity="info",
+                branch_id=payload.branch_id,
+            )
+        )
+        log_audit(db, "PO_CREATED", "purchase_order", str(po.id), f"{po_number} total {total:.2f} EGP", user=current_user)
+        db.commit()
+        return {"id": po.id, "po_number": po.po_number, "total_amount": po.total_amount}
+
+
+def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, current_user: User):
+    today = clock.today()
+    if not payload.items:
+        raise ApiError(400, "po_receive_empty", "Nothing to receive: add at least one item.")
+    with WRITE_LOCK:
+        po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == po_id).with_for_update(of=PurchaseOrder).first()
+        if not po:
+            raise ApiError(404, "purchase_order_not_found", "Purchase order not found.")
+        require_own_branch(current_user, po.branch_id)
+        if po.status in ("received", "cancelled"):
+            raise ApiError(400, "po_status_invalid", f"Cannot receive purchase order with status '{po.status}'.")
+
+        items_map = {it.id: it for it in po.items}
+        received_total_value = Decimal("0")
+        price_changes = []
+
+        for rec in payload.items:
+            it = items_map.get(rec.item_id)
+            if not it:
+                raise ApiError(404, "po_item_not_found", f"PO item #{rec.item_id} not found.")
+            remaining = it.quantity_ordered - it.quantity_received
+            if rec.quantity_received > remaining:
+                raise ApiError(400, "po_receive_exceeds_remaining", f"Cannot receive {rec.quantity_received} units; only {remaining} remaining on order.")
+            if rec.expiry_date <= today:
+                raise ApiError(400, "batch_expired", "Cannot receive an already-expired medicine batch.")
+            if rec.manufacture_date and rec.expiry_date <= rec.manufacture_date:
+                raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
+            bn = rec.batch_number.strip()
+            if not bn:
+                raise ApiError(400, "batch_number_required", "Batch number cannot be empty.")
+            dup = (
+                db.query(MedicineBatch)
+                .filter(
+                    MedicineBatch.medicine_id == it.medicine_id,
+                    MedicineBatch.branch_id == po.branch_id,
+                    MedicineBatch.batch_number == bn,
+                    MedicineBatch.status == "active",
+                )
+                .first()
+            )
+            if dup:
+                raise ApiError(400, "batch_duplicate", f"Batch '{bn}' already exists for this medicine at this branch. Use the supplier's exact batch number or correct the existing batch.")
+
+            med = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
+            old_purchase_price = D(med.purchase_price) if med else Decimal("0")
+            new_purchase_price = D(it.unit_cost)
+            old_selling_price = D(med.selling_price) if med else Decimal("0")
+
+            # Preserve per-batch selling price without ever overwriting historical batches!
+            batch_sell = (
+                money_round(D(rec.batch_selling_price))
+                if rec.batch_selling_price is not None
+                else (
+                    money_round(D(rec.new_default_selling_price))
+                    if (rec.update_default_selling_price and rec.new_default_selling_price is not None)
+                    else old_selling_price
+                )
+            )
+
+            it.quantity_received += rec.quantity_received
+            it.batch_number = bn
+            it.manufacture_date = rec.manufacture_date
+            it.expiry_date = rec.expiry_date
+
+            batch = MedicineBatch(
+                medicine_id=it.medicine_id,
+                branch_id=po.branch_id,
+                supplier_id=po.supplier_id,
+                purchase_order_id=po.id,
+                batch_number=bn,
+                manufacture_date=rec.manufacture_date,
+                expiry_date=rec.expiry_date,
+                quantity=rec.quantity_received,
+                initial_quantity=rec.quantity_received,
+                purchase_price=money_float(new_purchase_price),
+                selling_price=money_float(batch_sell),
+                status="active",
+            )
+            db.add(batch)
+            db.flush()
+            db.add(
+                StockMovement(
+                    medicine_id=it.medicine_id,
+                    batch_id=batch.id,
+                    branch_id=po.branch_id,
+                    movement_type="purchase",
+                    quantity_change=rec.quantity_received,
+                    unit_cost=money_float(new_purchase_price),
+                    reference_type="PO",
+                    reference_id=po.id,
+                    reason=f"Received {po.po_number} (Batch {batch.batch_number})",
+                    user_id=current_user.id,
+                )
+            )
+            received_total_value += money_round(D(rec.quantity_received) * new_purchase_price)
+
+            # Detect purchase price change and preserve audit/decision metadata
+            if med and new_purchase_price != old_purchase_price:
+                margin_ratio = (old_selling_price / old_purchase_price) if old_purchase_price > Decimal("0") else Decimal("1.25")
+                suggested_sell = money_round(new_purchase_price * margin_ratio)
+                updated_default = False
+                if rec.update_default_selling_price and has_role(current_user, "admin", "pharmacist"):
+                    med.selling_price = money_float(D(rec.new_default_selling_price) if rec.new_default_selling_price is not None else suggested_sell)
+                    updated_default = True
+                price_changes.append(
+                    {
+                        "medicine_id": med.id,
+                        "medicine_name_en": med.name_en,
+                        "old_purchase_price": money_float(old_purchase_price),
+                        "new_purchase_price": money_float(new_purchase_price),
+                        "current_selling_price": money_float(old_selling_price),
+                        "suggested_selling_price": money_float(suggested_sell),
+                        "updated_default_selling_price": updated_default,
+                        "batch_number": batch.batch_number,
+                    }
+                )
+
+        all_fully_received = all(it.quantity_received >= it.quantity_ordered for it in po.items)
+        po.status = "received" if all_fully_received else "partial"
+        if all_fully_received:
+            po.received_date = today
+
+        sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().first()
+        if sup:
+            sup.balance_due = money_float(D(sup.balance_due) + received_total_value)
+
+        log_audit(
+            db,
+            "PO_RECEIVED",
+            "purchase_order",
+            str(po.id),
+            f"Received {po.po_number} ({po.status}, {float(received_total_value):.2f} EGP)",
+            user=current_user,
+        )
+        db.commit()
+        return {
+            "status": po.status,
+            "po_number": po.po_number,
+            "received_value": money_float(received_total_value),
+            "price_changes": price_changes,
+        }
+
+
+def cancel_purchase_order(po_id: int, db: Session, current_user: User):
+    with WRITE_LOCK:
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).with_for_update().first()
+        if not po:
+            raise ApiError(404, "purchase_order_not_found", "Purchase order not found.")
+        require_own_branch(current_user, po.branch_id)
+        if po.status == "cancelled":
+            raise ApiError(400, "po_already_cancelled", "Purchase order is already cancelled.")
+        if D(po.paid_amount) > Decimal("0"):
+            raise ApiError(409, "po_has_payments", f"Cannot cancel PO {po.po_number}: {po.paid_amount:.2f} EGP was already paid to the supplier. Return the goods to the supplier instead so the credit is recorded.")
+
+        linked_batches = db.query(MedicineBatch).filter(MedicineBatch.purchase_order_id == po.id).all()
+        for b in linked_batches:
+            if b.quantity < b.initial_quantity:
+                raise ApiError(400, "po_stock_moved", f"Cannot cancel PO {po.po_number}: batch {b.batch_number} already has sold/moved stock.")
+        reversed_val = Decimal("0")
+        for b in linked_batches:
+            reversed_val += money_round(D(b.quantity) * D(b.purchase_price))
+            qty = b.quantity
+            b.quantity = 0
+            b.status = "returned"
+            if qty > 0:
+                db.add(
+                    StockMovement(
+                        medicine_id=b.medicine_id,
+                        batch_id=b.id,
+                        branch_id=b.branch_id,
+                        movement_type="return_supplier",
+                        quantity_change=-qty,
+                        unit_cost=b.purchase_price,
+                        reference_type="PO_CANCEL",
+                        reference_id=po.id,
+                        reason=f"Reversed due to cancellation of {po.po_number}",
+                        user_id=current_user.id,
+                    )
+                )
+        if reversed_val > Decimal("0"):
+            sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().first()
+            if sup:
+                sup.balance_due = money_float(max(Decimal("0"), D(sup.balance_due) - reversed_val))
+
+        po.status = "cancelled"
+        log_audit(db, "PO_CANCELLED", "purchase_order", str(po.id), f"Cancelled {po.po_number}", user=current_user, severity="warning")
+        db.commit()
+        return {"status": "cancelled", "reversed_value": money_float(reversed_val)}

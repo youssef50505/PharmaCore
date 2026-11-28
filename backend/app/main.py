@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.modules.platform.backups import run_scheduled_backup_if_due
-from app.core.errors import AUTH_ERROR_RESPONSES, register_error_handlers
+from app.core.errors import AUTH_ERROR_RESPONSES, error_body, register_error_handlers
 from app.core.requestctx import RequestContextMiddleware, current_request_id
 from app.core.concurrency import bootstrap_lock
 from app.core.database import IS_SQLITE, Base, SessionLocal, engine
@@ -154,13 +154,13 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         return JSONResponse(
             status_code=503,
             headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
-            content={**UNAVAILABLE_BODY, "request_id": current_request_id()},
+            content=error_body(503, UNAVAILABLE_BODY["detail"], UNAVAILABLE_BODY["code"]),
         )
     logger.exception("unhandled error on %s %s rid=%s", request.method, request.url.path, current_request_id())
     record_server_error(request.method, request.url.path, current_request_id(), exc)
     return JSONResponse(
         status_code=500,
-        content={"detail": "حصلت خطأ في السيرفر. حاول تاني. (Internal server error)", "request_id": current_request_id()},
+        content=error_body(500, "حصلت خطأ في السيرفر. حاول تاني. (Internal server error)", "internal_error"),
     )
 
 

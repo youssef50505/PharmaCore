@@ -1,0 +1,287 @@
+"""Shift read model: the figures, slips and JSON views of a shift and its drawer.
+
+Pure queries and shaping, no routing. Used by the shift lifecycle, the cash-out service, the daily closing
+report and the finance summary. Expected cash = opening cash + cash sales - cash refunds - cash expenses -
+cash supplier payments in the shift window; handovers restart the window at the last counted amount.
+"""
+from decimal import Decimal
+from typing import Optional
+
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from app.core import clock
+from app.core.errors import ApiError
+from app.core.permissions import (
+    can_close_shift,
+    can_see_expected_cash,
+    can_see_shift_figures,
+)
+from app.models import (
+    AuditLog, Branch, CashOutRequest, Expense, Sale, SaleReturn, Shift, ShiftHandover,
+    SupplierPayment, SystemSetting, User,
+)
+from app.shared.services import D, money_float, money_round
+
+CASH_OUT_CATEGORIES = {"utilities", "maintenance", "other", "rent", "marketing", "supplies", "transport"}
+CORRECTION_TYPES = {"cash_adjustment", "drawer_short", "drawer_over", "other"}
+DEFAULT_CASH_OUT_THRESHOLD = "200"
+
+
+def resolve_branch(user: User, branch_id: Optional[int], db: Session) -> int:
+    bid = branch_id or user.branch_id
+    if user.role != "admin" and user.branch_id:
+        bid = user.branch_id
+    if not bid:
+        main = db.query(Branch).filter(Branch.is_main == True).first() or db.query(Branch).first()
+        bid = main.id if main else None
+    if not bid or not db.query(Branch.id).filter(Branch.id == bid).first():
+        raise ApiError(400, "branch_not_found", "Branch not found.")
+    return bid
+
+
+def shift_handovers(db: Session, shift: Shift) -> list:
+    return db.query(ShiftHandover).filter(ShiftHandover.shift_id == shift.id).order_by(ShiftHandover.id).all()
+
+
+def drawer_segment(db: Session, shift: Shift):
+    """The drawer is counted again at every handover, so expected cash restarts from the last counted amount."""
+    last = db.query(ShiftHandover).filter(ShiftHandover.shift_id == shift.id).order_by(ShiftHandover.id.desc()).first()
+    if last:
+        return last.created_at, D(last.counted_cash)
+    return shift.opened_at, D(shift.opening_cash)
+
+
+def shift_window(shift: Shift, start=None):
+    return (start or shift.opened_at), (shift.closed_at or clock.now())
+
+
+def shift_figures(db: Session, shift: Shift) -> dict:
+    start, opening = drawer_segment(db, shift)
+    start, end = shift_window(shift, start)
+    sales = (
+        db.query(Sale)
+        .filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
+                Sale.status.in_(("completed", "refunded")))
+        .all()
+    )
+    by_method: dict[str, Decimal] = {}
+    for s in sales:
+        if s.status == "completed":
+            by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
+    cash_sales = sum((D(s.total_amount) for s in sales if s.payment_method == "cash"), Decimal("0"))
+
+    # cash handed back for refunds during this shift (the sale itself may belong to an earlier shift)
+    refund_rows = (
+        db.query(AuditLog.entity_id)
+        .filter(AuditLog.action == "SALE_REFUNDED", AuditLog.created_at >= start, AuditLog.created_at <= end)
+        .all()
+    )
+    refund_ids = [int(r[0]) for r in refund_rows if str(r[0]).isdigit()]
+    refunds_cash = Decimal("0")
+    if refund_ids:
+        refunded = db.query(Sale).filter(Sale.id.in_(refund_ids), Sale.branch_id == shift.branch_id,
+                                         Sale.payment_method == "cash").all()
+        refunds_cash = sum((D(s.total_amount) for s in refunded), Decimal("0"))
+
+    # returns made in this shift (partial or full): money goes back the way the sale was paid
+    returns = db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id,
+                                          SaleReturn.created_at >= start, SaleReturn.created_at <= end).all()
+    returns_total = sum((D(r.refund_amount) for r in returns), Decimal("0"))
+    refunds_cash += sum((D(r.refund_amount) for r in returns if r.refund_method == "cash"), Decimal("0"))
+    # the sales total of this shift is net of returns on its own invoices that are still open
+    shift_sale_ids = {s.id for s in sales if s.status == "completed"}
+    for r in returns:
+        if r.sale_id is None or r.sale_id in shift_sale_ids:
+            by_method[r.refund_method] = by_method.get(r.refund_method, Decimal("0")) - D(r.refund_amount)
+
+    expenses_cash = sum(
+        (D(e.amount) for e in db.query(Expense).filter(
+            Expense.branch_id == shift.branch_id, Expense.payment_method == "cash",
+            Expense.created_at >= start, Expense.created_at <= end,
+            Expense.category != "supplier_payment").all()),
+        Decimal("0"),
+    )
+    supplier_cash = sum(
+        (D(p.amount) for p in db.query(SupplierPayment).filter(
+            SupplierPayment.payment_method == "cash", SupplierPayment.paid_at >= start,
+            SupplierPayment.paid_at <= end,
+            # rows written before the branch column existed (NULL) keep counting everywhere until backfilled
+            or_(SupplierPayment.branch_id == shift.branch_id, SupplierPayment.branch_id.is_(None))).all()),
+        Decimal("0"),
+    )
+    expected = money_round(opening + cash_sales - refunds_cash - expenses_cash - supplier_cash)
+    return {
+        "invoices": sum(1 for s in sales if s.status == "completed"),
+        "sales_total": money_float(sum(by_method.values(), Decimal("0"))),
+        "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(by_method.items())],
+        "cash_sales": money_float(cash_sales),
+        "cash_refunds": money_float(refunds_cash),
+        "returns_total": money_float(returns_total),
+        "cash_expenses": money_float(expenses_cash),
+        "cash_supplier_payments": money_float(supplier_cash),
+        "expected_cash": money_float(expected),
+    }
+
+
+def figures_by_person(db: Session, shift: Shift) -> list:
+    """Owner only: cash in and out of the drawer during the shift, per person, with the sessions they worked under."""
+    start, opening = drawer_segment(db, shift)
+    start, end = shift_window(shift, start)
+    acc: dict[int, dict] = {}
+
+    def row(uid, sid):
+        r = acc.setdefault(uid, {"user_id": uid, "session_ids": set(), "cash_sales": Decimal("0"), "cash_refunds": Decimal("0"),
+                                 "cash_expenses": Decimal("0"), "cash_supplier_payments": Decimal("0")})
+        if sid:
+            r["session_ids"].add(sid)
+        return r
+
+    for sl in db.query(Sale).filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
+                                    Sale.payment_method == "cash", Sale.status.in_(("completed", "refunded"))).all():
+        row(sl.cashier_id, sl.session_id)["cash_sales"] += D(sl.total_amount)
+    for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.created_at >= start, AuditLog.created_at <= end).all():
+        if not str(a.entity_id).isdigit() or a.user_id is None:
+            continue
+        sl = db.query(Sale).filter(Sale.id == int(a.entity_id), Sale.branch_id == shift.branch_id, Sale.payment_method == "cash").first()
+        if sl:
+            row(a.user_id, a.session_id)["cash_refunds"] += D(sl.total_amount)
+    for e in db.query(Expense).filter(Expense.branch_id == shift.branch_id, Expense.payment_method == "cash", Expense.created_at >= start,
+                                      Expense.created_at <= end, Expense.category != "supplier_payment").all():
+        if e.recorded_by:
+            row(e.recorded_by, e.session_id)["cash_expenses"] += D(e.amount)
+    for rt in db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "cash",
+                                          SaleReturn.created_at >= start, SaleReturn.created_at <= end).all():
+        row(rt.user_id, None)["cash_refunds"] += D(rt.refund_amount)
+    for p in db.query(SupplierPayment).filter(SupplierPayment.payment_method == "cash", SupplierPayment.paid_at >= start,
+                                              SupplierPayment.paid_at <= end,
+                                              or_(SupplierPayment.branch_id == shift.branch_id, SupplierPayment.branch_id.is_(None))).all():
+        if p.paid_by:
+            row(p.paid_by, p.session_id)["cash_supplier_payments"] += D(p.amount)
+    users = {u.id: u for u in db.query(User).filter(User.id.in_(list(acc))).all()} if acc else {}
+    out = []
+    for uid, r in sorted(acc.items()):
+        net = r["cash_sales"] - r["cash_refunds"] - r["cash_expenses"] - r["cash_supplier_payments"]
+        out.append({"user_id": uid, "name": person_name(users.get(uid)), "session_ids": sorted(r["session_ids"]),
+                    "cash_sales": money_float(r["cash_sales"]), "cash_refunds": money_float(r["cash_refunds"]),
+                    "cash_expenses": money_float(r["cash_expenses"]),
+                    "cash_supplier_payments": money_float(r["cash_supplier_payments"]), "net": money_float(net)})
+    return out
+
+
+def person_name(u: Optional[User]) -> dict:
+    return {"en": u.full_name_en if u else "", "ar": u.full_name_ar if u else ""}
+
+
+def handover_out(h: ShiftHandover, owner: bool) -> dict:
+    d = {"id": h.id, "from": person_name(h.from_user), "to": person_name(h.to_user),
+         "at": h.created_at.isoformat() if h.created_at else None}
+    if owner:  # the owner alone sees the numbers; everyone else counted blind
+        d.update(counted_cash=h.counted_cash, expected_cash=h.expected_cash, difference=h.difference,
+                 reason=h.reason, notes=h.notes)
+    return d
+
+
+def cash_outs(db: Session, shift: Shift) -> list:
+    end = shift.closed_at or clock.now()
+    rows = (
+        db.query(Expense)
+        .filter(Expense.branch_id == shift.branch_id, Expense.payment_method == "cash",
+                Expense.created_at >= shift.opened_at, Expense.created_at <= end,
+                Expense.category != "supplier_payment")
+        .order_by(Expense.id).all()
+    )
+    return [{"id": e.id, "at": e.created_at.isoformat() if e.created_at else None, "category": e.category,
+             "description": e.description, "amount": e.amount, "reference_no": e.reference_no or "",
+             "by": person_name(e.recorder), "by_id": e.recorded_by} for e in rows]
+
+
+def cash_out_threshold(db: Session) -> Decimal:
+    row = db.query(SystemSetting).filter(SystemSetting.key == "cash_out_approval_threshold").first()
+    try:
+        return D(row.value if row and str(row.value).strip() != "" else DEFAULT_CASH_OUT_THRESHOLD)
+    except Exception:
+        return D(DEFAULT_CASH_OUT_THRESHOLD)
+
+
+def cash_out_requests_out(db: Session, shift: Shift, user: User) -> list:
+    """The owner sees every pending request, everybody else only their own."""
+    q = db.query(CashOutRequest).filter(CashOutRequest.shift_id == shift.id, CashOutRequest.status == "pending")
+    if not can_see_expected_cash(user):
+        q = q.filter(CashOutRequest.requested_by == user.id)
+    return [{"id": r.id, "at": r.created_at.isoformat() if r.created_at else None, "category": r.category,
+             "description": r.description, "amount": r.amount, "reference_no": r.reference_no or "",
+             "by": person_name(r.requester), "by_id": r.requested_by, "status": r.status} for r in q.order_by(CashOutRequest.id).all()]
+
+
+def all_cash_out_requests(db: Session, shift: Shift) -> list:
+    """Owner print: every cash-out request of the shift with how it ended."""
+    rows = db.query(CashOutRequest).filter(CashOutRequest.shift_id == shift.id).order_by(CashOutRequest.id).all()
+    users = {u.id: u for u in db.query(User).filter(User.id.in_([r.decided_by for r in rows if r.decided_by])).all()} if rows else {}
+    return [{"id": r.id, "at": r.created_at.isoformat() if r.created_at else None, "category": r.category,
+             "description": r.description, "amount": r.amount, "reference_no": r.reference_no or "",
+             "by": person_name(r.requester), "status": r.status, "decided_by": person_name(users.get(r.decided_by)) if r.decided_by else None,
+             "decision_note": r.decision_note or ""} for r in rows]
+
+
+def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: bool) -> dict:
+    slip = {
+        "shift_id": shift.id, "branch_name_en": shift.branch.name_en if shift.branch else "", "branch_name_ar": shift.branch.name_ar if shift.branch else "",
+        "opened_at": shift.opened_at.isoformat() if shift.opened_at else None,
+        "closed_at": shift.closed_at.isoformat() if shift.closed_at else None, "opened_by": person_name(shift.opener),
+        "closed_by": closed_by, "invoices": fig["invoices"], "sales_total": fig["sales_total"],
+        "by_method": fig["by_method"], "counted_cash": shift.counted_cash, "notes": shift.notes,
+        "cash_outs": cash_outs(db, shift),
+    }
+    if owner:
+        slip.update(opening_cash=shift.opening_cash, expected_cash=shift.expected_cash, difference=shift.difference,
+                    difference_reason=shift.difference_reason, cash_sales=fig["cash_sales"], cash_refunds=fig["cash_refunds"],
+                    by_person=figures_by_person(db, shift), cash_out_requests=all_cash_out_requests(db, shift))
+    return slip
+
+
+def shift_out(db: Session, shift: Shift, user: User, with_figures: bool = True) -> dict:
+    owner = can_see_expected_cash(user)
+    data = {
+        "id": shift.id,
+        "branch_id": shift.branch_id,
+        "branch_name_en": shift.branch.name_en if shift.branch else "",
+        "branch_name_ar": shift.branch.name_ar if shift.branch else "",
+        "status": shift.status,
+        "opened_at": shift.opened_at.isoformat() if shift.opened_at else None,
+        "closed_at": shift.closed_at.isoformat() if shift.closed_at else None,
+        "opened_by": person_name(shift.opener),
+        "closed_by": person_name(shift.closer),
+        "can_close": can_close_shift(user) and shift.status == "open",
+        "notes": shift.notes,
+        "responsible": person_name(next((m.user for m in shift.members if m.is_responsible), shift.opener)),
+        "members": [
+            {"id": m.user_id, "name": person_name(m.user), "role": m.user.role if m.user else "", "is_responsible": bool(m.is_responsible)}
+            for m in shift.members
+        ],
+        "locked": shift.status == "closed",
+        "handovers": [handover_out(h, owner) for h in shift_handovers(db, shift)],
+        "can_reopen": owner and shift.status == "closed",
+    }
+    if can_see_shift_figures(user) and with_figures:
+        fig = shift_figures(db, shift)
+        if not owner:
+            for k in ("expected_cash", "cash_sales", "cash_refunds", "cash_expenses", "cash_supplier_payments"):
+                fig.pop(k, None)  # the drawer is counted blind
+        data["figures"] = fig
+    if owner and with_figures:
+        data["by_person"] = figures_by_person(db, shift)
+    if (can_close_shift(user) and with_figures) or owner:
+        data["cash_outs"] = cash_outs(db, shift)
+    if with_figures and shift.status == "open":
+        data["cash_out_requests"] = cash_out_requests_out(db, shift, user)
+        data["cash_out_threshold"] = money_float(cash_out_threshold(db))
+    if owner:
+        data["opening_cash"] = shift.opening_cash
+        data["expected_cash"] = shift.expected_cash
+        data["counted_cash"] = shift.counted_cash
+        data["difference"] = shift.difference
+        data["difference_reason"] = shift.difference_reason
+        data["reopen_reason"] = shift.reopen_reason
+        data["reopened_at"] = shift.reopened_at.isoformat() if shift.reopened_at else None
+    return data

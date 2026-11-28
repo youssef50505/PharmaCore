@@ -18,7 +18,7 @@ from app.models import AuditLog, Branch, Expense, Sale, SaleReturn, Shift, Suppl
 from app.core.permissions import can_see_expected_cash
 from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
-from app.modules.pos.api.shifts import _figures, _name
+from app.modules.pos.shift_read_model import person_name as _name, shift_figures as _figures
 from app.core import clock
 
 router = APIRouter()
