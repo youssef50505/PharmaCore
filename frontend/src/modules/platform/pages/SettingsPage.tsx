@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Save, Languages, ShieldCheck, Check, X, Sun, Moon } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { shrinkImage } from '@/shared/ui/MedImage';
-import { useApp } from '@/shared/state/AppContext';
+import { useApp, AccentPalette } from '@/shared/state/AppContext';
 import { useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { translate } from '@/shared/i18n/i18n';
@@ -27,8 +27,14 @@ const ALERT_RULES = [
   { key: 'alert_shift_difference', en: 'Shift cash difference', ar: 'فرق درج الشيفت', hintEn: 'When counted cash differs from expected at close', hintAr: 'لما الكاش المعدود يختلف عن المتوقع عند القفل' },
 ];
 
+const ACCENT_OPTIONS: Array<{ id: AccentPalette; ar: string; en: string; swatch: string; darkSwatch: string }> = [
+  { id: 'teal', ar: 'تيل إكلينيكي (افتراضي)', en: 'Clinical Teal (Default)', swatch: '#0f766e', darkSwatch: '#2dd4bf' },
+  { id: 'emerald', ar: 'زمردي صيدلي', en: 'Pharmacy Emerald', swatch: '#047857', darkSwatch: '#34d399' },
+  { id: 'sapphire', ar: 'أزرق طبي', en: 'Medical Sapphire', swatch: '#1d4ed8', darkSwatch: '#60a5fa' },
+];
+
 export const SettingsPage: React.FC = () => {
-  const { user, lang, toggleLang, theme, setTheme, notify } = useApp();
+  const { user, lang, toggleLang, theme, setTheme, accent, setAccent, notify } = useApp();
   const getMountSignal = useMountSignal();
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -203,6 +209,33 @@ export const SettingsPage: React.FC = () => {
               <span className="w-3.5 h-3.5 rounded-full bg-[#149689]" />
             </div>
           </button>
+        </div>
+
+        <div className="mt-4 pt-4 border-t border-slate-100">
+          <div className="text-xs font-bold text-slate-700 mb-2">
+            {lang === 'ar' ? 'لوحة الألوان الأساسية (Accent Palette)' : 'Primary Accent Palette'}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {ACCENT_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setAccent(opt.id)}
+                aria-pressed={accent === opt.id}
+                className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                  accent === opt.id
+                    ? 'border-teal-600 bg-teal-50/70 text-slate-900'
+                    : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span className="truncate">{lang === 'ar' ? opt.ar : opt.en}</span>
+                <span className="flex items-center gap-1 shrink-0" aria-hidden="true">
+                  <span className="w-3.5 h-3.5 rounded-full" style={{ backgroundColor: opt.swatch }} />
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: opt.darkSwatch }} />
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

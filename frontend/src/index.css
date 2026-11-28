@@ -291,3 +291,55 @@ html.dark .recharts-cartesian-grid line {
 html.dark .recharts-text {
   fill: #9bb5c2;
 }
+
+/* Optional clinical accent palettes (default = Clinical Teal when data-accent is unset).
+   Every accent keeps WCAG AA >= 4.5:1 contrast in both Light and Dark themes. */
+html[data-accent="emerald"] :focus-visible { outline-color: #047857; }
+html[data-accent="emerald"].dark :focus-visible { outline-color: #34d399; }
+html[data-accent="emerald"] .bg-teal-700,
+html[data-accent="emerald"] .bg-teal-600,
+html[data-accent="emerald"] aside nav .bg-teal-600 { background-color: #047857; }
+html[data-accent="emerald"] .hover\:bg-teal-800:hover,
+html[data-accent="emerald"] .hover\:bg-teal-700:hover { background-color: #065f46; }
+html[data-accent="emerald"]:not(.dark) .text-teal-700,
+html[data-accent="emerald"]:not(.dark) .text-teal-600,
+html[data-accent="emerald"]:not(.dark) main .text-teal-600 { color: #047857; }
+html[data-accent="emerald"]:not(.dark) .text-teal-800 { color: #065f46; }
+html[data-accent="emerald"].dark .text-teal-700,
+html[data-accent="emerald"].dark .text-teal-600 { color: #34d399; }
+html[data-accent="emerald"].dark .text-teal-800 { color: #6ee7b7; }
+html[data-accent="emerald"]:not(.dark) .bg-teal-50 { background-color: #ecfdf5; }
+html[data-accent="emerald"]:not(.dark) .bg-teal-50\/70 { background-color: rgba(236, 253, 245, 0.75); }
+html[data-accent="emerald"]:not(.dark) .bg-teal-100 { background-color: #d1fae5; }
+html[data-accent="emerald"].dark .bg-teal-50 { background-color: rgba(5, 150, 105, 0.16); }
+html[data-accent="emerald"].dark .bg-teal-50\/70 { background-color: rgba(5, 150, 105, 0.22); }
+html[data-accent="emerald"] .border-teal-600 { border-color: #059669; }
+html[data-accent="emerald"]:not(.dark) .border-teal-200,
+html[data-accent="emerald"]:not(.dark) .border-teal-200\/70 { border-color: #a7f3d0; }
+html[data-accent="emerald"].dark .border-teal-200,
+html[data-accent="emerald"].dark .border-teal-200\/70 { border-color: rgba(16, 185, 129, 0.35); }
+
+html[data-accent="sapphire"] :focus-visible { outline-color: #1d4ed8; }
+html[data-accent="sapphire"].dark :focus-visible { outline-color: #60a5fa; }
+html[data-accent="sapphire"] .bg-teal-700,
+html[data-accent="sapphire"] .bg-teal-600,
+html[data-accent="sapphire"] aside nav .bg-teal-600 { background-color: #1d4ed8; }
+html[data-accent="sapphire"] .hover\:bg-teal-800:hover,
+html[data-accent="sapphire"] .hover\:bg-teal-700:hover { background-color: #1e40af; }
+html[data-accent="sapphire"]:not(.dark) .text-teal-700,
+html[data-accent="sapphire"]:not(.dark) .text-teal-600,
+html[data-accent="sapphire"]:not(.dark) main .text-teal-600 { color: #1d4ed8; }
+html[data-accent="sapphire"]:not(.dark) .text-teal-800 { color: #1e40af; }
+html[data-accent="sapphire"].dark .text-teal-700,
+html[data-accent="sapphire"].dark .text-teal-600 { color: #60a5fa; }
+html[data-accent="sapphire"].dark .text-teal-800 { color: #93c5fd; }
+html[data-accent="sapphire"]:not(.dark) .bg-teal-50 { background-color: #eff6ff; }
+html[data-accent="sapphire"]:not(.dark) .bg-teal-50\/70 { background-color: rgba(239, 246, 255, 0.78); }
+html[data-accent="sapphire"]:not(.dark) .bg-teal-100 { background-color: #dbeafe; }
+html[data-accent="sapphire"].dark .bg-teal-50 { background-color: rgba(37, 99, 235, 0.16); }
+html[data-accent="sapphire"].dark .bg-teal-50\/70 { background-color: rgba(37, 99, 235, 0.22); }
+html[data-accent="sapphire"] .border-teal-600 { border-color: #2563eb; }
+html[data-accent="sapphire"]:not(.dark) .border-teal-200,
+html[data-accent="sapphire"]:not(.dark) .border-teal-200\/70 { border-color: #bfdbfe; }
+html[data-accent="sapphire"].dark .border-teal-200,
+html[data-accent="sapphire"].dark .border-teal-200\/70 { border-color: rgba(59, 130, 246, 0.35); }

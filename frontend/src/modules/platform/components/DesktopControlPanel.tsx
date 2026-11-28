@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowUpCircle,
   Banknote,
@@ -103,6 +104,8 @@ export const DesktopControlPanel: React.FC = () => {
 
   const [probingLan, setProbingLan] = useState(false);
   const [lanProbe, setLanProbe] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [pingingApi, setPingingApi] = useState(false);
+  const [apiPing, setApiPing] = useState<{ ok: boolean; latencyMs?: number } | null>(null);
   const [discoveringLan, setDiscoveringLan] = useState(false);
   const [discoveredServers, setDiscoveredServers] = useState<DesktopLanServer[] | null>(null);
 
@@ -215,6 +218,20 @@ export const DesktopControlPanel: React.FC = () => {
       notify(err?.message || L('تعذر إعادة تشغيل المحرك', 'Failed to restart engine'), 'error');
     } finally {
       setRestarting(false);
+    }
+  };
+
+  const handlePingActiveApi = async () => {
+    const target = status?.apiUrl || cfg?.lanServerUrl;
+    if (!target) return;
+    setPingingApi(true);
+    try {
+      const res = await bridge.checkConnection(target);
+      setApiPing({ ok: res.ok, latencyMs: res.latencyMs });
+    } catch {
+      setApiPing({ ok: false });
+    } finally {
+      setPingingApi(false);
     }
   };
 
@@ -433,6 +450,21 @@ export const DesktopControlPanel: React.FC = () => {
                 {L(statusMeta.ar, statusMeta.en)}
               </span>
             )}
+            {apiPing && (
+              <span
+                data-testid="desktop-api-latency"
+                dir="ltr"
+                className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border ${
+                  !apiPing.ok
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : (apiPing.latencyMs ?? 0) <= 50
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-700 border-amber-200'
+                }`}
+              >
+                {apiPing.ok ? `${formatNum(apiPing.latencyMs ?? 0, lang)} ms` : L('غير متصل', 'Offline')}
+              </span>
+            )}
           </div>
           {status && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
@@ -459,15 +491,26 @@ export const DesktopControlPanel: React.FC = () => {
             </div>
           )}
         </div>
-        <button
-          type="button"
-          onClick={handleRestartEngine}
-          disabled={restarting}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer disabled:opacity-60"
-        >
-          <RotateCcw className={`w-3.5 h-3.5 text-teal-700 ${restarting ? 'animate-spin' : ''}`} />
-          {restarting ? L('جاري إعادة التشغيل...', 'Restarting...') : L('إعادة تشغيل المحرك', 'Restart Engine')}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handlePingActiveApi}
+            disabled={pingingApi || !status?.apiUrl}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer disabled:opacity-60"
+          >
+            <Activity className={`w-3.5 h-3.5 text-teal-700 ${pingingApi ? 'animate-pulse' : ''}`} />
+            {pingingApi ? L('جاري القياس...', 'Pinging...') : L('قياس الاستجابة', 'Ping API')}
+          </button>
+          <button
+            type="button"
+            onClick={handleRestartEngine}
+            disabled={restarting}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer disabled:opacity-60"
+          >
+            <RotateCcw className={`w-3.5 h-3.5 text-teal-700 ${restarting ? 'animate-spin' : ''}`} />
+            {restarting ? L('جاري إعادة التشغيل...', 'Restarting...') : L('إعادة تشغيل المحرك', 'Restart Engine')}
+          </button>
+        </div>
       </div>
 
       {status?.lastError && (

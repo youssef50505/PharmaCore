@@ -12,6 +12,7 @@ interface Toast {
 }
 
 export type ThemeMode = 'light' | 'dark';
+export type AccentPalette = 'teal' | 'emerald' | 'sapphire';
 
 interface AppContextValue {
   user: AuthUser | null;
@@ -22,6 +23,8 @@ interface AppContextValue {
   theme: ThemeMode;
   setTheme: (t: ThemeMode) => void;
   toggleTheme: () => void;
+  accent: AccentPalette;
+  setAccent: (a: AccentPalette) => void;
   t: (key: string) => string;
   pick: (en?: string | null, ar?: string | null) => string;
   money: (val?: number | null) => string;
@@ -65,6 +68,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar'));
   // Light-first default for visual baseline compatibility; persists per browser.
   const [theme, setThemeState] = useState<ThemeMode>(() => (localStorage.getItem('pharmacore_theme') === 'dark' ? 'dark' : 'light'));
+  const [accent, setAccentState] = useState<AccentPalette>(() => {
+    const saved = localStorage.getItem('pharmacore_accent');
+    return saved === 'emerald' || saved === 'sapphire' ? saved : 'teal';
+  });
   // Deep links: the page lives in the URL hash, so a refresh (or a desktop reload) keeps the screen
   // the person was on instead of dropping them back on the dashboard.
   const [page, setPageState] = useState<PageId>(() =>
@@ -115,6 +122,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     document.documentElement.classList.toggle('dark', theme === 'dark');
     document.documentElement.style.colorScheme = theme;
   }, [theme]);
+
+  const setAccent = useCallback((next: AccentPalette) => {
+    setAccentState(next);
+    localStorage.setItem('pharmacore_accent', next);
+  }, []);
+
+  useEffect(() => {
+    if (accent === 'teal') {
+      document.documentElement.removeAttribute('data-accent');
+    } else {
+      document.documentElement.setAttribute('data-accent', accent);
+    }
+  }, [accent]);
 
   const setPage = useCallback((next: PageId) => {
     setPageState(next);
@@ -297,6 +317,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         theme,
         setTheme,
         toggleTheme,
+        accent,
+        setAccent,
         t,
         pick,
         money,

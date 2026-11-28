@@ -23,13 +23,9 @@ warning, which reads as a virus warning to a pharmacist.
 Default if unanswered: ship unsigned, publish the SHA-256 checksum from the release workflow, and put the
 "More info -> Run anyway" step in the install guide. Options and costs: [desktop-release.md](operations/desktop-release.md).
 
-### 3. Default theme palette (لون الواجهة الافتراضي)
+### 3. Default theme palette (لون الواجهة الافتراضي) — Answered
 
-Question: which accent palette ships as the default (the current blue, or one of the alternatives presented
-as screenshots)?
-Why it matters: light and dark mode are already in the app; the palette choice changes every screen and is
-the owner's taste call, not an engineering one.
-Default if unanswered: keep the current palette.
+Moved to **Answered** below (`2026-11-28`).
 
 ### 4. ETA e-invoice credentials (بيانات منظومة الفاتورة الإلكترونية)
 
@@ -72,6 +68,7 @@ environment-variable step in the LAN server setup guide for multi-device install
 
 ## Answered / not a decision
 
+- **Default theme palette** (`2026-11-28`): keep **Clinical Teal (`#0f766e`)** + Obsidian Dark as the launch default, and allow switching to **Pharmacy Emerald (`#047857`)** or **Medical Sapphire (`#1d4ed8`)** in Settings (`pharmacore_accent` / `data-accent`).
 - **Cashier role merged into assistant** (old-repo PR #44): already implemented in this repository.
   `backend/app/core/permissions.py` retires `cashier`, `shift_manager` and `inventory_manager` into the four
   live roles at startup, and the assistant page set is the union of the old assistant and cashier pages.

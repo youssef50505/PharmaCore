@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { Layout } from '@/app/Layout';
 import { LoginView } from '@/modules/auth/components/LoginView';
+import { SettingsPage } from '@/modules/platform/pages/SettingsPage';
 import { ErrorBoundary } from '@/app/ErrorBoundary';
 import { json } from '@/test/helpers';
 
@@ -100,6 +101,44 @@ describe('ThemeToggle & Dark Mode', () => {
 
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(localStorage.getItem('pharmacore_theme')).toBe('dark');
+  });
+
+  it('defaults to Clinical Teal accent and persists Pharmacy Emerald / Medical Sapphire selection in SettingsPage', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN_USER));
+        if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+        if (url.includes('/api/setup/state')) return Promise.resolve(json(200, { demo_mode: false }));
+        if (url.includes('/api/security/role-matrix')) return Promise.resolve(json(200, { roles: [] }));
+        return Promise.resolve(json(200, []));
+      })
+    );
+    localStorage.setItem('pharmacore_token', 'tok');
+    document.documentElement.removeAttribute('data-accent');
+
+    render(
+      <AppProvider>
+        <SettingsPage />
+      </AppProvider>
+    );
+
+    const emeraldBtn = await screen.findByRole('button', { name: /Pharmacy Emerald/i });
+    expect(document.documentElement.getAttribute('data-accent')).toBeNull();
+    await user.click(emeraldBtn);
+    expect(document.documentElement.getAttribute('data-accent')).toBe('emerald');
+    expect(localStorage.getItem('pharmacore_accent')).toBe('emerald');
+
+    const sapphireBtn = screen.getByRole('button', { name: /Medical Sapphire/i });
+    await user.click(sapphireBtn);
+    expect(document.documentElement.getAttribute('data-accent')).toBe('sapphire');
+    expect(localStorage.getItem('pharmacore_accent')).toBe('sapphire');
+
+    const tealBtn = screen.getByRole('button', { name: /Clinical Teal/i });
+    await user.click(tealBtn);
+    expect(document.documentElement.getAttribute('data-accent')).toBeNull();
+    expect(localStorage.getItem('pharmacore_accent')).toBe('teal');
   });
 });
 

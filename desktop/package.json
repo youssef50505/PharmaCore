@@ -24,7 +24,7 @@
     "electron": "^35.0.0",
     "electron-builder": "^26.0.0",
     "esbuild": "^0.28.2",
-    "typescript": "^5.8.0",
+    "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   },
   "repository": {
