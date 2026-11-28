@@ -56,6 +56,7 @@ class Sale(Base):
     __tablename__ = "sales"
     __table_args__ = (
         Index("ix_sales_branch_status_created", "branch_id", "status", "created_at"),
+        Index("ix_sales_customer_created", "customer_id", "created_at"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
