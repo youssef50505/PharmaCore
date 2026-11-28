@@ -13,6 +13,11 @@ export const DEFAULT_CONFIG: DesktopConfig = {
   paperWidthMm: 80,
   autoOpenCashDrawer: false,
   updateFeedUrl: '',
+  backupDir: '',
+  autoBackupEnabled: true,
+  autoBackupIntervalHours: 12,
+  autoBackupKeep: 14,
+  backupOnExit: true,
 };
 
 export const DEFAULT_WINDOW_BOUNDS: WindowBounds = {
@@ -27,6 +32,12 @@ function sanitizePort(value: unknown, fallback: number): number {
     return num;
   }
   return fallback;
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num)));
 }
 
 export function normalizeConfig(raw: Partial<DesktopConfig> | null | undefined, base: DesktopConfig = DEFAULT_CONFIG): DesktopConfig {
@@ -50,6 +61,16 @@ export function normalizeConfig(raw: Partial<DesktopConfig> | null | undefined, 
     paperWidthMm,
     autoOpenCashDrawer: Boolean(input.autoOpenCashDrawer ?? base.autoOpenCashDrawer),
     updateFeedUrl,
+    backupDir: String(input.backupDir ?? base.backupDir ?? '').trim(),
+    autoBackupEnabled: Boolean(input.autoBackupEnabled ?? base.autoBackupEnabled),
+    autoBackupIntervalHours: clampInt(
+      input.autoBackupIntervalHours ?? base.autoBackupIntervalHours,
+      1,
+      168,
+      DEFAULT_CONFIG.autoBackupIntervalHours
+    ),
+    autoBackupKeep: clampInt(input.autoBackupKeep ?? base.autoBackupKeep, 3, 365, DEFAULT_CONFIG.autoBackupKeep),
+    backupOnExit: Boolean(input.backupOnExit ?? base.backupOnExit),
   };
 }
 
@@ -117,14 +138,34 @@ export class ConfigStore {
     this.userDataDir = userDataDir;
   }
 
+  getDefaultBackupDir(): string {
+    return path.join(this.userDataDir, 'backups');
+  }
+
+  /**
+   * Backups go to the folder chosen in setup when it can be used (an external drive that is unplugged must not stop
+   * the app), otherwise to the default folder inside the app data directory.
+   */
   getUserDataDirs(): UserDataDirs {
     const userData = this.userDataDir;
     const dataDir = path.join(userData, 'data');
-    const backupDir = path.join(userData, 'backups');
     const logDir = path.join(userData, 'logs');
+    const defaultBackupDir = this.getDefaultBackupDir();
 
-    for (const dir of [userData, dataDir, backupDir, logDir]) {
+    for (const dir of [userData, dataDir, defaultBackupDir, logDir]) {
       fs.mkdirSync(dir, { recursive: true });
+    }
+
+    let backupDir = defaultBackupDir;
+    const chosen = this.readConfigFile(this.getConfigPath())?.backupDir;
+    if (typeof chosen === 'string' && chosen.trim() !== '' && path.isAbsolute(chosen.trim())) {
+      try {
+        fs.mkdirSync(chosen.trim(), { recursive: true });
+        fs.accessSync(chosen.trim(), fs.constants.W_OK);
+        backupDir = chosen.trim();
+      } catch {
+        backupDir = defaultBackupDir;
+      }
     }
 
     return { userData, dataDir, backupDir, logDir };

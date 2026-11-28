@@ -1,28 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { BrowserWindow, screen, shell } from 'electron';
+import { BrowserWindow, screen } from 'electron';
 import { ConfigStore } from '../config/store';
 import { IPC_CHANNELS } from '../shared/channels';
+import { VERSION_ARG_PREFIX } from '../shared/versionArg';
+import { isAllowedExternalUrl } from '../security/navigation';
 import { DesktopEngineStatus, WindowBounds } from '../shared/types';
 
+export { isAllowedExternalUrl };
+
 export interface WindowManagerOptions {
+  appVersion: string;
   configStore: ConfigStore;
   preloadPath: string;
   assetsDir: string;
   isQuitting: () => boolean;
   hasTray: () => boolean;
-}
-
-const ALLOWED_EXTERNAL_HOSTS = new Set(['wa.me', 'api.whatsapp.com']);
-
-export function isAllowedExternalUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
-    return ALLOWED_EXTERNAL_HOSTS.has(parsed.hostname.toLowerCase());
-  } catch {
-    return false;
-  }
 }
 
 export class WindowManager {
@@ -124,9 +117,18 @@ export class WindowManager {
       backgroundColor: '#061318',
       webPreferences: {
         preload: this.opts.preloadPath,
+        // The window shows a web app, so it gets no Node.js and a sandboxed renderer. The preload is bundled into
+        // one file (scripts/bundle-preload.mjs) because a sandboxed preload cannot require its sibling files.
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        nodeIntegrationInSubFrames: false,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
+        navigateOnDragDrop: false,
+        spellcheck: false,
+        additionalArguments: [`${VERSION_ARG_PREFIX}${this.opts.appVersion}`],
       },
     });
 
@@ -134,22 +136,7 @@ export class WindowManager {
       win.maximize();
     }
 
-    win.webContents.setWindowOpenHandler(({ url }) => {
-      if (isAllowedExternalUrl(url)) {
-        void shell.openExternal(url);
-      }
-      return { action: 'deny' };
-    });
-
-    win.webContents.on('will-navigate', (event, targetUrl) => {
-      if (targetUrl.startsWith('http://127.0.0.1:') || targetUrl.startsWith('file://')) {
-        return;
-      }
-      event.preventDefault();
-      if (isAllowedExternalUrl(targetUrl)) {
-        void shell.openExternal(targetUrl);
-      }
-    });
+    // New windows, navigation and permissions are locked down for every web contents in security/install.ts.
 
     win.on('resize', () => this.scheduleSaveBounds());
     win.on('move', () => this.scheduleSaveBounds());
@@ -182,6 +169,26 @@ export class WindowManager {
     if (initialStatus) {
       this.sendStatus(initialStatus);
     }
+  }
+
+  /** First-run setup wizard (a local page; the engine is not running yet). */
+  async loadWizard(): Promise<void> {
+    const win = this.createWindow();
+    this.showingSplash = true;
+    await win.loadFile(path.join(this.opts.assetsDir, 'setup-wizard.html'));
+  }
+
+  /** Full-page explanation when the engine cannot start; reads its content from the engine status. */
+  async loadEngineError(): Promise<void> {
+    const win = this.createWindow();
+    this.showingSplash = true;
+    await win.loadFile(path.join(this.opts.assetsDir, 'engine-error.html'));
+  }
+
+  /** The address of the page currently shown, to avoid reloading the same local page on every status change. */
+  get currentUrl(): string {
+    const win = this.window;
+    return win ? win.webContents.getURL() : '';
   }
 
   async loadApp(loopbackPort: number): Promise<void> {

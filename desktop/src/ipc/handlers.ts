@@ -1,5 +1,6 @@
-import { ipcMain, shell } from 'electron';
+import { dialog, ipcMain, shell } from 'electron';
 import { exportBackupToDisk, listLocalBackups } from '../backup/localBackup';
+import { BackupScheduler } from '../backup/scheduler';
 import { ConfigStore } from '../config/store';
 import {
   buildCalibrationSlipEscPos,
@@ -29,6 +30,9 @@ import { discoverLanServers } from '../server/discovery';
 import { httpHealthCheck } from '../sidecar/health';
 import { SidecarManager } from '../sidecar/manager';
 import { DesktopUpdater } from '../updater/autoUpdater';
+import { buildSetupState, checkFolder } from '../setup/wizard';
+import { createGuardedHandle, SenderCheck } from './guard';
+import * as v from './validators';
 import { WindowManager } from '../window/windowManager';
 
 export interface IpcHandlerDeps {
@@ -40,10 +44,22 @@ export interface IpcHandlerDeps {
   appVersion: string;
   /** Injected for tests; defaults to the real scanner capture bound to the main window. */
   scannerCapture?: ScannerCapture;
+  /** Who may call. Production passes the check built from the loopback port and the assets folder. */
+  isTrustedSender: SenderCheck;
+  /** Only the local setup wizard may call the setup channels. */
+  isWizardSender: SenderCheck;
+  backupScheduler: BackupScheduler;
+  runSetup: (input: import('../shared/types').SetupCompleteInput) => Promise<import('../shared/types').SetupCompleteResult>;
+  isPackaged: boolean;
+  /** Test hook for the folder picker. */
+  pickFolderFn?: () => Promise<string | null>;
+  log?: (message: string) => void;
 }
 
 export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   const { configStore, sidecar, windowManager, updater, getLoopbackPort, appVersion } = deps;
+  const handle = createGuardedHandle(ipcMain, deps.isTrustedSender, deps.log);
+  const wizardHandle = createGuardedHandle(ipcMain, deps.isWizardSender, deps.log);
   const userDataDir = (): string => configStore.getUserDataDirs().userData;
 
   // The calibration profile stores the operator's measured gutters; paper width stays
@@ -66,17 +82,20 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       { channel: IPC_CHANNELS.SCANNER_SCAN }
     );
 
-  ipcMain.handle(IPC_CHANNELS.GET_CONFIG, () => configStore.loadConfig());
+  handle(IPC_CHANNELS.GET_CONFIG, () => configStore.loadConfig());
 
-  ipcMain.handle(IPC_CHANNELS.SAVE_CONFIG, async (_event, partial: Partial<DesktopConfig>) => {
+  handle(IPC_CHANNELS.SAVE_CONFIG, async (_event, rawPatch: unknown) => {
+    const patch = v.validateConfigPatch(rawPatch);
     const prev = configStore.loadConfig();
-    const next = configStore.saveConfig(partial || {});
+    const next = configStore.saveConfig(patch);
+    sidecar.setDirs(configStore.getUserDataDirs());
 
     const localRestartNeeded =
       next.mode === 'local' &&
       (prev.mode !== 'local' ||
         prev.localPort !== next.localPort ||
-        prev.databaseUrl !== next.databaseUrl);
+        prev.databaseUrl !== next.databaseUrl ||
+        prev.backupDir !== next.backupDir);
 
     if (localRestartNeeded) {
       await sidecar.start(next);
@@ -94,42 +113,37 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     return next;
   });
 
-  ipcMain.handle(IPC_CHANNELS.GET_STATUS, () => sidecar.getStatus());
+  handle(IPC_CHANNELS.GET_STATUS, () => sidecar.getStatus());
 
-  ipcMain.handle(IPC_CHANNELS.LIST_PRINTERS, async () => {
+  handle(IPC_CHANNELS.LIST_PRINTERS, async () => {
     return listPrinters(windowManager.window?.webContents);
   });
 
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.PRINT_SILENT,
-    async (_event, opts?: { deviceName?: string; copies?: number }) => {
+    async (_event, rawOpts?: unknown) => {
+      const opts = v.validatePrintOptions(rawOpts);
       const cfg = configStore.loadConfig();
-      return printSilent(windowManager.window?.webContents, opts || {}, cfg.printerName);
+      return printSilent(windowManager.window?.webContents, { deviceName: opts.deviceName, copies: opts.copies }, cfg.printerName);
     }
   );
 
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.PRINT_RECEIPT_HTML,
-    async (
-      _event,
-      html: string,
-      opts?: {
-        deviceName?: string;
-        copies?: number;
-        paperWidthMm?: 80 | 58;
-        openDrawer?: boolean;
-        margins?: Partial<DesktopReceiptMargins>;
-      }
-    ) => {
+    async (_event, rawHtml: unknown, rawOpts?: unknown) => {
+      const html = v.validateReceiptHtml(rawHtml);
+      const opts: { deviceName?: string; copies?: number; paperWidthMm?: 80 | 58; openDrawer?: boolean; margins?: Partial<DesktopReceiptMargins> } =
+        v.validatePrintOptions(rawOpts);
       const cfg = configStore.loadConfig();
       const calibration = calibrationFor(cfg);
       return printReceiptHtml(html, { ...(opts || {}), margins: opts?.margins ?? calibration.margins }, cfg);
     }
   );
 
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.PRINT_TEST_RECEIPT,
-    async (_event, opts?: { deviceName?: string; paperWidthMm?: 80 | 58 }) => {
+    async (_event, rawOpts?: unknown) => {
+      const opts = v.validatePrintOptions(rawOpts);
       const cfg = configStore.loadConfig();
       const widthMm: 80 | 58 =
         opts?.paperWidthMm === 58
@@ -150,12 +164,14 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     }
   );
 
-  ipcMain.handle(IPC_CHANNELS.OPEN_CASH_DRAWER, async (_event, deviceName?: string) => {
+  handle(IPC_CHANNELS.OPEN_CASH_DRAWER, async (_event, rawDeviceName?: unknown) => {
+    const deviceName = v.validateDeviceName(rawDeviceName);
     const cfg = configStore.loadConfig();
     return openCashDrawer(deviceName || cfg.printerName || undefined);
   });
 
-  ipcMain.handle(IPC_CHANNELS.OPEN_PATH, async (_event, target: 'backups' | 'logs' | 'data') => {
+  handle(IPC_CHANNELS.OPEN_PATH, async (_event, rawTarget: unknown) => {
+    const target = v.validateOpenTarget(rawTarget);
     const dirs = configStore.getUserDataDirs();
     const map: Record<'backups' | 'logs' | 'data', string> = {
       backups: dirs.backupDir,
@@ -166,21 +182,22 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     return err ? { ok: false, error: err } : { ok: true };
   });
 
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.GET_LOGS,
-    async (_event, target: 'backend' | 'desktop', lines?: number) => {
+    async (_event, rawTarget: unknown, rawLines?: unknown) => {
+      const { target, lines } = v.validateLogsArgs(rawTarget, rawLines);
       const dirs = configStore.getUserDataDirs();
-      const safeTarget = target === 'desktop' ? 'desktop' : 'backend';
-      return readLogTail(dirs.logDir, safeTarget, lines);
+      return readLogTail(dirs.logDir, target, lines);
     }
   );
 
-  ipcMain.handle(IPC_CHANNELS.LIST_LOCAL_BACKUPS, async () => {
+  handle(IPC_CHANNELS.LIST_LOCAL_BACKUPS, async () => {
     const dirs = configStore.getUserDataDirs();
     return listLocalBackups(dirs.backupDir);
   });
 
-  ipcMain.handle(IPC_CHANNELS.EXPORT_BACKUP_TO_DISK, async (_event, filename?: string) => {
+  handle(IPC_CHANNELS.EXPORT_BACKUP_TO_DISK, async (_event, rawFilename?: unknown) => {
+    const filename = v.validateBackupFilename(rawFilename);
     const dirs = configStore.getUserDataDirs();
     return exportBackupToDisk({
       backupDir: dirs.backupDir,
@@ -189,16 +206,17 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     });
   });
 
-  ipcMain.handle(IPC_CHANNELS.CHECK_CONNECTION, async (_event, serverUrl: string) => {
+  handle(IPC_CHANNELS.CHECK_CONNECTION, async (_event, rawServerUrl: unknown) => {
+    const serverUrl = v.validateServerUrlArg(rawServerUrl);
     const res = await httpHealthCheck(serverUrl, 5000);
     return { ok: res.ok, latencyMs: res.latencyMs, detail: res.detail };
   });
 
-  ipcMain.handle(IPC_CHANNELS.DISCOVER_LAN_SERVERS, async (_event, port?: number) => {
-    return discoverLanServers(port ?? 8000);
+  handle(IPC_CHANNELS.DISCOVER_LAN_SERVERS, async (_event, rawPort?: unknown) => {
+    return discoverLanServers(v.validatePortArg(rawPort));
   });
 
-  ipcMain.handle(IPC_CHANNELS.RESTART_BACKEND, async () => {
+  handle(IPC_CHANNELS.RESTART_BACKEND, async () => {
     try {
       const cfg = configStore.loadConfig();
       await sidecar.start(cfg);
@@ -215,27 +233,29 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     }
   });
 
-  ipcMain.handle(IPC_CHANNELS.CHECK_FOR_UPDATES, async () => {
+  handle(IPC_CHANNELS.CHECK_FOR_UPDATES, async () => {
     const cfg = configStore.loadConfig();
     return updater.checkForUpdates(appVersion, cfg.updateFeedUrl);
   });
 
-  ipcMain.handle(IPC_CHANNELS.GET_PRINTER_CALIBRATION, () => {
+  handle(IPC_CHANNELS.GET_PRINTER_CALIBRATION, () => {
     return calibrationFor(configStore.loadConfig());
   });
 
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.SAVE_PRINTER_CALIBRATION,
-    (_event, partial?: Partial<DesktopPrinterCalibration>) => {
+    (_event, rawPartial?: unknown) => {
+      const partial = v.validateCalibrationPatch(rawPartial);
       const cfg = configStore.loadConfig();
-      const saved = saveCalibration(userDataDir(), { ...(partial || {}), paperWidthMm: cfg.paperWidthMm });
+      const saved = saveCalibration(userDataDir(), { ...partial, paperWidthMm: cfg.paperWidthMm });
       return { ...saved, paperWidthMm: cfg.paperWidthMm };
     }
   );
 
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.PRINT_CALIBRATION_SLIP,
-    async (_event, opts?: { deviceName?: string; paperWidthMm?: 80 | 58 }) => {
+    async (_event, rawOpts?: unknown) => {
+      const opts = v.validatePrintOptions(rawOpts);
       const cfg = configStore.loadConfig();
       const calibration = calibrationFor({
         ...cfg,
@@ -259,11 +279,50 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     }
   );
 
-  ipcMain.handle(IPC_CHANNELS.SCANNER_DIAGNOSE, (_event, samples?: DesktopScannerSample[]) => {
-    return diagnoseWedge(Array.isArray(samples) ? samples : []);
+  handle(IPC_CHANNELS.SCANNER_DIAGNOSE, (_event, rawSamples?: unknown) => {
+    return diagnoseWedge(v.validateScannerSamples(rawSamples));
   });
 
-  ipcMain.handle(IPC_CHANNELS.SCANNER_SET_CAPTURE, (_event, enabled?: boolean) => {
-    return enabled ? capture.enable() : capture.disable();
+  handle(IPC_CHANNELS.SCANNER_SET_CAPTURE, (_event, rawEnabled?: unknown) => {
+    return v.validateBoolean(rawEnabled ?? false, 'enabled') ? capture.enable() : capture.disable();
   });
+
+  handle(IPC_CHANNELS.GET_BACKUP_STATUS, () => deps.backupScheduler.getStatus());
+
+  handle(IPC_CHANNELS.BACKUP_NOW, () => deps.backupScheduler.runNow('manual'));
+
+  // "Safe upgrade" on the engine error screen: back up, migrate, then start the engine again.
+  handle(IPC_CHANNELS.RUN_SAFE_UPGRADE, async () => {
+    const cfg = configStore.loadConfig();
+    const upgraded = await sidecar.upgradeNow(cfg);
+    if (!upgraded.ok) return { ok: false, error: upgraded.error };
+    try {
+      await sidecar.start(cfg);
+      if (windowManager.isShowingSplash && getLoopbackPort() > 0) await windowManager.loadApp(getLoopbackPort());
+      return { ok: true };
+    } catch (err: unknown) {
+      return { ok: false, error: err instanceof Error ? err.message : 'The engine did not start after the upgrade' };
+    }
+  });
+
+  // Setup wizard (local pages only).
+  wizardHandle(IPC_CHANNELS.SETUP_GET_STATE, () => buildSetupState({ configStore, appVersion, isPackaged: deps.isPackaged }));
+
+  wizardHandle(IPC_CHANNELS.SETUP_PICK_FOLDER, async () => {
+    const chosen = await (deps.pickFolderFn ??
+      (async () => {
+        const win = windowManager.window;
+        const options = { properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>, title: 'اختر مجلد النسخ الاحتياطي / Choose the backup folder' };
+        const res = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+        return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0];
+      }))();
+    if (!chosen) return { ok: false, cancelled: true };
+    return { ok: true, path: chosen };
+  });
+
+  wizardHandle(IPC_CHANNELS.SETUP_CHECK_FOLDER, (_event, rawFolder: unknown) => {
+    return checkFolder(v.validateFolderPath(rawFolder, 'backup folder', false));
+  });
+
+  wizardHandle(IPC_CHANNELS.SETUP_COMPLETE, (_event, rawInput: unknown) => deps.runSetup(v.validateSetupInput(rawInput)));
 }

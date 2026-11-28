@@ -1,15 +1,21 @@
 import path from 'node:path';
-import { app } from 'electron';
+import { app, Notification } from 'electron';
+import { BackupScheduler } from './backup/scheduler';
 import { exportBackupToDisk } from './backup/localBackup';
 import { followEngineStatus } from './lifecycle/lanMonitor';
 import { createShutdown } from './lifecycle/shutdown';
 import { createEngineAlertHandler } from './window/notifier';
 import { ConfigStore, getActiveApiTarget } from './config/store';
 import { buildTestReceiptHtml, openCashDrawer, printReceiptHtml } from './hardware/printer';
+import { createGuardedSenderChecks } from './ipc/senders';
 import { registerIpcHandlers } from './ipc/handlers';
 import { RotatingFileLogger, resolveLogFilePath } from './logging/logger';
+import { installSecurityPolicy } from './security/install';
 import { LoopbackServer } from './server/loopback';
 import { ServerMonitor } from './server/serverMonitor';
+import { SetupStateStore } from './setup/firstRun';
+import { startOrSetUp } from './setup/startup';
+import { createSetupRunner } from './setup/wizard';
 import { SidecarManager } from './sidecar/manager';
 import { DEFAULT_UPDATE_FEED_URL, DesktopUpdater } from './updater/autoUpdater';
 import { setupApplicationMenu } from './window/menu';
@@ -25,6 +31,7 @@ if (!app.requestSingleInstanceLock()) {
   let loopback: LoopbackServer | null = null;
   let tray: TrayManager | null = null;
   let serverMonitor: ServerMonitor | null = null;
+  let backups: BackupScheduler | null = null;
 
   app.on('second-instance', () => windowManager?.showAndFocus());
 
@@ -41,18 +48,11 @@ if (!app.requestSingleInstanceLock()) {
     const backendLogger = new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'backend') });
     configStore.loadConfig((message) => desktopLogger.warn(message));
     desktopLogger.info(`Starting PharmaCore ERP Desktop v${appVersion} (packaged=${app.isPackaged})`);
+    const trust = { getLoopbackPort: () => loopback?.port ?? 0, assetsDir };
+    installSecurityPolicy(app, trust, (m) => desktopLogger.warn(m));
 
     const updater = new DesktopUpdater({ defaultFeedUrl: DEFAULT_UPDATE_FEED_URL });
-    sidecar = new SidecarManager({
-      isPackaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
-      repoRoot,
-      appVersion,
-      dirs,
-      secretKey,
-      logger: desktopLogger,
-      backendLogger,
-    });
+    sidecar = new SidecarManager({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, repoRoot, appVersion, dirs, secretKey, logger: desktopLogger, backendLogger });
 
     // Watches the LAN server only while this PC is a terminal; the proxy answers fast when it is down.
     serverMonitor = new ServerMonitor({ getTarget: () => getActiveApiTarget(configStore.loadConfig()) });
@@ -81,7 +81,7 @@ if (!app.requestSingleInstanceLock()) {
 
     tray = new TrayManager({
       iconPath: path.join(assetsDir, 'tray.png'),
-      getDirs: () => dirs,
+      getDirs: () => configStore.getUserDataDirs(),
       onOpenWindow: () => windowManager?.showAndFocus(),
       onNavigatePos: () => windowManager?.navigate('pos'),
       onRestartEngine: () => { void restartEngine(); },
@@ -90,6 +90,7 @@ if (!app.requestSingleInstanceLock()) {
     tray.init();
 
     windowManager = new WindowManager({
+      appVersion,
       configStore,
       preloadPath: path.join(__dirname, 'preload.js'),
       assetsDir,
@@ -97,22 +98,45 @@ if (!app.requestSingleInstanceLock()) {
       hasTray: () => Boolean(tray?.active),
     });
 
+    backups = new BackupScheduler({
+      getConfig: () => configStore.loadConfig(),
+      getDirs: () => configStore.getUserDataDirs(),
+      getDefaultBackupDir: () => configStore.getDefaultBackupDir(),
+      log: desktopLogger,
+      onProblem: (body) => {
+        if (Notification.isSupported()) new Notification({ title: 'PharmaCore: النسخ الاحتياطي / Backup', body }).show();
+      },
+    });
+
     const followMonitor = followEngineStatus(serverMonitor);
     const onEngineAlert = createEngineAlertHandler(() => windowManager?.showAndFocus());
     sidecar.onStatusChange((status) => {
       followMonitor(status);
       onEngineAlert(status);
+      // An understood failure gets its own page with the cause and the next step; the splash only spins.
+      if (status.state === 'error' && status.failure && windowManager?.isShowingSplash && !/(engine-error|setup-wizard)\.html$/.test(windowManager.currentUrl)) {
+        void windowManager.loadEngineError();
+      }
       windowManager?.sendStatus(status);
       tray?.updateStatus(status);
     });
 
-    registerIpcHandlers({ configStore, sidecar, windowManager, updater, getLoopbackPort: () => loopback?.port ?? 0, appVersion });
+    const stateStore = new SetupStateStore(dirs.userData);
+    const senders = createGuardedSenderChecks(trust);
+    registerIpcHandlers({
+      configStore, sidecar, windowManager, updater, getLoopbackPort: trust.getLoopbackPort, appVersion,
+      isTrustedSender: senders.app, isWizardSender: senders.wizard, backupScheduler: backups,
+      runSetup: createSetupRunner({ configStore, sidecar, windowManager, stateStore, getLoopbackPort: trust.getLoopbackPort, appVersion, isPackaged: app.isPackaged, log: desktopLogger }),
+      isPackaged: app.isPackaged, log: (m) => desktopLogger.warn(m),
+    });
 
     setupApplicationMenu({
-      getDirs: () => dirs,
+      getDirs: () => configStore.getUserDataDirs(),
       getStatus: () => sidecar!.getStatus(),
       onNavigate: (page) => windowManager?.navigate(page),
-      onExportBackup: () => exportBackupToDisk({ backupDir: dirs.backupDir, parentWindow: windowManager?.window }),
+      onExportBackup: () => exportBackupToDisk({ backupDir: configStore.getUserDataDirs().backupDir, parentWindow: windowManager?.window }),
+      onBackupNow: () => backups!.runNow('manual'),
+      allowDevTools: !app.isPackaged,
       onPrintTestReceipt: () => {
         const cfg = configStore.loadConfig();
         return printReceiptHtml(buildTestReceiptHtml(cfg.paperWidthMm, appVersion), { openDrawer: false }, cfg);
@@ -123,23 +147,23 @@ if (!app.requestSingleInstanceLock()) {
       onQuit: quitApp,
     });
 
-    await windowManager.loadSplash(sidecar.getStatus());
     const port = await loopback.start();
     desktopLogger.info(`Loopback server listening on http://127.0.0.1:${port}`);
-
-    try {
-      await sidecar.start(configStore.loadConfig());
-      await windowManager.loadApp(port);
-    } catch (err: unknown) {
-      desktopLogger.error(`Startup failed: ${err instanceof Error ? err.message : String(err)}`);
-      windowManager.sendStatus(sidecar.getStatus());
-    }
+    backups.start();
+    await startOrSetUp({
+      configStore, stateStore, sidecar, windowManager, loopbackPort: port, isPackaged: app.isPackaged, env: process.env,
+      log: (m) => desktopLogger.info(m),
+    });
   });
 
   const shutdown = createShutdown({
+    timeoutMs: 30_000,
     steps: [
+      { name: 'backup-timer', run: () => backups?.stop() },
       { name: 'monitor', run: () => serverMonitor?.stop() },
       { name: 'engine', run: () => sidecar?.stop() },
+      // after the engine has stopped, so the copy is taken with nothing writing
+      { name: 'exit-backup', run: async () => void (await backups?.runOnExit()) },
       { name: 'loopback', run: () => loopback?.stop() },
       { name: 'tray', run: () => tray?.destroy() },
     ],

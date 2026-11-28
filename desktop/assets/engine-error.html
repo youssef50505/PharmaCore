@@ -1,0 +1,94 @@
+<!doctype html>
+<html dir="rtl" lang="ar">
+<head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-mcP6Fl0JbHOJue2f/qudJQBYIQKiKcupYmdh8PZLnL0='; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PharmaCore ERP</title>
+  <style>
+    :root { --bg:#061318; --surface:#0c1f27; --border:#1e3f4d; --teal:#14b8a6; --text:#eef7f8; --muted:#93b4bf; --warn:#fbbf24; --danger:#f87171; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; background:radial-gradient(circle at 20% 15%, #0f3a40 0%, var(--bg) 58%); color:var(--text); font-family:"Segoe UI",Tahoma,system-ui,sans-serif; }
+    main { width:100%; max-width:720px; background:var(--surface); border:1px solid var(--border); border-radius:20px; padding:28px; box-shadow:0 24px 60px rgba(0,0,0,.5); }
+    h1 { margin:0 0 4px; font-size:22px; }
+    h1 small { display:block; margin-top:4px; font-size:14px; color:var(--muted); font-weight:400; direction:ltr; text-align:left; }
+    p { line-height:1.7; margin:12px 0; }
+    .en { color:var(--muted); direction:ltr; text-align:left; }
+    .badge { display:inline-block; padding:4px 10px; border-radius:999px; background:rgba(20,184,166,.14); color:#5eead4; font-size:13px; margin-top:8px; }
+    ol { padding-inline-start:22px; line-height:1.9; margin:8px 0; }
+    ol.en { direction:ltr; text-align:left; }
+    .actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:20px; }
+    button { font:inherit; padding:10px 16px; border-radius:10px; border:1px solid var(--border); background:#112a34; color:var(--text); cursor:pointer; }
+    button.primary { background:var(--teal); border-color:var(--teal); color:#042f2b; font-weight:600; }
+    button:disabled { opacity:.55; cursor:default; }
+    pre { direction:ltr; text-align:left; max-height:200px; overflow:auto; background:#04100f; border:1px solid var(--border); border-radius:10px; padding:12px; font-size:12px; white-space:pre-wrap; word-break:break-word; }
+    #result { margin-top:12px; min-height:1.4em; color:var(--warn); }
+    [hidden] { display:none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 id="title">جارٍ التحقق… <small>Checking…</small></h1>
+    <span class="badge" id="safe" hidden></span>
+    <p id="summary-ar"></p>
+    <p id="summary-en" class="en"></p>
+    <ol id="steps-ar"></ol>
+    <ol id="steps-en" class="en"></ol>
+    <div class="actions">
+      <button id="btn-upgrade" class="primary" hidden>ترقية آمنة / Safe upgrade</button>
+      <button id="btn-retry" class="primary">إعادة المحاولة / Try again</button>
+      <button id="btn-backups">مجلد النسخ الاحتياطي / Backups folder</button>
+      <button id="btn-logs">السجلات / Logs</button>
+      <button id="btn-details">التفاصيل التقنية / Technical details</button>
+    </div>
+    <div id="result" role="status"></div>
+    <pre id="details" hidden></pre>
+  </main>
+  <script>
+    (function () {
+      var bridge = window.pharmacoreDesktop;
+      var $ = function (id) { return document.getElementById(id); };
+      function fill(list, items) {
+        list.textContent = '';
+        (items || []).forEach(function (t) { var li = document.createElement('li'); li.textContent = t; list.appendChild(li); });
+      }
+      function render(status) {
+        var f = status && status.failure;
+        if (!f) return;
+        var title = $('title');
+        title.textContent = f.title.ar;
+        var sub = document.createElement('small');
+        sub.textContent = f.title.en;
+        title.appendChild(sub);
+        $('summary-ar').textContent = f.summary.ar;
+        $('summary-en').textContent = f.summary.en;
+        fill($('steps-ar'), f.steps.ar);
+        fill($('steps-en'), f.steps.en);
+        $('details').textContent = f.technical || (status.lastError || '');
+        $('btn-upgrade').hidden = !f.canRunUpgrade;
+        var safe = $('safe');
+        safe.hidden = !f.dataUntouched;
+        safe.textContent = 'بياناتك لم تتغير / Your data was not changed';
+      }
+      function busy(on) {
+        ['btn-upgrade', 'btn-retry'].forEach(function (id) { $(id).disabled = on; });
+      }
+      function say(text) { $('result').textContent = text || ''; }
+      if (!bridge) return;
+      bridge.getStatus().then(render).catch(function () {});
+      bridge.onStatusChange(render);
+      $('btn-retry').addEventListener('click', function () {
+        busy(true); say('جارٍ إعادة التشغيل… / Restarting…');
+        bridge.restartBackend().then(function (r) { if (!r.ok) say(r.error || 'Failed'); }).catch(function (e) { say(String(e && e.message || e)); }).then(function () { busy(false); });
+      });
+      $('btn-upgrade').addEventListener('click', function () {
+        busy(true); say('جارٍ أخذ نسخة احتياطية ثم الترقية… / Backing up, then upgrading…');
+        bridge.runSafeUpgrade().then(function (r) { say(r.ok ? 'تمت الترقية / Upgrade finished' : (r.error || 'Failed')); }).catch(function (e) { say(String(e && e.message || e)); }).then(function () { busy(false); });
+      });
+      $('btn-backups').addEventListener('click', function () { bridge.openPath('backups'); });
+      $('btn-logs').addEventListener('click', function () { bridge.openPath('logs'); });
+      $('btn-details').addEventListener('click', function () { $('details').hidden = !$('details').hidden; });
+    })();
+  </script>
+</body>
+</html>
