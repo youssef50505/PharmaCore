@@ -274,8 +274,9 @@ class HighLoadDbTests(unittest.TestCase):
         finally:
             event.remove(engine, "before_cursor_execute", _spy_meds)
 
-        self.assertEqual(len(med_queries), 1)
-        self.assertIn(" in ", med_queries[0].lower())
+        # one read of the (few) inactive ids, then one IN query for only the rows that are shown
+        self.assertEqual(len(med_queries), 2)
+        self.assertEqual(sum(" in " in q.lower() for q in med_queries), 1)
 
         d = r.json()
         sold_row = next(row for row in d["top"] if row["medicine_id"] == self.sold_id)

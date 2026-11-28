@@ -55,3 +55,20 @@ Decisions and sources:
 - Medicines are paged now. POS and the pickers still load the whole catalogue (page by page) once; a server-side search picker would be the next step for catalogues over about 20k items.
 - `/api/reports/analytics` with no dates scans all history on purpose; the UI should send a date range
   (a 30-day sale-item aggregate measured 38 ms of database time).
+
+## SQLite desktop engine at 100k medicines and 1M sale items
+
+Repeat with `python scripts/perf_sqlite_load.py` from `backend/` (self contained, builds a scratch database in a temp
+folder, about 30 seconds; flags `--meds`, `--sale-items`, `--pos-threads`, `--pos-sales`, `--keep`). Measured on one CPU core,
+in-process TestClient, SQLite WAL, 100,000 medicines, 200,000 batches, 200,000 sales, 1,000,000 sale items (240 MB database).
+
+| Endpoint | Before | After | Note |
+|---|---|---|---|
+| `/api/reports/product-movement` | crash: `too many SQL variables` | 0.66 s | SQLite allows 32,766 bound values; the report sent one id per medicine. Now loads only the rows shown |
+| `/api/dashboard/summary` | 0.99 s | 1.07 s | loads every active medicine (teammate area, see teammate-handoff #16) |
+| `/api/kpi/owner-digest` | 0.68 s | 0.75 s | not changed yet |
+| `/api/reports/analytics` (all time) | 1.83 s | 1.93 s | scans all history on purpose |
+| `/api/expirations` | 10.5 s | 10.2 s | 70 MB unpaginated response (teammate-handoff #17) |
+| POS, 4 cashiers + 1 writer | 86 sales/s, p95 50 ms | 86 sales/s, p95 51 ms | no failures |
+
+Run to run noise is about 10 percent. Further findings and fixes follow in separate pull requests.
