@@ -24,7 +24,7 @@ def _med(expiry):
     batch = SimpleNamespace(id=1, branch_id=1, branch=None, batch_number="B1", manufacture_date=None, expiry_date=expiry,
                             quantity=5, initial_quantity=5, purchase_price=1.0, selling_price=2.0, status="active", loose_units=0)
     return SimpleNamespace(id=1, name_en="x", name_ar="x", brand_name="", active_ingredient="", barcode="1", category="", manufacturer="",
-                           dosage_form="", strength="", package_size="", purchase_price=1.0, selling_price=2.0, min_stock=1,
+                           dosage_form="", strength="", package_size="", purchase_price=1.0, selling_price=2.0, official_price=None, min_stock=1,
                            storage_requirements="", image_url="", requires_prescription=False, strips_per_box=1, tablets_per_strip=1,
                            is_active=True, batches=[batch])
 

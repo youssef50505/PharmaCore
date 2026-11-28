@@ -159,6 +159,21 @@ describe('paged medicines', () => {
     expect(meta.total).toBe(1234);
   });
 
+  it('keeps the message and code of a structured error detail', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(409, { detail: { code: 'file_changed', message: 'Preview it again.' } }));
+    await expect(apiRequest('/api/catalog/import/catalog/apply', { method: 'POST', body: new FormData() })).rejects.toMatchObject({
+      message: 'Preview it again.',
+      code: 'file_changed',
+    });
+  });
+
+  it('a plain string detail still becomes the message, with no code', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(400, { detail: 'Bad input' }));
+    const err: any = await apiRequest('/api/things').catch((e) => e);
+    expect(err.message).toBe('Bad input');
+    expect(err.code).toBeUndefined();
+  });
+
   it('fetchAllMedicines reads every page until a short one', async () => {
     const full = Array.from({ length: 500 }, (_, i) => ({ id: i }));
     (fetch as any)

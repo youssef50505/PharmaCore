@@ -111,6 +111,21 @@ check digits, GS1 Egypt prefix 622) and EGS codes. `egypt_catalog_sample.csv` (7
 `egypt_price_list_sample.csv` (rises, a cut, a x3 jump, an unknown product). Regenerate: `python scripts/make_sample_catalog.py`.
 Never use them as a price reference.
 
+## Screen
+
+Medicines page > "Import catalog & prices" (owner and pharmacist; the API enforces the same roles).
+Code: `frontend/src/modules/catalog/pages/CatalogImportPage.tsx`, `components/ImportItemsTable.tsx`, `ImportRunsPanel.tsx`,
+`PriceHistoryList.tsx`, `lib/catalogImport.ts`. Tests sit next to them.
+
+- Choose product list or price list, drop a CSV or .xlsx (template download included), set the options, **Preview**.
+- The preview lists problems first (error, conflict, not found, held) with a translated reason per issue; filters per result.
+  Changing the file or any option clears the preview, so what you apply is always what you reviewed.
+- **Apply** opens a confirmation (counts, active risky options, backup reminder) and sends the preview's SHA-256.
+  A refused apply (`file_changed`, `code_taken`) shows the server message and clears the preview.
+- History tab: applied runs with the skipped rows of each. Medicine detail: official price and the price history.
+- `official_price` is in `serialize_medicine` (null until a list was loaded; shown as N/A), visible to every role. The price
+  history is owner/pharmacist only.
+
 ## Old endpoint
 
 `POST /api/medicines/import/csv` (barcode, name, prices only, fails the whole file on the first bad row) still works and is
@@ -122,4 +137,4 @@ unchanged. New work should use this pipeline.
 2. The 50% safety limit for price moves.
 3. Real file format: columns, whether it carries GTIN and EGS codes, and how often the official list is published.
 4. Should a row with no barcode be created with an in-store barcode (current opt-in) or always refused?
-5. UI: preview/apply screens and showing `official_price` in the medicines list are not built yet (API only).
+5. UI: built (see Screen below). Open: should the assistant role see the import history (today: owner and pharmacist only).

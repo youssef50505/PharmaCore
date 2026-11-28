@@ -150,6 +150,7 @@ export async function apiRequest<T = any>(
 
   if (!res.ok) {
     let msg = '';
+    let code = '';
     try {
       const data = await res.json();
       if (data?.detail) {
@@ -157,7 +158,10 @@ export async function apiRequest<T = any>(
           ? data.detail
           : Array.isArray(data.detail)
             ? data.detail.map((d: any) => (typeof d === 'string' ? d : d?.msg || '')).filter(Boolean).join('، ')
-            : '';
+            : typeof data.detail?.message === 'string'
+              ? data.detail.message // structured error {code, message} (catalog import)
+              : '';
+        if (typeof data.detail?.code === 'string') code = data.detail.code;
       }
     } catch {
       // ignore json parse error
@@ -168,7 +172,8 @@ export async function apiRequest<T = any>(
         ? say('السيرفر مش متاح أو حصل فيه خطأ. حاول تاني بعد شوية.', 'The server is unavailable or hit an error. Try again in a moment.')
         : say(`فشل الطلب (${res.status}). حاول تاني.`, `Request failed (${res.status}). Try again.`);
     }
-    throw new Error(msg);
+    // `code` lets a screen react to a known refusal (for example file_changed) without matching message text
+    throw Object.assign(new Error(msg), code ? { code } : {});
   }
 
   // someone started or stopped working (shift open/close/handover, switch, lock, logout): refresh the "who is on" chip now
