@@ -108,6 +108,39 @@ class AttributionTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_session_claim_cannot_borrow_another_users_session(self):
+        import jwt
+        from app.core import security
+        from app.models import WorkSession
+
+        db = SessionLocal()
+        try:
+            cashier = db.query(User).filter(User.username == "cashier").first()
+            pharmacist = db.query(User).filter(User.username == "pharmacist").first()
+            db.add(WorkSession(
+                id=777,
+                user_id=pharmacist.id,
+                branch_id=pharmacist.branch_id,
+                device_id="foreign-session-test",
+                started_at=clock.now(),
+                last_activity_at=clock.now(),
+                status="open",
+            ))
+            db.commit()
+            payload = jwt.decode(
+                create_access_token(cashier),
+                security.SECRET_KEY,
+                algorithms=[security.ALGORITHM],
+            )
+            payload["sid"] = 777
+            token = jwt.encode(payload, security.SECRET_KEY, algorithm=security.ALGORITHM)
+        finally:
+            db.close()
+
+        response = self.c.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(response.status_code, 401, response.text)
+        self.assertIn("session_user_mismatch", response.text)
+
     def test_old_token_without_sid_still_works(self):
         tok, _ = token_with_sid("cashier", None)
         import jwt
