@@ -73,3 +73,16 @@ Sync age: `GET /api/eptts/status` reports the age of the oldest pending event. W
 
 1. Parser (this change). 2. Tables and migration (next free Alembic number at merge time). 3. POS scan hook, which edits the POS module and the desktop
 scanner path owned by other lanes, so it needs their owners' agreement. 4. Outbox export and status endpoint. 5. EDA interface once published.
+
+## Built so far (migration 0019_eptts_storage)
+
+Tables `sale_item_serials` and `eptts_events` (models in `app/models/eptts.py`), service `app/modules/eptts/service.py`,
+API `app/modules/eptts/api/eptts_api.py`:
+
+- `POST /api/eptts/check` {scan}: local check, returns `ok`, `reason` (unreadable, expired, already_dispensed, unknown_gtin), medicine, pack state. Always `verified_by: "local"`.
+- `POST /api/eptts/sales/{id}/packs`: store the scanned packs of a sale (`units` 0 = whole pack, else strips) and queue a dispense event each. A whole pack cannot be recorded twice. All or nothing.
+- `GET /api/eptts/status`: pending events, age of the oldest, level ok / warning (24 h) / critical (40 h).
+- `GET /api/eptts/events`, `POST /api/eptts/events/exported` (admin): list events and mark them handed to EDA.
+
+Not wired yet: the POS scan hook. It edits POS and desktop scanner code owned by other lanes and comes as a small PR after the POS split.
+The desktop scanner (`desktop/src/hardware/scanner.ts`) already has its own GS1 parser; this API takes the raw scan string and parses it again server side, so the two do not need to share code, only the scan text.

@@ -13,6 +13,7 @@ from app.modules.auth.api import sessions_api
 from app.modules.auth.api import setup
 from app.modules.catalog.api import catalog_import_api
 from app.modules.catalog.api import clinical_api
+from app.modules.eptts.api import eptts_api
 from app.modules.finance.api import einvoice_api
 from app.modules.finance.api import finance_api
 from app.modules.hr.api import advances
@@ -65,6 +66,7 @@ ROUTERS = [
     (catalog_import_api.router, True, True),
     (shortages.router, True, True),
     (einvoice_api.router, True, True),
+    (eptts_api.router, True, True),
     (setup.router, False, False),
 ]
 
