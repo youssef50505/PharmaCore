@@ -306,8 +306,8 @@
 | `shift_closed` | The shift is already closed (400). |
 | `shift_not_closed` | The operation needs a closed shift (400). |
 | `shift_wrong_branch` | The shift belongs to another branch (403). |
-| `shift_required` — لا يمكن تسجيل بيع قبل فتح شيفت للفرع (409).
-- `shift_already_open` | The branch already has an open shift (400). |
+| `shift_required` | An open shift is required before recording a sale (409). |
+| `shift_already_open` | The branch already has an open shift (400). |
 | `shift_open_forbidden` | The role may not open a shift (403). |
 | `shift_close_forbidden` | The user may not close the shift (403). |
 | `shift_owner_only` | Only the owner may do this on a shift (403). |

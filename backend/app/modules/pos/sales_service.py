@@ -112,6 +112,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         # an unpaid credit sale is booked as the customer's debt; with no customer the money is simply lost
         raise ApiError(400, "credit_needs_customer", "A credit sale needs a registered customer.")
 
+    if not in_own_branch(current_user, payload.branch_id):
+        raise ApiError(403, "branch_forbidden", "The user may only sell in their own branch.")
+
     idem_key = (idempotency_key_header or payload.idempotency_key or "").strip() or None
 
     with WRITE_LOCK:
@@ -130,9 +133,6 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             )
             if existing_sale:
                 return serialize_sale(existing_sale)
-
-        if not in_own_branch(current_user, payload.branch_id):
-            raise ApiError(403, "branch_forbidden", "The user may only sell in their own branch.")
 
         branch = db.query(Branch).filter(Branch.id == payload.branch_id, Branch.is_active == True).first()
         if not branch:
