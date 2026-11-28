@@ -7,11 +7,12 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.errors import ApiError
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
 from app.models import AuditLog, Branch, Expense, Sale, SaleReturn, Shift, SupplierPayment, User
@@ -141,12 +142,12 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
 
 def _owner(user: User) -> None:
     if not can_see_expected_cash(user):
-        raise HTTPException(status_code=403, detail="This report is for the owner only.")
+        raise ApiError(403, "report_owner_only", "This report is for the owner only.")
 
 
 def _branch(db: Session, branch_id: Optional[int]) -> Optional[int]:
     if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
-        raise HTTPException(status_code=400, detail="Branch not found.")
+        raise ApiError(400, "branch_invalid", "Branch not found.")
     return branch_id
 
 

@@ -1,8 +1,9 @@
 """HTTP routes only: the logic lives in `app.modules.purchasing.purchases_service`."""
 
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
+from app.core.errors import ApiError
 from app.core.database import get_db
 from app.models import (
     User,
@@ -32,7 +33,7 @@ def require_purchase_access(
 ) -> User:
     """Create and receive purchase orders: purchasing staff, plus assistants when the owner enables it in settings."""
     if not can_purchase(current_user, get_settings_dict(db)):
-        raise HTTPException(status_code=403, detail="Permission denied. You do not have purchasing access.")
+        raise ApiError(403, "purchasing_forbidden", "Permission denied. You do not have purchasing access.")
     return current_user
 
 
