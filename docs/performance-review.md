@@ -65,6 +65,9 @@ in-process TestClient, SQLite WAL, 100,000 medicines, 200,000 batches, 200,000 s
 | Endpoint | Before | After | Note |
 |---|---|---|---|
 | `/api/reports/product-movement` | crash: `too many SQL variables` | 0.66 s | SQLite allows 32,766 bound values; the report sent one id per medicine. Now loads only the rows shown |
+| `/api/reports/branch-comparison` | 0.57 s | 0.17 s | read 3 columns per sale instead of whole Sale objects |
+| `/api/reports/expiry-by-branch` | 0.45 s | 0.18 s | read 4 columns per batch instead of whole batch objects |
+| `/api/reports/analytics` (90 days) | 1.98 s | 1.87 s | small gain: only the 24 shown medicine rows are built, the rest is row reading for 100k distinct medicines sold |
 | `/api/dashboard/summary` | 0.99 s | 1.07 s | loads every active medicine (teammate area, see teammate-handoff #16) |
 | `/api/kpi/owner-digest` | 0.68 s | 0.75 s | not changed yet |
 | `/api/reports/analytics` (all time) | 1.83 s | 1.93 s | scans all history on purpose |

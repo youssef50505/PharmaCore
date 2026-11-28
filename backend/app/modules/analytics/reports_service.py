@@ -77,6 +77,44 @@ def medicine_rows(db: Session, scope: _Scope) -> list[dict]:
     return rows
 
 
+def medicine_leaders(db: Session, scope: _Scope, n: int = 8) -> tuple[list, list, list]:
+    """Most sold, least sold and highest profit medicines (n each). Same numbers as medicine_rows, but only the
+    rows that are shown are turned into dicts: at 100k medicines sold the full list cost 1.5 s of Python."""
+    q = scope.apply(
+        db.query(
+            SaleItem.medicine_id,
+            SaleItem.medicine_name_en,
+            SaleItem.medicine_name_ar,
+            func.sum(case((func.coalesce(SaleItem.unit, "box") == "box", SaleItem.quantity), else_=0)).label("box_qty"),
+            func.sum(case((func.coalesce(SaleItem.unit, "box") == "box", 0), else_=SaleItem.quantity)).label("loose_qty"),
+            func.sum(SaleItem.line_total).label("revenue"),
+            func.sum(SaleItem.line_total - SaleItem.unit_cost * SaleItem.quantity).label("profit"),
+        )
+        .join(Sale, Sale.id == SaleItem.sale_id)
+    )
+    tpb_by_med = {
+        mid: max(1, spb or 1) * max(1, tps or 1)
+        for mid, spb, tps in db.query(Medicine.id, Medicine.strips_per_box, Medicine.tablets_per_strip).all()
+    }
+    light = []  # (units, profit rounded to piasters, row)
+    for r in q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar).all():
+        units, label = smallest_units(tpb_by_med, r.medicine_id, r.box_qty, r.loose_qty)
+        light.append((units, round(float(r.profit or 0), 2), label, r))
+
+    def fmt(item) -> dict:
+        units, _profit, label, r = item
+        return {
+            "medicine_id": r.medicine_id, "name_en": r.medicine_name_en, "name_ar": r.medicine_name_ar,
+            "units_sold": units, "unit": label,
+            "revenue": money_float(D(r.revenue or 0)), "profit": money_float(D(r.profit or 0)),
+        }
+
+    most = [fmt(i) for i in sorted(light, key=lambda x: x[0], reverse=True)[:n]]
+    least = [fmt(i) for i in sorted(light, key=lambda x: x[0])[:n]]
+    highest = [fmt(i) for i in sorted(light, key=lambda x: x[1], reverse=True)[:n]]
+    return most, least, highest
+
+
 def employee_performance(db: Session, scope: _Scope) -> list[dict]:
     q = scope.apply(
         db.query(
@@ -300,7 +338,7 @@ def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_
     total_sales = sum((D(s.total_amount) for s in sales), Decimal("0"))
     total_profit = sum((D(s.total_amount) - D(s.tax_amount) - D(s.total_cost) for s in sales), Decimal("0"))
 
-    med_rows = medicine_rows(db, scope)
+    most_sold, least_sold, highest_profit = medicine_leaders(db, scope)
     result = {
         "summary": {
             "total_sales": money_float(total_sales),
@@ -308,9 +346,9 @@ def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_
             "total_transactions": len(sales),
             "avg_ticket": money_float(total_sales / D(len(sales))) if sales else 0.0,
         },
-        "most_sold": sorted(med_rows, key=lambda x: x["units_sold"], reverse=True)[:8],
-        "least_sold": sorted(med_rows, key=lambda x: x["units_sold"])[:8],
-        "highest_profit": sorted(med_rows, key=lambda x: x["profit"], reverse=True)[:8],
+        "most_sold": most_sold,
+        "least_sold": least_sold,
+        "highest_profit": highest_profit,
         "employee_performance": employee_performance(db, scope),
         "category_breakdown": category_breakdown(db, scope),
     }
@@ -330,7 +368,8 @@ def branch_comparison(date_from: Optional[date], date_to: Optional[date], db: Se
 
     def totals(lo: datetime, hi: datetime) -> dict:
         out: dict[int, dict] = {}
-        for s_ in db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi).all():
+        for s_ in (db.query(Sale.branch_id, Sale.total_amount, Sale.tax_amount, Sale.total_cost)
+                   .filter(Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi).all()):
             t = out.setdefault(s_.branch_id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
             t["sales"] += D(s_.total_amount)
             t["profit"] += D(s_.total_amount) - D(s_.tax_amount) - D(s_.total_cost)
@@ -385,7 +424,7 @@ def expiry_by_branch(db: Session, current_user: User):
     zero = lambda: {"expired_value": Decimal("0"), "near_value": Decimal("0"), "expired_batches": 0, "near_batches": 0}  # noqa: E731
     per: dict[int, dict] = {}
     batches = (
-        db.query(MedicineBatch)
+        db.query(MedicineBatch.branch_id, MedicineBatch.quantity, MedicineBatch.purchase_price, MedicineBatch.expiry_date)
         .filter(MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= today + timedelta(days=near_days))
         .all()
     )
