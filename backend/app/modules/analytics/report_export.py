@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Callable, Optional
 
-from fastapi import HTTPException
+from app.core.errors import ApiError
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
@@ -26,9 +26,9 @@ def report_period(days: int, date_from: Optional[date], date_to: Optional[date])
     end = date_to or clock.today()
     start = date_from or (end - timedelta(days=days - 1))
     if start > end:
-        raise HTTPException(status_code=400, detail="date_from must be before date_to")
+        raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
     if (end - start).days > 730:
-        raise HTTPException(status_code=400, detail="Period too long (max 2 years)")
+        raise ApiError(400, "date_range_too_long", "Period too long (max 2 years)")
     return start, end
 
 
@@ -121,7 +121,7 @@ def _open_range(date_from: Optional[date], date_to: Optional[date]) -> tuple[dat
     """Range where either end may be missing (no start = since ever, no end = today); no length cap."""
     start, end = date_from or date.min, date_to or clock.today()
     if start > end:
-        raise HTTPException(status_code=400, detail="date_from must be before date_to")
+        raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
     return start, end
 
 

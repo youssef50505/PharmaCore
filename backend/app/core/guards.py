@@ -19,7 +19,9 @@ import threading
 import time
 from collections import deque
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends
+
+from app.core.errors import ApiError
 
 from app.core.envvars import env_float, env_int
 from app.models import User
@@ -46,13 +48,13 @@ class ExpensiveOpGuard:
             starts.popleft()
         if len(starts) >= self.burst:
             retry = max(1, int(self.window_sec - (now - starts[0])) + 1)
-            raise HTTPException(
-                status_code=429,
-                detail="Too many exports in a short time. Please wait and try again.",
+            raise ApiError(
+                429, "export_rate_limited",
+                "Too many exports in a short time. Please wait and try again.",
                 headers={"Retry-After": str(retry)},
             )
         if not self._lock.acquire(blocking=False):
-            raise HTTPException(status_code=409, detail="Another export is running right now. Try again in a moment.")
+            raise ApiError(409, "export_in_progress", "Another export is running right now. Try again in a moment.")
         starts.append(now)
 
     def release(self) -> None:
