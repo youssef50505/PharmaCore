@@ -11,7 +11,7 @@ KNOWN_FAT_ROUTERS = {
 }
 THIN_ROUTERS = [
     "pos/api/shifts.py", "pos/api/pos_sales_api.py", "purchasing/api/purchases_api.py", "purchasing/api/suppliers_api.py",
-    "inventory/api/inventory_api.py", "pos/api/returns.py", "analytics/api/dashboard_api.py", "analytics/api/reports.py",
+    "inventory/api/inventory_api.py", "pos/api/returns.py", "inventory/api/branches.py", "analytics/api/dashboard_api.py", "analytics/api/reports.py",
     "hr/api/attendance.py", "hr/api/attendance_report.py",
 ]
 # Service -> router imports that still exist, each a lazy import of logic that sits in an HR router (advances, rota).
