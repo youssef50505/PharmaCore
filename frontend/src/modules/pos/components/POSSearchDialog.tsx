@@ -15,13 +15,16 @@ interface Props {
   onAlternatives: (medicineId: number) => void;
   onLogShortage: (itemName: string, medicineId: number | null) => void;
   onClose: () => void;
+  nearExpiryDays?: number;
 }
+
+import { expiryHint, DEFAULT_NEAR_EXPIRY_DAYS } from '@/modules/pos/lib/expiryHint';
 
 const expiryText = (m: MedicineItem) => (m.nearest_expiry ? m.nearest_expiry.slice(0, 7) : '-');
 
 /** Medicine search dialog (F2 or "/"): scan or type, arrows to move, Enter to add, Esc to close. Rendered only while open. */
 export const POSSearchDialog: React.FC<Props> = ({
-  search, onSearchChange, filteredMeds, hi, inputRef, onKeyDown, onPick, onAlternatives, onLogShortage, onClose,
+  search, onSearchChange, filteredMeds, hi, inputRef, onKeyDown, onPick, onAlternatives, onLogShortage, onClose, nearExpiryDays = DEFAULT_NEAR_EXPIRY_DAYS,
 }) => {
   const { lang, t, pick, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
@@ -74,7 +77,7 @@ export const POSSearchDialog: React.FC<Props> = ({
                   <MedImage src={med.image_url} name={med.name_en} size={44} />
                   <div className="flex-1 min-w-0">
                     <div className="font-bold text-sm text-slate-900 truncate">{pick(med.name_en, med.name_ar)} <span className="font-normal text-slate-500 text-xs">{med.strength}</span></div>
-                    <div className="text-[11px] text-slate-400 truncate">{med.active_ingredient} • {med.nearest_batch_number || '-'} • {expiryText(med)}</div>
+                    <div className="text-[11px] text-slate-400 truncate">{med.active_ingredient} • {med.nearest_batch_number || '-'} • {expiryText(med)}{expiryHint(med.nearest_expiry, nearExpiryDays) !== 'ok' && <span className="ms-1 px-1.5 rounded-md bg-amber-100 text-amber-800 font-bold">{L('قريب الانتهاء', 'Near expiry')}</span>}</div>
                   </div>
                   <div className="text-end shrink-0">
                     <div className="font-extrabold text-teal-700 text-sm">{money(med.selling_price)}</div>

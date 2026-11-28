@@ -879,6 +879,7 @@ export const POSPage: React.FC = () => {
           {/* Search opens as its own dialog (F2 or "/"), closes with Esc */}
           {searchOpen && (
             <POSSearchDialog
+              nearExpiryDays={Number(shop.near_expiry_days) || 60}
               search={search}
               onSearchChange={setSearch}
               filteredMeds={filteredMeds}
@@ -914,6 +915,7 @@ export const POSPage: React.FC = () => {
               </span>
             </div>
             <POSCartTable
+              nearExpiryDays={Number(shop.near_expiry_days) || 60}
               cart={cart}
               searchOpen={searchOpen}
               insertAt={insertAt}

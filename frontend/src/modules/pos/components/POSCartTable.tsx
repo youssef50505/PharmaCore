@@ -3,6 +3,7 @@ import { ArrowLeftRight, Trash2 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { MedImage } from '@/shared/ui/MedImage';
+import { expiryHint, DEFAULT_NEAR_EXPIRY_DAYS } from '@/modules/pos/lib/expiryHint';
 import { lineGross, lineTabs, poolTablets, stripsOk, tabletsOk, tabsPerBox, unitPrice } from '@/modules/pos/lib/posMath';
 
 export interface CartLine {
@@ -26,13 +27,14 @@ interface Props {
   navCell: (e: React.KeyboardEvent<HTMLInputElement>, idx: number) => void;
   removeLine: (lid: string) => void;
   onAlternatives: (lid: string, medicineId: number) => void;
+  nearExpiryDays?: number;
 }
 
 const expiryText = (m: MedicineItem) => (m.nearest_expiry ? m.nearest_expiry.slice(0, 7) : '-');
 
 /** The invoice lines grid: quantity (box/strip/tablet), discount, batch and stock per line. Pure view: cart state lives in POSPage. */
 export const POSCartTable: React.FC<Props> = ({
-  cart, searchOpen, insertAt, selRow, setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives,
+  cart, searchOpen, insertAt, selRow, setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, nearExpiryDays = DEFAULT_NEAR_EXPIRY_DAYS,
 }) => {
   const { lang, t, pick, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
@@ -153,6 +155,9 @@ export const POSCartTable: React.FC<Props> = ({
               </td>
               <td className="px-2 py-1.5 text-center text-[11px] text-slate-500">
                 {line.medicine.nearest_batch_number} • {expiryText(line.medicine)}
+                {expiryHint(line.medicine.nearest_expiry, nearExpiryDays) !== 'ok' && (
+                  <span className="ms-1 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 font-bold">{L('قريب الانتهاء', 'Near expiry')}</span>
+                )}
               </td>
               <td className="px-2 py-1.5 text-center text-slate-600">{Math.floor((poolTablets(line.medicine) - lineTabs(line)) / tabsPerBox(line.medicine))} {L('علبة', 'Box')}{tabsPerBox(line.medicine) > 1 && (poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine) > 0 ? ` +${(poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine)} ${L('قرص', 'tab')}` : ''}</td>
               <td className="px-2 py-1.5 text-center">
