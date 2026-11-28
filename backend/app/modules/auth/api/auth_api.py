@@ -1,10 +1,11 @@
 import sys
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app.core import clock
+from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK, get_db
 from app.models import Notification, User
 from app.core.permissions import permissions_for
@@ -83,10 +84,10 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         )
         _notify_failed_login(db, uname)
         db.commit()
-        raise HTTPException(status_code=401, detail="Invalid username or password.")
+        raise ApiError(401, "invalid_credentials", "Invalid username or password.")
 
     if not user.is_active:
-        raise HTTPException(status_code=403, detail="Account is deactivated. Contact administrator.")
+        raise ApiError(403, "account_deactivated", "Account is deactivated. Contact administrator.")
 
     clear_login_throttles(rate_keys)
     if needs_rehash(user.password_hash):
@@ -151,9 +152,9 @@ def change_password(
             request=request,
         )
         db.commit()
-        raise HTTPException(status_code=400, detail="Current password is wrong.")
+        raise ApiError(400, "current_password_wrong", "Current password is wrong.")
     if payload.new_password == payload.current_password:
-        raise HTTPException(status_code=400, detail="The new password must be different.")
+        raise ApiError(400, "new_password_unchanged", "The new password must be different.")
     clear_failed_logins(key)
     current_user.password_hash = hash_password(payload.new_password)
     current_user.token_version = int(current_user.token_version or 0) + 1  # end every earlier session

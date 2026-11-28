@@ -244,7 +244,7 @@ _last_sweep = {"at": None}
 def enforce_session(db: Session, sid: int) -> None:
     """Called from get_current_user for tokens carrying a `sid`. 401 when the session ended or is locked,
     otherwise records activity (throttled to once per 20 s) and runs the lazy sweep (once per 30 s)."""
-    from fastapi import HTTPException
+    from app.core.errors import ApiError
     now = clock.now()
     if _last_sweep["at"] is None or (now - _last_sweep["at"]).total_seconds() >= 30:
         _last_sweep["at"] = now
@@ -252,9 +252,9 @@ def enforce_session(db: Session, sid: int) -> None:
             db.commit()
     s = db.get(WorkSession, sid)
     if s is None or s.status == "closed":
-        raise HTTPException(status_code=401, detail="session_closed")
+        raise ApiError(401, "session_closed", "session_closed")
     if s.status == "locked":
-        raise HTTPException(status_code=401, detail="session_locked")
+        raise ApiError(401, "session_locked", "session_locked")
     # The shared sweep above is throttled, so check this token's own session every time: a session that sat idle
     # past the limit must be closed at last activity + grace, not revived by this request (that would count the idle gap as work).
     cfg = session_settings(db)
@@ -266,7 +266,7 @@ def enforce_session(db: Session, sid: int) -> None:
         else:
             close_session(db, s, "idle_timeout", at=now, counted_end=s.last_activity_at + grace)
         db.commit()
-        raise HTTPException(status_code=401, detail="session_closed")
+        raise ApiError(401, "session_closed", "session_closed")
     if (now - s.last_activity_at).total_seconds() >= 20:
         s.last_activity_at = now
         db.commit()

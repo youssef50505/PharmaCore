@@ -9,11 +9,12 @@ itself (409) forever.
 POST /api/admin/reset-demo-data restores the demo dataset, and exists only while demo mode is
 on (PHARMACORE_DEMO_DATA). On a real pharmacy database it answers 403 and does nothing.
 """
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.modules.platform import seed as seed_mod
+from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK, Base, get_db
 from app.models import Branch, SystemSetting, User
 from app.core.security import hash_password, log_audit, require_roles
@@ -48,7 +49,7 @@ def setup_bootstrap(payload: SetupPayload, db: Session = Depends(get_db)):
     """One-shot initializer. Works exactly once: the first user row ends setup for good."""
     with WRITE_LOCK:
         if db.query(User).count() > 0:
-            raise HTTPException(status_code=409, detail="setup_already_done")
+            raise ApiError(409, "setup_already_done", "setup_already_done")
         clean, errors = validate_settings({
             "pharmacy_name_ar": payload.pharmacy_name_ar,
             "pharmacy_name_en": payload.pharmacy_name_en,
@@ -59,7 +60,7 @@ def setup_bootstrap(payload: SetupPayload, db: Session = Depends(get_db)):
         })
         if errors:
             detail = "; ".join(f"{k}: {msg}" for k, msg in errors.items())
-            raise HTTPException(status_code=422, detail=f"Invalid settings. {detail}")
+            raise ApiError(422, "settings_invalid", f"Invalid settings. {detail}")
         branch = Branch(name_en=payload.branch_name_en, name_ar=payload.branch_name_ar,
                         code="BR-MAIN-01", is_main=True)
         db.add(branch)
@@ -90,7 +91,7 @@ def reset_demo_data(
     """Wipe everything and reseed the demo dataset. Demo deployments only - on a real
     pharmacy database (demo mode off) this always refuses."""
     if not seed_mod._demo_enabled():
-        raise HTTPException(status_code=403, detail="demo_reset_unavailable")
+        raise ApiError(403, "demo_reset_unavailable", "demo_reset_unavailable")
     actor_name = current_user.username
     with WRITE_LOCK:
         for table in reversed(Base.metadata.sorted_tables):
