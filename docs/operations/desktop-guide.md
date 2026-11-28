@@ -2,6 +2,8 @@
 
 This guide covers the architecture, standalone packaging, dual Local/LAN deployment modes, pharmacy POS hardware setup, and day-to-day operational safety of **PharmaCore ERP Desktop** on Windows.
 
+> Security model, first-run wizard, engine error screen and scheduled backups: [Desktop security and first-run](desktop-security.md).
+
 > Related docs: [Architecture overview](../architecture/overview.md) · [Docker / PostgreSQL deployment](../deployment-docker.md) · [Restore drill](../restore-drill.md) · [Migrations (Alembic)](../migrations.md) · [Diagnostics bundle](diagnostics-bundle.md) · [System health](system-health.md) · [Running the gates](../TESTING.md)
 
 ---
