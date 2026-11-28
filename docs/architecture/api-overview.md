@@ -365,6 +365,24 @@
 | `payment_exceeds_balance` | Payment is more than the supplier balance due (400). |
 | `payment_exceeds_po_balance` | Payment is more than what is still owed on the order (400). |
 
+**catalog**
+    
+| `code` | المعنى |
+| --- | --- |
+| `medicine_image_not_found` | No image exists for this medicine (404). |
+| `medicine_image_type_invalid` | Medicine image must be JPEG, PNG or WebP (400). |
+| `medicine_image_invalid` | Medicine image data is invalid (400). |
+| `medicine_image_too_large` | Medicine image exceeds the 100 KB limit (400). |
+| `medicine_barcode_not_found` | No medicine matches the supplied barcode (404). |
+| `csv_too_large` | Medicine CSV import exceeds 5 MB (400). |
+| `csv_encoding_invalid` | Medicine CSV must be UTF-8 encoded (400). |
+| `csv_duplicate_barcode` | A barcode appears more than once in the CSV (400). |
+| `csv_numeric_invalid` | A CSV numeric value is invalid (400). |
+| `csv_negative_values` | Negative prices and stock values are not allowed in the CSV (400). |
+| `csv_price_too_large` | A CSV medicine price exceeds the supported money limit (400). |
+| `medicine_barcode_taken` | Another medicine already uses this barcode (400). |
+| `medicine_changed_elsewhere` | The medicine changed after the editor loaded it (412, ETag mismatch). |
+
 **stock**
 
 | `code` | المعنى |
