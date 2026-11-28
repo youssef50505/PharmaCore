@@ -132,6 +132,7 @@ export const POSPage: React.FC = () => {
   const [altReplaceLid, setAltReplaceLid] = useState<string | null>(null);
   const [clinicalAlerts, setClinicalAlerts] = useState<ClinicalAlert[]>([]);
   const [clinicalLoading, setClinicalLoading] = useState(false);
+  const [clinicalNotice, setClinicalNotice] = useState<{ en: string; ar: string } | undefined>();
   const [shortageOpen, setShortageOpen] = useState(false);
   const [shortageSeed, setShortageSeed] = useState<{ itemName?: string; medicineId?: number | null }>({});
   const [receiptQrDataUrl, setReceiptQrDataUrl] = useState('');
@@ -242,7 +243,7 @@ export const POSPage: React.FC = () => {
     const ctl = new AbortController();
     const timer = window.setTimeout(() => {
       setClinicalLoading(true);
-      apiRequest<{ alerts: ClinicalAlert[] }>('/api/clinical/check', {
+      apiRequest<{ alerts: ClinicalAlert[]; notice_en?: string; notice_ar?: string }>('/api/clinical/check', {
         method: 'POST',
         signal: ctl.signal,
         body: JSON.stringify({
@@ -251,7 +252,10 @@ export const POSPage: React.FC = () => {
         }),
       })
         .then((res) => {
-          if (!ctl.signal.aborted && Array.isArray(res?.alerts)) setClinicalAlerts(res.alerts);
+          if (!ctl.signal.aborted && Array.isArray(res?.alerts)) {
+            setClinicalAlerts(res.alerts);
+            setClinicalNotice(res.notice_en ? { en: res.notice_en, ar: res.notice_ar || res.notice_en } : undefined);
+          }
         })
         .catch(() => {})
         .finally(() => {
@@ -889,7 +893,7 @@ export const POSPage: React.FC = () => {
           )}
 
           {/* Clinical Safety Guardrails */}
-          <ClinicalAlertsBanner alerts={clinicalAlerts} loading={clinicalLoading} />
+          <ClinicalAlertsBanner alerts={clinicalAlerts} loading={clinicalLoading} notice={clinicalNotice} />
 
           {/* Invoice lines grid */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">

@@ -430,6 +430,31 @@ class ClinicalAndAlternativesTests(unittest.TestCase):
         )
         self.assertEqual([a for a in r3.json()["alerts"] if a["code"] == "duplicate_ingredient"], [])
 
+    def test_setting_turns_hints_off_and_notice_is_returned(self):
+        from app.models import SystemSetting
+        body = {"medicine_ids": [self.ids["panadol"], self.ids["comtrex"]]}
+        r = self.client.post("/api/clinical/check", json=body, headers=self.headers["pharmacist"])
+        self.assertTrue(r.json()["enabled"])
+        self.assertEqual(r.json()["review_status"], "pending_pharmacist_review")
+        self.assertTrue(r.json()["notice_en"])
+        db = SessionLocal()
+        try:
+            row = db.query(SystemSetting).filter(SystemSetting.key == "clinical_alerts_enabled").first()
+            if row is None:
+                row = SystemSetting(key="clinical_alerts_enabled", value="0")
+                db.add(row)
+            else:
+                row.value = "0"
+            db.commit()
+            r = self.client.post("/api/clinical/check", json=body, headers=self.headers["pharmacist"])
+            self.assertEqual(r.status_code, 200)
+            self.assertFalse(r.json()["enabled"])
+            self.assertEqual(r.json()["alerts"], [])
+            row.value = "1"
+            db.commit()
+        finally:
+            db.close()
+
     def test_warfarin_ibuprofen_and_other_ddis(self):
         r = self.client.post(
             "/api/clinical/check",
