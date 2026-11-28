@@ -383,6 +383,12 @@
 | `payment_insufficient` | Amount paid is less than the total (400). |
 | `credit_needs_customer` | A credit sale needs a registered customer (400). |
 | `customer_not_found` | No such customer (404). |
+| `customer_phone_taken` | A customer with this phone number already exists (400). |
+| `customer_changed_elsewhere` | The customer was edited by someone else (412, ETag mismatch). |
+| `customer_debt_forbidden` | Only the owner or a pharmacist may change a customer debt balance (403). |
+| `driver_forbidden` | Only the owner or a pharmacist may manage drivers (403). |
+| `driver_name_required` | A driver needs a name of at least 2 characters (400). |
+| `driver_not_found` | No such driver (404). |
 | `loyalty_insufficient` | The customer has too few loyalty points (400). |
 | `medicine_not_found` | No such medicine (404). |
 | `quantity_invalid` | Quantity or unit is not valid for the medicine (400). |
