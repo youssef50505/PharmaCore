@@ -240,7 +240,7 @@ def _recent_return_capacity_tablets(db: Session, branch_id: int, medicine_id: in
         .join(Sale, Sale.id == SaleItem.sale_id)
         .filter(
             Sale.branch_id == branch_id,
-            Sale.status.in_(("completed", "refunded")),
+            Sale.status == "completed",
             Sale.created_at >= since,
             SaleItem.medicine_id == medicine_id,
         )
