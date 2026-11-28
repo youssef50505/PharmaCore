@@ -10,7 +10,6 @@ import {
   PlayCircle,
   Keyboard,
   AlertTriangle,
-  ArrowLeftRight,
   ClipboardList,
 } from 'lucide-react';
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
@@ -19,10 +18,10 @@ import { formatDate } from '@/shared/i18n/i18n';
 import { matchesSearch, normalizeSearch } from '@/shared/lib/searchText';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
 import { MedicineItem, SaleRecord } from '@/shared/types';
-import { MedImage } from '@/shared/ui/MedImage';
 import { ReturnInvoice } from '@/modules/pos/components/ReturnInvoice';
 import { POSSalesHistoryTable } from '@/modules/pos/components/POSSalesHistoryTable';
 import { POSReturnModal } from '@/modules/pos/components/POSReturnModal';
+import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
 import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
 import { POSTotalsPanel, Pay } from '@/modules/pos/components/POSTotalsPanel';
 import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
@@ -73,7 +72,6 @@ export const POSPage: React.FC = () => {
     lang,
     t,
     pick,
-    money,
     branches,
     selectedBranchId,
     notify,
@@ -634,7 +632,6 @@ export const POSPage: React.FC = () => {
     return () => window.removeEventListener('keydown', fn);
   }, []);
 
-  const expiryText = (m: MedicineItem) => (m.nearest_expiry ? m.nearest_expiry.slice(0, 7) : '-');
 
   return (
     <div className="space-y-3">
@@ -877,86 +874,18 @@ export const POSPage: React.FC = () => {
 
           {/* Search opens as its own dialog (F2 or "/"), closes with Esc */}
           {searchOpen && (
-            <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-start justify-center p-4 pt-16" onMouseDown={(e) => { if (e.target === e.currentTarget) closeSearch(); }}>
-              <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
-                <div className="p-3 border-b border-slate-100 relative">
-                  <ScanBarcode className="w-5 h-5 text-teal-700 absolute start-6 top-6" />
-                  <input
-                    ref={scanInputRef}
-                    autoFocus
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    onKeyDown={handleSearchKey}
-                    placeholder={t('scanOrSearch')}
-                    className="w-full ps-11 pe-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:border-teal-600 focus:bg-white outline-none"
-                  />
-                </div>
-                <div className="max-h-[55vh] overflow-y-auto divide-y divide-slate-100">
-                  {search.trim() === '' && <div className="text-center text-xs text-slate-400 py-8">{L('اكتب اسم الدواء أو الباركود. ↑ ↓ للتنقل، Enter للإضافة، Esc للإغلاق', 'Type a name or barcode. Arrows to move, Enter to add, Esc to close')}</div>}
-                  {search.trim() !== '' && filteredMeds.length === 0 && (
-                    <div className="text-center py-8 space-y-2.5">
-                      <div className="text-xs text-slate-400">{L('مفيش نتائج', 'No results')}</div>
-                      <button
-                        type="button"
-                        onClick={() => { setShortageSeed({ itemName: search.trim(), medicineId: null }); setShortageOpen(true); }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
-                      >
-                        <ClipboardList className="w-3.5 h-3.5" />
-                        {L('تسجيل في سجل النواقص', 'Log to Shortage Radar')}
-                      </button>
-                    </div>
-                  )}
-                  {search.trim() !== '' && filteredMeds.slice(0, 30).map((med, i) => {
-                    const out = med.available_quantity <= 0 && (med.available_tablets || 0) <= 0;
-                    const active = i === hi;
-                    return (
-                      <div
-                        key={med.id}
-                        ref={active ? (el) => el?.scrollIntoView?.({ block: 'nearest' }) : undefined}
-                        className={`flex items-center gap-2 px-3 py-2 ${active ? 'bg-teal-50' : 'bg-white hover:bg-slate-50'}`}
-                      >
-                        <button
-                          type="button"
-                          disabled={out}
-                          onClick={() => pickMedicine(med)}
-                          className={`flex-1 min-w-0 flex items-center gap-3 text-start ${out ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'}`}
-                        >
-                          <MedImage src={med.image_url} name={med.name_en} size={44} />
-                          <div className="flex-1 min-w-0">
-                            <div className="font-bold text-sm text-slate-900 truncate">{pick(med.name_en, med.name_ar)} <span className="font-normal text-slate-500 text-xs">{med.strength}</span></div>
-                            <div className="text-[11px] text-slate-400 truncate">{med.active_ingredient} • {med.nearest_batch_number || '-'} • {expiryText(med)}</div>
-                          </div>
-                          <div className="text-end shrink-0">
-                            <div className="font-extrabold text-teal-700 text-sm">{money(med.selling_price)}</div>
-                            <div className={`text-[11px] font-bold ${out ? 'text-rose-600' : med.is_low_stock ? 'text-amber-700' : 'text-emerald-700'}`}>{out ? L('نفد', 'Out') : `${med.available_quantity} ${L('علبة', 'box')}`}</div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setAltReplaceLid(null); setAltMedicineId(med.id); }}
-                          title={L('البدائل بالمادة الفعالة', 'Smart alternatives')}
-                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-[11px] font-bold cursor-pointer"
-                        >
-                          <ArrowLeftRight className="w-3.5 h-3.5" />
-                          {L('بدائل', 'Alt')}
-                        </button>
-                        {out && (
-                          <button
-                            type="button"
-                            onClick={() => { setShortageSeed({ itemName: pick(med.name_en, med.name_ar), medicineId: med.id }); setShortageOpen(true); }}
-                            title={L('تسجيل ناقص', 'Log shortage')}
-                            className="shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold cursor-pointer"
-                          >
-                            <ClipboardList className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+            <POSSearchDialog
+              search={search}
+              onSearchChange={setSearch}
+              filteredMeds={filteredMeds}
+              hi={hi}
+              inputRef={scanInputRef}
+              onKeyDown={handleSearchKey}
+              onPick={pickMedicine}
+              onAlternatives={(id) => { setAltReplaceLid(null); setAltMedicineId(id); }}
+              onLogShortage={(itemName, medicineId) => { setShortageSeed({ itemName, medicineId }); setShortageOpen(true); }}
+              onClose={closeSearch}
+            />
           )}
 
           {/* Clinical Safety Guardrails */}
