@@ -17,6 +17,7 @@ from app.models import (
     Notification,
     Sale,
     SaleItem,
+    Shift,
     SaleReturn,
     StockMovement,
     User,
@@ -130,9 +131,24 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             if existing_sale:
                 return serialize_sale(existing_sale)
 
+        if not in_own_branch(current_user, payload.branch_id):
+            raise ApiError(403, "branch_forbidden", "The user may only sell in their own branch.")
+
         branch = db.query(Branch).filter(Branch.id == payload.branch_id, Branch.is_active == True).first()
         if not branch:
             raise ApiError(400, "branch_invalid", "Invalid or inactive branch.")
+
+        # Serialize against shift close: a sale must belong to an open drawer lifecycle.
+        # PostgreSQL locks the open shift row; SQLite's process-wide WRITE_LOCK protects the
+        # single-process desktop deployment.
+        open_shift = (
+            db.query(Shift)
+            .filter(Shift.branch_id == payload.branch_id, Shift.status == "open")
+            .with_for_update()
+            .first()
+        )
+        if not open_shift:
+            raise ApiError(409, "shift_required", "Open a shift for this branch before recording a sale.")
 
         settings = get_settings_dict(db)
         pricing_policy = settings.get("pricing_policy", "default_price")

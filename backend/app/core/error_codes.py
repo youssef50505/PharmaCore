@@ -64,6 +64,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "reason_required": "A written reason is required, for example when the drawer count differs (409).",
     # shifts and drawer
     "shift_not_found": "No such shift (404).",
+    "shift_required": "An open shift is required before recording a sale (409).",
     "shift_closed": "The shift is already closed (400).",
     "shift_not_closed": "The operation needs a closed shift (400).",
     "shift_wrong_branch": "The shift belongs to another branch (403).",
