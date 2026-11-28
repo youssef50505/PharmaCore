@@ -163,8 +163,12 @@ export async function apiRequest<T = any>(
               : '';
         if (typeof data.detail?.code === 'string') code = data.detail.code;
       }
+      if (typeof data?.code === 'string') code = data.code;
     } catch {
       // ignore json parse error
+    }
+    if (code === 'shift_required') {
+      msg = say('لازم تفتح شيفت للفرع قبل ما تسجل أي فاتورة.', 'Open a shift for this branch before recording a sale.');
     }
     if (!msg) {
       // Arabic-friendly fallback when the server gave no readable detail

@@ -528,7 +528,7 @@ export const POSPage: React.FC = () => {
     grossSubtotal, lineDiscounts, netLines, loyaltyDiscount, manualDiscount, discountPct, overCap, overSubtotal,
     totalDue, hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
   } = computeTotals(cart, { invoiceDiscount, redeemPoints, paymentMethod, amountPaid, cap });
-  const blocked = !hasCart || submitting || overCap || overSubtotal || underpaid || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
+  const blocked = !hasCart || submitting || overCap || overSubtotal || underpaid || (currentShift !== undefined && !currentShift?.shift) || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
 
   const handleCompleteSale = async () => {
     if (blocked || submittingRef.current) return;
@@ -699,8 +699,8 @@ export const POSPage: React.FC = () => {
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
               {L(
-                'تنبيه: لا يوجد شيفت مفتوح حالياً لهذا الفرع — المبيعات لن تُحسب في تقفيل الدرج.',
-                'Warning: No open shift for this branch — sales will not appear in shift drawer closing.'
+                'لا يمكن إصدار فواتير قبل فتح شيفت لهذا الفرع. افتح الشيفت أولاً ثم أكمل البيع.',
+                'Sales are blocked until this branch has an open shift. Open a shift before checkout.'
               )}
             </span>
           </div>
