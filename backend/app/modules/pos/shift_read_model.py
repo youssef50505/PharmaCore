@@ -23,7 +23,7 @@ from app.models import (
 )
 from app.shared.services import D, money_float, money_round
 
-CASH_OUT_CATEGORIES = {"utilities", "maintenance", "other", "rent", "marketing", "supplies", "transport"}
+CASH_OUT_CATEGORIES = {"utilities", "maintenance", "other", "rent", "marketing", "supplies", "transport", "purchases", "hawader"}
 CORRECTION_TYPES = {"cash_adjustment", "drawer_short", "drawer_over", "other"}
 DEFAULT_CASH_OUT_THRESHOLD = "200"
 
