@@ -5,6 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { NotificationItem } from '@/shared/types';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { localizeDigits } from '@/shared/i18n/i18n';
 
 export const NotificationsPage: React.FC = () => {
   const { lang, pick, refreshGlobal, notify, branches } = useApp();
@@ -269,8 +270,8 @@ export const NotificationsPage: React.FC = () => {
               <div className="flex items-start gap-3">
                 <Icon className="w-5 h-5 mt-0.5 shrink-0" />
                 <div>
-                  <div className="font-bold text-sm">{pick(n.title_en, n.title_ar)}</div>
-                  <div className="text-xs opacity-90 mt-0.5">{pick(n.message_en, n.message_ar)}</div>
+                  <div className="font-bold text-sm">{localizeDigits(pick(n.title_en, n.title_ar), lang)}</div>
+                  <div className="text-xs opacity-90 mt-0.5">{localizeDigits(pick(n.message_en, n.message_ar), lang)}</div>
                   <div className="text-[11px] opacity-60 mt-1.5">
                     {catLabel(n.category)} • <span title={new Date(n.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB')}>{relTime(n.created_at)}</span>
                   </div>
