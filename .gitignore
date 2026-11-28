@@ -56,3 +56,7 @@ frontend/qa-shots/
 backend/data/
 backend/backups/
 coverage/
+frontend/tsconfig.tsbuildinfo
+backend/.venv/
+desktop/release/
+desktop/sidecar-dist/
