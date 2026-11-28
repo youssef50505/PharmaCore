@@ -146,10 +146,41 @@ export const SettingsPage: React.FC = () => {
     catch (err: any) { notify(err.message, 'error'); }
   });
 
+  const [section, setSection] = useState<'all' | 'appearance' | 'pharmacy' | 'rules' | 'drivers' | 'desktop'>('all');
+  const show = (id: 'appearance' | 'pharmacy' | 'rules' | 'drivers' | 'desktop') => section === 'all' || section === id;
+
   const setField = (k: string, v: string) => setSettings((prev) => ({ ...prev, [k]: v }));
 
   return (
     <div className="space-y-6 max-w-5xl w-full">
+      {/* Quick Section Filter Tabs (default = All so every section is immediately accessible) */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-2 flex flex-wrap gap-1.5" role="tablist" aria-label={lang === 'ar' ? 'أقسام الإعدادات' : 'Settings sections'}>
+        {([
+          { id: 'all', ar: 'عرض الكل', en: 'All Settings' },
+          { id: 'appearance', ar: 'المظهر والألوان', en: 'Appearance' },
+          { id: 'pharmacy', ar: 'بيانات الصيدلية', en: 'Pharmacy Profile' },
+          { id: 'rules', ar: 'التنبيهات والصلاحيات', en: 'Alerts & Roles' },
+          { id: 'drivers', ar: 'مندوبو التوصيل', en: 'Drivers' },
+          { id: 'desktop', ar: 'الديسك توب والطابعة', en: 'Desktop & Printer' },
+        ] as const).map((tabItem) => (
+          <button
+            key={tabItem.id}
+            type="button"
+            role="tab"
+            aria-selected={section === tabItem.id}
+            onClick={() => setSection(tabItem.id)}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+              section === tabItem.id
+                ? 'bg-teal-700 text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            {lang === 'ar' ? tabItem.ar : tabItem.en}
+          </button>
+        ))}
+      </div>
+
+      {show('appearance') && (
       <div className="bg-white rounded-2xl border border-slate-200 p-6">
         <div className="mb-4">
           <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'المظهر والسمة الإكلينيكية' : 'Appearance & Clinical Theme'}</h3>
@@ -238,7 +269,9 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       </div>
+      )}
 
+      {show('pharmacy') && (
       <div className="bg-white rounded-2xl border border-slate-200 p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div>
@@ -355,7 +388,8 @@ export const SettingsPage: React.FC = () => {
           )}
         </form>
       </div>
-      {user?.role === 'admin' && (
+      )}
+      {show('rules') && user?.role === 'admin' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6">
           <h3 className="font-bold text-slate-900 mb-1">{lang === 'ar' ? 'قواعد التنبيهات' : 'Alert Rules'}</h3>
           <p className="text-xs text-slate-500 mb-4">
@@ -411,14 +445,14 @@ export const SettingsPage: React.FC = () => {
             type="button"
             onClick={saveAlertRules}
             disabled={!loaded}
-            className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed\"
+            className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <Save className="w-4 h-4" />
             {lang === 'ar' ? 'حفظ قواعد التنبيهات' : 'Save alert rules'}
           </button>
         </div>
       )}
-      {user?.role === 'admin' && matrix && (
+      {show('rules') && user?.role === 'admin' && matrix && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6">
           <div className="flex items-center gap-2 mb-1">
             <ShieldCheck className="w-5 h-5 text-teal-700" />
@@ -453,7 +487,7 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       )}
-      {user?.role === 'admin' && (
+      {show('rules') && user?.role === 'admin' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6">
           <h3 className="font-bold text-slate-900 mb-1">{lang === 'ar' ? 'الجهاز المشترك (الحضور من تسجيل الدخول)' : 'Shared Device (Session Attendance)'}</h3>
           <p className="text-xs text-slate-500 mb-4">
@@ -496,14 +530,14 @@ export const SettingsPage: React.FC = () => {
             type="button"
             onClick={saveSharedDevice}
             disabled={!loaded}
-            className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed\"
+            className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <Save className="w-4 h-4" />
             {lang === 'ar' ? 'حفظ إعدادات الجهاز المشترك' : 'Save shared device settings'}
           </button>
         </div>
       )}
-      {user?.role === 'admin' && demoMode && (
+      {show('rules') && user?.role === 'admin' && demoMode && (
         <div className="bg-white rounded-2xl border border-red-200 p-6">
           <h3 className="font-bold text-red-700 mb-1">{lang === 'ar' ? 'بيانات العرض التجريبي' : 'Demo data'}</h3>
           <p className="text-xs text-slate-500 mb-4">{lang === 'ar'
@@ -515,6 +549,7 @@ export const SettingsPage: React.FC = () => {
           </button>
         </div>
       )}
+      {show('drivers') && (
       <div className="bg-white rounded-2xl border border-slate-200 p-6">
         <h3 className="font-bold text-slate-900 mb-1">
           {lang === 'ar' ? 'سواقين التوصيل' : 'Delivery Drivers'}
@@ -572,9 +607,10 @@ export const SettingsPage: React.FC = () => {
           ))}
         </div>
       </div>
+      )}
 
       {/* Commercial Desktop Control Center (only shown inside Electron Desktop) */}
-      <DesktopControlPanel />
+      {show('desktop') && <DesktopControlPanel />}
     </div>
   );
 };

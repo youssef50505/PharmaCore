@@ -129,7 +129,7 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
       key: 'logs',
       title: ar ? 'شكل سجل السيرفر' : 'Server log format',
       value: data.log_format === 'json' ? 'JSON' : (ar ? 'نص عادي' : 'Plain text'),
-      note: ar ? 'PHARMACORE_LOG_FORMAT=json للتجميع في أدوات المراقبة' : 'Set PHARMACORE_LOG_FORMAT=json for log shippers',
+      note: ar ? 'سجل نصي قياسي لتسهيل المراجعة والدعم الفني' : 'Standard readable log format for support & diagnostics',
       tone: 'neutral',
     },
   ] : [];

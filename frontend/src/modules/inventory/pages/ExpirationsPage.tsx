@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { CalendarX2, AlertTriangle, CheckCircle2, Trash2, Undo2, FileDown } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CalendarX2, AlertTriangle, CheckCircle2, Trash2, Undo2, FileDown, Search } from 'lucide-react';
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
@@ -9,6 +9,7 @@ export const ExpirationsPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify } = useApp();
   const [data, setData] = useState<any>(null);
   const [bucket, setBucket] = useState<'expired' | 'critical_30' | 'warning_90' | 'safe'>('expired');
+  const [search, setSearch] = useState('');
 
   const guard = useSubmitGuard();
   const nextSignal = useAbortSignal();
@@ -49,7 +50,17 @@ export const ExpirationsPage: React.FC = () => {
   };
 
   const c = data?.counts || {};
-  const list = data?.buckets?.[bucket] || [];
+  const list = useMemo(() => {
+    const raw = data?.buckets?.[bucket] || [];
+    const q = search.trim().toLowerCase();
+    if (!q) return raw;
+    return raw.filter(
+      (b: any) =>
+        String(b.medicine_name_en || '').toLowerCase().includes(q) ||
+        String(b.medicine_name_ar || '').toLowerCase().includes(q) ||
+        String(b.batch_number || '').toLowerCase().includes(q)
+    );
+  }, [data, bucket, search]);
 
   return (
     <div className="space-y-5">
@@ -111,10 +122,15 @@ export const ExpirationsPage: React.FC = () => {
 
       {/* Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs text-slate-500 flex-1 min-w-[220px]">
-          {lang === 'ar'
-            ? 'النظام يطبق قاعدة FEFO تلقائياً في الكاشير ويمنع بيع أي تشغيلة منتهية الصلاحية.'
-            : 'FEFO (First Expired, First Out) is strictly enforced at POS; expired batches cannot be sold.'}
+        <div className="relative flex-1 min-w-[220px] max-w-md">
+          <Search className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={lang === 'ar' ? 'بحث في التشغيلات بالاسم أو رقم التشغيلة...' : 'Search batches by medicine or batch #...'}
+            className="w-full ps-9 pe-3 py-2 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-teal-600"
+          />
         </div>
         <button
           onClick={() => apiDownload('/api/reports/export?report_type=expired&fmt=pdf', 'expiration_report.pdf')}
@@ -146,8 +162,15 @@ export const ExpirationsPage: React.FC = () => {
                 <td className="px-2.5 xl:px-4 py-3 text-xs text-slate-600">{pick(b.branch_name_en, b.branch_name_ar)}</td>
                 <td className="px-2.5 xl:px-4 py-3 font-mono text-xs whitespace-nowrap">{b.batch_number}</td>
                 <td className="px-2.5 xl:px-4 py-3 text-xs whitespace-nowrap">
-                  <span className={`font-bold ${b.days_left <= 0 ? 'text-rose-600' : b.days_left <= 30 ? 'text-amber-700' : 'text-slate-700'}`} dir="ltr">
-                    {b.expiry_date} ({b.days_left <= 0 ? `${Math.abs(b.days_left)}d ago` : `${b.days_left}d left`})
+                  <span className={`font-bold ${b.days_left <= 0 ? 'text-rose-600' : b.days_left <= 30 ? 'text-amber-700' : 'text-slate-700'}`}>
+                    <span dir="ltr">{b.expiry_date}</span>{' '}
+                    ({b.days_left <= 0
+                      ? lang === 'ar'
+                        ? `منذ ${Math.abs(b.days_left)} يوم`
+                        : `${Math.abs(b.days_left)}d ago`
+                      : lang === 'ar'
+                        ? `باقي ${b.days_left} يوم`
+                        : `${b.days_left}d left`})
                   </span>
                 </td>
                 <td className="px-2.5 xl:px-4 py-3 text-center font-bold tabular-nums">{b.quantity}</td>

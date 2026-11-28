@@ -129,11 +129,39 @@ export const FinancePage: React.FC = () => {
   const methodLabel: Record<string, [string, string]> = { cash: ['Cash', 'كاش'], bank_transfer: ['Bank transfer', 'تحويل بنكي'], instapay: ['InstaPay', 'إنستاباي'], card: ['Card', 'كارت'], wallet: ['Wallet', 'محفظة'], credit: ['Credit', 'آجل'] };
   const lab = (m: Record<string, [string, string]>, k: string) => (m[k] ? tr(m[k][0], m[k][1]) : k);
 
+  const [view, setView] = useState<'all' | 'closing' | 'pnl' | 'expenses'>('all');
+  const showSec = (id: 'closing' | 'pnl' | 'expenses') => view === 'all' || view === id;
+
   return (
     <div className="space-y-6">
-      <DailyClosing />
+      {/* Quick View Tabs (defaults to All so all financial sections remain immediately accessible) */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-2 flex flex-wrap gap-1.5" role="tablist" aria-label={tr('Finance sections', 'أقسام الإدارة المالية')}>
+        {([
+          { id: 'all', ar: 'عرض الكل', en: 'Overview' },
+          { id: 'closing', ar: 'الإغلاق اليومي', en: 'Daily Closing' },
+          { id: 'pnl', ar: 'الأرباح والخسائر', en: 'P&L & Charts' },
+          { id: 'expenses', ar: 'المصروفات', en: 'Expenses' },
+        ] as const).map((tabItem) => (
+          <button
+            key={tabItem.id}
+            type="button"
+            role="tab"
+            aria-selected={view === tabItem.id}
+            onClick={() => setView(tabItem.id)}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+              view === tabItem.id ? 'bg-teal-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            {ar ? tabItem.ar : tabItem.en}
+          </button>
+        ))}
+      </div>
+
+      {showSec('closing') && <DailyClosing />}
       {err && <LoadError onRetry={retry} />}
       {!err && loading && !data && <SkeletonList label={ar ? 'جاري تحميل المالية' : 'Loading finance'} />}
+      {showSec('pnl') && (
+      <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
           {[7, 30, 90, 365].map((d) => (
@@ -236,10 +264,14 @@ export const FinancePage: React.FC = () => {
           </table>
         </div>
       )}
+      </>
+      )}
 
       {/* Charts + Add Expense */}
+      {(showSec('pnl') || showSec('expenses')) && (
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <div className="xl:col-span-2 bg-white rounded-2xl border border-slate-200 p-5">
+        {showSec('pnl') && (
+        <div className={`${showSec('expenses') ? 'xl:col-span-2' : 'xl:col-span-3'} bg-white rounded-2xl border border-slate-200 p-5`}>
           <h3 className="font-bold text-slate-900 mb-4">{lang === 'ar' ? 'المبيعات حسب طريقة الدفع' : 'Sales by payment method'}</h3>
           <div className="h-64" dir="ltr">
             <ResponsiveContainer width="100%" height="100%">
@@ -253,8 +285,10 @@ export const FinancePage: React.FC = () => {
             </ResponsiveContainer>
           </div>
         </div>
+        )}
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-5">
+        {showSec('expenses') && (
+        <div className={`${showSec('pnl') ? '' : 'xl:col-span-3 max-w-xl'} bg-white rounded-2xl border border-slate-200 p-5`}>
           <h3 className="font-bold text-slate-900 mb-3 flex items-center gap-2">
             <Plus className="w-4 h-4 text-teal-700" />
             {lang === 'ar' ? 'تسجيل مصروف جديد' : 'Record Operating Expense'}
@@ -285,9 +319,12 @@ export const FinancePage: React.FC = () => {
             </button>
           </form>
         </div>
+        )}
       </div>
+      )}
 
       {/* Expenses Ledger */}
+      {showSec('expenses') && (
       <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         <div className="p-4 border-b border-slate-100 flex flex-wrap items-center gap-2 text-sm">
           <span className="font-bold me-auto">{lang === 'ar' ? 'سجل المصروفات' : 'Expenses Ledger'}</span>
@@ -336,6 +373,7 @@ export const FinancePage: React.FC = () => {
           </tbody>
         </table>
       </div>
+      )}
     </div>
   );
 };

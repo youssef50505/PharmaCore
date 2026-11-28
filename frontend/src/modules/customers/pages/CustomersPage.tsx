@@ -121,9 +121,9 @@ export const CustomersPage: React.FC = () => {
                   <h3 className="font-bold text-slate-900">{(c.name_en || c.name_ar)}</h3>
                   <div className="text-xs font-mono text-slate-500 mt-0.5"><span className="inline-block px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 font-bold me-1.5">{c.code}</span>{c.phone}</div>
                 </div>
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold whitespace-nowrap shrink-0">
                   <Award className="w-3.5 h-3.5" />
-                  {c.loyalty_points} pts
+                  {c.loyalty_points} {lang === 'ar' ? 'نقطة' : 'pts'}
                 </span>
               </div>
               <div className="mt-2 flex items-start gap-1.5 text-xs font-semibold text-slate-700" dir="auto">
@@ -150,10 +150,16 @@ export const CustomersPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs gap-2">
               <div>
-                <div className="text-slate-400">{c.total_orders} orders • {money(c.total_spent)}</div>
-                {c.debt_balance > 0 && <div className="text-rose-600 font-bold">Debt: {money(c.debt_balance)}</div>}
+                <div className="text-slate-400">
+                  {c.total_orders} {lang === 'ar' ? 'فاتورة' : 'orders'} • {money(c.total_spent)}
+                </div>
+                {c.debt_balance > 0 && (
+                  <div className="text-rose-600 font-bold">
+                    {lang === 'ar' ? 'مديونية:' : 'Debt:'} {money(c.debt_balance)}
+                  </div>
+                )}
               </div>
               <button
                 onClick={() => openHistory(c)}
@@ -199,8 +205,10 @@ export const CustomersPage: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl w-full max-w-xl max-h-[80vh] overflow-y-auto p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold">{(historyCust.name_en || historyCust.name_ar)} — Purchases</h3>
-              <button onClick={() => setHistoryCust(null)}><X className="w-5 h-5" /></button>
+              <h3 className="font-bold">
+                {(historyCust.name_en || historyCust.name_ar)} — {lang === 'ar' ? 'سجل المشتريات' : 'Purchases'}
+              </h3>
+              <button onClick={() => setHistoryCust(null)} aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}><X className="w-5 h-5" /></button>
             </div>
             <div className="space-y-3">
               {purchases.map((p) => (

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCircle, ClipboardList } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCircle, ClipboardList, Search } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
@@ -11,6 +11,8 @@ export const InventoryPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify, setPage } = useApp();
   const [data, setData] = useState<any>(null);
   const [tab, setTab] = useState<'batches' | 'adjust' | 'stocktake' | 'reorder' | 'movements'>('batches');
+  const [batchSearch, setBatchSearch] = useState('');
+  const [batchStatusFilter, setBatchStatusFilter] = useState<'all' | 'active' | 'expired'>('all');
   const [shortageOpen, setShortageOpen] = useState(false);
   const [counts, setCounts] = useState<Record<number, string>>({});
   const [adjForm, setAdjForm] = useState({
@@ -98,6 +100,30 @@ export const InventoryPage: React.FC = () => {
   };
 
   const val = data?.valuation || {};
+  const statusLabel = (s: string) => {
+    if (lang !== 'ar') return s;
+    const map: Record<string, string> = {
+      active: 'نشط',
+      expired: 'منتهي',
+      depleted: 'نفد',
+      disposed: 'مُعدَم',
+      returned: 'مرتجع',
+    };
+    return map[s] || s;
+  };
+  const filteredBatches = useMemo(() => {
+    const q = batchSearch.trim().toLowerCase();
+    return (data?.batches || []).filter((b: any) => {
+      if (batchStatusFilter !== 'all' && b.status !== batchStatusFilter) return false;
+      if (!q) return true;
+      return (
+        String(b.medicine_name_en || '').toLowerCase().includes(q) ||
+        String(b.medicine_name_ar || '').toLowerCase().includes(q) ||
+        String(b.batch_number || '').toLowerCase().includes(q) ||
+        String(b.barcode || '').toLowerCase().includes(q)
+      );
+    });
+  }, [data?.batches, batchSearch, batchStatusFilter]);
 
   return (
     <div className="space-y-5">
@@ -163,7 +189,38 @@ export const InventoryPage: React.FC = () => {
 
       {/* Tab Content */}
       {tab === 'batches' && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="p-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5 bg-slate-50/50">
+            <div className="relative flex-1 min-w-[200px] max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={batchSearch}
+                onChange={(e) => setBatchSearch(e.target.value)}
+                placeholder={lang === 'ar' ? 'بحث سريع بالدواء أو رقم التشغيلة...' : 'Filter by medicine or batch #...'}
+                className="w-full ps-9 pe-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-teal-600"
+              />
+            </div>
+            <div className="inline-flex rounded-xl bg-white border border-slate-200 p-0.5 text-xs font-bold">
+              {([
+                { id: 'all', ar: 'الكل', en: 'All' },
+                { id: 'active', ar: 'نشط', en: 'Active' },
+                { id: 'expired', ar: 'منتهي', en: 'Expired' },
+              ] as const).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setBatchStatusFilter(f.id)}
+                  className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                    batchStatusFilter === f.id ? 'bg-teal-700 text-white' : 'text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {lang === 'ar' ? f.ar : f.en}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
               <tr>
@@ -177,19 +234,22 @@ export const InventoryPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {(data?.batches || []).map((b: any) => (
+              {filteredBatches.map((b: any) => (
                 <tr key={b.id} className="hover:bg-slate-50">
                   <td className="px-4 py-3 font-semibold text-slate-900">{pick(b.medicine_name_en, b.medicine_name_ar)}</td>
                   <td className="px-4 py-3 text-xs text-slate-600">{pick(b.branch_name_en, b.branch_name_ar)}</td>
-                  <td className="px-4 py-3 font-mono text-xs">{b.batch_number}</td>
-                  <td className="px-4 py-3 text-xs">
-                    {b.expiry_date} <span className="text-slate-400">({b.days_left}d)</span>
+                  <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{b.batch_number}</td>
+                  <td className="px-4 py-3 text-xs whitespace-nowrap">
+                    <span dir="ltr">{b.expiry_date}</span>{' '}
+                    <span className="text-slate-400">
+                      ({lang === 'ar' ? `${b.days_left} يوم` : `${b.days_left}d`})
+                    </span>
                   </td>
-                  <td className="px-4 py-3 text-center font-bold">{b.quantity}</td>
-                  <td className="px-4 py-3 text-end text-xs font-semibold">{money(b.quantity * b.purchase_price)}</td>
+                  <td className="px-4 py-3 text-center font-bold tabular-nums">{b.quantity}</td>
+                  <td className="px-4 py-3 text-end text-xs font-semibold whitespace-nowrap tabular-nums">{money(b.quantity * b.purchase_price)}</td>
                   <td className="px-4 py-3 text-center">
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${
                         b.status === 'expired'
                           ? 'bg-rose-100 text-rose-700'
                           : b.status === 'active'
@@ -197,13 +257,21 @@ export const InventoryPage: React.FC = () => {
                           : 'bg-slate-100 text-slate-600'
                       }`}
                     >
-                      {b.status}
+                      {statusLabel(b.status)}
                     </span>
                   </td>
                 </tr>
               ))}
+              {filteredBatches.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-400">
+                    {lang === 'ar' ? 'لا توجد تشغيلات مطابقة للبحث' : 'No matching batches found.'}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 

@@ -301,8 +301,51 @@ export const SuppliersPage: React.FC = () => {
     });
   };
 
+  const totalPayables = suppliers.reduce((sum, s) => sum + Number(s.balance_due || 0), 0);
+  const pendingOrdersCount = orders.filter((o) => o.status !== 'received' && o.status !== 'cancelled').length;
+  const pendingOrdersValue = orders
+    .filter((o) => o.status !== 'received' && o.status !== 'cancelled')
+    .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+
   return (
     <div className="space-y-5">
+      {/* Purchasing KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
+          <div className="text-xs font-semibold text-slate-500">
+            {lang === 'ar' ? 'إجمالي مديونية الموردين' : 'Total Supplier Payables'}
+          </div>
+          <div className={`text-xl xl:text-2xl font-extrabold mt-1 tabular-nums whitespace-nowrap ${totalPayables > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+            {money(totalPayables)}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            {lang === 'ar' ? `على ${formatNum(suppliers.filter((s) => Number(s.balance_due || 0) > 0).length, lang)} مورد` : `Across ${formatNum(suppliers.filter((s) => Number(s.balance_due || 0) > 0).length, lang)} suppliers`}
+          </div>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
+          <div className="text-xs font-semibold text-slate-500">
+            {lang === 'ar' ? 'أوامر شراء قيد الانتظار' : 'Pending Purchase Orders'}
+          </div>
+          <div className="text-xl xl:text-2xl font-extrabold text-amber-700 mt-1 tabular-nums">
+            {formatNum(pendingOrdersCount, lang)}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums whitespace-nowrap">
+            {lang === 'ar' ? 'القيمة:' : 'Value:'} {money(pendingOrdersValue)}
+          </div>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
+          <div className="text-xs font-semibold text-slate-500">
+            {lang === 'ar' ? 'الموردون النشطون' : 'Active Suppliers'}
+          </div>
+          <div className="text-xl xl:text-2xl font-extrabold text-teal-700 mt-1 tabular-nums">
+            {formatNum(suppliers.length, lang)}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            {lang === 'ar' ? `${formatNum(orders.length, lang)} أمر شراء مسجل` : `${formatNum(orders.length, lang)} total orders`}
+          </div>
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
           <button

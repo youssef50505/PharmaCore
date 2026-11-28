@@ -841,14 +841,16 @@ export const POSPage: React.FC = () => {
               placeholder={L('التليفون', 'Phone')}
               className="w-32 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs read-only:bg-slate-50"
             />
-            <input
-              value={addr}
-              maxLength={250}
-              onChange={(e) => setAddr(e.target.value)}
-              dir="auto"
-              placeholder={L('العنوان (إلزامي للعميل المسجل)', 'Address (required for registered customer)')}
-              className={`w-72 px-2 py-1 rounded-lg border bg-white text-xs ${selectedCustomer && !addr.trim() ? 'border-rose-400' : 'border-slate-200'}`}
-            />
+            {(orderType === 'delivery' || !!selectedCustomer) && (
+              <input
+                value={addr}
+                maxLength={250}
+                onChange={(e) => setAddr(e.target.value)}
+                dir="auto"
+                placeholder={L('العنوان (إلزامي للعميل المسجل)', 'Address (required for registered customer)')}
+                className={`w-full sm:w-72 px-2 py-1 rounded-lg border bg-white text-xs ${selectedCustomer && !addr.trim() ? 'border-rose-400' : 'border-slate-200'}`}
+              />
+            )}
             <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs font-bold" role="group" aria-label={pick('order type', 'نوع الطلب')}>
               <button type="button" onClick={() => setOrderType('pickup')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'pickup' ? 'bg-teal-700 text-white' : 'bg-white text-slate-600'}`}>{L('استلام من الصيدلية', 'Pickup')}</button>
               <button type="button" onClick={() => setOrderType('delivery')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'delivery' ? 'bg-amber-600 text-white' : 'bg-white text-slate-600'}`}>{L('توصيل (Alt+D)', 'Delivery (Alt+D)')}</button>
