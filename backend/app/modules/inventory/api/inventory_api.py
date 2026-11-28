@@ -1,6 +1,7 @@
 """HTTP routes only: the logic lives in `app.modules.inventory.stock_service`."""
 
 from typing import List, Optional
+from app.shared.pagination import MAX_LIMIT
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 from app.core.access import require_page
