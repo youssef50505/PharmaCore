@@ -1,11 +1,12 @@
 """Quick user switch for a shared pharmacy computer: PIN storage and switching without leaving the app."""
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.modules.auth import session_hooks
+from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK, get_db
 from app.models import Notification, User
 from app.core.permissions import is_owner, permissions_for
@@ -90,10 +91,10 @@ def set_pin(payload: PinSet, request: Request, db: Session = Depends(get_db), cu
         record_failed_login(key)
         log_audit(db, "PIN_CHANGE_FAILED", "user", str(current_user.id), "Wrong password while setting a PIN.", user=current_user, severity="warning", request=request)
         db.commit()
-        raise HTTPException(status_code=400, detail="Current password is wrong.")
+        raise ApiError(400, "current_password_wrong", "Current password is wrong.")
     clear_failed_logins(key)
     if not PIN_RE.match(payload.pin) or _weak_pin(payload.pin):
-        raise HTTPException(status_code=400, detail="PIN must be 4 to 8 digits and not obvious (1234, 0000).")
+        raise ApiError(400, "pin_invalid", "PIN must be 4 to 8 digits and not obvious (1234, 0000).")
     current_user.pin_hash = hash_password(payload.pin)
     current_user.pin_set_at = clock.now()
     clear_failed_logins(f"pin:{current_user.id}")
@@ -106,10 +107,10 @@ def set_pin(payload: PinSet, request: Request, db: Session = Depends(get_db), cu
 def reset_pin(user_id: int, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Owner clears an employee PIN (forgotten or suspected)."""
     if current_user.role != "admin":
-        raise HTTPException(status_code=403, detail="Only the owner can reset a PIN.")
+        raise ApiError(403, "owner_only", "Only the owner can reset a PIN.")
     target = db.query(User).filter(User.id == user_id).first()
     if not target:
-        raise HTTPException(status_code=404, detail="User not found.")
+        raise ApiError(404, "user_not_found", "User not found.")
     target.pin_hash = ""
     target.pin_set_at = None
     clear_failed_logins(f"pin:{target.id}")
@@ -162,10 +163,10 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
             ))
         db.commit()
         # 403, not 401: a 401 would make the browser drop the CURRENT user's session.
-        raise HTTPException(status_code=403, detail="Wrong PIN or password.")
+        raise ApiError(403, "pin_or_password_wrong", "Wrong PIN or password.")
 
     if target and target.id == current_user.id:
-        raise HTTPException(status_code=400, detail="You are already signed in as this user.")
+        raise ApiError(400, "already_signed_in", "You are already signed in as this user.")
     if not target or not target.is_active:
         return fail("unknown or inactive user")
     if not is_owner(current_user) and not is_owner(target) and target.branch_id != current_user.branch_id:
@@ -173,7 +174,7 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
         return fail("user of another branch")
     tap = payload.pin is None and payload.password is None
     if tap and _needs_credential(db, target):
-        raise HTTPException(status_code=400, detail="PIN or password required.")
+        raise ApiError(400, "pin_or_password_required", "PIN or password required.")
     if payload.password is not None and payload.pin is None and _pin_required(db) and target.pin_hash:
         return fail("password used while a PIN is required")
     if tap:

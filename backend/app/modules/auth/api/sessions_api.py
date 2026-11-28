@@ -2,10 +2,11 @@
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK, get_db
 from app.models import User, WorkSession
 from app.core.permissions import permissions_for
@@ -79,7 +80,7 @@ def logout(request: Request, db: Session = Depends(get_db)):
     """Ends the caller's work session. Accepts a token whose session already ended (second call is a no-op)."""
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("bearer "):
-        raise HTTPException(status_code=401, detail="Authentication required.")
+        raise ApiError(401, "authentication_required", "Authentication required.")
     payload = decode_token(auth[7:].strip())
     revoke_token(payload)  # this token is dead from now on; other devices keep theirs
     sid = payload.get("sid")
@@ -107,7 +108,7 @@ def heartbeat(request: Request, db: Session = Depends(get_db), current_user: Use
 def lock(payload: LockIn, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     s = _my_session(db, request, current_user)
     if s is None:
-        raise HTTPException(status_code=409, detail="no_session")
+        raise ApiError(409, "no_session", "no_session")
     cfg = session_settings(db)
     now = clock.now()
     counted = now
@@ -123,26 +124,26 @@ def unlock(payload: UnlockIn, request: Request, db: Session = Depends(get_db)):
     """The same person unlocks with a locked (or closed) session's token + password/PIN and gets a new session."""
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("bearer "):
-        raise HTTPException(status_code=401, detail="Authentication required.")
+        raise ApiError(401, "authentication_required", "Authentication required.")
     tok = decode_token(auth[7:].strip())
     if is_token_revoked(tok, db):
-        raise HTTPException(status_code=401, detail="session_closed")
+        raise ApiError(401, "session_closed", "session_closed")
     user = db.query(User).filter(User.id == int(tok.get("sub") or 0), User.is_active == True).first()  # noqa: E712
     if not user:
-        raise HTTPException(status_code=401, detail="User account not found or deactivated.")
+        raise ApiError(401, "user_inactive", "User account not found or deactivated.")
     if payload.username and payload.username.strip().lower() != user.username.lower():
         log_audit(db, "SESSION_UNLOCK_DENIED", "user", str(user.id), f"Unlock attempted as '{payload.username}' on {user.username}'s lock screen.", user=user, severity="warning", request=request)
         db.commit()
-        raise HTTPException(status_code=403, detail="Only the person who locked it can unlock it. Use switch user.")
+        raise ApiError(403, "unlock_forbidden", "Only the person who locked it can unlock it. Use switch user.")
     if int(tok.get("tv") or 0) != int(user.token_version or 0):
-        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+        raise ApiError(401, "session_expired", "Session expired. Please sign in again.")
     keys = login_keys(user.username, request)
     check_login_throttles(keys)
     if not verify_session_credential(db, user, payload.password, payload.pin):
         record_failed_logins(keys)
         log_audit(db, "LOGIN_FAILED", "user", str(user.id), f"Failed unlock for {user.username}.", user=user, severity="warning", request=request)
         db.commit()
-        raise HTTPException(status_code=401, detail="Invalid credentials.")
+        raise ApiError(401, "invalid_credentials", "Invalid credentials.")
     clear_login_throttles(keys)
     with WRITE_LOCK:
         s = open_session(db, user, device_id_of(request), "unlock", request=request)

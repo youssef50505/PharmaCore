@@ -133,8 +133,8 @@ class EnvelopeOverHttpTests(unittest.TestCase):
         self.assertTrue(body["errors"])
         self.assertIn("field", body["errors"][0])
 
-    def test_wrong_password_is_a_plain_status_code(self):
-        self._check(self.c.post("/api/auth/login", json={"username": "admin", "password": "nope-nope"}), 401, "unauthorized")
+    def test_wrong_password_has_its_own_code(self):
+        self._check(self.c.post("/api/auth/login", json={"username": "admin", "password": "nope-nope"}), 401, "invalid_credentials")
 
     def test_service_raises_explicit_codes(self):
         body = self._check(self.c.post("/api/shifts/999999/close", json={"counted_cash": 1}, headers=self.h), 404, "shift_not_found")
