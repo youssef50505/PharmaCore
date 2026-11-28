@@ -206,7 +206,7 @@ export const SettingsPage: React.FC = () => {
             </div>
             <div className="flex items-center gap-1 shrink-0" aria-hidden="true">
               <span className="w-3.5 h-3.5 rounded-full bg-[#091318] border border-[#223642]" />
-              <span className="w-3.5 h-3.5 rounded-full bg-[#149689]" />
+              <span className="w-3.5 h-3.5 rounded-full bg-teal-500" />
             </div>
           </button>
         </div>
