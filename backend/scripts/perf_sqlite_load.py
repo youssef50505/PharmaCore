@@ -125,6 +125,9 @@ logging.disable(logging.INFO)
 c = TestClient(app)
 r = c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
 h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+opened = c.post("/api/shifts/open", headers=h, json={"branch_id": branches[0], "opening_cash": 0})
+if opened.status_code != 200:
+    raise SystemExit(f"could not open the benchmark drawer: {opened.status_code} {opened.text}")
 paths = [
     "/api/dashboard/summary", "/api/kpi/owner", "/api/kpi/owner-digest", "/api/finance/summary",
     "/api/finance/daily-closing", "/api/reports/profit-loss", "/api/reports/product-movement",
