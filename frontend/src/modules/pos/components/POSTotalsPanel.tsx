@@ -1,0 +1,156 @@
+import React from 'react';
+import { CheckCircle2, Loader2 } from 'lucide-react';
+import { useApp } from '@/shared/state/AppContext';
+import { formatPct } from '@/shared/i18n/i18n';
+import { WALLET_FEE_PCT } from '@/modules/pos/lib/posMath';
+
+export type Pay = 'cash' | 'card' | 'instapay' | 'wallet';
+export const PAY_LABELS: Record<Pay, { ar: string; en: string }> = {
+  cash: { ar: 'نقدي', en: 'Cash' },
+  card: { ar: 'فيزا', en: 'Visa' },
+  instapay: { ar: 'إنستاباي', en: 'InstaPay' },
+  wallet: { ar: 'فودافون / أورانج كاش', en: 'Vodafone / Orange Cash' },
+};
+
+interface Props {
+  cap: number;
+  invoiceDiscount: number;
+  setInvoiceDiscount: (v: number) => void;
+  overCap: boolean;
+  overSubtotal: boolean;
+  discountPct: number;
+  selectedCustomer: { loyalty_points: number } | null | undefined;
+  redeemPoints: number;
+  setRedeemPoints: (v: number) => void;
+  paymentMethod: Pay;
+  setPaymentMethod: (p: Pay) => void;
+  amountPaid: string;
+  setAmountPaid: (v: string) => void;
+  paidRef: React.RefObject<HTMLInputElement | null>;
+  hasCart: boolean;
+  amountDue: number;
+  changeDue: number;
+  underpaid: boolean;
+  diff: number;
+  grossSubtotal: number;
+  lineDiscounts: number;
+  loyaltyDiscount: number;
+  walletFee: number;
+  blocked: boolean;
+  submitting: boolean;
+  onComplete: () => void;
+}
+
+/** Discount, payment method and totals panels plus the Complete Sale button (F9). Pure view: all state lives in POSPage. */
+export const POSTotalsPanel: React.FC<Props> = ({
+  cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, blocked, submitting, onComplete,
+}) => {
+  const { lang, t, money } = useApp();
+  const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+  return (
+  <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+      <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الخصم', 'Discount')}</div>
+      <div className="p-3 space-y-2.5 text-xs">
+        <div>
+          <label className="text-[11px] font-semibold text-slate-500">{t('discount')} (EGP) — {L('الحد الأقصى', 'max')} {formatPct(cap, lang)}</label>
+          <input
+            type="number"
+            min={0}
+            step="0.5"
+            value={invoiceDiscount}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => setInvoiceDiscount(Math.max(0, Number(e.target.value)))}
+            className={`w-full mt-1 px-2.5 py-2 rounded-xl border bg-white text-xs ${overCap || overSubtotal ? 'border-rose-400' : 'border-slate-200'}`}
+          />
+          {(overCap || overSubtotal) && (
+            <div className="mt-1 text-[11px] font-semibold text-rose-600">
+              {overSubtotal
+                ? L('الخصم أكبر من قيمة الفاتورة', 'Discount is bigger than the invoice')
+                : L(`الخصم ${formatPct(discountPct, lang)} أعلى من المسموح (${formatPct(cap, lang)}). محتاج موافقة صيدلي/مدير.`, `Discount ${formatPct(discountPct, lang)} is above your limit (${formatPct(cap, lang)}). A pharmacist/manager must approve.`)}
+            </div>
+          )}
+        </div>
+        {selectedCustomer && selectedCustomer.loyalty_points > 0 && (
+          <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-teal-50 border border-teal-200">
+            <span className="text-teal-800 font-semibold">{L(`نقاط الولاء: ${selectedCustomer.loyalty_points}`, `Loyalty: ${selectedCustomer.loyalty_points} pts`)}</span>
+            <input
+              type="number"
+              min={0}
+              max={selectedCustomer.loyalty_points}
+              value={redeemPoints}
+              onChange={(e) => setRedeemPoints(Math.min(selectedCustomer.loyalty_points, Math.max(0, Number(e.target.value))))}
+              className="w-20 px-2 py-1 rounded-lg border border-teal-300 bg-white text-xs"
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  
+    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+      <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('تفاصيل الدفع', 'Payment')}</div>
+      <div className="p-3 space-y-2.5">
+        <div className="grid grid-cols-4 gap-1.5">
+          {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => (
+            <button
+              key={pm}
+              type="button"
+              onClick={() => setPaymentMethod(pm)}
+              className={`py-2 px-1 leading-tight rounded-lg text-[11px] font-bold border transition cursor-pointer ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+            >
+              {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
+            </button>
+          ))}
+        </div>
+        <div>
+          <label className="text-[11px] font-semibold text-slate-500">{t('amountPaid')} (F4)</label>
+          <input
+            ref={paidRef}
+            type="number"
+            min={0}
+            step="0.5"
+            value={amountPaid}
+            placeholder={hasCart ? String(amountDue) : ''}
+            onChange={(e) => setAmountPaid(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') onComplete(); }}
+            className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-lg font-extrabold text-emerald-700"
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-end">
+            <div className="text-[11px] text-slate-500">{t('changeDue')}</div>
+            <div className="text-lg font-extrabold text-emerald-700">{hasCart ? money(changeDue) : '—'}</div>
+          </div>
+          <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-end">
+            <div className="text-[11px] text-slate-500">{L('المتبقي', 'Remaining')}</div>
+            <div className="text-lg font-extrabold text-rose-700">{hasCart ? money(underpaid ? -diff : 0) : '—'}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  
+    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col">
+      <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الإجماليات', 'Totals')}</div>
+      <div className="p-3 space-y-1.5 text-xs flex-1">
+        <div className="flex justify-between text-slate-600"><span>{L('الإجمالي', 'Gross total')}</span><span>{money(grossSubtotal)}</span></div>
+        <div className="flex justify-between text-slate-600"><span>{L('الضريبة', 'Tax')} (0%)</span><span>{money(0)}</span></div>
+        <div className="flex justify-between text-emerald-700 font-semibold"><span>{t('discount')}</span><span>-{money(lineDiscounts + invoiceDiscount + loyaltyDiscount)}</span></div>
+        {walletFee > 0 && (
+          <div className="flex justify-between text-amber-700 font-semibold"><span>{L(`رسوم المحفظة (${formatPct(WALLET_FEE_PCT, lang)})`, `Wallet fee (${formatPct(WALLET_FEE_PCT, lang)})`)}</span><span>+{money(walletFee)}</span></div>
+        )}
+        <div className="flex justify-between text-base font-extrabold text-slate-900 pt-1.5 border-t border-slate-200">
+          <span>{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</span><span className="text-teal-700">{money(amountDue)}</span>
+        </div>
+      </div>
+      <button
+        disabled={blocked}
+        onClick={onComplete}
+        className="m-3 mt-0 py-3.5 rounded-2xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition cursor-pointer"
+      >
+        {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+        {submitting ? L('جاري الحفظ...', 'Saving...') : `${t('completeSale')} (F9)`}
+      </button>
+    </div>
+  </div>
+  );
+};
