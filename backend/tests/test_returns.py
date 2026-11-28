@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 
+from datetime import timedelta
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_returns_"))
@@ -131,41 +132,104 @@ class ReturnTests(unittest.TestCase):
         self.assertEqual(self.call("delivery", "GET", "/api/returns").status_code, 403)
 
     def test_return_invoice_without_old_sale(self):
-        # an open shift so the drawer is counted
+        # An open shift so the drawer is counted.
         if self.call("admin", "GET", "/api/shifts/current").json().get("shift") is None:
             self.assertEqual(self.call("shift_manager", "POST", "/api/shifts/open", {"opening_cash": 100}).status_code, 200)
-        before = self.call("admin", "GET", "/api/shifts/current").json()["shift"]["figures"]["expected_cash"]
+
+        # Isolate this test from seed sales: this medicine has exactly one eligible batch.
         db = SessionLocal()
         try:
-            b = (db.query(MedicineBatch).join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-                 .filter(MedicineBatch.branch_id == self.branch, MedicineBatch.status == "active",
-                         MedicineBatch.expiry_date > clock_today()).first())
-            med_id, batch_id, qty0 = b.medicine_id, b.id, b.quantity
-            price = db.query(Medicine).filter(Medicine.id == med_id).first().selling_price
+            med = Medicine(
+                name_en="No Invoice Return Test", name_ar="اختبار مرتجع بدون فاتورة",
+                barcode="RET-NOINVOICE-001", purchase_price=10.0, selling_price=20.0,
+                min_stock=0, requires_prescription=False, strips_per_box=1, tablets_per_strip=10,
+            )
+            db.add(med)
+            db.flush()
+            batch = MedicineBatch(
+                medicine_id=med.id, branch_id=self.branch, batch_number="RET-CAP-001",
+                expiry_date=clock_today() + timedelta(days=300), quantity=50, initial_quantity=50,
+                loose_units=0, purchase_price=10.0, status="active",
+            )
+            db.add(batch)
+            db.commit()
+            med_id, batch_id, initial_qty = med.id, batch.id, batch.quantity
+            price = med.selling_price
         finally:
             db.close()
-        body = {"items": [{"medicine_id": med_id, "quantity": 2, "batch_id": batch_id}], "refund_method": "cash", "reason": "customer came back"}
-        self.assertEqual(self.call("delivery", "POST", "/api/returns", body).status_code, 403)
+
+        sale_body = {
+            "branch_id": self.branch,
+            "items": [{"medicine_id": med_id, "quantity": 2, "unit": "box"}],
+            "payment_method": "cash",
+            "amount_paid": 100000,
+        }
+        sale = self.call("assistant", "POST", "/api/sales", sale_body)
+        self.assertEqual(sale.status_code, 200, sale.text)
+        self.assertEqual(self.batch_qty(batch_id), initial_qty - 2)
+
+        before = self.call("admin", "GET", "/api/shifts/current").json()["shift"]["figures"]["expected_cash"]
+        body = {
+            "items": [{"medicine_id": med_id, "quantity": 2, "batch_id": batch_id}],
+            "refund_method": "cash",
+            "reason": "customer came back",
+        }
+        too_many = {
+            "items": [{"medicine_id": med_id, "quantity": 3, "batch_id": batch_id}],
+            "refund_method": "cash",
+        }
+        self.assertEqual(self.call("assistant", "POST", "/api/returns", too_many).status_code, 400)
+        self.assertEqual(self.batch_qty(batch_id), initial_qty - 2)
+
         r = self.call("assistant", "POST", "/api/returns", body)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertAlmostEqual(r.json()["refund_amount"], round(price * 2, 2), places=2)
         self.assertIsNone(r.json()["sale_id"])
-        self.assertEqual(self.batch_qty(batch_id), qty0 + 2)
+        self.assertEqual(self.batch_qty(batch_id), initial_qty)
         after = self.call("admin", "GET", "/api/shifts/current").json()["shift"]["figures"]["expected_cash"]
         self.assertAlmostEqual(after, before - round(price * 2, 2), places=2)
-        # the assistant cannot change the price, the pharmacist can
+
+        # The same sold quantity cannot be refunded again through another invoice-less request.
+        repeated = self.call("assistant", "POST", "/api/returns", {
+            "items": [{"medicine_id": med_id, "quantity": 1, "batch_id": batch_id}],
+            "refund_method": "cash",
+        })
+        self.assertEqual(repeated.status_code, 400)
+
+        # A later sale adds one unit of return capacity; assistant still cannot alter the price.
+        one_more_sale = self.call("assistant", "POST", "/api/sales", {
+            "branch_id": self.branch,
+            "items": [{"medicine_id": med_id, "quantity": 1, "unit": "box"}],
+            "payment_method": "cash",
+            "amount_paid": 100000,
+        })
+        self.assertEqual(one_more_sale.status_code, 200, one_more_sale.text)
         cheap = {"items": [{"medicine_id": med_id, "quantity": 1, "batch_id": batch_id, "unit_price": 0.5}]}
         self.assertEqual(self.call("assistant", "POST", "/api/returns", cheap).status_code, 403)
         r = self.call("pharmacist", "POST", "/api/returns", cheap)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertAlmostEqual(r.json()["refund_amount"], 0.5, places=2)
-        # expired stock and a new batch without expiry are refused, a new batch with expiry works
+
+        # Expired stock is rejected before any quantity is accepted.
         old = {"items": [{"medicine_id": med_id, "quantity": 1, "batch_number": "OLD1", "expiry_date": "2020-01-01"}]}
         self.assertEqual(self.call("admin", "POST", "/api/returns", old).status_code, 400)
-        new = {"items": [{"medicine_id": med_id, "quantity": 1, "batch_number": "RET-NEW", "expiry_date": "2030-01-01"}], "refund_method": "card"}
+
+        # One more genuine sale permits a return into a newly identified, unexpired batch.
+        last_sale = self.call("assistant", "POST", "/api/sales", {
+            "branch_id": self.branch,
+            "items": [{"medicine_id": med_id, "quantity": 1, "unit": "box"}],
+            "payment_method": "cash",
+            "amount_paid": 100000,
+        })
+        self.assertEqual(last_sale.status_code, 200, last_sale.text)
+        new = {
+            "items": [{"medicine_id": med_id, "quantity": 1, "batch_number": "RET-NEW", "expiry_date": "2030-01-01"}],
+            "refund_method": "card",
+        }
         self.assertEqual(self.call("shift_manager", "POST", "/api/returns", new).status_code, 200)
         bad = {"items": [{"medicine_id": med_id, "quantity": 1}], "refund_method": "gold"}
         self.assertEqual(self.call("admin", "POST", "/api/returns", bad).status_code, 400)
+
 
 
 if __name__ == "__main__":

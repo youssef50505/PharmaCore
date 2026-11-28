@@ -3,6 +3,7 @@
 Every return puts the stock back, pays back the money (the same way the sale was paid)
 and is counted in the shift figures and the employee report. Delivery cannot make returns.
 """
+from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 from sqlalchemy import update
@@ -16,6 +17,7 @@ from app.models import (
     Medicine,
     MedicineBatch,
     Sale,
+    SaleItem,
     SaleReturn,
     SaleReturnItem,
     StockMovement,
@@ -203,6 +205,69 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
 REFUND_METHODS = ("cash", "card", "instapay", "wallet")
 
 
+
+# A no-invoice return is evidence-light: only quantities sold by this branch recently can be
+# accepted. The same sold units cannot be returned twice, whether the earlier return had an
+# invoice number or was itself invoice-less.
+INVOICELESS_RETURN_LOOKBACK_DAYS = 30
+
+
+def _quantity_in_tablets(quantity: int, unit: Optional[str], tablets_per_box_count: int) -> int:
+    return int(quantity) if (unit or "box") == "tablet" else int(quantity) * tablets_per_box_count
+
+
+def _recent_return_capacity_tablets(db: Session, branch_id: int, medicine_id: int, tablets_per_box_count: int) -> int:
+    since = clock.now() - timedelta(days=INVOICELESS_RETURN_LOOKBACK_DAYS)
+    sale_rows = (
+        db.query(SaleItem.quantity, SaleItem.unit)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(
+            Sale.branch_id == branch_id,
+            Sale.status.in_(("completed", "refunded")),
+            Sale.created_at >= since,
+            SaleItem.medicine_id == medicine_id,
+        )
+        .all()
+    )
+    sold = sum(_quantity_in_tablets(qty, unit, tablets_per_box_count) for qty, unit in sale_rows)
+    if sold <= 0:
+        return 0
+
+    # Invoice-backed returns against recent sales consume the same allowance.
+    linked_return_rows = (
+        db.query(SaleReturnItem.quantity, SaleItem.unit)
+        .join(SaleItem, SaleItem.id == SaleReturnItem.sale_item_id)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(
+            Sale.branch_id == branch_id,
+            Sale.status.in_(("completed", "refunded")),
+            Sale.created_at >= since,
+            SaleItem.medicine_id == medicine_id,
+        )
+        .all()
+    )
+    returned_linked = sum(_quantity_in_tablets(qty, unit, tablets_per_box_count)
+                          for qty, unit in linked_return_rows)
+
+    # Invoice-less returns have no sale_item_id to join to; count them by medicine and branch
+    # for the same lookback period so repeated requests cannot keep inflating stock.
+    unlinked_return_rows = (
+        db.query(SaleReturnItem.quantity, SaleReturnItem.unit)
+        .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
+        .filter(
+            SaleReturn.branch_id == branch_id,
+            SaleReturn.sale_id.is_(None),
+            SaleReturn.created_at >= since,
+            SaleReturnItem.medicine_id == medicine_id,
+            SaleReturnItem.sale_item_id.is_(None),
+        )
+        .all()
+    )
+    returned_unlinked = sum(_quantity_in_tablets(qty, unit, tablets_per_box_count)
+                            for qty, unit in unlinked_return_rows)
+    return max(0, sold - returned_linked - returned_unlinked)
+
+
 def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoiceCreate) -> dict:
     """Return invoice that is not tied to an old sale: the customer brings back any items.
     Stock goes back into a batch, the money goes back by the chosen method."""
@@ -218,14 +283,18 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
 
     with WRITE_LOCK:
         plan = []
+        requested_tablets: dict[int, int] = {}
+        medicines_by_id: dict[int, Medicine] = {}
         for line in payload.items:
-            med = db.query(Medicine).filter(Medicine.id == line.medicine_id).first()
+            med = db.query(Medicine).filter(Medicine.id == line.medicine_id).with_for_update().first()
             if not med:
                 raise ApiError(404, "medicine_not_found", f"Medicine #{line.medicine_id} not found.")
             unit = (line.unit or "box").lower()
             if unit not in ("box", "tablet"):
                 raise ApiError(400, "quantity_invalid", "Unit must be box or tablet.")
             tpb = tablets_per_box(med)
+            requested_tablets[med.id] = requested_tablets.get(med.id, 0) + _quantity_in_tablets(line.quantity, unit, tpb)
+            medicines_by_id[med.id] = med
             default_price = D(med.selling_price) / D(tpb) if unit == "tablet" else D(med.selling_price)
             price = default_price if line.unit_price is None else D(line.unit_price)
             if abs(price - default_price) > Decimal("0.01") and not can_set_price:
@@ -256,6 +325,16 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             if batch.expiry_date and batch.expiry_date <= clock.today():
                 raise ApiError(400, "batch_expired", f"Batch {batch.batch_number} of {med.name_en} is expired, choose another batch.")
             plan.append((med, batch, unit, line.quantity, price, tpb))
+
+        for medicine_id, requested in requested_tablets.items():
+            med = medicines_by_id[medicine_id]
+            available = _recent_return_capacity_tablets(db, branch_id, medicine_id, tablets_per_box(med))
+            if requested > available:
+                raise ApiError(
+                    400,
+                    "return_quantity_exceeds_recent_sales",
+                    f"{med.name_en}: this branch sold only {available} returnable tablets in the last {INVOICELESS_RETURN_LOOKBACK_DAYS} days.",
+                )
 
         total = sum((money_round(p * q) for _, _, _, q, p, _ in plan), Decimal("0"))
         ret = SaleReturn(
