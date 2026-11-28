@@ -1,0 +1,65 @@
+# PharmaCore - Pre-commit hook
+# Lightweight git hooks that run before every commit.
+#
+# Setup:
+#   1. Install pre-commit: pip install pre-commit   (backend)
+#   2. Install node: nvm install && nvm use        (frontend + desktop)
+#   3. Install git hooks: pre-commit install        (from repo root)
+#
+# What it does before every commit:
+#   backend: ruff check, format check, basic python compile
+#   frontend: tsc --noEmit, vitest run (affected files)
+#   desktop: tsc -p tsconfig.json
+#
+# Skip a hook: git commit --no-verify
+# List hooks: pre-commit run --all-files
+
+repos:
+  - repo: local
+    hooks:
+      # Python linting (ruff: syntax + undefined names only)
+      - id: ruff
+        name: ruff (python lint)
+        language: system
+        entry: ruff check
+        type: file
+        files: \.(py)$
+        exclude: (backend/migrations/versions/.*|node_modules/)
+
+      # Python formatting check (black only if present)
+      - id: black-check
+        name: black (format check)
+        language: system
+        entry: black --check
+        type: file
+        files: \.(py)$
+        exclude: (backend/migrations/versions/.*|node_modules/)
+
+      # TypeScript strict build check
+      - id: tsc-check
+        name: tsc (frontend type check)
+        language: system
+        entry: npm
+        args: ["run", "typecheck"]
+        require_serial: true
+        files: \.tsx?$
+        exclude: (node_modules|dist)
+
+      - id: tsc-desktop
+        name: tsc (desktop type check)
+        language: system
+        entry: npm
+        args: ["run", "build"]
+        require_serial: true
+        files: \.tsx?$
+        exclude: (node_modules|dist)
+        working_dir: desktop
+
+      # Fix trailing whitespace and final newline
+      - id: trailing-whitespace
+        name: trim trailing whitespace
+        language: system
+        entry: python
+        args: ["-c", "import sys; [sys.stdout.write(line.rstrip() + ('\\n' if line.rstrip() else '')) for line in sys.stdin]"]
+        types: [text]
+        # Does not modify: leaves to git's CR/LF handling

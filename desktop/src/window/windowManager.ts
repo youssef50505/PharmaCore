@@ -142,14 +142,22 @@ export class WindowManager {
     });
 
     win.webContents.on('will-navigate', (event, targetUrl) => {
-      if (targetUrl.startsWith('http://127.0.0.1:') || targetUrl.startsWith('file://')) {
-        return;
-      }
-      event.preventDefault();
-      if (isAllowedExternalUrl(targetUrl)) {
-        void shell.openExternal(targetUrl);
-      }
-    });
+          try {
+            const parsed = new URL(targetUrl);
+            if (parsed.protocol === 'http:' && parsed.hostname === '127.0.0.1') {
+              return;
+            }
+          } catch {
+            // malformed URL — block
+          }
+          if (targetUrl.startsWith('file://')) {
+            return;
+          }
+          event.preventDefault();
+          if (isAllowedExternalUrl(targetUrl)) {
+            void shell.openExternal(targetUrl);
+          }
+        });
 
     win.on('resize', () => this.scheduleSaveBounds());
     win.on('move', () => this.scheduleSaveBounds());
