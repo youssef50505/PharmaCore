@@ -2,11 +2,12 @@
 from datetime import date, datetime, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.monthcheck import check_year_month
+from app.core.errors import ApiError
 from app.core.database import get_db
 from app.models import Attendance, User, WorkSession
 from app.core.permissions import has_role
@@ -36,7 +37,7 @@ def _visible_users(db: Session, me: User, user_id: Optional[int]) -> list[User]:
     if user_id:
         users = [u for u in users if u.id == user_id]
         if not users:
-            raise HTTPException(status_code=403, detail="You cannot see this person's hours.")
+            raise ApiError(403, "hours_forbidden", "You cannot see this person's hours.")
     return users
 
 
@@ -107,23 +108,23 @@ def correct_session(
     and the mirrored attendance rows are rebuilt so reports and payroll follow."""
     s = db.query(WorkSession).options(joinedload(WorkSession.user)).filter(WorkSession.id == session_id).first()
     if not s:
-        raise HTTPException(status_code=404, detail="Session not found.")
+        raise ApiError(404, "session_not_found", "Session not found.")
     if current_user.role != "admin" and s.branch_id != current_user.branch_id:
-        raise HTTPException(status_code=403, detail="You can only correct sessions in your own branch.")
+        raise ApiError(403, "branch_forbidden", "You can only correct sessions in your own branch.")
     new_start = payload.started_at or s.started_at
     new_end = payload.ended_at
     now = clock.now()
     if new_start > now or new_end > now + timedelta(minutes=5):
-        raise HTTPException(status_code=400, detail="Session times cannot be in the future.")
+        raise ApiError(400, "session_time_future", "Session times cannot be in the future.")
     if new_end <= new_start:
-        raise HTTPException(status_code=400, detail="Session end must be after its start.")
+        raise ApiError(400, "session_end_before_start", "Session end must be after its start.")
     if new_end - new_start > timedelta(hours=24):
-        raise HTTPException(status_code=400, detail="A session cannot be longer than 24 hours.")
+        raise ApiError(400, "session_too_long", "A session cannot be longer than 24 hours.")
     others = db.query(WorkSession).filter(WorkSession.user_id == s.user_id, WorkSession.id != s.id).all()
     for o in others:
         o_end = o.counted_end if o.status != "open" else now
         if o_end and o.started_at < new_end and new_start < o_end:
-            raise HTTPException(status_code=409, detail="The corrected time overlaps another session of the same person.")
+            raise ApiError(409, "session_overlap", "The corrected time overlaps another session of the same person.")
     old = f"{s.started_at.isoformat(timespec='minutes')} -> {s.counted_end.isoformat(timespec='minutes') if s.counted_end else 'open'}"
     s.started_at = new_start
     s.ended_at = new_end

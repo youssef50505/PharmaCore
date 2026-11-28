@@ -1,11 +1,12 @@
 """Employees and user accounts: list, create, edit, permissions, salary history."""
 from typing import Optional
 import json
-from fastapi import APIRouter, Depends, HTTPException, Header, Query
+from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
+from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK, get_db
 from app.models import Branch, SalaryHistory, Sale, User
 from app.core.permissions import (
@@ -97,29 +98,29 @@ def create_user(
     current_user: User = Depends(require_capability("manage_staff")),
 ):
     if db.query(User).filter(User.username == payload.username.strip()).first():
-        raise HTTPException(status_code=400, detail="Username already exists.")
+        raise ApiError(400, "username_taken", "Username already exists.")
     if not valid_role(payload.role):
-        raise HTTPException(status_code=400, detail="Unknown role.")
+        raise ApiError(400, "role_invalid", "Unknown role.")
     if payload.branch_id is not None:
         br = db.query(Branch).filter(Branch.id == payload.branch_id).first()
         if not br:
-            raise HTTPException(status_code=400, detail="Branch not found.")
+            raise ApiError(400, "branch_not_found", "Branch not found.")
         if not br.is_active:
-            raise HTTPException(status_code=400, detail="هذا الفرع موقوف. فعّله أولاً قبل إضافة موظفين له. (Branch is deactivated.)")
+            raise ApiError(400, "branch_inactive", "هذا الفرع موقوف. فعّله أولاً قبل إضافة موظفين له. (Branch is deactivated.)")
     # manage_staff is scoped: only the owner creates owner accounts or works across branches.
     # A non-owner manager creates staff inside his own branch only.
     branch_id = payload.branch_id
     if not is_owner(current_user):
         if payload.salary:
-            raise HTTPException(status_code=403, detail="فقط المالك يقدر يحدد المرتب.")
+            raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد المرتب.")
         if payload.role in ("admin", "owner"):
-            raise HTTPException(status_code=403, detail="فقط المالك يقدر ينشئ حساب مالك.")
+            raise ApiError(403, "owner_only", "فقط المالك يقدر ينشئ حساب مالك.")
         if branch_id is not None and branch_id != current_user.branch_id:
-            raise HTTPException(status_code=403, detail="تقدر تنشئ موظفين في فرعك فقط.")
+            raise ApiError(403, "branch_forbidden", "تقدر تنشئ موظفين في فرعك فقط.")
         branch_id = current_user.branch_id
     elif payload.role not in ("admin", "owner") and branch_id is None:
         # Owner decision: a non-admin account must always belong to a branch.
-        raise HTTPException(status_code=400, detail="يجب اختيار الفرع لهذا الدور قبل إنشاء الحساب.")
+        raise ApiError(400, "branch_required", "يجب اختيار الفرع لهذا الدور قبل إنشاء الحساب.")
     u = User(
         username=payload.username.strip(),
         password_hash=hash_password(payload.password),
@@ -150,9 +151,9 @@ def salary_history(
     current_user: User = Depends(require_capability("manage_staff")),
 ):
     if not is_owner(current_user):
-        raise HTTPException(status_code=403, detail="فقط المالك يقدر يشوف تاريخ المرتبات.")
+        raise ApiError(403, "owner_only", "فقط المالك يقدر يشوف تاريخ المرتبات.")
     if not db.query(User.id).filter(User.id == user_id).first():
-        raise HTTPException(status_code=404, detail="User not found.")
+        raise ApiError(404, "user_not_found", "User not found.")
     rows = db.query(SalaryHistory).filter(SalaryHistory.user_id == user_id).order_by(SalaryHistory.id.desc()).offset(offset).limit(limit).all()
     names = {x.id: x.username for x in db.query(User).filter(User.id.in_({r.changed_by for r in rows if r.changed_by})).all()} if rows else {}
     return [
@@ -184,34 +185,34 @@ def update_user(
 
 
 def _check_user_edit_allowed(db: Session, u: User, data: dict, current_user: User) -> None:
-    """Role, branch and ownership rules for editing another account; raises HTTPException."""
+    """Role, branch and ownership rules for editing another account; raises ApiError."""
     if "role" in data and not valid_role(data["role"]):
-        raise HTTPException(status_code=400, detail="Unknown role.")
+        raise ApiError(400, "role_invalid", "Unknown role.")
     if "branch_id" in data and data["branch_id"] is None and not is_owner(data.get("role", u.role)):
-        raise HTTPException(status_code=400, detail="يجب أن يكون لكل حساب غير المالك فرع. (A non-owner account must keep a branch.)")
+        raise ApiError(400, "branch_required", "يجب أن يكون لكل حساب غير المالك فرع. (A non-owner account must keep a branch.)")
     if data.get("branch_id") is not None:
         br = db.query(Branch).filter(Branch.id == data["branch_id"]).first()
         if not br:
-            raise HTTPException(status_code=400, detail="Branch not found.")
+            raise ApiError(400, "branch_not_found", "Branch not found.")
         if not br.is_active and br.id != u.branch_id:
-            raise HTTPException(status_code=400, detail="هذا الفرع موقوف. فعّله أولاً قبل نقل موظفين له. (Branch is deactivated.)")
+            raise ApiError(400, "branch_inactive", "هذا الفرع موقوف. فعّله أولاً قبل نقل موظفين له. (Branch is deactivated.)")
     if not is_owner(current_user):
         # A non-owner manager edits only his own branch's staff: never an owner account,
         # never a promotion to owner, never a move to another branch.
         if u.branch_id != current_user.branch_id:
-            raise HTTPException(status_code=403, detail="تقدر تعدل موظفي فرعك فقط.")
+            raise ApiError(403, "branch_forbidden", "تقدر تعدل موظفي فرعك فقط.")
         if u.role in ("admin", "owner") or data.get("role") in ("admin", "owner"):
-            raise HTTPException(status_code=403, detail="فقط المالك يقدر يعدل أو يعين حساب مالك.")
+            raise ApiError(403, "owner_only", "فقط المالك يقدر يعدل أو يعين حساب مالك.")
         if data.get("branch_id") is not None and data["branch_id"] != current_user.branch_id:
-            raise HTTPException(status_code=403, detail="تقدر تنقل الموظف داخل فرعك فقط.")
+            raise ApiError(403, "branch_forbidden", "تقدر تنقل الموظف داخل فرعك فقط.")
     # Never leave the pharmacy without an active owner, and never let admins lock themselves out.
     removes_admin = u.role == "admin" and (data.get("role", "admin") != "admin" or data.get("is_active") is False)
     if removes_admin:
         other_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != u.id).count()
         if other_admins == 0:
-            raise HTTPException(status_code=400, detail="At least one active admin is required.")
+            raise ApiError(400, "last_admin_required", "At least one active admin is required.")
     if u.id == current_user.id and (data.get("role", u.role) != u.role or data.get("is_active") is False):
-        raise HTTPException(status_code=400, detail="You cannot change your own role or deactivate yourself.")
+        raise ApiError(400, "self_role_change_forbidden", "You cannot change your own role or deactivate yourself.")
 
 
 def _check_employment_edit(u: User, data: dict, current_user: User) -> None:
@@ -219,16 +220,16 @@ def _check_employment_edit(u: User, data: dict, current_user: User) -> None:
     employment = {k: data[k] for k in EMPLOYMENT_FIELDS if k in data}
     if employment:
         if not is_owner(current_user):
-            raise HTTPException(status_code=403, detail="فقط المالك يقدر يعدل بيانات التعيين والعقد.")
+            raise ApiError(403, "owner_only", "فقط المالك يقدر يعدل بيانات التعيين والعقد.")
         hire = employment.get("hire_date", u.hire_date)
         end = employment.get("termination_date", u.termination_date)
         if hire and end and end < hire:
-            raise HTTPException(status_code=400, detail="تاريخ إنهاء الخدمة لا يمكن أن يسبق تاريخ التعيين.")
+            raise ApiError(400, "employment_dates_invalid", "تاريخ إنهاء الخدمة لا يمكن أن يسبق تاريخ التعيين.")
         cend = employment.get("contract_end_date", u.contract_end_date)
         if hire and cend and cend < hire:
-            raise HTTPException(status_code=400, detail="تاريخ انتهاء العقد لا يمكن أن يسبق تاريخ التعيين.")
+            raise ApiError(400, "employment_dates_invalid", "تاريخ انتهاء العقد لا يمكن أن يسبق تاريخ التعيين.")
     if not is_owner(current_user) and any(data.get(k) is not None for k in ("overtime_limit_hours", "overtime_multiplier")):
-        raise HTTPException(status_code=403, detail="فقط المالك يقدر يغيّر شروط الأوفرتايم.")
+        raise ApiError(403, "owner_only", "فقط المالك يقدر يغيّر شروط الأوفرتايم.")
 
 
 def _audit_user_changes(db: Session, u: User, data: dict, current_user: User, salary_reason: str) -> list[str]:
@@ -260,9 +261,9 @@ def _audit_user_changes(db: Session, u: User, data: dict, current_user: User, sa
 def _update_user_locked(user_id, payload, db, current_user, if_match):
     u = db.query(User).filter(User.id == user_id).with_for_update().first()
     if not u:
-        raise HTTPException(status_code=404, detail="User not found.")
+        raise ApiError(404, "user_not_found", "User not found.")
     if not if_match_ok(if_match, user_etag(u)):
-        raise HTTPException(status_code=412, detail=PRECONDITION_DETAIL)
+        raise ApiError(412, "user_changed_elsewhere", PRECONDITION_DETAIL)
     data = payload.model_dump(exclude_unset=True)
     _check_user_edit_allowed(db, u, data, current_user)
     _check_employment_edit(u, data, current_user)
@@ -277,7 +278,7 @@ def _update_user_locked(user_id, payload, db, current_user, if_match):
                   user=current_user, severity="warning")
     salary_reason = (data.pop("salary_reason", None) or "").strip()
     if "salary" in data and data["salary"] is not None and not is_owner(current_user):
-        raise HTTPException(status_code=403, detail="فقط المالك يقدر يغيّر المرتب.")
+        raise ApiError(403, "owner_only", "فقط المالك يقدر يغيّر المرتب.")
     if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
         db.add(SalaryHistory(user_id=u.id, old_salary=u.salary, new_salary=money_float(D(data["salary"])), reason=salary_reason, changed_by=current_user.id))
     changes = _audit_user_changes(db, u, data, current_user, salary_reason)
@@ -302,27 +303,27 @@ def update_user_permissions(
     """Per-employee permission overrides on top of the role. Deny beats allow, allow beats the role default."""
     u = db.query(User).filter(User.id == user_id).first()
     if not u:
-        raise HTTPException(status_code=404, detail="User not found.")
+        raise ApiError(404, "user_not_found", "User not found.")
     if u.id == current_user.id:
-        raise HTTPException(status_code=400, detail="You cannot change your own permissions.")
+        raise ApiError(400, "self_permission_change_forbidden", "You cannot change your own permissions.")
     if not is_owner(current_user) and (u.branch_id != current_user.branch_id or u.role in ("admin", "owner")):
-        raise HTTPException(status_code=403, detail="تقدر تعدل صلاحيات موظفي فرعك فقط.")
+        raise ApiError(403, "branch_forbidden", "تقدر تعدل صلاحيات موظفي فرعك فقط.")
     allow = sorted(set(payload.allow))
     deny = sorted(set(payload.deny))
     unknown = [k for k in allow + deny if k not in OVERRIDE_KEYS]
     if unknown:
-        raise HTTPException(status_code=400, detail=f"Unknown permission keys: {', '.join(unknown)}")
+        raise ApiError(400, "permission_key_invalid", f"Unknown permission keys: {', '.join(unknown)}")
     if u.role == "admin" and "manage_staff" in deny:
         other_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != u.id).count()
         if other_admins == 0:
-            raise HTTPException(status_code=400, detail="The only active admin must keep staff management.")
+            raise ApiError(400, "last_admin_required", "The only active admin must keep staff management.")
     if not is_owner(current_user):
         # Nobody hands out more than he holds himself (a branch manager must not grant finance or profit access).
         mine = permissions_for(current_user)
         for key in allow:
             held = (key[len(PAGE_PREFIX):] in mine["pages"]) if key.startswith(PAGE_PREFIX) else bool(mine.get(key))
             if not held:
-                raise HTTPException(status_code=403, detail="تقدر تمنح فقط صلاحيات عندك أنت. (You can only grant permissions you hold.)")
+                raise ApiError(403, "permission_grant_exceeds_own", "تقدر تمنح فقط صلاحيات عندك أنت. (You can only grant permissions you hold.)")
     old_perms = f"allow={_safe_json_list(u.perm_allow)} deny={_safe_json_list(u.perm_deny)}"
     u.perm_allow = json.dumps(allow)
     u.perm_deny = json.dumps(deny)
