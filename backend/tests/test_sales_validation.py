@@ -126,6 +126,20 @@ class SalesValidationTests(unittest.TestCase):
         self.assertEqual(response.json()["code"], "shift_required")
         self.assertEqual(self.count(), before)
 
+        # Closing a previously open shift must block sales just like having no shift.
+        opened = self.c.post("/api/shifts/open", headers=self.h, json={"branch_id": 1, "opening_cash": 0})
+        self.assertEqual(opened.status_code, 200, opened.text)
+        closed = self.c.post(
+            f"/api/shifts/{opened.json()['id']}/close",
+            headers=self.h,
+            json={"counted_cash": 0},
+        )
+        self.assertEqual(closed.status_code, 200, closed.text)
+        after_close = self.c.post("/api/sales", headers=self.h, json=body)
+        self.assertEqual(after_close.status_code, 409, after_close.text)
+        self.assertEqual(after_close.json()["code"], "shift_required")
+        self.assertEqual(self.count(), before)
+
     def test_receipt_pdf_is_not_visible_to_another_branch(self):
         sid = self.sale().json()["id"]
         self.assertEqual(self.c.get(f"/api/sales/{sid}/receipt/pdf", headers=self.h).status_code, 200)
