@@ -1,8 +1,9 @@
 """System settings and the role matrix."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from app.core.errors import ApiError
 from app.core.database import get_db
 from app.models import SystemSetting, User
 from app.core.permissions import ALL_PAGES, CAPABILITIES, ROLES, permissions_for
@@ -32,7 +33,7 @@ def update_settings(
     clean, errors = validate_settings(payload.settings)
     if errors:
         detail = "; ".join(f"{k}: {msg}" for k, msg in errors.items())
-        raise HTTPException(status_code=422, detail=f"Invalid settings. {detail}")
+        raise ApiError(422, "settings_invalid", f"Invalid settings. {detail}")
     old = {r.key: r.value for r in db.query(SystemSetting).filter(SystemSetting.key.in_(list(clean.keys()))).all()}
     for k, v in clean.items():
         row = db.query(SystemSetting).filter(SystemSetting.key == k).first()

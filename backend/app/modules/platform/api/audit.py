@@ -1,10 +1,11 @@
 """Audit trail viewer and export."""
 from datetime import date, datetime, timedelta
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
+from app.core.errors import ApiError
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
 from app.models import AuditLog, User
@@ -48,7 +49,7 @@ def _audit_filtered_query(
         qry = qry.filter(AuditLog.action == action)
     if group:
         if group not in AUDIT_GROUPS:
-            raise HTTPException(status_code=400, detail="Unknown group")
+            raise ApiError(400, "audit_group_invalid", "Unknown group")
         qry = qry.filter(or_(*[AuditLog.action.like(p + "%") for p in AUDIT_GROUPS[group]]))
     if username:
         qry = qry.filter(AuditLog.username == username)
