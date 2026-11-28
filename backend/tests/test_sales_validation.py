@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import security as sec  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Customer, Medicine, MedicineBatch, Sale, User  # noqa: E402
+from app.models import Customer, Medicine, MedicineBatch, Sale, Shift, ShiftMember, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -52,7 +52,15 @@ class SalesValidationTests(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
+    def ensure_open_shift(self):
+        current = self.c.get("/api/shifts/current?branch_id=1", headers=self.h)
+        self.assertEqual(current.status_code, 200, current.text)
+        if current.json().get("shift") is None:
+            opened = self.c.post("/api/shifts/open", headers=self.h, json={"branch_id": 1, "opening_cash": 0})
+            self.assertEqual(opened.status_code, 200, opened.text)
+
     def sale(self, **over):
+        self.ensure_open_shift()
         body = {"branch_id": 1, "items": [{"medicine_id": self.plain_med, "quantity": 1}], "payment_method": "cash", "amount_paid": 100000}
         body.update(over)
         return self.c.post("/api/sales", headers=self.h, json=body)
@@ -97,6 +105,26 @@ class SalesValidationTests(unittest.TestCase):
         self.assertAlmostEqual(sum(i["discount_amount"] for i in s["items"]), 0.10, places=2)
         self.assertAlmostEqual(sum(i["line_total"] for i in s["items"]), 29.90, places=2)
         self.assertAlmostEqual(s["subtotal"], 29.90, places=2)
+
+    def test_sale_requires_open_shift(self):
+        db = SessionLocal()
+        try:
+            db.query(ShiftMember).delete()
+            db.query(Shift).delete()
+            db.commit()
+        finally:
+            db.close()
+        before = self.count()
+        body = {
+            "branch_id": 1,
+            "items": [{"medicine_id": self.plain_med, "quantity": 1, "unit": "box"}],
+            "payment_method": "cash",
+            "amount_paid": 100000,
+        }
+        response = self.c.post("/api/sales", headers=self.h, json=body)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["code"], "shift_required")
+        self.assertEqual(self.count(), before)
 
     def test_receipt_pdf_is_not_visible_to_another_branch(self):
         sid = self.sale().json()["id"]
