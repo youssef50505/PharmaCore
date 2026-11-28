@@ -248,10 +248,14 @@ def create_backup_file() -> Path:
             raise FileNotFoundError("SQLite database file not found.")
         dest = _backup_dir() / f"{BACKUP_PREFIX}{ts}.db"
         consistent_backup(src, dest)
-        return encrypt_backup(dest)
+        dest = encrypt_backup(dest)
+        logger.info("Backup created: %s (SQLite, %s bytes)", dest.name, dest.stat().st_size)
+        return dest
     dest = _backup_dir() / f"{BACKUP_PREFIX}{ts}{DUMP_SUFFIX}"
     pg_dump_to(dest)
-    return encrypt_backup(dest)
+    dest = encrypt_backup(dest)
+    logger.info("Backup created: %s (PostgreSQL, %s bytes)", dest.name, dest.stat().st_size)
+    return dest
 
 
 def list_backup_files() -> list[Path]:
@@ -362,6 +366,8 @@ def run_scheduled_backup_if_due(now: Optional[float] = None) -> Optional[str]:
         existing = [p for p in list_backup_files() if p.name.startswith(BACKUP_PREFIX)]
         newest_mtime = existing[0].stat().st_mtime if existing else 0.0
         if now - newest_mtime < interval_hours * 3600:
+            logger.debug("Scheduled backup skipped: newest snapshot is fresh (%.2f hours since %s)", 
+                         interval_hours, existing[0].name if existing else "none")
             return None
         dest = create_backup_file()
         deleted = prune_backups(keep_last)
@@ -370,6 +376,7 @@ def run_scheduled_backup_if_due(now: Optional[float] = None) -> Optional[str]:
             details += f"; pruned old snapshots: {', '.join(deleted)}"
         log_audit(db, "SCHEDULED_BACKUP", "system", dest.name, details, username="system")
         db.commit()
-        return dest.name
+        logger.info("Scheduled backup completed: %s (pruned %d old snapshots)", dest.name, len(deleted))
+        return str(dest)
     finally:
         db.close()
