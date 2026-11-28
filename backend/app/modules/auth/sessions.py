@@ -241,6 +241,18 @@ def session_for_request(request, db: Session) -> Optional[WorkSession]:
 _last_sweep = {"at": None}
 
 
+def assert_session_owner(db: Session, sid: int, user_id: int) -> WorkSession:
+    """Bind a signed token's session claim to the same user encoded in that token."""
+    from app.core.errors import ApiError
+
+    session = db.get(WorkSession, sid)
+    if session is None or session.status == "closed":
+        raise ApiError(401, "session_closed", "session_closed")
+    if session.user_id != user_id:
+        raise ApiError(401, "session_user_mismatch", "The work session does not belong to this user.")
+    return session
+
+
 def enforce_session(db: Session, sid: int) -> None:
     """Called from get_current_user for tokens carrying a `sid`. 401 when the session ended or is locked,
     otherwise records activity (throttled to once per 20 s) and runs the lazy sweep (once per 30 s)."""
