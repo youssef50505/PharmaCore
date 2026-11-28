@@ -6,15 +6,15 @@ import calendar
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.monthcheck import check_year_month
+from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK, get_db
 from app.shared.dedupe import pg_serialize
-from app.models import Attendance, Leave, RotaEntry, User
-from app.modules.hr.session_hours import _union_seconds
+from app.models import Leave, RotaEntry, User
+from app.modules.hr.rota_service import _duration_hours, _mins, _span, compare_rows
 from app.core.security import get_current_user, log_audit, require_roles
 from app.core import clock
 
@@ -39,23 +39,6 @@ class RotaPatch(BaseModel):
     start_time: Optional[str] = Field(default=None, pattern=TIME_RE)
     end_time: Optional[str] = Field(default=None, pattern=TIME_RE)
     note: Optional[str] = Field(default=None, max_length=120)
-
-
-def _mins(t: str) -> int:
-    return int(t[:2]) * 60 + int(t[3:])
-
-
-def _span(weekday: int, start: str, end: str) -> tuple[int, int]:
-    s = weekday * 1440 + _mins(start)
-    e = weekday * 1440 + _mins(end)
-    if e <= s:
-        e += 1440  # past midnight
-    return s, e
-
-
-def _duration_hours(start: str, end: str) -> float:
-    s, e = _span(0, start, end)
-    return (e - s) / 60
 
 
 def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:
@@ -107,7 +90,7 @@ def _check_overlap(db: Session, user_id: int, weekday: int, start: str, end: str
     new = _span(weekday, start, end)
     for o in db.query(RotaEntry).filter(RotaEntry.user_id == user_id).all():
         if o.id != ignore_id and _overlaps(new, _span(o.weekday, o.start_time, o.end_time)):
-            raise HTTPException(status_code=409, detail=f"Overlaps another slot: {DAY_NAMES[o.weekday]} {o.start_time}-{o.end_time}.")
+            raise ApiError(409, "rota_slot_overlap", f"Overlaps another slot: {DAY_NAMES[o.weekday]} {o.start_time}-{o.end_time}.")
 
 
 def _list(db: Session, user_id: Optional[int], week_start: Optional[date]) -> dict:
@@ -137,9 +120,9 @@ def create_slot(payload: RotaIn, request: Request, db: Session = Depends(get_db)
         pg_serialize(db, "rota-write")  # check-then-write on a weekly grid: one writer at a time
         emp = db.query(User).filter(User.id == payload.user_id, User.is_active == True).first()  # noqa: E712
         if not emp:
-            raise HTTPException(status_code=404, detail="Employee not found.")
+            raise ApiError(404, "employee_not_found", "Employee not found.")
         if payload.start_time == payload.end_time:
-            raise HTTPException(status_code=422, detail="Start and end time are the same.")
+            raise ApiError(422, "rota_times_equal", "Start and end time are the same.")
         _check_overlap(db, emp.id, payload.weekday, payload.start_time, payload.end_time)
         e = RotaEntry(user_id=emp.id, weekday=payload.weekday, start_time=payload.start_time, end_time=payload.end_time,
                       note=payload.note.strip(), created_by=current_user.id)
@@ -161,12 +144,12 @@ def update_slot(entry_id: int, payload: RotaPatch, request: Request, db: Session
         pg_serialize(db, "rota-write")  # check-then-write on a weekly grid: one writer at a time
         e = db.query(RotaEntry).filter(RotaEntry.id == entry_id).first()
         if not e:
-            raise HTTPException(status_code=404, detail="Slot not found.")
+            raise ApiError(404, "rota_slot_not_found", "Slot not found.")
         weekday = e.weekday if payload.weekday is None else payload.weekday
         start = payload.start_time or e.start_time
         end = payload.end_time or e.end_time
         if start == end:
-            raise HTTPException(status_code=422, detail="Start and end time are the same.")
+            raise ApiError(422, "rota_times_equal", "Start and end time are the same.")
         _check_overlap(db, e.user_id, weekday, start, end, ignore_id=e.id)
         old = f"{DAY_NAMES[e.weekday]} {e.start_time}-{e.end_time}"
         e.weekday, e.start_time, e.end_time = weekday, start, end
@@ -181,7 +164,7 @@ def update_slot(entry_id: int, payload: RotaPatch, request: Request, db: Session
 def delete_slot(entry_id: int, request: Request, db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
     e = db.query(RotaEntry).filter(RotaEntry.id == entry_id).first()
     if not e:
-        raise HTTPException(status_code=404, detail="Slot not found.")
+        raise ApiError(404, "rota_slot_not_found", "Slot not found.")
     log_audit(db, "ROTA_DELETED", "rota_entry", str(e.id), f"user {e.user_id}: {DAY_NAMES[e.weekday]} {e.start_time}-{e.end_time}.", user=current_user, request=request)
     db.delete(e)
     db.commit()
@@ -205,16 +188,16 @@ def copy_slots(payload: CopyIn, request: Request, db: Session = Depends(get_db),
         pg_serialize(db, "rota-write")  # check-then-write on a weekly grid: one writer at a time
         src_user = db.query(User).filter(User.id == payload.from_user_id, User.is_active == True).first()  # noqa: E712
         if not src_user:
-            raise HTTPException(status_code=404, detail="Employee not found.")
+            raise ApiError(404, "employee_not_found", "Employee not found.")
         src = db.query(RotaEntry).filter(RotaEntry.user_id == src_user.id).all()
         if payload.to_user_id is not None:
             if payload.to_user_id == src_user.id or payload.from_weekday is not None:
-                raise HTTPException(status_code=422, detail="Choose a different employee, or days of the same employee, not both.")
+                raise ApiError(422, "rota_copy_target_invalid", "Choose a different employee, or days of the same employee, not both.")
             target = db.query(User).filter(User.id == payload.to_user_id, User.is_active == True).first()  # noqa: E712
             if not target:
-                raise HTTPException(status_code=404, detail="Employee not found.")
+                raise ApiError(404, "employee_not_found", "Employee not found.")
             if not src:
-                raise HTTPException(status_code=422, detail="Nothing to copy.")
+                raise ApiError(422, "rota_nothing_to_copy", "Nothing to copy.")
             if payload.replace:
                 db.query(RotaEntry).filter(RotaEntry.user_id == target.id).delete()
                 db.flush()
@@ -222,10 +205,10 @@ def copy_slots(payload: CopyIn, request: Request, db: Session = Depends(get_db),
             label = f"{src_user.username} -> {target.username}"
         else:
             if payload.from_weekday is None or not payload.to_weekdays or any(not 0 <= d <= 6 for d in payload.to_weekdays):
-                raise HTTPException(status_code=422, detail="Give from_weekday and to_weekdays.")
+                raise ApiError(422, "rota_copy_days_required", "Give from_weekday and to_weekdays.")
             day = [s for s in src if s.weekday == payload.from_weekday]
             if not day:
-                raise HTTPException(status_code=422, detail="Nothing to copy.")
+                raise ApiError(422, "rota_nothing_to_copy", "Nothing to copy.")
             targets = [d for d in dict.fromkeys(payload.to_weekdays) if d != payload.from_weekday]
             if payload.replace:
                 db.query(RotaEntry).filter(RotaEntry.user_id == src_user.id, RotaEntry.weekday.in_(targets)).delete(synchronize_session=False)
@@ -236,9 +219,9 @@ def copy_slots(payload: CopyIn, request: Request, db: Session = Depends(get_db),
         for uid, wd, s in pairs:
             try:
                 _check_overlap(db, uid, wd, s.start_time, s.end_time)
-            except HTTPException:
+            except ApiError:
                 db.rollback()
-                raise HTTPException(status_code=409, detail=f"Copy would overlap an existing slot on {DAY_NAMES[wd]}. Use replace to clear the target first.")
+                raise ApiError(409, "rota_copy_overlap", f"Copy would overlap an existing slot on {DAY_NAMES[wd]}. Use replace to clear the target first.")
             db.add(RotaEntry(user_id=uid, weekday=wd, start_time=s.start_time, end_time=s.end_time, note=s.note, created_by=current_user.id))
             db.flush()
             made += 1
@@ -260,13 +243,13 @@ def sync_weekly_off(payload: SyncIn, request: Request, db: Session = Depends(get
         pg_serialize(db, "rota-write")  # check-then-write on a weekly grid: one writer at a time
         emp = db.query(User).filter(User.id == payload.user_id, User.is_active == True).first()  # noqa: E712
         if not emp:
-            raise HTTPException(status_code=404, detail="Employee not found.")
+            raise ApiError(404, "employee_not_found", "Employee not found.")
         slots = db.query(RotaEntry).filter(RotaEntry.user_id == emp.id).all()
         if payload.direction == "rota_to_off":
             worked = {s.weekday for s in slots}
             free = [d for d in range(7) if d not in worked]
             if not worked or not free:
-                raise HTTPException(status_code=422, detail="The rota needs at least one slot and at least one free day.")
+                raise ApiError(422, "rota_sync_not_possible", "The rota needs at least one slot and at least one free day.")
             old = emp.weekly_off
             emp.weekly_off = ",".join(DAY_NAMES[d] for d in free)
             log_audit(db, "ROTA_SYNC_WEEKLY_OFF", "user", str(emp.id), f"{emp.username}: weekly off {old} -> {emp.weekly_off} (from rota).", user=current_user, request=request)
@@ -279,88 +262,6 @@ def sync_weekly_off(payload: SyncIn, request: Request, db: Session = Depends(get
         log_audit(db, "ROTA_SYNC_WEEKLY_OFF", "user", str(emp.id), f"{emp.username}: removed {len(gone)} slot(s) on weekly off {emp.weekly_off}.", user=current_user, request=request)
         db.commit()
         return {"weekly_off": emp.weekly_off, "removed": len(gone)}
-
-
-def compare_rows(db: Session, month: Optional[str], grace: int = 10) -> dict:
-    """Scheduled hours from the rota against the hours actually worked, per employee, for one month.
-    Days of approved full-day leave are not scheduled. Late and early flags compare the first check-in with the
-    first slot start of the day and the last check-out with the last slot end. A shift that is over with no
-    check-in is absent. Only days up to now count toward 'scheduled so far' and the flags."""
-    today = clock.today()
-    y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
-    check_year_month(y, m)
-    first, last = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
-    now = clock.now()
-    entries = db.query(RotaEntry).options(joinedload(RotaEntry.user)).filter(RotaEntry.user_id.in_(
-        [u.id for u in db.query(User).filter(User.is_active == True)] or [0])).all()  # noqa: E712
-    by_user: dict[int, list[RotaEntry]] = {}
-    for e in entries:
-        by_user.setdefault(e.user_id, []).append(e)
-    ids = list(by_user) or [0]
-    leave_days: dict[int, set[date]] = {}
-    for lv in db.query(Leave).filter(Leave.user_id.in_(ids), Leave.date_from <= last, Leave.date_to >= first, Leave.kind != "permission").all():
-        d = max(lv.date_from, first)
-        while d <= min(lv.date_to, last):
-            leave_days.setdefault(lv.user_id, set()).add(d)
-            d += timedelta(days=1)
-    att: dict[int, dict[date, list[Attendance]]] = {}
-    for a in db.query(Attendance).filter(Attendance.user_id.in_(ids), Attendance.work_date >= first, Attendance.work_date <= last).all():
-        att.setdefault(a.user_id, {}).setdefault(a.work_date, []).append(a)
-
-    out = []
-    for uid, slots in by_user.items():
-        u = slots[0].user
-        sched_total = sched_so_far = actual = 0.0
-        late, early, absent = [], [], []
-        d = first
-        while d <= last:
-            day_slots = [s for s in slots if s.weekday == d.weekday() and s.created_at.date() <= d]
-            if day_slots and d not in leave_days.get(uid, set()):
-                day_slots.sort(key=lambda s: s.start_time)
-                hrs = sum(_duration_hours(s.start_time, s.end_time) for s in day_slots)
-                sched_total += hrs
-                first_start = datetime.combine(d, time(int(day_slots[0].start_time[:2]), int(day_slots[0].start_time[3:])))
-                ends = []
-                for s in day_slots:
-                    st = datetime.combine(d, time(int(s.start_time[:2]), int(s.start_time[3:])))
-                    ends.append(st + timedelta(hours=_duration_hours(s.start_time, s.end_time)))
-                last_end = max(ends)
-                if first_start <= now:
-                    sched_so_far += hrs
-                rows = [a for a in att.get(uid, {}).get(d, []) if a.check_in]
-                if rows:
-                    cin = min(a.check_in for a in rows)
-                    mins = int((cin - first_start).total_seconds() // 60)
-                    if mins > grace:
-                        late.append({"date": d.isoformat(), "minutes": mins})
-                    outs = [a.check_out for a in rows if a.check_out]
-                    if outs and len(outs) == len(rows):
-                        mins = int((last_end - max(outs)).total_seconds() // 60)
-                        if mins > grace:
-                            early.append({"date": d.isoformat(), "minutes": mins})
-                elif last_end < now:
-                    absent.append(d.isoformat())
-            d += timedelta(days=1)
-        # actual hours: everything worked in the month, even on unscheduled days (extra work shows as a plus)
-        for d, rows in att.get(uid, {}).items():
-            spans = []
-            for a in rows:
-                if not a.check_in:
-                    continue
-                end = a.check_out or (now if d >= today else a.check_in + timedelta(hours=12))
-                if end > a.check_in:
-                    spans.append((a.check_in, end))
-            actual += _union_seconds(spans) / 3600
-        out.append({
-            "user_id": uid, "name_ar": u.full_name_ar, "name_en": u.full_name_en,
-            "scheduled_hours": round(sched_total, 2), "scheduled_so_far": round(sched_so_far, 2),
-            "actual_hours": round(actual, 2), "difference": round(actual - sched_so_far, 2),
-            "late_count": len(late), "late_minutes": sum(x["minutes"] for x in late), "late_days": late,
-            "early_leave_count": len(early), "early_leave_minutes": sum(x["minutes"] for x in early), "early_days": early,
-            "absent_count": len(absent), "absent_days": absent,
-        })
-    out.sort(key=lambda r: r["name_en"])
-    return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
 
 
 @router.get("/api/rota/compare")

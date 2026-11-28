@@ -3,13 +3,15 @@ payroll sheet shows as a separate deduction line. The owner can skip a month (th
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK, get_db
 from app.shared.dedupe import pg_serialize
 from app.shared import dedupe as _dd
+from app.modules.hr.advance_service import month_deductions  # noqa: F401  (kept importable from the router)
 from app.models import AdvanceInstallment, EmployeeAdvance, User
 from app.core.security import log_audit, require_roles
 from app.shared.services import D, money_float, money_round
@@ -65,7 +67,7 @@ def _row(adv: EmployeeAdvance) -> dict:
 def _load(db: Session, advance_id: int) -> EmployeeAdvance:
     adv = db.query(EmployeeAdvance).options(joinedload(EmployeeAdvance.user), joinedload(EmployeeAdvance.schedule)).filter(EmployeeAdvance.id == advance_id).first()
     if not adv:
-        raise HTTPException(status_code=404, detail="Advance not found.")
+        raise ApiError(404, "advance_not_found", "Advance not found.")
     return adv
 
 
@@ -73,13 +75,13 @@ def _load(db: Session, advance_id: int) -> EmployeeAdvance:
 def create_advance(payload: AdvanceCreate, request: Request, db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
     emp = db.query(User).filter(User.id == payload.user_id, User.is_active == True).first()  # noqa: E712
     if not emp:
-        raise HTTPException(status_code=404, detail="Employee not found.")
+        raise ApiError(404, "employee_not_found", "Employee not found.")
     total = money_round(D(payload.amount))
     if total < D("0.01"):
-        raise HTTPException(status_code=422, detail="Advance amount is too small.")
+        raise ApiError(422, "advance_amount_too_small", "Advance amount is too small.")
     each0 = money_round(total / payload.installments)
     if each0 < D("0.01") or total - each0 * (payload.installments - 1) < D("0.01"):
-        raise HTTPException(status_code=422, detail="Too many installments for this amount (each must be at least 0.01).")
+        raise ApiError(422, "advance_installments_too_many", "Too many installments for this amount (each must be at least 0.01).")
     with WRITE_LOCK:
         pg_serialize(db, f"advance:{current_user.id}:{emp.id}")
         # A double-click or a retry within a few seconds returns the advance the first request made.
@@ -144,12 +146,12 @@ def skip_installment(advance_id: int, payload: SkipIn, request: Request, db: Ses
         pg_serialize(db, "advances-write")  # one skip/cancel/settle at a time; the check below must see the other's commit
         adv = _load(db, advance_id)
         if adv.status != "active":
-            raise HTTPException(status_code=409, detail="Advance is not active.")
+            raise ApiError(409, "advance_not_active", "Advance is not active.")
         inst = next((i for i in adv.schedule if i.period == payload.period and i.status in ("due", "skipped")), None)
         if not inst:
-            raise HTTPException(status_code=404, detail="No installment in that month.")
+            raise ApiError(404, "advance_installment_not_found", "No installment in that month.")
         if inst.status == "skipped":
-            raise HTTPException(status_code=409, detail="That month is already skipped.")
+            raise ApiError(409, "advance_month_already_skipped", "That month is already skipped.")
         inst.status = "skipped"
         inst.skip_reason = payload.reason.strip()
         last = max(i.period for i in adv.schedule)
@@ -167,7 +169,7 @@ def cancel_advance(advance_id: int, payload: CancelIn, request: Request, db: Ses
         pg_serialize(db, "advances-write")
         adv = _load(db, advance_id)
         if adv.status != "active":
-            raise HTTPException(status_code=409, detail="Advance is not active.")
+            raise ApiError(409, "advance_not_active", "Advance is not active.")
         left = outstanding(adv)
         adv.status = "cancelled"
         adv.cancel_reason = payload.reason.strip()
@@ -175,23 +177,6 @@ def cancel_advance(advance_id: int, payload: CancelIn, request: Request, db: Ses
                   f"Cancelled advance #{adv.id} with {left} still outstanding. {payload.reason.strip()}".strip(), user=current_user, severity="warning", request=request)
         db.commit()
         return _row(_load(db, adv.id))
-
-
-def month_deductions(db: Session, user_ids: list[int], period: str) -> dict[int, dict]:
-    """Per employee: this month's installments (due or already paid, not skipped) and the outstanding balance.
-    Used by the payroll report (owner only)."""
-    out: dict[int, dict] = {uid: {"deduction": D(0), "outstanding": D(0), "lines": []} for uid in user_ids}
-    advs = (db.query(EmployeeAdvance).options(joinedload(EmployeeAdvance.schedule))
-            .filter(EmployeeAdvance.user_id.in_(user_ids), EmployeeAdvance.status != "cancelled").all()) if user_ids else []
-    for a in advs:
-        o = out[a.user_id]
-        for i in a.schedule:
-            if i.status == "due":
-                o["outstanding"] += D(i.amount)
-            if i.period == period and i.status in ("due", "paid"):
-                o["deduction"] += D(i.amount)
-                o["lines"].append({"advance_id": a.id, "period": i.period, "amount": i.amount, "status": i.status, "note": a.note})
-    return out
 
 
 @router.post("/api/advances/settle")

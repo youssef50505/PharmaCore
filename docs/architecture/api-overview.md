@@ -439,3 +439,25 @@
 | `shortage_status_invalid` | Unknown shortage status (400). |
 | `shortage_item_required` | A shortage needs an item name or a medicine (400). |
 | `shortage_not_found` | No such shortage request (404). |
+| `advance_not_found` | No such advance (404). |
+| `advance_amount_too_small` | The advance amount rounds to less than 0.01 (422). |
+| `advance_installments_too_many` | Too many installments for the amount, each must be at least 0.01 (422). |
+| `advance_not_active` | The advance is settled or cancelled (409). |
+| `advance_installment_not_found` | The advance has no installment in that month (404). |
+| `advance_month_already_skipped` | That month is already skipped (409). |
+| `rota_times_equal` | A rota slot cannot start and end at the same time (422). |
+| `rota_slot_overlap` | The slot overlaps another slot of the employee (409). |
+| `rota_slot_not_found` | No such rota slot (404). |
+| `rota_copy_target_invalid` | Copy needs a different employee or days of the same employee, not both (422). |
+| `rota_nothing_to_copy` | The source has no slots to copy (422). |
+| `rota_copy_days_required` | Copying days needs from_weekday and to_weekdays (422). |
+| `rota_copy_overlap` | The copy would overlap an existing slot, use replace (409). |
+| `rota_sync_not_possible` | The rota needs at least one slot and one free day to sync (422). |
+| `leave_kind_invalid` | Unknown leave kind (400). |
+| `leave_dates_invalid` | Leave end date is before the start date (400). |
+| `leave_permission_single_day` | A permission covers part of one day (400). |
+| `leave_hours_required` | A permission needs the excused hours (400). |
+| `leave_hours_not_allowed` | Hours only apply to permission leave (400). |
+| `leave_range_too_long` | The leave range is longer than the maximum (400). |
+| `leave_overlap` | The leave overlaps an existing leave of the employee (400). |
+| `leave_not_found` | No such leave record (404). |
