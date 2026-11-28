@@ -285,7 +285,7 @@ class NonDemoFirstInvoiceTests(unittest.TestCase):
     def test_non_demo_first_invoice_is_0001(self):
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
-        from app.models import User
+        from app.models import Shift, User
         from app.modules.pos.api.pos_sales_api import create_sale
         from app.schemas import SaleCreate, SaleItemIn
 
@@ -332,6 +332,14 @@ class NonDemoFirstInvoiceTests(unittest.TestCase):
                         purchase_price=5.0,
                         selling_price=10.0,
                         status="active",
+                    )
+                )
+                db.add(
+                    Shift(
+                        branch_id=b.id,
+                        opened_by=u.id,
+                        opening_cash=100.0,
+                        status="open",
                     )
                 )
                 db.commit()

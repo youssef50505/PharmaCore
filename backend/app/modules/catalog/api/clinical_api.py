@@ -3,13 +3,17 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, selectinload
 
 from app.core import clock
 from app.modules.catalog.clinical import (
     check_cart_safety,
     dataset_info,
+    expand_ingredient_terms,
     find_lasa_matches,
+    ingredient_search_terms,
+    lasa_partner_ingredients,
     normalize_ingredient,
     normalize_strength,
     split_ingredients,
@@ -17,6 +21,7 @@ from app.modules.catalog.clinical import (
 )
 from app.core.database import get_db
 from app.modules.catalog.gs1 import parse_gs1_barcode
+from app.shared.search import escape_like
 from app.shared.services import get_settings_dict
 from app.models import Branch, Customer, Medicine, MedicineBatch, User
 from app.core.permissions import can_see_cost, is_owner
@@ -133,17 +138,36 @@ def get_medicine_alternatives(
     if not source:
         raise HTTPException(status_code=404, detail="Medicine not found.")
 
-    candidates = (
-        db.query(Medicine)
-        .options(load_batches)
-        .filter(Medicine.is_active == True, Medicine.id != medicine_id)  # noqa: E712
-        .all()
-    )
-
     src_norm_ing = normalize_ingredient(source.active_ingredient)
     src_ing_set = set(split_ingredients(source.active_ingredient))
     src_strength = normalize_strength(source.strength)
     src_cat = (source.category or "").strip().lower()
+
+    # SQL pre-filter so a 50k-SKU catalog never loads all medicines & batches into memory.
+    candidates: list[Medicine] = []
+    if src_ing_set:
+        terms = sorted(ingredient_search_terms(source.active_ingredient))
+        if terms:
+            like_conds = [Medicine.active_ingredient.ilike(f"%{escape_like(t)}%", escape="\\") for t in terms]
+            candidates = (
+                db.query(Medicine)
+                .options(load_batches)
+                .filter(Medicine.is_active == True, Medicine.id != medicine_id, or_(*like_conds))  # noqa: E712
+                .limit(250)
+                .all()
+            )
+    elif src_cat:
+        candidates = (
+            db.query(Medicine)
+            .options(load_batches)
+            .filter(
+                Medicine.is_active == True,  # noqa: E712
+                Medicine.id != medicine_id,
+                func.lower(func.trim(Medicine.category)) == src_cat,
+            )
+            .limit(100)
+            .all()
+        )
 
     exact_generics: list[dict] = []
     therapeutic_peers: list[dict] = []
@@ -230,8 +254,19 @@ def get_lasa_matches(
     source = db.query(Medicine).filter(Medicine.id == medicine_id).first()
     if not source:
         raise HTTPException(status_code=404, detail="Medicine not found.")
-    candidates = db.query(Medicine).filter(Medicine.is_active == True, Medicine.id != medicine_id).all()  # noqa: E712
-    matches = find_lasa_matches(source, candidates)
+    partners = lasa_partner_ingredients(source.active_ingredient)
+    if not partners:
+        matches: list[Medicine] = []
+    else:
+        terms = sorted(expand_ingredient_terms(partners))
+        like_conds = [Medicine.active_ingredient.ilike(f"%{escape_like(t)}%", escape="\\") for t in terms]
+        candidates = (
+            db.query(Medicine)
+            .filter(Medicine.is_active == True, Medicine.id != medicine_id, or_(*like_conds))  # noqa: E712
+            .limit(200)
+            .all()
+        )
+        matches = find_lasa_matches(source, candidates)
     return {
         "medicine_id": source.id,
         "tall_man_name": tall_man_name(source.active_ingredient),

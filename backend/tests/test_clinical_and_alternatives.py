@@ -547,6 +547,32 @@ class ClinicalAndAlternativesTests(unittest.TestCase):
     def test_pure_check_cart_safety_empty(self):
         self.assertEqual(check_cart_safety([], None), [])
 
+    def test_alternatives_sql_prefilter_matches_synonyms_and_skips_unrelated_batches(self):
+        from sqlalchemy import event
+
+        sql_statements: list[str] = []
+
+        def _record(_conn, _cursor, statement, _params, _ctx, _many):
+            sql_statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", _record)
+        try:
+            r = self.client.get(
+                f"/api/clinical/alternatives/{self.ids['src']}",
+                headers=self.headers["admin"],
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", _record)
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        # Megamox uses "Clavulanate Potassium" (synonym of Clavulanic Acid) and must still be found via SQL prefilter
+        exact_ids = {item["id"] for item in body["exact_generics"]}
+        self.assertIn(self.ids["pricier"], exact_ids)
+        # Verify the candidates query applied a WHERE LIKE + LIMIT filter instead of loading the entire catalog
+        med_queries = [s for s in sql_statements if "FROM medicines" in s and "LIKE" in s.upper()]
+        self.assertTrue(med_queries, f"Expected SQL LIKE pre-filter on medicines, got: {sql_statements}")
+        self.assertTrue(any("LIMIT" in s.upper() for s in med_queries), med_queries)
+
 
 if __name__ == "__main__":
     unittest.main()

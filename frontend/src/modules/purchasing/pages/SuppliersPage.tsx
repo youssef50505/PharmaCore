@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { formatNum } from '@/shared/i18n/i18n';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { DialogBox } from '@/shared/ui/DialogBox';
-import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock } from 'lucide-react';
+import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
+import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock, ScanBarcode } from 'lucide-react';
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
@@ -36,6 +37,8 @@ export const SuppliersPage: React.FC = () => {
     items: [{ medicine_id: '', quantity_ordered: 20, unit_cost: 50 }],
   });
   const [receiveLines, setReceiveLines] = useState<any[]>([]);
+  const [receiveScan, setReceiveScan] = useState('');
+  const [receiveScanFeedback, setReceiveScanFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   const load = async () => {
     const [sups, pos, meds, agingData] = await Promise.all([
@@ -200,16 +203,78 @@ export const SuppliersPage: React.FC = () => {
 
   const openReceive = (po: any) => {
     setReceivePO(po);
+    setReceiveScan('');
+    setReceiveScanFeedback(null);
     setReceiveLines(
-      po.items.map((it: any) => ({
-        item_id: it.id,
-        name: pick(it.medicine_name_en, it.medicine_name_ar),
-        quantity_received: it.quantity_ordered,
-        batch_number: `B${new Date().getFullYear()}-${it.medicine_id}${Math.floor(10 + Math.random() * 89)}`,
-        // left empty on purpose: the date printed on the pack must be typed, never guessed
-        expiry_date: '',
-      }))
+      po.items.map((it: any) => {
+        const med = medicines.find((m) => m.id === it.medicine_id);
+        return {
+          item_id: it.id,
+          medicine_id: it.medicine_id,
+          barcode: String(it.barcode || med?.barcode || '').trim(),
+          name: pick(it.medicine_name_en, it.medicine_name_ar),
+          quantity_received: it.quantity_ordered,
+          batch_number: `B${new Date().getFullYear()}-${it.medicine_id}${Math.floor(10 + Math.random() * 89)}`,
+          // left empty on purpose: the date printed on the pack must be typed or scanned via GS1, never guessed
+          expiry_date: '',
+        };
+      })
     );
+  };
+
+  const applyReceiveGs1Scan = () => {
+    const raw = receiveScan.trim();
+    if (!raw) return;
+    const parsed = parseGs1Barcode(raw);
+    if (!parsed.isGs1 && !parsed.ean13) {
+      setReceiveScanFeedback({
+        kind: 'error',
+        text: lang === 'ar' ? 'تعذر قراءة باركود GS1. تأكد من المسح أو أدخل البيانات يدوياً.' : 'Could not parse GS1 barcode. Scan again or enter batch/expiry manually.',
+      });
+      return;
+    }
+    if (parsed.isExpired) {
+      setReceiveScanFeedback({
+        kind: 'error',
+        text: lang === 'ar'
+          ? `تحذير: العبوة منتهية الصلاحية (${parsed.expiryDate}) — تم حظر التعبئة التلقائية.`
+          : `Blocked: scanned pack is expired (${parsed.expiryDate}) — cannot receive expired stock.`,
+      });
+      setReceiveScan('');
+      return;
+    }
+    const candidates = [parsed.gtin, parsed.ean13, raw].filter(Boolean);
+    let idx = receiveLines.findIndex((l) => {
+      const bc = String(l.barcode || '').trim();
+      if (!bc) return false;
+      const padded = bc.length === 13 ? `0${bc}` : bc;
+      return candidates.includes(bc) || candidates.includes(padded);
+    });
+    if (idx === -1 && receiveLines.length === 1 && parsed.isGs1 && (parsed.batchNumber || parsed.expiryDate)) {
+      idx = 0;
+    }
+    if (idx === -1) {
+      setReceiveScanFeedback({
+        kind: 'error',
+        text: lang === 'ar' ? 'هذا الباركود غير مطابق لأي صنف في أمر الشراء الحالي.' : 'Scanned barcode does not match any item in this purchase order.',
+      });
+      setReceiveScan('');
+      return;
+    }
+    const patch: Record<string, unknown> = {};
+    if (parsed.batchNumber) patch.batch_number = parsed.batchNumber;
+    if (parsed.expiryDate) patch.expiry_date = parsed.expiryDate;
+    if (Object.keys(patch).length > 0) {
+      updateReceiveLine(idx, patch);
+    }
+    const matchedName = receiveLines[idx].name;
+    setReceiveScanFeedback({
+      kind: 'ok',
+      text: lang === 'ar'
+        ? `تم تطبيق GS1 على ${matchedName}${parsed.batchNumber ? ` • تشغيلة ${parsed.batchNumber}` : ''}${parsed.expiryDate ? ` • صلاحية ${parsed.expiryDate}` : ''}`
+        : `GS1 applied to ${matchedName}${parsed.batchNumber ? ` • batch ${parsed.batchNumber}` : ''}${parsed.expiryDate ? ` • exp ${parsed.expiryDate}` : ''}`,
+    });
+    setReceiveScan('');
   };
 
   const handleReceiveSubmit = (e: React.FormEvent) => {
@@ -584,6 +649,43 @@ export const SuppliersPage: React.FC = () => {
               <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setReceivePO(null)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleReceiveSubmit} className="space-y-3 text-xs">
+              <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200/70 space-y-2">
+                <div className="flex items-center gap-2">
+                  <ScanBarcode className="w-4 h-4 text-teal-700 shrink-0" />
+                  <input
+                    aria-label={lang === 'ar' ? 'مسح باركود GS1 2D للعبوة' : 'Scan GS1 2D pack barcode'}
+                    value={receiveScan}
+                    onChange={(e) => setReceiveScan(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        applyReceiveGs1Scan();
+                      }
+                    }}
+                    placeholder={lang === 'ar' ? 'امسح باركود GS1 2D (GTIN + الصلاحية + التشغيلة) واضغط Enter...' : 'Scan GS1 2D barcode (GTIN + expiry + batch) and press Enter...'}
+                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-teal-200 bg-white font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={applyReceiveGs1Scan}
+                    className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-bold shrink-0 cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'تطبيق GS1' : 'Apply GS1'}
+                  </button>
+                </div>
+                {receiveScanFeedback && (
+                  <div
+                    role="status"
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold ${
+                      receiveScanFeedback.kind === 'error'
+                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    }`}
+                  >
+                    {receiveScanFeedback.text}
+                  </div>
+                )}
+              </div>
               {receiveLines.map((l, idx) => (
                 <div key={l.item_id} className="grid grid-cols-12 gap-2 items-center p-3 rounded-xl bg-slate-50">
                   <div className="col-span-4 font-bold">{l.name}</div>

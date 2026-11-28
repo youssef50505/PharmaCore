@@ -153,7 +153,7 @@ describe('POS search normalization, open-shift banner, and i18n polish', () => {
     );
 
     expect(
-      await screen.findByText(/تنبيه: لا يوجد شيفت مفتوح حالياً لهذا الفرع — المبيعات لن تُحسب في تقفيل الدرج\./)
+      await screen.findByText(/لا يمكن إصدار فواتير قبل فتح شيفت لهذا الفرع/)
     ).toBeInTheDocument();
 
     const openShiftBtn = screen.getByRole('button', { name: 'فتح شيفت الآن' });

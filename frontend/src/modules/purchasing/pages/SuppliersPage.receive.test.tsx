@@ -30,4 +30,25 @@ describe('SuppliersPage receiving a purchase order', () => {
     expect(expiry).toHaveValue('');
     expect(expiry).toBeRequired();
   });
+
+  it('auto-fills batch number and expiry date when scanning a valid GS1 DataMatrix pack', async () => {
+    const user = userEvent.setup();
+    render(<AppProvider><SuppliersPage /></AppProvider>);
+    await user.click(await screen.findByRole('button', { name: /receive/i }));
+    const scanInput = await screen.findByLabelText('Scan GS1 2D pack barcode');
+    await user.type(scanInput, '(01)06222928318676(17)280930(10)LOT2028A{enter}');
+    expect(screen.getByLabelText('Batch number')).toHaveValue('LOT2028A');
+    expect(screen.getByLabelText('Expiry date')).toHaveValue('2028-09-30');
+    expect(screen.getByText(/GS1 applied to Panadol/i)).toBeInTheDocument();
+  });
+
+  it('blocks auto-fill and warns when scanning an expired GS1 pack', async () => {
+    const user = userEvent.setup();
+    render(<AppProvider><SuppliersPage /></AppProvider>);
+    await user.click(await screen.findByRole('button', { name: /receive/i }));
+    const scanInput = await screen.findByLabelText('Scan GS1 2D pack barcode');
+    await user.type(scanInput, '(01)06222928318676(17)200101(10)OLDLOT{enter}');
+    expect(screen.getByLabelText('Expiry date')).toHaveValue('');
+    expect(screen.getByText(/scanned pack is expired/i)).toBeInTheDocument();
+  });
 });

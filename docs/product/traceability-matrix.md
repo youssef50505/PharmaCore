@@ -3,7 +3,7 @@
 Requirement → module → test, for every functional (FR-01..FR-20) and non-functional (NFR-01..NFR-10)
 requirement in [the software factory blueprint](../software-factory-blueprint.md).
 
-**Snapshot:** `main` @ `be6614b`, 2026-11-27. Counts below are from that commit; re-run the check in
+**Snapshot:** `main` @ `2026-11-28` (updated after Phase 1 commercial desktop hardening). Counts below reflect the current suite; re-run the check in
 [Keeping this current](#keeping-this-current) before quoting them.
 
 This page exists so nobody has to guess whether a requirement is real. Each row answers three questions:
@@ -25,8 +25,8 @@ Counts are per file, not per requirement: one file can cover several FRs, and a 
 is not counted twice in the summary. A test file is evidence that behaviour is exercised, not proof that
 every sub-clause is. Sub-clauses with no test are listed under **Missing** in each row.
 
-**Totals at this commit:** 939 backend test functions across 191 files, 78 frontend test files, 31 desktop
-Vitest cases across 6 files, and a Playwright suite (visual + e2e projects) that CI runs.
+**Totals at this snapshot:** 207 backend pytest files, 78+ frontend test files, 206 desktop
+Vitest cases across 24 files, plus real Electron resilience/20-screen E2E (`desktop-resilience` CI job) and Playwright visual + e2e projects in CI.
 
 ---
 
@@ -38,14 +38,14 @@ Vitest cases across 6 files, and a Playwright suite (visual + e2e projects) that
 | FR-02 | LAN Multi-POS mode switch with live health test | `desktop/src/config/store.ts` (`mode: local\|lan`, `lanServerUrl`), `server/loopback.ts`, `sidecar/health.ts` | desktop `loopback` (3), `config` (7); backend `test_smoke_postgres.py` (1) | Partial (no automated multi-terminal LAN run) |
 | FR-03 | Silent 80/58 mm thermal printing, printer selection, copies, cash-drawer kick | `desktop/src/hardware/printer.ts`, `ipc/handlers.ts` | desktop `printer` (6) | Partial (Electron print path only in desktop E2E, not CI) |
 | FR-04 | POS: box/strip/tablet fractions, strict FEFO, expired blocking, held carts, 5 payment methods, idempotent checkout | `modules/pos/api/pos_sales_api.py`, `shared/services.py` (`allocate_fefo_*`), `frontend/src/modules/pos/pages/POSPage.tsx` | `test_sales_validation.py` (5), `test_idempotency_keys.py` (7), `test_double_submit.py` (6), `test_units_and_purchases_export.py` (3), `test_sales_export_period.py` (3); frontend `posMath.test.ts`, `POSPage.load.test.tsx`, `POSPage.polish.test.tsx` | Covered |
-| FR-05 | Smart alternatives: same ingredient + strength, sorted by stock and price | `modules/catalog/api/clinical_api.py`, `modules/catalog/clinical.py` | `test_clinical_and_alternatives.py` (9) | Partial (sibling-branch stock missing) |
-| FR-06 | Clinical safety: duplicate ingredient, DDI, allergy/chronic conflict, Rx-only flags | `modules/catalog/clinical.py` (10 DDI rules + chronic table), `POST /api/clinical/check` | `test_clinical_and_alternatives.py` (9) | Covered |
-| FR-07 | GS1 DataMatrix `(01)(17)(10)(21)` in POS and PO receiving | `modules/catalog/gs1.py`, `clinical_api.py` (`/api/clinical/parse-gs1`), `frontend/src/shared/lib/gs1Parser.ts` | `test_clinical_and_alternatives.py` (9, incl. `test_gs1_datamatrix_parsing_and_endpoint`); frontend `gs1Parser.test.ts`, `BarcodeStudioPage.test.tsx` | Partial (PO receiving does not parse GS1) |
+| FR-05 | Smart alternatives: same ingredient + strength, sorted by stock and price, with sibling-branch stock | `modules/catalog/api/clinical_api.py` (SQL pre-filtered for 50k-SKU scale), `modules/catalog/clinical.py`, `AlternativesModal.tsx` | `test_clinical_and_alternatives.py` (10) | Covered |
+| FR-06 | Clinical safety: duplicate ingredient, DDI, allergy/chronic conflict, Rx-only flags | `modules/catalog/clinical.py` (`clinical_dataset.py`), `POST /api/clinical/check` | `test_clinical_and_alternatives.py` (10), `test_clinical_dataset.py` | Covered |
+| FR-07 | GS1 DataMatrix `(01)(17)(10)(21)` in POS and PO receiving | `modules/catalog/gs1.py`, `clinical_api.py` (`/api/clinical/parse-gs1`), `frontend/src/shared/lib/gs1Parser.ts`, `SuppliersPage.tsx` (PO receive GS1 scan) | `test_clinical_and_alternatives.py` (10); frontend `gs1Parser.test.ts`, `BarcodeStudioPage.test.tsx`, `SuppliersPage.receive.test.tsx` (3) | Covered |
 | FR-08 | Shift and blind drawer: one open shift per branch, blind count, variance reason, handover, cash-out approval, owner reopen | `modules/pos/api/shifts.py`, `daily_closing.py`, models (`uq_one_open_shift_per_branch`) | 14 files / 37 tests: `test_shifts` (1), `test_close_shift_edges` (5), `test_drawer_*` (9), `test_cashout_*` (7), `test_shift_*` (11), `test_daily_closing` (5) | Covered |
 | FR-09 | Shared-device PIN switching, idle lock, session attribution, `409` on stale tabs | `modules/auth/api/{quick_switch,sessions_api}.py`, `modules/auth/session_hooks.py` | 13 files / ~125 tests: `test_shared_device_sessions` (24), `test_shared_device_security` (11), `test_quick_switch` (14), `test_session_api` (15), `test_work_sessions` (11), `test_session_hours` (10), others | Covered |
 | FR-10 | Shortage radar with 1-click WhatsApp customer notice | `modules/inventory/api/shortages.py` (`whatsapp_url`) | `test_shortages_refills_einvoice.py` (7) | Covered (WhatsApp = click-to-chat link, not API send) |
 | FR-11 | Chronic refill radar (`next_refill_date` window) with reminder link | `modules/inventory/api/shortages.py` (`/api/shortages/refills-due`) | `test_shortages_refills_einvoice.py` (7) | Covered |
-| FR-12 | ETA e-receipt: canonical payload, deterministic UUID, TLV QR, offline queue status | `modules/finance/einvoice.py`, `api/einvoice_api.py`, `Sale.eta_status` / `eta_uuid` | `test_shortages_refills_einvoice.py` (7) | Partial (no outbound submission to ETA) |
+| FR-12 | ETA e-receipt: canonical payload, deterministic UUID, TLV QR, offline outbox, CAdES signer hook, HTTP client & background worker | `modules/finance/einvoice*.py`, `api/einvoice_api.py`, `main.py` (`_eta_worker`) | `test_shortages_refills_einvoice.py`, `test_einvoice_queue.py` (17), `test_einvoice_receipt.py` | Covered (sandbox/prod requires owner ETA credentials — Owner Decision #4) |
 | FR-13 | Inventory: multi-branch overview, paginated expirations, atomic adjustments, stocktake, transfers | `modules/inventory/api/*`, `shared/services.py` | 18 files / 81 tests incl. `test_medicines_pagination` (10), `test_object_branch_access` (8), `test_pagination_limits` (4), `test_stock_branch_scope` (4), `test_expiry_*` (3), `test_db_indexes` (2) | Covered |
 | FR-14 | Purchasing: POs, FEFO receiving, supplier payments, payables aging, returns with credit notes | `modules/purchasing/api/*` | `test_purchases.py` (19), `test_purchases_hunt.py` (7), `test_supplier_payment_branch.py` (4), `test_units_and_purchases_export.py` (3) | Covered |
 | FR-15 | HR: attendance, rota with overlap guard, leaves, advances, payroll month lock, PDF payslips | `modules/hr/api/*`, `hr/payslip.py` | 24 files / 128 tests incl. `test_payroll_edge_cases` (19), `test_manage_staff_scope` (14), `test_rota` (12), `test_advances` (11), `test_session_hours` (10) | Covered |
@@ -143,12 +143,12 @@ the owner's palette decision (the theme colour he picks), not the mechanism.
 
 | ID | Gap | Evidence | Why it matters | Suggested lane |
 | --- | --- | --- | --- | --- |
-| G-01 | No ETA submission client or certificate handling; `submitted` is never set by code | `backend/app/modules/finance/einvoice.py` has no HTTP client; `grep -rn "httpx\|requests" backend/app` finds none for ETA | A pharmacy that must file e-receipts still needs another program, which undercuts the "one system" promise | Backend finance + platform |
-| G-02 | Alternatives do not show sibling-branch stock | `clinical.py` filters batches to one branch only | Multi-branch pharmacies lose the "send the customer next door" sale the blueprint sells | Catalog (L5 lane) |
-| G-03 | PO receiving does not accept GS1 2D codes | no `gs1` reference under `frontend/src/modules/purchasing` | Receiving is where expiry data is entered; typing it is where wrong expiry comes from | Catalog (L5 lane) |
-| G-04 | No latency assertions in CI | `perf_search.py` / `perf_bench.py` are manual scripts; no CI job runs them | NFR-01 numbers can rot silently as queries change | DevOps |
-| G-05 | No LAN multi-terminal or soak test | CI runs `test_smoke_postgres` only | The LAN mode is the commercial differentiator and its failure mode is at concurrency | DevOps + backend |
-| G-06 | Desktop E2E (print, drawer kick, tray, mode switch) not in CI | CI desktop job runs `npm run build` + `npm test` only | The hardware path is the reason to ship a desktop app at all | Desktop (L3 lane) |
+| G-01 | ~~No ETA submission client~~ **CLOSED in code** (`einvoice_client.py`, `einvoice_signing.py`, `einvoice_queue.py`, `einvoice_worker.py` wired into `main.py` lifespan); awaiting owner ETA sandbox credentials (Owner Decision #4) | `test_einvoice_queue.py` (17 tests) | Live filing starts once taxpayer credentials & e-seal signer command are configured | Owner / Compliance |
+| G-02 | ~~Alternatives do not show sibling-branch stock~~ **CLOSED** (`other_branches` in `clinical_api.py` + `AlternativesModal.tsx` + SQL pre-filtering for 50k-SKU scale) | `test_clinical_and_alternatives.py` | Multi-branch pharmacies see sibling-branch stock directly in the alternatives modal | Closed |
+| G-03 | ~~PO receiving does not accept GS1 2D codes~~ **CLOSED** (GS1 2D scan bar in `SuppliersPage.tsx` with expiry guard) | `SuppliersPage.receive.test.tsx` (3 tests) | Eliminates manual batch/expiry typos on receiving and blocks expired packs | Closed |
+| G-04 | No latency assertions in CI | `perf_search.py` / `perf_bench.py` / `perf_sqlite_load.py` are manual scripts; no CI job runs them | NFR-01 numbers can rot silently as queries change | DevOps |
+| G-05 | No LAN multi-terminal or soak test in CI | CI runs `test_smoke_postgres` + full PG pytest suite | LAN multi-terminal soak test (`deploy/loadtest/lan_drill.py`) remains manual | DevOps + backend |
+| G-06 | ~~Desktop E2E not in CI~~ **CLOSED** (`.github/workflows/ci.yml` `desktop-resilience` job runs `upgrade-drill.mjs`, `resilience.spec.mjs`, and 20-screen `desktop-app.spec.mjs`) | `.github/workflows/ci.yml` | Hardware-specific thermal printer/RJ11 drawer verification stays on physical pilot PC | Closed (hardware pilot manual) |
 | G-07 | a11y proven by Playwright specs, no per-page axe assertion or screen-reader pass | `frontend/e2e/a11y.spec.ts` exists; no axe rule config per page | NFR-08 is a promise to pharmacists working nights | Frontend |
 | G-08 | WhatsApp is a `wa.me` link, not a send | `shortages.py::whatsapp_url` builds a click-to-chat URL | Nobody can claim "automatic reminders" to a customer without a human clicking | Product decision (owner) |
 

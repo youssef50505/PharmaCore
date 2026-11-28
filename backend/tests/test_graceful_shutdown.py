@@ -28,11 +28,11 @@ class GracefulShutdownTests(unittest.TestCase):
                     background = [
                         t for t in asyncio.all_tasks()
                         if t is not asyncio.current_task() and not t.done()
-                        and getattr(t.get_coro(), "__name__", "") in ("_backup_scheduler", "_session_sweeper")
+                        and getattr(t.get_coro(), "__name__", "") in ("_backup_scheduler", "_session_sweeper", "_eta_worker")
                     ]
                     names = {t.get_coro().__name__ for t in background}
-                    self.assertEqual(names, {"_backup_scheduler", "_session_sweeper"},
-                                     "both background loops must start with the app")
+                    self.assertEqual(names, {"_backup_scheduler", "_session_sweeper", "_eta_worker"},
+                                     "all background loops must start with the app")
                 # after the lifespan exits every loop task must be finished, not left running
                 still_running = [t.get_coro().__name__ for t in background if not t.done()]
                 self.assertEqual(still_running, [], f"background loops survived shutdown: {still_running}")

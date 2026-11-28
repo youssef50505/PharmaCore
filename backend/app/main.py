@@ -41,6 +41,7 @@ async def _backup_scheduler():
 
 
 SESSION_SWEEP_SECONDS = env_int("PHARMACORE_SESSION_SWEEP_SECONDS", 60, minimum=0)
+ETA_WORKER_SECONDS = env_int("PHARMACORE_ETA_INTERVAL_SECONDS", 60, minimum=0)
 
 
 async def _session_sweeper():
@@ -52,6 +53,18 @@ async def _session_sweeper():
             await run_in_threadpool(run_sweep_once)
         except Exception:
             logger.exception("session sweep tick failed")  # never kills the loop
+
+
+async def _eta_worker():
+    """Self-gating ETA e-receipt outbox tick (no-op unless eta_enabled=true and credentials are set)."""
+    from app.modules.finance.einvoice_worker import run_cycle
+    interval = max(5, ETA_WORKER_SECONDS)
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await run_in_threadpool(run_cycle)
+        except Exception:
+            logger.exception("ETA outbox tick failed")  # never kills the loop
 
 
 @asynccontextmanager
@@ -88,13 +101,14 @@ async def lifespan(app: FastAPI):
         logger.warning("CONFIG WARNING: %s", warning)
     scheduler = asyncio.create_task(_backup_scheduler())  # self-gating: PostgreSQL needs pg_dump installed
     sweeper = asyncio.create_task(_session_sweeper()) if SESSION_SWEEP_SECONDS > 0 else None
+    eta_worker = asyncio.create_task(_eta_worker()) if ETA_WORKER_SECONDS > 0 else None
     try:
         yield
     finally:
         # Graceful shutdown: stop the background loops, wait for them to actually finish (a backup
         # tick running in a worker thread is not abandoned half way by the cancel), then release
         # every pooled database connection.
-        background = [t for t in (scheduler, sweeper) if t]
+        background = [t for t in (scheduler, sweeper, eta_worker) if t]
         for task in background:
             task.cancel()
         if background:

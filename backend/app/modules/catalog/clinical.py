@@ -184,6 +184,32 @@ def normalize_ingredient(raw: Optional[str]) -> str:
     return " + ".join(parts)
 
 
+_CANONICAL_TO_ALIASES: dict[str, set[str]] = {}
+for _alias, _canon in _SYNONYMS.items():
+    for _part in _canon.split():
+        pass
+    _CANONICAL_TO_ALIASES.setdefault(_canon, set()).add(_alias)
+    if _canon == "trimethoprim sulfamethoxazole":
+        for _sub in ("trimethoprim", "sulfamethoxazole"):
+            _CANONICAL_TO_ALIASES.setdefault(_sub, set()).add(_alias)
+
+
+def expand_ingredient_terms(ingredients: Iterable[str]) -> set[str]:
+    """Expand canonical ingredient names to include known synonyms for SQL LIKE pre-filtering."""
+    terms: set[str] = set()
+    for ing in ingredients:
+        if not ing:
+            continue
+        terms.add(ing)
+        terms.update(_CANONICAL_TO_ALIASES.get(ing, ()))
+    return terms
+
+
+def ingredient_search_terms(raw: Optional[str]) -> set[str]:
+    """SQL search terms covering every active ingredient in ``raw`` plus known aliases."""
+    return expand_ingredient_terms(split_ingredients(raw))
+
+
 def normalize_strength(raw: Optional[str]) -> str:
     """Normalize dosage strength strings so '1 g', '1gm', and '1000 mg' compare uniformly."""
     s = (raw or "").lower().strip()

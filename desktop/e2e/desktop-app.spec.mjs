@@ -489,7 +489,7 @@ async function run() {
       // Ensure no "no open shift" warning banner appears since we just opened a shift
       const noShiftWarning = await page
         .locator('#main-content [role="alert"]')
-        .filter({ hasText: /(لا يوجد شيفت مفتوح|No open shift)/ })
+        .filter({ hasText: /(لا يوجد شيفت مفتوح|لا يمكن إصدار فواتير قبل فتح شيفت|No open shift|Sales are blocked until this branch has an open shift)/ })
         .count();
       assert.equal(noShiftWarning, 0, 'POS still shows no-open-shift warning after opening shift');
 
