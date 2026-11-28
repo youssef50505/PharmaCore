@@ -68,6 +68,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "shift_not_closed": "The operation needs a closed shift (400).",
     "shift_wrong_branch": "The shift belongs to another branch (403).",
     "shift_already_open": "The branch already has an open shift (400).",
+    "shift_required": "A sale needs an open shift in its branch (409).",
     "shift_open_forbidden": "The role may not open a shift (403).",
     "shift_close_forbidden": "The user may not close the shift (403).",
     "shift_owner_only": "Only the owner may do this on a shift (403).",

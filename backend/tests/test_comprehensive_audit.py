@@ -139,6 +139,20 @@ class ComprehensivePharmacyAuditTests(unittest.TestCase):
         cls.pharma_tok = SERVER.login("pharmacist", "pharma123")
         cls.cashier_tok = SERVER.login("cashier", "cash123")
         cls.inv_tok = SERVER.login("inventory", "inv123")
+        # Every isolated audit sale is attached to a live drawer for its own branch.
+        db = SessionLocal()
+        try:
+            branch_ids = [b.id for b in db.query(Branch).filter(Branch.is_active == True).all()]  # noqa: E712
+        finally:
+            db.close()
+        for branch_id in branch_ids:
+            status, body = SERVER.req(
+                "/api/shifts/open",
+                "POST",
+                {"branch_id": branch_id, "opening_cash": 0},
+                token=cls.admin_tok,
+            )
+            assert status == 200, f"Could not open test shift for branch {branch_id}: {body}"
 
     @classmethod
     def tearDownClass(cls):

@@ -45,6 +45,8 @@ class SalesValidationTests(unittest.TestCase):
         cls.c = TestClient(app)
         r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
         cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        opened = cls.c.post("/api/shifts/open", json={"branch_id": 1, "opening_cash": 0}, headers=cls.h)
+        assert opened.status_code == 200, opened.text
         r = cls.c.post("/api/auth/login", json={"username": "b2staff", "password": "b2pass123"})
         cls.h2 = {"Authorization": f"Bearer {r.json()['access_token']}"}
 

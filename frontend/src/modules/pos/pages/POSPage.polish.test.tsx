@@ -133,7 +133,7 @@ describe('POS search normalization, open-shift banner, and i18n polish', () => {
     expect(await screen.findByText(/إيبوبروفين ٤٠٠ مجم/)).toBeInTheDocument();
   });
 
-  it('shows "No Open Shift" warning banner when shift is null and navigates to shifts on click', async () => {
+  it('blocks POS checkout when no shift is open and offers navigation to shifts', async () => {
     const user = userEvent.setup();
     vi.stubGlobal(
       'fetch',
@@ -152,9 +152,8 @@ describe('POS search normalization, open-shift banner, and i18n polish', () => {
       </AppProvider>
     );
 
-    expect(
-      await screen.findByText(/تنبيه: لا يوجد شيفت مفتوح حالياً لهذا الفرع — المبيعات لن تُحسب في تقفيل الدرج\./)
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId('pos-shift-required')).toBeInTheDocument();
+    expect(await screen.findByText(/لا يمكن إتمام البيع قبل فتح شيفت لهذا الفرع/)).toBeInTheDocument();
 
     const openShiftBtn = screen.getByRole('button', { name: 'فتح شيفت الآن' });
     await user.click(openShiftBtn);

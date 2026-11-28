@@ -18,6 +18,7 @@ from app.models import (
     Sale,
     SaleItem,
     SaleReturn,
+    Shift,
     StockMovement,
     User,
 )
@@ -133,6 +134,20 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         branch = db.query(Branch).filter(Branch.id == payload.branch_id, Branch.is_active == True).first()
         if not branch:
             raise ApiError(400, "branch_invalid", "Invalid or inactive branch.")
+
+        # A completed sale must belong to an open cash-drawer shift for the same branch.
+        # Keep this after the idempotency lookup above: safe retries of an existing invoice
+        # must still return that invoice after the shift has since been closed.
+        open_shift = db.query(Shift.id).filter(
+            Shift.branch_id == payload.branch_id,
+            Shift.status == "open",
+        ).first()
+        if not open_shift:
+            raise ApiError(
+                409,
+                "shift_required",
+                "Open a shift for this branch before completing a sale.",
+            )
 
         settings = get_settings_dict(db)
         pricing_policy = settings.get("pricing_policy", "default_price")

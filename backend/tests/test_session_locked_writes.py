@@ -34,6 +34,18 @@ class LockedWriteTests(unittest.TestCase):
         finally:
             db.close()
         cls.c = TestClient(app)
+        manager = cls.c.post(
+            "/api/auth/login",
+            json={"username": "shift", "password": "shift123"},
+            headers={"X-Device-Id": "pc1"},
+        )
+        assert manager.status_code == 200, manager.text
+        opened = cls.c.post(
+            "/api/shifts/open",
+            json={"opening_cash": 0},
+            headers={"Authorization": f"Bearer {manager.json()['access_token']}"},
+        )
+        assert opened.status_code == 200, opened.text
 
     @classmethod
     def tearDownClass(cls):

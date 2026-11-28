@@ -528,7 +528,8 @@ export const POSPage: React.FC = () => {
     grossSubtotal, lineDiscounts, netLines, loyaltyDiscount, manualDiscount, discountPct, overCap, overSubtotal,
     totalDue, hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
   } = computeTotals(cart, { invoiceDiscount, redeemPoints, paymentMethod, amountPaid, cap });
-  const blocked = !hasCart || submitting || overCap || overSubtotal || underpaid || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
+  // Never enable checkout while the shift state is loading or when this branch has no open shift.
+  const blocked = !currentShift?.shift || !hasCart || submitting || overCap || overSubtotal || underpaid || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
 
   const handleCompleteSale = async () => {
     if (blocked || submittingRef.current) return;
@@ -692,6 +693,7 @@ export const POSPage: React.FC = () => {
 
       {currentShift !== undefined && !currentShift?.shift && (
         <div
+          data-testid="pos-shift-required"
           role="alert"
           className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900"
         >
@@ -699,8 +701,8 @@ export const POSPage: React.FC = () => {
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
               {L(
-                'تنبيه: لا يوجد شيفت مفتوح حالياً لهذا الفرع — المبيعات لن تُحسب في تقفيل الدرج.',
-                'Warning: No open shift for this branch — sales will not appear in shift drawer closing.'
+                'لا يمكن إتمام البيع قبل فتح شيفت لهذا الفرع.',
+                'Sales are paused until a shift is opened for this branch.'
               )}
             </span>
           </div>

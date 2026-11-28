@@ -55,6 +55,16 @@ class AttributionTests(unittest.TestCase):
         finally:
             db.close()
         cls.c = TestClient(app)
+        admin = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        assert admin.status_code == 200, admin.text
+        cls.admin_headers = {"Authorization": f"Bearer {admin.json()['access_token']}"}
+        branch = cls.c.get("/api/auth/me", headers=cls.admin_headers).json()["branch_id"]
+        opened = cls.c.post(
+            "/api/shifts/open",
+            json={"branch_id": branch, "opening_cash": 0},
+            headers=cls.admin_headers,
+        )
+        assert opened.status_code == 200, opened.text
 
     @classmethod
     def tearDownClass(cls):
@@ -138,6 +148,17 @@ class AttributionTests(unittest.TestCase):
     def test_shift_open_and_close_carry_sessions(self):
         tok, _ = token_with_sid("shift", 506)
         h = {"Authorization": f"Bearer {tok}"}
+        current = self.c.get("/api/shifts/current", headers=self.admin_headers)
+        self.assertEqual(current.status_code, 200, current.text)
+        existing = current.json().get("shift")
+        if existing:
+            expected = existing["figures"]["expected_cash"]
+            closed = self.c.post(
+                f"/api/shifts/{existing['id']}/close",
+                json={"counted_cash": expected, "difference_reason": ""},
+                headers=self.admin_headers,
+            )
+            self.assertEqual(closed.status_code, 200, closed.text)
         r = self.c.post("/api/shifts/open", json={"opening_cash": 100}, headers=h)
         self.assertEqual(r.status_code, 200, r.text)
         tok2, _ = token_with_sid("pharmacist", 507)
