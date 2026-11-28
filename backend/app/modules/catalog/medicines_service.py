@@ -1,0 +1,456 @@
+"""Medicine catalogue rules and persistence (HTTP adapters live in api/medicines_api.py)."""
+import base64
+import csv
+import io
+import math
+from datetime import timedelta
+from typing import Optional
+
+from sqlalchemy import or_
+from sqlalchemy.orm import Session, joinedload, selectinload
+
+from app.core import clock
+from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok
+from app.core.database import WRITE_LOCK
+from app.core.errors import ApiError
+from app.models import Branch, Medicine, MedicineBatch, MedicineImage, StockMovement, Supplier, User
+from app.core.permissions import can_see_cost
+from app.schemas import MAX_MONEY, BatchCreate, MedicineCreate, MedicineUpdate
+from app.shared.search import escape_like, normalize_query
+from app.core.security import log_audit
+from app.shared.services import (
+    D,
+    medicine_etag,
+    money_float,
+    money_round,
+    sanitize_csv_cell,
+    serialize_medicine,
+    strip_medicine_cost,
+)
+
+MEDICINES_DEFAULT_LIMIT = 100
+MEDICINES_MAX_LIMIT = 500
+MAX_IMAGE_BYTES = 100 * 1024
+MAX_CSV_IMPORT_BYTES = 5 * 1024 * 1024
+
+
+def _for_viewer(user: User, items: list) -> list:
+    """Serialized medicines as this user may see them: no cost for assistants and cashiers."""
+    return items if can_see_cost(user) else [strip_medicine_cost(i) for i in items]
+
+
+def list_medicines(
+    db: Session,
+    current_user: User,
+    search: str = "",
+    category: str = "",
+    dosage_form: str = "",
+    branch_id: Optional[int] = None,
+    include_inactive: bool = False,
+    low_stock_only: bool = False,
+    limit: int = MEDICINES_DEFAULT_LIMIT,
+    offset: int = 0,
+) -> tuple[list, int]:
+    """Return one stable page of medicines and the total number of matches."""
+    q = db.query(Medicine)
+    if not include_inactive:
+        q = q.filter(Medicine.is_active == True)
+    term = normalize_query(search)
+    if term:
+        like = f"%{escape_like(term)}%"
+        q = q.filter(
+            or_(
+                Medicine.name_en.ilike(like, escape="\\"),
+                Medicine.name_ar.ilike(like, escape="\\"),
+                Medicine.brand_name.ilike(like, escape="\\"),
+                Medicine.active_ingredient.ilike(like, escape="\\"),
+                Medicine.barcode.ilike(like, escape="\\"),
+            )
+        )
+    if category:
+        q = q.filter(Medicine.category == category)
+    if dosage_form:
+        q = q.filter(Medicine.dosage_form == dosage_form)
+
+    load_batches = selectinload(Medicine.batches).joinedload(MedicineBatch.branch)
+    ordered = q.order_by(Medicine.name_en.asc(), Medicine.id.asc())
+    if low_stock_only:
+        items = [serialize_medicine(m, branch_id) for m in ordered.options(load_batches).all()]
+        items = [i for i in items if i["is_low_stock"]]
+        total = len(items)
+        return _for_viewer(current_user, items[offset:offset + limit]), total
+
+    total = q.order_by(None).count()
+    rows = ordered.options(load_batches).limit(limit).offset(offset).all()
+    return _for_viewer(current_user, [serialize_medicine(m, branch_id) for m in rows]), total
+
+
+def get_medicine_image(db: Session, medicine_id: int) -> tuple[bytes, str]:
+    row = db.query(MedicineImage).filter(MedicineImage.medicine_id == medicine_id).first()
+    if not row:
+        raise ApiError(404, "medicine_image_not_found", "No image.")
+    header, _, encoded = row.data_url.partition(",")
+    mime = header.split(";")[0].replace("data:", "") or "image/jpeg"
+    try:
+        content = base64.b64decode(encoded)
+    except Exception as exc:
+        raise ApiError(400, "medicine_image_invalid", "Invalid image data.") from exc
+    return content, mime
+
+
+def set_medicine_image(db: Session, current_user: User, medicine_id: int, payload: dict) -> dict:
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if not med:
+        raise ApiError(404, "medicine_not_found", "Medicine not found.")
+    data_url = str(payload.get("data_url") or "")
+    if not data_url.startswith(("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")):
+        raise ApiError(400, "medicine_image_type_invalid", "Image must be JPEG, PNG or WebP.")
+    try:
+        raw = base64.b64decode(data_url.split(",", 1)[1], validate=True)
+    except Exception as exc:
+        raise ApiError(400, "medicine_image_invalid", "Invalid image data.") from exc
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise ApiError(400, "medicine_image_too_large", "Image is larger than 100 KB after resizing.")
+    row = db.query(MedicineImage).filter(MedicineImage.medicine_id == medicine_id).first()
+    if row:
+        row.data_url = data_url
+    else:
+        db.add(MedicineImage(medicine_id=medicine_id, data_url=data_url))
+    med.image_url = f"/api/medicines/{medicine_id}/image?v={int(clock.now().timestamp())}"
+    log_audit(db, "MEDICINE_IMAGE_SET", "medicine", str(medicine_id), "Box photo updated", user=current_user)
+    db.commit()
+    return {"image_url": med.image_url}
+
+
+def delete_medicine_image(db: Session, current_user: User, medicine_id: int) -> dict:
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if not med:
+        raise ApiError(404, "medicine_not_found", "Medicine not found.")
+    db.query(MedicineImage).filter(MedicineImage.medicine_id == medicine_id).delete()
+    med.image_url = ""
+    log_audit(db, "MEDICINE_IMAGE_REMOVED", "medicine", str(medicine_id), "Box photo removed", user=current_user)
+    db.commit()
+    return {"image_url": ""}
+
+
+def lookup_medicine_by_barcode(db: Session, current_user: User, barcode: str, branch_id: Optional[int] = None) -> dict:
+    med = (
+        db.query(Medicine)
+        .options(joinedload(Medicine.batches).joinedload(MedicineBatch.branch))
+        .filter(Medicine.barcode == barcode.strip())
+        .first()
+    )
+    if not med:
+        raise ApiError(404, "medicine_barcode_not_found", "No medicine found matching this barcode.")
+    return _for_viewer(current_user, [serialize_medicine(med, branch_id)])[0]
+
+
+def _csv_cost_columns(show_cost: bool, row: list) -> list:
+    """The catalog CSV has the purchase price in column 11 (index 10); viewers without cost get no such column."""
+    return row if show_cost else row[:10] + row[11:]
+
+
+def export_medicines_csv(db: Session, current_user: User) -> bytes:
+    meds = db.query(Medicine).options(joinedload(Medicine.batches)).order_by(Medicine.id.asc()).all()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    show_cost = can_see_cost(current_user)
+    writer.writerow(
+        _csv_cost_columns(show_cost, [
+            "barcode", "name_en", "name_ar", "brand_name", "active_ingredient", "category",
+            "manufacturer", "dosage_form", "strength", "package_size", "purchase_price",
+            "selling_price", "min_stock", "requires_prescription", "storage_requirements",
+        ])
+    )
+    for med in meds:
+        writer.writerow(
+            _csv_cost_columns(show_cost, [
+                sanitize_csv_cell(med.barcode),
+                sanitize_csv_cell(med.name_en),
+                sanitize_csv_cell(med.name_ar),
+                sanitize_csv_cell(med.brand_name),
+                sanitize_csv_cell(med.active_ingredient),
+                sanitize_csv_cell(med.category),
+                sanitize_csv_cell(med.manufacturer),
+                sanitize_csv_cell(med.dosage_form),
+                sanitize_csv_cell(med.strength),
+                sanitize_csv_cell(med.package_size),
+                med.purchase_price,
+                med.selling_price,
+                med.min_stock,
+                med.requires_prescription,
+                sanitize_csv_cell(med.storage_requirements),
+            ])
+        )
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def ensure_csv_import_size(size: int) -> None:
+    if size > MAX_CSV_IMPORT_BYTES:
+        raise ApiError(400, "csv_too_large", "CSV file exceeds 5 MB limit.")
+
+
+def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
+    try:
+        raw = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ApiError(400, "csv_encoding_invalid", "CSV must be UTF-8 encoded.") from exc
+
+    rows = list(csv.DictReader(io.StringIO(raw)))
+    wanted = {(r.get("barcode") or "").strip() for r in rows} - {""}
+    known: dict[str, Medicine] = {}
+    wanted_list = list(wanted)
+    for start in range(0, len(wanted_list), 500):
+        for med in db.query(Medicine).filter(Medicine.barcode.in_(wanted_list[start:start + 500])).all():
+            known[med.barcode] = med
+
+    seen_rows: dict[str, int] = {}
+    created = 0
+    updated = 0
+    for idx, row in enumerate(rows, start=2):
+        barcode = (row.get("barcode") or "").strip()
+        name_en = (row.get("name_en") or "").strip()
+        if not barcode or not name_en:
+            continue
+        if barcode in seen_rows:
+            raise ApiError(
+                400, "csv_duplicate_barcode",
+                f"Duplicate barcode {barcode} in CSV rows {seen_rows[barcode]} and {idx}.",
+            )
+        seen_rows[barcode] = idx
+        try:
+            p_price = float(row.get("purchase_price") or 0)
+            s_price = float(row.get("selling_price") or 0)
+            m_stock = int(row.get("min_stock") or 15)
+        except ValueError as exc:
+            raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.") from exc
+        if not (math.isfinite(p_price) and math.isfinite(s_price)):
+            raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.")
+        if p_price < 0 or s_price < 0 or m_stock < 0:
+            raise ApiError(400, "csv_negative_values", f"Negative price or stock not allowed in CSV row {idx}.")
+        if p_price > MAX_MONEY or s_price > MAX_MONEY:
+            raise ApiError(400, "csv_price_too_large", f"Price is too large in CSV row {idx}.")
+
+        existing = known.get(barcode)
+        if existing:
+            existing.name_en = name_en
+            existing.name_ar = (row.get("name_ar") or existing.name_ar).strip()
+            existing.active_ingredient = (row.get("active_ingredient") or existing.active_ingredient).strip()
+            existing.purchase_price = p_price
+            existing.selling_price = s_price
+            updated += 1
+        else:
+            db.add(
+                Medicine(
+                    barcode=barcode,
+                    name_en=name_en,
+                    name_ar=(row.get("name_ar") or name_en).strip(),
+                    brand_name=(row.get("brand_name") or "").strip(),
+                    active_ingredient=(row.get("active_ingredient") or "").strip(),
+                    category=(row.get("category") or "General").strip(),
+                    manufacturer=(row.get("manufacturer") or "").strip(),
+                    dosage_form=(row.get("dosage_form") or "Tablet").strip(),
+                    strength=(row.get("strength") or "").strip(),
+                    package_size=(row.get("package_size") or "").strip(),
+                    purchase_price=p_price,
+                    selling_price=s_price,
+                    min_stock=m_stock,
+                    requires_prescription=str(row.get("requires_prescription", "")).lower() in ("true", "1", "yes"),
+                    storage_requirements=(row.get("storage_requirements") or "Room temp (<25°C)").strip(),
+                )
+            )
+            created += 1
+    log_audit(db, "MEDICINES_IMPORTED", "medicine", details=f"CSV import: {created} created, {updated} updated.", user=current_user)
+    db.commit()
+    return {"created": created, "updated": updated}
+
+
+def create_medicine(db: Session, current_user: User, payload: MedicineCreate) -> dict:
+    if db.query(Medicine).filter(Medicine.barcode == payload.barcode.strip()).first():
+        raise ApiError(400, "medicine_barcode_taken", "A medicine with this barcode already exists.")
+    if payload.manufacture_date and payload.expiry_date and payload.expiry_date <= payload.manufacture_date:
+        raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
+
+    med = Medicine(
+        name_en=payload.name_en.strip(),
+        name_ar=payload.name_ar.strip(),
+        brand_name=payload.brand_name.strip(),
+        active_ingredient=payload.active_ingredient.strip(),
+        barcode=payload.barcode.strip(),
+        category=payload.category.strip(),
+        manufacturer=payload.manufacturer.strip(),
+        dosage_form=payload.dosage_form.strip(),
+        strength=payload.strength.strip(),
+        package_size=payload.package_size.strip(),
+        purchase_price=money_float(D(payload.purchase_price)),
+        selling_price=money_float(D(payload.selling_price)),
+        min_stock=payload.min_stock,
+        storage_requirements=payload.storage_requirements.strip(),
+        image_url=payload.image_url.strip(),
+        requires_prescription=payload.requires_prescription,
+        strips_per_box=payload.strips_per_box,
+        tablets_per_strip=payload.tablets_per_strip,
+    )
+    db.add(med)
+    db.flush()
+
+    if payload.initial_quantity > 0:
+        branch_id = payload.branch_id or current_user.branch_id
+        if not branch_id:
+            main_branch = db.query(Branch).first()
+            branch_id = main_branch.id if main_branch else 1
+        expiry = payload.expiry_date or (clock.today() + timedelta(days=365))
+        batch_status = "expired" if expiry <= clock.today() else "active"
+        batch = MedicineBatch(
+            medicine_id=med.id,
+            branch_id=branch_id,
+            batch_number=payload.batch_number or f"B{clock.now().strftime('%y%m%d')}-{med.id}",
+            manufacture_date=payload.manufacture_date or clock.today(),
+            expiry_date=expiry,
+            quantity=payload.initial_quantity,
+            initial_quantity=payload.initial_quantity,
+            purchase_price=med.purchase_price,
+            selling_price=med.selling_price,
+            status=batch_status,
+        )
+        db.add(batch)
+        db.flush()
+        db.add(
+            StockMovement(
+                medicine_id=med.id,
+                batch_id=batch.id,
+                branch_id=branch_id,
+                movement_type="adjustment_in",
+                quantity_change=payload.initial_quantity,
+                unit_cost=med.purchase_price,
+                reason="Initial stock on medicine creation",
+                user_id=current_user.id,
+            )
+        )
+
+    log_audit(db, "MEDICINE_CREATED", "medicine", str(med.id), f"Added {med.name_en} ({med.barcode})", user=current_user)
+    db.commit()
+    db.refresh(med)
+    return serialize_medicine(med)
+
+
+def update_medicine(db: Session, current_user: User, medicine_id: int, payload: MedicineUpdate, if_match: Optional[str]) -> dict:
+    with WRITE_LOCK:
+        med = db.query(Medicine).filter(Medicine.id == medicine_id).with_for_update().first()
+        if not med:
+            raise ApiError(404, "medicine_not_found", "Medicine not found.")
+        if not if_match_ok(if_match, medicine_etag(med)):
+            raise ApiError(412, "medicine_changed_elsewhere", PRECONDITION_DETAIL)
+
+        update_data = payload.model_dump(exclude_unset=True)
+        if "barcode" in update_data:
+            existing = db.query(Medicine).filter(
+                Medicine.barcode == update_data["barcode"],
+                Medicine.id != medicine_id,
+            ).first()
+            if existing:
+                raise ApiError(400, "medicine_barcode_taken", "Another medicine already uses this barcode.")
+        price_changes = [
+            f"{field}: {getattr(med, field, None)} -> {update_data[field]}"
+            for field in ("selling_price", "purchase_price")
+            if field in update_data and D(getattr(med, field, None)) != money_round(D(update_data[field]))
+        ]
+        for key, value in update_data.items():
+            setattr(med, key, money_float(D(value)) if key in ("purchase_price", "selling_price") else value)
+        if price_changes:
+            log_audit(
+                db, "MEDICINE_PRICE_CHANGED", "medicine", str(med.id),
+                f"{med.name_en}: " + "; ".join(price_changes), user=current_user, severity="warning",
+            )
+        log_audit(db, "MEDICINE_UPDATED", "medicine", str(med.id), f"Updated fields: {', '.join(update_data.keys())}", user=current_user)
+        db.commit()
+        db.refresh(med)
+    return serialize_medicine(med)
+
+
+def deactivate_medicine(db: Session, current_user: User, medicine_id: int, if_match: Optional[str]) -> dict:
+    with WRITE_LOCK:
+        med = db.query(Medicine).filter(Medicine.id == medicine_id).with_for_update().first()
+        if not med:
+            raise ApiError(404, "medicine_not_found", "Medicine not found.")
+        if not if_match_ok(if_match, medicine_etag(med)):
+            raise ApiError(412, "medicine_changed_elsewhere", PRECONDITION_DETAIL)
+        med.is_active = False
+        log_audit(db, "MEDICINE_DEACTIVATED", "medicine", str(med.id), f"Deactivated {med.name_en}", user=current_user)
+        db.commit()
+    return {"status": "deactivated", "id": medicine_id}
+
+
+def add_medicine_batch(db: Session, current_user: User, payload: BatchCreate) -> dict:
+    med = db.query(Medicine).filter(Medicine.id == payload.medicine_id).first()
+    if not med:
+        raise ApiError(404, "medicine_not_found", "Medicine not found.")
+    if payload.manufacture_date and payload.expiry_date <= payload.manufacture_date:
+        raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
+    if not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
+        raise ApiError(404, "branch_not_found", "Branch not found.")
+    if payload.supplier_id is not None and not db.query(Supplier.id).filter(Supplier.id == payload.supplier_id).first():
+        raise ApiError(404, "supplier_not_found", "Supplier not found.")
+    if db.query(MedicineBatch.id).filter(
+        MedicineBatch.medicine_id == payload.medicine_id,
+        MedicineBatch.branch_id == payload.branch_id,
+        MedicineBatch.batch_number == payload.batch_number,
+        MedicineBatch.status == "active",
+    ).first():
+        raise ApiError(400, "batch_duplicate", f"Batch '{payload.batch_number}' already exists for this medicine at this branch.")
+
+    batch = MedicineBatch(
+        medicine_id=payload.medicine_id,
+        branch_id=payload.branch_id,
+        supplier_id=payload.supplier_id,
+        batch_number=payload.batch_number,
+        manufacture_date=payload.manufacture_date,
+        expiry_date=payload.expiry_date,
+        quantity=payload.quantity,
+        initial_quantity=payload.quantity,
+        purchase_price=money_float(D(payload.purchase_price)),
+        selling_price=money_float(D(payload.selling_price)) if payload.selling_price is not None else med.selling_price,
+        status="expired" if payload.expiry_date <= clock.today() else "active",
+    )
+    db.add(batch)
+    db.flush()
+    db.add(
+        StockMovement(
+            medicine_id=med.id,
+            batch_id=batch.id,
+            branch_id=payload.branch_id,
+            movement_type="purchase",
+            quantity_change=payload.quantity,
+            unit_cost=batch.purchase_price,
+            reason=f"New batch {batch.batch_number} added",
+            user_id=current_user.id,
+        )
+    )
+    log_audit(db, "BATCH_ADDED", "batch", str(batch.id), f"Batch {batch.batch_number} (+{payload.quantity}) for {med.name_en}", user=current_user)
+    db.commit()
+    return {"id": batch.id, "batch_number": batch.batch_number, "quantity": batch.quantity}
+
+
+def medicine_history(db: Session, current_user: User, medicine_id: int) -> list:
+    movements = (
+        db.query(StockMovement)
+        .options(joinedload(StockMovement.branch), joinedload(StockMovement.user), joinedload(StockMovement.batch))
+        .filter(StockMovement.medicine_id == medicine_id)
+        .order_by(StockMovement.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    return [
+        {
+            "id": movement.id,
+            "movement_type": movement.movement_type,
+            "quantity_change": movement.quantity_change,
+            **({"unit_cost": movement.unit_cost} if can_see_cost(current_user) else {}),
+            "batch_number": movement.batch.batch_number if movement.batch else "",
+            "branch_name_en": movement.branch.name_en if movement.branch else "",
+            "reason": movement.reason,
+            "user_name": movement.user.full_name_en if movement.user else "System",
+            "created_at": movement.created_at.isoformat(),
+        }
+        for movement in movements
+    ]
