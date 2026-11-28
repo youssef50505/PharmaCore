@@ -5,7 +5,6 @@ from fastapi import APIRouter, Depends, File, Header, Query, Response, UploadFil
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.errors import ApiError
 from app.models import User
 from app.schemas import BatchCreate, MedicineCreate, MedicineUpdate
 from app.core.security import get_current_user, require_roles
