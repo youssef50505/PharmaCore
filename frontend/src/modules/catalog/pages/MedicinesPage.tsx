@@ -22,6 +22,7 @@ import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { localIsoDate } from '@/shared/i18n/localDate';
 import { CatalogImportPage } from '@/modules/catalog/pages/CatalogImportPage';
 import { PriceHistoryList } from '@/modules/catalog/components/PriceHistoryList';
+import { ScanBox } from '../components/ScanBox';
 
 const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
 const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel', 'Cream', 'Drops', 'Solution', 'Suppository'];
@@ -599,6 +600,18 @@ export const MedicinesPage: React.FC = () => {
               <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg hover:bg-slate-100"><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
+              {!editing && (
+                <ScanBox
+                  lang={lang}
+                  onResult={(r) => setForm((f) => ({
+                    ...f,
+                    name_en: r.name || f.name_en,
+                    active_ingredient: r.active || f.active_ingredient,
+                    strength: r.strength || f.strength,
+                    package_size: r.qty || f.package_size,
+                  }))}
+                />
+              )}
               <div className="sm:col-span-2 flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-dashed border-slate-300">
                 {photoData ? (
                   <img src={photoData} alt="" className="w-16 h-16 rounded-lg object-contain bg-white border border-slate-200" />
@@ -869,4 +882,3 @@ export const MedicinesPage: React.FC = () => {
     </div>
   );
 };
-
