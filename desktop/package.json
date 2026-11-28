@@ -8,22 +8,22 @@
   "scripts": {
     "ensure:electron": "node scripts/ensure-electron.cjs",
     "generate:icons": "node scripts/generate-icons.mjs",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/bundle-preload.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "tsc -p tsconfig.json && node e2e/desktop-app.spec.mjs",
+    "test:e2e": "npm run build && node e2e/desktop-app.spec.mjs",
     "prestart": "node scripts/ensure-electron.cjs",
-    "start": "tsc -p tsconfig.json && electron .",
+    "start": "npm run build && electron .",
     "build:sidecar": "node scripts/build-sidecar.mjs",
     "prepack": "node scripts/ensure-electron.cjs",
-    "pack": "node scripts/generate-icons.mjs && tsc -p tsconfig.json && electron-builder --dir --config electron-builder.config.cjs",
-    "dist:win": "node scripts/ensure-electron.cjs && node scripts/generate-icons.mjs && tsc -p tsconfig.json && electron-builder --win nsis --publish never --config electron-builder.config.cjs"
+    "pack": "node scripts/generate-icons.mjs && npm run build && electron-builder --dir --config electron-builder.config.cjs",
+    "dist:win": "node scripts/ensure-electron.cjs && node scripts/generate-icons.mjs && npm run build && electron-builder --win nsis --publish never --config electron-builder.config.cjs"
   },
-  "dependencies": {},
   "devDependencies": {
     "@types/node": "^22.10.0",
     "electron": "^35.0.0",
     "electron-builder": "^26.0.0",
+    "esbuild": "^0.27.7",
     "typescript": "^5.8.0",
     "vitest": "^5.1.2"
   },

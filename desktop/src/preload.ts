@@ -1,32 +1,29 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
 import { IPC_CHANNELS } from './shared/channels';
+import { VERSION_ARG_PREFIX } from './shared/versionArg';
 import {
   DesktopBridge,
   DesktopConfig,
   DesktopEngineStatus,
   DesktopPrinterCalibration,
-  DesktopScannerDiagnostics,
   DesktopScannerSample,
   DesktopScannerScanEvent,
 } from './shared/types';
 
-function resolveAppVersion(): string {
-  try {
-    // package.json sits one directory above compiled dist/preload.js
-    const pkg = require('../package.json') as { version?: string };
-    if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) {
-      return pkg.version.trim();
-    }
-  } catch {
-    // fallback below
-  }
-  return process.env.npm_package_version || '2.0.0';
+/**
+ * The preload runs in the sandbox, where it cannot read package.json. The main process passes the version in as a
+ * process argument (`webPreferences.additionalArguments`).
+ */
+export function readAppVersion(argv: readonly string[] = process.argv): string {
+  const arg = argv.find((a) => a.startsWith(VERSION_ARG_PREFIX));
+  const value = arg ? arg.slice(VERSION_ARG_PREFIX.length).trim() : '';
+  return /^[0-9A-Za-z.+-]{1,40}$/.test(value) ? value : '';
 }
 
 const bridge: DesktopBridge = {
   isDesktop: true,
   platform: process.platform,
-  appVersion: resolveAppVersion(),
+  appVersion: readAppVersion(),
 
   getConfig: () => ipcRenderer.invoke(IPC_CHANNELS.GET_CONFIG),
   saveConfig: (partial: Partial<DesktopConfig>) => ipcRenderer.invoke(IPC_CHANNELS.SAVE_CONFIG, partial),
@@ -42,6 +39,15 @@ const bridge: DesktopBridge = {
   getLogs: (target, lines) => ipcRenderer.invoke(IPC_CHANNELS.GET_LOGS, target, lines),
   listLocalBackups: () => ipcRenderer.invoke(IPC_CHANNELS.LIST_LOCAL_BACKUPS),
   exportBackupToDisk: (filename) => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_BACKUP_TO_DISK, filename),
+  getBackupStatus: () => ipcRenderer.invoke(IPC_CHANNELS.GET_BACKUP_STATUS),
+  backupNow: () => ipcRenderer.invoke(IPC_CHANNELS.BACKUP_NOW),
+  runSafeUpgrade: () => ipcRenderer.invoke(IPC_CHANNELS.RUN_SAFE_UPGRADE),
+  setup: {
+    getState: () => ipcRenderer.invoke(IPC_CHANNELS.SETUP_GET_STATE),
+    pickFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SETUP_PICK_FOLDER),
+    checkFolder: (folder: string) => ipcRenderer.invoke(IPC_CHANNELS.SETUP_CHECK_FOLDER, folder),
+    complete: (input) => ipcRenderer.invoke(IPC_CHANNELS.SETUP_COMPLETE, input),
+  },
 
   checkConnection: (serverUrl) => ipcRenderer.invoke(IPC_CHANNELS.CHECK_CONNECTION, serverUrl),
   discoverLanServers: (port) => ipcRenderer.invoke(IPC_CHANNELS.DISCOVER_LAN_SERVERS, port),

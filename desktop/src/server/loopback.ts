@@ -3,6 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { URL } from 'node:url';
+import { APP_CSP } from '../security/csp';
 import { parseServerUrl } from './serverUrl';
 import type { ServerSnapshot } from './serverMonitor';
 
@@ -369,6 +370,9 @@ export class LoopbackServer {
     res.writeHead(200, {
       'Content-Type': contentType,
       'Cache-Control': cacheControl,
+      'Content-Security-Policy': APP_CSP,
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
     });
 
     const stream = fs.createReadStream(filePath);

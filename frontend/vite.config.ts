@@ -3,8 +3,21 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+// JsBarcode's published bundle carries every barcode symbology (~25 KB gzip of dead code).
+// The app only prints CODE128, so build JsBarcode from source with a CODE128-only symbology table.
+const code128Only = {
+  name: 'jsbarcode-code128-only',
+  enforce: 'pre' as const,
+  resolveId(source: string, importer?: string) {
+    if (importer && /jsbarcode[\\/]src[\\/]JsBarcode\.js$/.test(importer) && /^\.\/barcodes\/?(index\.js)?$/.test(source)) {
+      return fileURLToPath(new URL('./src/shared/lib/code128Only.js', import.meta.url));
+    }
+    return null;
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [code128Only, react(), tailwindcss()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
