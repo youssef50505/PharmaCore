@@ -69,6 +69,8 @@ export interface MedicineItem {
   package_size: string;
   purchase_price: number;
   selling_price: number;
+  /** official public price from the price list; null until a list was loaded */
+  official_price?: number | null;
   margin_percent: number;
   min_stock: number;
   storage_requirements: string;

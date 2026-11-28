@@ -136,6 +136,15 @@ class CatalogImportApiTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_medicine_list_and_detail_carry_official_price(self):
+        self.assertEqual(self.apply(HD + "AAA111,Panadol,بانادول,36.50,36.50\nBBB222,Brufen,بروفين,,20\n").status_code, 200)
+        rows = {m["barcode"]: m for m in self.c.get("/api/medicines", headers=self.h["admin"]).json()}
+        self.assertEqual(rows["AAA111"]["official_price"], 36.5)
+        self.assertIsNone(rows["BBB222"]["official_price"])  # never loaded: the screen shows a dash
+        one = self.c.get("/api/medicines/barcode/AAA111", headers=self.h["cashier"]).json()
+        self.assertEqual(one["official_price"], 36.5)  # public price: the cashier sees it, cost stays hidden
+        self.assertNotIn("purchase_price", one)
+
     def test_applying_the_same_file_again_changes_nothing(self):
         data = HD + "AAA111,Panadol,بانادول,10,10\nBBB222,Brufen,بروفين,20,20\n"
         self.assertEqual(self.apply(data).status_code, 200)

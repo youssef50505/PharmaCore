@@ -11,6 +11,7 @@ import {
   ShieldAlert,
   X,
   Trash2,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { apiDownload, apiRequest, MEDICINES_PAGE_SIZE } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
@@ -19,6 +20,8 @@ import { MedicineItem } from '@/shared/types';
 import { MedImage, shrinkImage } from '@/shared/ui/MedImage';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { localIsoDate } from '@/shared/i18n/localDate';
+import { CatalogImportPage } from '@/modules/catalog/pages/CatalogImportPage';
+import { PriceHistoryList } from '@/modules/catalog/components/PriceHistoryList';
 
 const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
 const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel', 'Cream', 'Drops', 'Solution', 'Suppository'];
@@ -31,6 +34,7 @@ export const MedicinesPage: React.FC = () => {
   const [category, setCategory] = useState('All');
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [showImport, setShowImport] = useState(false);
   const guard = useSubmitGuard();
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -321,6 +325,9 @@ export const MedicinesPage: React.FC = () => {
     });
   };
 
+  // the import screen replaces the list (not a modal: a preview can be long); Back returns to the list
+  if (showImport) return <CatalogImportPage onBack={() => setShowImport(false)} />;
+
   return (
     <div className="space-y-5">
       {/* Toolbar */}
@@ -375,6 +382,13 @@ export const MedicinesPage: React.FC = () => {
                 {t('importCsv')}
               </button>
               <button
+                onClick={() => setShowImport(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                {pick('Import catalog & prices', 'استيراد الكتالوج والأسعار')}
+              </button>
+              <button
                 onClick={openNew}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
               >
@@ -427,6 +441,9 @@ export const MedicinesPage: React.FC = () => {
                   </td>
                   <td className="px-4 py-3 text-end">
                     <div className="font-bold text-teal-700">{money(m.selling_price)}</div>
+                    <div className="text-[11px] text-slate-500" title={pick('Official public price', 'سعر الجمهور الرسمي')}>
+                      {pick('Official', 'جمهور')}: {m.official_price == null ? na(null) : money(m.official_price)}
+                    </div>
                     {m.purchase_price !== undefined && (
                       <div className="text-[11px] text-slate-400">
                         {money(m.purchase_price)} ({formatPct(m.margin_percent, lang)})
@@ -794,6 +811,11 @@ export const MedicinesPage: React.FC = () => {
               <div>
                 <h3 className="font-bold text-lg text-slate-900">{pick(historyMed.name_en, historyMed.name_ar)}</h3>
                 <p className="text-xs text-slate-500">{historyMed.active_ingredient} • {historyMed.storage_requirements}</p>
+                <p className="text-xs text-slate-600 mt-1">
+                  {pick('Official price', 'سعر الجمهور')}: <span className="font-bold">{historyMed.official_price == null ? na(null) : money(historyMed.official_price)}</span>
+                  {' • '}
+                  {pick('Selling price', 'سعر البيع')}: <span className="font-bold">{money(historyMed.selling_price)}</span>
+                </p>
               </div>
               <button onClick={() => setHistoryMed(null)} className="p-1.5 rounded-lg hover:bg-slate-100"><X className="w-5 h-5" /></button>
             </div>
@@ -816,6 +838,13 @@ export const MedicinesPage: React.FC = () => {
                 ))}
               </div>
             </div>
+
+            {canManage && (
+              <div>
+                <h4 className="text-xs font-bold text-slate-500 uppercase mb-2">{pick('Price history (imports)', 'سجل الأسعار (الاستيراد)')}</h4>
+                <PriceHistoryList medicineId={historyMed.id} />
+              </div>
+            )}
 
             <div>
               <h4 className="text-xs font-bold text-slate-500 uppercase mb-2">{lang === 'ar' ? 'سجل الحركات' : 'Stock Movement History'}</h4>
