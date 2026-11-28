@@ -126,6 +126,8 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "package_size": med.package_size,
         "purchase_price": med.purchase_price,
         "selling_price": med.selling_price,
+        # official public price from the price list; None until a list was loaded (the screen shows a dash)
+        "official_price": med.official_price,
         "margin_percent": float(
             ((D(med.selling_price) - D(med.purchase_price)) / D(med.selling_price) * Decimal("100")).quantize(
                 Decimal("0.1"), rounding=ROUND_HALF_UP
