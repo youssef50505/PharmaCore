@@ -5,7 +5,7 @@ and is counted in the shift figures and the employee report. Delivery cannot mak
 """
 from decimal import Decimal
 from typing import Optional
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
@@ -16,15 +16,17 @@ from app.models import (
     Medicine,
     MedicineBatch,
     Sale,
+    SaleItem,
     SaleReturn,
     SaleReturnItem,
     StockMovement,
     User,
 )
-from app.core.permissions import has_role
+from app.core.permissions import can_see_expected_cash, has_role
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import D, money_float, money_round, restore_tablets, tablets_per_box
+from app.modules.pos.shift_read_model import cash_out_threshold
 
 # admin, shift manager (counts as pharmacist), pharmacist and assistant (counts as cashier)
 RETURN_ROLES = ["admin", "pharmacist", "cashier"]
@@ -203,6 +205,60 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
 REFUND_METHODS = ("cash", "card", "instapay", "wallet")
 
 
+def _quantity_in_tablets(quantity: int, unit: str, med: Medicine) -> int:
+    normalized = (unit or "box").lower()
+    if normalized == "box":
+        return int(quantity) * tablets_per_box(med)
+    if normalized == "strip":
+        return int(quantity) * max(1, med.tablets_per_strip or 1)
+    return int(quantity)
+
+
+def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> tuple[int, Decimal]:
+    """Return the unreturned quantity and unrefunded value sold for this medicine in this branch."""
+    valid_statuses = ("completed", "refunded")
+    line_totals = dict(
+        db.query(SaleItem.sale_id, func.sum(SaleItem.line_total))
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.branch_id == branch_id, Sale.status.in_(valid_statuses))
+        .group_by(SaleItem.sale_id)
+        .all()
+    )
+    sold_rows = (
+        db.query(SaleItem, Sale.total_amount)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(
+            Sale.branch_id == branch_id,
+            Sale.status.in_(valid_statuses),
+            SaleItem.medicine_id == med.id,
+        )
+        .all()
+    )
+
+    sold_quantity = 0
+    sold_value = Decimal("0")
+    for item, sale_total in sold_rows:
+        sold_quantity += _quantity_in_tablets(item.quantity, item.unit or "box", med)
+        invoice_lines_total = D(line_totals.get(item.sale_id) or 0)
+        if invoice_lines_total > 0:
+            # Allocate invoice-level discounts/tax proportionally to each line's net value.
+            sold_value += money_round(D(sale_total) * D(item.line_total) / invoice_lines_total)
+
+    prior_returns = (
+        db.query(SaleReturnItem.unit, SaleReturnItem.quantity, SaleReturnItem.amount)
+        .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
+        .filter(SaleReturn.branch_id == branch_id, SaleReturnItem.medicine_id == med.id)
+        .all()
+    )
+    returned_quantity = sum(
+        _quantity_in_tablets(row.quantity, row.unit or "box", med) for row in prior_returns
+    )
+    returned_value = sum((D(row.amount) for row in prior_returns), Decimal("0"))
+    remaining_quantity = max(0, sold_quantity - returned_quantity)
+    remaining_value = max(Decimal("0"), money_round(sold_value - returned_value))
+    return remaining_quantity, remaining_value
+
+
 def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoiceCreate) -> dict:
     """Return invoice that is not tied to an old sale: the customer brings back any items.
     Stock goes back into a batch, the money goes back by the chosen method."""
@@ -217,9 +273,20 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
     can_set_price = has_role(current_user, "admin", "pharmacist")
 
     with WRITE_LOCK:
+        # Serialize return allowance checks per medicine across workers, not only threads
+        # inside one process. The lock is held until the transaction commits or rolls back.
+        medicine_ids = sorted({line.medicine_id for line in payload.items})
+        locked_medicines = (
+            db.query(Medicine)
+            .filter(Medicine.id.in_(medicine_ids))
+            .order_by(Medicine.id)
+            .with_for_update()
+            .all()
+        )
+        medicines_by_id = {med.id: med for med in locked_medicines}
         plan = []
         for line in payload.items:
-            med = db.query(Medicine).filter(Medicine.id == line.medicine_id).first()
+            med = medicines_by_id.get(line.medicine_id)
             if not med:
                 raise ApiError(404, "medicine_not_found", f"Medicine #{line.medicine_id} not found.")
             unit = (line.unit or "box").lower()
@@ -257,7 +324,41 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 raise ApiError(400, "batch_expired", f"Batch {batch.batch_number} of {med.name_en} is expired, choose another batch.")
             plan.append((med, batch, unit, line.quantity, price, tpb))
 
+        # Pool duplicate request lines by medicine so splitting a large return across
+        # multiple lines cannot bypass either the quantity or value allowance.
+        requested_by_medicine: dict[int, dict] = {}
+        for med, _batch, unit, quantity, price, tpb in plan:
+            request = requested_by_medicine.setdefault(
+                med.id,
+                {"medicine": med, "quantity": 0, "amount": Decimal("0")},
+            )
+            request["quantity"] += _quantity_in_tablets(quantity, unit, med)
+            request["amount"] += money_round(price * D(quantity))
+
+        for request in requested_by_medicine.values():
+            med = request["medicine"]
+            available_quantity, available_value = _no_invoice_return_allowance(db, branch_id, med)
+            if request["quantity"] > available_quantity:
+                raise ApiError(
+                    409,
+                    "return_quantity_exceeds_sales",
+                    f"{med.name_en}: return quantity exceeds the unreturned quantity previously sold by this branch.",
+                )
+            if money_round(request["amount"]) > available_value:
+                raise ApiError(
+                    409,
+                    "return_amount_exceeds_sales",
+                    f"{med.name_en}: refund value exceeds the unrefunded value previously sold by this branch.",
+                )
+
         total = sum((money_round(p * q) for _, _, _, q, p, _ in plan), Decimal("0"))
+        approval_threshold = cash_out_threshold(db)
+        if approval_threshold > 0 and total > approval_threshold and not can_see_expected_cash(current_user):
+            raise ApiError(
+                403,
+                "return_owner_approval_required",
+                f"Returns above {approval_threshold:.2f} EGP must be completed by the owner.",
+            )
         ret = SaleReturn(
             sale_id=None, branch_id=branch_id, user_id=current_user.id, refund_method=method,
             refund_amount=money_float(total), reason=(payload.reason or "")[:255],

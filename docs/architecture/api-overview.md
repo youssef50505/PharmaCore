@@ -26,7 +26,7 @@
 | `GET /api/sales` | قائمة المبيعات | أي مستخدم |
 | `POST /api/sales/{id}/refund` | مرتجع للفاتورة كلها (الطريقة القديمة) | admin, pharmacist |
 | `POST /api/sales/{sale_id}/returns` | مرتجع جزئي: كميات لكل بند مع معاينة المبلغ قبل التأكيد | admin, pharmacist, cashier |
-| `POST /api/returns` | إنشاء مرتجع | admin, pharmacist, cashier |
+| `POST /api/returns` | مرتجع بدون ربط بفاتورة: الكمية والقيمة لا تتجاوزان صافي المبيعات السابقة لنفس الدواء والفرع؛ والمبالغ فوق حد اعتماد الدرج تتطلب تنفيذ المالك | admin, pharmacist, cashier |
 | `GET /api/returns` | قائمة المرتجعات | admin, pharmacist, cashier |
 | `GET /api/sales/{id}/receipt/pdf` | إيصال PDF | أي مستخدم |
 
@@ -404,6 +404,9 @@
 | `sale_not_completed` | Only completed sales can be refunded (400). |
 | `return_item_not_on_invoice` | The item does not belong to the invoice being returned (400). |
 | `return_quantity_exceeds` | The quantity is more than what is left to return (400). |
+| `return_quantity_exceeds_sales` | A no-invoice return cannot exceed the unreturned quantity previously sold by this branch (409). |
+| `return_amount_exceeds_sales` | A no-invoice refund cannot exceed the unrefunded value previously sold by this branch (409). |
+| `return_owner_approval_required` | A no-invoice return above the approval threshold must be completed by the owner (403). |
 | `refund_method_invalid` | Refund method is not cash, card, instapay or wallet (400). |
 | `branch_required` | The request needs a branch and none was given (400). |
 | `refund_price_forbidden` | Only the owner or a pharmacist may change the refund price (403). |
