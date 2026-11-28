@@ -217,16 +217,20 @@ def _quantity_in_tablets(quantity: int, unit: str, med: Medicine) -> int:
 def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> tuple[int, Decimal]:
     """Return the unreturned quantity and unrefunded value sold for this medicine in this branch."""
     valid_statuses = ("completed", "refunded")
-    line_totals = dict(
-        db.query(SaleItem.sale_id, func.sum(SaleItem.line_total))
+    invoice_line_totals = (
+        db.query(
+            SaleItem.sale_id.label("sale_id"),
+            func.sum(SaleItem.line_total).label("invoice_lines_total"),
+        )
         .join(Sale, Sale.id == SaleItem.sale_id)
         .filter(Sale.branch_id == branch_id, Sale.status.in_(valid_statuses))
         .group_by(SaleItem.sale_id)
-        .all()
+        .subquery()
     )
     sold_rows = (
-        db.query(SaleItem, Sale.total_amount)
+        db.query(SaleItem, Sale.total_amount, invoice_line_totals.c.invoice_lines_total)
         .join(Sale, Sale.id == SaleItem.sale_id)
+        .join(invoice_line_totals, invoice_line_totals.c.sale_id == Sale.id)
         .filter(
             Sale.branch_id == branch_id,
             Sale.status.in_(valid_statuses),
@@ -237,12 +241,12 @@ def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> 
 
     sold_quantity = 0
     sold_value = Decimal("0")
-    for item, sale_total in sold_rows:
+    for item, sale_total, invoice_lines_total in sold_rows:
         sold_quantity += _quantity_in_tablets(item.quantity, item.unit or "box", med)
-        invoice_lines_total = D(line_totals.get(item.sale_id) or 0)
-        if invoice_lines_total > 0:
-            # Allocate invoice-level discounts/tax proportionally to each line's net value.
-            sold_value += money_round(D(sale_total) * D(item.line_total) / invoice_lines_total)
+        invoice_lines_value = D(invoice_lines_total or 0)
+        if invoice_lines_value > 0:
+            # Keep full Decimal precision while allocating invoice-level discounts/tax.
+            sold_value += D(sale_total) * D(item.line_total) / invoice_lines_value
 
     prior_returns = (
         db.query(SaleReturnItem.unit, SaleReturnItem.quantity, SaleReturnItem.amount)
