@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import os
 import shlex
 import subprocess
 from typing import Protocol
@@ -33,7 +34,14 @@ class Signer(Protocol):
 
 class ExternalCommandSigner:
     def __init__(self, command: str, timeout_seconds: float = 30.0):
-        self.argv = shlex.split(command)
+        is_posix = os.name != "nt"
+        parts = shlex.split(command, posix=is_posix)
+        if not is_posix:
+            parts = [
+                p[1:-1] if len(p) >= 2 and p[0] == p[-1] and p[0] in ("'", '"') else p
+                for p in parts
+            ]
+        self.argv = parts
         if not self.argv:
             raise SigningError("signer command is empty")
         self.timeout = timeout_seconds

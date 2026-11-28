@@ -516,3 +516,4 @@
 | `login_throttled` | Too many failed sign-ins, wait (429, Retry-After set). |
 | `token_invalid` | The bearer token is malformed or has bad claims (401). |
 | `role_forbidden` | The user's role is not allowed on this route (403). |
+| `limit_out_of_range` | Pagination `limit` query parameter is outside the allowed range (400). |

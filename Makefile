@@ -1,43 +1,58 @@
-# PharmaCore development tasks
+# PharmaCore development & verification tasks
 
-## Quick start
-.PHONY: all dev test clean
+.PHONY: help setup dev-backend dev-frontend dev-desktop build lint test test-backend test-frontend test-desktop verify safe-upgrade
 
-all: dev
+PYTHON ?= backend/.venv/bin/python
 
-dev:
-	@echo "Backend:"; cd backend && . .venv/bin/activate && uvicorn app.main:app --reload --port 8000
-	@echo "Frontend:"; cd frontend && npm run dev
-	@echo "Desktop:"; cd desktop && npm run electron
+help:
+	@echo "Targets:"
+	@echo "  make setup          Install backend, frontend, and desktop dependencies"
+	@echo "  make dev-backend    Run FastAPI backend with auto-reload (port 8000)"
+	@echo "  make dev-frontend   Run Vite frontend dev server (port 5173)"
+	@echo "  make dev-desktop    Build and launch Electron desktop app"
+	@echo "  make build          Build frontend + desktop production bundles"
+	@echo "  make lint           Run ruff + TypeScript checks"
+	@echo "  make test           Run backend, frontend, and desktop unit tests"
+	@echo "  make verify         Run full verification gates (scripts/verify.sh --skip-e2e)"
+	@echo "  make safe-upgrade   Backup database and run Alembic migrations safely"
 
-test:
-	cd backend && . .venv/bin/activate && pytest -xvs
-	cd frontend && npx vitest run
-	cd desktop && npx vitest run
+setup:
+	cd backend && python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+	cd frontend && npm ci
+	cd desktop && npm ci
 
-db:
-	cd backend && . .venv/bin/activate && alembic upgrade head
+dev-backend:
+	cd backend && $(CURDIR)/$(PYTHON) -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
-db-down:
-	cd backend && . .venv/bin/activate && alembic downgrade base
+dev-frontend:
+	cd frontend && npm run dev
+
+dev-desktop:
+	cd desktop && npm start
+
+build:
+	cd frontend && npm run build
+	node scripts/check-bundle-budget.mjs
+	cd desktop && npm run build
 
 lint:
-	cd backend && . .venv/bin/activate && ruff check .
-	cd frontend && npx eslint src
-	cd desktop && npx eslint src
+	ruff check backend
+	cd frontend && npx tsc --noEmit
+	cd desktop && npx tsc --noEmit
 
-install-hooks:
-	cd backend && . .venv/bin/activate && pre-commit install
-	cd frontend && npx husky install
-	cd desktop && npx husky install
+test-backend:
+	@set -e; cd backend; for f in tests/test_*.py; do $(CURDIR)/$(PYTHON) -m pytest "$$f" -q; done
 
-lint-staged:
-	cd backend && . .venv/bin/activate && pre-commit run --all-files
-	cd frontend && npx lint-staged
-	cd desktop && npx lint-staged
+test-frontend:
+	cd frontend && npm run test
 
-# Environment setup
-setup:
-	cd backend && python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
-	cd frontend && npm install
-	cd desktop && npm install
+test-desktop:
+	cd desktop && npm test
+
+test: test-backend test-frontend test-desktop
+
+verify:
+	./scripts/verify.sh --skip-e2e
+
+safe-upgrade:
+	cd backend && $(CURDIR)/$(PYTHON) -m app.modules.platform.safe_upgrade

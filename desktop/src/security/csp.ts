@@ -30,7 +30,9 @@ export const APP_CSP = [
 ].join('; ');
 
 export function sha256Source(scriptText: string): string {
-  return `'sha256-${crypto.createHash('sha256').update(scriptText, 'utf8').digest('base64')}'`;
+  // Per the HTML spec, browsers normalize CRLF/CR to LF before hashing inline scripts for CSP.
+  const normalized = scriptText.replace(/\r\n?/g, '\n');
+  return `'sha256-${crypto.createHash('sha256').update(normalized, 'utf8').digest('base64')}'`;
 }
 
 /** Policy for a local page whose inline scripts are listed by their sha256 sources. */

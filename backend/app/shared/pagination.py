@@ -10,11 +10,11 @@ They are the single source of truth for all list endpoints.
 # The default number of rows returned when a request does not specify a limit.
 # Small enough to keep responses fast on 1 vCPU; large enough to cover most
 # screens without requiring a second request.
-DEFAULT_LIMIT = 50
+DEFAULT_LIMIT = 100
 
 # Hard upper bound on total rows a single request may return.
 # Set by the `le` constraint on every list endpoint's `limit` query param.
-MAX_LIMIT = 500
+MAX_LIMIT = 1000
 
 # Maximum days a report or history window may span without explicit owner approval.
 # (Applied in the report layer, not the API layer.)

@@ -10,7 +10,7 @@ const walk = (d: string): string[] => readdirSync(d).flatMap((f) => {
 describe('print guard', () => {
   it('only shared/lib/print.ts calls window.print()', () => {
     const offenders = walk('src')
-      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.endsWith('shared/lib/print.ts'))
+      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.replace(/\\/g, '/').endsWith('shared/lib/print.ts'))
       .filter((f) => /window\.print\(\)/.test(readFileSync(f, 'utf8')));
     expect(offenders).toEqual([]);
   });

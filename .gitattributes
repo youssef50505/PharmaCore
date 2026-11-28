@@ -1,0 +1,21 @@
+# Normalize text line endings across Windows and Linux/CI so CSP hashes,
+# shell scripts, and sample CSV datasets never drift on checkout.
+* text=auto eol=lf
+
+# Windows-native scripts and NSIS installer templates keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.nsh text eol=crlf
+
+# Binary assets
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.ttf binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.zip binary
+*.db binary

@@ -366,8 +366,13 @@ def run_scheduled_backup_if_due(now: Optional[float] = None) -> Optional[str]:
         existing = [p for p in list_backup_files() if p.name.startswith(BACKUP_PREFIX)]
         newest_mtime = existing[0].stat().st_mtime if existing else 0.0
         if now - newest_mtime < interval_hours * 3600:
-            logger.debug("Scheduled backup skipped: newest snapshot is fresh (%.2f hours since %s)", 
-                         interval_hours, existing[0].name if existing else "none")
+            age_hours = (now - newest_mtime) / 3600 if newest_mtime else 0.0
+            logger.debug(
+                "Scheduled backup skipped: newest snapshot is fresh (%.2fh < %.2fh since %s)",
+                age_hours,
+                interval_hours,
+                existing[0].name if existing else "none",
+            )
             return None
         dest = create_backup_file()
         deleted = prune_backups(keep_last)
@@ -377,6 +382,6 @@ def run_scheduled_backup_if_due(now: Optional[float] = None) -> Optional[str]:
         log_audit(db, "SCHEDULED_BACKUP", "system", dest.name, details, username="system")
         db.commit()
         logger.info("Scheduled backup completed: %s (pruned %d old snapshots)", dest.name, len(deleted))
-        return str(dest)
+        return dest.name
     finally:
         db.close()

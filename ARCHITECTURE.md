@@ -2,25 +2,26 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  DESKTOP (Electron)                                          │
-│  src/window/ · src/security/ · src/server/ · src/setup/    │
-│  src/hardware/ · src/ipc/ · src/lifecycle/ · src/logging/  │
+│  DESKTOP (Electron + PyInstaller FastAPI Sidecar)            │
+│  src/window/ · src/security/ · src/server/ · src/setup/      │
+│  src/hardware/ · src/ipc/ · src/lifecycle/ · src/backup/     │
+│  src/sidecar/ · src/updater/ · src/config/ · src/logging/    │
 └───────────────────────────┬──────────────────────────────────┘
-                            │ IPC
+                            │ IPC + Loopback HTTP Proxy
 ┌───────────────────────────┴──────────────────────────────────┐
-│  FRONTEND (Vite SPA)                                         │
-│  src/app/  src/modules/  src/shared/  src/test/              │
+│  FRONTEND (React 19 + TypeScript + Vite 8 SPA)               │
+│  src/app/ · src/modules/ (13 domains) · src/shared/ · test/  │
 └───────────────────────────┬──────────────────────────────────┘
-                            │ HTTP
+                            │ REST /api/* + JWT Bearer
 ┌───────────────────────────┴──────────────────────────────────┐
-│  BACKEND (FastAPI)                                           │
-│  app/main.py · app/core/ · app/shared/ · app/modules/        │
-│  app/models/ · app/schemas/                                  │
+│  BACKEND (FastAPI Domain-Driven Modular Monolith)            │
+│  app/main.py · app/api/ · app/core/ · app/shared/            │
+│  app/models/ · app/schemas/ · app/modules/ (11 domains)      │
 └───────────────────────────┬──────────────────────────────────┘
-                            │ PostgreSQL 16
+                            │ SQLAlchemy 2 + Alembic
 ┌───────────────────────────┴──────────────────────────────────┐
-│  DATABASE (PostgreSQL)                                       │
-│  Migrations: alembic/versions/                               │
+│  DATABASE (SQLite WAL local / PostgreSQL 16 LAN & Server)    │
+│  Migrations: backend/migrations/versions/                    │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -30,66 +31,78 @@
 ```
 backend/
   app/
-    core/            Cross-cutting infrastructure (database, security, errors, i18n)
-    modules/<domain>/  DDD bounded contexts (auth, catalog, inventory, pos, hr, finance, etc.)
-    models/          SQLAlchemy ORM models
-    schemas/         Pydantic v2 schemas
-    shared/          Shared utilities (pagination, search, dedupe)
-    api/             Router registry (router_registry.py)
-    main.py          FastAPI application factory
-  migrations/        Alembic database migrations
-  tests/             pytest test suite
-  scripts/           CLI utilities and maintenance scripts
+    core/              Cross-cutting infrastructure (database, security, errors, i18n, clock, permissions)
+    modules/<domain>/  DDD bounded contexts (analytics, auth, catalog, customers, eptts, finance, hr, inventory, platform, pos, purchasing)
+    models/            Domain-split SQLAlchemy ORM models
+    schemas/           Domain-split Pydantic v2 schemas
+    shared/            Shared utilities (pagination, search, dedupe, services, fonts)
+    api/               Router registry (router_registry.py) + thin legacy aggregators
+    main.py            FastAPI application factory & lifespan
+  migrations/          Alembic database migrations (0001..0021)
+  tests/               pytest test suite (run one file per process)
+  scripts/             CLI utilities, sample datasets, maintenance & benchmark scripts
 ```
+
+Full map: [`backend/app/ARCHITECTURE_MAP.md`](backend/app/ARCHITECTURE_MAP.md)
 
 ### Frontend (`frontend/`)
 ```
 frontend/src/
-  app/             Composition root (App, Layout, ErrorBoundary)
-  modules/<name>/  Feature modules (auth, catalog, inventory, pos, hr, etc.)
-  shared/          Shared UI, hooks, API, i18n, state
-  test/            Test setup + helpers
+  app/                 Composition root (App, Layout, ErrorBoundary, cross-module guards)
+  modules/<name>/      13 feature-sliced domains (each exposes index.ts barrel)
+  shared/              Shared UI, hooks, API client, i18n, state, types (never imports modules/app)
+  test/                Vitest setup + test helpers
 ```
+
+Full map: [`frontend/src/ARCHITECTURE_MAP.md`](frontend/src/ARCHITECTURE_MAP.md)
 
 ### Desktop (`desktop/`)
 ```
 desktop/src/
-  window/          Window management, tray, menus, notifier
-  security/        CSP, install, navigation guards
-  server/          LAN discovery, loopback, server monitoring
-  setup/           First-run wizard, provisioning
-  hardware/        Printer, scanner, calibration
-  ipc/             Inter-process communication
-  lifecycle/       App lifecycle, LAN monitoring, shutdown
-  logging/         Logging
-  backup/          Local backup, scheduler
-  config/          Client store
-  shared/          Channels, types
-  sidecar/         Failure, health, manager
-  updater/         Auto-updater
+  window/              Window management, tray, menus, notifier, status labels
+  security/            CSP (hash-pinned local pages), navigation guards, install hardening
+  server/              LAN discovery, loopback reverse proxy, server health monitor
+  setup/               First-run wizard, provisioning, engine API client
+  hardware/            Silent thermal printer, ESC/POS drawer kick, GS1 barcode scanner, calibration
+  ipc/                 Centralized IPC channels, sender guards, input validators, handlers
+  lifecycle/           App lifecycle, LAN monitoring, graceful shutdown
+  logging/             Rotating file logger
+  backup/              Local SQLite backup, USB export, scheduler
+  config/              Atomic client configuration store
+  shared/              IPC channel constants, shared types, CLI args
+  sidecar/             PyInstaller FastAPI sidecar manager, health watchdog, failure recovery
+  updater/             GitHub Releases auto-updater
 ```
+
+Full map: [`desktop/src/ARCHITECTURE_MAP.md`](desktop/src/ARCHITECTURE_MAP.md)
 
 ## Technology Stack
 
-| Layer       | Technology               |
-|-------------|--------------------------|
-| Backend     | Python 3.12, FastAPI, SQLAlchemy, PostgreSQL 16 |
-| Frontend    | React, Vite, TypeScript, Tailwind CSS |
-| Desktop     | Electron + Tauri (sidecar) |
-| Database    | PostgreSQL 16 |
-| Migrations  | Alembic |
-| Tests       | pytest, vitest |
-| CI          | GitHub Actions |
-```
+| Layer      | Technology |
+|------------|------------|
+| Backend    | Python 3.12, FastAPI, SQLAlchemy 2, Pydantic v2, Alembic |
+| Frontend   | React 19, TypeScript, Vite 8, Tailwind CSS 4 |
+| Desktop    | Electron 35 + PyInstaller FastAPI sidecar (NSIS Windows installer) |
+| Database   | SQLite WAL (single-PC local) / PostgreSQL 16 (LAN multi-POS & Docker server) |
+| Testing    | pytest (207 files), Vitest (frontend + desktop), Playwright E2E + visual baselines |
+| Quality    | Ruff, TypeScript strict check, 400 KB gzip frontend bundle budget |
+| CI / CD    | GitHub Actions (`ci.yml`, `desktop-release.yml`) |
 
 ## Quick Start
 
 ```bash
-cd backend   # .venv/bin/activate && pip install -r requirements.txt
-cd frontend  # npm install && npm run dev
-cd desktop   # npm install && npm run electron
+# Backend API (http://127.0.0.1:8000)
+cd backend && pip install -r requirements.txt && python -m uvicorn app.main:app --reload
+
+# Frontend SPA (http://localhost:5173)
+cd frontend && npm ci && npm run dev
+
+# Desktop Shell (requires backend/.venv and frontend/dist)
+cd desktop && npm ci && npm start
 ```
+
+Or on Windows: double-click `start.bat` (web) or `start-desktop.bat` (desktop).
 
 ## Documentation
 
-See `docs/architecture/` for system design, `docs/reviews/` for audit findings, `docs/operations/` for ops.
+See [`docs/README.md`](docs/README.md) for the master documentation index (`docs/architecture/`, `docs/operations/`, `docs/security/`, `docs/compliance/`, `docs/reviews/`).

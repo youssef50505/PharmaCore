@@ -14,6 +14,7 @@ from app.core.security import in_own_branch, require_roles
 from app.models import EpttsEvent, Sale, User
 from app.modules.eptts import service
 from app.modules.eptts.gs1 import Gs1Error
+from app.shared.pagination import MAX_LIMIT
 
 router = APIRouter()
 ROLES = ("admin", "pharmacist", "cashier")

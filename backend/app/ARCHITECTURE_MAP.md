@@ -8,28 +8,30 @@ backend/app/
     router_registry.py        Single canonical list of all mounted routers & dependencies
     core.py, operations.py    Legacy router aggregators delegating to modular routers
   core/                       Cross-cutting infrastructure & security (never imports modules/)
-    database.py, db_constraints.py, concurrency.py, clock.py, envvars.py, config_checks.py,
-    logging_setup.py, requestctx.py, errors.py, i18n.py, idempotency.py, monthcheck.py,
-    migration_helpers.py, security.py, permissions.py, guards.py, attribution.py
+    access.py, attribution.py, audit_integrity.py, clock.py, concurrency.py, config_checks.py,
+    database.py, db_availability.py, db_constraints.py, envvars.py, error_codes.py, errors.py,
+    guards.py, i18n.py, idempotency.py, logging_setup.py, migration_helpers.py, monthcheck.py,
+    permissions.py, requestctx.py, schema_guard.py, security.py
   shared/                     Shared domain helpers & assets (never imports modules/)
-    services.py, fonts/, dedupe.py, search.py, search_indexes.py
+    dedupe.py, fonts/, pagination.py, search.py, search_indexes.py, services.py
   models/                     Domain-split SQLAlchemy ORM models (re-exported via __init__.py)
-    base.py, org_users.py, catalog_inventory.py, purchasing.py, sales_pos.py,
-    finance_shifts.py, hr_payroll.py, system_audit.py
+    base.py, org_users.py, catalog_inventory.py, eptts.py, eta_outbox.py, purchasing.py,
+    sales_pos.py, finance_shifts.py, hr_payroll.py, system_audit.py
   schemas/                    Domain-split Pydantic v2 schemas (re-exported via __init__.py)
     common.py, auth_users.py, catalog_inventory.py, sales_customers.py,
     purchasing_finance.py, hr.py, platform.py
   modules/<domain>/           Bounded business domains (api/ routers + domain logic)
     auth/         api/{auth_api,sessions_api,quick_switch,setup}.py + {sessions,session_hooks}.py
-    catalog/      api/{medicines_api,clinical_api,catalog_import_api}.py + {gs1,clinical}.py + importing/ (CSV/Excel import pipeline, price list)
-    inventory/    api/{inventory_api,branches,shortages}.py
-    pos/          api/{pos_sales_api,returns,shifts,daily_closing}.py
-    purchasing/   api/{suppliers_api,purchases_api}.py
-    customers/    api/customers_api.py
-    finance/      api/{finance_api,einvoice_api}.py + {accounting,einvoice}.py
-    hr/           api/{users,attendance,attendance_report,session_hours_router,leaves,advances,rota}.py + {session_hours,payslip}.py
-    analytics/    api/{dashboard_api,reports,report_extras,owner_kpi}.py + report_export.py
-    platform/     api/{settings_api,notifications,audit,backup_api,system_status_router,data_export_router,diagnostics}.py + {settings_rules,alerts,backups,pg_restore_errors,system_status,data_export,integrity,go_live,safe_upgrade,seed}.py
+    catalog/      api/{medicines_api,clinical_api,catalog_import_api}.py + {gs1,clinical,clinical_dataset}.py + importing/
+    inventory/    api/{inventory_api,branches,shortages}.py + {branch_service,shortage_service,stock_service}.py
+    pos/          api/{pos_sales_api,returns,shifts,daily_closing}.py + {cash_out,returns_service,sales_service,shift_lifecycle,shift_read_model}.py
+    purchasing/   api/{suppliers_api,purchases_api}.py + {purchases_service,suppliers_service}.py
+    customers/    api/customers_api.py + {customers_schemas,customers_service}.py
+    eptts/        api/eptts_api.py + {gs1,service}.py (GS1 track-and-trace)
+    finance/      api/{finance_api,einvoice_api}.py + {accounting,einvoice*,finance_service}.py
+    hr/           api/{users,attendance,attendance_report,session_hours_router,leaves,advances,rota}.py + {advance_service,attendance_service,attendance_report_service,rota_service,session_hours,payslip}.py
+    analytics/    api/{dashboard_api,reports,report_extras,owner_kpi}.py + {dashboard_service,reports_service,report_export}.py
+    platform/     api/{settings_api,notifications,audit,backup_api,system_status_router,data_export_router}.py + {settings_rules,alerts,backups,diagnostics,pg_restore_errors,system_status,data_export,integrity,go_live,safe_upgrade,seed}.py
 ```
 
 ## Layers inside a module (routers are thin)

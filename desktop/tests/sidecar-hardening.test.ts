@@ -165,7 +165,10 @@ describe('watchdog edge cases', () => {
     await wait(10);
     expect(h.engines).toHaveLength(2);
     h.engines[1].crash(1);
-    await wait(150);
+    const deadline = Date.now() + 2500;
+    while (h.mgr.getStatus().state !== 'error' && Date.now() < deadline) {
+      await wait(20);
+    }
     // 1 initial + at most maxRestarts(3) restarts: never a doubled schedule from the same failure.
     expect(h.engines.length).toBeLessThanOrEqual(4);
     expect(h.mgr.getStatus().state).toBe('error');

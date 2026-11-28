@@ -1,65 +1,37 @@
-# PharmaCore - Pre-commit hook
+# PharmaCore - Pre-commit hooks
 # Lightweight git hooks that run before every commit.
 #
 # Setup:
-#   1. Install pre-commit: pip install pre-commit   (backend)
-#   2. Install node: nvm install && nvm use        (frontend + desktop)
-#   3. Install git hooks: pre-commit install        (from repo root)
-#
-# What it does before every commit:
-#   backend: ruff check, format check, basic python compile
-#   frontend: tsc --noEmit, vitest run (affected files)
-#   desktop: tsc -p tsconfig.json
+#   1. Install pre-commit: pip install pre-commit
+#   2. Install git hooks:  pre-commit install
 #
 # Skip a hook: git commit --no-verify
-# List hooks: pre-commit run --all-files
+# Run all:     pre-commit run --all-files
 
 repos:
   - repo: local
     hooks:
-      # Python linting (ruff: syntax + undefined names only)
+      # Python linting (ruff: rules configured in pyproject.toml)
       - id: ruff
-        name: ruff (python lint)
+        name: ruff (backend lint)
         language: system
         entry: ruff check
-        type: file
-        files: \.(py)$
-        exclude: (backend/migrations/versions/.*|node_modules/)
+        types: [python]
+        files: ^backend/
+        exclude: ^backend/migrations/versions/
 
-      # Python formatting check (black only if present)
-      - id: black-check
-        name: black (format check)
-        language: system
-        entry: black --check
-        type: file
-        files: \.(py)$
-        exclude: (backend/migrations/versions/.*|node_modules/)
-
-      # TypeScript strict build check
-      - id: tsc-check
+      # Frontend TypeScript check
+      - id: tsc-frontend
         name: tsc (frontend type check)
         language: system
-        entry: npm
-        args: ["run", "typecheck"]
-        require_serial: true
-        files: \.tsx?$
-        exclude: (node_modules|dist)
+        entry: npx --prefix frontend tsc --noEmit
+        pass_filenames: false
+        files: ^frontend/src/.*\.tsx?$
 
+      # Desktop TypeScript check
       - id: tsc-desktop
         name: tsc (desktop type check)
         language: system
-        entry: npm
-        args: ["run", "build"]
-        require_serial: true
-        files: \.tsx?$
-        exclude: (node_modules|dist)
-        working_dir: desktop
-
-      # Fix trailing whitespace and final newline
-      - id: trailing-whitespace
-        name: trim trailing whitespace
-        language: system
-        entry: python
-        args: ["-c", "import sys; [sys.stdout.write(line.rstrip() + ('\\n' if line.rstrip() else '')) for line in sys.stdin]"]
-        types: [text]
-        # Does not modify: leaves to git's CR/LF handling
+        entry: npx --prefix desktop tsc --noEmit
+        pass_filenames: false
+        files: ^desktop/src/.*\.tsx?$

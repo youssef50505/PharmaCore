@@ -113,7 +113,7 @@ class SidecarEntryTests(unittest.TestCase):
         self.assertTrue(req_build.is_file())
         req_text = req_build.read_text(encoding="utf-8")
         self.assertIn("-r requirements.txt", req_text)
-        self.assertIn("pyinstaller==6.13.0", req_text)
+        self.assertIn("pyinstaller==6.22.3", req_text)
 
     def test_clean_alembic_full_migration_chain_baseline_to_head(self):
         from alembic import command

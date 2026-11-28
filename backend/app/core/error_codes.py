@@ -40,6 +40,7 @@ STATUS_CODES: dict[int, str] = {
 SPECIFIC_CODES: dict[str, str] = {
     # envelope
     "validation_error": "Request body, query or path failed validation (see `errors`).",
+    "limit_out_of_range": "Pagination `limit` query parameter is outside the allowed range (400).",
     "conflict_concurrent_change": "A unique/foreign-key conflict from two racing requests (409).",
     "database_unavailable": "The database cannot be reached (503, Retry-After set).",
     "internal_error": "Unhandled server error (500). The traceback stays in the server log.",

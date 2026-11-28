@@ -364,7 +364,7 @@ if ($SkipBackend) {
         Run-Gate -Name "1. Backend: ruff check backend" -LogName "backend-ruff.log" -Action {
             param($log)
             if (-not $RuffCmd) {
-                Set-Content -Path $log -Value "ruff not found. Install with: pip install ruff==0.14.4" -Encoding UTF8
+                Set-Content -Path $log -Value "ruff not found. Install with: pip install ruff==0.17.6" -Encoding UTF8
                 return @{ ExitCode = 1; Detail = "ruff not installed" }
             }
             $argsList = @()

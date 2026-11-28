@@ -4,8 +4,8 @@ Master index. Docs marked 📌 are **pinned**: code, tests, scripts or other roo
 so they stay at the `docs/` root until those references are updated.
 
 ## architecture/
-- [Overview](architecture/overview.md): modular monolith, frontend layout, layering rules, add-a-module checklists
-- [Backend architecture map](../backend/app/ARCHITECTURE_MAP.md) & [Frontend architecture map](../frontend/src/ARCHITECTURE_MAP.md)
+- [System architecture diagram](../ARCHITECTURE.md) & [Overview](architecture/overview.md): modular monolith, frontend layout, layering rules, add-a-module checklists
+- [Backend architecture map](../backend/app/ARCHITECTURE_MAP.md), [Frontend architecture map](../frontend/src/ARCHITECTURE_MAP.md), & [Desktop architecture map](../desktop/src/ARCHITECTURE_MAP.md)
 - [Original architecture notes](architecture/architecture.md), [API overview](architecture/api-overview.md)
 - [Branch scoping](architecture/branch-scoping.md), [Concurrency and lost updates](architecture/concurrency-lost-updates.md)
 - [Data integrity](architecture/data-integrity.md), [Timezone](architecture/timezone.md), [Network resilience](architecture/network-resilience.md)

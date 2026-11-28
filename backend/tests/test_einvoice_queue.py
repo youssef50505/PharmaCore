@@ -235,16 +235,19 @@ def test_batches_respect_receipt_limit():
 
 
 def test_signer_command_roundtrip(tmp_path):
-    script = tmp_path / "sign.sh"
-    script.write_text("#!/bin/sh\nread d\nhead -c 80 /dev/zero | base64 | tr -d '\\n'\n")
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    assert ExternalCommandSigner(str(script)).sign(b"\x01" * 32)
+    script = tmp_path / "sign.py"
+    script.write_text(
+        "import base64, sys\n"
+        "sys.stdin.readline()\n"
+        "sys.stdout.write(base64.b64encode(b'\\x00' * 80).decode())\n",
+        encoding="utf-8",
+    )
+    assert ExternalCommandSigner(f'"{sys.executable}" "{script}"').sign(b"\x01" * 32)
     assert signer_from_command("") is None
-    bad = tmp_path / "bad.sh"
-    bad.write_text("#!/bin/sh\nexit 3\n")
-    bad.chmod(bad.stat().st_mode | stat.S_IEXEC)
+    bad = tmp_path / "bad.py"
+    bad.write_text("import sys\nsys.exit(3)\n", encoding="utf-8")
     with pytest.raises(SigningError):
-        ExternalCommandSigner(str(bad)).sign(b"\x00" * 32)
+        ExternalCommandSigner(f'"{sys.executable}" "{bad}"').sign(b"\x00" * 32)
 
 
 def test_signed_batch_carries_signature(db):
