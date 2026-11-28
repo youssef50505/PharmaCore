@@ -677,7 +677,7 @@ class SharedDeviceFlowTests(unittest.TestCase):
             mid = b.medicine_id
         finally:
             db.close()
-        admin_body, admin_headers = self.login("admin")
+        _, admin_headers = self.login("admin")
         opened = self.c.post(
             "/api/shifts/open",
             json={"branch_id": branch, "opening_cash": 0},
