@@ -41,7 +41,7 @@ export const ShiftsPage: React.FC = () => {
   const [handNeedReason, setHandNeedReason] = useState(false);
   const [slip, setSlip] = useState<any>(null);
   const [co, setCo] = useState({ category: 'utilities', description: '', amount: '', reference_no: '' });
-  const coCats: Record<string, [string, string]> = { utilities: ['Utilities (electricity, water, internet)', 'مرافق (كهرباء، مياه، إنترنت)'], maintenance: ['Maintenance', 'صيانة'], supplies: ['Supplies (bags, paper, cleaning)', 'مستلزمات (أكياس، ورق، نضافة)'], transport: ['Transport / delivery', 'مواصلات وتوصيل'], other: ['Other', 'أخرى'] };
+  const coCats: Record<string, [string, string]> = { utilities: ['Utilities (electricity, water, internet)', 'مرافق (كهرباء، مياه، إنترنت)'], maintenance: ['Maintenance', 'صيانة'], supplies: ['Supplies (bags, paper, cleaning)', 'مستلزمات (أكياس، ورق، نضافة)'], transport: ['Transport / delivery', 'مواصلات وتوصيل'], purchases: ['Purchases (stock bought for the pharmacy)', 'مشتريات'], hawader: ['Hawader', 'هوادر'], other: ['Other', 'أخرى'] };
   const [rejectNote, setRejectNote] = useState<Record<number, string>>({});
 
   const qs = isOwner && selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
@@ -317,6 +317,7 @@ export const ShiftsPage: React.FC = () => {
                     {shift.cash_outs.map((c: any) => (
                       <tr key={c.id}>
                         <td className="py-1.5 text-slate-500">{fmtDT(c.at)}</td>
+                        <td className="py-1.5 text-slate-500">{coCats[c.category] ? (ar ? coCats[c.category][1].split(' (')[0] : coCats[c.category][0].split(' (')[0]) : c.category}</td>
                         <td className="py-1.5 font-medium">{c.description}</td>
                         <td className="py-1.5 text-slate-500">{c.reference_no ? `${ar ? 'إيصال' : 'Receipt'} ${c.reference_no}` : (ar ? 'بدون إيصال' : 'no receipt')}</td>
                         <td className="py-1.5 text-slate-500">{pick(c.by.en, c.by.ar)}</td>
@@ -357,6 +358,13 @@ export const ShiftsPage: React.FC = () => {
                   <input value={reason} maxLength={255} onChange={(e) => setReason(e.target.value)} className="block mt-1 px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 text-sm w-full" />
                 </label>
               )}
+              {counted !== '' && shift.opening_cash !== undefined && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200" data-testid="net-earned-preview">
+                  <div className="text-[11px] text-emerald-800 font-bold">{ar ? 'الكسب الصافي (بعد المشتريات والمصروفات)' : 'Net earned (after purchases and expenses)'}</div>
+                  <div className="text-xl font-extrabold text-emerald-800">{money(Number(counted) - Number(shift.opening_cash))}</div>
+                  <div className="text-[11px] text-emerald-700">{ar ? 'الكاش المعدود' : 'Counted cash'} {money(Number(counted))} − {ar ? 'العهدية' : 'opening float'} {money(Number(shift.opening_cash))}</div>
+                </div>
+              )}
               {diffPreview !== null && (
                 <div className={`text-sm font-bold ${Math.abs(diffPreview) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>
                   {Math.abs(diffPreview) < 0.005 ? (ar ? 'الدرج مضبوط' : 'Drawer matches') : diffPreview < 0 ? `${ar ? 'عجز' : 'Short by'} ${money(-diffPreview)}` : `${ar ? 'زيادة' : 'Over by'} ${money(diffPreview)}`}
@@ -388,6 +396,13 @@ export const ShiftsPage: React.FC = () => {
               <div className="flex justify-between font-bold"><span>{ar ? 'إجمالي المبيعات' : 'Total sales'}</span><span>{money(slip.sales_total)}</span></div>
               {slip.by_method.map((m: any) => <div key={m.method} className="flex justify-between text-slate-600"><span>{methodLabel[m.method] ? (ar ? methodLabel[m.method].ar : methodLabel[m.method].en) : m.method}</span><span>{money(m.amount)}</span></div>)}
             </div>
+            {slip.opening_cash !== undefined && slip.counted_cash !== null && slip.counted_cash !== undefined && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-net-earned">
+                <div className="flex justify-between"><span>{ar ? 'العهدية (أول الشيفت)' : 'Opening float'}</span><span>{money(slip.opening_cash)}</span></div>
+                <div className="flex justify-between"><span>{ar ? 'الكاش المعدود' : 'Counted cash'}</span><span>{money(slip.counted_cash)}</span></div>
+                <div className="flex justify-between font-extrabold text-sm"><span>{ar ? 'الكسب الصافي' : 'Net earned'}</span><span>{money(Number(slip.counted_cash) - Number(slip.opening_cash))}</span></div>
+              </div>
+            )}
             {slip.cash_outs.length > 0 && (
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
                 <div className="font-bold">{ar ? 'مصروفات مدفوعة من الدرج' : 'Paid from the drawer'}</div>
