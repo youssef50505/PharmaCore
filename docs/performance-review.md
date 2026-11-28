@@ -71,6 +71,7 @@ in-process TestClient, SQLite WAL, 100,000 medicines, 200,000 batches, 200,000 s
 | `/api/reports/profit-loss` | 0.27 s | 0.03 s | migration 0021 `stock_movements(reference_type, reference_id, created_at)`: the first-refund lookup scanned 1M movements |
 | `/api/finance/summary` | 0.09 s | 0.02 s | same index |
 | `/api/customers?limit=50` | 0.024 s | 0.008 s | migration 0021 `sales(customer_id, created_at)` |
+| alert scan (`scan_alerts`, runs in the background) | crash: `too many SQL variables` | 0.8 s | one id per active medicine in an IN list; now one joined column query, names only for the low ones (test added) |
 | `/api/dashboard/summary` | 0.99 s | 1.07 s | loads every active medicine (teammate area, see teammate-handoff #16) |
 | `/api/kpi/owner-digest` | 0.72 s | 0.42 s | low-stock comparison moved into SQL (HAVING) instead of 200k rows in Python |
 | `/api/reports/employee-sales` (30 days) | 0.31 s | 0.07 s | columns instead of Sale objects. Also a crash fix: with more than 32,766 completed invoices in the period it sent one id per invoice in an IN list and failed on SQLite; now a join (test added) |
