@@ -383,7 +383,7 @@ def branch_comparison(date_from: Optional[date], date_to: Optional[date], db: Se
     cur, prev = totals(start, end), totals(prev_start, start)
     show_profit = can_see_profit(current_user)
     rows = []
-    for b in db.query(Branch).order_by(Branch.id).all():
+    for b in db.query(Branch).filter(~Branch.code.like("~deleted~%")).order_by(Branch.id).all():
         c = cur.get(b.id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
         p = prev.get(b.id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
         row = {
@@ -442,7 +442,7 @@ def expiry_by_branch(db: Session, current_user: User):
             t["near_value"] += v
             t["near_batches"] += 1
     rows = []
-    for br in db.query(Branch).order_by(Branch.id).all():
+    for br in db.query(Branch).filter(~Branch.code.like("~deleted~%")).order_by(Branch.id).all():
         if not in_own_branch(current_user, br.id):
             continue  # an inventory manager sees his own branch only; the owner sees all
         t = per.get(br.id, zero())
