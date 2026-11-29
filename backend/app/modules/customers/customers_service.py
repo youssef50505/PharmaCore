@@ -14,6 +14,7 @@ from app.models import Customer, Driver, Sale, User
 from app.modules.customers.customers_schemas import DriverIn
 from app.modules.purchasing.suppliers_service import row_with_etag
 from app.schemas import CustomerCreate, CustomerUpdate
+from app.shared.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from app.shared.search import escape_like, normalize_query
 from app.shared.services import D, money_float
 
@@ -27,6 +28,12 @@ def customer_etag(c) -> str:
 
 def list_customers(db: Session, current_user: User, search: str, limit: Optional[int], offset: int) -> list:
     """limit=None returns the whole list, which the POS picker filters client side."""
+    # A request with no limit must not return the entire catalogue: it would OOM the server
+    # and the client. Default to DEFAULT_LIMIT; the caller can pass limit up to the documented cap of MAX_LIMIT.
+    if limit is None:
+        limit = DEFAULT_LIMIT
+    if limit < 1 or limit > MAX_LIMIT:
+        raise ApiError(400, "limit_out_of_range", f"limit must be between 1 and {MAX_LIMIT}.")
     q = db.query(Customer).filter(Customer.is_active == True)
     term = normalize_query(search)
     if term:
@@ -39,7 +46,7 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
         q = q.filter(or_(*conds))
     # id as the tie-breaker keeps pages stable when two customers share a name
     customers = q.order_by(Customer.name_en.asc(), Customer.id.asc()).offset(offset)
-    customers = (customers.limit(limit) if limit else customers).all()
+    customers = customers.limit(limit).all()
     can_view_clinical = has_role(current_user, "admin", "pharmacist")
 
     # one grouped query for the whole page instead of a count+sum per customer
@@ -211,3 +218,4 @@ def update_driver(db: Session, current_user: User, driver_id: int, payload: Driv
     log_audit(db, "DRIVER_UPDATED", "driver", str(d.id), f"{d.name} {d.phone} active={d.is_active}", user=current_user)
     db.commit()
     return _driver_out(d)
+
