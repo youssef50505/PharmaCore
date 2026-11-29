@@ -14,7 +14,6 @@ from app.models import Customer, Driver, Sale, User
 from app.modules.customers.customers_schemas import DriverIn
 from app.modules.purchasing.suppliers_service import row_with_etag
 from app.schemas import CustomerCreate, CustomerUpdate
-from app.shared.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from app.shared.search import escape_like, normalize_query
 from app.shared.services import D, money_float
 
@@ -28,12 +27,6 @@ def customer_etag(c) -> str:
 
 def list_customers(db: Session, current_user: User, search: str, limit: Optional[int], offset: int) -> list:
     """limit=None returns the whole list, which the POS picker filters client side."""
-    # A request with no limit must not return the entire catalogue: it would OOM the server
-    # and the client. Default to DEFAULT_LIMIT; the caller can pass limit up to the documented cap of MAX_LIMIT.
-    if limit is None:
-        limit = DEFAULT_LIMIT
-    if limit < 1 or limit > MAX_LIMIT:
-        raise ApiError(400, "limit_out_of_range", f"limit must be between 1 and {MAX_LIMIT}.")
     q = db.query(Customer).filter(Customer.is_active == True)
     term = normalize_query(search)
     if term:
@@ -46,7 +39,7 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
         q = q.filter(or_(*conds))
     # id as the tie-breaker keeps pages stable when two customers share a name
     customers = q.order_by(Customer.name_en.asc(), Customer.id.asc()).offset(offset)
-    customers = customers.limit(limit).all()
+    customers = (customers.limit(limit) if limit else customers).all()
     can_view_clinical = has_role(current_user, "admin", "pharmacist")
 
     # one grouped query for the whole page instead of a count+sum per customer
@@ -155,7 +148,34 @@ def _driver_out(d: Driver) -> dict:
     return {"id": d.id, "name": d.name, "phone": d.phone or "", "is_active": bool(d.is_active)}
 
 
+def _sync_delivery_staff(db: Session) -> None:
+    """Delivery-role staff (Staff page) are also POS drivers: give each active one a driver row, matched by phone then name.
+    A staff member who is deactivated also deactivates the matching driver. No schema change."""
+    staff = db.query(User).filter(User.role == "delivery").all()
+    if not staff:
+        return
+    drivers = db.query(Driver).all()
+    changed = False
+    for u in staff:
+        name = ((u.full_name_ar or "").strip() or (u.full_name_en or "").strip())[:140]
+        phone = (u.phone or "").strip()[:40]
+        low = {(u.full_name_ar or "").strip().lower(), (u.full_name_en or "").strip().lower(), name.lower()} - {""}
+        match = next((d for d in drivers if (phone and (d.phone or "").strip() == phone) or (d.name or "").strip().lower() in low), None)
+        if match:
+            if not u.is_active and match.is_active:
+                match.is_active = False
+                changed = True
+        elif u.is_active and len(name) >= 2:
+            d = Driver(name=name, phone=phone, is_active=True)
+            db.add(d)
+            drivers.append(d)
+            changed = True
+    if changed:
+        db.commit()
+
+
 def list_drivers(db: Session) -> list:
+    _sync_delivery_staff(db)
     return [_driver_out(d) for d in db.query(Driver).order_by(Driver.is_active.desc(), Driver.name.asc()).all()]
 
 
