@@ -174,4 +174,21 @@ describe('POSReceiptModal desktop thermal print & cash drawer', () => {
     const [, optsArg] = (bridge.printReceiptHtml as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(optsArg.openDrawer).toBe(false);
   });
+  it('does not send a second silent job when the thermal print fails: it opens the print dialog instead', async () => {
+    const bridge = makeBridge({ printReceiptHtml: vi.fn(async () => ({ ok: false, error: 'spooler busy' })) });
+    window.pharmacoreDesktop = bridge;
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+    const user = userEvent.setup();
+
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{}} onClose={() => {}} />
+      </AppProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+    expect(bridge.printReceiptHtml).toHaveBeenCalledTimes(1);
+    expect(bridge.printSilent).not.toHaveBeenCalled();
+  });
 });
