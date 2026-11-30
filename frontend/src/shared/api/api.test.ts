@@ -167,6 +167,15 @@ describe('paged medicines', () => {
     });
   });
 
+  it('says the drawer problems in Arabic instead of showing the server sentence', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(409, { detail: { code: 'shift_ambiguous', message: 'More than one drawer is open in this branch.' } }));
+    await expect(apiRequest('/api/sales')).rejects.toThrow(/أكتر من درج مفتوح/);
+    (fetch as any).mockResolvedValueOnce(jsonResponse(409, { detail: { code: 'register_name_taken', message: 'A drawer called X already exists.' } }));
+    await expect(apiRequest('/api/registers', { method: 'POST' })).rejects.toThrow(/في درج بنفس الاسم/);
+    (fetch as any).mockResolvedValueOnce(jsonResponse(400, { detail: { code: 'register_required', message: 'This branch has more than one drawer.' } }));
+    await expect(apiRequest('/api/shifts/open', { method: 'POST' })).rejects.toThrow(/اختار الدرج/);
+  });
+
   it('a plain string detail still becomes the message, with no code', async () => {
     (fetch as any).mockResolvedValueOnce(jsonResponse(400, { detail: 'Bad input' }));
     const err: any = await apiRequest('/api/things').catch((e) => e);

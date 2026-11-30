@@ -170,6 +170,24 @@ export async function apiRequest<T = any>(
     if (code === 'shift_required') {
       msg = say('لازم تفتح شيفت للفرع قبل ما تسجل أي فاتورة.', 'Open a shift for this branch before recording a sale.');
     }
+    // Cash drawers: the refusal names the drawer problem, so it is said in the reader's language here
+    // instead of showing the server's English sentence.
+    if (code === 'shift_ambiguous') {
+      msg = say('أكتر من درج مفتوح في الفرع. اشتغل من درج أنت عضو فيه، أو اقفل واحد منهم الأول.',
+        'More than one drawer is open in this branch. Work from a drawer you are a member of, or close one first.');
+    }
+    if (code === 'register_required') {
+      msg = say('الفرع فيه أكتر من درج. اختار الدرج اللي هتفتح عليه الشفت.', 'This branch has more than one drawer. Choose the drawer for this shift.');
+    }
+    if (code === 'register_name_taken') {
+      msg = say('في درج بنفس الاسم في الفرع ده. اختار اسم تاني.', 'A drawer with that name already exists in this branch. Pick another name.');
+    }
+    if (code === 'register_inactive') {
+      msg = say('الدرج ده متوقف. شغّله أو اختار درج تاني.', 'That drawer is deactivated. Reactivate it or choose another one.');
+    }
+    if (code === 'register_forbidden') {
+      msg = say('إضافة درج جديد للمالك بس.', 'Only the owner can add a cash drawer.');
+    }
     if (!msg) {
       // Arabic-friendly fallback when the server gave no readable detail
       msg = res.status >= 500
