@@ -1,6 +1,6 @@
 """Delivery lifecycle: delivery status on sales, delivery events log, driver login link.
 
-Revision ID: 0033_delivery_lifecycle
+Revision ID: 0034_delivery_lifecycle
 Revises: 0030_sqlite_value_triggers
 Create Date: 2026-11-30
 
@@ -12,8 +12,8 @@ Idempotent: the app also creates the table at startup (create_all).
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0033_delivery_lifecycle"
-down_revision = "0032_transfer_in_transit"
+revision = "0034_delivery_lifecycle"
+down_revision = "0033_supplier_prices"
 branch_labels = None
 depends_on = None
 
