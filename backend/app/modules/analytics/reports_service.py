@@ -8,7 +8,7 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.modules.finance.accounting import cashier_effects, pct_change, sale_effects, totals as acct_totals
-from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SystemSetting, User
+from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement, SystemSetting, User
 from app.core.permissions import can_see_profit, effective_roles, permissions_for
 from app.modules.analytics.report_export import (
     ExportRequest,
@@ -46,9 +46,58 @@ def smallest_units(tpb_by_med: dict, medicine_id, box_qty, loose_qty) -> tuple[i
     return int(box_qty or 0) + int(loose_qty or 0), "box"
 
 
-def medicine_rows(db: Session, scope: _Scope) -> list[dict]:
-    """Revenue, profit and units sold per medicine."""
-    q = scope.apply(
+def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
+    """What refunds take back, per medicine, on the refund day inside the scope window (sales, items and cost).
+    Same days as accounting.sale_effects: an invoice refunded in full on its first REFUND movement (or its sale
+    day), an invoice with returns per return."""
+    lo, hi = scope.start or datetime(1970, 1, 1), scope.end or datetime(2100, 1, 1)
+    out: list[dict] = []
+    first_refund = (
+        db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
+        .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery()
+    )
+    day = func.coalesce(first_refund.c.at, Sale.created_at)
+    q = (
+        db.query(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar, SaleItem.unit,
+                 SaleItem.quantity, SaleItem.line_total, SaleItem.unit_cost)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
+        .filter(Sale.status == "refunded", day >= lo, day < hi)
+        .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists())
+    )
+    if scope.branch_id:
+        q = q.filter(Sale.branch_id == scope.branch_id)
+    for mid, en, ar, unit, qty, line, cost in q.all():
+        out.append({"medicine_id": mid, "name_en": en, "name_ar": ar, "unit": unit or "box", "qty": int(qty or 0),
+                    "revenue": D(line or 0), "cost": D(cost or 0) * D(qty or 0)})
+    rq = (
+        db.query(SaleReturnItem.medicine_id, SaleReturnItem.unit, SaleReturnItem.quantity, SaleReturnItem.amount,
+                 SaleItem.unit_cost, SaleItem.medicine_name_en, SaleItem.medicine_name_ar)
+        .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
+        .outerjoin(SaleItem, SaleItem.id == SaleReturnItem.sale_item_id)
+        .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
+    )
+    if scope.branch_id:
+        rq = rq.filter(SaleReturn.branch_id == scope.branch_id)
+    meds = {m.id: m for m in db.query(Medicine).all()} if rq.count() else {}
+    for mid, unit, qty, amount, unit_cost, en, ar in rq.all():
+        med = meds.get(mid)
+        if unit_cost is None:  # not tied to an invoice line: the medicine's purchase price
+            per = D(med.purchase_price or 0) if med else Decimal("0")
+            if med and (unit or "box") == "tablet":
+                per = per / D(max(1, (med.strips_per_box or 1) * (med.tablets_per_strip or 1)))
+            cost = per * D(qty or 0)
+        else:
+            cost = D(unit_cost) * D(qty or 0)
+        out.append({"medicine_id": mid, "name_en": en or (med.name_en if med else ""), "name_ar": ar or (med.name_ar if med else ""),
+                    "unit": unit or "box", "qty": int(qty or 0), "revenue": D(amount or 0), "cost": cost})
+    return out
+
+
+def _medicine_totals(db: Session, scope: _Scope) -> dict:
+    """medicine_id -> {name_en, name_ar, box_qty, loose_qty, revenue, profit}: sold in the window minus refunds
+    made in the window. The sold part is one grouped query; refunds are few and handled in Python."""
+    q = scope.apply_sold(
         db.query(
             SaleItem.medicine_id,
             SaleItem.medicine_name_en,
@@ -60,60 +109,54 @@ def medicine_rows(db: Session, scope: _Scope) -> list[dict]:
         )
         .join(Sale, Sale.id == SaleItem.sale_id)
     )
-    tpb_by_med = {
+    out: dict = {}
+    for r in q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar).all():
+        t = out.setdefault(r.medicine_id, {"name_en": r.medicine_name_en, "name_ar": r.medicine_name_ar,
+                                           "box_qty": 0, "loose_qty": 0, "revenue": Decimal("0"), "profit": Decimal("0")})
+        t["box_qty"] += int(r.box_qty or 0)
+        t["loose_qty"] += int(r.loose_qty or 0)
+        t["revenue"] += D(r.revenue or 0)
+        t["profit"] += D(r.profit or 0)
+    for a in _refund_adjustments(db, scope):
+        t = out.setdefault(a["medicine_id"], {"name_en": a["name_en"], "name_ar": a["name_ar"],
+                                              "box_qty": 0, "loose_qty": 0, "revenue": Decimal("0"), "profit": Decimal("0")})
+        t["box_qty" if a["unit"] == "box" else "loose_qty"] -= a["qty"]
+        t["revenue"] -= a["revenue"]
+        t["profit"] -= a["revenue"] - a["cost"]
+    return out
+
+
+def _tablets_per_box(db: Session) -> dict:
+    return {
         mid: max(1, spb or 1) * max(1, tps or 1)
         for mid, spb, tps in db.query(Medicine.id, Medicine.strips_per_box, Medicine.tablets_per_strip).all()
     }
+
+
+def medicine_rows(db: Session, scope: _Scope) -> list[dict]:
+    """Revenue, profit and units sold per medicine, net of refunds on the refund day."""
+    tpb_by_med = _tablets_per_box(db)
     rows = []
-    for r in q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar).all():
-        units, unit_label = smallest_units(tpb_by_med, r.medicine_id, r.box_qty, r.loose_qty)
+    for mid, t in _medicine_totals(db, scope).items():
+        units, unit_label = smallest_units(tpb_by_med, mid, t["box_qty"], t["loose_qty"])
         rows.append({
-            "medicine_id": r.medicine_id,
-            "name_en": r.medicine_name_en,
-            "name_ar": r.medicine_name_ar,
+            "medicine_id": mid,
+            "name_en": t["name_en"],
+            "name_ar": t["name_ar"],
             "units_sold": units,
             "unit": unit_label,
-            "revenue": money_float(D(r.revenue or 0)),
-            "profit": money_float(D(r.profit or 0)),
+            "revenue": money_float(t["revenue"]),
+            "profit": money_float(t["profit"]),
         })
     return rows
 
 
 def medicine_leaders(db: Session, scope: _Scope, n: int = 8) -> tuple[list, list, list]:
-    """Most sold, least sold and highest profit medicines (n each). Same numbers as medicine_rows, but only the
-    rows that are shown are turned into dicts: at 100k medicines sold the full list cost 1.5 s of Python."""
-    q = scope.apply(
-        db.query(
-            SaleItem.medicine_id,
-            SaleItem.medicine_name_en,
-            SaleItem.medicine_name_ar,
-            func.sum(case((func.coalesce(SaleItem.unit, "box") == "box", SaleItem.quantity), else_=0)).label("box_qty"),
-            func.sum(case((func.coalesce(SaleItem.unit, "box") == "box", 0), else_=SaleItem.quantity)).label("loose_qty"),
-            func.sum(SaleItem.line_total).label("revenue"),
-            func.sum(SaleItem.line_total - SaleItem.unit_cost * SaleItem.quantity).label("profit"),
-        )
-        .join(Sale, Sale.id == SaleItem.sale_id)
-    )
-    tpb_by_med = {
-        mid: max(1, spb or 1) * max(1, tps or 1)
-        for mid, spb, tps in db.query(Medicine.id, Medicine.strips_per_box, Medicine.tablets_per_strip).all()
-    }
-    light = []  # (units, profit rounded to piasters, row)
-    for r in q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar).all():
-        units, label = smallest_units(tpb_by_med, r.medicine_id, r.box_qty, r.loose_qty)
-        light.append((units, round(float(r.profit or 0), 2), label, r))
-
-    def fmt(item) -> dict:
-        units, _profit, label, r = item
-        return {
-            "medicine_id": r.medicine_id, "name_en": r.medicine_name_en, "name_ar": r.medicine_name_ar,
-            "units_sold": units, "unit": label,
-            "revenue": money_float(D(r.revenue or 0)), "profit": money_float(D(r.profit or 0)),
-        }
-
-    most = [fmt(i) for i in sorted(light, key=lambda x: x[0], reverse=True)[:n]]
-    least = [fmt(i) for i in sorted(light, key=lambda x: x[0])[:n]]
-    highest = [fmt(i) for i in sorted(light, key=lambda x: x[1], reverse=True)[:n]]
+    """Most sold, least sold and highest profit medicines (n each): the same rows as medicine_rows."""
+    rows = medicine_rows(db, scope)
+    most = sorted(rows, key=lambda r: r["units_sold"], reverse=True)[:n]
+    least = sorted(rows, key=lambda r: r["units_sold"])[:n]
+    highest = sorted(rows, key=lambda r: round(r["profit"], 2), reverse=True)[:n]
     return most, least, highest
 
 
@@ -135,31 +178,20 @@ def employee_performance(db: Session, scope: _Scope) -> list[dict]:
 
 
 def category_breakdown(db: Session, scope: _Scope) -> list[dict]:
-    q = scope.apply(
-        db.query(
-            Medicine.category,
-            func.sum(SaleItem.line_total).label("revenue"),
-            func.sum(
-                case(
-                    (func.coalesce(SaleItem.unit, "box") == "box",
-                     SaleItem.quantity * func.coalesce(func.nullif(Medicine.strips_per_box, 0), 1) * func.coalesce(func.nullif(Medicine.tablets_per_strip, 0), 1)),
-                    else_=SaleItem.quantity,
-                )
-            ).label("units"),
-            func.sum(SaleItem.line_total - SaleItem.unit_cost * SaleItem.quantity).label("profit"),
-        )
-        .join(SaleItem, SaleItem.medicine_id == Medicine.id)
-        .join(Sale, Sale.id == SaleItem.sale_id)
-    )
-    return [
-        {
-            "category": r.category,
-            "revenue": money_float(D(r.revenue or 0)),
-            "units": int(r.units or 0),
-            "profit": money_float(D(r.profit or 0)),
-        }
-        for r in q.group_by(Medicine.category).order_by(func.sum(SaleItem.line_total).desc()).all()
-    ]
+    """Revenue, units (tablets when the medicine splits) and profit per category, net of refunds."""
+    cat = {m.id: (m.category, max(1, m.strips_per_box or 1) * max(1, m.tablets_per_strip or 1)) for m in db.query(Medicine).all()}
+    out: dict = {}
+    for mid, t in _medicine_totals(db, scope).items():
+        if mid not in cat:
+            continue
+        category, per_box = cat[mid]
+        r = out.setdefault(category, {"revenue": Decimal("0"), "units": 0, "profit": Decimal("0")})
+        r["revenue"] += t["revenue"]
+        r["profit"] += t["profit"]
+        r["units"] += t["box_qty"] * per_box + t["loose_qty"]
+    rows = [{"category": c, "revenue": money_float(v["revenue"]), "units": int(v["units"]), "profit": money_float(v["profit"])}
+            for c, v in out.items()]
+    return sorted(rows, key=lambda r: r["revenue"], reverse=True)
 
 
 def period_comparison(db: Session, scope: _Scope, count: int, d_start: date, d_end: date, total_sales: Decimal, total_profit: Decimal) -> dict:
