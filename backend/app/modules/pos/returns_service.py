@@ -89,6 +89,8 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
             return Decimal("0")
         return money_round(paid_total * D(it.line_total) / lines_sum)
 
+    already = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
+    remaining = max(Decimal("0"), paid_total - already)
     plan = []
     for item_id, qty in wanted.items():
         it = items_by_id.get(item_id)
@@ -103,15 +105,17 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
             amount = full - done_amount  # last piece takes the rounding rest
         else:
             amount = money_round(full * D(qty) / D(it.quantity))
-        plan.append((it, qty, max(Decimal("0"), amount)))
+        # Rounding each unit or line independently must never pay more than
+        # either the remaining line allocation or the remaining invoice total.
+        amount = min(max(Decimal("0"), amount), max(Decimal("0"), full - done_amount), remaining)
+        plan.append((it, qty, amount))
+        remaining -= amount
 
     # when this return gives back the very last piece, the sum of all returns must equal what was paid
     qty_left_after = {i.id: i.quantity - returned_so_far(db, i.id)[0] - wanted.get(i.id, 0) for i in sale.items}
     if all(v <= 0 for v in qty_left_after.values()) and plan:
-        already = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
-        delta = paid_total - already - sum((a for _, _, a in plan), Decimal("0"))
         it0, q0, a0 = plan[-1]
-        plan[-1] = (it0, q0, max(Decimal("0"), a0 + delta))
+        plan[-1] = (it0, q0, a0 + remaining)
     return plan
 
 
