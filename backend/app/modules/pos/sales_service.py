@@ -707,6 +707,11 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
                 if sale.payment_method == "credit":
                     unpaid = max(Decimal("0"), D(sale.total_amount) - D(sale.amount_paid))
                     cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - unpaid))
+                if sale.cash_at_door and sale.delivery_status == "delivered":
+                    # a short collection at the door was added to the customer's debt: the refund cancels it
+                    from app.modules.pos.delivery_service import expected_cash
+                    short = max(Decimal("0"), expected_cash(sale) - D(sale.delivery_collected or 0))
+                    cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - short))
 
         eptts_service.record_return(db, sale.id, commit=False)  # the packs of a refunded invoice can be sold again, and EDA hears of the return
 
