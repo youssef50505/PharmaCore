@@ -4,6 +4,10 @@ Owner of this document: release pipeline. Workflow: `.github/workflows/desktop-r
 
 ## Cut a release
 
+Releases are AUTOMATIC: every time CI finishes green on `main`, the `Auto Release` workflow bumps the patch version in all version files (`desktop/package.json` + lock, `frontend/package.json` + lock, `backend/app/main.py`), commits it as `chore(release): vX.Y.Z [skip ci]`, tags `vX.Y.Z`, and dispatches the desktop release workflow below. It skips itself when main moved meanwhile or the newest tag already covers the commit, so quiet periods produce no empty releases. To pause it: set the repository variable `AUTO_RELEASE_PAUSED` to `true` (or disable the workflow in Actions). A manual tag push (`v*` or `vX.Y.Z-rcN`) still works exactly as before for a hand-cut release.
+
+The manual flow, for the record:
+
 1. The product has one version number (`desktop/package.json`, `frontend/package.json`, `backend/app/main.py` move together, CONTRIBUTING.md rule 9). Change it in a PR when a new version is due.
 2. Merge the PR, then tag the merge commit. The tag is `v` plus that version, or `v` plus that version and `-rcN` for a release candidate:
    ```bash
@@ -13,7 +17,7 @@ Owner of this document: release pipeline. Workflow: `.github/workflows/desktop-r
 3. The workflow runs three jobs in order. A failure stops the chain and nothing is published:
    - **build-windows-installer**: freezes the engine (PyInstaller), builds the frontend, runs the desktop tests, builds the NSIS installer, and checks that `PharmaCore-ERP-Setup-<version>.exe`, its `.blockmap` and `latest.yml` exist.
    - **verify-install**: on a fresh Windows runner it installs silently, runs the bundled engine health check, starts the installed app and waits for `/api/health` on port 18420, then uninstalls silently and checks the pharmacy data folder (`%APPDATA%\PharmaCore ERP`) is still there.
-   - **publish-release** (tags only): creates the GitHub Release with the installer and blockmap, then uploads `latest.yml` last. A tag with a suffix (`-rc1`) is marked pre-release.
+   - **publish-release** (tag pushes and auto-release dispatches only): creates the GitHub Release with the installer and blockmap, then uploads `latest.yml` last. A tag with a suffix (`-rc1`) is marked pre-release.
 
 Running the workflow by hand (Actions, Run workflow) does the build and the install check but never publishes.
 
