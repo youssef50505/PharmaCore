@@ -28,12 +28,16 @@ def _wipe_stock_and_sales(db):
     """Remove every row that points at a medicine or a sale, so the pharmacy is empty but the admin can log in."""
     from sqlalchemy import text
     keep = {"users", "branches", "settings", "roles"}
-    db.execute(text("PRAGMA foreign_keys=OFF"))
-    for t in reversed(Base.metadata.sorted_tables):
-        if t.name not in keep and any(c.name in ("medicine_id", "sale_id") for c in t.columns) or t.name in ("sales", "medicines"):
-            db.execute(t.delete())
-    db.commit()
-    db.execute(text("PRAGMA foreign_keys=ON"))
+    is_sqlite = db.bind.dialect.name == "sqlite"
+    db.execute(text("PRAGMA foreign_keys=OFF" if is_sqlite else "SET session_replication_role = replica"))
+    try:
+        for t in reversed(Base.metadata.sorted_tables):
+            if t.name not in keep and any(c.name in ("medicine_id", "sale_id") for c in t.columns) or t.name in ("sales", "medicines"):
+                db.execute(t.delete())
+        db.commit()
+    finally:
+        db.execute(text("PRAGMA foreign_keys=ON" if is_sqlite else "SET session_replication_role = DEFAULT"))
+        db.commit()
 
 
 class DashboardEmptyAndBadInputTests(unittest.TestCase):
