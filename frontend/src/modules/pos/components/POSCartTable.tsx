@@ -87,6 +87,7 @@ export const POSCartTable: React.FC<Props> = ({
                   type="number"
                   min={0}
                   
+                  aria-label={`${pick(line.medicine.name_en, line.medicine.name_ar)} - ${L('العلب', 'boxes')}`}
                   value={line.boxes}
                   onFocus={(e) => e.target.select()}
                   onChange={(e) => setPart(line.lid, 'boxes', Number(e.target.value))}
@@ -101,6 +102,7 @@ export const POSCartTable: React.FC<Props> = ({
                   min={0}
                   max={Math.max(1, line.medicine.strips_per_box || 1)}
                   disabled={!stripsOk(line.medicine)}
+                  aria-label={`${pick(line.medicine.name_en, line.medicine.name_ar)} - ${L('الشرائط', 'strips')}`}
                   value={line.strips}
                   onFocus={(e) => e.target.select()}
                   onChange={(e) => setPart(line.lid, 'strips', Number(e.target.value))}
@@ -114,6 +116,7 @@ export const POSCartTable: React.FC<Props> = ({
                   type="number"
                   min={0}
                   disabled={!tabletsOk(line.medicine)}
+                  aria-label={`${pick(line.medicine.name_en, line.medicine.name_ar)} - ${L('الأقراص', 'tabs')}`}
                   value={line.tabs}
                   onFocus={(e) => e.target.select()}
                   onChange={(e) => setPart(line.lid, 'tabs', Number(e.target.value))}

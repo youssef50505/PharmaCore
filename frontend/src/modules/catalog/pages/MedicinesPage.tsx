@@ -345,6 +345,7 @@ export const MedicinesPage: React.FC = () => {
             />
           </div>
           <select
+            aria-label={lang === 'ar' ? 'تصفية بالفئة' : 'Filter by category'}
             value={category}
             onChange={(e) => setCategory(e.target.value)}
             className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"

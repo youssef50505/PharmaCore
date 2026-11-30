@@ -53,8 +53,9 @@ export const POSTotalsPanel: React.FC<Props> = ({
       <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الخصم', 'Discount')}</div>
       <div className="p-3 space-y-2.5 text-xs">
         <div>
-          <label className="text-[11px] font-semibold text-slate-500">{t('discount')} (EGP) — {L('الحد الأقصى', 'max')} {formatPct(cap, lang)}</label>
+          <label htmlFor="pos-discount" className="text-[11px] font-semibold text-slate-500">{t('discount')} (EGP) — {L('الحد الأقصى', 'max')} {formatPct(cap, lang)}</label>
           <input
+            id="pos-discount"
             type="number"
             min={0}
             step="0.5"
@@ -103,8 +104,9 @@ export const POSTotalsPanel: React.FC<Props> = ({
           ))}
         </div>
         <div>
-          <label className="text-[11px] font-semibold text-slate-500">{t('amountPaid')} (F4)</label>
+          <label htmlFor="pos-amount-paid" className="text-[11px] font-semibold text-slate-500">{t('amountPaid')} (F4)</label>
           <input
+            id="pos-amount-paid"
             ref={paidRef}
             type="number"
             min={0}

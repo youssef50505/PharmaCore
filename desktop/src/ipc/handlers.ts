@@ -30,6 +30,7 @@ import { discoverLanServers } from '../server/discovery';
 import { httpHealthCheck } from '../sidecar/health';
 import { SidecarManager } from '../sidecar/manager';
 import { DesktopUpdater } from '../updater/autoUpdater';
+import type { UpdateInstaller } from '../updater/installer';
 import { buildSetupState, checkFolder } from '../setup/wizard';
 import { createGuardedHandle, SenderCheck } from './guard';
 import * as v from './validators';
@@ -40,6 +41,8 @@ export interface IpcHandlerDeps {
   sidecar: SidecarManager;
   windowManager: WindowManager;
   updater: DesktopUpdater;
+  /** In-app download and install; absent in tests that do not exercise updates. */
+  updateInstaller?: UpdateInstaller;
   getLoopbackPort: () => number;
   appVersion: string;
   /** Injected for tests; defaults to the real scanner capture bound to the main window. */
@@ -237,6 +240,12 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const cfg = configStore.loadConfig();
     return updater.checkForUpdates(appVersion, cfg.updateFeedUrl);
   });
+
+  const noInstaller = { state: 'error' as const, currentVersion: appVersion, error: 'Updates are not available' };
+  handle(IPC_CHANNELS.UPDATE_GET_STATE, () => deps.updateInstaller?.getState() ?? noInstaller);
+  handle(IPC_CHANNELS.UPDATE_CHECK, () => deps.updateInstaller?.check() ?? noInstaller);
+  handle(IPC_CHANNELS.UPDATE_DOWNLOAD, () => deps.updateInstaller?.download() ?? noInstaller);
+  handle(IPC_CHANNELS.UPDATE_INSTALL, () => deps.updateInstaller?.install() ?? { ok: false, error: 'Updates are not available' });
 
   handle(IPC_CHANNELS.GET_PRINTER_CALIBRATION, () => {
     return calibrationFor(configStore.loadConfig());
