@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { printPage } from '@/shared/lib/print';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDayMonth, formatNum, formatPct } from '@/shared/i18n/i18n';
+import { formatDate, formatDayMonth, formatNum, formatPct } from '@/shared/i18n/i18n';
 
 interface Day { revenue: number; invoices: number; avg_ticket: number }
 interface Kpi {
@@ -30,17 +30,15 @@ const Spark: React.FC<{ pts: { date: string; revenue: number }[]; label: string 
 const tone = (v: number | null) => (v == null ? 'text-slate-400' : v >= 0 ? 'text-emerald-700' : 'text-rose-700');
 
 /** Owner-only KPI strip at the top of the dashboard. Read only; low stock comes from the existing dashboard summary. */
-export const OwnerKpiPanel: React.FC = () => {
+export const OwnerKpiPanel: React.FC<{ low: number | null }> = ({ low }) => {
   const { lang, money, selectedBranchId, setPage } = useApp();
   const ar = lang === 'ar';
   const [k, setK] = useState<Kpi | null>(null);
-  const [low, setLow] = useState<number | null>(null);
 
   useEffect(() => {
     const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
     let stale = false;
     apiRequest<Kpi>(`/api/kpi/owner${qs}`).then((r) => { if (!stale) setK(r); }).catch(() => { if (!stale) setK(null); });
-    apiRequest<any>(`/api/dashboard/summary${qs}`).then((r) => { if (!stale) setLow(r?.kpis?.low_stock_count ?? null); }).catch(() => { if (!stale) setLow(null); });
     return () => { stale = true; };
   }, [selectedBranchId]);
 
@@ -50,7 +48,7 @@ export const OwnerKpiPanel: React.FC = () => {
   return (
     <section data-testid="owner-kpi" aria-label={ar ? 'مؤشرات المالك' : 'Owner KPIs'} className="space-y-4 print-area">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-bold text-slate-700">{ar ? 'ملخص المالك' : 'Owner summary'} <span dir="ltr" className="hidden print:inline text-xs font-normal text-slate-500">{new Date().toLocaleDateString(ar ? 'ar-EG' : 'en-GB')}</span></h2>
+        <h2 className="text-sm font-bold text-slate-700">{ar ? 'ملخص المالك' : 'Owner summary'} <span dir="ltr" className="hidden print:inline text-xs font-normal text-slate-500">{formatDate(new Date(), lang)}</span></h2>
         <button type="button" data-testid="kpi-print" onClick={() => printPage(lang)} className="print:hidden text-xs px-3 py-1.5 min-h-10 rounded-lg border border-slate-200 bg-white hover:bg-slate-50">{ar ? 'طباعة / PDF' : 'Print / PDF'}</button>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -70,7 +68,7 @@ export const OwnerKpiPanel: React.FC = () => {
       {k.trend && k.trend.length > 1 && (
         <div className={card} data-testid="kpi-trend">
           <div className="flex justify-between text-xs text-slate-500 mb-1">
-            <span>{ar ? 'مبيعات آخر 7 أيام' : 'Sales, last 7 days'}</span>
+            <span>{ar ? 'مبيعات آخر ٧ أيام' : 'Sales, last 7 days'}</span>
             <span dir="ltr">{formatDayMonth(k.trend[0].date, lang)} → {formatDayMonth(k.trend[k.trend.length - 1].date, lang)}</span>
           </div>
           <Spark pts={k.trend} label={ar ? 'اتجاه المبيعات آخر ٧ أيام' : '7-day sales trend'} />
@@ -98,7 +96,7 @@ export const OwnerKpiPanel: React.FC = () => {
           </ol>
         </div>
         <div className={card}>
-          <div className="text-xs text-slate-500 mb-2">{ar ? 'فرق الدرج آخر 7 أيام' : 'Drawer variance, last 7 days'}</div>
+          <div className="text-xs text-slate-500 mb-2">{ar ? 'فرق الدرج آخر ٧ أيام' : 'Drawer variance, last 7 days'}</div>
           <div className={`text-2xl font-extrabold ${sv.net_difference < 0 ? 'text-rose-700' : sv.net_difference > 0 ? 'text-amber-700' : 'text-emerald-700'}`}><span dir="ltr" className="inline-block">{money(sv.net_difference)}</span></div>
           <div className="text-[11px] text-slate-500 mt-1">{formatNum(sv.closed_shifts, lang)} {ar ? 'شيفت مقفول' : 'closed shifts'} • {formatNum(sv.shifts_with_difference, lang)} {ar ? 'فيهم فرق' : 'with a difference'} • {ar ? 'أكبر فرق' : 'worst'} <span dir="ltr" className="inline-block">{money(sv.worst_difference)}</span></div>
         </div>
@@ -110,7 +108,7 @@ export const OwnerKpiPanel: React.FC = () => {
           <div className={card} data-testid="kpi-refunds">
             <div className="text-xs text-slate-500 mb-2">{ar ? 'المرتجعات النهارده' : 'Refunds today'}</div>
             <div className={`text-3xl font-extrabold ${k.refunds.today_count ? 'text-rose-700' : 'text-emerald-700'}`}>{formatNum(k.refunds.today_count, lang)}</div>
-            <div className="text-[11px] text-slate-500 mt-1"><span dir="ltr" className="inline-block">{money(k.refunds.today_amount)}</span> • {formatNum(k.refunds.week_count, lang)} {ar ? 'آخر 7 أيام' : 'in 7 days'}</div>
+            <div className="text-[11px] text-slate-500 mt-1"><span dir="ltr" className="inline-block">{money(k.refunds.today_amount)}</span> • {formatNum(k.refunds.week_count, lang)} {ar ? 'آخر ٧ أيام' : 'in 7 days'}</div>
           </div>
         )}
       </div>

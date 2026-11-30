@@ -7,7 +7,7 @@ import { DashboardPage } from '@/modules/dashboard/pages/DashboardPage';
 import { json } from '@/test/helpers';
 
 const USER = { id: 2, username: 'ph', full_name_en: 'Pharm', full_name_ar: 'صيدلي', role: 'pharmacist', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: {} };
-const SUMMARY = { kpis: { total_sales_today: 10, transactions_today: 5 }, shift_results: [], sales_chart: [], best_sellers: [], recent_transactions: [], low_stock_alerts: [] };
+const SUMMARY = { role_view: 'sales', kpis: { total_sales_today: 10, transactions_today: 5 }, shift_results: [], sales_chart: [], best_sellers: [], recent_transactions: [], low_stock_alerts: [] };
 
 describe('DashboardPage refresh failure', () => {
   beforeEach(() => {

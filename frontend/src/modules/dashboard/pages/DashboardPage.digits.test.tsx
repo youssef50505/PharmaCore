@@ -6,6 +6,7 @@ import { DashboardPage } from '@/modules/dashboard/pages/DashboardPage';
 import { json } from '@/test/helpers';
 
 vi.mock('@/modules/dashboard/components/OwnerKpiPanel', () => ({ OwnerKpiPanel: () => null, default: () => null }));
+vi.mock('@/modules/dashboard/components/FirstStepsChecklist', () => ({ FirstStepsChecklist: () => null }));
 
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: {} };
