@@ -27,10 +27,17 @@ router = APIRouter()
 @router.get("/api/inventory/overview")
 def inventory_overview(
     branch_id: Optional[int] = Query(default=None),
+    batch_limit: int = Query(default=stock_service.DEFAULT_BATCH_PAGE, ge=1, le=MAX_LIMIT),
+    batch_offset: int = Query(default=0, ge=0),
+    batch_search: str = Query(default="", max_length=100),
+    batch_status: str = Query(default="all", pattern="^(all|active|expired|depleted|disposed|returned)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_page("inventory")),
 ):
-    return stock_service.inventory_overview(branch_id=branch_id, db=db, current_user=current_user)
+    return stock_service.inventory_overview(
+        branch_id=branch_id, db=db, current_user=current_user,
+        batch_limit=batch_limit, batch_offset=batch_offset, batch_search=batch_search, batch_status=batch_status,
+    )
 
 
 @router.post("/api/inventory/adjust")
