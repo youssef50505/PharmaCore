@@ -20,7 +20,7 @@ Method: `pip list --outdated` on the pinned set, `npm outdated`, `npm audit`, `p
 
 | Item | Current | Latest known | Security | Risk | Status |
 | --- | --- | --- | --- | --- | --- |
-| SQLAlchemy | 2.0.58 | 2.1.x | No | High, major version | Not started. Needs its own PR and a run against Postgres. |
+| SQLAlchemy | 2.0.58 | 2.1.9 | **Done** | High, major version | Upgraded with psycopg 3 added (2.1 maps plain `postgresql://` URLs to psycopg v3); CI runs the full suite on 3.12/3.13, the Postgres smoke and the packaged desktop drill. |
 | Starlette | 1.7.0 | newer 1.x exists | Unknown | Low | Pinned next to FastAPI. Bump together with FastAPI. Latest not verified here. |
 | npm audit | 0 vulnerabilities | n/a | n/a | n/a | Clean |
 
