@@ -286,11 +286,13 @@ def figures_by_person(db: Session, shift: Shift) -> list:
                                       Expense.category != "supplier_payment").all():
         if e.recorded_by:
             row(e.recorded_by, e.session_id)["cash_expenses"] += D(e.amount)
-    for rt in db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "cash",
-                                          SaleReturn.created_at >= start, SaleReturn.created_at <= end).all():
+    # a return is charged to the drawer it was paid out of, exactly like shift_figures counts it: in a branch with
+    # two drawers open, the per-person breakdown used to charge both drawers for one cash return
+    for rt in db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end),
+                                          SaleReturn.refund_method == "cash").all():
         row(rt.user_id, None)["cash_refunds"] += D(rt.refund_amount) - D(rt.company_part or 0)
-    credit_rets = db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "credit",
-                                              SaleReturn.created_at >= start, SaleReturn.created_at <= end).all()
+    credit_rets = db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end),
+                                              SaleReturn.refund_method == "credit").all()
     parts = credit_return_cash_parts(db, credit_rets)
     for rt in credit_rets:
         part = parts.get(rt.id, Decimal("0"))
