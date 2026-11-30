@@ -147,3 +147,17 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(IntegrityError, integrity_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+
+
+IDEMPOTENCY_KEY_MAX = 120  # the width of every idempotency_key column
+
+
+def clean_idempotency_key(*candidates) -> str | None:
+    """The first non-empty key of a request (header first, then body), trimmed; None when there is none.
+
+    A key longer than its column is a client mistake (422), never a database error: PostgreSQL refuses an oversized
+    value with an internal 500, SQLite silently stores it."""
+    key = next(((c or "").strip() for c in candidates if (c or "").strip()), "")
+    if len(key) > IDEMPOTENCY_KEY_MAX:
+        raise ApiError(422, "idempotency_key_invalid", f"The idempotency key can be at most {IDEMPOTENCY_KEY_MAX} characters.")
+    return key or None

@@ -47,7 +47,7 @@ from app.shared.services import (
     tablets_per_box,
     unit_size,
 )
-from app.core.errors import ApiError
+from app.core.errors import ApiError, clean_idempotency_key
 from app.modules.eptts import service as eptts_service
 from app.modules.pos import insurance_service, returns_service
 
@@ -180,7 +180,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
     if not in_own_branch(current_user, payload.branch_id):
         raise ApiError(403, "branch_forbidden", "The user may only sell in their own branch.")
 
-    idem_key = (idempotency_key_header or payload.idempotency_key or "").strip() or None
+    idem_key = clean_idempotency_key(idempotency_key_header, payload.idempotency_key)
 
     with WRITE_LOCK:
         # Idempotency check (safe retry after network drop)
