@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import datetime, timedelta
-from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, Optional
 
@@ -526,8 +525,6 @@ def queue_summary(db: Session, branch_id: Optional[int] = None, now: Optional[da
     oldest = None
     for r in q.all():
         counts[r.status] = counts.get(r.status, 0) + 1
-        if r.status in ("blocked", "queued", "invalid") and r.issued_at is None:
-            pass
         if r.status in ("blocked", "queued", "invalid"):
             age = (now - r.created_at).total_seconds() / 3600 if r.created_at else 0
             if age >= AT_RISK_HOURS:
@@ -550,5 +547,3 @@ def run_once(db: Session, client_factory=None, signer_factory=None, now: Optiona
     out["poll"] = poll_submitted(db, client_factory, now)
     return out
 
-
-_ = Decimal  # keep the import used by type checkers that strip unused names
