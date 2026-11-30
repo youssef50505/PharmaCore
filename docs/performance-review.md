@@ -93,9 +93,12 @@ Measured in-process (TestClient) on SQLite, one branch, orders written straight 
 | Open orders | Queries before | Queries after | Time before | Time after |
 |---|---|---|---|---|
 | 5 | 40 | 8 | 12 ms | 12 ms |
-| 200 | 1405 | 8 | 357 ms | 52 ms |
+| 200, no lines on the invoice | 1405 | 8 | 357 ms | 52 ms |
+| 200, three lines each (600 lines) | 2005 | 10 | 500 ms | 70 ms |
 
-What changed: the queue loads the invoice graph with `joinedload`/`selectinload` up front, sums each order's
+What changed: the queue loads the invoice graph with `joinedload`/`selectinload` up front (without it every order
+lazy-loaded its own branch, customer, cashier, claim, payments, controlled dispensing, items and return items,
+plus a handover query, an event query and a driver query: ten queries per order), sums each order's
 handovers in one grouped query (`SUM` in SQL instead of loading every remittance row into Python), and reads all
 of the orders' delivery events in one query with the driver joined. `GET /api/sales/{id}/delivery` (the history)
 reads its events directly instead of serialising the whole invoice first: 12 queries down to 4.
