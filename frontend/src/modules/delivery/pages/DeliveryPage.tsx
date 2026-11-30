@@ -14,6 +14,8 @@ interface Order {
 }
 interface Driver { id: number; name: string; is_active: boolean }
 
+const PAY: Record<string, [string, string]> = { cash: ['cash', 'كاش'], card: ['card', 'فيزا'], instapay: ['InstaPay', 'إنستاباي'], wallet: ['wallet', 'محفظة'], credit: ['credit', 'آجل'] };
+
 /** The delivery queue: staff assign and cancel, the driver starts, delivers or fails his own orders. */
 export const DeliveryPage: React.FC = () => {
   const { user, pick, money, selectedBranchId, notify } = useApp();
@@ -80,7 +82,7 @@ export const DeliveryPage: React.FC = () => {
   });
 
   const label: Record<string, [string, string]> = {
-    assigned: ['Assigned', 'اتسند'], delivered: ['Delivered, cash not handed over', 'اتسلّم والكاش لسه معاه'], out_for_delivery: ['Out for delivery', 'في الطريق'], failed: ['Failed', 'فشل'],
+    assigned: ['Assigned', 'اتسند'], delivered: ['Delivered', 'اتسلّم'], out_for_delivery: ['Out for delivery', 'في الطريق'], failed: ['Failed', 'فشل'],
   };
   const color: Record<string, string> = { assigned: 'bg-sky-50 text-sky-800', delivered: 'bg-amber-50 text-amber-800', out_for_delivery: 'bg-amber-50 text-amber-800', failed: 'bg-rose-50 text-rose-800' };
   const btn = 'px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer';
@@ -93,12 +95,12 @@ export const DeliveryPage: React.FC = () => {
         <div className="grid gap-3 md:grid-cols-2">
           {rows.map((o) => {
             const st = o.delivery_status;
-            const [en, ar] = label[st] || [st, st];
+            const [en, ar] = st === 'delivered' && o.cash_at_door && (o.delivery_unremitted ?? 0) > 0 ? ['Delivered, cash not handed over', 'اتسلّم والكاش لسه معاه'] : label[st] || [st, st];
             const last = o.delivery_events[o.delivery_events.length - 1];
             return (
               <article key={o.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs font-bold">{o.invoice_number}</span>
+                  <bdi dir="ltr" className="font-mono text-xs font-bold">{o.invoice_number}</bdi>
                   <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${color[st] || 'bg-slate-100 text-slate-700'}`}>{pick(en, ar)}</span>
                 </div>
                 <div className="text-sm font-bold text-slate-800">{o.customer_name}</div>
@@ -106,7 +108,7 @@ export const DeliveryPage: React.FC = () => {
                 <div className="text-xs text-slate-600">{o.customer_address}</div>
                 <div className="flex items-center justify-between text-xs">
                   <span>{pick('Driver', 'السائق')}: <b>{o.driver_name || '-'}</b></span>
-                  <span className="font-bold tabular-nums">{money(o.total_amount)} · {o.payment_method === 'cash' ? pick('cash', 'كاش') : o.payment_method}</span>
+                  <span className="font-bold tabular-nums"><bdi dir="ltr">{money(o.total_amount)}</bdi> · {PAY[o.payment_method] ? pick(...PAY[o.payment_method]) : o.payment_method}</span>
                 </div>
                 {o.cash_at_door && (
                   <div data-testid="door-cash" className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 space-y-1">
