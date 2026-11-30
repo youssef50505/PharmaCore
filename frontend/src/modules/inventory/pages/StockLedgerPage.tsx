@@ -1,0 +1,113 @@
+import React, { useEffect, useState } from 'react';
+import { apiRequest } from '@/shared/api/api';
+import { useApp } from '@/shared/state/AppContext';
+import { LoadError } from '@/shared/ui/LoadError';
+import { SkeletonList } from '@/shared/ui/Skeleton';
+
+const KINDS: [string, string, string][] = [
+  ['received', 'Received', 'مستلم'],
+  ['sold', 'Sold', 'مباع'],
+  ['customer_returned', 'Customer returns', 'مرتجع عملاء'],
+  ['supplier_returned', 'Supplier returns', 'مرتجع موردين'],
+  ['counted', 'Stocktake', 'جرد'],
+  ['adjusted', 'Adjusted', 'تسوية'],
+  ['disposed', 'Disposed', 'إتلاف'],
+  ['transferred_in', 'Transfer in', 'تحويل وارد'],
+  ['transferred_out', 'Transfer out', 'تحويل صادر'],
+  ['other', 'Other', 'أخرى'],
+];
+
+interface Row { medicine_id: number | null; medicine_name_en: string; medicine_name_ar: string; barcode?: string; opening: number; closing: number; on_hand_now?: number; difference?: number; [k: string]: any }
+interface Report { date_from: string; date_to: string; total: number; rows: Row[]; totals: Record<string, number> }
+
+const PAGE = 50;
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** Per-medicine movement summary: opening, each kind of movement, closing, and a check against what is on the shelf now. */
+export const StockLedgerPage: React.FC = () => {
+  const { pick, selectedBranchId } = useApp();
+  const now = new Date();
+  const [from, setFrom] = useState(iso(new Date(now.getFullYear(), now.getMonth(), 1)));
+  const [to, setTo] = useState(iso(now));
+  const [q, setQ] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [data, setData] = useState<Report | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState(false);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    if (to < from) { setData(null); setLoading(false); setErr(false); return; }
+    const ctl = new AbortController();
+    setLoading(true); setErr(false);
+    const p = new URLSearchParams({ date_from: from, date_to: to, limit: String(PAGE), offset: String(offset) });
+    if (q.trim()) p.set('q', q.trim());
+    if (selectedBranchId) p.set('branch_id', String(selectedBranchId));
+    apiRequest<Report>(`/api/inventory/stock-ledger?${p}`, { signal: ctl.signal })
+      .then((r) => { setData(r); setLoading(false); })
+      .catch((e) => { if (e?.name !== 'AbortError') { setErr(true); setLoading(false); } });
+    return () => ctl.abort();
+  }, [from, to, q, offset, tick, selectedBranchId]);
+
+  const th = 'px-2 py-2 text-xs font-bold text-slate-500 whitespace-nowrap text-end';
+  const td = 'px-2 py-2 text-xs tabular-nums text-end';
+  const fmt = (n: number) => (n > 0 ? `+${n}` : String(n));
+  const inp = 'px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
+  return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-extrabold text-slate-800">{pick('Stock ledger', 'كارت الصنف')}</h1>
+      <div className="flex flex-wrap items-end gap-3 bg-white rounded-2xl border border-slate-200 p-3">
+        <label className="text-xs text-slate-600 block">{pick('From', 'من')}<input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
+        <label className="text-xs text-slate-600 block">{pick('To', 'إلى')}<input type="date" value={to} onChange={(e) => { setTo(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
+        <label className="text-xs text-slate-600 block">{pick('Search medicine', 'بحث عن دواء')}<input type="search" value={q} onChange={(e) => { setQ(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
+      </div>
+      {to < from ? <p role="alert" className="text-sm text-rose-700">{pick('The start date is after the end date.', 'تاريخ البداية بعد تاريخ النهاية.')}</p>
+        : err ? <LoadError onRetry={() => setTick((t) => t + 1)} />
+        : loading && !data ? <SkeletonList rows={6} label={pick('Loading stock ledger', 'جاري تحميل كارت الصنف')} />
+        : data && data.rows.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No stock movements in this period.', 'مفيش حركة مخزون في الفترة دي.')}</p>
+        : data && (
+          <>
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+              <table className="w-full">
+                <thead className="bg-slate-50"><tr>
+                  <th className={`${th} text-start`}>{pick('Medicine', 'الدواء')}</th>
+                  <th className={th}>{pick('Opening', 'أول المدة')}</th>
+                  {KINDS.map(([k, en, ar]) => <th key={k} className={th}>{pick(en, ar)}</th>)}
+                  <th className={th}>{pick('Closing', 'آخر المدة')}</th>
+                  <th className={th}>{pick('On hand now', 'الموجود الآن')}</th>
+                </tr></thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.rows.map((r, i) => (
+                    <tr key={r.medicine_id ?? i}>
+                      <td className="px-2 py-2 text-xs font-medium">{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
+                      <td className={td}>{r.opening}</td>
+                      {KINDS.map(([k]) => <td key={k} className={`${td} ${r[k] < 0 ? 'text-rose-700' : r[k] > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>{r[k] ? fmt(r[k]) : '0'}</td>)}
+                      <td className={`${td} font-bold`}>{r.closing}</td>
+                      <td className={td}>
+                        {r.on_hand_now ?? ''}
+                        {r.difference ? <span role="img" aria-label={pick('Does not match the ledger', 'مش مطابق للكارت')} className="ms-1 text-rose-700 font-bold" title={pick(`Differs by ${r.difference}`, `فرق ${r.difference}`)}>!</span> : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="bg-slate-50 font-bold"><tr>
+                  <td className="px-2 py-2 text-xs">{pick('Totals', 'الإجمالي')}</td>
+                  <td className={td}>{data.totals.opening ?? ''}</td>
+                  {KINDS.map(([k]) => <td key={k} className={td}>{data.totals[k] ?? ''}</td>)}
+                  <td className={td}>{data.totals.closing ?? ''}</td>
+                  <td className={td}>{data.totals.on_hand_now ?? ''}</td>
+                </tr></tfoot>
+              </table>
+            </div>
+            <div className="flex items-center justify-between text-xs text-slate-600">
+              <span>{pick(`${data.total} medicines`, `${data.total} دواء`)}</span>
+              <span className="space-x-2 rtl:space-x-reverse">
+                <button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))} className="px-3 py-1.5 rounded-lg border border-slate-200 disabled:opacity-40 cursor-pointer">{pick('Previous', 'السابق')}</button>
+                <button type="button" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)} className="px-3 py-1.5 rounded-lg border border-slate-200 disabled:opacity-40 cursor-pointer">{pick('Next', 'التالي')}</button>
+              </span>
+            </div>
+          </>
+        )}
+    </div>
+  );
+};

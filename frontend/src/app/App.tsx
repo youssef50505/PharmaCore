@@ -15,6 +15,7 @@ const LedgerPage = lazy(() => import('@/modules/finance/pages/LedgerPage').then(
 const PayrollRunPage = lazy(() => import('@/modules/hr/pages/PayrollRunPage').then((m) => ({ default: m.PayrollRunPage })));
 const TransfersPage = lazy(() => import('@/modules/inventory/pages/TransfersPage').then((m) => ({ default: m.TransfersPage })));
 const ControlledRegisterPage = lazy(() => import('@/modules/catalog/pages/ControlledRegisterPage').then((m) => ({ default: m.ControlledRegisterPage })));
+const StockLedgerPage = lazy(() => import('@/modules/inventory/pages/StockLedgerPage').then((m) => ({ default: m.StockLedgerPage })));
 const FinancePage = lazy(() => import('@/modules/finance/pages/FinancePage').then((m) => ({ default: m.FinancePage })));
 const EmployeesPage = lazy(() => import('@/modules/hr/pages/EmployeesPage').then((m) => ({ default: m.EmployeesPage })));
 const ReportsPage = lazy(() => import('@/modules/reports/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
@@ -91,6 +92,8 @@ const AppRouter: React.FC = () => {
         return <FinancePage />;
       case 'payroll':
         return <PayrollRunPage />;
+      case 'stockledger':
+        return <StockLedgerPage />;
       case 'transfers':
         return <TransfersPage />;
       case 'controlled':
