@@ -180,6 +180,7 @@ export type PageId =
   | 'ledger'
   | 'payroll'
   | 'controlled'
-  | 'transfers';
+  | 'transfers'
+  | 'stockledger';
 
 
