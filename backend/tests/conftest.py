@@ -35,6 +35,52 @@ if _PG_URL:
 
 import pytest  # noqa: E402
 
+# --- Frozen business clock ---------------------------------------------------
+# PharmaCore keeps pharmacy wall-clock time (Africa/Cairo) in app.core.clock. Suites that mix
+# the server clock (date.today()/datetime.now() = UTC on CI runners) with the app clock, stamp
+# rows "minutes before midnight", or close "last month" only fail when a run straddles a day or
+# month boundary (22:00-24:00 UTC is the next Cairo day). Pin the business clock to a fixed
+# midday so results never depend on when CI runs. Real elapsed time still passes, so throttles
+# and timeouts keep working; only the calendar is frozen. Test modules import after this file,
+# so `from app.core.clock import now` picks up the frozen functions too.
+import app.core.clock as _clock_mod  # noqa: E402
+
+_CLOCK_ANCHOR = _clock_mod.now().replace(day=15, hour=12, minute=0, second=0, microsecond=0)
+# midday on the 15th of the current month: past every fixed fixture date, never near midnight,
+# a month boundary, or the first days of a month (seed 'last month' windows)
+_CLOCK_REAL_NOW = _clock_mod.now
+_CLOCK_REAL_TODAY = _clock_mod.today
+_CLOCK_REAL0 = _CLOCK_REAL_NOW()
+
+
+def _frozen_now():
+    return _CLOCK_ANCHOR + (_CLOCK_REAL_NOW() - _CLOCK_REAL0)
+
+
+def _apply_frozen_clock():
+    # today() reads now() at call time so tests that mock.patch app.core.clock.now move both.
+    _clock_mod.now = _frozen_now
+    _clock_mod.today = lambda: _clock_mod.now().date()  # noqa: E731
+
+
+_apply_frozen_clock()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _freeze_business_clock(request):
+    # Re-apply before every module: modules that importlib.reload(app.core.clock) (the clock's
+    # own contract tests) would otherwise undo the freeze for the rest of the process. A module
+    # can opt out with REAL_CLOCK = True (the clock's own tests need the real functions).
+    if getattr(request.module, "REAL_CLOCK", False):
+        # the clock's own contract tests: hand them the real functions, freeze again after
+        _clock_mod.now = _CLOCK_REAL_NOW
+        _clock_mod.today = _CLOCK_REAL_TODAY
+        yield
+        _apply_frozen_clock()
+        return
+    _apply_frozen_clock()
+    yield
+
 _DEFAULT_BACKUPS = _SESSION_TMP / "backups"
 _DEFAULT_BACKUPS.mkdir(parents=True, exist_ok=True)
 
