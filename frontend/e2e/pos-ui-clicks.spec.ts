@@ -33,7 +33,7 @@ async function openPos(page: Page, lang: 'en' | 'ar', theme: 'light' | 'dark', u
   const menu = page.getByRole('button', { name: lang === 'ar' ? 'فتح القائمة' : 'Open menu' });
   if (await menu.isVisible().catch(() => false)) await menu.click();
   await page.getByRole('navigation').getByText(lang === 'ar' ? 'نقطة البيع (الكاشير)' : 'Point of Sale (POS)', { exact: true }).click();
-  await expect(page.getByText(lang === 'ar' ? 'أصناف الفاتورة (0)' : 'Invoice items (0)')).toBeVisible();
+  await expect(page.getByText(lang === 'ar' ? /أصناف الفاتورة \([0٠]\)/ : 'Invoice items (0)')).toBeVisible();
 }
 
 async function addItem(page: Page, q = 'Panadol') {
