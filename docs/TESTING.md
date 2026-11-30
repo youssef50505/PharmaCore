@@ -10,7 +10,7 @@ While GitHub Actions is unavailable (billing), these are the local gates a PR mu
 
 runs every gate below and prints a PASS/FAIL summary at the end (exit code 0 only when everything passed):
 
-1. backend pytest on sqlite, one file per process
+1. backend pytest on sqlite, one process for the whole suite
 2. backend full suite on PostgreSQL, only when `PHARMACORE_TEST_PG` is set (see below)
 3. frontend `tsc --noEmit`, `vitest run`, `npm run build`, bundle budget
 4. smoke e2e (`e2e/smoke.spec.ts` English + `e2e/arabic.spec.ts` Arabic/RTL core owner flow + `e2e/a11y.spec.ts` real-keyboard dialog accessibility, fresh throwaway sqlite db, `CI=true`)

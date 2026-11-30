@@ -41,7 +41,7 @@ lint:
 	cd desktop && npx tsc --noEmit
 
 test-backend:
-	@set -e; cd backend; for f in tests/test_*.py; do $(CURDIR)/$(PYTHON) -m pytest "$$f" -q; done
+	cd backend && $(CURDIR)/$(PYTHON) -m pytest tests -q
 
 test-frontend:
 	cd frontend && npm run test
