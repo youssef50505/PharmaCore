@@ -113,9 +113,19 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             open_count += 1
         rows.append(row)
 
+    # Coverage includes shifts opened before midnight. Keep the drawer-count
+    # rows above on their opening day so a multi-day shift is not counted twice.
+    coverage_q = db.query(Shift).filter(
+        Shift.opened_at < hi,
+        or_(Shift.closed_at.is_(None), Shift.closed_at >= lo),
+    )
+    if branch_id:
+        coverage_q = coverage_q.filter(Shift.branch_id == branch_id)
+    covering_shifts = coverage_q.all()
+
     # cash that the system recorded on this day but outside every shift window never reached a drawer count
     def in_shift(ts: Optional[datetime], bid: int) -> bool:
-        return any(sh.branch_id == bid and ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max) for sh in shifts)
+        return any(sh.branch_id == bid and ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max) for sh in covering_shifts)
 
     cash_sales_out = sum((D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s) for s in sales if s.payment_method in ("cash", "credit") and not in_shift(s.created_at, s.branch_id)), Decimal("0"))
     cash_exp_out = sum((D(e.amount) for e in expenses if e.payment_method == "cash" and not in_shift(e.created_at, e.branch_id)), Decimal("0"))

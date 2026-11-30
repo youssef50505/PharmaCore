@@ -14,6 +14,7 @@ from app.modules.platform.backups import _scheduled_settings, list_backup_files
 from app.core.config_checks import WEAK_VALUES, blocking_config_errors, strict_enabled
 from app.modules.platform.integrity import build_report
 from app.models import User
+from app.core.permissions import OWNER_ROLES
 from app.core.security import verify_password
 from app.modules.platform.seed import _demo_enabled
 
@@ -122,7 +123,7 @@ def first_day_checklist(db: Session, env: dict) -> dict:
     from app.models import AuditLog, Branch
     from app.modules.platform.backups import list_backup_files
 
-    admins = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).all()
+    admins = db.query(User).filter(User.role.in_(OWNER_ROLES), User.is_active.is_(True)).all()
     weak = _on_known_password(admins)
     key = (env.get("PHARMACORE_SECRET_KEY") or "").strip()
     key_ok = len(key) >= 32 and key.lower() not in WEAK_VALUES

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK, get_db
 from app.models import User, WorkSession
-from app.core.permissions import permissions_for
+from app.core.permissions import is_owner, permissions_for
 from app.core.security import (
     check_login_throttles,
     is_token_revoked,
@@ -162,7 +162,7 @@ def current(request: Request, db: Session = Depends(get_db), current_user: User 
     is_boss = current_user.role in MANAGER_ROLES
     visible = []
     for s in rows:
-        if is_boss and (current_user.role == "admin" or s.branch_id == current_user.branch_id):
+        if is_boss and (is_owner(current_user) or s.branch_id == current_user.branch_id):
             visible.append(s)
         elif s.user_id == current_user.id or (current_user.role != "delivery" and s.device_id == device and s.branch_id == current_user.branch_id):
             visible.append(s)
@@ -190,7 +190,7 @@ def list_sessions(
     if shared_mode_on(db) and sweep(db):
         db.commit()
     q = db.query(WorkSession).options(joinedload(WorkSession.user))
-    if current_user.role == "admin":
+    if is_owner(current_user):
         pass
     elif current_user.role == "shift_manager" and current_user.branch_id:
         q = q.filter(WorkSession.branch_id == current_user.branch_id)

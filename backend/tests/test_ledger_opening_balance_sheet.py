@@ -68,11 +68,25 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         self.assertEqual(b["equity"]["profit_since_opening"], 100 - 60 - 30)
         self.assertEqual({a["code"]: a["amount"] for a in b["liabilities"]}["2100"], 14.0)
 
+    def test_b_zz_cash_flow_matches_the_balance_sheet_cash(self):
+        cf = self.c.get("/api/ledger/cash-flow?date_from=2019-03-01&date_to=2019-03-31", headers=self.h).json()
+        b = self.c.get("/api/ledger/balance-sheet?as_of=2019-03-31", headers=self.h).json()
+        cash = sum(a["amount"] for a in b["assets"] if a["code"] in ("1000", "1010"))
+        self.assertAlmostEqual(cf["closing"], cash, places=2)
+        lines = {l["source"]: l for l in cf["lines"]}
+        self.assertEqual(lines["sales"]["inflow"], 114.0)
+        self.assertEqual(lines["expenses"]["outflow"], 30.0)
+        # a later month starts from the March closing position
+        apr = self.c.get("/api/ledger/cash-flow?date_from=2019-04-01&date_to=2019-04-30", headers=self.h).json()
+        self.assertAlmostEqual(apr["opening"], cash, places=2)
+        self.assertTrue(apr["opening_known"])
+
     def test_c_only_the_owner_writes_and_negative_amounts_are_refused(self):
         body = {"as_of": "2019-03-01", "cash": 1}
         self.assertEqual(self.c.put("/api/ledger/opening-balances", headers=self.cashier, json=body).status_code, 403)
         self.assertEqual(self.c.get("/api/ledger/balance-sheet", headers=self.cashier).status_code, 403)
         self.assertEqual(self.c.put("/api/ledger/opening-balances", headers=self.h, json={**body, "cash": -5}).status_code, 422)
+        self.assertEqual(self.c.get("/api/ledger/cash-flow?date_from=2019-03-01&date_to=2019-03-31", headers=self.cashier).status_code, 403)
 
 
 if __name__ == "__main__":
