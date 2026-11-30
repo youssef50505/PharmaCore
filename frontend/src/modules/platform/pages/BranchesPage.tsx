@@ -8,6 +8,7 @@ import { BranchItem, MedicineItem } from '@/shared/types';
 import { Skeleton } from '@/shared/ui/Skeleton';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { BranchOwnerPanel } from '@/modules/platform/components/BranchOwnerPanel';
+import { BranchDeleteDialog } from '@/modules/platform/components/BranchDeleteDialog';
 
 const EMPTY_BRANCH_FORM = { name_en: '', name_ar: '', code: '', address: '', phone: '', manager_name: '' };
 const EMPTY_TRANSFER_FORM = { from_branch_id: 0, to_branch_id: 0, medicine_id: '', quantity: 5, notes: '' };
@@ -21,6 +22,7 @@ export const BranchesPage: React.FC = () => {
   const [loadError, setLoadError] = useState(false);
   const [branchModal, setBranchModal] = useState(false);
   const [detail, setDetail] = useState<BranchItem | null>(null);
+  const [deleting, setDeleting] = useState<BranchItem | null>(null);
   const [branchForm, setBranchForm] = useState(EMPTY_BRANCH_FORM);
   // 0 means "not chosen yet": the branches may still be loading, so the defaults are worked out from the live list below.
   const [trForm, setTrForm] = useState(EMPTY_TRANSFER_FORM);
@@ -126,9 +128,19 @@ export const BranchesPage: React.FC = () => {
             </div>
             <div className="text-xs text-slate-500">{b.address} • {b.phone}</div>
             {user?.role === 'admin' && (
-              <button type="button" onClick={() => setDetail(b)} className="text-xs font-bold text-teal-700 hover:underline min-h-10 inline-flex items-center">
-                {lang === 'ar' ? 'تفاصيل وإدارة الفرع' : 'Branch details & settings'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => setDetail(b)} className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-teal-700 hover:bg-teal-50 min-h-10 inline-flex items-center">
+                  {lang === 'ar' ? 'تعديل' : 'Edit'}
+                </button>
+                {!b.is_main && (
+                  <button type="button" onClick={() => setDeleting(b)} className="px-3 py-1.5 rounded-xl border border-rose-200 text-xs font-bold text-rose-700 hover:bg-rose-50 min-h-10 inline-flex items-center">
+                    {lang === 'ar' ? 'مسح' : 'Delete'}
+                  </button>
+                )}
+                <button type="button" onClick={() => setDetail(b)} className="text-xs font-bold text-teal-700 hover:underline min-h-10 inline-flex items-center">
+                  {lang === 'ar' ? 'تفاصيل وإدارة الفرع' : 'Branch details & settings'}
+                </button>
+              </div>
             )}
             <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-100 text-xs">
               <div className="p-2.5 rounded-xl bg-slate-50">
@@ -221,6 +233,7 @@ export const BranchesPage: React.FC = () => {
         </div>
       </div>
 
+      {deleting && <BranchDeleteDialog branch={deleting} onClose={() => setDeleting(null)} onDeleted={() => { load(); refreshGlobal(); }} />}
       {detail && <BranchOwnerPanel branch={branches.find((x) => x.id === detail.id) || detail} onClose={() => setDetail(null)} onChanged={refreshGlobal} />}
 
       {/* Add Branch Modal */}

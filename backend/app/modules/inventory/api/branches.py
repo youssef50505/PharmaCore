@@ -51,6 +51,16 @@ def update_branch(
     return branch_service.update_branch(db, current_user, branch_id, payload, if_match)
 
 
+@router.delete("/api/branches/{branch_id}")
+def delete_branch(
+    branch_id: int,
+    confirm: str = Query(""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    return branch_service.delete_branch(db, current_user, branch_id, confirm)
+
+
 @router.get("/api/branches/transfers")
 def list_transfers(
     limit: int = Query(default=40, ge=1, le=1000),

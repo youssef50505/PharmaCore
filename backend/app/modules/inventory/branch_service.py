@@ -2,7 +2,8 @@
 from datetime import datetime, timedelta
 from typing import Optional
 
-from sqlalchemy import func, or_
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
@@ -20,6 +21,7 @@ from app.shared.services import (
     next_sequence_number,
 )
 
+DELETED_CODE_PREFIX = "~deleted~"
 _BRANCH_EDITABLE = ("name_en", "name_ar", "code", "address", "phone", "manager_name", "is_active")
 
 
@@ -29,7 +31,7 @@ def branch_etag(b: Branch) -> str:
 
 def list_branches(db: Session, current_user: User) -> list:
     today = clock.today()
-    bq = db.query(Branch)
+    bq = db.query(Branch).filter(~Branch.code.like(DELETED_CODE_PREFIX + "%"))  # deleted branches stay hidden
     if current_user.role != "admin" and current_user.branch_id:
         bq = bq.filter(Branch.id == current_user.branch_id)  # other branches' sales are not shown
     branches = bq.order_by(Branch.is_main.desc(), Branch.id.asc()).all()
@@ -299,3 +301,84 @@ def create_stock_transfer(db: Session, current_user: User, payload: StockTransfe
         log_audit(db, "STOCK_TRANSFER", "transfer", tr_number, f"Transferred {payload.quantity} units of med #{payload.medicine_id}", user=current_user)
         db.commit()
         return {"status": "completed", "transfer_number": tr_number}
+
+
+# Tables that are never purged with a branch: people, the audit trail (its tamper-evident chain covers branch_id)
+# and the sessions the audit rows point to. The branch row itself stays as a hidden tombstone for the same reason.
+_KEEP_TABLES = {"branches", "users", "audit_logs", "audit_chain_state", "work_sessions"}
+
+
+def _branch_scope_rows(db: Session, branch_id: int) -> dict:
+    """Primary keys, per table, of every row that belongs to the branch: rows with its branch_id and,
+    following foreign keys, the rows that hang off them (sale items, batches, transfers and so on)."""
+    from app.core.database import Base
+
+    found: dict = {}
+    for table in Base.metadata.sorted_tables:  # parents come before children
+        if table.name in _KEEP_TABLES or len(table.primary_key.columns) != 1:
+            continue
+        pk = list(table.primary_key.columns)[0]
+        conds = []
+        for fk in table.foreign_keys:
+            ref = fk.column.table.name
+            if ref == "branches":
+                conds.append(fk.parent == branch_id)
+            elif ref in found and found[ref] and len(fk.column.table.primary_key.columns) == 1 and fk.column.primary_key:
+                conds.append(fk.parent.in_(list(found[ref])))
+        if not conds:
+            continue
+        rows = {r[0] for r in db.execute(select(pk).where(or_(*conds)))}
+        if rows:
+            found[table.name] = rows
+    return found
+
+
+def _purge_rows(db: Session, found: dict) -> dict:
+    from app.core.database import Base
+
+    counts = {}
+    for table in reversed(Base.metadata.sorted_tables):  # children first
+        ids = found.get(table.name)
+        if not ids:
+            continue
+        pk = list(table.primary_key.columns)[0]
+        ids = list(ids)
+        for i in range(0, len(ids), 500):
+            db.execute(delete(table).where(pk.in_(ids[i:i + 500])))
+        counts[table.name] = len(ids)
+    return counts
+
+
+def delete_branch(db: Session, current_user: User, branch_id: int, confirm: str) -> dict:
+    """Admin deletes a branch together with its operational data (sales, purchases, stock, shifts, transfers).
+    Medicines and people are untouched. The branch row stays hidden as a tombstone so the audit chain stays valid."""
+    with WRITE_LOCK:
+        b = db.query(Branch).filter(Branch.id == branch_id).with_for_update().first()
+        if not b or b.code.startswith(DELETED_CODE_PREFIX):
+            raise ApiError(404, "branch_not_found", "الفرع غير موجود.")
+        if b.is_main:
+            raise ApiError(400, "branch_main_cannot_delete", "لا يمكن مسح الفرع الرئيسي.")
+        typed = (confirm or "").strip().lower()
+        if typed not in {b.name_en.strip().lower(), b.name_ar.strip().lower(), b.code.strip().lower()}:
+            raise ApiError(400, "branch_delete_confirm_mismatch", "اكتب اسم الفرع بالظبط عشان تأكد المسح.")
+        others = db.query(Branch).filter(Branch.id != b.id, Branch.is_active == True, ~Branch.code.like(DELETED_CODE_PREFIX + "%")).count()
+        if not others:
+            raise ApiError(400, "branch_last_active", "لا يمكن مسح آخر فرع نشط.")
+        staff = db.query(User).filter(User.branch_id == b.id).count()
+        if staff:
+            raise ApiError(400, "branch_has_staff", f"لا يمكن مسح فرع به {staff} موظف. انقل الموظفين لفرع آخر أولاً.")
+        name, code = b.name_en, b.code
+        try:
+            counts = _purge_rows(db, _branch_scope_rows(db, b.id))
+            b.code = f"{DELETED_CODE_PREFIX}{b.id}"
+            b.name_en = b.name_ar = "(deleted)"
+            b.address = b.phone = b.manager_name = ""
+            b.is_active = False
+            total = sum(counts.values())
+            log_audit(db, "BRANCH_DELETED", "branch", str(b.id),
+                      f"Deleted branch {name} ({code}) with {total} rows: {counts}"[:2000], user=current_user, severity="critical")
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise ApiError(409, "branch_delete_blocked", "المسح اتلغى: فيه بيانات تانية مرتبطة بالفرع ومينفعش تتمسح. محدش اتأثر.")
+    return {"id": branch_id, "deleted": True, "rows_deleted": total, "by_table": counts}
