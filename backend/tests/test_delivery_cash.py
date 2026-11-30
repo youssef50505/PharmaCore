@@ -1,0 +1,182 @@
+"""Pay-at-the-door deliveries: the invoice is not drawer cash until the driver hands the money over.
+
+Owner answer relayed through the main agent (30 Nov 2026): the driver collects the cash at the door. The sale therefore takes nothing at the
+till, the drawer's expected cash does not move when the order is delivered, and the money enters a drawer only
+through a remittance. Isolated temporary SQLite database.
+"""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_delivery_cash_"))
+os.environ["PHARMACORE_DEMO_DATA"] = "1"
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'dcash.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.security import hash_password  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Customer, Driver, Medicine, Shift, ShiftMember, User  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.modules.pos.shift_read_model import shift_figures  # noqa: E402
+from support import login_headers  # noqa: E402
+
+
+class DeliveryCashTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.c = TestClient(app)
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def setUp(self):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            db.query(ShiftMember).delete()
+            db.query(Shift).delete()
+            self.med_id = db.query(Medicine).filter(Medicine.requires_prescription == False, Medicine.controlled_class == "").first().id  # noqa: E712
+            drv = User(username="drvc", full_name_en="Driver", full_name_ar="Driver", password_hash=hash_password("pw12345678"),
+                       role="delivery", branch_id=1, is_active=True)
+            db.add(drv)
+            db.flush()
+            driver = Driver(name="drvc", phone="01000000099", user_id=drv.id, is_active=True)
+            db.add(driver)
+            customer = Customer(name_en="Door payer", name_ar="دافع", phone="01000000055", address="12 Nile St")
+            db.add(customer)
+            db.commit()
+            self.driver_id = driver.id
+            self.customer_id = customer.id
+        finally:
+            db.close()
+        self.h = login_headers(self.c, {"admin": ("admin", "admin123")})
+        opened = self.c.post("/api/shifts/open", headers=self.h["admin"], json={"branch_id": 1, "opening_cash": 1000})
+        self.assertEqual(200, opened.status_code, opened.text)
+        self.shift_id = opened.json()["id"]
+
+    def expected_cash(self):
+        db = SessionLocal()
+        try:
+            shift = db.query(Shift).filter(Shift.id == self.shift_id).first()
+            return float(shift_figures(db, shift)["expected_cash"])
+        finally:
+            db.close()
+
+    def order(self, collect_at_door=True, customer=False):
+        body = {"branch_id": 1, "payment_method": "cash", "amount_paid": 0 if collect_at_door else 100000,
+                "order_type": "delivery", "driver_id": self.driver_id, "customer_address": "12 Nile St",
+                "items": [{"medicine_id": self.med_id, "quantity": 2}]}
+        if collect_at_door:
+            body["collect_at_door"] = True
+        if customer:
+            body["customer_id"] = self.customer_id
+        r = self.c.post("/api/sales", headers=self.h["admin"], json=body)
+        self.assertEqual(200, r.status_code, r.text)
+        return r
+
+    def post(self, sale_id, action, **body):
+        return self.c.post(f"/api/sales/{sale_id}/delivery/{action}", headers=self.h["admin"], json=body)
+
+    def test_a_pay_at_the_door_order_takes_no_cash_at_the_till(self):
+        before = self.expected_cash()
+        sale = self.order()
+        self.assertEqual(200, sale.status_code, sale.text)
+        self.assertEqual(0, sale.json()["amount_paid"])
+        self.assertTrue(sale.json()["cash_at_door"])
+        self.assertAlmostEqual(before, self.expected_cash(), places=2)
+
+    def test_the_money_enters_the_drawer_only_when_the_driver_hands_it_over(self):
+        before = self.expected_cash()
+        sale = self.order()
+        sale_id = sale.json()["id"]
+        total = float(sale.json()["total_amount"])
+        self.assertEqual(200, self.post(sale_id, "start").status_code)
+        delivered = self.post(sale_id, "deliver", collected_amount=total)
+        self.assertEqual(200, delivered.status_code, delivered.text)
+        self.assertAlmostEqual(total, float(delivered.json()["delivery_unremitted"]), places=2)
+        self.assertAlmostEqual(before, self.expected_cash(), places=2)  # delivered, still not in the drawer
+
+        half = round(total / 2, 2)
+        first = self.post(sale_id, "remit", amount=half)
+        self.assertEqual(200, first.status_code, first.text)
+        self.assertAlmostEqual(before + half, self.expected_cash(), places=2)
+        rest = self.post(sale_id, "remit", amount=round(total - half, 2))
+        self.assertEqual(200, rest.status_code, rest.text)
+        self.assertAlmostEqual(before + total, self.expected_cash(), places=2)
+        self.assertAlmostEqual(0.0, float(rest.json()["delivery_unremitted"]), places=2)
+
+    def test_handing_over_more_than_the_driver_collected_is_refused(self):
+        sale = self.order()
+        sale_id = sale.json()["id"]
+        total = float(sale.json()["total_amount"])
+        self.post(sale_id, "start")
+        self.post(sale_id, "deliver", collected_amount=total)
+        over = self.post(sale_id, "remit", amount=round(total + 1, 2))
+        self.assertEqual(409, over.status_code, over.text)
+        self.assertEqual("remittance_exceeds_collected", over.json()["code"])
+
+    def test_cash_is_taken_after_the_delivery_and_only_for_a_door_order(self):
+        sale = self.order()
+        sale_id = sale.json()["id"]
+        early = self.post(sale_id, "remit", amount=10)
+        self.assertEqual(409, early.status_code, early.text)
+        self.assertEqual("delivery_not_delivered", early.json()["code"])
+        paid_at_till = self.order(collect_at_door=False)
+        self.assertEqual(200, paid_at_till.status_code, paid_at_till.text)
+        self.post(paid_at_till.json()["id"], "start")
+        self.post(paid_at_till.json()["id"], "deliver")
+        nothing = self.post(paid_at_till.json()["id"], "remit", amount=10)
+        self.assertEqual(400, nothing.status_code, nothing.text)
+        self.assertEqual("delivery_no_cash_due", nothing.json()["code"])
+
+    def test_a_pickup_sale_cannot_collect_at_the_door(self):
+        r = self.c.post("/api/sales", headers=self.h["admin"],
+                        json={"branch_id": 1, "payment_method": "cash", "amount_paid": 0, "collect_at_door": True,
+                              "items": [{"medicine_id": self.med_id, "quantity": 1}]})
+        self.assertEqual(400, r.status_code, r.text)
+        self.assertEqual("collect_at_door_not_delivery", r.json()["code"])
+
+    def test_no_refund_while_the_driver_still_holds_the_cash(self):
+        sale = self.order()
+        sale_id = sale.json()["id"]
+        total = float(sale.json()["total_amount"])
+        self.post(sale_id, "start")
+        self.post(sale_id, "deliver", collected_amount=total)
+        blocked = self.c.post(f"/api/sales/{sale_id}/refund", headers=self.h["admin"])
+        self.assertEqual(409, blocked.status_code, blocked.text)
+        self.assertEqual("delivery_cash_not_remitted", blocked.json()["code"])
+        self.assertEqual(200, self.post(sale_id, "remit", amount=total).status_code)
+        self.assertEqual(200, self.c.post(f"/api/sales/{sale_id}/refund", headers=self.h["admin"]).status_code)
+
+    def test_a_retried_handover_is_not_taken_twice(self):
+        sale = self.order(customer=True)
+        sale_id = sale.json()["id"]
+        total = float(sale.json()["total_amount"])
+        self.post(sale_id, "start")
+        self.post(sale_id, "deliver", collected_amount=total)
+        headers = {**self.h["admin"], "Idempotency-Key": "remit-1"}
+        first = self.c.post(f"/api/sales/{sale_id}/delivery/remit", headers=headers, json={"amount": total})
+        self.assertEqual(200, first.status_code, first.text)
+        again = self.c.post(f"/api/sales/{sale_id}/delivery/remit", headers=headers, json={"amount": total})
+        self.assertEqual(200, again.status_code, again.text)
+        self.assertAlmostEqual(float(first.json()["delivery_remitted"]), float(again.json()["delivery_remitted"]), places=2)
+        db = SessionLocal()
+        try:
+            from app.models import DeliveryRemittance
+            self.assertEqual(1, db.query(DeliveryRemittance).filter(DeliveryRemittance.sale_id == sale_id).count())
+            points = db.query(Customer).filter(Customer.id == self.customer_id).first().loyalty_points
+            self.assertEqual(int(total // 20), int(points or 0))  # points follow the money actually paid
+        finally:
+            db.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

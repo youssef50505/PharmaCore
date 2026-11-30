@@ -486,6 +486,12 @@
 | `delivery_already_done` | The delivery is already completed (409). |
 | `delivery_cancelled` | The delivery was cancelled (409). |
 | `delivery_in_progress` | The goods are with the driver; close the delivery before refunding or returning them (409). |
+| `collect_at_door_not_delivery` | Cash collected at the door only applies to a delivery order (400). |
+| `collect_at_door_needs_cash` | A pay-at-the-door order is cash only, with no payment legs (400). |
+| `delivery_no_cash_due` | This order was paid at the register, so the driver has nothing to hand over (400). |
+| `delivery_not_delivered` | The driver's cash is taken after the delivery is marked delivered (409). |
+| `remittance_exceeds_collected` | The handover is more than the driver still owes on this delivery (409). |
+| `delivery_cash_not_remitted` | The driver still holds this delivery's cash; take the handover before refunding (409). |
 | `medicine_not_in_sale` | The medicine is not on that sale (400). |
 | `dispensing_already_recorded` | Prescription details for this sale and medicine are already recorded (400). |
 | `quantity_invalid` | Quantity or unit is not valid for the medicine (400). |

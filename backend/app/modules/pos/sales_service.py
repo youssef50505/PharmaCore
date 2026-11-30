@@ -97,6 +97,7 @@ def serialize_sale(sale: Sale) -> dict:
         "delivery_status": sale.delivery_status or "",
         "delivered_at": sale.delivered_at.isoformat() if sale.delivered_at else None,
         "delivery_collected": sale.delivery_collected or 0.0,
+        "cash_at_door": bool(sale.cash_at_door),
         "customer_code": str(sale.customer_id) if sale.customer_id else "",
         "customer_name": sale.customer_name or (((sale.customer.name_en or sale.customer.name_ar) if sale.customer else "")),
         "customer_phone": sale.customer_phone or (sale.customer.phone if sale.customer else ""),
@@ -165,6 +166,13 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 # credit debt stays a standalone payment method so partial-credit rules keep working
                 raise ApiError(400, "payment_method_invalid", "Split payment methods must be cash, card, instapay or wallet.")
         split_legs = [(leg.method, money_round(D(leg.amount))) for leg in payload.payments]
+    collect_at_door = bool(getattr(payload, "collect_at_door", False))
+    if collect_at_door:
+        # the owner's rule: a delivery order's cash is collected by the driver at the door, never at the till
+        if (payload.order_type or "").lower() != "delivery":
+            raise ApiError(400, "collect_at_door_not_delivery", "Cash collected at the door only applies to a delivery order.")
+        if payload.payment_method != "cash" or payload.payments:
+            raise ApiError(400, "collect_at_door_needs_cash", "A delivery order paid at the door is cash only; send no payment legs.")
     if payload.payment_method == "credit" and not payload.customer_id:
         # an unpaid credit sale is booked as the customer's debt; with no customer the money is simply lost
         raise ApiError(400, "credit_needs_customer", "A credit sale needs a registered customer.")
@@ -327,9 +335,14 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 fee_pct = Decimal("1")
             wallet_fee = money_round((total_amount - (claim_plan["company_share"] if claim_plan else Decimal("0"))) * fee_pct / Decimal("100"))
         amount_due = total_amount + wallet_fee
+        if collect_at_door:
+            # nothing is handed over at the till: the driver brings the bill back when he delivers
+            paid_dec = Decimal("0")
+            wallet_fee = Decimal("0")
+            amount_due = total_amount
 
         # split tenders must cover the bill in full; only a standalone credit sale may be paid in part
-        if (split_legs is not None or payload.payment_method != "credit") and paid_dec < amount_due:
+        if not collect_at_door and (split_legs is not None or payload.payment_method != "credit") and paid_dec < amount_due:
             raise ApiError(400, "payment_insufficient", "Amount paid is less than total amount.")
 
         # the legacy payment_method stays meaningful for old reports: the largest leg of a split
@@ -373,7 +386,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             payment_method=eff_method,
             status="completed",
             # one point per 20 EGP actually paid: a credit sale earns on what was paid so far, not on the debt
-            loyalty_points_earned=int((min(paid_dec, total_amount) if eff_method == "credit" else total_amount) // Decimal("20")) if customer else 0,
+            loyalty_points_earned=int((min(paid_dec, total_amount) if eff_method == "credit" else total_amount) // Decimal("20")) if customer and not collect_at_door else 0,
             loyalty_points_redeemed=payload.redeem_loyalty_points if customer else 0,
             notes=payload.notes,
             customer_name=((customer.name_en or customer.name_ar) if customer else payload.customer_name.strip())[:140],
@@ -383,6 +396,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             driver_id=driver.id if driver else None,
             driver_name=(driver.name if driver else "")[:140],
             delivery_status="assigned" if order_type == "delivery" else "",
+            cash_at_door=collect_at_door,
         )
         if customer and payload.customer_address.strip() and payload.customer_address.strip() != (customer.address or ""):
             customer.address = payload.customer_address.strip()[:255]
@@ -402,7 +416,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             for leg_method, leg_amount in split_legs:
                 db.add(SalePayment(sale_id=sale.id, method=leg_method, amount=money_float(leg_amount)))
         else:
-            db.add(SalePayment(sale_id=sale.id, method=payload.payment_method, amount=money_float(paid_dec)))
+            # a pay-at-the-door order records the tender the driver will collect, so the delivery knows what to bring back
+            db.add(SalePayment(sale_id=sale.id, method=payload.payment_method, amount=money_float(amount_due if collect_at_door else paid_dec)))
 
         # the prescription capture rides the same transaction as the sale, so a blocked sale keeps no half-state
         for mid, entry in capture.items():
@@ -607,11 +622,15 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
 
 def refund_sale(sale_id: int, db: Session, current_user: User):
     with WRITE_LOCK:
-        owner = db.query(Sale.branch_id, Sale.order_type, Sale.delivery_status).filter(Sale.id == sale_id).first()
+        owner = db.query(Sale.branch_id, Sale.order_type, Sale.delivery_status, Sale.cash_at_door,
+                         Sale.delivery_collected).filter(Sale.id == sale_id).first()
         if owner and not in_own_branch(current_user, owner[0]):
             raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's invoice is not visible to staff
         if owner:
             returns_service.refuse_while_with_driver(owner[1], owner[2])
+            if owner[3] and returns_service.unremitted_delivery_cash(db, sale_id, owner[4]) > 0:
+                raise ApiError(409, "delivery_cash_not_remitted",
+                               "The driver still holds this delivery's cash. Take his handover into the drawer first, then refund.")
         # the money goes back out of a drawer, which can be a different drawer than the one that made the sale
         refund_shift = returns_service.require_open_shift(db, owner[0], current_user) if owner else None
         if db.query(SaleClaim.id).filter(SaleClaim.sale_id == sale_id).first():
