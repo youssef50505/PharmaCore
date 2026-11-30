@@ -11,6 +11,7 @@ const InventoryPage = lazy(() => import('@/modules/inventory/pages/InventoryPage
 const ExpirationsPage = lazy(() => import('@/modules/inventory/pages/ExpirationsPage').then((m) => ({ default: m.ExpirationsPage })));
 const SuppliersPage = lazy(() => import('@/modules/purchasing/pages/SuppliersPage').then((m) => ({ default: m.SuppliersPage })));
 const CustomersPage = lazy(() => import('@/modules/customers/pages/CustomersPage').then((m) => ({ default: m.CustomersPage })));
+const LedgerPage = lazy(() => import('@/modules/finance/pages/LedgerPage').then((m) => ({ default: m.LedgerPage })));
 const FinancePage = lazy(() => import('@/modules/finance/pages/FinancePage').then((m) => ({ default: m.FinancePage })));
 const EmployeesPage = lazy(() => import('@/modules/hr/pages/EmployeesPage').then((m) => ({ default: m.EmployeesPage })));
 const ReportsPage = lazy(() => import('@/modules/reports/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
@@ -85,6 +86,8 @@ const AppRouter: React.FC = () => {
         return <CustomersPage />;
       case 'finance':
         return <FinancePage />;
+      case 'ledger':
+        return <LedgerPage />;
       case 'employees':
         return <EmployeesPage />;
       case 'reports':

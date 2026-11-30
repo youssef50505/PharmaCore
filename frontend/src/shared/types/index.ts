@@ -173,6 +173,7 @@ export type PageId =
   | 'branches'
   | 'security'
   | 'settings'
-  | 'digest';
+  | 'digest'
+  | 'ledger';
 
 
