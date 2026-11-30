@@ -114,6 +114,8 @@ export interface SaleRecord {
   payment_method: string;
   /** split-tender legs; empty on sales saved before split payments existed (show payment_method then) */
   payments?: { method: string; amount: number }[];
+  /** insurance split of the invoice; null when the sale was not insured */
+  insurance?: { company_name_en: string; company_name_ar: string; member_no: string; coverage_pct: number; company_share: number; customer_share: number; outstanding: number } | null;
   status: string;
   loyalty_points_earned: number;
   loyalty_points_redeemed: number;

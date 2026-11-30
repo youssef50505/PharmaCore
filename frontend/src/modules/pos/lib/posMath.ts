@@ -45,6 +45,8 @@ export interface TotalsInput {
   paymentMethod: string;
   amountPaid: string; // '' means "paid exactly what is due"
   cap: number; // max combined discount, % of the invoice
+  /** estimated insurance company share of the invoice; the customer pays the rest */
+  insuranceShare?: number;
 }
 
 /** Everything the payment panel shows and the sale button checks, from the cart and the payment inputs. */
@@ -59,8 +61,9 @@ export function computeTotals(cart: PosLine[], i: TotalsInput) {
   const overSubtotal = i.invoiceDiscount + loyaltyDiscount > netLines + 0.0001;
   const totalDue = Math.max(0, fixed2(netLines - i.invoiceDiscount - loyaltyDiscount));
   const hasCart = cart.length > 0;
-  const walletFee = i.paymentMethod === 'wallet' && hasCart ? Math.round(totalDue * WALLET_FEE_PCT) / 100 : 0;
-  const amountDue = fixed2(totalDue + walletFee);
+  const customerPart = Math.max(0, fixed2(totalDue - Math.min(i.insuranceShare ?? 0, totalDue)));
+  const walletFee = i.paymentMethod === 'wallet' && hasCart ? Math.round(customerPart * WALLET_FEE_PCT) / 100 : 0;
+  const amountDue = fixed2(customerPart + walletFee);
   const paidNum = i.amountPaid === '' ? amountDue : Number(i.amountPaid);
   const diff = fixed2(paidNum - amountDue);
   const changeDue = hasCart ? Math.max(0, diff) : 0;

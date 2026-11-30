@@ -118,3 +118,16 @@ describe('splitLineDiscount', () => {
     expect(rows).toEqual([{ medicine_id: 5, quantity: 2, discount_amount: 2, unit: 'tablet' }]);
   });
 });
+
+describe('insured totals', () => {
+  const base = { invoiceDiscount: 0, redeemPoints: 0, cap: 10, paymentMethod: 'cash', amountPaid: '' };
+  it('asks the customer only for his share and ignores a share larger than the invoice', () => {
+    expect(computeTotals([line()], { ...base, insuranceShare: 80 }).amountDue).toBe(20);
+    expect(computeTotals([line()], { ...base, insuranceShare: 500 }).amountDue).toBe(0);
+    expect(computeTotals([line()], base).amountDue).toBe(100);
+  });
+  it('charges the wallet fee on the customer share only', () => {
+    const t = computeTotals([line()], { ...base, paymentMethod: 'wallet', insuranceShare: 80 });
+    expect(t.walletFee).toBe(Math.round(20 * WALLET_FEE_PCT) / 100);
+  });
+});
