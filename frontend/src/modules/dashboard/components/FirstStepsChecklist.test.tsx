@@ -27,6 +27,7 @@ describe('FirstStepsChecklist', () => {
     render(<AppProvider><FirstStepsChecklist medicines={0} /></AppProvider>);
     await waitFor(() => expect(screen.getByTestId('first-steps')).toBeInTheDocument());
     expect(screen.getByText(/فاضل ٥ من ٥/)).toBeInTheDocument();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/api/dashboard/summary'))).toBe(false);
     fireEvent.click(screen.getByTestId('first-steps-dismiss'));
     expect(screen.queryByTestId('first-steps')).toBeNull();
     expect(localStorage.getItem('pharmacore_first_steps_dismissed')).toBe('1');
