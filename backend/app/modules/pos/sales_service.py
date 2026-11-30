@@ -28,7 +28,7 @@ from app.models import (
     StockMovement,
     User,
 )
-from app.core.permissions import can_see_cost, effective_roles
+from app.core.permissions import can_see_cost, effective_roles, is_owner
 from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import (
@@ -214,6 +214,19 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
 
         settings = get_settings_dict(db)
         pricing_policy = settings.get("pricing_policy", "default_price")
+        # The shop's tax rate is the owner's setting. A till (or a forged request) cannot pick its own rate:
+        # 0 or nothing means the shop rate, any other rate is the owner's call only.
+        try:
+            shop_tax = D(settings.get("tax_rate", "0") or "0")
+        except Exception:
+            shop_tax = Decimal("0")
+        sent_tax = D(payload.tax_rate)
+        if sent_tax == 0:
+            tax_rate_pct = shop_tax
+        elif sent_tax != shop_tax and not is_owner(current_user):
+            raise ApiError(403, "tax_rate_forbidden", "Only the owner can charge a tax rate different from the shop setting.")
+        else:
+            tax_rate_pct = sent_tax
 
         gross_subtotal = Decimal("0")
         total_item_discounts = Decimal("0")
@@ -322,7 +335,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             total_invoice_discount = net_subtotal
 
         taxable = max(Decimal("0"), net_subtotal - total_invoice_discount)
-        tax_amount = money_round(taxable * (D(payload.tax_rate) / Decimal("100")))
+        tax_amount = money_round(taxable * (tax_rate_pct / Decimal("100")))
         total_amount = money_round(taxable + tax_amount)
         claim_plan = None
         if payload.insurance_policy_id:
