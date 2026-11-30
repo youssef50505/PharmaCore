@@ -26,3 +26,20 @@ describe('parseDrug', () => {
     expect([r.name, r.active, r.strength, r.qty]).toEqual(['', '', '', '']);
   });
 });
+
+describe('parseDrug Arabic name', () => {
+  it('takes the tallest Arabic line as the Arabic name and keeps the Latin name', () => {
+    const lines = [
+      { text: 'بنادول', conf: 90, h: 90 },
+      { text: 'باراسيتامول 500 مجم', conf: 80, h: 50 },
+      { text: 'PANADOL', conf: 95, h: 60 },
+    ];
+    const r = parseDrug(lines, lines.map((l) => l.text).join('\n'));
+    expect(r.nameAr).toBe('بنادول');
+    expect(r.name).toBe('PANADOL');
+  });
+  it('leaves the Arabic name empty when the box has no Arabic', () => {
+    const r = parseDrug([{ text: 'PANADOL', conf: 95, h: 60 }], 'PANADOL');
+    expect(r.nameAr).toBe('');
+  });
+});

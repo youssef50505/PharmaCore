@@ -607,6 +607,7 @@ export const MedicinesPage: React.FC = () => {
                   onResult={(r) => setForm((f) => ({
                     ...f,
                     name_en: r.name || f.name_en,
+                    name_ar: r.nameAr || f.name_ar,
                     active_ingredient: r.active || f.active_ingredient,
                     strength: r.strength || f.strength,
                     package_size: r.qty || f.package_size,

@@ -220,6 +220,20 @@ html.dark .bg-slate-100 {
 html.dark .bg-slate-200 {
   background-color: #1e313c;
 }
+/* Badges and chips use the 100 level with 700/800 text; without this the light chip stays light
+   under light text, which is the contrast failure the axe scan reports on most pages. */
+html.dark .bg-rose-100 {
+  background-color: rgba(244, 63, 94, 0.2);
+}
+html.dark .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.2);
+}
+html.dark .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.2);
+}
+html.dark .bg-teal-100 {
+  background-color: rgba(20, 150, 137, 0.22);
+}
 html.dark .border-slate-200,
 html.dark .border-slate-100,
 html.dark .border-slate-300,
@@ -268,6 +282,32 @@ html.dark .bg-teal-50 {
 html.dark .bg-teal-50\/70 {
   background-color: rgba(20, 150, 137, 0.2);
 }
+html.dark .bg-teal-50\/60,
+html.dark .bg-teal-50\/40 {
+  background-color: rgba(20, 150, 137, 0.16);
+}
+html.dark .bg-slate-50\/70 {
+  background-color: rgba(22, 38, 47, 0.75);
+}
+html.dark .bg-amber-50\/90,
+html.dark .bg-amber-50\/70,
+html.dark .bg-amber-50\/60 {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+html.dark .bg-rose-50\/90,
+html.dark .bg-rose-50\/70,
+html.dark .bg-rose-50\/60 {
+  background-color: rgba(244, 63, 94, 0.14);
+}
+html.dark .bg-emerald-50\/70 {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+html.dark .bg-blue-50\/70 {
+  background-color: rgba(59, 130, 246, 0.16);
+}
+html.dark .bg-sky-50\/90 {
+  background-color: rgba(14, 165, 233, 0.16);
+}
 html.dark .bg-emerald-50 {
   background-color: rgba(16, 185, 129, 0.15);
 }
@@ -275,7 +315,8 @@ html.dark .border-emerald-200 {
   border-color: rgba(16, 185, 129, 0.35);
 }
 html.dark .text-emerald-700,
-html.dark .text-emerald-800 {
+html.dark .text-emerald-800,
+html.dark .text-emerald-600 {
   color: #34d399;
 }
 html.dark .bg-indigo-50 {
@@ -304,7 +345,8 @@ html.dark .border-amber-200 {
   border-color: rgba(245, 158, 11, 0.35);
 }
 html.dark .text-amber-700,
-html.dark .text-amber-800 {
+html.dark .text-amber-800,
+html.dark .text-amber-600 {
   color: #fbbf24;
 }
 html.dark .bg-rose-50 {
@@ -313,7 +355,8 @@ html.dark .bg-rose-50 {
 html.dark .border-rose-200 {
   border-color: rgba(244, 63, 94, 0.35);
 }
-html.dark .text-rose-700 {
+html.dark .text-rose-700,
+html.dark .text-rose-600 {
   color: #fda4af;
 }
 html.dark .bg-red-50 {
@@ -331,7 +374,8 @@ html.dark .bg-blue-50 {
 html.dark .border-blue-200 {
   border-color: rgba(59, 130, 246, 0.35);
 }
-html.dark .text-blue-700 {
+html.dark .text-blue-700,
+html.dark .text-blue-600 {
   color: #93c5fd;
 }
 html.dark .bg-yellow-50 {

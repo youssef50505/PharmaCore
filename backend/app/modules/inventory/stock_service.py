@@ -1,5 +1,6 @@
 """Inventory: stock overview and valuation, reorder suggestions, expirations, adjustments and stocktake."""
 
+import math
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import List, Optional
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK
-from app.models import Expense, Medicine, MedicineBatch, StockMovement, Supplier, User
+from app.models import Expense, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, StocktakeLine, StocktakeSession, Supplier, User
 from app.core.permissions import can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
@@ -36,6 +37,23 @@ def stock_valuation(active_batches: list, user: User) -> dict:
         valuation["cost_value"] = cost_value
         valuation["potential_profit"] = money_float(D(retail_value) - D(cost_value))
     return valuation
+
+
+VELOCITY_DAYS = 30  # sales window for the daily average
+COVER_DAYS = 30     # an order should cover about this many days of sales
+
+
+def _daily_sales(db: Session, branch_id: Optional[int], today: date) -> dict:
+    """Boxes sold per day for each medicine over the last VELOCITY_DAYS (completed invoices, whole boxes only)."""
+    since = clock.now() - timedelta(days=VELOCITY_DAYS)
+    q = (
+        db.query(SaleItem.medicine_id, func.coalesce(func.sum(SaleItem.quantity), 0))
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.status == "completed", Sale.created_at >= since, SaleItem.unit == "box")
+    )
+    if branch_id:
+        q = q.filter(Sale.branch_id == branch_id)
+    return {mid: D(total) / D(VELOCITY_DAYS) for mid, total in q.group_by(SaleItem.medicine_id).all()}
 
 
 def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> list:
@@ -72,9 +90,13 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
         .all()
     )
     suggestions = []
+    daily = _daily_sales(db, branch_id, today)
     for r in rows:
         available = int(r.available or 0)
-        suggested_qty = max(r.min_stock * 2 - available, 10)
+        per_day = daily.get(r.id, Decimal("0"))
+        # the old rule (twice the minimum) stays as the floor; recent sales can only raise it
+        by_sales = math.ceil(per_day * COVER_DAYS) - available
+        suggested_qty = max(r.min_stock * 2 - available, 10, by_sales)
         suggestions.append(
             {
                 "medicine_id": r.id,
@@ -83,6 +105,8 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
                 "barcode": r.barcode,
                 "available_quantity": available,
                 "min_stock": r.min_stock,
+                "avg_daily_sales": float(round(per_day, 2)),
+                "days_of_cover": round(available / float(per_day), 1) if per_day > 0 else None,
                 "suggested_order_qty": suggested_qty,
                 "estimated_cost": money_float(D(suggested_qty) * D(r.purchase_price)),
             }
@@ -307,11 +331,23 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
                 raise ApiError(403, "branch_forbidden", "You can only count stock in your own branch.")
             if found[item.batch_id].status in ("disposed", "returned") and item.physical_quantity > found[item.batch_id].quantity:
                 raise ApiError(400, "batch_not_active", "A disposed or returned batch cannot get stock back through a stocktake.")
+        branches = {found[i.batch_id].branch_id for i in items}
+        session = StocktakeSession(branch_id=branches.pop() if len(branches) == 1 else None, created_by=current_user.id,
+                                   lines_counted=len(items))
+        db.add(session)
+        db.flush()  # the id is needed on the movements
+        net_units, net_value = 0, Decimal("0")
         for item in items:
             batch = found[item.batch_id]
             diff = item.physical_quantity - batch.quantity
+            session.lines.append(StocktakeLine(
+                batch_id=batch.id, medicine_id=batch.medicine_id, system_quantity=batch.quantity,
+                counted_quantity=item.physical_quantity, variance=diff, unit_cost=batch.purchase_price, reason=item.reason,
+            ))
             if diff == 0:
                 continue
+            net_units += diff
+            net_value += D(diff) * D(batch.purchase_price)
             batch.quantity = item.physical_quantity
             db.add(
                 StockMovement(
@@ -321,14 +357,19 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
                     movement_type="stocktake",
                     quantity_change=diff,
                     unit_cost=batch.purchase_price,
+                    reference_type="STOCKTAKE",
+                    reference_id=session.id,
                     reason=item.reason,
                     user_id=current_user.id,
                 )
             )
             results.append({"batch_id": batch.id, "variance": diff, "new_quantity": batch.quantity})
-        log_audit(db, "STOCKTAKE_APPLIED", "inventory", details=f"Adjusted {len(results)} batches during stocktake.", user=current_user)
+        session.lines_with_variance = len(results)
+        session.variance_units = net_units
+        session.variance_value = money_float(net_value)
+        log_audit(db, "STOCKTAKE_APPLIED", "inventory", str(session.id), f"Stocktake #{session.id}: counted {len(items)} batches, adjusted {len(results)}.", user=current_user)
         db.commit()
-    return {"adjusted_count": len(results), "results": results}
+    return {"adjusted_count": len(results), "results": results, "session_id": session.id}
 
 
 def list_expirations(response: Response, branch_id: Optional[int], limit: Optional[int], offset: int, days: Optional[int], db: Session, current_user: User):
@@ -444,3 +485,66 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
         log_audit(db, f"BATCH_{action.upper()}", "batch", str(batch.id), f"{action} {qty} units of {batch.batch_number}", user=current_user)
         db.commit()
         return {"status": batch.status, "cleared_quantity": qty}
+
+
+def _session_row(s: StocktakeSession, user: User) -> dict:
+    row = {
+        "id": s.id,
+        "branch_id": s.branch_id,
+        "branch_name_en": s.branch.name_en if s.branch else "",
+        "branch_name_ar": s.branch.name_ar if s.branch else "",
+        "created_by_en": s.user.full_name_en if s.user else "",
+        "created_by_ar": s.user.full_name_ar if s.user else "",
+        "created_at": s.created_at.isoformat() if s.created_at else None,
+        "lines_counted": s.lines_counted,
+        "lines_with_variance": s.lines_with_variance,
+        "variance_units": s.variance_units,
+    }
+    if can_see_profit(user):
+        row["variance_value"] = money_float(D(s.variance_value))
+    return row
+
+
+def list_stocktakes(response: Response, branch_id: Optional[int], limit: int, offset: int, db: Session, current_user: User):
+    """Applied stock counts, newest first. Anyone but the owner sees their own branch only."""
+    q = db.query(StocktakeSession).options(joinedload(StocktakeSession.branch), joinedload(StocktakeSession.user))
+    if branch_id:
+        q = q.filter(StocktakeSession.branch_id == branch_id)
+    if not in_own_branch(current_user, None) and current_user.branch_id is not None:
+        q = q.filter(StocktakeSession.branch_id == current_user.branch_id)
+    response.headers["X-Total-Count"] = str(q.count())
+    rows = q.order_by(StocktakeSession.id.desc()).offset(offset).limit(limit).all()
+    return [_session_row(s, current_user) for s in rows]
+
+
+def get_stocktake(session_id: int, db: Session, current_user: User):
+    """One count with every line (system quantity, counted, variance, reason): the variance report."""
+    s = (
+        db.query(StocktakeSession)
+        .options(joinedload(StocktakeSession.branch), joinedload(StocktakeSession.user))
+        .filter(StocktakeSession.id == session_id)
+        .first()
+    )
+    if not s or (s.branch_id is not None and not in_own_branch(current_user, s.branch_id)):
+        raise ApiError(404, "stocktake_not_found", "Stocktake not found.")
+    out = _session_row(s, current_user)
+    show_cost = can_see_profit(current_user)
+    lines = []
+    for ln in sorted(s.lines, key=lambda x: (x.variance == 0, x.id)):
+        med, batch = ln.medicine, ln.batch
+        row = {
+            "batch_id": ln.batch_id,
+            "batch_number": batch.batch_number if batch else "",
+            "medicine_id": ln.medicine_id,
+            "medicine_name_en": med.name_en if med else "",
+            "medicine_name_ar": med.name_ar if med else "",
+            "system_quantity": ln.system_quantity,
+            "counted_quantity": ln.counted_quantity,
+            "variance": ln.variance,
+            "reason": ln.reason,
+        }
+        if show_cost:
+            row["variance_value"] = money_float(D(ln.variance) * D(ln.unit_cost))
+        lines.append(row)
+    out["lines"] = lines
+    return out

@@ -28,13 +28,20 @@ jobs:
       - name: Scan the full history
         run: ./gitleaks detect --source . --config .gitleaks.toml --redact --no-banner --verbose
   backend:
+    name: backend (py${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # 3.12 is the shipped version and must pass. 3.13 is the next target: it is reported but does not block yet.
+    continue-on-error: ${{ matrix.python == '3.13' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: |
             backend/requirements.txt

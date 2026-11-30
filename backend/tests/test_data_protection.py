@@ -22,6 +22,8 @@ from app.core import security as sec  # noqa: E402
 SENTINEL = "7777.13"
 NON_OWNERS = {"cashier": "cash123", "pharmacist": "pharma123", "inventory": "inv123",
               "shift": "shift123", "delivery": "deliver123"}
+# the salary as a standalone number (7777, 7777.0, 7777.13); digits inside barcodes, ids or timestamps do not count
+SALARY_NUMBER = re.compile(r"(?<![\w.])7777(?:\.\d+)?(?![\w.]*\w)")
 PAY_KEYS = re.compile(r"hourly_rate|total_pay|regular_pay|overtime_pay|payroll_monthly|monthly_payroll|salary_history|payroll_not_recorded", re.I)
 
 
@@ -129,7 +131,7 @@ class DataProtectionTests(unittest.TestCase):
                     continue
                 body = resp.text
                 self.assertNotIn(SENTINEL, body, f"{user} sees a salary figure on {p}")
-                self.assertNotIn("7777", body, f"{user} sees a salary figure on {p}")
+                self.assertIsNone(SALARY_NUMBER.search(body), f"{user} sees a salary figure on {p}")
                 self.assertIsNone(PAY_KEYS.search(body), f"{user} sees pay fields on {p}: {PAY_KEYS.search(body).group(0) if PAY_KEYS.search(body) else ''}")
 
     def test_non_owners_cannot_use_pay_endpoints(self):
@@ -148,7 +150,7 @@ class DataProtectionTests(unittest.TestCase):
         r = self.c.get("/api/attendance/report", headers=h)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIsNone(PAY_KEYS.search(r.text))
-        self.assertNotIn("7777", r.text)
+        self.assertIsNone(SALARY_NUMBER.search(r.text))
 
     def test_user_list_masks_salary_for_non_owner(self):
         h = self._login("shift", "shift123")

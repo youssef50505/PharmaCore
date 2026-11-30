@@ -1,6 +1,6 @@
 {
   "name": "pharmacore-desktop",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "PharmaCore ERP Commercial Desktop Application (Electron + FastAPI + PostgreSQL 16 / SQLite WAL)",
   "author": "PharmaCore ERP",
   "main": "dist/main.js",
@@ -24,7 +24,7 @@
     "electron": "^35.0.0",
     "electron-builder": "^26.0.0",
     "esbuild": "^0.28.2",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
   "repository": {
@@ -33,5 +33,13 @@
   },
   "dependencies": {
     "electron-updater": "^6.8.11"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "minimatch": "^11.0.1"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.1"
+    }
   }
 }

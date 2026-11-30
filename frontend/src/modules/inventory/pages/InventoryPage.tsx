@@ -5,6 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
+import { StocktakeHistory } from '@/modules/inventory/components/StocktakeHistory';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
 
 export const InventoryPage: React.FC = () => {
@@ -14,6 +15,7 @@ export const InventoryPage: React.FC = () => {
   const [batchSearch, setBatchSearch] = useState('');
   const [batchStatusFilter, setBatchStatusFilter] = useState<'all' | 'active' | 'expired'>('all');
   const [shortageOpen, setShortageOpen] = useState(false);
+  const [historyKey, setHistoryKey] = useState(0);
   const [counts, setCounts] = useState<Record<number, string>>({});
   const [adjForm, setAdjForm] = useState({
     batch_id: '',
@@ -123,6 +125,7 @@ export const InventoryPage: React.FC = () => {
       });
       notify(lang === 'ar' ? `تم اعتماد الجرد (تم تعديل ${formatNum(res.adjusted_count, lang)} تشغيلة)` : `Stocktake applied (${res.adjusted_count} batches adjusted)`);
       setCounts({});
+      setHistoryKey((k) => k + 1);
       load();
     } catch (err: any) {
       notify(err.message, 'error');
@@ -330,6 +333,8 @@ export const InventoryPage: React.FC = () => {
                 <th className="px-4 py-3 text-start">{pick('Medicine', 'الدواء')}</th>
                 <th className="px-4 py-3 text-center">{pick('Available', 'المتاح')}</th>
                 <th className="px-4 py-3 text-center">{pick('Min Stock', 'الحد الأدنى')}</th>
+                <th className="px-4 py-3 text-center">{pick('Sold / day (30d)', 'المبيع يومياً (٣٠ يوم)')}</th>
+                <th className="px-4 py-3 text-center">{pick('Days left', 'تكفي (يوم)')}</th>
                 <th className="px-4 py-3 text-center">{pick('Suggested Qty', 'الكمية المقترحة')}</th>
                 <th className="px-4 py-3 text-end">{pick('Est. Cost', 'التكلفة التقديرية')}</th>
               </tr>
@@ -340,6 +345,8 @@ export const InventoryPage: React.FC = () => {
                   <td className="px-4 py-3 font-bold text-slate-900">{pick(r.name_en, r.name_ar)}</td>
                   <td className="px-4 py-3 text-center font-bold text-rose-600">{r.available_quantity}</td>
                   <td className="px-4 py-3 text-center">{r.min_stock}</td>
+                  <td className="px-4 py-3 text-center">{formatNum(r.avg_daily_sales ?? 0, lang, 2)}</td>
+                  <td className="px-4 py-3 text-center">{r.days_of_cover == null ? '-' : formatNum(r.days_of_cover, lang, 1)}</td>
                   <td className="px-4 py-3 text-center font-bold text-teal-700">+{r.suggested_order_qty}</td>
                   <td className="px-4 py-3 text-end font-semibold">{money(r.estimated_cost)}</td>
                 </tr>
@@ -489,6 +496,7 @@ export const InventoryPage: React.FC = () => {
               </button>
             </div>
           )}
+          <StocktakeHistory refreshKey={historyKey} branchId={selectedBranchId} />
         </div>
       )}
 

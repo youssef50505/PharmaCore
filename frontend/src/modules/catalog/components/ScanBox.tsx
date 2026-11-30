@@ -23,7 +23,7 @@ export const ScanBox: React.FC<Props> = ({ lang, onResult }) => {
     try {
       const r = await scanBox(src, w, h);
       onResult(r);
-      const found = [r.name, r.active, r.strength, r.qty].filter(Boolean).length;
+      const found = [r.name, r.nameAr, r.active, r.strength, r.qty].filter(Boolean).length;
       setMsg(found ? (ar ? 'اتملّت الخانات. راجعها وصحّح لو فيه غلط.' : 'Fields filled. Check them and fix anything wrong.') : (ar ? 'مقدرتش أقرا حاجة. جرّب صورة أوضح.' : 'Could not read anything. Try a clearer photo.'));
     } catch (e: any) {
       setMsg((ar ? 'فشلت القراءة: ' : 'Scan failed: ') + (e?.message || ''));
