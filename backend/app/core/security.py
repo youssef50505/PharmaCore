@@ -12,6 +12,7 @@ from fastapi import Depends, Request, status
 from app.core.errors import ApiError
 from starlette.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import case, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import DATA_DIR, SessionLocal, get_db
@@ -151,26 +152,32 @@ def purge_stale_throttle_rows(now: float | None = None, force: bool = False) -> 
 
 
 def record_failed_login(key: str):
+    """Count one failed attempt. The increment is a single UPDATE, so two PostgreSQL workers
+    can never both read N and write N+1 (issue #183)."""
     now = time.time()
     purge_stale_throttle_rows(now)
     with SessionLocal() as db:
-        for attempt in range(2):
-            row = db.get(LoginThrottle, key)
-            if row is None:
-                row = LoginThrottle(key=key, failures=0, last_failure=0.0)
-                db.add(row)
-            elif now - row.last_failure > LOGIN_FORGET_AFTER:
-                row.failures = 0
-            row.failures += 1
-            row.last_failure = now
-            try:
-                db.commit()
-                return
-            except IntegrityError:
-                # A concurrent first failure created the row; count ours on top of it.
-                db.rollback()
-                if attempt:
-                    raise
+        stmt = (
+            update(LoginThrottle)
+            .where(LoginThrottle.key == key)
+            .values(
+                failures=case(
+                    (LoginThrottle.last_failure < now - LOGIN_FORGET_AFTER, 1),
+                    else_=LoginThrottle.failures + 1,
+                ),
+                last_failure=now,
+            )
+        )
+        if db.execute(stmt).rowcount == 0:
+            db.add(LoginThrottle(key=key, failures=1, last_failure=now))
+        try:
+            db.commit()
+        except IntegrityError:
+            # A concurrent first failure created the row between our UPDATE and INSERT;
+            # count ours on top of it, still atomically.
+            db.rollback()
+            db.execute(stmt)
+            db.commit()
 
 
 def failed_login_count(key: str) -> int:
