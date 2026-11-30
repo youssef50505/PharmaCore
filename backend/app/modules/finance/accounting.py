@@ -46,6 +46,11 @@ def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
         func.coalesce(func.sum(case((func.coalesce(Sale.amount_paid, 0) < Sale.total_amount, func.coalesce(Sale.amount_paid, 0)),
                                     else_=Sale.total_amount)), 0.0),
         func.coalesce(func.sum(SaleClaim.company_share), 0.0),
+        # pay-at-the-door cash: with the driver until he remits it (not drawer cash), and what the customer did not hand over
+        func.coalesce(func.sum(case((Sale.cash_at_door.is_(True), Sale.total_amount), else_=0.0)), 0.0),
+        func.coalesce(func.sum(case(((Sale.cash_at_door.is_(True)) & (Sale.delivery_status == "delivered")
+                                     & (func.coalesce(Sale.delivery_collected, 0) < Sale.total_amount),
+                                     Sale.total_amount - func.coalesce(Sale.delivery_collected, 0)), else_=0.0)), 0.0),
     ).outerjoin(SaleClaim, SaleClaim.sale_id == Sale.id).filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi)
     if branch_id:
         sq = sq.filter(Sale.branch_id == branch_id)
@@ -53,10 +58,11 @@ def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
         sq = sq.add_columns(day_col).group_by(Sale.branch_id, Sale.payment_method, day_col)
     else:
         sq = sq.group_by(Sale.branch_id, Sale.payment_method)
-    for b, pm, n, total, tax, cost, paid, insured, *d in sq.all():
+    for b, pm, n, total, tax, cost, paid, insured, door, door_short, *d in sq.all():
         debt = D(str(total)) - D(str(paid)) if pm == "credit" else ZERO
         row = {"branch_id": b, "payment_method": pm, "sign": 1, "count": int(n), "total": D(str(total)), "tax": D(str(tax)),
-               "cost": D(str(cost)), "debt": debt, "insured": D(str(insured))}
+               "cost": D(str(cost)), "debt": debt, "insured": D(str(insured)),
+               "door": D(str(door)) if pm == "cash" else ZERO, "door_short": D(str(door_short)) if pm == "cash" else ZERO}
         if by_day:
             row["day"] = _as_day(d[0])
         out.append(row)
