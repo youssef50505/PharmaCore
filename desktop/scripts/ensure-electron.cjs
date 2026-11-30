@@ -1,14 +1,23 @@
+/**
+ * Makes sure node_modules/electron has its binary.
+ *
+ * Since Electron 40 the npm package no longer downloads itself in a postinstall script (RFC #22), so a
+ * `npm ci --ignore-scripts` leaves the package without its binary. Electron ships its own installer for
+ * exactly this case (`install-electron`, node_modules/electron/install.js): it is a no-op when the binary
+ * is there and downloads plus extracts it otherwise, resolving @electron/get from its own directory.
+ *
+ * Delegating to it keeps this script working across Electron versions, instead of reaching into
+ * @electron/get ourselves and depending on how npm happened to lay the tree out.
+ */
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
 const electronDir = path.resolve(__dirname, '..', 'node_modules', 'electron');
-const distDir = path.join(electronDir, 'dist');
-const pathTxt = path.join(electronDir, 'path.txt');
 const pkg = require(path.join(electronDir, 'package.json'));
 
-function getPlatformPath() {
+function platformPath() {
   switch (os.platform()) {
     case 'darwin':
       return 'Electron.app/Contents/MacOS/Electron';
@@ -19,46 +28,23 @@ function getPlatformPath() {
   }
 }
 
-const platformPath = getPlatformPath();
-const binaryPath = path.join(distDir, platformPath);
+const binaryPath = path.join(electronDir, 'dist', platformPath());
+const pathTxt = path.join(electronDir, 'path.txt');
 
 if (fs.existsSync(binaryPath) && fs.existsSync(pathTxt)) {
   process.exit(0);
 }
 
-async function main() {
-  const { downloadArtifact } = require(path.resolve(__dirname, '..', 'node_modules', '@electron', 'get'));
-  const zipPath = await downloadArtifact({
-    version: pkg.version,
-    artifactName: 'electron',
-    checksums: require(path.join(electronDir, 'checksums.json')),
-    platform: os.platform(),
-    arch: process.arch,
-  });
-
-  fs.mkdirSync(distDir, { recursive: true });
-  // Windows 10/11 includes bsdtar (`tar`) which extracts large archives reliably without zip-stream quirks
-  try {
-    execFileSync('tar', ['-xf', zipPath, '-C', distDir], { stdio: 'inherit' });
-  } catch {
-    const extract = require(path.resolve(__dirname, '..', 'node_modules', 'extract-zip'));
-    await extract(zipPath, { dir: distDir });
-  }
-
-  const srcDts = path.join(distDir, 'electron.d.ts');
-  const dstDts = path.join(electronDir, 'electron.d.ts');
-  if (fs.existsSync(srcDts)) {
-    fs.renameSync(srcDts, dstDts);
-  }
-  fs.writeFileSync(pathTxt, platformPath, 'utf-8');
-
-  if (!fs.existsSync(binaryPath)) {
-    throw new Error(`Electron binary missing after extraction at ${binaryPath}`);
-  }
-  console.log(`Electron v${pkg.version} ready at ${binaryPath}`);
+console.log(`Electron ${pkg.version} binary missing, running its installer...`);
+try {
+  execFileSync(process.execPath, [path.join(electronDir, 'install.js')], { stdio: 'inherit' });
+} catch (err) {
+  console.error(`Electron ${pkg.version} installer failed: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
 }
 
-main().catch((err) => {
-  console.error(err);
+if (!fs.existsSync(binaryPath) || !fs.existsSync(pathTxt)) {
+  console.error(`Electron ${pkg.version} is still missing its binary at ${binaryPath} after install`);
   process.exit(1);
-});
+}
+console.log(`Electron ${pkg.version} ready at ${binaryPath}`);
