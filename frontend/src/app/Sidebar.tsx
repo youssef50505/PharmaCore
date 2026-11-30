@@ -246,7 +246,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div key={group.id} className="space-y-1">
               {/* Group Label (Full mode) / Subtle Divider (Desktop Mini-Rail) */}
               <div
-                className={`px-2.5 pt-0.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 select-none ${
+                className={`px-2.5 pt-0.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 select-none ${
                   collapsed ? 'lg:hidden' : ''
                 }`}
               >
