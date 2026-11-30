@@ -68,6 +68,27 @@ class ShiftTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
 
+    def test_delivery_cannot_open_shift(self):
+        # The delivery role never works a drawer (its pages are dashboard, hours and delivery).
+        r = self.call("delivery", "POST", "/api/shifts/open", {"opening_cash": 100})
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertEqual(r.json().get("code"), "shift_open_forbidden")
+
+    def test_delivery_cannot_close_shift(self):
+        r = self.call("delivery", "POST", "/api/shifts/1/close", {"counted_cash": 0})
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertEqual(r.json().get("code"), "shift_close_forbidden")
+
+    def test_delivery_cannot_hand_over_drawer(self):
+        r = self.call("delivery", "POST", "/api/shifts/1/handover", {"to_user_id": 2, "counted_cash": 0})
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertEqual(r.json().get("code"), "drawer_forbidden")
+
+    def test_delivery_current_shift_shows_cannot_open(self):
+        r = self.call("delivery", "GET", "/api/shifts/current")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse(r.json()["can_open"])
+
     def test_full_drawer_flow(self):
         r = self.call("shift_manager", "POST", "/api/shifts/open", {"opening_cash": 500})
         self.assertEqual(r.status_code, 200, r.text)

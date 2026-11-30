@@ -32,7 +32,7 @@ EXPECTED = {
     },
     "delivery": {
         "pages": ["dashboard", "hours", "delivery"],
-        "see_profit": False, "close_shift": True, "manage_drawer": False, "see_expected_cash": False,
+        "see_profit": False, "close_shift": False, "manage_drawer": False, "see_expected_cash": False,
         "manage_staff": False, "view_staff": False, "purchases": False, "finance": False,
     },
 }

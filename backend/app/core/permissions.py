@@ -77,9 +77,10 @@ def can_see_cost(user_or_role) -> bool:
 
 
 def can_close_shift(user_or_role) -> bool:
-    # Any role that works a shift may close it (owner's rule); the owner can still
-    # deny specific employees through their permission overrides.
-    return _apply(user_or_role, "close_shift", True)
+    # Every role that works a drawer may open, close and hand over a shift (owner's rule);
+    # delivery never works a drawer (its pages are dashboard, hours and delivery). The owner
+    # can still grant or deny individual employees through their permission overrides.
+    return _apply(user_or_role, "close_shift", role_of(user_or_role) != "delivery")
 
 
 def can_manage_drawer(user_or_role) -> bool:
