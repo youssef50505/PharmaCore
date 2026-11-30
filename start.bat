@@ -1,5 +1,6 @@
 @echo off
 echo Starting PharmaCore Pharmacy Management System...
+if not defined PHARMACORE_DEMO_DATA set "PHARMACORE_DEMO_DATA=1"
 set "PY_EXE=python"
 if exist "%~dp0backend\.venv\Scripts\python.exe" (
   set "PY_EXE=%~dp0backend\.venv\Scripts\python.exe"

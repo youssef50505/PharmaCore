@@ -22,7 +22,7 @@ setup:
 	cd desktop && npm ci
 
 dev-backend:
-	cd backend && $(CURDIR)/$(PYTHON) -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+	cd backend && PHARMACORE_DEMO_DATA=$${PHARMACORE_DEMO_DATA:-1} $(CURDIR)/$(PYTHON) -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 dev-frontend:
 	cd frontend && npm run dev

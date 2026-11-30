@@ -27,7 +27,7 @@ from app.core import clock
 
 
 def _demo_enabled() -> bool:
-    return os.getenv("PHARMACORE_DEMO_DATA", "1").strip().lower() not in ("0", "false", "no", "off")
+    return os.getenv("PHARMACORE_DEMO_DATA", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _seed_minimal(db: Session):

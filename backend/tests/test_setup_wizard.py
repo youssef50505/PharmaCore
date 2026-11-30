@@ -45,7 +45,7 @@ class SetupWizardTests(unittest.TestCase):
         r = self.client.get("/api/setup/state")
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.json()["needs_setup"])
-        self.assertTrue(r.json()["demo_mode"])  # default PHARMACORE_DEMO_DATA=1
+        self.assertTrue(r.json()["demo_mode"])  # suite sets PHARMACORE_DEMO_DATA=1
 
     def test_02_bootstrap_creates_branch_owner_settings(self):
         r = self.client.post("/api/setup/bootstrap", json=PAYLOAD)
@@ -92,7 +92,7 @@ class SetupWizardTests(unittest.TestCase):
             self.assertEqual(r.status_code, 403)
             self.assertEqual(r.json()["detail"], "demo_reset_unavailable")
         finally:
-            os.environ.pop("PHARMACORE_DEMO_DATA")
+            os.environ["PHARMACORE_DEMO_DATA"] = "1"
 
     def test_08_demo_reset_restores_demo_dataset(self):
         tok = self.client.post("/api/auth/login", json={"username": "owner", "password": "Str0ng-Pass!"}).json()["access_token"]
