@@ -34,7 +34,7 @@ function setup(tb: any = TB, journal: any = JOURNAL) {
     if (url.includes('/api/ledger/cash-flow')) return Promise.resolve(json(200, { opening_known: false, opening: 0, lines: [{ source: 'sales', inflow: 1150, outflow: 0, net: 1150 }, { source: 'purchases', inflow: 0, outflow: 300, net: -300 }], net_change: 850, closing: 850 }));
     if (url.includes('/api/ledger/journal')) return Promise.resolve(json(200, journal));
     if (url.includes('/api/ledger/balance-sheet')) return Promise.resolve(json(200, BS));
-    if (url.includes('/api/ledger/reconciliation')) return Promise.resolve(json(200, { payables: { ledger: 100, suppliers: 100, difference: 0, matches: true }, receivables: { ledger: 500, customers: 450, difference: 50, matches: false } }));
+    if (url.includes('/api/ledger/reconciliation')) return Promise.resolve(json(200, { payables: { ledger: 100, suppliers: 100, difference: 0, matches: true }, receivables: { ledger: 500, customers: 450, difference: 50, matches: false }, insurance: { ledger: 240, claims: 240, difference: 0, matches: true } }));
     if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
     if (url.includes('/api/ledger/periods')) return Promise.resolve(json(200, PERIODS));
     if (url.includes('/api/ledger/accounts')) return Promise.resolve(json(200, ACCOUNTS));
@@ -123,8 +123,31 @@ describe('LedgerPage', () => {
     await screen.findByText('Cash');
     await userEvent.click(screen.getByRole('tab', { name: 'Balance sheet' }));
     expect(await screen.findByText('Ledger against the records')).toBeInTheDocument();
-    expect(screen.getByText('Matches')).toBeInTheDocument();
+    expect(screen.getAllByText('Matches').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Difference/)).toBeInTheDocument();
+  });
+
+  it('reconciles the insurers against the company share still owed on the claims', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Balance sheet' }));
+    expect(await screen.findByText('Insurers owe')).toBeInTheDocument();
+    expect(screen.getByText(/Records: .*240/)).toBeInTheDocument();
+    expect(screen.getAllByText('Matches').length).toBe(2);
+  });
+
+  it('sends the insurance receivables opening balance with the other amounts', async () => {
+    const puts: any[] = [];
+    setup();
+    const f = (globalThis as any).fetch as ReturnType<typeof vi.fn>;
+    const inner = f.getMockImplementation()!;
+    f.mockImplementation((url: string, init?: any) => { if (init?.method === 'PUT') { puts.push(JSON.parse(init.body)); return Promise.resolve(json(200, { recorded: true })); } return inner(url, init); });
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Opening balances' }));
+    fireEvent.change(await screen.findByLabelText('Owed by insurers and companies'), { target: { value: '180' } });
+    fireEvent.submit(screen.getByLabelText('Owed by insurers and companies').closest('form')!);
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toMatchObject({ insurance_receivables: 180, receivables: 0 });
   });
 
   it('sends the receivables opening balance with the other amounts', async () => {
