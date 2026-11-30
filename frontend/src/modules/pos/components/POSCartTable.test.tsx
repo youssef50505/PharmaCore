@@ -37,4 +37,15 @@ describe('POSCartTable', () => {
     mount({ searchOpen: true, insertAt: 1 });
     expect(document.querySelectorAll('tbody tr')).toHaveLength(2);
   });
+
+  it('accepts Arabic-Indic digits in quantity and discount inputs, ignores garbage', () => {
+    const p = mount();
+    const qty = document.querySelector('input[data-c="0"]') as HTMLInputElement;
+    fireEvent.change(qty, { target: { value: '٣' } });
+    expect(p.setPart).toHaveBeenCalledWith('a', 'boxes', 3);
+    fireEvent.change(qty, { target: { value: 'abc' } });
+    expect(p.setPart).toHaveBeenCalledTimes(1);
+    fireEvent.change(document.querySelector('input[data-c="3"]') as HTMLInputElement, { target: { value: '١٥' } });
+    expect(p.setLineDiscount).toHaveBeenCalledWith('a', 15);
+  });
 });
