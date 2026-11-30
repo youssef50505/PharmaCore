@@ -97,6 +97,25 @@ class SessionHoursTests(unittest.TestCase):
         self.assertEqual(r.json()[0]["counted_hours"], 0.2)
         self.assertEqual(self.c.get("/api/attendance/review", headers=self.h["cashier"]).status_code, 403)
 
+    def test_y_locked_payroll_month_blocks_a_correction(self):
+        from app.models import PayrollMonthLock
+        month = self.day.strftime("%Y-%m")
+        db = SessionLocal()
+        try:
+            db.add(PayrollMonthLock(month=month, locked_by=self.admin, note="t"))
+            db.commit()
+        finally:
+            db.close()
+        end = datetime.combine(self.day, time(8, 30)).isoformat()
+        r = self.c.post(f"/api/sessions/{self.forgot_id}/correct", json={"ended_at": end, "reason": "locked month"}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 409, r.text)
+        db = SessionLocal()
+        try:
+            db.query(PayrollMonthLock).filter(PayrollMonthLock.month == month).delete()
+            db.commit()
+        finally:
+            db.close()
+
     def test_z_correct_forgotten_logout(self):
         end = datetime.combine(self.day, time(16, 0)).isoformat()
         # cashier cannot
