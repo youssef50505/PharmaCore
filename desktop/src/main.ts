@@ -19,6 +19,7 @@ import { createSetupRunner } from './setup/wizard';
 import { SidecarManager } from './sidecar/manager';
 import { DEFAULT_UPDATE_FEED_URL, DesktopUpdater } from './updater/autoUpdater';
 import { createUpdateInstaller } from './updater/wire';
+import { startUpdateWatcher } from './updater/watcher';
 import { setupApplicationMenu } from './window/menu';
 import { TrayManager } from './window/tray';
 import { installProcessGuards } from './window/crashRecovery';
@@ -133,6 +134,12 @@ if (!app.requestSingleInstanceLock()) {
       isTrustedSender: senders.app, isWizardSender: senders.wizard, backupScheduler: backups,
       runSetup: createSetupRunner({ configStore, sidecar, windowManager, stateStore, getLoopbackPort: trust.getLoopbackPort, appVersion, isPackaged: app.isPackaged, log: desktopLogger }),
       isPackaged: app.isPackaged, log: (m) => desktopLogger.warn(m),
+    });
+
+    // One quiet look at the feed after the app is usable, then every few hours. It never downloads or restarts.
+    startUpdateWatcher({
+      installer: updateInstaller, log: (m) => desktopLogger.warn(m),
+      onAvailable: (v) => { if (Notification.isSupported()) new Notification({ title: 'PharmaCore: تحديث جديد / Update available', body: `v${v}` }).show(); },
     });
 
     setupApplicationMenu({
