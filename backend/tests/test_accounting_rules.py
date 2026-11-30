@@ -101,6 +101,28 @@ class AccountingRulesTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_ledger_is_balanced_and_agrees_with_the_profit_and_loss(self):
+        for month, last in (("2019-03", "2019-03-31"), ("2019-04", "2019-04-30")):
+            tb = self.c.get(f"/api/ledger/trial-balance?date_from={month}-01&date_to={last}", headers=self.h).json()
+            self.assertTrue(tb["balanced"])
+            self.assertEqual(tb["total_debit"], tb["total_credit"])
+            self.assertFalse(tb["opening_balances_recorded"])
+            self.assertAlmostEqual(tb["net_income"], self.pnl(month)["info"]["net_profit_before_estimated_payroll"], places=2)
+            vat = {a["code"]: a for a in tb["accounts"]}.get("2100")
+            self.assertAlmostEqual(-vat["balance"], self.c.get(f"/api/reports/vat?month={month}", headers=self.h).json()["net_tax_due"], places=2)
+        j = self.c.get("/api/ledger/journal?date_from=2019-04-01&date_to=2019-04-30", headers=self.h).json()
+        self.assertTrue(j["entries"])
+        for e in j["entries"]:
+            self.assertAlmostEqual(sum(l["debit"] for l in e["lines"]), sum(l["credit"] for l in e["lines"]), places=2)
+
+    def test_ledger_is_owner_only_and_checks_the_period(self):
+        cashier = self.c.post("/api/auth/login", json={"username": "cashier", "password": "cash123"}).json()["access_token"]
+        r = self.c.get("/api/ledger/trial-balance?date_from=2019-03-01&date_to=2019-03-31", headers={"Authorization": f"Bearer {cashier}"})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.c.get("/api/ledger/journal?date_from=2019-04-02&date_to=2019-04-01", headers=self.h).status_code, 400)
+        self.assertEqual(self.c.get("/api/ledger/journal?date_from=2015-01-01&date_to=2019-04-01", headers=self.h).status_code, 400)
+        self.assertEqual(self.c.get("/api/ledger/accounts", headers=self.h).status_code, 200)
+
     def test_net_profit_deducts_estimated_payroll_when_not_recorded(self):
         d = self.pnl("2019-03")
         i = d["info"]
