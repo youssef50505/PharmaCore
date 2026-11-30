@@ -1,0 +1,150 @@
+import React, { useEffect, useState } from 'react';
+import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
+import { useApp } from '@/shared/state/AppContext';
+import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { MedicineItem } from '@/shared/types';
+import { LoadError } from '@/shared/ui/LoadError';
+import { SkeletonList } from '@/shared/ui/Skeleton';
+
+interface Recall { id: number; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; batch_number: string; reason: string; status: string; close_action: string | null; units_quarantined: number; created_at: string | null; closed_at: string | null }
+interface Detail extends Recall {
+  batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity_at_recall: number; quantity_now: number; batch_status: string }[];
+  sold_from_lot: { sale_id: number; invoice_number: string; status: string; sold_at: string | null; quantity: number; unit: string; customer_name?: string; customer_phone?: string }[];
+}
+
+/** Lot recalls: stop selling a lot in every branch, see who bought it, then release or keep it quarantined. */
+export const RecallsPage: React.FC = () => {
+  const { pick, notify, refreshGlobal } = useApp();
+  const guard = useSubmitGuard();
+  const [status, setStatus] = useState<'open' | 'closed'>('open');
+  const [rows, setRows] = useState<Recall[]>([]);
+  const [meds, setMeds] = useState<MedicineItem[]>([]);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState(false);
+  const [tick, setTick] = useState(0);
+  const [form, setForm] = useState({ medicine_id: '', batch_number: '', reason: '' });
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true); setErr(false);
+    Promise.all([apiRequest<Recall[]>(`/api/recalls?status=${status}&limit=100`), meds.length ? Promise.resolve(meds) : fetchAllMedicines<MedicineItem>()])
+      .then(([r, m]) => { if (alive) { setRows(r); setMeds(m); setLoading(false); } })
+      .catch(() => { if (alive) { setErr(true); setLoading(false); } });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, tick]);
+
+  const open = (e: React.FormEvent) => {
+    e.preventDefault();
+    return guard(async () => {
+      if (!form.medicine_id || !form.batch_number.trim()) { notify(pick('Choose the medicine and type the lot number.', 'اختار الدواء واكتب رقم التشغيلة.'), 'error'); return; }
+      if (!window.confirm(pick(`Recall lot ${form.batch_number.trim()}? It stops selling in every branch right away.`, `سحب التشغيلة ${form.batch_number.trim()}؟ هتتوقف عن البيع في كل الفروع فورا.`))) return;
+      try {
+        const r = await apiRequest<Recall>('/api/recalls', { method: 'POST', body: JSON.stringify({ medicine_id: Number(form.medicine_id), batch_number: form.batch_number.trim(), reason: form.reason.trim() }) });
+        notify(pick(`Recall opened, ${r.units_quarantined} units quarantined`, `تم فتح السحب، ${r.units_quarantined} وحدة في الحجر`));
+        setForm({ medicine_id: '', batch_number: '', reason: '' }); setStatus('open'); setTick((t) => t + 1); refreshGlobal();
+      } catch (e2: any) { notify(e2.message, 'error'); }
+    });
+  };
+  const show = (r: Recall) => guard(async () => {
+    try { setDetail(await apiRequest<Detail>(`/api/recalls/${r.id}`)); } catch (e2: any) { notify(e2.message, 'error'); }
+  });
+  const close = (r: Recall, action: 'release' | 'keep') => guard(async () => {
+    const msg = action === 'release'
+      ? pick('Release the quarantined units back to sale?', 'ترجيع الوحدات المحجوزة للبيع؟')
+      : pick('Keep the units quarantined for return or disposal and close the recall?', 'إبقاء الوحدات في الحجر للإرجاع أو الإتلاف وإغلاق السحب؟');
+    if (!window.confirm(msg)) return;
+    try {
+      await apiRequest(`/api/recalls/${r.id}/close`, { method: 'POST', body: JSON.stringify({ action }) });
+      notify(pick('Recall closed', 'تم إغلاق السحب'));
+      setDetail(null); setTick((t) => t + 1); refreshGlobal();
+    } catch (e2: any) { notify(e2.message, 'error'); }
+  });
+
+  const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
+  const td = 'px-3 py-2.5 text-xs';
+  const inp = 'block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
+  const day = (s: string | null) => (s ? s.slice(0, 16).replace('T', ' ') : '');
+  const tab = (id: 'open' | 'closed', en: string, ar: string) => (
+    <button type="button" role="tab" aria-selected={status === id} onClick={() => { setStatus(id); setDetail(null); }}
+      className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${status === id ? 'bg-teal-700 text-white' : 'bg-white border border-slate-200 text-slate-600'}`}>{pick(en, ar)}</button>
+  );
+  return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-extrabold text-slate-800">{pick('Lot recalls', 'سحب التشغيلات')}</h1>
+      <form onSubmit={open} className="bg-white rounded-2xl border border-slate-200 p-3 grid gap-2 md:grid-cols-4 items-end">
+        <label className="text-xs text-slate-600">{pick('Medicine', 'الدواء')}
+          <select value={form.medicine_id} onChange={(e) => setForm({ ...form, medicine_id: e.target.value })} className={inp}>
+            <option value="">{pick('Choose...', 'اختار...')}</option>
+            {meds.map((m) => <option key={m.id} value={m.id}>{pick(m.name_en, m.name_ar)}</option>)}
+          </select></label>
+        <label className="text-xs text-slate-600">{pick('Lot number', 'رقم التشغيلة')}
+          <input value={form.batch_number} maxLength={60} onChange={(e) => setForm({ ...form, batch_number: e.target.value })} className={inp} /></label>
+        <label className="text-xs text-slate-600">{pick('Reason', 'السبب')}
+          <input value={form.reason} maxLength={255} onChange={(e) => setForm({ ...form, reason: e.target.value })} className={inp} /></label>
+        <button type="submit" className="px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold cursor-pointer">{pick('Recall this lot', 'سحب التشغيلة')}</button>
+      </form>
+      <div role="tablist" className="flex gap-2">{tab('open', 'Open', 'مفتوحة')}{tab('closed', 'Closed', 'مغلقة')}</div>
+      {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={4} label={pick('Loading recalls', 'جاري تحميل السحوبات')} /> : rows.length === 0 ? (
+        <p className="text-sm text-slate-500 p-6 text-center">{status === 'open' ? pick('No open recalls.', 'مفيش سحوبات مفتوحة.') : pick('No closed recalls.', 'مفيش سحوبات مغلقة.')}</p>
+      ) : (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <table className="w-full">
+            <thead className="bg-slate-50"><tr>
+              <th className={th}>{pick('Medicine', 'الدواء')}</th><th className={th}>{pick('Lot', 'التشغيلة')}</th><th className={th}>{pick('Units held', 'وحدات محجوزة')}</th>
+              <th className={th}>{pick('Reason', 'السبب')}</th><th className={th}>{pick('Opened', 'تاريخ الفتح')}</th><th className={th}></th>
+            </tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td className={`${td} font-medium`}>{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
+                  <td className={`${td} font-mono`}>{r.batch_number}</td>
+                  <td className={`${td} tabular-nums`}>{r.units_quarantined}</td>
+                  <td className={td}>{r.reason}</td>
+                  <td className={`${td} tabular-nums whitespace-nowrap`}>{day(r.created_at)}</td>
+                  <td className="px-3 py-2.5"><button type="button" onClick={() => show(r)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Details', 'التفاصيل')}</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {detail && (
+        <section aria-label={pick('Recall details', 'تفاصيل السحب')} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <h2 className="text-sm font-bold text-slate-800">{pick(detail.medicine_name_en, detail.medicine_name_ar)} · <span className="font-mono">{detail.batch_number}</span></h2>
+          <div>
+            <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Stock by branch', 'المخزون في كل فرع')}</h3>
+            <table className="w-full"><tbody>
+              {detail.batches.map((b) => (
+                <tr key={b.batch_id}><td className={td}>{pick(b.branch_name_en, b.branch_name_ar)}</td><td className={`${td} tabular-nums`}>{pick('At recall', 'وقت السحب')}: {b.quantity_at_recall}</td><td className={`${td} tabular-nums`}>{pick('Now', 'الآن')}: {b.quantity_now}</td></tr>
+              ))}
+            </tbody></table>
+          </div>
+          <div>
+            <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Sold from this lot', 'اتباع من التشغيلة دي')} ({detail.sold_from_lot.length})</h3>
+            {detail.sold_from_lot.length === 0 ? <p className="text-xs text-slate-500">{pick('No sales from this lot.', 'مفيش مبيعات من التشغيلة دي.')}</p> : (
+              <table className="w-full"><tbody>
+                {detail.sold_from_lot.map((s) => (
+                  <tr key={`${s.sale_id}-${s.unit}`}>
+                    <td className={`${td} font-mono`}>{s.invoice_number}</td>
+                    <td className={`${td} tabular-nums whitespace-nowrap`}>{day(s.sold_at)}</td>
+                    <td className={`${td} tabular-nums`}>{s.quantity} {s.unit}</td>
+                    <td className={td}>{s.customer_name || ''}</td>
+                    <td className={`${td} tabular-nums`}>{s.customer_phone || ''}</td>
+                  </tr>
+                ))}
+              </tbody></table>
+            )}
+          </div>
+          {detail.status === 'open' && (
+            <div className="flex gap-2">
+              <button type="button" onClick={() => close(detail, 'release')} className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold cursor-pointer">{pick('Release back to sale', 'ترجيع للبيع')}</button>
+              <button type="button" onClick={() => close(detail, 'keep')} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">{pick('Keep quarantined and close', 'إبقاء في الحجر وإغلاق')}</button>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+};
