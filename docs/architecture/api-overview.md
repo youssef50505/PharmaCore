@@ -178,6 +178,7 @@
 | `GET /api/shifts/{id}/summary` | ملخص قفل A4 (شيفت مقفول) | admin |
 | `GET /api/finance/daily-closing` (+ `/export`) | إقفال اليوم | admin |
 | `GET /api/reports/profit-loss` (+ `/export`) | أرباح وخسائر شهرية | admin |
+| `GET /api/reports/vat?month=&branch_id=` | تقرير ضريبة القيمة المضافة الشهري (مبيعات خاضعة، ضريبة محصلة، ضريبة مرتجعات يوم المرتجع، الصافي، صف لكل يوم). ضريبة المشتريات غير مسجلة | admin |
 | `GET /api/kpi/owner` | مؤشرات المالك | admin |
 | `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة. التعديل بيقبل `If-Match` ويرجع 412 لو الفرع اتغيّر من حد تاني (`docs/concurrency-lost-updates.md`) | admin |
 
