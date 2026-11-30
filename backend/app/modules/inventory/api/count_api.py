@@ -69,3 +69,18 @@ def apply_count(count_id: int, db: Session = Depends(get_db), current_user: User
 @router.post("/api/inventory/counts/{count_id}/cancel")
 def cancel_count(count_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_roles(_ROLES))):
     return svc.cancel(db, current_user, count_id)
+
+
+class CountReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: str = Field(default="", max_length=255)
+
+
+@router.post("/api/inventory/counts/{count_id}/approve")
+def approve_count(count_id: int, payload: CountReview = CountReview(), db: Session = Depends(get_db), current_user: User = Depends(require_roles(["admin"]))):
+    return svc.approve(db, current_user, count_id, payload.note)
+
+
+@router.post("/api/inventory/counts/{count_id}/reject")
+def reject_count(count_id: int, payload: CountReview = CountReview(), db: Session = Depends(get_db), current_user: User = Depends(require_roles(["admin"]))):
+    return svc.reject(db, current_user, count_id, payload.note)

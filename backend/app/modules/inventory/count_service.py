@@ -15,6 +15,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import can_see_cost
 from app.core.security import in_own_branch, log_audit
+from app.modules.inventory import stocktake_approval
 from app.models import MedicineBatch, Medicine, StockCount, StockCountLine, User
 from app.models.base import local_now
 from app.schemas import StocktakeItemIn
@@ -43,7 +44,9 @@ def _load(db: Session, user: User, count_id: int) -> StockCount:
 def _head(c: StockCount) -> dict:
     return {"id": c.id, "branch_id": c.branch_id, "status": c.status, "note": c.note or "", "lines": len(c.lines),
             "created_at": c.created_at.isoformat() if c.created_at else None,
-            "applied_at": c.applied_at.isoformat() if c.applied_at else None, "stocktake_session_id": c.stocktake_session_id}
+            "applied_at": c.applied_at.isoformat() if c.applied_at else None, "stocktake_session_id": c.stocktake_session_id,
+            "approval_reason": c.approval_reason or "", "variance_gross_value": c.variance_gross_value,
+            "review_note": c.review_note or "", "reviewed_at": c.reviewed_at.isoformat() if c.reviewed_at else None}
 
 
 def create_count(db: Session, user: User, branch_id: Optional[int], note: str) -> dict:
@@ -159,34 +162,84 @@ def remove_line(db: Session, user: User, count_id: int, batch_id: int) -> dict:
 def cancel(db: Session, user: User, count_id: int) -> dict:
     with WRITE_LOCK:
         c = _load(db, user, count_id)
-        _require_open(c)
+        if c.status not in ("open", "awaiting_approval"):
+            raise ApiError(400, "count_not_open", f"Stock count #{c.id} is {c.status}.")
         c.status = "cancelled"
         log_audit(db, "STOCK_COUNT_CANCELLED", "inventory", str(c.id), f"Stock count #{c.id} cancelled.", user=user)
         db.commit()
         return _head(c)
 
 
-def apply(db: Session, user: User, count_id: int) -> dict:
+def _items(c: StockCount) -> list:
+    return [StocktakeItemIn(batch_id=l.batch_id, physical_quantity=max(0, l.counted_quantity + l.batch.quantity - l.system_snapshot),
+                            reason=f"Stock count #{c.id}") for l in c.lines]
+
+
+def _assess(db: Session, user: User, c: StockCount, items: list) -> dict:
+    by_batch = {l.batch_id: l.batch for l in c.lines}
+    return stocktake_approval.requires_owner(db, user, [(by_batch[i.batch_id].quantity, i.physical_quantity, by_batch[i.batch_id].purchase_price) for i in items])
+
+
+def _run_apply(db: Session, user: User, count_id: int, from_status: str, items: list) -> dict:
     from app.modules.inventory import stock_service
+    # claim the count first so two simultaneous applies cannot both adjust stock
+    claimed = db.execute(update(StockCount).where(StockCount.id == count_id, StockCount.status == from_status).values(status="applied", applied_at=local_now()))
+    db.commit()
+    if claimed.rowcount != 1:
+        raise ApiError(400, "count_not_open", f"Stock count #{count_id} is no longer waiting to be applied.")
+    try:
+        result = stock_service.apply_stocktake(items=items, db=db, current_user=user)
+    except Exception:
+        db.rollback()
+        db.execute(update(StockCount).where(StockCount.id == count_id).values(status=from_status, applied_at=None))
+        db.commit()
+        raise
+    db.execute(update(StockCount).where(StockCount.id == count_id).values(stocktake_session_id=result["session_id"]))
+    db.commit()
+    return {"id": count_id, "status": "applied", "stocktake_session_id": result["session_id"], "adjusted_count": result["adjusted_count"], "results": result["results"]}
+
+
+def apply(db: Session, user: User, count_id: int) -> dict:
+    """Apply the count, or, when its variance is over the owner's limits and the user is not an admin, send it for approval."""
     with WRITE_LOCK:
         c = _load(db, user, count_id)
         _require_open(c)
         if not c.lines:
             raise ApiError(400, "count_empty", "Scan at least one item before applying the count.")
-        items = [StocktakeItemIn(batch_id=l.batch_id, physical_quantity=max(0, l.counted_quantity + l.batch.quantity - l.system_snapshot),
-                                 reason=f"Stock count #{c.id}") for l in c.lines]
-        # claim the count first so two simultaneous applies cannot both adjust stock
-        claimed = db.execute(update(StockCount).where(StockCount.id == c.id, StockCount.status == "open").values(status="applied", applied_at=local_now()))
-        db.commit()
-        if claimed.rowcount != 1:
-            raise ApiError(400, "count_not_open", f"Stock count #{c.id} is no longer open.")
-        try:
-            result = stock_service.apply_stocktake(items=items, db=db, current_user=user)
-        except Exception:
-            db.rollback()
-            db.execute(update(StockCount).where(StockCount.id == count_id).values(status="open", applied_at=None))
+        items = _items(c)
+        a = _assess(db, user, c, items)
+        if a["needs_approval"]:
+            c.status = "awaiting_approval"
+            c.variance_gross_value = a["gross_value"]
+            c.approval_reason = a["reason"]
+            c.reviewed_by, c.reviewed_at, c.review_note = None, None, ""
+            log_audit(db, "STOCK_COUNT_SENT_FOR_APPROVAL", "inventory", str(c.id),
+                      f"Stock count #{c.id} differs by {a['gross_value']:.2f} (limit by {a['reason']}); waiting for the owner.", user=user)
             db.commit()
-            raise
-        db.execute(update(StockCount).where(StockCount.id == count_id).values(stocktake_session_id=result["session_id"]))
+            return {**_head(c), "needs_approval": True, "gross_value": a["gross_value"], "system_value": a["system_value"],
+                    "value_limit": a["value_limit"], "pct_limit": a["pct_limit"]}
+        return _run_apply(db, user, count_id, "open", items)
+
+
+def approve(db: Session, user: User, count_id: int, note: str) -> dict:
+    with WRITE_LOCK:
+        c = _load(db, user, count_id)
+        if c.status != "awaiting_approval":
+            raise ApiError(400, "count_not_awaiting_approval", f"Stock count #{c.id} is not waiting for approval.")
+        c.reviewed_by, c.reviewed_at, c.review_note = user.id, local_now(), (note or "").strip()
+        log_audit(db, "STOCK_COUNT_APPROVED", "inventory", str(c.id), f"Stock count #{c.id} approved.", user=user)
         db.commit()
-    return {"id": count_id, "status": "applied", "stocktake_session_id": result["session_id"], "adjusted_count": result["adjusted_count"], "results": result["results"]}
+        return _run_apply(db, user, count_id, "awaiting_approval", _items(c))
+
+
+def reject(db: Session, user: User, count_id: int, note: str) -> dict:
+    """Back to open so the counter can recount or fix lines; nothing in stock changed."""
+    with WRITE_LOCK:
+        c = _load(db, user, count_id)
+        if c.status != "awaiting_approval":
+            raise ApiError(400, "count_not_awaiting_approval", f"Stock count #{c.id} is not waiting for approval.")
+        c.status = "open"
+        c.reviewed_by, c.reviewed_at, c.review_note = user.id, local_now(), (note or "").strip()
+        log_audit(db, "STOCK_COUNT_REJECTED", "inventory", str(c.id), f"Stock count #{c.id} sent back for a recount.", user=user)
+        db.commit()
+        return _head(c)
