@@ -1,6 +1,6 @@
 """Controlled-drug register: medicines.controlled_class and the controlled_dispensing table.
 
-Revision ID: 0025_controlled_register
+Revision ID: 0026_controlled_register
 Revises: 0024_stocktake_sessions
 Create Date: 2026-11-30
 
@@ -12,8 +12,8 @@ Idempotent: skips what already exists.
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0025_controlled_register"
-down_revision = "0024_stocktake_sessions"
+revision = "0026_controlled_register"
+down_revision = "0025_opening_balances"
 branch_labels = None
 depends_on = None
 
