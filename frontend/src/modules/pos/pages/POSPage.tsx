@@ -323,6 +323,8 @@ export const POSPage: React.FC = () => {
 
   const overStock = (l: CartLine) => lineTabs(l) > poolFor(l.medicine);
 
+  // toasts raised inside a setCart updater must not set the provider's state while React renders POSPage
+  const later = (msg: string) => queueMicrotask(() => notify(msg, 'error'));
   const addToCart = (med: MedicineItem, at: number | null = null) => {
     if (med.available_quantity <= 0 && (med.available_tablets || 0) <= 0) {
       notify(L('هذا الصنف غير متاح (أو منتهي الصلاحية)', 'Out of non-expired stock in this branch!'), 'error');
@@ -332,12 +334,12 @@ export const POSPage: React.FC = () => {
       const existing = prev.find((l) => l.medicine.id === med.id);
       if (existing) {
         if (stripsOk(med) && existing.strips + 1 > Math.max(1, med.strips_per_box || 1)) {
-          notify(L('الأشرطة وصلت عدد أشرطة العلبة. زوّد العلبة بدل كده.', 'Strips reached the strips in one box. Add a box instead.'), 'error');
+          later(L('الأشرطة وصلت عدد أشرطة العلبة. زوّد العلبة بدل كده.', 'Strips reached the strips in one box. Add a box instead.'));
           return prev;
         }
         const next = stripsOk(med) ? { ...existing, strips: existing.strips + 1 } : { ...existing, boxes: existing.boxes + 1 };
         if (overStock(next)) {
-          notify(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'), 'error');
+          later(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'));
           return prev;
         }
         return prev.map((l) => (l.lid === existing.lid ? next : l));
@@ -358,17 +360,16 @@ export const POSPage: React.FC = () => {
         // Per-line limits: strips up to one box, tablets up to one strip
         const lim = part === 'strips' ? Math.max(1, l.medicine.strips_per_box || 1) : part === 'tabs' ? Math.max(1, l.medicine.tablets_per_strip || 1) : Infinity;
         if (v > lim) {
-          notify(
+          later(
             part === 'strips'
               ? L(`الأشرطة لا تزيد عن عدد أشرطة العلبة (${N(lim)}). اكتب علبة بدل كده.`, `Strips cannot exceed the strips in one box (${lim}). Use the Box column instead.`)
               : L(`الأقراص لا تزيد عن عدد أقراص الشريط (${N(lim)}). اكتب شريط بدل كده.`, `Tablets cannot exceed the tablets in one strip (${lim}). Use the Strip column instead.`),
-            'error'
           );
           v = lim;
         }
         let next = { ...l, [part]: v } as CartLine;
         if (overStock(next)) {
-          notify(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'), 'error');
+          later(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'));
           const unit = unitSize(l.medicine, part === 'boxes' ? 'box' : part === 'strips' ? 'strip' : 'tablet');
           const others = lineTabs(l) - l[part] * unit;
           v = Math.max(0, Math.floor((poolFor(l.medicine) - others) / unit));

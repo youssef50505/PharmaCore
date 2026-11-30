@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.modules.finance.accounting import sale_effects, totals  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Medicine, MedicineBatch, Sale, SaleReturn, Shift, ShiftMember, User  # noqa: E402
+from app.models import SystemSetting, Branch, Medicine, MedicineBatch, Sale, SaleReturn, Shift, ShiftMember, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from app.core.clock import now as clock_now, today as clock_today  # noqa: E402
 
@@ -34,6 +34,7 @@ class ReturnAccountingTests(unittest.TestCase):
             seed_database(db)
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
+            db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").update({SystemSetting.value: "14"})  # the shop rate; a till cannot pick its own
             db.commit()
         finally:
             db.close()

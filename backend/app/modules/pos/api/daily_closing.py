@@ -10,7 +10,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy import or_
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.errors import ApiError
 from app.core.database import get_db
@@ -21,7 +21,7 @@ from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
 from app.modules.pos.shift_read_model import (
     person_name as _name, shift_figures as _figures,
-    credit_down_payment, credit_return_cash_part, is_split, refund_cash_out, split_cash_in,
+    credit_down_payment, credit_return_cash_parts, is_split, refund_cash_out, split_cash_in,
 )
 from app.core import clock
 
@@ -41,7 +41,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     sq = db.query(Sale).filter(Sale.created_at >= lo, Sale.created_at < hi, Sale.status.in_(("completed", "refunded")))
     if branch_id:
         sq = sq.filter(Sale.branch_id == branch_id)
-    sales = sq.all()
+    sales = sq.options(selectinload(Sale.payments)).all()
     by_method: dict[str, Decimal] = {}
     for s in sales:
         if is_split(s):
@@ -66,7 +66,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         rq = db.query(Sale).filter(Sale.id.in_(ref_ids))
         if branch_id:
             rq = rq.filter(Sale.branch_id == branch_id)
-        refunded = rq.all()
+        refunded = rq.options(selectinload(Sale.payments)).all()
     refunds_total = sum((D(s.total_amount) for s in refunded), Decimal("0"))
     refunds_cash = sum((refund_cash_out(s) for s in refunded), Decimal("0"))
     # partial and stand-alone returns (return invoices) count on the day they were made
@@ -76,7 +76,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     returns_rows = retq.all()
     refunds_total += sum((D(r.refund_amount) for r in returns_rows), Decimal("0"))
     refunds_cash += sum((D(r.refund_amount) - D(r.company_part or 0) for r in returns_rows if r.refund_method == "cash"), Decimal("0"))
-    refunds_cash += sum((credit_return_cash_part(db, r) for r in returns_rows), Decimal("0"))
+    refunds_cash += sum(credit_return_cash_parts(db, returns_rows).values(), Decimal("0"))
     cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
     # by_method cash legs of split sales include the change that went back out of the drawer; take the net instead
     cash_sales += sum((split_cash_in(s) - sum((D(p.amount) for p in s.payments if p.method == "cash"), Decimal("0")) for s in sales if is_split(s)), Decimal("0"))

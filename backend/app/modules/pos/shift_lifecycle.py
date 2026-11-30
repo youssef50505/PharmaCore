@@ -27,7 +27,7 @@ from app.modules.auth.sessions import close_session, shared_mode_on
 from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import D, money_float, money_round
 from app.modules.pos.shift_read_model import (
-    CORRECTION_TYPES, resolve_branch, shift_figures, person_name, close_slip, shift_out,
+    CORRECTION_TYPES, prefetch_shift_lists, resolve_branch, shift_figures, person_name, close_slip, shift_out,
 )
 from app.modules.pos.schemas import ShiftCorrectionIn
 from app.schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
@@ -108,14 +108,14 @@ def create_register(db: Session, current_user: User, payload) -> dict:
     if not is_owner(current_user):
         raise ApiError(403, "register_forbidden", "Only the owner can add a cash drawer.")
     bid = resolve_branch(current_user, payload.branch_id, db)
-    name = (payload.name or "").strip()
+    name = " ".join((payload.name or "").split())[:60].strip()  # what is stored is what is compared
     if len(name) < 1:
         raise ApiError(400, "register_name_required", "Give the drawer a name.")
     # names are compared without case: "Main" and "MAIN" read as the same drawer in the list, the shift card and
     # the close slip, so a second one is refused
     if db.query(Register).filter(Register.branch_id == bid, func.lower(Register.name) == name.lower()).first():
         raise ApiError(409, "register_name_taken", f"A drawer called {name} already exists in this branch.")
-    reg = Register(branch_id=bid, name=name[:60], is_active=True)
+    reg = Register(branch_id=bid, name=name, is_active=True)
     db.add(reg)
     db.flush()  # the audit row names the drawer it created, so it needs the id
     log_audit(db, "REGISTER_CREATED", "register", str(reg.id), f"Drawer {reg.name}", user=current_user)
@@ -362,7 +362,8 @@ def list_shifts(db: Session, current_user: User, branch_id: Optional[int], limit
     elif branch_id:
         q = q.filter(Shift.branch_id == branch_id)
     rows = q.order_by(Shift.opened_at.desc()).limit(limit).all()
-    return [shift_out(db, s, current_user, with_figures=False) for s in rows]
+    pre = prefetch_shift_lists(db, rows)
+    return [shift_out(db, s, current_user, with_figures=False, pre=pre[s.id]) for s in rows]
 
 
 def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftReopen):

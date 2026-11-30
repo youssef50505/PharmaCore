@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { printPage } from '@/shared/lib/print';
+import { localizeDigits } from '@/shared/i18n/i18n';
+import { formatDateTime } from '@/shared/i18n/dateFormat';
 import { Wallet, PlayCircle, Lock, Repeat, Printer, ReceiptText } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
@@ -22,7 +24,7 @@ export const ShiftsPage: React.FC = () => {
   const nextSignal = useAbortSignal();
   const getMountSignal = useMountSignal();
   const ar = lang === 'ar';
-  const fmtDT = (v: string | null) => (v ? new Date(v).toLocaleString(ar ? 'ar-EG' : [], { dateStyle: 'short', timeStyle: 'short' }) : '-');
+  const fmtDT = (v: string | null) => formatDateTime(v, lang);
   const isOwner = !!user?.permissions?.see_expected_cash;
   const [cur, setCur] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
@@ -75,6 +77,7 @@ export const ShiftsPage: React.FC = () => {
   }, [user?.permissions?.view_staff, user?.permissions?.close_shift]);
 
   const busyRef = useRef(false);
+  const onHand = useRef(false);
   const act = async (fn: () => Promise<any>, okIn: string | ((r: any) => string), extra?: (r: any) => string) => {
     // ref guard: a second activation in the same tick (double-click, Enter key) must not fire twice
     if (busyRef.current) return;
@@ -98,8 +101,8 @@ export const ShiftsPage: React.FC = () => {
       await load();
     } catch (e: any) {
       if (String(e.message).startsWith('reason_required')) {
-        setNeedReason(true);
-        setHandNeedReason(true);
+        setNeedReason(!onHand.current);
+        setHandNeedReason(onHand.current);
         notify(ar ? 'الدرج مش مطابق. اكتب السبب.' : 'The drawer does not match. Write the reason.', 'error');
       } else notify(e.message, 'error');
     } finally {
@@ -260,7 +263,7 @@ export const ShiftsPage: React.FC = () => {
                     <tbody className="divide-y divide-slate-100">
                       {shift.by_person.map((p: any) => (
                         <tr key={p.user_id}>
-                          <td className="px-3 py-2 font-bold whitespace-nowrap">{pick(p.name.en, p.name.ar)} <span className="text-slate-500 font-mono" dir="ltr">{p.session_ids.map((x: number) => `#${x}`).join(' ')}</span></td>
+                          <td className="px-3 py-2 font-bold whitespace-nowrap">{pick(p.name.en, p.name.ar)} <span className="text-slate-500 font-mono" dir="ltr">{p.session_ids.map((x: number) => `#${localizeDigits(String(x), lang)}`).join(' ')}</span></td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_sales)}</td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_refunds)}</td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_expenses + p.cash_supplier_payments)}</td>
@@ -274,7 +277,7 @@ export const ShiftsPage: React.FC = () => {
             </>
           )}
 
-          {shift.can_close && (shift.members || []).some((m: any) => m.is_responsible && m.id === user?.id || isOwner) && (
+          {shift.can_close && (isOwner || isResponsible(shift, user!.id)) && (
             <div className="border-t border-slate-100 pt-4 space-y-3" data-testid="handover-panel">
               <div className="font-bold text-sm flex items-center gap-1.5"><Repeat className="w-4 h-4 text-teal-700" />{ar ? 'تسليم الدرج لزميل' : 'Hand the drawer to a colleague'}</div>
               <p className="text-xs text-slate-500">{isOwner ? (ar ? 'المتوقع ظاهر لك كمالك.' : 'You see the expected amount as the owner.') : (ar ? 'عدّ الكاش اللي في الدرج واكتبه من غير ما تعرف المتوقع. الشيفت يفضل مفتوح.' : 'Count the cash in the drawer without seeing the expected amount. The shift stays open.')}</p>
@@ -292,7 +295,7 @@ export const ShiftsPage: React.FC = () => {
                 </label>
                 <button
                   disabled={busy || handCounted === '' || !handTo}
-                  onClick={() => act(() => apiRequest(`/api/shifts/${shift.id}/handover`, { method: 'POST', body: JSON.stringify({ to_user_id: Number(handTo), counted_cash: Number(handCounted), difference_reason: handReason }) }), ar ? 'تم تسليم الدرج' : 'Drawer handed over')}
+                  onClick={() => { onHand.current = true; return act(() => apiRequest(`/api/shifts/${shift.id}/handover`, { method: 'POST', body: JSON.stringify({ to_user_id: Number(handTo), counted_cash: Number(handCounted), difference_reason: handReason }) }), ar ? 'تم تسليم الدرج' : 'Drawer handed over'); }}
                   className="px-5 py-2.5 max-lg:min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {ar ? 'تسليم الدرج' : 'Hand over'}
@@ -395,7 +398,7 @@ export const ShiftsPage: React.FC = () => {
                 </label>
                 <button
                   disabled={busy || counted === ''}
-                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: Number(counted), notes, difference_reason: reason }) }); setSlip(r.slip || null); return r; }, ar ? 'تم قفل الشفت' : 'Shift closed', (r) => r?.sessions_ended?.length ? (ar ? `انتهت جلسات: ${r.sessions_ended.map((n: any) => n.ar || n.en).join('، ')}` : `Sessions ended: ${r.sessions_ended.map((n: any) => n.en || n.ar).join(', ')}`) : '')}
+                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && (onHand.current = false, act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: Number(counted), notes, difference_reason: reason }) }); setSlip(r.slip || null); return r; }, ar ? 'تم قفل الشفت' : 'Shift closed', (r) => r?.sessions_ended?.length ? (ar ? `انتهت جلسات: ${r.sessions_ended.map((n: any) => n.ar || n.en).join('، ')}` : `Sessions ended: ${r.sessions_ended.map((n: any) => n.en || n.ar).join(', ')}`) : ''))}
                   className="px-5 py-2.5 max-lg:min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {ar ? 'قفل الشفت' : 'Close shift'}
@@ -436,7 +439,7 @@ export const ShiftsPage: React.FC = () => {
             </div>
           </div>
           <div className={`print-area mx-auto w-full ${slip.by_person ? 'a4-slip max-w-3xl' : 'max-w-sm'} bg-white border border-dashed border-slate-300 rounded-lg p-4 text-xs space-y-2 text-slate-800`} dir={ar ? 'rtl' : 'ltr'}>
-            <div className="text-center font-extrabold text-sm">{ar ? 'إيصال قفل شفت' : 'Shift closing slip'} #{slip.shift_id}</div>
+            <div className="text-center font-extrabold text-sm">{ar ? 'إيصال قفل شفت' : 'Shift closing slip'} #{localizeDigits(String(slip.shift_id), lang)}</div>
             <div className="text-center text-slate-500">{pick(slip.branch_name_en, slip.branch_name_ar)}</div>
             {slip.register_name ? <div className="text-center text-slate-600 font-bold">{ar ? 'الدرج' : 'Drawer'}: {slip.register_name}</div> : null}
             <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">

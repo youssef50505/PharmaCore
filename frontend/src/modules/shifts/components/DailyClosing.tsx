@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FileDown, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatNum } from '@/shared/i18n/i18n';
+import { formatNum, localizeDigits } from '@/shared/i18n/i18n';
 
 const todayIso = () => {
   const d = new Date();
@@ -65,7 +65,7 @@ export const DailyClosing: React.FC = () => {
 
       <div className="p-5 grid grid-cols-2 md:grid-cols-5 gap-3">
         {kpi(ar ? 'المبيعات' : 'Sales', money(d.sales.gross), 'text-teal-700')}
-        {kpi(ar ? 'المرتجعات' : 'Returns', `${money(d.returns.total)} (${d.returns.count})`, 'text-rose-700')}
+        {kpi(ar ? 'المرتجعات' : 'Returns', `${money(d.returns.total)} (${formatNum(d.returns.count, lang)})`, 'text-rose-700')}
         {kpi(ar ? 'صافي المبيعات' : 'Net sales', money(d.net_sales))}
         {kpi(ar ? 'المصروفات' : 'Expenses', money(d.expenses.total), 'text-amber-700')}
         {kpi(ar ? 'دفعات الموردين' : 'Supplier payments', money(d.expenses.supplier_payments_total))}
@@ -98,7 +98,7 @@ export const DailyClosing: React.FC = () => {
             )}
             {d.shifts.map((s: any) => (
               <tr key={s.id}>
-                <td className="px-4 py-3 font-bold text-slate-800">#{s.id} {ar ? s.branch_name_ar || s.branch_name_en : s.branch_name_en}</td>
+                <td className="px-4 py-3 font-bold text-slate-800">#{localizeDigits(String(s.id), lang)} {ar ? s.branch_name_ar || s.branch_name_en : s.branch_name_en}</td>
                 <td className="px-4 py-3 text-slate-600">{tm(s.opened_at)} - {s.status === 'closed' ? tm(s.closed_at) : (ar ? 'مفتوح' : 'open')}</td>
                 <td className="px-4 py-3">{s.status === 'closed' ? nm(s.closed_by) : '-'}</td>
                 <td className="px-4 py-3 text-end">{money(s.expected_cash)}</td>
