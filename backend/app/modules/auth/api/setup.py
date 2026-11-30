@@ -15,12 +15,15 @@ from sqlalchemy.orm import Session
 
 from app.modules.platform import seed as seed_mod
 from app.core.errors import ApiError
+from app.core.concurrency import advisory_write_lock
 from app.core.database import WRITE_LOCK, Base, get_db
 from app.models import Branch, SystemSetting, User
 from app.core.security import hash_password, log_audit, require_roles
 from app.modules.platform.settings_rules import validate_settings
 
 router = APIRouter()
+
+SETUP_LOCK_KEY = 0x53455455  # "SETU"
 
 
 class SetupPayload(BaseModel):
@@ -47,7 +50,8 @@ def setup_state(db: Session = Depends(get_db)):
 @router.post("/api/setup/bootstrap")
 def setup_bootstrap(payload: SetupPayload, db: Session = Depends(get_db)):
     """One-shot initializer. Works exactly once: the first user row ends setup for good."""
-    with WRITE_LOCK:
+    # Two workers on PostgreSQL must not both pass the "no users yet" check: take the database-wide lock.
+    with advisory_write_lock(db, SETUP_LOCK_KEY):
         if db.query(User).count() > 0:
             raise ApiError(409, "setup_already_done", "setup_already_done")
         clean, errors = validate_settings({
