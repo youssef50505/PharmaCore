@@ -344,6 +344,14 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
 
 def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: User):
     results = []
+    if not items:
+        raise ApiError(400, "stocktake_empty", "Enter a count for at least one batch.")
+    seen = {}
+    for i in items:  # the same line twice is harmless (dropped); two different counts for one batch cannot both be right
+        if i.batch_id in seen and (seen[i.batch_id].physical_quantity, seen[i.batch_id].expected_quantity) != (i.physical_quantity, i.expected_quantity):
+            raise ApiError(400, "stocktake_duplicate_batch", "The same batch appears twice in the count with different quantities.")
+        seen.setdefault(i.batch_id, i)
+    items = list(seen.values())
     with WRITE_LOCK:
         found = {b.id: b for b in db.query(MedicineBatch).filter(MedicineBatch.id.in_({i.batch_id for i in items})).all()}
         for item in items:  # check everything first so a bad row does not leave a half-applied count
@@ -351,9 +359,14 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
                 raise ApiError(404, "batch_not_found", f"Batch #{item.batch_id} not found.")
             if not in_own_branch(current_user, found[item.batch_id].branch_id):
                 raise ApiError(403, "branch_forbidden", "You can only count stock in your own branch.")
-            if found[item.batch_id].status in ("disposed", "returned") and item.physical_quantity > found[item.batch_id].quantity:
+        # a screen that sends the quantity it showed (expected_quantity) keeps sales made while people were counting:
+        # the batch becomes counted + (system now - shown), the same rule the scan counts use
+        target = {i.batch_id: (i.physical_quantity if i.expected_quantity is None
+                               else max(0, i.physical_quantity + found[i.batch_id].quantity - i.expected_quantity)) for i in items}
+        for item in items:
+            if found[item.batch_id].status in ("disposed", "returned") and target[item.batch_id] > found[item.batch_id].quantity:
                 raise ApiError(400, "batch_not_active", "A disposed or returned batch cannot get stock back through a stocktake.")
-        stocktake_approval.refuse_if_needed(db, current_user, [(found[i.batch_id].quantity, i.physical_quantity, found[i.batch_id].purchase_price) for i in items])
+        stocktake_approval.refuse_if_needed(db, current_user, [(found[i.batch_id].quantity, target[i.batch_id], found[i.batch_id].purchase_price) for i in items])
         branches = {found[i.batch_id].branch_id for i in items}
         session = StocktakeSession(branch_id=branches.pop() if len(branches) == 1 else None, created_by=current_user.id,
                                    lines_counted=len(items))
@@ -362,16 +375,16 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
         net_units, net_value = 0, Decimal("0")
         for item in items:
             batch = found[item.batch_id]
-            diff = item.physical_quantity - batch.quantity
+            diff = target[item.batch_id] - batch.quantity
             session.lines.append(StocktakeLine(
                 batch_id=batch.id, medicine_id=batch.medicine_id, system_quantity=batch.quantity,
-                counted_quantity=item.physical_quantity, variance=diff, unit_cost=batch.purchase_price, reason=item.reason,
+                counted_quantity=target[item.batch_id], variance=diff, unit_cost=batch.purchase_price, reason=item.reason,
             ))
             if diff == 0:
                 continue
             net_units += diff
             net_value += D(diff) * D(batch.purchase_price)
-            batch.quantity = item.physical_quantity
+            batch.quantity = target[item.batch_id]
             db.add(
                 StockMovement(
                     medicine_id=batch.medicine_id,

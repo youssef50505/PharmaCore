@@ -383,6 +383,8 @@
 | `count_not_found` | Stock count not found (404). |
 | `count_not_open` | The stock count is already applied or cancelled (400). |
 | `count_empty` | The stock count has no scanned items (400). |
+| `stocktake_empty` | The stocktake has no counted batch (400). |
+| `stocktake_duplicate_batch` | The same batch is in the stocktake twice with different quantities (400). |
 | `stocktake_needs_approval` | The count differs by more than the owner's limit and needs the owner's approval (400). |
 | `count_not_awaiting_approval` | The stock count is not waiting for approval (400). |
 | `batch_recalled` | The lot is under an open recall and cannot be received (400). |
