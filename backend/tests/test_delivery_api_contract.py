@@ -173,6 +173,15 @@ class DeliveryApiContractTests(unittest.TestCase):
         self.assert_error(self.act(s, "fail", "dc1"), 409, "delivery_state_invalid")
         self.assert_error(self.act(s, "assign", body={"driver_id": self.d2}), 409, "delivery_already_done")
 
+    def test_cannot_reassign_an_order_that_is_out_with_the_driver(self):
+        s = self.order(self.d1)
+        self.act(s, "start", "dc1")
+        self.assert_error(self.act(s, "assign", body={"driver_id": self.d2}), 409, "delivery_state_invalid")
+        self.assertEqual(["assigned", "out_for_delivery"], self.events(s))
+        self.assertEqual(200, self.act(s, "fail", "dc1").status_code)  # the documented way: fail, then reassign
+        moved = self.act(s, "assign", body={"driver_id": self.d2})
+        self.assertEqual((200, self.d2), (moved.status_code, moved.json()["driver_id"]))
+
     def test_cancelled_order_refuses_assign_and_start(self):
         s = self.order()
         self.assertEqual(200, self.act(s, "cancel", body={"note": "gone"}).status_code)
