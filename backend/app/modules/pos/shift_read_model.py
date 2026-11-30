@@ -88,7 +88,14 @@ def refund_cash_out(sale: Sale) -> Decimal:
 
     The money goes back the way it was paid: a split sale refunds each leg on its own rail, so the drawer
     parts only with the cash legs net of the change; counting the invoice total as cash (or nothing, when the
-    largest leg was a card) would charge the drawer money it never received, or keep money it already returned."""
+    largest leg was a card) would charge the drawer money it never received, or keep money it already returned.
+
+    A pay-at-the-door delivery only ever put into a drawer what the driver collected and remitted (nothing if it
+    never reached the customer); a short collection became the customer's debt, so the refund cannot hand back more."""
+    if getattr(sale, "cash_at_door", False):
+        full = max(Decimal("0"), split_cash_in(sale)) if is_split(sale) else (
+            D(sale.total_amount) if sale.payment_method == "cash" else credit_down_payment(sale))
+        return min(full, D(sale.delivery_collected or 0))
     if is_split(sale):
         return max(Decimal("0"), split_cash_in(sale))
     if sale.payment_method == "cash":
