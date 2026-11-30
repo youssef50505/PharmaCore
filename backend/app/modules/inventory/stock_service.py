@@ -1,5 +1,6 @@
 """Inventory: stock overview and valuation, reorder suggestions, expirations, adjustments and stocktake."""
 
+import math
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import List, Optional
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK
-from app.models import Expense, Medicine, MedicineBatch, StockMovement, Supplier, User
+from app.models import Expense, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, Supplier, User
 from app.core.permissions import can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
@@ -36,6 +37,23 @@ def stock_valuation(active_batches: list, user: User) -> dict:
         valuation["cost_value"] = cost_value
         valuation["potential_profit"] = money_float(D(retail_value) - D(cost_value))
     return valuation
+
+
+VELOCITY_DAYS = 30  # sales window for the daily average
+COVER_DAYS = 30     # an order should cover about this many days of sales
+
+
+def _daily_sales(db: Session, branch_id: Optional[int], today: date) -> dict:
+    """Boxes sold per day for each medicine over the last VELOCITY_DAYS (completed invoices, whole boxes only)."""
+    since = clock.now() - timedelta(days=VELOCITY_DAYS)
+    q = (
+        db.query(SaleItem.medicine_id, func.coalesce(func.sum(SaleItem.quantity), 0))
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.status == "completed", Sale.created_at >= since, SaleItem.unit == "box")
+    )
+    if branch_id:
+        q = q.filter(Sale.branch_id == branch_id)
+    return {mid: D(total) / D(VELOCITY_DAYS) for mid, total in q.group_by(SaleItem.medicine_id).all()}
 
 
 def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> list:
@@ -72,9 +90,13 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
         .all()
     )
     suggestions = []
+    daily = _daily_sales(db, branch_id, today)
     for r in rows:
         available = int(r.available or 0)
-        suggested_qty = max(r.min_stock * 2 - available, 10)
+        per_day = daily.get(r.id, Decimal("0"))
+        # the old rule (twice the minimum) stays as the floor; recent sales can only raise it
+        by_sales = math.ceil(per_day * COVER_DAYS) - available
+        suggested_qty = max(r.min_stock * 2 - available, 10, by_sales)
         suggestions.append(
             {
                 "medicine_id": r.id,
@@ -83,6 +105,8 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
                 "barcode": r.barcode,
                 "available_quantity": available,
                 "min_stock": r.min_stock,
+                "avg_daily_sales": float(round(per_day, 2)),
+                "days_of_cover": round(available / float(per_day), 1) if per_day > 0 else None,
                 "suggested_order_qty": suggested_qty,
                 "estimated_cost": money_float(D(suggested_qty) * D(r.purchase_price)),
             }
