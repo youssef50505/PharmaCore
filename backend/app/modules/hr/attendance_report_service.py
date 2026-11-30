@@ -308,6 +308,11 @@ def attendance_report(month: Optional[str], branch_id: Optional[int], grace: int
 
 
 def set_payroll_bonus(payload: PayrollBonusIn, db: Session, current_user: User):
+    with WRITE_LOCK:  # the lock check and the write are one step: lock_payroll_month takes the same lock
+        return _set_payroll_bonus_locked(payload, db, current_user)
+
+
+def _set_payroll_bonus_locked(payload: PayrollBonusIn, db: Session, current_user: User):
     if db.get(PayrollMonthLock, payload.month):
         raise ApiError(409, "payroll_month_locked", "payroll_month_locked")
     u = db.query(User).filter(User.id == payload.user_id, User.is_active == True).first()  # noqa: E712
