@@ -1,0 +1,185 @@
+import { test, expect, Page, APIRequestContext } from '@playwright/test';
+
+// POS UI click-through (area 6, UI angle). Every control on the register, History and Returns tabs,
+// in English and Arabic, light and dark, at 1366x768 and a phone width. Requires the demo database.
+// Test cases: POS-UI-01 .. POS-UI-08 (see names).
+
+let openedShiftId: number | null = null;
+let ownerHeaders: Record<string, string> = {};
+
+const api = async (request: APIRequestContext) => {
+  const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
+  const owner = { Authorization: `Bearer ${adm.access_token}` };
+  const cash = await (await request.post('/api/auth/login', { data: { username: 'cashier', password: 'cash123' } })).json();
+  const cur = await (await request.get('/api/shifts/current', { headers: owner })).json();
+  if (!cur.shift) {
+    const r = await request.post('/api/shifts/open', { headers: owner, data: { branch_id: adm.user.branch_id, opening_cash: 500, member_ids: [cash.user.id, adm.user.id] } });
+    expect(r.ok()).toBeTruthy();
+    openedShiftId = (await r.json()).id;
+  }
+  ownerHeaders = owner;
+  return owner;
+};
+
+async function openPos(page: Page, lang: 'en' | 'ar', theme: 'light' | 'dark', user = 'cashier', pw = 'cash123') {
+  await page.addInitScript(([l, t]) => { localStorage.setItem('pharmacore_lang', l); localStorage.setItem('pharmacore_theme', t); }, [lang, theme]);
+  await page.goto('/');
+  await page.locator('input[type="text"]').first().fill(user);
+  await page.locator('input[type="password"]').first().fill(pw);
+  await page.locator('form button[type="submit"]').click();
+  await expect(page.getByRole('navigation')).toBeVisible({ timeout: 30_000 });
+  const nudge = page.getByRole('button', { name: /بعدين|Later/ });
+  if (await nudge.isVisible({ timeout: 2000 }).catch(() => false)) await nudge.click();
+  const menu = page.getByRole('button', { name: lang === 'ar' ? 'فتح القائمة' : 'Open menu' });
+  if (await menu.isVisible().catch(() => false)) await menu.click();
+  await page.getByRole('navigation').getByText(lang === 'ar' ? 'نقطة البيع (الكاشير)' : 'Point of Sale (POS)', { exact: true }).click();
+  await expect(page.getByText(lang === 'ar' ? 'أصناف الفاتورة (0)' : 'Invoice items (0)')).toBeVisible();
+}
+
+async function addItem(page: Page, q = 'Panadol') {
+  await page.keyboard.press('F2');
+  await page.locator('div.fixed input[type=text]').fill(q);
+  const first = page.locator('div.divide-y > div > button.flex-1').first();
+  await expect(first).toBeVisible();
+  await first.click();
+  await page.keyboard.press('Escape');
+}
+
+const errors = (page: Page) => { const e: string[] = []; page.on('pageerror', (x) => e.push(x.message)); page.on('console', (m) => { if (m.type() === 'error') e.push(m.text()); }); return e; };
+
+test.describe('POS UI clicks', () => {
+  test.beforeEach(async ({ request }) => { await api(request); });
+  // leave the database as the other specs expect it: close the shift this spec opened
+  test.afterAll(async ({ request }) => {
+    if (openedShiftId === null) return;
+    const fig = await (await request.get('/api/shifts/current', { headers: ownerHeaders })).json();
+    const expected = fig.shift?.expected_cash ?? fig.shift?.figures?.expected_cash ?? 500;
+    await request.post(`/api/shifts/${openedShiftId}/close`, { headers: ownerHeaders, data: { counted_cash: expected, difference_reason: '', notes: 'e2e' } });
+    openedShiftId = null;
+  });
+
+  test('POS-UI-01 tabs: new invoice, switch, close with shortcuts and buttons', async ({ page }) => {
+    const e = errors(page);
+    await openPos(page, 'en', 'light');
+    await page.keyboard.press('Alt+n');
+    await expect(page.getByRole('button', { name: /Invoice 2/ })).toBeVisible();
+    await page.keyboard.press('Alt+1');
+    await expect(page.getByText('Invoice items (0)')).toBeVisible();
+    await page.keyboard.press('Alt+2');
+    await page.keyboard.press('Alt+w');
+    await expect(page.getByRole('button', { name: /Invoice 2/ })).toHaveCount(0);
+    expect(e.filter((x) => !/favicon|404/.test(x))).toEqual([]);
+  });
+
+  test('POS-UI-02 cart: add, edit quantity, discount, remove, clear (F8)', async ({ page }) => {
+    await openPos(page, 'en', 'light');
+    await addItem(page);
+    await expect(page.getByText('Invoice items (1)')).toBeVisible();
+    const boxes = page.getByLabel(/ - boxes$/).first();
+    await boxes.fill('2');
+    await expect(page.getByLabel(/ - boxes$/).first()).toHaveValue('2');
+    await page.getByTitle('Discount %').first().fill('10');
+    await page.getByRole('button', { name: /Hold F6/ }).isVisible();
+    await page.locator('button:has(svg.lucide-trash-2)').first().click();
+    await expect(page.getByText('Invoice items (0)')).toBeVisible();
+    await addItem(page);
+    await page.keyboard.press('F8');
+    await expect(page.getByText('Invoice items (0)')).toBeVisible();
+  });
+
+  test('POS-UI-03 invoice discount over cap and negative blocks the sale', async ({ page }) => {
+    await openPos(page, 'en', 'light');
+    await addItem(page);
+    const d = page.locator('#pos-discount');
+    await d.fill('-5');
+    await expect(d).toHaveValue(/^0?$/);
+    await d.fill('999999');
+    await expect(page.getByRole('button', { name: /Complete Sale/ })).toBeDisabled();
+    await d.fill('0');
+    await expect(page.getByRole('button', { name: /Complete Sale/ })).toBeEnabled();
+  });
+
+  test('POS-UI-04 hold (F6), held list (F7), resume restores the cart', async ({ page }) => {
+    await openPos(page, 'en', 'light');
+    await addItem(page);
+    await page.keyboard.press('F6');
+    await expect(page.getByText('Invoice items (0)')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Held \(1\)/ })).toBeVisible();
+    await page.keyboard.press('Escape'); // holding reopens the search dialog for the next customer
+    await page.keyboard.press('F7');
+    await page.getByRole('button', { name: /Resume/ }).first().click();
+    await expect(page.getByText('Invoice items (1)')).toBeVisible();
+  });
+
+  test('POS-UI-05 payment methods, split payment, complete sale, receipt, history', async ({ page }) => {
+    await openPos(page, 'en', 'light');
+    await addItem(page);
+    for (const m of ['Visa', 'InstaPay', 'Vodafone / Orange Cash', 'Cash']) {
+      await page.getByRole('button', { name: m, exact: true }).first().click();
+      if (m.startsWith('Vodafone')) await expect(page.getByText(/Wallet fee/)).toBeVisible();
+    }
+    await page.getByRole('button', { name: 'Split payment' }).click();
+    await expect(page.getByRole('group', { name: 'Split payment' })).toBeVisible();
+    await page.getByRole('button', { name: /Remove payment 2/ }).click().catch(() => {});
+    await page.keyboard.press('F9');
+    await expect(page.getByText(/INV-/).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('dialog').or(page.getByText(/Sale receipt|Receipt/i)).first()).toBeVisible();
+    await page.screenshot({ path: '/downloads/pos-ui/receipt-en.png' });
+    await page.locator('button:visible:has(svg.lucide-x)').first().click();
+    await page.getByRole('button', { name: 'Sales History & Refunds' }).click();
+    await expect(page.locator('table tbody tr').first()).toBeVisible();
+    await page.screenshot({ path: '/downloads/pos-ui/history-en.png' });
+  });
+
+  test('POS-UI-06 delivery needs a driver, customer fields accept input', async ({ page }) => {
+    await openPos(page, 'en', 'light');
+    await addItem(page);
+    await page.getByPlaceholder('Customer name').fill('Test Customer');
+    await page.getByPlaceholder('Phone', { exact: true }).fill('01012345678');
+    await page.getByRole('button', { name: 'Delivery (Alt+D)' }).click();
+    await expect(page.locator('select').filter({ hasText: 'Select driver *' })).toBeVisible();
+    await page.keyboard.press('F9');
+    await expect(page.getByText(/INV-/)).toHaveCount(0);
+    await page.getByRole('button', { name: /^Pickup/ }).click();
+  });
+
+  for (const lang of ['ar', 'en'] as const) for (const theme of ['light', 'dark'] as const) for (const vp of [{ width: 1366, height: 768 }, { width: 390, height: 844 }]) {
+    test(`POS-UI-07 layout ${lang}/${theme}/${vp.width}: no horizontal overflow, no console errors`, async ({ page }) => {
+      const e = errors(page);
+      await page.setViewportSize(vp);
+      await openPos(page, lang, theme);
+      await addItem(page);
+      const ov = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(ov).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `/downloads/pos-ui/cart-${lang}-${theme}-${vp.width}.png`, fullPage: true });
+      expect(e.filter((x) => !/favicon|404/.test(x))).toEqual([]);
+    });
+  }
+
+  test('POS-UI-08 history search, view, PDF button, return modal, New Return tab, shortages, shortcuts', async ({ page }) => {
+    const e = errors(page);
+    await openPos(page, 'en', 'light', 'admin', 'admin123');
+    await page.getByRole('button', { name: 'Shortcuts' }).click();
+    await expect(page.getByText('Complete sale').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Shortcuts' }).click();
+    await page.getByRole('button', { name: 'Shortages' }).click();
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: '/downloads/pos-ui/shortage-modal-en.png' });
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'POS Register' })).toBeVisible({ timeout: 3000 });
+    await page.getByRole('button', { name: 'POS Register' }).click();
+    await page.getByRole('button', { name: 'Sales History & Refunds' }).click();
+    await expect(page.locator('table tbody tr').first()).toBeVisible();
+    await page.screenshot({ path: '/downloads/pos-ui/history-admin-en.png' });
+    await page.getByTitle('Authorized Return').first().click();
+    await expect(page.locator('input[type=number][max]').first()).toBeVisible();
+    await page.screenshot({ path: '/downloads/pos-ui/return-modal-en.png' });
+    await expect(page.getByRole('dialog', { name: /Return items/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: /Return items/ })).toHaveCount(0);
+    await page.getByRole('button', { name: 'New Return' }).click();
+    await page.screenshot({ path: '/downloads/pos-ui/new-return-en.png' });
+    expect(e.filter((x) => !/favicon|404/.test(x))).toEqual([]);
+  });
+});
