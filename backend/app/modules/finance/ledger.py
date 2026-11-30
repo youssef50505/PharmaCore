@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from sqlalchemy import func
 
-from app.models import ClaimSettlement, CustomerPayment, Expense, OpeningBalance, PurchaseOrder, SupplierCreditNote, SupplierPayment
+from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, OpeningBalance, PurchaseOrder, SupplierCreditNote, SupplierPayment
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.purchasing.purchases_service import po_received_value
 from app.shared.services import D, money_float
@@ -22,6 +22,7 @@ from app.shared.services import D, money_float
 ACCOUNTS = {
     "1000": ("Cash", "الخزنة", "asset"),
     "1010": ("Bank and cards", "البنك والبطاقات", "asset"),
+    "1050": ("Cash with delivery drivers", "عهدة المناديب (كاش عند الباب)", "asset"),
     "1100": ("Accounts receivable (customers)", "العملاء (مدينون)", "asset"),
     "1110": ("Insurance and company receivables", "مستحقات شركات التأمين والشركات", "asset"),
     "1200": ("Inventory", "المخزون", "asset"),
@@ -97,12 +98,21 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
         cash = "1000" if r["payment_method"] == "credit" else money_account(r["payment_method"])  # a down payment is drawer cash
         insured = _dec(r.get("insured"))  # the company's share (1110), the same kind of "owed to us" as a customer's debt
         paid = total - debt - insured
+        door = _dec(r.get("door"))  # pay-at-the-door invoices: the cash is with the driver (1050) until he remits it
+        short = min(_dec(r.get("door_short")), door)  # what the customer did not hand over is his debt
         if r["sign"] > 0:
             out.append(_entry(r["day"], "sales", f"Sales ({r['payment_method']}) x{r['count']}",
-                              [(cash, paid, ZERO), ("1100", debt, ZERO), ("1110", insured, ZERO), ("4000", ZERO, net), ("2100", ZERO, tax), ("5000", cost, ZERO), ("1200", ZERO, cost)]))
+                              [(cash, paid - door, ZERO), ("1050", door - short, ZERO), ("1100", debt + short, ZERO), ("1110", insured, ZERO), ("4000", ZERO, net), ("2100", ZERO, tax), ("5000", cost, ZERO), ("1200", ZERO, cost)]))
         else:
             out.append(_entry(r["day"], "refunds", f"Refunds ({r['payment_method']}) x{r['count']}",
                               [("4900", net, ZERO), ("2100", tax, ZERO), (cash, ZERO, paid), ("1100", ZERO, debt), ("1110", ZERO, insured), ("1200", cost, ZERO), ("5000", ZERO, cost)]))
+
+    rem = db.query(DeliveryRemittance).filter(DeliveryRemittance.created_at >= lo, DeliveryRemittance.created_at < hi)
+    if branch_id:
+        rem = rem.filter(DeliveryRemittance.branch_id == branch_id)
+    for m in rem.all():
+        a = _dec(m.amount)
+        out.append(_entry(m.created_at.date(), "delivery_remittances", f"Driver remittance #{m.id}", [("1000", a, ZERO), ("1050", ZERO, a)]))
 
     pq = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(
         PurchaseOrder.status.in_(("received", "partial")))
@@ -186,7 +196,7 @@ def balance_sheet(db: Session, as_of: date) -> dict:
     entries = journal(db, start, as_of) if start <= as_of else []
     tb = trial_balance(entries)
     bal = {r["code"]: D(str(r["balance"])) for r in tb["accounts"]}
-    assets = {k: bal.get(k, ZERO) for k in ("1000", "1010", "1100", "1110", "1200")}
+    assets = {k: bal.get(k, ZERO) for k in ("1000", "1010", "1050", "1100", "1110", "1200")}
     liabilities = {k: -bal.get(k, ZERO) for k in ("2000", "2100")}
     equity_opening = -bal.get("3000", ZERO)
     profit = D(str(tb["net_income"]))
