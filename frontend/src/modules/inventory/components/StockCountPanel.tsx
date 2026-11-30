@@ -3,7 +3,7 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 
-interface Head { id: number; branch_id: number; status: 'open' | 'applied' | 'cancelled'; note: string; created_at: string | null; applied_at: string | null }
+interface Head { id: number; branch_id: number; status: 'open' | 'awaiting_approval' | 'applied' | 'cancelled'; note: string; created_at: string | null; applied_at: string | null; lines?: number; approval_reason?: string; variance_gross_value?: number | string | null; review_note?: string }
 interface Row { batch_id: number; medicine_name_en: string; medicine_name_ar: string; barcode: string; batch_number: string; expiry_date: string | null; counted_quantity: number; system_quantity: number; system_at_scan: number; variance: number; variance_value?: number }
 interface Detail extends Head { rows: Row[]; units_counted: number; lines_with_variance: number; variance_units: number; uncounted_batches: number; variance_value?: number }
 interface Candidate { batch_id: number; batch_number: string; expiry_date: string | null; system_quantity: number }
@@ -13,9 +13,12 @@ const hasDetector = () => typeof window !== 'undefined' && 'BarcodeDetector' in 
 
 /** Count shelves by scanning barcodes (scanner, typing, or the phone camera). Stock changes only when the count is applied. */
 export const StockCountPanel: React.FC = () => {
-  const { pick, money, notify, refreshGlobal } = useApp();
+  const { user, pick, money, notify, refreshGlobal } = useApp();
+  const isAdmin = user?.role === 'admin';
   const guard = useSubmitGuard();
   const [list, setList] = useState<Head[]>([]);
+  const [waiting, setWaiting] = useState<Head[]>([]);
+  const [reviewNote, setReviewNote] = useState('');
   const [detail, setDetail] = useState<Detail | null>(null);
   const [note, setNote] = useState('');
   const [barcode, setBarcode] = useState('');
@@ -26,7 +29,11 @@ export const StockCountPanel: React.FC = () => {
   const inputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
-  const loadList = () => apiRequest<{ rows: Head[] }>('/api/inventory/counts?status=open&limit=50').then((r) => setList(r.rows)).catch((e: any) => notify(e.message, 'error'));
+  // The status filter on the list endpoint only knows open/applied/cancelled, so read the recent counts and split them here.
+  const loadList = () => apiRequest<{ rows: Head[] }>('/api/inventory/counts?limit=100').then((r) => {
+    setList(r.rows.filter((h) => h.status === 'open'));
+    setWaiting(r.rows.filter((h) => h.status === 'awaiting_approval'));
+  }).catch((e: any) => notify(e.message, 'error'));
   const open = (id: number) => apiRequest<Detail>(`/api/inventory/counts/${id}`).then(setDetail).catch((e: any) => notify(e.message, 'error'));
   useEffect(() => { loadList(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
@@ -58,10 +65,23 @@ export const StockCountPanel: React.FC = () => {
     const more = detail.uncounted_batches > 0 ? pick(` ${detail.uncounted_batches} batches with stock were not scanned and stay as they are.`, ` ${detail.uncounted_batches} تشغيلة فيها مخزون ما اتعدتش وهتفضل زي ما هي.`) : '';
     if (!window.confirm(pick('Apply this count? Stock is adjusted to what you counted.', 'تطبيق الجرد؟ المخزون هيتعدل للي اتعد.') + more)) return;
     try {
-      const r = await apiRequest<{ adjusted_count: number }>(`/api/inventory/counts/${detail.id}/apply`, { method: 'POST' });
+      const r = await apiRequest<{ adjusted_count?: number; needs_approval?: boolean; gross_value?: number | string }>(`/api/inventory/counts/${detail.id}/apply`, { method: 'POST' });
+      if (r.needs_approval) {
+        notify(pick('The difference is over the owner\'s limit. The count was sent to the owner for approval. Stock has not changed.', 'الفرق أكبر من حد المالك. الجرد اتبعت للمالك للموافقة. المخزون ما اتغيرش.'), 'info');
+        setDetail(null); loadList(); return;
+      }
       notify(pick(`Count applied, ${r.adjusted_count} batches adjusted`, `تم تطبيق الجرد، اتعدلت ${r.adjusted_count} تشغيلة`));
       setDetail(null); loadList(); refreshGlobal();
     } catch (e: any) { notify(e.message, 'error'); }
+  });
+  const review = (h: Head, action: 'approve' | 'reject') => guard(async () => {
+    const msg = action === 'approve' ? pick('Approve this count? Stock is adjusted to what was counted.', 'الموافقة على الجرد؟ المخزون هيتعدل للي اتعد.') : pick('Send this count back for a recount? Stock does not change.', 'إرجاع الجرد لإعادة العد؟ المخزون مش هيتغير.');
+    if (!window.confirm(msg)) return;
+    try {
+      await apiRequest(`/api/inventory/counts/${h.id}/${action}`, { method: 'POST', body: JSON.stringify({ note: reviewNote.trim() }) });
+      notify(action === 'approve' ? pick('Count approved and applied', 'تمت الموافقة وتطبيق الجرد') : pick('Count sent back for a recount', 'الجرد رجع لإعادة العد'));
+      setReviewNote(''); loadList(); if (action === 'approve') refreshGlobal();
+    } catch (e: any) { notify(e.message, 'error'); loadList(); }
   });
   const cancel = () => guard(async () => {
     if (!detail) return;
@@ -103,11 +123,33 @@ export const StockCountPanel: React.FC = () => {
           <label className="text-xs text-slate-600 flex-1 min-w-[200px]">{pick('Note (optional)', 'ملاحظة (اختياري)')}<input value={note} onChange={(e) => setNote(e.target.value)} className={`${inp} block w-full`} /></label>
           <button type="button" onClick={start} className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{pick('Start a new count', 'بدء جرد جديد')}</button>
         </div>
+        {waiting.length > 0 && (
+          <div data-testid="awaiting-approval" className="bg-amber-50 rounded-2xl border border-amber-200 p-4 space-y-2">
+            <h3 className="font-bold text-sm text-amber-900">{pick('Waiting for the owner\'s approval', 'في انتظار موافقة المالك')} ({waiting.length})</h3>
+            <p className="text-xs text-amber-800">{pick('These counts differ by more than the limit. Stock changes only after approval.', 'الجرد ده فرقه أكبر من الحد. المخزون مش هيتغير إلا بعد الموافقة.')}</p>
+            {isAdmin && <label className="text-xs text-slate-600 block">{pick('Note (optional)', 'ملاحظة (اختياري)')}<input aria-label={pick('Review note', 'ملاحظة المراجعة')} value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} maxLength={255} className={`${inp} block w-full max-w-md`} /></label>}
+            <div className="divide-y divide-amber-100">
+              {waiting.map((h) => (
+                <div key={h.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="min-w-0"><b className="font-mono">#{h.id}</b> {h.note} <span className="text-slate-500 tabular-nums">{h.lines} {pick('lines', 'سطر')}</span>
+                    {h.variance_gross_value != null && <> · <span className="font-bold tabular-nums"><bdi dir="ltr">{money(Number(h.variance_gross_value))}</bdi></span></>}
+                    {h.approval_reason && <span className="text-slate-500"> · {h.approval_reason === 'percent' ? pick('over the percent limit', 'فوق حد النسبة') : pick('over the value limit', 'فوق حد القيمة')}</span>}</span>
+                  {isAdmin ? (
+                    <span className="flex gap-2">
+                      <button type="button" onClick={() => review(h, 'approve')} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-bold cursor-pointer">{pick('Approve', 'موافقة')}</button>
+                      <button type="button" onClick={() => review(h, 'reject')} className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold cursor-pointer">{pick('Send back', 'إرجاع')}</button>
+                    </span>
+                  ) : <span className="text-amber-800 font-bold">{pick('Waiting for the owner', 'ينتظر المالك')}</span>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {list.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No open counts.', 'مفيش جرد مفتوح.')}</p> : (
           <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
             {list.map((h) => (
-              <div key={h.id} className="p-3 flex items-center justify-between text-xs">
-                <span><b className="font-mono">#{h.id}</b> {h.note} <span className="text-slate-400 tabular-nums">{h.created_at?.slice(0, 16).replace('T', ' ')}</span></span>
+              <div key={h.id} className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span><b className="font-mono">#{h.id}</b> {h.note} <span className="text-slate-400 tabular-nums">{h.created_at?.slice(0, 16).replace('T', ' ')}</span>{h.review_note && <span className="block text-amber-800">{pick('Sent back: ', 'رجع للعد: ')}{h.review_note}</span>}</span>
                 <button type="button" onClick={() => open(h.id)} className="px-3 py-1.5 rounded-lg border border-slate-200 font-bold cursor-pointer">{pick('Continue', 'متابعة')}</button>
               </div>
             ))}
