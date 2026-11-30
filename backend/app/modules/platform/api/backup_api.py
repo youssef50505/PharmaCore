@@ -158,7 +158,17 @@ def restore_backup(
         "status": "restored",
         "filename": safe_name,
         "safety_backup": safety_path.name,
+        # An older backup can predate columns the running code needs: say so, instead of failing on the first request.
+        "schema_needs_upgrade": _schema_behind(),
     }
+
+
+def _schema_behind() -> bool:
+    from app.core.schema_guard import missing_columns
+    try:
+        return bool(missing_columns(engine))
+    except Exception:
+        return False
 
 
 def _safety_stamp() -> str:
@@ -175,12 +185,16 @@ def _restore_postgres(db: Session, plain_source: Path, live_path) -> Path:
         safety_path = BACKUP_DIR / f"pre_restore_safety_{_safety_stamp()}{DUMP_SUFFIX}"
         db.close()
         engine.dispose()
+        saved = None
         try:
             pg_dump_to(safety_path)
             safety_path = encrypt_backup(safety_path)
+            saved = safety_path.name
             pg_restore_from(plain_source)
         except RuntimeError as exc:
-            raise ApiError(500, "backup_failed", str(exc))
+            # A restore that stops half way leaves the database in an unknown state: tell the owner where the way back is.
+            note = f" The database as it was before this restore is saved as {saved}." if saved else " Nothing was changed."
+            raise ApiError(500, "backup_failed", str(exc) + note)
     return safety_path
 
 
