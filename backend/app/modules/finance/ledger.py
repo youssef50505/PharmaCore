@@ -2,8 +2,8 @@
 
 Every sale, refund, goods receipt, supplier payment, supplier credit note and expense is turned into a balanced journal
 entry on its own day, so the trial balance always balances and each figure can be traced back to its source document.
-Nothing here writes. Opening balances (stock or cash that existed before the first record) are not invented: the
-inventory and cash accounts show only what the records moved, and the report says so (`opening_balances_recorded`).
+Nothing here writes. Opening balances are entered by the owner (OpeningBalance); without them the asset accounts show only what the
+records moved and the report says so (`opening_balances_recorded`).
 Money is Decimal; floats appear only in the output. Sales and refunds come from accounting.sale_effects so the ledger
 agrees with the profit and loss and the VAT report."""
 from datetime import date, datetime, timedelta
@@ -12,7 +12,9 @@ from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload
 
-from app.models import Expense, PurchaseOrder, SupplierCreditNote, SupplierPayment
+from sqlalchemy import func
+
+from app.models import Expense, OpeningBalance, PurchaseOrder, SupplierCreditNote, SupplierPayment
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.purchasing.purchases_service import po_received_value
 from app.shared.services import D, money_float
@@ -23,6 +25,7 @@ ACCOUNTS = {
     "1200": ("Inventory", "المخزون", "asset"),
     "2000": ("Accounts payable (suppliers)", "الموردين (دائنون)", "liability"),
     "2100": ("VAT payable", "ضريبة القيمة المضافة المستحقة", "liability"),
+    "3000": ("Owner equity (opening balance)", "حقوق الملكية (رصيد افتتاحي)", "equity"),
     "4000": ("Sales", "المبيعات", "income"),
     "4900": ("Sales returns", "مرتجعات المبيعات", "income"),
     "5000": ("Cost of goods sold", "تكلفة البضاعة المباعة", "expense"),
@@ -52,11 +55,38 @@ def _dec(v) -> Decimal:
     return D(str(v or 0)).quantize(Decimal("0.01"))
 
 
+OPENING_ASSETS = ("1000", "1010", "1200")
+OPENING_ACCOUNTS = OPENING_ASSETS + ("2000",)
+
+
+def current_opening(db: Session) -> Optional[dict]:
+    """The opening balances in use (highest version): {"version", "as_of", "note", "amounts": {account: Decimal}} or None."""
+    v = db.query(func.max(OpeningBalance.version)).scalar()
+    if not v:
+        return None
+    rows = db.query(OpeningBalance).filter(OpeningBalance.version == v).all()
+    return {"version": v, "as_of": rows[0].as_of, "note": rows[0].note or "",
+            "amounts": {r.account: _dec(r.amount) for r in rows}}
+
+
+def _opening_entry(op: dict) -> Optional[dict]:
+    a = op["amounts"]
+    assets = sum((a.get(k, ZERO) for k in OPENING_ASSETS), ZERO)
+    debt = a.get("2000", ZERO)
+    equity = assets - debt  # what the owner has in the business; negative means the shop starts in deficit
+    lines = [(k, a.get(k, ZERO), ZERO) for k in OPENING_ASSETS]
+    lines += [("2000", ZERO, debt), ("3000", ZERO if equity >= 0 else -equity, equity if equity >= 0 else ZERO)]
+    return _entry(op["as_of"], "opening", "Opening balances", lines)
+
+
 def journal(db: Session, first: date, last: date, branch_id: Optional[int] = None) -> list[dict]:
     """Balanced entries for the days first..last (both included), oldest first."""
     lo = datetime.combine(first, datetime.min.time())
     hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
     out: list[Optional[dict]] = []
+    op = current_opening(db) if not branch_id else None  # the opening balances belong to the whole shop
+    if op and first <= op["as_of"] <= last:
+        out.append(_opening_entry(op))
 
     for r in sale_effects(db, lo, hi, branch_id, by_day=True):
         total, tax, cost = _dec(r["total"]), _dec(r["tax"]), _dec(r["cost"])
@@ -124,3 +154,29 @@ def trial_balance(entries: list[dict]) -> dict:
     expense = sum((sums[k][0] - sums[k][1] for k in sums if ACCOUNTS[k][2] == "expense"), ZERO)
     return {"accounts": rows, "total_debit": money_float(td), "total_credit": money_float(tc), "balanced": td == tc,
             "net_income": money_float(income - expense)}
+
+
+def balance_sheet(db: Session, as_of: date) -> dict:
+    """Assets, liabilities and equity on `as_of` (shop wide): the opening balances plus every record from the opening
+    date up to that day. Equity is the owner's opening equity plus the profit made since (before any payroll estimate).
+    Without opening balances the sheet starts from nothing and `opening_balances_recorded` is false."""
+    op = current_opening(db)
+    start = op["as_of"] if op else date(2000, 1, 1)
+    entries = journal(db, start, as_of) if start <= as_of else []
+    tb = trial_balance(entries)
+    bal = {r["code"]: D(str(r["balance"])) for r in tb["accounts"]}
+    assets = {k: bal.get(k, ZERO) for k in ("1000", "1010", "1200")}
+    liabilities = {k: -bal.get(k, ZERO) for k in ("2000", "2100")}
+    equity_opening = -bal.get("3000", ZERO)
+    profit = D(str(tb["net_income"]))
+    total_assets, total_liab = sum(assets.values(), ZERO), sum(liabilities.values(), ZERO)
+
+    def rows(d, sign=1):
+        return [{"code": k, "name_en": ACCOUNTS[k][0], "name_ar": ACCOUNTS[k][1], "amount": money_float(v)} for k, v in d.items()]
+
+    return {"as_of": as_of.isoformat(), "opening_balances_recorded": bool(op), "opening_as_of": op["as_of"].isoformat() if op else None,
+            "assets": rows(assets), "total_assets": money_float(total_assets),
+            "liabilities": rows(liabilities), "total_liabilities": money_float(total_liab),
+            "equity": {"opening_equity": money_float(equity_opening), "profit_since_opening": money_float(profit),
+                       "total": money_float(equity_opening + profit)},
+            "balanced": total_assets == total_liab + equity_opening + profit}

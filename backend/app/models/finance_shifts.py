@@ -1,5 +1,6 @@
 from datetime import datetime
 from sqlalchemy import (
+    UniqueConstraint,
     Column,
     Integer,
     String,
@@ -155,3 +156,19 @@ class ShiftCorrection(Base):
 
     shift = relationship("Shift", foreign_keys=[shift_id])
     creator = relationship("User", foreign_keys=[created_by])
+
+
+class OpeningBalance(Base):
+    """What the shop already had on the day the books start: cash, bank, stock and what it owed suppliers.
+    Entered by the owner. A change is a new `version` (old versions stay); the highest version is the one in use."""
+    __tablename__ = "opening_balances"
+    __table_args__ = (UniqueConstraint("version", "account", name="uq_opening_balance"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    version = Column(Integer, nullable=False, index=True)
+    as_of = Column(Date, nullable=False)
+    account = Column(String(4), nullable=False)  # ledger account code
+    amount = Column(Money, nullable=False, default=0.0)
+    note = Column(String(255), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
