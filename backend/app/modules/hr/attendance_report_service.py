@@ -1,6 +1,7 @@
 """Monthly attendance report and payroll: hours, lateness, overtime, absence, bonuses and the month lock."""
 
 import calendar
+import json
 import math
 import re
 from datetime import date, datetime, time, timedelta
@@ -15,6 +16,7 @@ from app.models import (
     Leave,
     PayrollBonus,
     PayrollMonthLock,
+    PayrollSnapshot,
     Sale,
     SystemSetting,
     User,
@@ -308,11 +310,39 @@ def month_ok(month: str) -> None:
         raise ApiError(422, "month_invalid", "Invalid month.")
 
 
-def attendance_report(month: Optional[str], branch_id: Optional[int], grace: int, db: Session, current_user: User):
+def locked_snapshot(db: Session, month: str) -> Optional[list[dict]]:
+    """The employee rows stored when `month` was locked (latest version), or None when the month is open
+    or was locked before snapshots existed."""
+    if not db.get(PayrollMonthLock, month):
+        return None
+    top = db.query(func.max(PayrollSnapshot.version)).filter(PayrollSnapshot.month == month).scalar()
+    if not top:
+        return None
+    rows = (db.query(PayrollSnapshot).filter(PayrollSnapshot.month == month, PayrollSnapshot.version == top)
+            .order_by(PayrollSnapshot.user_id).all())
+    return [json.loads(r.data) for r in rows]
+
+
+def month_report(db: Session, current_user: User, month: Optional[str], branch_id: Optional[int], grace: int, live: bool = False) -> dict:
+    """The owner's report for a month. A locked month returns the numbers frozen at lock time (`locked: true`);
+    `live` recomputes them so the owner can see what would differ."""
+    key = month or clock.today().strftime("%Y-%m")
+    if current_user.role == "admin" and not live:
+        snap = locked_snapshot(db, key)
+        if snap is not None:
+            if branch_id:
+                snap = [e for e in snap if e.get("branch_id") == branch_id]
+            return {"month": key, "grace_minutes": 10, "employees": snap, "locked": True}
+    rep = build_report(db, current_user, month, branch_id, grace)
+    rep["locked"] = bool(db.get(PayrollMonthLock, rep["month"]))
+    return rep
+
+
+def attendance_report(month: Optional[str], branch_id: Optional[int], grace: int, db: Session, current_user: User, live: bool = False):
     if not has_role(current_user, "admin", "shift_manager"):
         raise ApiError(403, "attendance_report_forbidden", "Not allowed.")
     sweep_auto_checkout(db)
-    return build_report(db, current_user, month, branch_id, grace)
+    return month_report(db, current_user, month, branch_id, grace, live)
 
 
 def set_payroll_bonus(payload: PayrollBonusIn, db: Session, current_user: User):
@@ -363,6 +393,11 @@ def lock_payroll_month(payload: PayrollLockIn, db: Session, current_user: User):
         if db.get(PayrollMonthLock, payload.month):
             raise ApiError(409, "payroll_month_locked", "payroll_month_locked")
         db.add(PayrollMonthLock(month=payload.month, locked_by=current_user.id, note=payload.note))
+        # freeze every employee's figures in the same transaction as the lock
+        rows = build_report(db, current_user, payload.month, None, 10)["employees"]
+        version = int(db.query(func.max(PayrollSnapshot.version)).filter(PayrollSnapshot.month == payload.month).scalar() or 0) + 1
+        for e in rows:
+            db.add(PayrollSnapshot(month=payload.month, user_id=e["user_id"], version=version, data=json.dumps(e, ensure_ascii=False)))
         log_audit(db, "PAYROLL_MONTH_LOCKED", "payroll_month", payload.month, details=f"Payroll {payload.month} locked. {payload.note}".strip(), user=current_user)
         db.commit()
     return {"status": "locked", "month": payload.month}
@@ -382,12 +417,12 @@ def unlock_payroll_month(payload: PayrollLockIn, db: Session, current_user: User
     return {"status": "unlocked", "month": payload.month}
 
 
-def payslips(month: Optional[str], user_id: Optional[int], lang: str, fmt: str, db: Session, current_user: User):
+def payslips(month: Optional[str], user_id: Optional[int], lang: str, fmt: str, db: Session, current_user: User, live: bool = False):
     from fastapi.responses import Response
     from app.modules.hr.payslip import build_payslips_pdf
     from app.shared.services import get_settings_dict
 
-    rep = build_report(db, current_user, month, None, 10)
+    rep = month_report(db, current_user, month, None, 10, live)
     emps = [e for e in rep["employees"] if not user_id or e["user_id"] == user_id]
     if user_id and not emps:
         raise ApiError(404, "employee_not_found", "Employee not found.")

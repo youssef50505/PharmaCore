@@ -11,6 +11,7 @@ from sqlalchemy import (
     Text,
     ForeignKey,
     CheckConstraint,
+    UniqueConstraint,
     Index,
     event,
     text,
@@ -129,6 +130,20 @@ class PayrollMonthLock(Base):
     locked_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     locked_at = Column(DateTime, default=local_now)
     note = Column(String(255), default="")
+
+
+class PayrollSnapshot(Base):
+    """One employee's payroll row as it was when the owner locked the month (the full report row as JSON).
+    A month locked again after an unlock gets a new `version`; old versions stay for the record."""
+    __tablename__ = "payroll_snapshots"
+    __table_args__ = (UniqueConstraint("month", "user_id", "version", name="uq_payroll_snapshot"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    month = Column(String(7), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    version = Column(Integer, nullable=False, default=1)
+    data = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=local_now)
 
 
 class EmployeeAdvance(Base):

@@ -1,6 +1,6 @@
 # Payroll month lock and payslips (design)
 
-Status: proposal. The lock/snapshot part changes stored payroll data and waits for the owner's go-ahead. Payslips only read, and can ship first.
+Status: snapshots built (migration 0022, Nov 30 2026): locking stores each employee's report row in `payroll_snapshots`; the report and payslips of a locked month read it (`locked: true`), `live=true` recomputes. Attendance corrections, leave changes and advance skips in a locked month answer 409 `payroll_month_locked`. The rest of this page is the original proposal. Status then: proposal. The lock/snapshot part changes stored payroll data and waits for the owner's go-ahead. Payslips only read, and can ship first.
 
 ## Today
 - The attendance report (`build_report`) recomputes pay on every call: `salary / 208 x hours`, overtime by the employee's limit and multiplier, then the owner's manual bonus (`payroll_bonuses`) and the advance deduction (`advance_installments`).

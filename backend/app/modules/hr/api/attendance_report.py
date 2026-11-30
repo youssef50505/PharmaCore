@@ -47,10 +47,11 @@ def attendance_report(
     month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
     branch_id: Optional[int] = Query(default=None),
     grace: int = Query(default=10, ge=0, le=120),
+    live: bool = Query(default=False, description="Owner: recompute a locked month instead of reading its frozen numbers."),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return attendance_report_service.attendance_report(month=month, branch_id=branch_id, grace=grace, db=db, current_user=current_user)
+    return attendance_report_service.attendance_report(month=month, branch_id=branch_id, grace=grace, db=db, current_user=current_user, live=live)
 
 
 @router.put("/api/payroll/bonus")
@@ -86,8 +87,9 @@ def payslips(
     user_id: Optional[int] = Query(default=None),
     lang: str = Query(default="ar", pattern="^(ar|en)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
+    live: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
     """Owner only: A4 payslip PDF, one page per employee (or just `user_id`); fmt=xlsx gives the payroll sheet. Read only."""
-    return attendance_report_service.payslips(month=month, user_id=user_id, lang=lang, fmt=fmt, db=db, current_user=current_user)
+    return attendance_report_service.payslips(month=month, user_id=user_id, lang=lang, fmt=fmt, db=db, current_user=current_user, live=live)
