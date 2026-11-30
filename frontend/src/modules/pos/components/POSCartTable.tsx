@@ -1,6 +1,7 @@
 import React, { Fragment } from 'react';
 import { ArrowLeftRight, Trash2 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
+import { formatNum } from '@/shared/i18n/i18n';
 import { MedicineItem } from '@/shared/types';
 import { MedImage } from '@/shared/ui/MedImage';
 import { expiryHint, DEFAULT_NEAR_EXPIRY_DAYS } from '@/modules/pos/lib/expiryHint';
@@ -162,7 +163,7 @@ export const POSCartTable: React.FC<Props> = ({
                   <span className="ms-1 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 font-bold">{L('قريب الانتهاء', 'Near expiry')}</span>
                 )}
               </td>
-              <td className="px-2 py-1.5 text-center text-slate-600">{Math.floor((poolTablets(line.medicine) - lineTabs(line)) / tabsPerBox(line.medicine))} {L('علبة', 'Box')}{tabsPerBox(line.medicine) > 1 && (poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine) > 0 ? ` +${(poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine)} ${L('قرص', 'tab')}` : ''}</td>
+              <td className="px-2 py-1.5 text-center text-slate-600">{formatNum(Math.floor((poolTablets(line.medicine) - lineTabs(line)) / tabsPerBox(line.medicine)), lang)} {L('علبة', 'Box')}{tabsPerBox(line.medicine) > 1 && (poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine) > 0 ? ` +${formatNum((poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine), lang)} ${L('قرص', 'tab')}` : ''}</td>
               <td className="px-2 py-1.5 text-center">
                 <div className="inline-flex items-center gap-1">
                   <button
