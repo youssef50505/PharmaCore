@@ -145,6 +145,10 @@ def deliver(db: Session, sale_id: int, collected: Optional[float], note: str, cu
         amount = money_round(D(collected)) if collected is not None else expected_cash(sale)
         if sale.cash_at_door:
             due = expected_cash(sale)
+            if amount > due:
+                raise ApiError(409, "delivery_overcollected",
+                               f"The bill is {money_float(due):.2f} EGP; the driver cannot have collected {money_float(amount):.2f}. "
+                               "Enter the amount of the bill (give the change back at the door).")
             if amount < due:
                 # money the customer did not hand over must not vanish: it becomes the customer's debt
                 if not sale.customer_id:
@@ -192,6 +196,8 @@ def remit(db: Session, sale_id: int, amount: Decimal, note: str, current_user: U
         already = remitted_total(db, sale)
         remaining = max(Decimal("0"), collected - already)
         value = money_round(D(amount))
+        if value <= 0:
+            raise ApiError(422, "remittance_amount_invalid", "The amount handed over must be at least 0.01 EGP.")
         if value > remaining:
             raise ApiError(409, "remittance_exceeds_collected",
                            f"The driver still owes {money_float(remaining):.2f} EGP of this delivery; cannot take {money_float(value):.2f}.")
@@ -201,7 +207,7 @@ def remit(db: Session, sale_id: int, amount: Decimal, note: str, current_user: U
         if sale.customer_id:
             from app.models import Customer
             cust = db.get(Customer, sale.customer_id)
-            points = int(value // Decimal("20"))
+            points = int((already + value) // Decimal("20")) - int(already // Decimal("20"))  # parts add up to the whole
             if cust is not None and points > 0:
                 cust.loyalty_points = int(cust.loyalty_points or 0) + points
         log_audit(db, "DELIVERY_REMITTED", "sale", str(sale.id),
