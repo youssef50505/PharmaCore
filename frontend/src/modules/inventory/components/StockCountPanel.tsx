@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { arabicDigitsToAscii, countError, parseCount } from '@/modules/inventory/lib/countInput';
 
-interface Head { id: number; branch_id: number; status: 'open' | 'applied' | 'cancelled'; note: string; created_at: string | null; applied_at: string | null }
+interface Head { id: number; branch_id: number; status: 'open' | 'awaiting_approval' | 'applied' | 'cancelled'; note: string; created_at: string | null; applied_at: string | null; approval_reason?: string; variance_gross_value?: number | null; review_note?: string }
 interface Row { batch_id: number; medicine_name_en: string; medicine_name_ar: string; barcode: string; batch_number: string; expiry_date: string | null; counted_quantity: number; system_quantity: number; system_at_scan: number; variance: number; variance_value?: number }
 interface Detail extends Head { rows: Row[]; units_counted: number; lines_with_variance: number; variance_units: number; uncounted_batches: number; variance_value?: number }
 interface Candidate { batch_id: number; batch_number: string; expiry_date: string | null; system_quantity: number }
@@ -13,7 +14,8 @@ const hasDetector = () => typeof window !== 'undefined' && 'BarcodeDetector' in 
 
 /** Count shelves by scanning barcodes (scanner, typing, or the phone camera). Stock changes only when the count is applied. */
 export const StockCountPanel: React.FC = () => {
-  const { pick, money, notify, refreshGlobal } = useApp();
+  const { pick, money, notify, refreshGlobal, user } = useApp();
+  const isOwner = user?.role === 'admin';
   const guard = useSubmitGuard();
   const [list, setList] = useState<Head[]>([]);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -21,12 +23,16 @@ export const StockCountPanel: React.FC = () => {
   const [barcode, setBarcode] = useState('');
   const [qty, setQty] = useState('1');
   const [mode, setMode] = useState<'add' | 'set'>('add');
+  const [qtyError, setQtyError] = useState('');
   const [pending, setPending] = useState<Pending | null>(null);
   const [cam, setCam] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
-  const loadList = () => apiRequest<{ rows: Head[] }>('/api/inventory/counts?status=open&limit=50').then((r) => setList(r.rows)).catch((e: any) => notify(e.message, 'error'));
+  const loadList = () => Promise.all([
+    apiRequest<{ rows: Head[] }>('/api/inventory/counts?status=awaiting_approval&limit=50'),
+    apiRequest<{ rows: Head[] }>('/api/inventory/counts?status=open&limit=50'),
+  ]).then(([a, o]) => setList([...a.rows, ...o.rows])).catch((e: any) => notify(e.message, 'error'));
   const open = (id: number) => apiRequest<Detail>(`/api/inventory/counts/${id}`).then(setDetail).catch((e: any) => notify(e.message, 'error'));
   useEffect(() => { loadList(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
@@ -39,9 +45,19 @@ export const StockCountPanel: React.FC = () => {
 
   const scan = (code: string, extra: { batch_number?: string; quantity?: number; mode?: 'add' | 'set' } = {}) => guard(async () => {
     if (!detail || !code.trim()) return;
-    const quantity = extra.quantity ?? Number(qty);
-    if (!(quantity > 0) || !Number.isFinite(quantity)) { notify(pick('Quantity must be more than zero.', 'الكمية لازم تكون أكتر من صفر.'), 'error'); return; }
     const m = extra.mode ?? mode;
+    let quantity = extra.quantity as number;
+    if (extra.quantity === undefined) {
+      const p = parseCount(qty);
+      // adding needs at least 1; setting the count to 0 is allowed (nothing of it on the shelf)
+      if (!p.ok || (m === 'add' && p.value < 1)) {
+        const msg = !p.ok ? countError(p.reason, pick) : pick('Adding needs at least 1. To record none on the shelf, use "Set the count to this" with 0.', 'الإضافة لازم تكون 1 على الأقل. لو مفيش على الرف اختار "تحديد العدد بالقيمة دي" واكتب 0.');
+        setQtyError(msg); notify(msg, 'error'); return;
+      }
+      quantity = p.value;
+    }
+    setQtyError('');
+    code = arabicDigitsToAscii(code);
     try {
       const r: any = await apiRequest(`/api/inventory/counts/${detail.id}/scan`, { method: 'POST', body: JSON.stringify({ barcode: code.trim(), quantity, mode: m, ...(extra.batch_number ? { batch_number: extra.batch_number } : {}) }) });
       if (r.status === 'batch_required') { setPending({ barcode: code.trim(), medicine_name_en: r.medicine_name_en, medicine_name_ar: r.medicine_name_ar, candidates: r.candidates || [], quantity, mode: m }); return; }
@@ -58,9 +74,22 @@ export const StockCountPanel: React.FC = () => {
     const more = detail.uncounted_batches > 0 ? pick(` ${detail.uncounted_batches} batches with stock were not scanned and stay as they are.`, ` ${detail.uncounted_batches} تشغيلة فيها مخزون ما اتعدتش وهتفضل زي ما هي.`) : '';
     if (!window.confirm(pick('Apply this count? Stock is adjusted to what you counted.', 'تطبيق الجرد؟ المخزون هيتعدل للي اتعد.') + more)) return;
     try {
-      const r = await apiRequest<{ adjusted_count: number }>(`/api/inventory/counts/${detail.id}/apply`, { method: 'POST' });
-      notify(pick(`Count applied, ${r.adjusted_count} batches adjusted`, `تم تطبيق الجرد، اتعدلت ${r.adjusted_count} تشغيلة`));
+      const r = await apiRequest<any>(`/api/inventory/counts/${detail.id}/apply`, { method: 'POST' });
+      if (r.status === 'awaiting_approval') {
+        notify(pick(`This count differs by ${money(r.gross_value)}, over the owner's limit. It was sent for the owner to approve. Stock has not changed.`, `الجرد ده فيه فرق ${money(r.gross_value)} وده فوق حد المالك. اتبعت للمالك للموافقة. المخزون ما اتغيرش.`), 'info');
+      } else {
+        notify(pick(`Count applied, ${r.adjusted_count} batches adjusted`, `تم تطبيق الجرد، اتعدلت ${r.adjusted_count} تشغيلة`));
+      }
       setDetail(null); loadList(); refreshGlobal();
+    } catch (e: any) { notify(e.message, 'error'); }
+  });
+  const review = (h: Head, action: 'approve' | 'reject') => guard(async () => {
+    const q = action === 'approve' ? pick('Approve this count? Stock is adjusted to what was counted.', 'الموافقة على الجرد؟ المخزون هيتعدل للي اتعد.') : pick('Send this count back for a recount?', 'رجّع الجرد لإعادة العد؟');
+    if (!window.confirm(q)) return;
+    try {
+      await apiRequest(`/api/inventory/counts/${h.id}/${action}`, { method: 'POST', body: JSON.stringify({}) });
+      notify(action === 'approve' ? pick('Count approved and applied.', 'تمت الموافقة وتطبيق الجرد.') : pick('Count sent back for a recount.', 'اتعاد الجرد للعد من جديد.'));
+      loadList(); refreshGlobal();
     } catch (e: any) { notify(e.message, 'error'); }
   });
   const cancel = () => guard(async () => {
@@ -107,8 +136,16 @@ export const StockCountPanel: React.FC = () => {
           <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
             {list.map((h) => (
               <div key={h.id} className="p-3 flex items-center justify-between text-xs">
-                <span><b className="font-mono">#{h.id}</b> {h.note} <span className="text-slate-400 tabular-nums">{h.created_at?.slice(0, 16).replace('T', ' ')}</span></span>
-                <button type="button" onClick={() => open(h.id)} className="px-3 py-1.5 rounded-lg border border-slate-200 font-bold cursor-pointer">{pick('Continue', 'متابعة')}</button>
+                <span><b className="font-mono">#{h.id}</b> {h.note} <span className="text-slate-400 tabular-nums">{h.created_at?.slice(0, 16).replace('T', ' ')}</span>
+                  {h.status === 'awaiting_approval' && <span className="ms-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">{pick('Waiting for the owner', 'في انتظار المالك')}{h.variance_gross_value != null ? ` · ${money(h.variance_gross_value)}` : ''}</span>}</span>
+                {h.status === 'awaiting_approval' ? (isOwner ? (
+                  <span className="flex gap-2">
+                    <button type="button" onClick={() => review(h, 'approve')} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-bold cursor-pointer">{pick('Approve', 'موافقة')}</button>
+                    <button type="button" onClick={() => review(h, 'reject')} className="px-3 py-1.5 rounded-lg border border-slate-300 font-bold cursor-pointer">{pick('Send back', 'إرجاع')}</button>
+                  </span>
+                ) : <span className="text-slate-500">{pick('Waiting for approval', 'في انتظار الموافقة')}</span>) : (
+                  <button type="button" onClick={() => open(h.id)} className="px-3 py-1.5 rounded-lg border border-slate-200 font-bold cursor-pointer">{pick('Continue', 'متابعة')}</button>
+                )}
               </div>
             ))}
           </div>
@@ -127,7 +164,7 @@ export const StockCountPanel: React.FC = () => {
         <form onSubmit={(e) => { e.preventDefault(); scan(barcode); }} className="flex flex-wrap items-end gap-2">
           <label className="text-xs text-slate-600 flex-1 min-w-[200px]">{pick('Barcode', 'الباركود')}
             <input ref={inputRef} autoFocus dir="ltr" value={barcode} onChange={(e) => setBarcode(e.target.value)} className={`${inp} block w-full font-mono`} /></label>
-          <label className="text-xs text-slate-600 w-24">{pick('Quantity', 'الكمية')}<input type="number" min={1} value={qty} onChange={(e) => setQty(e.target.value)} className={`${inp} block w-full`} /></label>
+          <label className="text-xs text-slate-600 w-24">{pick('Quantity', 'الكمية')}<input type="text" inputMode="numeric" dir="ltr" aria-invalid={qtyError ? true : undefined} value={qty} onChange={(e) => { setQty(e.target.value); setQtyError(''); }} className={`${inp} block w-full ${qtyError ? 'border-rose-500 bg-rose-50' : ''}`} />{qtyError && <span role="alert" className="block text-[11px] text-rose-700 mt-1 w-56">{qtyError}</span>}</label>
           <label className="text-xs text-slate-600">{pick('Mode', 'الطريقة')}
             <select value={mode} onChange={(e) => setMode(e.target.value as 'add' | 'set')} className={`${inp} block`}>
               <option value="add">{pick('Add to the count', 'إضافة للعدد')}</option><option value="set">{pick('Set the count to this', 'تحديد العدد بالقيمة دي')}</option>

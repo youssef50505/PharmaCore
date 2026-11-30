@@ -18,6 +18,7 @@ function setup(scanReply: any) {
     if (url.includes('/scan')) return Promise.resolve(json(200, scanReply));
     if (url.includes('/apply')) return Promise.resolve(json(200, { adjusted_count: 1 }));
     if (url.includes('/api/inventory/counts/7')) return Promise.resolve(json(200, DETAIL));
+    if (url.includes('status=awaiting_approval')) return Promise.resolve(json(200, { rows: [], total: 0 }));
     if (url.includes('/api/inventory/counts')) return Promise.resolve(json(200, { rows: [{ id: 7, branch_id: 1, status: 'open', note: 'Shelf A', created_at: '2026-11-30T10:00:00', applied_at: null }], total: 1 }));
     return Promise.resolve(json(200, []));
   }));
@@ -62,5 +63,29 @@ describe('StockCountPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Apply the count' }));
     await waitFor(() => expect(calls.some((x) => x.url.includes('/apply'))).toBe(true));
     fireEvent.click(document.body);
+  });
+
+  it('refuses a decimal or negative quantity with a message and does not scan', async () => {
+    const calls = setup({ status: 'counted', ...ROW });
+    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByText('Panadol');
+    const qty = screen.getByLabelText('Quantity');
+    for (const bad of ['2.5', '-3']) {
+      await userEvent.clear(qty); await userEvent.type(qty, bad);
+      await userEvent.type(screen.getByLabelText('Barcode'), '123{enter}');
+      expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0);
+    }
+    expect(calls.some((c) => c.url.includes('/scan'))).toBe(false);
+  });
+
+  it('reads Arabic digits as the quantity', async () => {
+    const calls = setup({ status: 'counted', ...ROW });
+    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByText('Panadol');
+    const qty = screen.getByLabelText('Quantity');
+    await userEvent.clear(qty); await userEvent.type(qty, '٣');
+    await userEvent.type(screen.getByLabelText('Barcode'), '123{enter}');
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/scan'))).toBe(true));
+    expect(JSON.parse(calls.find((c) => c.url.includes('/scan'))!.init.body).quantity).toBe(3);
   });
 });

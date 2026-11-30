@@ -6,6 +6,7 @@ import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { StocktakeHistory } from '@/modules/inventory/components/StocktakeHistory';
+import { countError, parseCount } from '@/modules/inventory/lib/countInput';
 import { StockCountPanel } from '@/modules/inventory/components/StockCountPanel';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
 
@@ -106,18 +107,33 @@ export const InventoryPage: React.FC = () => {
     });
   };
 
+  // typed counts, checked per row: a bad value is shown on its row and blocks the apply (it is never turned into 0)
+  const countProblems: Record<number, string> = {};
+  for (const [id, raw] of Object.entries(counts)) {
+    if (raw === '') continue;
+    const p = parseCount(raw);
+    if (!p.ok) countProblems[Number(id)] = countError(p.reason, pick);
+  }
   const handleStocktake = () => {
+    if (Object.keys(countProblems).length > 0) {
+      notify(pick('Fix the highlighted counts first. Nothing was applied.', 'صحّح الأعداد المعلّمة الأول. ما اتطبّقش حاجة.'), 'error');
+      return;
+    }
+    const shown = new Map<number, number>((data?.batches || []).map((b: any) => [b.id, b.quantity]));
     const items = Object.entries(counts)
       .filter(([, val]) => val !== '')
       .map(([batchId, val]) => ({
         batch_id: Number(batchId),
-        physical_quantity: Math.max(0, Number(val)),
+        physical_quantity: (parseCount(val) as { ok: true; value: number }).value,
+        expected_quantity: shown.get(Number(batchId)),
         reason: 'Physical stocktake verification',
       }));
     if (items.length === 0) {
       notify(pick('Enter physical counts for at least one batch first.', 'اكتب الجرد الفعلي لتشغيلة واحدة على الأقل الأول.'), 'info');
       return;
     }
+    const changed = items.filter((i) => i.physical_quantity !== i.expected_quantity).length;
+    if (!window.confirm(pick(`Apply ${items.length} counted batches (${changed} differ from the system)? Stock is adjusted to what you counted.`, `تطبيق جرد ${formatNum(items.length, lang)} تشغيلة (${formatNum(changed, lang)} بها فرق)؟ المخزون هيتعدل للي اتعد.`))) return;
     return guard(async () => {
     try {
       const res = await apiRequest<{ adjusted_count: number }>('/api/inventory/stocktake', {
@@ -466,7 +482,9 @@ export const InventoryPage: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {(data?.batches || []).map((b: any) => {
                   const valStr = counts[b.id] ?? '';
-                  const diff = valStr === '' ? 0 : Number(valStr) - b.quantity;
+                  const parsed = valStr === '' ? null : parseCount(valStr);
+                  const problem = parsed && !parsed.ok ? countError(parsed.reason, pick) : '';
+                  const diff = parsed && parsed.ok ? parsed.value - b.quantity : 0;
                   return (
                     <tr key={b.id}>
                       <td className="px-4 py-2.5">
@@ -476,16 +494,20 @@ export const InventoryPage: React.FC = () => {
                       <td className="px-4 py-2.5 text-center font-bold">{b.quantity}</td>
                       <td className="px-4 py-2.5 text-center">
                         <input
-                          type="number"
-                          min={0}
+                          type="text"
+                          inputMode="numeric"
+                          dir="ltr"
+                          aria-label={pick(`Physical count for ${b.medicine_name_en} ${b.batch_number}`, `الجرد الفعلي ${b.medicine_name_ar || b.medicine_name_en} ${b.batch_number}`)}
+                          aria-invalid={problem ? true : undefined}
                           value={valStr}
                           placeholder={String(b.quantity)}
                           onChange={(e) => setCounts({ ...counts, [b.id]: e.target.value })}
-                          className="w-24 px-2.5 py-1 rounded-lg border border-slate-200 text-center text-xs"
+                          className={`w-24 px-2.5 py-1 rounded-lg border text-center text-xs ${problem ? 'border-rose-500 bg-rose-50' : 'border-slate-200'}`}
                         />
+                        {problem && <div role="alert" className="text-[11px] text-rose-700 mt-1">{problem}</div>}
                       </td>
                       <td className={`px-4 py-2.5 text-center font-bold text-xs ${diff > 0 ? 'text-emerald-700' : diff < 0 ? 'text-rose-600' : 'text-slate-400'}`}>
-                        {valStr === '' ? '-' : diff > 0 ? `+${diff}` : diff}
+                        {!parsed || !parsed.ok ? '-' : diff > 0 ? `+${diff}` : diff}
                       </td>
                     </tr>
                   );
