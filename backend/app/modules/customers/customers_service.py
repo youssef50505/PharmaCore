@@ -128,6 +128,8 @@ def create_customer(db: Session, current_user: User, payload: CustomerCreate):
 
 
 def update_customer(db: Session, current_user: User, customer_id: int, payload: CustomerUpdate, if_match: Optional[str]) -> dict:
+    if not has_role(current_user, "admin", "pharmacist", "cashier"):
+        raise ApiError(403, "customer_update_forbidden", "Your role cannot edit customers.")
     with WRITE_LOCK:
         return _update_customer_locked(customer_id, payload, db, current_user, if_match)
 

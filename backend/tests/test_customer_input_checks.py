@@ -73,6 +73,13 @@ class CustomerInputTests(unittest.TestCase):
         self.assertEqual((r.status_code, r.json().get("code")), (403, "customer_list_forbidden"), r.text)
         self.assertEqual(self.c.get("/api/customers", headers=self.h["assistant"]).status_code, 200)
 
+    def test_delivery_cannot_update_customers(self):
+        cid = self.make("01055550010").json()["id"]
+        r = self.c.put(f"/api/customers/{cid}", headers=self.h["delivery"], json={"name_en": "Changed"})
+        self.assertEqual((r.status_code, r.json().get("code")), (403, "customer_update_forbidden"), r.text)
+        r = self.c.put(f"/api/customers/{cid}", headers=self.h["assistant"], json={"name_en": "Changed"})
+        self.assertEqual(r.status_code, 200, r.text)
+
     def test_delivery_cannot_sync_drivers(self):
         r = self.c.post("/api/drivers/sync", headers=self.h["delivery"])
         self.assertEqual((r.status_code, r.json().get("code")), (403, "driver_forbidden"), r.text)
