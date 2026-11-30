@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { AppProvider } from '@/shared/state/AppContext';
 import { HoursPage } from '@/modules/hr/pages/HoursPage';
 import { json } from '@/test/helpers';
@@ -69,5 +69,28 @@ describe('HoursPage payroll advance columns', () => {
     await waitFor(() => expect(screen.getByText('Absent')).toBeInTheDocument());
     expect(screen.queryByText('Advance')).toBeNull();
     expect(screen.queryByText('Net after advances')).toBeNull();
+  });
+});
+
+describe('HoursPage locked payroll month', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('shows the locked notice and switches to live numbers', async () => {
+    const user = { id: 1, username: 'u', full_name_en: 'U', full_name_ar: 'ي', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '', permissions: { pages: ['hours'], view_staff: true } };
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/attendance/review')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/attendance/report')) return Promise.resolve(json(200, { month: '2026-03', grace_minutes: 10, locked: true, employees: [] }));
+      if (url.includes('/api/attendance/me')) return Promise.resolve(json(200, { checked_in_now: false, days_worked: 0, total_hours: 0, records: [] }));
+      return Promise.resolve(json(200, { mode: false, on_now: [], count: 0, rows: [], days: [], sessions: [] }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'en');
+    render(<AppProvider><HoursPage /></AppProvider>);
+    await waitFor(() => expect(screen.getByText(/frozen at lock time/)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Show live numbers' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('live=true'))).toBe(true));
+    expect(screen.getByRole('button', { name: 'Show frozen numbers' })).toBeInTheDocument();
   });
 });

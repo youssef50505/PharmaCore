@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { formatNum } from '@/shared/i18n/i18n';
-import { Clock, LogIn, LogOut } from 'lucide-react';
+import { Clock, LogIn, LogOut, Lock } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatHoursMin, formatTime } from '@/shared/i18n/dateFormat';
@@ -36,6 +36,9 @@ export const HoursPage: React.FC = () => {
   const [month, setMonth] = useState(() => localIsoMonth());
   const [data, setData] = useState<HoursData | null>(null);
   const [report, setReport] = useState<any>(null);
+  // a locked month shows the numbers frozen at lock time; the owner can switch to the live numbers
+  const [live, setLive] = useState(false);
+  const reportUrl = `/api/attendance/report?month=${month}${live ? '&live=true' : ''}`;
   const canReport = !!user?.permissions?.view_staff;
 
   const [err, setErr] = useState('');
@@ -57,9 +60,9 @@ export const HoursPage: React.FC = () => {
     // changing the month or leaving the screen cancels the older requests, so a late answer cannot show the wrong month
     const ctl = new AbortController();
     load(ctl.signal);
-    if (canReport) apiRequest<any>(`/api/attendance/report?month=${month}`, { signal: ctl.signal }).then(setReport).catch((e) => { if (e?.name !== 'AbortError') setReport(null); });
+    if (canReport) apiRequest<any>(reportUrl, { signal: ctl.signal }).then(setReport).catch((e) => { if (e?.name !== 'AbortError') setReport(null); });
     return () => ctl.abort();
-  }, [month, canReport, tick]);
+  }, [month, canReport, tick, live]);
 
   const toggle = async () => {
     try {
@@ -81,7 +84,7 @@ export const HoursPage: React.FC = () => {
         </div>
 <div className="flex items-center flex-wrap gap-2 max-w-full">
           {user?.role === 'admin' && <PayslipButton month={month} />}
-                  <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => setMonth(e.target.value)} className="min-w-0 max-w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+                  <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => { setMonth(e.target.value); setLive(false); }} className="min-w-0 max-w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </div>
       </div>
 
@@ -140,6 +143,17 @@ export const HoursPage: React.FC = () => {
           <div className="p-4 border-b border-slate-100">
             <div className="font-bold text-sm">{ar ? 'تقرير الحضور: التأخير والغياب والإضافي' : 'Attendance report: lateness, absence and overtime'}</div>
             <div className="text-[11px] text-slate-500">{ar ? `سماح ${report.grace_minutes} دقيقة، الإجازة الأسبوعية لكل موظف تحت اسمه` : `${report.grace_minutes} min grace, each employee's weekly day off shows under his name`}</div>
+            {report.locked && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-900">
+                <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="font-bold">{live
+                  ? (ar ? 'الشهر مقفول: بتشوف الأرقام الحالية وممكن تختلف عن اللي اتثبتت وقت القفل' : 'Month locked: showing live numbers, they may differ from the ones frozen at lock time')
+                  : (ar ? 'الشهر مقفول: دي الأرقام اللي اتثبتت وقت القفل' : 'Month locked: these are the numbers frozen at lock time')}</span>
+                <button type="button" onClick={() => setLive((v) => !v)} className="ms-auto px-2 py-1 min-h-8 rounded-md border border-amber-300 bg-white font-bold cursor-pointer">
+                  {live ? (ar ? 'عرض الأرقام المثبتة' : 'Show frozen numbers') : (ar ? 'عرض الأرقام الحالية' : 'Show live numbers')}
+                </button>
+              </div>
+            )}
           </div>
           <table className="w-full text-xs">
             <thead className="bg-slate-50 text-slate-500">
@@ -199,7 +213,7 @@ export const HoursPage: React.FC = () => {
                               if (v === (e.bonus_amount || 0)) return;
                               try {
                                 await apiRequest('/api/payroll/bonus', { method: 'PUT', body: JSON.stringify({ user_id: e.user_id, month, amount: v, note: e.bonus_note || '' }) });
-                                apiRequest<any>(`/api/attendance/report?month=${month}`).then(setReport).catch(() => {});
+                                apiRequest<any>(reportUrl).then(setReport).catch(() => {});
                               } catch (err: any) {
                                 alert(err.message);
                               }
