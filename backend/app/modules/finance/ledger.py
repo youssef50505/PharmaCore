@@ -207,3 +207,18 @@ def cash_flow(db: Session, first: date, last: date, branch_id: Optional[int] = N
     net = sum((v[0] - v[1] for v in by_source.values()), ZERO)
     return {"date_from": first.isoformat(), "date_to": last.isoformat(), "branch_id": branch_id, "opening_known": known,
             "opening": money_float(opening), "lines": lines, "net_change": money_float(net), "closing": money_float(opening + net)}
+
+
+def reconciliation(db: Session, as_of: date) -> dict:
+    """Check the ledger against the subsidiary records on `as_of` (shop wide, today's balances for suppliers).
+    Payables: the ledger's 2000 balance against the sum of every supplier's balance due. A difference is shown, never
+    hidden: it points at a record the ledger does not see (a receipt with no date, an unapplied credit note)."""
+    from app.models import Supplier
+    bs = balance_sheet(db, as_of)
+    ledger_ap = next((D(str(a["amount"])) for a in bs["liabilities"] if a["code"] == "2000"), ZERO)
+    subsidiary = sum((D(str(s.balance_due or 0)) for s in db.query(Supplier).all()), ZERO)
+    diff = ledger_ap - subsidiary
+    return {"as_of": as_of.isoformat(), "opening_balances_recorded": bs["opening_balances_recorded"],
+            "payables": {"ledger": money_float(ledger_ap), "suppliers": money_float(subsidiary), "difference": money_float(diff),
+                         "matches": diff == ZERO},
+            "balance_sheet_balanced": bs["balanced"]}

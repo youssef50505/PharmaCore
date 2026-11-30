@@ -19,3 +19,5 @@ Period close (`/api/ledger/periods`, migration 0026): the owner can close a fini
 
 Payroll run (`/api/payroll/run`, migration 0027): pays a locked payroll month from the frozen snapshot (net pay = pay + bonus - advance installments). Each employee gets one `salaries` expense dated the month's last day, so the P&L stops estimating that payroll and the ledger books it to 6100. One payment per employee and month; repeating the run pays only who is unpaid. Refused (409) if the month is closed in the books. Insurance and income tax deductions are not in the run: they need owner-set rates (issue filed). Tested in test_payroll_run.
 Cash flow (`/api/ledger/cash-flow`): the movement of cash 1000 and bank 1010 per kind of record, from the opening balances; the closing figure equals the balance sheet's cash and bank on the last day. Tested in test_ledger_opening_balance_sheet.
+
+Reconciliation (`/api/ledger/reconciliation`): ledger payables (2000) against the sum of supplier balances due. A difference is shown, not hidden; it points at a record the ledger does not see.
