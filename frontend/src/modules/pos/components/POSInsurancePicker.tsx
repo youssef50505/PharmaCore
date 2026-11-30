@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { formatPct } from '@/shared/i18n/i18n';
 
 export interface EligiblePolicy { id: number; label: string; pct: number; limit: number | null; member_no: string }
 interface Pol { id: number; company_id: number; company_name_en: string; company_name_ar: string; member_no: string; coverage_pct: number | null; per_invoice_limit: number | null; valid_from: string | null; valid_to: string | null; is_active: boolean }
@@ -44,7 +45,7 @@ export function useEligiblePolicies(customerId: number | ''): EligiblePolicy[] {
 }
 
 export const POSInsurancePicker: React.FC<{ policies: EligiblePolicy[]; value: number | ''; onChange: (id: number | '') => void; total: number }> = ({ policies, value, onChange, total }) => {
-  const { pick, money } = useApp();
+  const { lang, pick, money } = useApp();
   if (policies.length === 0) return null;
   const chosen = policies.find((p) => p.id === value);
   const share = estimateShare(total, chosen);
@@ -53,7 +54,7 @@ export const POSInsurancePicker: React.FC<{ policies: EligiblePolicy[]; value: n
       <label className="font-bold text-sky-900 flex items-center gap-2">{pick('Insurance', 'التأمين')}
         <select value={value} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : '')} className="px-2 py-1.5 rounded-lg border border-sky-200 bg-white text-xs font-normal">
           <option value="">{pick('No insurance', 'بدون تأمين')}</option>
-          {policies.map((p) => <option key={p.id} value={p.id}>{p.label} · {p.member_no} · {p.pct}%</option>)}
+          {policies.map((p) => <option key={p.id} value={p.id}>{p.label} · {p.member_no} · {formatPct(p.pct, lang)}</option>)}
         </select>
       </label>
       {chosen && total > 0 && (

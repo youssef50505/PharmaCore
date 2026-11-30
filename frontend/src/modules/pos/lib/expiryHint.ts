@@ -1,4 +1,5 @@
 import { localIsoDate } from '@/shared/i18n/localDate';
+import { localizeDigits, type Lang } from '@/shared/i18n/i18n';
 
 export type ExpiryHint = 'ok' | 'near' | 'expired';
 
@@ -15,5 +16,5 @@ export function expiryHint(expiry: string | null | undefined, nearDays: number, 
 
 export const DEFAULT_NEAR_EXPIRY_DAYS = 60;
 
-/** Batch expiry shown as YYYY-MM. */
-export const expiryText = (m: { nearest_expiry?: string | null }) => (m.nearest_expiry ? m.nearest_expiry.slice(0, 7) : '-');
+/** Nearest expiry as YYYY-MM; Arabic-Indic digits in Arabic, kept left-to-right so the month stays after the year. */
+export const expiryText = (e: string | null | undefined, lang: Lang) => (e ? (lang === 'ar' ? `\u2066${localizeDigits(e.slice(0, 7), lang)}\u2069` : e.slice(0, 7)) : '-');

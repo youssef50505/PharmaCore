@@ -83,6 +83,19 @@ def split_cash_in(sale: Sale) -> Decimal:
     return sum((D(p.amount) for p in sale.payments if p.method == "cash"), Decimal("0")) - D(sale.change_amount or 0)
 
 
+def refund_cash_out(sale: Sale) -> Decimal:
+    """Cash a whole-invoice refund hands back from the drawer: exactly what the sale put in.
+
+    The money goes back the way it was paid: a split sale refunds each leg on its own rail, so the drawer
+    parts only with the cash legs net of the change; counting the invoice total as cash (or nothing, when the
+    largest leg was a card) would charge the drawer money it never received, or keep money it already returned."""
+    if is_split(sale):
+        return max(Decimal("0"), split_cash_in(sale))
+    if sale.payment_method == "cash":
+        return D(sale.total_amount)
+    return credit_down_payment(sale)
+
+
 def credit_down_payment(sale: Sale) -> Decimal:
     """Cash the customer handed over on a credit sale: only what covers the invoice stays in the drawer (the rest went back as change)."""
     if sale.payment_method != "credit":
@@ -147,13 +160,12 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     if refund_ids:
         refunded = db.query(Sale).filter(
             Sale.id.in_(refund_ids), Sale.branch_id == shift.branch_id,
-            Sale.payment_method.in_(("cash", "credit")),
             # a whole-invoice refund comes out of the drawer that handed the money back, which can be a different
             # drawer than the one that made the sale. Rows refunded before registers existed keep the old rule.
             or_(Sale.refund_shift_id == shift.id,
                 and_(Sale.refund_shift_id.is_(None),
                      or_(Sale.shift_id == shift.id, Sale.shift_id.is_(None))))).all()
-        refunds_cash = sum((D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s) for s in refunded), Decimal("0"))
+        refunds_cash = sum((refund_cash_out(s) for s in refunded), Decimal("0"))
 
     # returns made in this shift (partial or full): money goes back the way the sale was paid
     returns = db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end)).all()
@@ -233,14 +245,13 @@ def figures_by_person(db: Session, shift: Shift) -> list:
     for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.created_at >= start, AuditLog.created_at <= end).all():
         if not str(a.entity_id).isdigit() or a.user_id is None:
             continue
-        sl = db.query(Sale).filter(Sale.id == int(a.entity_id), Sale.branch_id == shift.branch_id,
-                                   Sale.payment_method.in_(("cash", "credit"))).first()
+        sl = db.query(Sale).filter(Sale.id == int(a.entity_id), Sale.branch_id == shift.branch_id).first()
         # the refund is this drawer's only when this drawer paid it (older rows: when the sale was made here)
         if sl and ((sl.refund_shift_id is not None and sl.refund_shift_id != shift.id)
                    or (sl.refund_shift_id is None and sl.shift_id is not None and sl.shift_id != shift.id)):
             continue
         if sl:
-            row(a.user_id, a.session_id)["cash_refunds"] += D(sl.total_amount) if sl.payment_method == "cash" else credit_down_payment(sl)
+            row(a.user_id, a.session_id)["cash_refunds"] += refund_cash_out(sl)
     for e in db.query(Expense).filter(drawer_condition(Expense, shift, start, end), Expense.payment_method == "cash",
                                       Expense.category != "supplier_payment").all():
         if e.recorded_by:

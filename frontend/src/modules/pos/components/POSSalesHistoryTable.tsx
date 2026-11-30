@@ -68,7 +68,7 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
                     <div className="text-[11px] text-slate-400">{formatDate(s.created_at, lang, true)}</div>
                   </td>
                   <td className="px-4 py-3 text-xs">
-                    {s.customer_name || s.customer_name_en || s.customer_name_ar}
+                    {s.customer_name || pick(s.customer_name_en, s.customer_name_ar)}
                     {s.order_type === 'delivery' && (
                       <span className="ms-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
                         {L('توصيل', 'Delivery')}

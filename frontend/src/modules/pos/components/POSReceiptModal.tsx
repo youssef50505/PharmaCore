@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { printPage } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { na } from '@/shared/i18n/na';
 import { SaleRecord } from '@/shared/types';
 import { buildThermalReceiptDocument, getDesktopBridge, isDesktopApp } from '@/shared/lib/desktop';
@@ -192,7 +192,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                 {sale.insurance && (
                   <>
                     <div className="flex justify-between text-sky-800">
-                      <span>{L('تغطية', 'Covered by')} {L(sale.insurance.company_name_ar || sale.insurance.company_name_en, sale.insurance.company_name_en)} (<bdi dir="ltr">{sale.insurance.coverage_pct}%</bdi>)</span>
+                      <span>{L('تغطية', 'Covered by')} {L(sale.insurance.company_name_ar || sale.insurance.company_name_en, sale.insurance.company_name_en)} (<bdi dir="ltr">{formatPct(sale.insurance.coverage_pct, lang)}</bdi>)</span>
                       <span>{money(sale.insurance.company_share)}</span>
                     </div>
                     <div className="flex justify-between font-bold">

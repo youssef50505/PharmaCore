@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
-from app.core.errors import ApiError
+from app.core.errors import ApiError, clean_idempotency_key
 from app.modules.eptts import service as eptts_service
 from app.core.database import WRITE_LOCK
 from app.models import (
@@ -193,7 +193,7 @@ def _replay(db: Session, key: Optional[str], sale_id: Optional[int]) -> Optional
 
 def create_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate, idem_key: Optional[str] = None) -> dict:
     """Give back items of one sale."""
-    key = (idem_key or payload.idempotency_key or "").strip() or None
+    key = clean_idempotency_key(idem_key, payload.idempotency_key)
     with WRITE_LOCK:
         replay = _replay(db, key, sale_id)
         if replay is not None:
@@ -373,7 +373,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         raise ApiError(403, "branch_forbidden", "This is not your branch.")
     can_set_price = has_role(current_user, "admin", "pharmacist")
 
-    key = (idem_key or payload.idempotency_key or "").strip() or None
+    key = clean_idempotency_key(idem_key, payload.idempotency_key)
     with WRITE_LOCK:
         replay = _replay(db, key, None)
         if replay is not None:
@@ -414,7 +414,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 if batch.status in ("disposed", "returned"):
                     # a batch written off or sent back to the supplier stays closed; reactivating it would put destroyed stock on the shelf
                     raise ApiError(400, "batch_unavailable", f"Batch {batch.batch_number} of {med.name_en} was disposed or returned to the supplier. Choose another batch.")
-            elif line.batch_number and line.expiry_date:
+            elif (line.batch_number or "").strip() and line.expiry_date:  # a blank number is no number
                 if line.expiry_date <= clock.today():
                     raise ApiError(400, "batch_expired", f"{med.name_en} is expired, it cannot go back to stock.")
                 batch = MedicineBatch(

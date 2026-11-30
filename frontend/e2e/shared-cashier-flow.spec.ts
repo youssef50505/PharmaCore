@@ -37,7 +37,7 @@ test('cashier flow on a shared device: sell, switch, sell, close shift', async (
       const firstResult = page.locator('div.divide-y > div > button.flex-1').first();
       await expect(firstResult).toBeVisible();  // search is debounced: wait for the result, not for a fixed time
       await firstResult.click();
-      await expect(page.getByText('أصناف الفاتورة (1)')).toBeVisible();
+      await expect(page.getByText('أصناف الفاتورة (١)')).toBeVisible();
       await page.keyboard.press('Escape');
       await page.keyboard.press('F9');
       const toast = page.getByText(/تم إصدار الفاتورة INV-/).first();
