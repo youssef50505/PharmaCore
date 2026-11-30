@@ -28,6 +28,7 @@ import {
   CircleHelp,
   PanelLeftClose,
   PanelLeftOpen,
+  Bike,
 } from 'lucide-react';
 import { AuthUser, PageId } from '@/shared/types';
 
@@ -54,6 +55,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: 'pos', icon: ShoppingCart, labelKey: 'nav_pos' },
       { id: 'shifts', icon: Wallet, labelKey: 'nav_shifts' },
       { id: 'customers', icon: Users, labelKey: 'nav_customers' },
+      { id: 'delivery', icon: Bike, labelKey: 'nav_delivery' },
     ],
   },
   {
