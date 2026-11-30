@@ -22,7 +22,7 @@ Pages are code-split per route (`React.lazy` in App.tsx), so the entry chunk is 
 
 - entry chunk: 110 KB (was 326 KB before splitting, 93 KB after)
 - largest chunk: 130 KB (currently the recharts chart chunk at 97.5 KB, loads only with the reports page)
-- all JS combined: 450 KB (raised from 400 on 2026-11-30; the app had reached 397 KB)
+- all JS combined: 475 KB (raised from 400 to 450, then 475, on 2026-11-30 as ERP module UIs landed)
 
 To change a threshold, edit the constants at the top of `scripts/check-bundle-budget.mjs` and justify the change in the PR.
 ### Visual regression baselines

@@ -27,6 +27,8 @@ export const ShiftsPage: React.FC = () => {
   const [cur, setCur] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [opening, setOpening] = useState('0');
+  const [regId, setRegId] = useState('');
+  const [newDrawer, setNewDrawer] = useState('');
   const [counted, setCounted] = useState('');
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
@@ -131,11 +133,20 @@ export const ShiftsPage: React.FC = () => {
           <div className="font-bold text-sm">{ar ? 'مفيش شفت مفتوح' : 'No shift is open'}</div>
           {cur?.can_open ? (
             <div className="flex items-end gap-3 flex-wrap">
+              {(cur?.registers?.length || 0) > 0 && (
+                <label className="text-xs text-slate-500">
+                  {ar ? 'الدرج (الكاشير)' : 'Drawer (cashier)'}
+                  <select aria-label={ar ? 'الدرج' : 'Drawer'} value={regId} onChange={(e) => setRegId(e.target.value)} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48 bg-white">
+                    {(cur.registers.length > 1 || !regId) && <option value="">{ar ? 'اختار الدرج...' : 'Choose a drawer...'}</option>}
+                    {cur.registers.filter((r: any) => r.is_active).map((r: any) => <option key={r.id} value={String(r.id)}>{r.name}</option>)}
+                  </select>
+                </label>
+              )}
               <label className="text-xs text-slate-500">
                 {ar ? 'الكاش في الدرج عند الفتح (ج.م)' : 'Cash in the drawer at opening (EGP)'}
                 <input max={100000000} inputMode="decimal" type="number" min={0} step="0.01" value={opening} onChange={(e) => setOpening(e.target.value)} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
               </label>
-              <button disabled={busy} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: Number(opening || 0), branch_id: cur?.branch_id, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="max-lg:min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
+              <button disabled={busy || ((cur?.registers?.length || 0) > 1 && !regId)} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: Number(opening || 0), branch_id: cur?.branch_id, register_id: regId ? Number(regId) : undefined, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="max-lg:min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
                 <PlayCircle className="w-4 h-4" />{ar ? 'فتح الشفت' : 'Open shift'}
               </button>
               {staff.length > 0 && (
@@ -158,6 +169,40 @@ export const ShiftsPage: React.FC = () => {
         </div>
       )}
 
+      {(cur?.open_shifts?.length || 0) > 1 && (
+        <div className={`${card} p-4`} data-testid="open-drawers">
+          <div className="text-sm font-bold text-slate-800 mb-2">{ar ? 'الأدراج المفتوحة دلوقتي' : 'Drawers open now'}</div>
+          <ul className="text-xs space-y-1">
+            {cur.open_shifts.map((o: any) => (
+              <li key={o.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
+                <span className="font-bold text-slate-700">{o.register_name || (ar ? 'درج بدون اسم' : 'Unnamed drawer')}</span>
+                <span className="text-slate-500">{o.opened_by ? pick(o.opened_by.en, o.opened_by.ar) : ''} • {fmtDT(o.opened_at)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-[11px] text-slate-500 mt-2">{ar ? 'الفاتورة بتتسجل على الدرج اللي أنت عضو في شفته. لو أكتر من درج مفتوح ومفيش واحد منهم بتاعك، النظام هيطلب منك تحدد.' : 'A sale is recorded on the drawer whose shift you are a member of. With several drawers open and none of them yours, the system asks you to pick.'}</p>
+        </div>
+      )}
+
+      {isOwner && (
+        <div className={`${card} p-4`} data-testid="add-drawer">
+          <div className="text-sm font-bold text-slate-800 mb-1">{ar ? 'أدراج الفرع' : 'Branch drawers'}</div>
+          <p className="text-[11px] text-slate-500 mb-2">
+            {ar ? 'افتح درج لكل كاشير. الفواتير بتتسجل على درج صاحب الشفت، وعدّ آخر اليوم يبقى لكل درج لوحده. الفرع اللي فيه كاشير واحد مش محتاج غير الدرج الافتراضي.'
+              : 'One drawer per cashier. Sales land on the drawer of the person running the shift, and the end-of-day count stays per drawer. A branch with one counter only needs the default drawer.'}
+          </p>
+          <div className="flex items-end gap-2 flex-wrap">
+            <label className="text-xs text-slate-500">
+              {ar ? 'درج جديد (مثلاً: كاشير 2)' : 'New drawer (e.g. Counter 2)'}
+              <input aria-label={ar ? 'اسم الدرج الجديد' : 'New drawer name'} maxLength={60} value={newDrawer} onChange={(e) => setNewDrawer(e.target.value)} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-56" />
+            </label>
+            <button disabled={busy || !newDrawer.trim()} onClick={() => act(() => apiRequest('/api/registers', { method: 'POST', body: JSON.stringify({ name: newDrawer.trim(), branch_id: cur?.branch_id }) }), ar ? 'تمت إضافة الدرج' : 'Drawer added').then(() => setNewDrawer(''))} className="max-lg:min-h-[44px] px-4 py-2 min-h-10 rounded-xl border border-teal-700 text-teal-800 hover:bg-teal-50 disabled:opacity-50 text-xs font-bold cursor-pointer">
+              {ar ? 'إضافة درج' : 'Add drawer'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {shift && (
         <div className={`${card} p-5 space-y-4`}>
           <div className="flex justify-between flex-wrap gap-2">
@@ -165,7 +210,10 @@ export const ShiftsPage: React.FC = () => {
               <div className="font-bold text-sm text-emerald-700">{ar ? 'الشفت مفتوح' : 'Shift is open'}</div>
               <div className="text-xs text-slate-500">{ar ? 'فتحه' : 'Opened by'} {pick(shift.opened_by.en, shift.opened_by.ar)} • {fmtDT(shift.opened_at)}</div>
             </div>
-            <div className="text-xs text-slate-500">{pick(shift.branch_name_en, shift.branch_name_ar)}</div>
+            <div className="text-xs text-slate-500 text-end">
+              {pick(shift.branch_name_en, shift.branch_name_ar)}
+              {shift.register_name ? <span data-testid="shift-drawer" className="ms-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 font-bold">{ar ? 'درج' : 'Drawer'}: {shift.register_name}</span> : null}
+            </div>
           </div>
           {shift.members?.length > 0 && (
             <div className="flex flex-wrap gap-2 text-[11px]">
@@ -389,6 +437,7 @@ export const ShiftsPage: React.FC = () => {
           <div className={`print-area mx-auto w-full ${slip.by_person ? 'a4-slip max-w-3xl' : 'max-w-sm'} bg-white border border-dashed border-slate-300 rounded-lg p-4 text-xs space-y-2 text-slate-800`} dir={ar ? 'rtl' : 'ltr'}>
             <div className="text-center font-extrabold text-sm">{ar ? 'إيصال قفل شفت' : 'Shift closing slip'} #{slip.shift_id}</div>
             <div className="text-center text-slate-500">{pick(slip.branch_name_en, slip.branch_name_ar)}</div>
+            {slip.register_name ? <div className="text-center text-slate-600 font-bold">{ar ? 'الدرج' : 'Drawer'}: {slip.register_name}</div> : null}
             <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
               <div className="flex justify-between"><span>{ar ? 'فتح' : 'Opened'}</span><span>{fmtDT(slip.opened_at)} • {pick(slip.opened_by.en, slip.opened_by.ar)}</span></div>
               <div className="flex justify-between"><span>{ar ? 'قفل' : 'Closed'}</span><span>{fmtDT(slip.closed_at)} • {pick(slip.closed_by.en, slip.closed_by.ar)}</span></div>
