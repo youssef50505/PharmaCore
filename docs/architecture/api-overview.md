@@ -181,7 +181,7 @@
 | `GET /api/reports/vat?month=&branch_id=` | تقرير ضريبة القيمة المضافة الشهري (مبيعات خاضعة، ضريبة محصلة، ضريبة مرتجعات يوم المرتجع، الصافي، صف لكل يوم). ضريبة المشتريات غير مسجلة | admin |
 | `GET /api/ledger/accounts` | دليل الحسابات الثابت (كود، اسم عربي وإنجليزي، نوع) | admin |
 | `GET /api/ledger/journal?date_from=&date_to=&branch_id=` | قيود يومية متوازنة مشتقة من المبيعات والمرتجعات واستلام البضاعة ودفعات الموردين وإشعارات الدائن والمصروفات (قراءة فقط، كل قيد يذكر مصدره) | admin |
-| `GET /api/ledger/trial-balance?date_from=&date_to=&branch_id=` | ميزان المراجعة: مدين ودائن لكل حساب، `balanced`، `net_income`. الأرصدة الافتتاحية تدخل من `/api/ledger/opening-balances` (`opening_balances_recorded`) | admin |
+| `GET /api/ledger/trial-balance?date_from=&date_to=&branch_id=` | ميزان المراجعة: مدين ودائن لكل حساب، `balanced`، `net_income`. الأرصدة الافتتاحية تدخل من `/api/ledger/opening-balances` (`opening_balances_recorded`, `opening_as_of`; `opening_included` is true when they fall inside the period and the view is shop-wide) | admin |
 | `GET /api/ledger/opening-balances` | الأرصدة الافتتاحية المعمول بها (`recorded=false` لو لم تُدخل) | admin |
 | `PUT /api/ledger/opening-balances` | المالك يدخل ما كان عند الصيدلية يوم البداية: `as_of, cash, bank, inventory, payables, note`. كل حفظ نسخة جديدة والقديمة تبقى | admin |
 | `GET /api/ledger/balance-sheet?as_of=` | الميزانية في يوم (الافتراضي اليوم) للمحل كله: أصول، التزامات (الموردين وضريبة القيمة المضافة)، حقوق ملكية (افتتاحي + ربح منذ البداية)، `balanced` | admin |
