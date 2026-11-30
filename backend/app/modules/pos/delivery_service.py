@@ -142,6 +142,22 @@ def deliver(db: Session, sale_id: int, collected: Optional[float], note: str, cu
         if sale.delivery_status != "out_for_delivery":
             raise ApiError(409, "delivery_state_invalid", "الطلب لازم يكون خارج للتوصيل.")
         amount = money_round(D(collected)) if collected is not None else expected_cash(sale)
+        if sale.cash_at_door:
+            due = expected_cash(sale)
+            if amount < due:
+                # money the customer did not hand over must not vanish: it becomes the customer's debt
+                if not sale.customer_id:
+                    raise ApiError(409, "delivery_shortfall_needs_customer",
+                                   "The driver collected less than the bill and this order has no customer to carry the difference. "
+                                   "Add a customer to the order or take the full amount.")
+                from app.models import Customer
+                short = money_round(due - amount)
+                cust = db.get(Customer, sale.customer_id)
+                if cust is not None and short > 0:
+                    cust.debt_balance = money_float(D(cust.debt_balance) + short)
+                    log_audit(db, "DELIVERY_SHORTFALL", "sale", str(sale.id),
+                              f"Invoice {sale.invoice_number}: {money_float(short):.2f} EGP short at the door, added to the customer's debt",
+                              user=current_user, severity="warning")
         sale.delivery_status = "delivered"
         sale.delivered_at = clock.now()
         sale.delivery_collected = money_float(amount)

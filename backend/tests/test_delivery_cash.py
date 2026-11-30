@@ -156,6 +156,33 @@ class DeliveryCashTests(unittest.TestCase):
         self.assertEqual(200, self.post(sale_id, "remit", amount=total).status_code)
         self.assertEqual(200, self.c.post(f"/api/sales/{sale_id}/refund", headers=self.h["admin"]).status_code)
 
+    def test_a_short_collection_at_the_door_becomes_the_customers_debt(self):
+        sale = self.order(customer=True)
+        sale_id = sale.json()["id"]
+        total = float(sale.json()["total_amount"])
+        self.post(sale_id, "start")
+        short = round(total - 10, 2)
+        delivered = self.post(sale_id, "deliver", collected_amount=short)
+        self.assertEqual(200, delivered.status_code, delivered.text)
+        db = SessionLocal()
+        try:
+            debt = float(db.query(Customer).filter(Customer.id == self.customer_id).first().debt_balance or 0)
+        finally:
+            db.close()
+        self.assertAlmostEqual(10.0, debt, places=2)  # the money the customer did not hand over is not lost
+        self.assertAlmostEqual(short, float(delivered.json()["delivery_unremitted"]), places=2)
+
+    def test_a_short_collection_without_a_customer_is_refused(self):
+        sale = self.order()
+        sale_id = sale.json()["id"]
+        total = float(sale.json()["total_amount"])
+        self.post(sale_id, "start")
+        refused = self.post(sale_id, "deliver", collected_amount=round(total - 10, 2))
+        self.assertEqual(409, refused.status_code, refused.text)
+        self.assertEqual("delivery_shortfall_needs_customer", refused.json()["code"])
+        # the full amount still goes through
+        self.assertEqual(200, self.post(sale_id, "deliver", collected_amount=total).status_code)
+
     def test_a_retried_handover_is_not_taken_twice(self):
         sale = self.order(customer=True)
         sale_id = sale.json()["id"]
