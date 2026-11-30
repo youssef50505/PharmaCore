@@ -134,22 +134,34 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
         "branches": branches_out,
         "payment_methods": [{"method": k, "amount": money_float(v)} for k, v in payment_breakdown.items()],
         "expense_categories": [{"category": k, "amount": money_float(v)} for k, v in expense_breakdown.items()],
-        "expenses": [
-            {
-                "id": e.id,
-                "branch_id": e.branch_id,
-                "branch_name_en": e.branch.name_en if e.branch else "",
-                "category": e.category,
-                "description": e.description,
-                "amount": e.amount,
-                "payment_method": e.payment_method,
-                "expense_date": e.expense_date.isoformat(),
-                "reference_no": e.reference_no,
-                "etag": expense_etag(e),
-            }
-            for e in expenses[:100]
-        ],
+        "expenses": [_expense_row(e) for e in expenses[:100]],  # the page shows the newest 100
+        "expenses_count": len(expenses),  # how many the period has in all (the full list: GET /api/finance/expenses)
     }
+
+
+def _expense_row(e: Expense) -> dict:
+    return {
+        "id": e.id,
+        "branch_id": e.branch_id,
+        "branch_name_en": e.branch.name_en if e.branch else "",
+        "category": e.category,
+        "description": e.description,
+        "amount": e.amount,
+        "payment_method": e.payment_method,
+        "expense_date": e.expense_date.isoformat(),
+        "reference_no": e.reference_no,
+        "etag": expense_etag(e),
+    }
+
+
+def list_expenses(db: Session, branch_id: Optional[int], days: int, date_from: Optional[date], date_to: Optional[date]) -> dict:
+    """Every expense of the period (same filters as the summary, newest first): the CSV export needs them all."""
+    start, end = report_period(days, date_from, date_to)
+    q = db.query(Expense).filter(Expense.expense_date >= start, Expense.expense_date <= end, Expense.category != "supplier_payment")
+    if branch_id:
+        q = q.filter(Expense.branch_id == branch_id)
+    rows = q.order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
+    return {"expenses": [_expense_row(e) for e in rows], "count": len(rows)}
 
 
 def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional[int] = None) -> None:
