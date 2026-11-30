@@ -211,8 +211,13 @@ def _sync_delivery_staff(db: Session) -> None:
         db.commit()
 
 
-def list_drivers(db: Session) -> list:
+def sync_drivers(db: Session) -> list:
+    """Explicit refresh of the driver rows from the delivery staff. Kept off the GET so a read never writes."""
     _sync_delivery_staff(db)
+    return list_drivers(db)
+
+
+def list_drivers(db: Session) -> list:
     return [_driver_out(d) for d in db.query(Driver).order_by(Driver.is_active.desc(), Driver.name.asc()).all()]
 
 

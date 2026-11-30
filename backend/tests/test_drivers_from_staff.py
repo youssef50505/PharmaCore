@@ -33,6 +33,7 @@ class DriversFromStaffTests(unittest.TestCase):
         engine.dispose()
 
     def drivers(self):
+        self.assertEqual(self.c.post("/api/drivers/sync", headers=self.h).status_code, 200)
         r = self.c.get("/api/drivers", headers=self.h)
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
@@ -63,6 +64,13 @@ class DriversFromStaffTests(unittest.TestCase):
             ph = db.get(User, uid).phone
         self.assertFalse([d for d in after if d["phone"] == ph and d["is_active"]])
         self.assertTrue([d for d in after if d["name"] == "Hand added" and d["is_active"]])
+
+    def test_get_drivers_does_not_write(self):
+        with SessionLocal() as db:
+            before = db.query(Driver).count()
+        self.c.get("/api/drivers", headers=self.h)
+        with SessionLocal() as db:
+            self.assertEqual(db.query(Driver).count(), before)
 
 
 if __name__ == "__main__":
