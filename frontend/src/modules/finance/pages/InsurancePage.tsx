@@ -28,8 +28,10 @@ export const InsurancePage: React.FC = () => {
   const [stmtTick, setStmtTick] = useState(0);
   const [stmtId, setStmtId] = useState<number | null>(null);
   const [pay, setPay] = useState(EMPTY_PAY);
-  // One key per exact payment: a retry after a dropped answer replays it instead of recording the money twice
-  const payKey = useRef<{ sig: string; key: string } | null>(null);
+  // One key per exact payment (company + body): a retry after a dropped answer replays it instead of
+  // recording the money twice. A map, not one slot: an uncertain payment on company A must survive the
+  // user opening company B and coming back, so its key is never displaced by another company's key.
+  const payKeys = useRef<Record<string, string>>({});
 
   useEffect(() => {
     let alive = true;
@@ -81,9 +83,9 @@ export const InsurancePage: React.FC = () => {
       try {
         const body = JSON.stringify({ amount, method: pay.method, reference: pay.reference.trim(), note: pay.note.trim() });
         const sig = `${stmtId}:${body}`;
-        if (payKey.current?.sig !== sig) payKey.current = { sig, key: `settle-${stmtId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
-        await apiRequest(`/api/insurance/companies/${stmtId}/settlements`, { method: 'POST', headers: { 'Idempotency-Key': payKey.current.key }, body });
-        payKey.current = null;
+        payKeys.current[sig] ||= `settle-${stmtId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        await apiRequest(`/api/insurance/companies/${stmtId}/settlements`, { method: 'POST', headers: { 'Idempotency-Key': payKeys.current[sig] }, body });
+        delete payKeys.current[sig]; // confirmed: the next genuinely new payment mints a fresh key
         notify(pick('Payment recorded', 'تم تسجيل الدفعة'));
         setPay(EMPTY_PAY); setStmtTick((t) => t + 1);
       } catch (e2: any) { notify(e2.message, 'error'); }

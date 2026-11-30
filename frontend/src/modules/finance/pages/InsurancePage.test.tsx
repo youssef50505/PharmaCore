@@ -170,6 +170,41 @@ describe('InsurancePage', () => {
     expect(keyB).not.toBe(keyA);
   });
 
+  it('keeps a dropped payment key while visiting another company, and replays it on return', async () => {
+    const writes = setup([CO, CO2]);
+    const statementBtns = await screen.findAllByRole('button', { name: 'Statement' });
+    await userEvent.click(statementBtns[0]);
+    await screen.findByText('INV-7');
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    // company 5: the request may have committed but the answer is lost - indistinguishable on the client
+    const f = globalThis.fetch as any;
+    const orig = f.getMockImplementation();
+    f.mockImplementation((url: string, init?: any) => {
+      if (init?.method === 'POST' && url.includes('/settlements')) { writes.push({ url, method: init.method, body: JSON.parse(init.body), headers: init.headers }); return Promise.reject(new Error('response lost')); }
+      return orig(url, init);
+    });
+    fireEvent.change(await screen.findByLabelText('Amount received'), { target: { value: '100' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Record payment' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    const keyA = String(new Headers(writes[0].headers).get('Idempotency-Key'));
+    // company 6: its own successful payment mints and clears its own key, leaving company 5's untouched
+    f.mockImplementation(orig);
+    await userEvent.click(statementBtns[1]);
+    await screen.findByRole('heading', { name: 'Nile' });
+    fireEvent.change(await screen.findByLabelText('Amount received'), { target: { value: '40' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Record payment' }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(String(new Headers(writes[1].headers).get('Idempotency-Key'))).toMatch(/^settle-6-/);
+    // back to company 5: retrying the original payment replays the ORIGINAL key, never a fresh one
+    await userEvent.click(statementBtns[0]);
+    await screen.findByText('INV-7');
+    fireEvent.change(await screen.findByLabelText('Amount received'), { target: { value: '100' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Record payment' }));
+    await waitFor(() => expect(writes).toHaveLength(3));
+    expect(writes[2].url).toContain('/api/insurance/companies/5/settlements');
+    expect(String(new Headers(writes[2].headers).get('Idempotency-Key'))).toBe(keyA);
+  });
+
   it('a late statement response cannot overwrite the newly selected company', async () => {
     setup([CO, CO2]);
     const f = globalThis.fetch as any;
