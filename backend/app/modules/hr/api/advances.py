@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
+from app.core import clock
 from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK, get_db
 from app.shared.dedupe import pg_serialize
@@ -184,6 +185,8 @@ def cancel_advance(advance_id: int, payload: CancelIn, request: Request, db: Ses
 @router.post("/api/advances/settle")
 def settle_month(payload: SettleIn, request: Request, db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
     """After the month's payroll is final: mark that month's due installments paid. Fully repaid advances become settled."""
+    if payload.period > clock.today().strftime("%Y-%m"):
+        raise ApiError(400, "advance_settle_future_month", "A month that has not started yet cannot be settled.")
     with WRITE_LOCK:
         pg_serialize(db, "advances-write")
         total = D(0)
