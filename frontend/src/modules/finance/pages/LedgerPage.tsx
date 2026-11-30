@@ -8,7 +8,7 @@ import { SkeletonList } from '@/shared/ui/Skeleton';
 type Tab = 'cash' | 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'accounts';
 
 interface TbRow { code: string; name_en: string; name_ar: string; type: string; debit: number; credit: number; balance: number }
-interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: number; balanced: boolean; net_income: number; opening_balances_recorded: boolean }
+interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: number; balanced: boolean; net_income: number; opening_balances_recorded: boolean; opening_as_of?: string | null; opening_included?: boolean }
 interface CashFlow { opening_known: boolean; opening: number; lines: { source: string; inflow: number; outflow: number; net: number }[]; net_change: number; closing: number }
 interface JournalEntry { date: string; source: string; memo: string; lines: { account: string; debit: number; credit: number }[] }
 interface BsRow { code: string; name_en: string; name_ar: string; amount: number }
@@ -42,8 +42,6 @@ export const LedgerPage: React.FC = () => {
   const [tb, setTb] = useState<TrialBalance | null>(null);
   const [entries, setEntries] = useState<JournalEntry[] | null>(null);
   const [accounts, setAccounts] = useState<Account[] | null>(null);
-  // the trial balance endpoint always says opening_balances_recorded is false, so ask the opening-balances endpoint
-  const [openingRecorded, setOpeningRecorded] = useState(false);
   const [cf, setCf] = useState<CashFlow | null>(null);
   const [bs, setBs] = useState<BalanceSheet | null>(null);
   const [asOf, setAsOf] = useState(iso(new Date()));
@@ -77,7 +75,6 @@ export const LedgerPage: React.FC = () => {
         if (tab === 'cash') setCf(await apiRequest(`/api/ledger/cash-flow?${qs}`, { signal }));
         if (tab === 'trial') {
           setTb(await apiRequest(`/api/ledger/trial-balance?${qs}`, { signal }));
-          try { setOpeningRecorded(!!(await apiRequest<Opening>('/api/ledger/opening-balances', { signal })).recorded); } catch (e: any) { if (e?.name === 'AbortError') throw e; }
         }
         if (tab === 'journal') setEntries((await apiRequest(`/api/ledger/journal?${qs}`, { signal })).entries);
         if (tab === 'balance') setBs(await apiRequest(`/api/ledger/balance-sheet?as_of=${asOf}`, { signal }));
@@ -202,9 +199,14 @@ export const LedgerPage: React.FC = () => {
           )}
           {tab === 'trial' && tb && (
             <div className="space-y-3">
-              {!tb.opening_balances_recorded && !openingRecorded && (
+              {!tb.opening_balances_recorded && (
                 <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
                   {pick('Opening balances are not recorded: cash, bank and inventory show only what moved in this period.', 'الأرصدة الافتتاحية غير مسجلة: الخزنة والبنك والمخزون بتعرض حركة الفترة بس.')}
+                </p>
+              )}
+              {tb.opening_balances_recorded && tb.opening_included === false && (
+                <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                  {pick('Amounts show this period\'s movement only: the opening balances are not part of this view.', 'المبالغ بتعرض حركة الفترة بس: الأرصدة الافتتاحية مش داخلة في العرض ده.')}
                 </p>
               )}
               {tb.accounts.length === 0 ? (
