@@ -39,6 +39,16 @@ describe('InsurancePage', () => {
     expect(writes[0]).toMatchObject({ method: 'POST', body: { name_en: 'Axa', default_coverage_pct: 70, kind: 'insurer' } });
   });
 
+  it('takes Arabic-Indic digits in the coverage field', async () => {
+    const writes = setup();
+    await screen.findByText('MedLife');
+    await userEvent.type(screen.getByLabelText('Name (English)'), 'Axa');
+    fireEvent.change(screen.getByLabelText('Default coverage %'), { target: { value: '٧٥' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Add company' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].body).toMatchObject({ default_coverage_pct: 75 });
+  });
+
   it('shows the statement and records a payment only up to what is owed, after a confirm', async () => {
     const writes = setup();
     await userEvent.click(await screen.findByRole('button', { name: 'Statement' }));
@@ -56,5 +66,16 @@ describe('InsurancePage', () => {
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].url).toContain('/api/insurance/companies/5/settlements');
     expect(writes[0].body).toMatchObject({ amount: 100, method: 'bank' });
+  });
+
+  it('takes Arabic-Indic digits in the payment amount', async () => {
+    const writes = setup();
+    await userEvent.click(await screen.findByRole('button', { name: 'Statement' }));
+    await screen.findByText('INV-7');
+    fireEvent.change(screen.getByLabelText('Amount received'), { target: { value: '١٠٠' } });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Record payment' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].body).toMatchObject({ amount: 100 });
   });
 });

@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { parseMoney } from '@/shared/lib/countInput';
+import { formatDate } from '@/shared/i18n/i18n';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 
@@ -13,7 +15,7 @@ const EMPTY = { name_en: '', name_ar: '', kind: 'insurer' as 'insurer' | 'compan
 
 /** Insurance and company accounts (owner): who covers what, what each company still owes, and the money received. */
 export const InsurancePage: React.FC = () => {
-  const { pick, money, notify } = useApp();
+  const { pick, money, notify, lang } = useApp();
   const guard = useSubmitGuard();
   const [companies, setCompanies] = useState<Company[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,8 +50,8 @@ export const InsurancePage: React.FC = () => {
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
-      const pct = Number(form.default_coverage_pct);
-      if (!form.name_en.trim() || !(pct >= 0 && pct <= 100)) { notify(pick('Type the company name and a coverage between 0 and 100.', 'اكتب اسم الشركة ونسبة تغطية بين 0 و100.'), 'error'); return; }
+      const pct = parseMoney(form.default_coverage_pct);
+      if (!form.name_en.trim() || pct == null || !(pct >= 0 && pct <= 100)) { notify(pick('Type the company name and a coverage between 0 and 100.', 'اكتب اسم الشركة ونسبة تغطية بين 0 و100.'), 'error'); return; }
       const body = { ...form, name_en: form.name_en.trim(), name_ar: form.name_ar.trim(), default_coverage_pct: pct, is_active: true };
       try {
         await apiRequest(editId ? `/api/insurance/companies/${editId}` : '/api/insurance/companies', { method: editId ? 'PUT' : 'POST', body: JSON.stringify(body) });
@@ -67,7 +69,7 @@ export const InsurancePage: React.FC = () => {
   const settle = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
-      const amount = Number(pay.amount);
+      const amount = parseMoney(pay.amount) ?? NaN;
       if (!(amount > 0)) { notify(pick('Type the amount received.', 'اكتب المبلغ المستلم.'), 'error'); return; }
       if (amount > (stmt?.totals.outstanding ?? 0) + 0.005) { notify(pick('That is more than the company owes.', 'المبلغ أكبر من المستحق على الشركة.'), 'error'); return; }
       if (!window.confirm(pick(`Record ${money(amount)} received from ${stmt?.company.name_en}? It is applied to the oldest open claims first.`, `تسجيل استلام ${money(amount)} من ${stmt?.company.name_ar || stmt?.company.name_en}؟ بيتخصم من أقدم المطالبات الأول.`))) return;
@@ -82,7 +84,8 @@ export const InsurancePage: React.FC = () => {
   const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
   const td = 'px-3 py-2.5 text-xs tabular-nums';
   const inp = 'block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
-  const day = (s: string | null) => (s ? s.slice(0, 10) : '');
+  const day = (s: string | null) => (s ? formatDate(s, lang) : '');
+  const methodName = (m: string) => (m === 'bank' ? pick('Bank transfer', 'تحويل بنكي') : m === 'cash' ? pick('Cash', 'كاش') : m === 'cheque' ? pick('Cheque', 'شيك') : m);
   const kind = (k: string) => (k === 'insurer' ? pick('Insurer', 'شركة تأمين') : pick('Company', 'شركة متعاقدة'));
   return (
     <div className="space-y-4">
@@ -94,7 +97,7 @@ export const InsurancePage: React.FC = () => {
           <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as 'insurer' | 'company' })} className={inp}>
             <option value="insurer">{kind('insurer')}</option><option value="company">{kind('company')}</option>
           </select></label>
-        <label className="text-xs text-slate-600">{pick('Default coverage %', 'نسبة التغطية %')}<input type="number" min={0} max={100} value={form.default_coverage_pct} onChange={(e) => setForm({ ...form, default_coverage_pct: e.target.value })} className={inp} /></label>
+        <label className="text-xs text-slate-600">{pick('Default coverage %', 'نسبة التغطية %')}<input type="text" inputMode="decimal" value={form.default_coverage_pct} onChange={(e) => setForm({ ...form, default_coverage_pct: e.target.value })} className={inp} /></label>
         <label className="text-xs text-slate-600">{pick('Phone', 'التليفون')}<input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className={inp} dir="ltr" /></label>
         <label className="text-xs text-slate-600">{pick('Contact person', 'المسؤول')}<input value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} className={inp} /></label>
         <label className="text-xs text-slate-600 md:col-span-1">{pick('Notes', 'ملاحظات')}<input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={inp} /></label>
@@ -158,7 +161,7 @@ export const InsurancePage: React.FC = () => {
             </table></div>
           )}
           <form onSubmit={settle} className="grid gap-2 md:grid-cols-5 items-end border-t border-slate-100 pt-3">
-            <label className="text-xs text-slate-600">{pick('Amount received', 'المبلغ المستلم')}<input type="number" min={0} step="0.01" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} className={inp} /></label>
+            <label className="text-xs text-slate-600">{pick('Amount received', 'المبلغ المستلم')}<input type="text" inputMode="decimal" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} className={inp} /></label>
             <label className="text-xs text-slate-600">{pick('Method', 'الطريقة')}
               <select value={pay.method} onChange={(e) => setPay({ ...pay, method: e.target.value })} className={inp}>
                 <option value="bank">{pick('Bank transfer', 'تحويل بنكي')}</option><option value="cash">{pick('Cash', 'كاش')}</option><option value="cheque">{pick('Cheque', 'شيك')}</option>
@@ -172,7 +175,7 @@ export const InsurancePage: React.FC = () => {
               <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Payments received', 'الدفعات المستلمة')}</h3>
               <table className="w-full"><tbody>
                 {stmt.settlements.map((s) => (
-                  <tr key={s.id}><td className={`${td} whitespace-nowrap`}>{day(s.created_at)}</td><td className={`${td} font-bold`}>{money(s.amount)}</td><td className={td}>{s.method}</td><td className={td}>{s.reference}</td><td className="px-3 py-2.5 text-xs">{s.note}</td></tr>
+                  <tr key={s.id}><td className={`${td} whitespace-nowrap`}>{day(s.created_at)}</td><td className={`${td} font-bold`}>{money(s.amount)}</td><td className={td}>{methodName(s.method)}</td><td className={td}>{s.reference}</td><td className="px-3 py-2.5 text-xs">{s.note}</td></tr>
                 ))}
               </tbody></table>
             </div>
