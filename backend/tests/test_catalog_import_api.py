@@ -49,12 +49,16 @@ class CatalogImportApiTests(unittest.TestCase):
     @staticmethod
     def _empty_catalog():
         """The seed brings demo medicines with stock and sales; these tests need a catalog that starts empty."""
+        tables = [t.name for t in Base.metadata.sorted_tables if "medicine_id" in t.c]
+        if engine.dialect.name == "postgresql":
+            with engine.begin() as conn:  # CASCADE follows the foreign keys, so the delete order does not matter
+                conn.exec_driver_sql("TRUNCATE TABLE medicines RESTART IDENTITY CASCADE")
+            return
         raw = engine.raw_connection()
         try:
             raw.execute("PRAGMA foreign_keys=OFF")
-            for table in Base.metadata.sorted_tables:
-                if "medicine_id" in table.c:
-                    raw.execute(f'DELETE FROM "{table.name}"')
+            for name in tables:
+                raw.execute(f'DELETE FROM "{name}"')
             raw.execute("DELETE FROM medicines")
             raw.commit()
             raw.execute("PRAGMA foreign_keys=ON")
