@@ -81,8 +81,8 @@ export const StockLedgerPage: React.FC = () => {
                     <tr key={r.medicine_id ?? i}>
                       <td className="px-2 py-2 text-xs font-medium">{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
                       <td className={td}>{r.opening}</td>
-                      {KINDS.map(([k]) => <td key={k} className={`${td} ${r[k] < 0 ? 'text-rose-700' : r[k] > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>{r[k] ? fmt(r[k]) : '0'}</td>)}
-                      <td className={`${td} font-bold`}>{r.closing}</td>
+                      {KINDS.map(([k]) => <td key={k} className={`${td} ${r[k] < 0 ? 'text-rose-700' : r[k] > 0 ? 'text-emerald-700' : 'text-slate-400'}`}><bdi dir="ltr">{r[k] ? fmt(r[k]) : '0'}</bdi></td>)}
+                      <td className={`${td} font-bold`}><bdi dir="ltr">{r.closing}</bdi></td>
                       <td className={td}>
                         {r.on_hand_now ?? ''}
                         {r.difference ? <span role="img" aria-label={pick('Does not match the ledger', 'مش مطابق للكارت')} className="ms-1 text-rose-700 font-bold" title={pick(`Differs by ${r.difference}`, `فرق ${r.difference}`)}>!</span> : null}
@@ -99,6 +99,7 @@ export const StockLedgerPage: React.FC = () => {
                 </tr></tfoot>
               </table>
             </div>
+            <p className="text-xs text-slate-500"><span className="font-bold text-rose-700">!</span> {pick('The ledger closing does not match what is on the shelf now. Stock that was loaded without a movement record causes this.', 'رصيد الكارت مش مطابق للموجود فعلا دلوقتي. السبب غالبا مخزون اتحمل من غير تسجيل حركة.')}</p>
             <div className="flex items-center justify-between text-xs text-slate-600">
               <span>{pick(`${data.total} medicines`, `${data.total} دواء`)}</span>
               <span className="space-x-2 rtl:space-x-reverse">
