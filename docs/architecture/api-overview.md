@@ -338,6 +338,7 @@
 | `register_not_found` | No such cash drawer in this branch (404). |
 | `register_inactive` | This cash drawer is deactivated (400). |
 | `register_forbidden` | Only the owner can add a cash drawer (403). |
+| `shift_not_open` | The named drawer has no open shift in this branch (400). |
 | `register_name_required` | The new cash drawer needs a name (400). |
 | `register_name_taken` | A cash drawer with that name already exists in this branch (409). |
 | `shift_open_forbidden` | The role may not open a shift (403). |

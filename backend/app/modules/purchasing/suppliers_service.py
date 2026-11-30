@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
+from app.modules.pos.shift_lifecycle import open_drawer_or_none
 from app.core import clock
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
@@ -393,8 +394,11 @@ def record_supplier_payment(payload: SupplierPaymentIn, db: Session, current_use
             pay_branch = main_b.id if main_b else None
         if pay_branch is not None and not db.query(Branch.id).filter(Branch.id == pay_branch).first():
             raise ApiError(404, "branch_not_found", "Branch not found.")
+        pay_drawer = open_drawer_or_none(db, pay_branch, current_user) \
+            if payload.payment_method == "cash" and pay_branch is not None else None
         pay = SupplierPayment(
             branch_id=pay_branch,
+            shift_id=pay_drawer.id if pay_drawer else None,
             supplier_id=payload.supplier_id,
             purchase_order_id=payload.purchase_order_id,
             amount=money_float(amt),

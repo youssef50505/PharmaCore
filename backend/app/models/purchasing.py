@@ -120,6 +120,7 @@ class SupplierPayment(Base):
     paid_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True, index=True)  # drawer the cash came from
+    shift_id = Column(Integer, nullable=True, index=True)  # which drawer (NULL on rows written before drawers existed)
     paid_at = Column(DateTime, default=local_now)
 
     supplier = relationship("Supplier")

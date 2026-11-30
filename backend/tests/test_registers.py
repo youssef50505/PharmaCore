@@ -164,6 +164,35 @@ class RegisterTests(unittest.TestCase):
         self.assertAlmostEqual(closed[first_shift["id"]]["difference"], 0.0, places=2)
         self.assertAlmostEqual(closed[second_shift["id"]]["difference"], 0.0, places=2)
 
+    def test_cash_expense_leaves_one_drawer_only(self):
+        self.reset()
+        main = self.registers()["Main"]["id"]
+        second = self.call("admin", "POST", "/api/registers", {"name": "Counter 4"}).json()["id"]
+        first_shift = self.call("shift_manager", "POST", "/api/shifts/open",
+                                {"opening_cash": 100, "register_id": main,
+                                 "member_ids": [self.uid["cashier"]]}).json()
+        second_shift = self.call("pharmacist", "POST", "/api/shifts/open",
+                                 {"opening_cash": 200, "register_id": second}).json()
+        sale = self.cash_sale("cashier")
+        # the owner records 10 EGP of cash paid out of the second drawer
+        exp = {"branch_id": self.branch, "category": "other", "description": "Cleaning", "amount": 10,
+               "payment_method": "cash", "shift_id": second_shift["id"]}
+        r = self.call("admin", "POST", "/api/finance/expenses", exp)
+        self.assertEqual(r.status_code, 200, r.text)
+        # a drawer that is not open cannot be named
+        bad = dict(exp, shift_id=999999, description="Cleaning two")
+        self.assertEqual(self.call("admin", "POST", "/api/finance/expenses", bad).status_code, 400)
+
+        self.assertEqual(self.call("shift_manager", "POST", f"/api/shifts/{first_shift['id']}/close",
+                                   {"counted_cash": 100 + sale["total_amount"]}).status_code, 200)
+        self.assertEqual(self.call("pharmacist", "POST", f"/api/shifts/{second_shift['id']}/close",
+                                   {"counted_cash": 190}).status_code, 200)
+        closed = {s["id"]: s for s in self.call("admin", "GET", "/api/shifts").json()}
+        self.assertAlmostEqual(closed[first_shift["id"]]["expected_cash"], 100 + sale["total_amount"], places=2)
+        self.assertAlmostEqual(closed[first_shift["id"]]["difference"], 0.0, places=2)
+        self.assertAlmostEqual(closed[second_shift["id"]]["expected_cash"], 190.0, places=2)
+        self.assertAlmostEqual(closed[second_shift["id"]]["difference"], 0.0, places=2)
+
     def test_sale_without_a_drawer_of_his_own_is_refused(self):
         self.reset()
         main = self.registers()["Main"]["id"]

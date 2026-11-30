@@ -22,7 +22,7 @@ from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import D, money_float, money_round
 from app.modules.pos.shift_read_model import (
     CASH_OUT_CATEGORIES, cash_outs, cash_out_threshold,
-    cash_out_requests_out,
+    cash_out_requests_out, drawer_condition,
 )
 from app.modules.pos.schemas import CashOutDecision, CashOutReject, ShiftCashOut
 
@@ -64,8 +64,9 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
         already = Decimal("0")
         if limit > 0 and not can_see_expected_cash(current_user):
             already = sum((D(e.amount) for e in db.query(Expense).filter(
-                Expense.branch_id == shift.branch_id, Expense.recorded_by == current_user.id, Expense.payment_method == "cash",
-                Expense.category != "supplier_payment", Expense.created_at >= shift.opened_at).all()), Decimal("0"))
+                drawer_condition(Expense, shift, shift.opened_at, shift.closed_at or clock.now()),
+                Expense.recorded_by == current_user.id, Expense.payment_method == "cash",
+                Expense.category != "supplier_payment").all()), Decimal("0"))
             already += sum((D(r.amount) for r in db.query(CashOutRequest).filter(
                 CashOutRequest.shift_id == shift.id, CashOutRequest.requested_by == current_user.id,
                 CashOutRequest.status == "pending").all()), Decimal("0"))
@@ -90,9 +91,10 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
             db.commit()
             return {"pending": True, "request_id": req.id, "amount": req.amount, "threshold": money_float(limit),
                     "cash_outs": cash_outs(db, shift), "requests": cash_out_requests_out(db, shift, current_user)}
-        exp = Expense(branch_id=shift.branch_id, category=payload.category, description=payload.description.strip(),
-                      amount=money_float(amount), payment_method="cash", reference_no=payload.reference_no.strip(),
-                      recorded_by=current_user.id, session_id=current_session_id(), created_at=clock.now())
+        exp = Expense(branch_id=shift.branch_id, shift_id=shift.id, category=payload.category,
+                      description=payload.description.strip(), amount=money_float(amount), payment_method="cash",
+                      reference_no=payload.reference_no.strip(), recorded_by=current_user.id,
+                      session_id=current_session_id(), created_at=clock.now())
         db.add(exp)
         db.flush()
         log_audit(db, "SHIFT_CASH_OUT", "expense", str(exp.id),
@@ -115,6 +117,8 @@ def shift_cash_out_void(db: Session, current_user: User, shift_id: int, expense_
             raise ApiError(403, "cash_out_cancel_forbidden", "Only the person who recorded it or the owner can cancel it.")
         if exp.category == "supplier_payment" or exp.payment_method != "cash" or exp.created_at < shift.opened_at:
             raise ApiError(400, "cash_out_not_in_shift", "This record does not belong to the open shift.")
+        if exp.shift_id is not None and exp.shift_id != shift.id:
+            raise ApiError(400, "cash_out_not_in_shift", "This record belongs to another drawer.")
         log_audit(db, "SHIFT_CASH_OUT_VOIDED", "expense", str(exp.id), f"Shift {shift.id}: {exp.description} {exp.amount:.2f} EGP",
                   user=current_user, severity="warning")
         # an approved request must not keep pointing at a payment that no longer exists
@@ -143,9 +147,9 @@ def approve_cash_out(db: Session, current_user: User, request_id: int, payload: 
         shift = db.query(Shift).filter(Shift.id == req.shift_id).with_for_update().first()
         if not shift or shift.status != "open":
             raise ApiError(400, "shift_closed", "The shift is closed, the request can not be approved.")
-        exp = Expense(branch_id=req.branch_id, category=req.category, description=req.description, amount=req.amount,
-                      payment_method="cash", reference_no=req.reference_no or "", recorded_by=req.requested_by,
-                      session_id=req.session_id, created_at=clock.now())
+        exp = Expense(branch_id=req.branch_id, shift_id=req.shift_id, category=req.category, description=req.description,
+                      amount=req.amount, payment_method="cash", reference_no=req.reference_no or "",
+                      recorded_by=req.requested_by, session_id=req.session_id, created_at=clock.now())
         db.add(exp)
         db.flush()
         req.status, req.decided_by, req.decided_at, req.expense_id = "approved", current_user.id, clock.now(), exp.id

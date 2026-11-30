@@ -30,6 +30,7 @@ class Expense(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    shift_id = Column(Integer, nullable=True, index=True)  # the drawer the cash came out of (NULL: not tied to a drawer)
     category = Column(String(60), nullable=False)
     description = Column(String(255), nullable=False)
     amount = Column(Money, nullable=False)

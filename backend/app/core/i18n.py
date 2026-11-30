@@ -58,6 +58,8 @@ EXACT: dict[str, str] = {
     "This drawer is deactivated.": "الدرج ده موقوف.",
     "Only the owner can add a cash drawer.": "بس المالك يقدر يضيف درج كاش.",
     "Give the drawer a name.": "ادّي الدرج اسم.",
+    "That drawer has no open shift in this branch.": "الدرج ده مفيش عليه شفت مفتوح في الفرع.",
+    "This record belongs to another drawer.": "السجل ده تابع لدرج تاني.",
     "Open a shift for this branch before recording a sale.": "افتح شفت للفرع ده قبل ما تسجل بيع.",
     "A member of this shift is already in another open shift.": "في عضو من الشفت ده موجود في شفت مفتوح تاني.",
     "Only the owner, shift manager or pharmacist opens a shift.": "بس المالك أو مدير الشفت أو الدكتور الصيدلي يقدروا يفتحوا شفت.",

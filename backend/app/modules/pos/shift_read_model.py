@@ -56,7 +56,7 @@ def shift_window(shift: Shift, start=None):
     return (start or shift.opened_at), (shift.closed_at or clock.now())
 
 
-def drawer_condition(model, shift: Shift, start, end):
+def drawer_condition(model, shift: Shift, start, end, time_col=None):
     """Rows whose money moved through this drawer.
 
     A row tagged with the shift belongs to it, provided it happened while the shift was open (a tag can never
@@ -65,11 +65,11 @@ def drawer_condition(model, shift: Shift, start, end):
     how it was counted then, so an old closed shift still reports the figures it was closed on.
     """
     shift_end = shift.closed_at or clock.now()
+    ts = time_col if time_col is not None else model.created_at
     return and_(
         model.branch_id == shift.branch_id,
-        or_(and_(model.shift_id == shift.id,
-                 model.created_at >= shift.opened_at, model.created_at <= shift_end),
-            and_(model.shift_id.is_(None), model.created_at >= start, model.created_at <= end)),
+        or_(and_(model.shift_id == shift.id, ts >= shift.opened_at, ts <= shift_end),
+            and_(model.shift_id.is_(None), ts >= start, ts <= end)),
     )
 
 
@@ -166,17 +166,17 @@ def shift_figures(db: Session, shift: Shift) -> dict:
 
     expenses_cash = sum(
         (D(e.amount) for e in db.query(Expense).filter(
-            Expense.branch_id == shift.branch_id, Expense.payment_method == "cash",
-            Expense.created_at >= start, Expense.created_at <= end,
+            drawer_condition(Expense, shift, start, end), Expense.payment_method == "cash",
             Expense.category != "supplier_payment").all()),
         Decimal("0"),
     )
     supplier_cash = sum(
         (D(p.amount) for p in db.query(SupplierPayment).filter(
-            SupplierPayment.payment_method == "cash", SupplierPayment.paid_at >= start,
-            SupplierPayment.paid_at <= end,
+            SupplierPayment.payment_method == "cash",
             # rows written before the branch column existed (NULL) keep counting everywhere until backfilled
-            or_(SupplierPayment.branch_id == shift.branch_id, SupplierPayment.branch_id.is_(None))).all()),
+            or_(drawer_condition(SupplierPayment, shift, start, end, time_col=SupplierPayment.paid_at),
+                and_(SupplierPayment.branch_id.is_(None), SupplierPayment.shift_id.is_(None),
+                     SupplierPayment.paid_at >= start, SupplierPayment.paid_at <= end))).all()),
         Decimal("0"),
     )
     debt_cash = sum((D(p.amount) for p in db.query(CustomerPayment).filter(
@@ -226,8 +226,8 @@ def figures_by_person(db: Session, shift: Shift) -> list:
                                    Sale.payment_method.in_(("cash", "credit"))).first()
         if sl:
             row(a.user_id, a.session_id)["cash_refunds"] += D(sl.total_amount) if sl.payment_method == "cash" else credit_down_payment(sl)
-    for e in db.query(Expense).filter(Expense.branch_id == shift.branch_id, Expense.payment_method == "cash", Expense.created_at >= start,
-                                      Expense.created_at <= end, Expense.category != "supplier_payment").all():
+    for e in db.query(Expense).filter(drawer_condition(Expense, shift, start, end), Expense.payment_method == "cash",
+                                      Expense.category != "supplier_payment").all():
         if e.recorded_by:
             row(e.recorded_by, e.session_id)["cash_expenses"] += D(e.amount)
     for rt in db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "cash",
@@ -271,8 +271,7 @@ def cash_outs(db: Session, shift: Shift) -> list:
     end = shift.closed_at or clock.now()
     rows = (
         db.query(Expense)
-        .filter(Expense.branch_id == shift.branch_id, Expense.payment_method == "cash",
-                Expense.created_at >= shift.opened_at, Expense.created_at <= end,
+        .filter(drawer_condition(Expense, shift, shift.opened_at, end), Expense.payment_method == "cash",
                 Expense.category != "supplier_payment")
         .order_by(Expense.id).all()
     )
