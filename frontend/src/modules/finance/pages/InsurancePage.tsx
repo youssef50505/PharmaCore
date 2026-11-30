@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
@@ -27,6 +27,8 @@ export const InsurancePage: React.FC = () => {
   const [stmtTick, setStmtTick] = useState(0);
   const [stmtId, setStmtId] = useState<number | null>(null);
   const [pay, setPay] = useState({ amount: '', method: 'bank', reference: '', note: '' });
+  // One key per exact payment: a retry after a dropped answer replays it instead of recording the money twice
+  const payKey = useRef<{ sig: string; key: string } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -74,7 +76,11 @@ export const InsurancePage: React.FC = () => {
       if (amount > (stmt?.totals.outstanding ?? 0) + 0.005) { notify(pick('That is more than the company owes.', 'المبلغ أكبر من المستحق على الشركة.'), 'error'); return; }
       if (!window.confirm(pick(`Record ${money(amount)} received from ${stmt?.company.name_en}? It is applied to the oldest open claims first.`, `تسجيل استلام ${money(amount)} من ${stmt?.company.name_ar || stmt?.company.name_en}؟ بيتخصم من أقدم المطالبات الأول.`))) return;
       try {
-        await apiRequest(`/api/insurance/companies/${stmtId}/settlements`, { method: 'POST', body: JSON.stringify({ amount, method: pay.method, reference: pay.reference.trim(), note: pay.note.trim() }) });
+        const body = JSON.stringify({ amount, method: pay.method, reference: pay.reference.trim(), note: pay.note.trim() });
+        const sig = `${stmtId}:${body}`;
+        if (payKey.current?.sig !== sig) payKey.current = { sig, key: `settle-${stmtId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
+        await apiRequest(`/api/insurance/companies/${stmtId}/settlements`, { method: 'POST', headers: { 'Idempotency-Key': payKey.current.key }, body });
+        payKey.current = null;
         notify(pick('Payment recorded', 'تم تسجيل الدفعة'));
         setPay({ amount: '', method: 'bank', reference: '', note: '' }); setStmtTick((t) => t + 1);
       } catch (e2: any) { notify(e2.message, 'error'); }
@@ -152,8 +158,8 @@ export const InsurancePage: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {stmt.lines.map((l) => (
                   <tr key={l.claim_id}>
-                    <td className={`${td} font-mono`}>{l.invoice_number}</td><td className={`${td} whitespace-nowrap`}>{day(l.date)}</td><td className="px-3 py-2.5 text-xs">{l.customer}</td>
-                    <td className={td}>{l.member_no}</td><td className={td}><bdi dir="ltr">{l.coverage_pct}%</bdi></td><td className={td}>{money(l.company_share)}</td><td className={td}>{money(l.settled)}</td>
+                    <td className={`${td} font-mono`}><bdi dir="ltr">{l.invoice_number}</bdi></td><td className={`${td} whitespace-nowrap`}>{day(l.date)}</td><td className="px-3 py-2.5 text-xs">{l.customer}</td>
+                    <td className={td}><bdi dir="ltr">{l.member_no}</bdi></td><td className={td}><bdi dir="ltr">{l.coverage_pct}%</bdi></td><td className={td}>{money(l.company_share)}</td><td className={td}>{money(l.settled)}</td>
                     <td className={`${td} font-bold`}>{money(l.outstanding)}</td>
                   </tr>
                 ))}
@@ -175,7 +181,7 @@ export const InsurancePage: React.FC = () => {
               <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Payments received', 'الدفعات المستلمة')}</h3>
               <table className="w-full"><tbody>
                 {stmt.settlements.map((s) => (
-                  <tr key={s.id}><td className={`${td} whitespace-nowrap`}>{day(s.created_at)}</td><td className={`${td} font-bold`}>{money(s.amount)}</td><td className={td}>{methodName(s.method)}</td><td className={td}>{s.reference}</td><td className="px-3 py-2.5 text-xs">{s.note}</td></tr>
+                  <tr key={s.id}><td className={`${td} whitespace-nowrap`}>{day(s.created_at)}</td><td className={`${td} font-bold`}>{money(s.amount)}</td><td className={td}>{methodName(s.method)}</td><td className={td}><bdi dir="ltr">{s.reference}</bdi></td><td className="px-3 py-2.5 text-xs">{s.note}</td></tr>
                 ))}
               </tbody></table>
             </div>
