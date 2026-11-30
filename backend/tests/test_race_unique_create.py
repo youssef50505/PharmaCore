@@ -127,7 +127,7 @@ class ShiftOpenAcrossWorkersTests(unittest.TestCase):
             db.commit()
         finally:
             db.close()
-        with mock.patch("app.modules.pos.api.shifts.WRITE_LOCK", contextlib.nullcontext()):
+        with mock.patch("app.modules.pos.shift_lifecycle.WRITE_LOCK", contextlib.nullcontext()):
             res = burst(lambda: self.c.post("/api/shifts/open", headers=self.h, json={"opening_cash": 50}), n=12)
         codes = sorted(r.status_code for r in res)
         self.assertNotIn(500, codes, codes)
