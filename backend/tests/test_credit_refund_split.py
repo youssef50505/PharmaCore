@@ -57,6 +57,7 @@ class CreditRefundSplitTests(unittest.TestCase):
         return r.json()
 
     def test_return_of_everything_cancels_the_debt_and_pays_back_the_down_payment_in_cash(self):
+        expected_before = self.figures()["expected_cash"]
         sale = self.credit_sale(paid=5)
         total = sale["total_amount"]
         self.assertGreater(total, 10)
@@ -66,6 +67,7 @@ class CreditRefundSplitTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertAlmostEqual(debt_before - self.debt(), total - 5, places=2)
         self.assertAlmostEqual(self.figures()["cash_refunds"] - cash_refunds_before, 5, places=2)
+        self.assertAlmostEqual(self.figures()["expected_cash"], expected_before, places=2)
 
     def test_small_return_only_cancels_debt(self):
         sale = self.credit_sale(paid=5, qty=4)
@@ -79,10 +81,12 @@ class CreditRefundSplitTests(unittest.TestCase):
         self.assertAlmostEqual(self.figures()["cash_refunds"], cash_refunds_before, places=2)
 
     def test_full_refund_pays_back_the_down_payment_in_cash(self):
+        expected_before = self.figures()["expected_cash"]
         sale = self.credit_sale(paid=5)
         cash_refunds_before = self.figures()["cash_refunds"]
         self.assertEqual(self.c.post(f"/api/sales/{sale['id']}/refund", headers=self.h).status_code, 200)
         self.assertAlmostEqual(self.figures()["cash_refunds"] - cash_refunds_before, 5, places=2)
+        self.assertAlmostEqual(self.figures()["expected_cash"], expected_before, places=2)
 
 
 if __name__ == "__main__":

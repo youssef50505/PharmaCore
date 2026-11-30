@@ -94,7 +94,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
         if s.status == "completed":
             by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
     cash_sales = sum((D(s.total_amount) for s in sales if s.payment_method == "cash"), Decimal("0"))
-    cash_sales += sum((credit_down_payment(s) for s in sales if s.status == "completed"), Decimal("0"))
+    cash_sales += sum((credit_down_payment(s) for s in sales), Decimal("0"))
 
     # cash handed back for refunds during this shift (the sale itself may belong to an earlier shift)
     refund_rows = (
@@ -167,7 +167,7 @@ def figures_by_person(db: Session, shift: Shift) -> list:
                                     Sale.payment_method == "cash", Sale.status.in_(("completed", "refunded"))).all():
         row(sl.cashier_id, sl.session_id)["cash_sales"] += D(sl.total_amount)
     for sl in db.query(Sale).filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
-                                    Sale.payment_method == "credit", Sale.status == "completed").all():
+                                    Sale.payment_method == "credit", Sale.status.in_(("completed", "refunded"))).all():
         down = credit_down_payment(sl)
         if down > 0:
             row(sl.cashier_id, sl.session_id)["cash_sales"] += down
