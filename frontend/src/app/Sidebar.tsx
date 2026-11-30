@@ -63,6 +63,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: 'inventory', icon: Boxes, labelKey: 'nav_inventory' },
       { id: 'expirations', icon: CalendarClock, labelKey: 'nav_expirations' },
       { id: 'transfers', icon: ArrowLeftRight, labelKey: 'nav_transfers' },
+      { id: 'controlled', icon: ShieldCheck, labelKey: 'nav_controlled' },
       { id: 'suppliers', icon: Truck, labelKey: 'nav_suppliers' },
       { id: 'barcodes', icon: QrCode, labelKey: 'nav_barcodes' },
     ],
