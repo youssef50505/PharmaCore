@@ -289,6 +289,10 @@
 | `branch_code_taken` | The branch code is already used (400). |
 | `branch_changed_elsewhere` | The branch was edited by someone else (412, ETag mismatch). |
 | `branch_main_cannot_deactivate` | The main branch cannot be deactivated (400). |
+| `branch_main_cannot_delete` | The main branch cannot be deleted (400). |
+| `branch_delete_confirm_mismatch` | The typed name does not match the branch (400). |
+| `branch_delete_blocked` | Other data still points at the branch, nothing was deleted (409). |
+| `branch_delete_backup_failed` | No backup could be written before the delete, nothing was deleted (500). |
 | `branch_last_active` | The last active branch cannot be deactivated (400). |
 | `branch_has_staff` | The branch still has active staff (400). |
 | `branch_has_stock` | The branch still has stock (400). |
