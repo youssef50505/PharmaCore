@@ -147,6 +147,8 @@ def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: 
     _require_staff(user)
     c = _customer(db, customer_id)
     df, dt = _date(date_from, "from"), _date(date_to, "to")
+    if df and dt and df > dt:
+        raise ApiError(400, "date_range_invalid", "The 'from' date is after the 'to' date.")
     lo = datetime.combine(df, time.min) if df else None
     hi = datetime.combine(dt, time.max) if dt else None
     balance, opening, lines = Decimal("0"), Decimal("0"), []

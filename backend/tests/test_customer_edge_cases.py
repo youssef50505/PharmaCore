@@ -152,6 +152,12 @@ class CustomerEdgeCases(unittest.TestCase):
             r = self.c.get("/api/customers", headers=self.h, params={"search": q})
             self.assertEqual(r.status_code, 200, f"{q[:20]}: {r.text[:200]}")
 
+    def test_statement_with_from_after_to_is_refused(self):
+        cid = self.make("01011110012").json()["id"]
+        r = self.c.get(f"/api/customers/{cid}/statement", headers=self.h, params={"from": "2026-12-01", "to": "2026-01-01"})
+        self.assertEqual((r.status_code, r.json().get("code")), (400, "date_range_invalid"), r.text)
+        self.assertEqual(self.c.get(f"/api/customers/{cid}/statement", headers=self.h, params={"from": "2026-01-01", "to": "2026-12-01"}).status_code, 200)
+
     def test_paging_edges(self):
         for params, want in (({"limit": 0}, 422), ({"limit": 10**6}, 422), ({"offset": -1}, 422), ({"offset": 10**9}, 200)):
             self.assertEqual(self.c.get("/api/customers", headers=self.h, params=params).status_code, want, params)
