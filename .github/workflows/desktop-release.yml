@@ -193,6 +193,11 @@ jobs:
 
       - name: Start the installed app and wait for the engine
         shell: pwsh
+        env:
+          # A brand-new install normally shows the first-run setup wizard and does not start the engine
+          # until the wizard finishes. The smoke test has no one to click through it, so skip it; the app
+          # then starts the engine on the default config (ConfigStore.loadConfig falls back to defaults).
+          PHARMACORE_SKIP_SETUP_WIZARD: '1'
         run: |
           $app = Start-Process -FilePath "$env:INSTALL_DIR\PharmaCore ERP.exe" -PassThru
           $ok = $false
@@ -204,8 +209,12 @@ jobs:
               $ok = ($r.StatusCode -eq 200)
             } catch { }
           }
-          $logDir = "$env:APPDATA\PharmaCore ERP\logs"
-          if (Test-Path $logDir) { Get-ChildItem $logDir -File | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 40 } }
+          # Show why it failed: every log the app wrote anywhere under AppData, plus the running processes and listening ports.
+          Get-ChildItem "$env:APPDATA", "$env:LOCALAPPDATA" -Recurse -File -Filter *.log -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "PharmaCore|pharmacore" } |
+            ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -Tail 60 }
+          Get-Process | Where-Object { $_.ProcessName -match "PharmaCore|pharmacore" } | Format-Table Id, ProcessName, Responding -AutoSize | Out-String | Write-Host
+          Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -ge 18000 -and $_.LocalPort -le 19000 } | Format-Table LocalAddress, LocalPort, OwningProcess -AutoSize | Out-String | Write-Host
           if (-not $ok) { throw "Installed app did not serve /api/health on port 18420 (app exited: $($app.HasExited))" }
           Write-Host "Engine healthy. App still running: $(-not $app.HasExited)"
           Get-Process | Where-Object { $_.ProcessName -like "PharmaCore*" } | ForEach-Object { $_.Kill() }
