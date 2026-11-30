@@ -3,6 +3,7 @@ import path from 'node:path';
 import { BrowserWindow, screen } from 'electron';
 import { ConfigStore } from '../config/store';
 import { IPC_CHANNELS } from '../shared/channels';
+import { installCrashRecovery } from './crashRecovery';
 import { VERSION_ARG_PREFIX } from '../shared/versionArg';
 import { isAllowedExternalUrl } from '../security/navigation';
 import { DesktopEngineStatus, WindowBounds } from '../shared/types';
@@ -16,6 +17,8 @@ export interface WindowManagerOptions {
   assetsDir: string;
   isQuitting: () => boolean;
   hasTray: () => boolean;
+  /** Where renderer crashes and hangs are written; optional so tests can build a manager without a logger. */
+  log?: (message: string) => void;
 }
 
 export class WindowManager {
@@ -151,6 +154,8 @@ export class WindowManager {
     if (saved.isMaximized) {
       win.maximize();
     }
+
+    if (this.opts.log) installCrashRecovery(win.webContents, { log: this.opts.log });
 
     // New windows, navigation and permissions are locked down for every web contents in security/install.ts.
 

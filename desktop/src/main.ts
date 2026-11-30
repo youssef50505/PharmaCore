@@ -20,6 +20,7 @@ import { SidecarManager } from './sidecar/manager';
 import { DEFAULT_UPDATE_FEED_URL, DesktopUpdater } from './updater/autoUpdater';
 import { setupApplicationMenu } from './window/menu';
 import { TrayManager } from './window/tray';
+import { installProcessGuards } from './window/crashRecovery';
 import { WindowManager } from './window/windowManager';
 
 if (!app.requestSingleInstanceLock()) {
@@ -47,6 +48,7 @@ if (!app.requestSingleInstanceLock()) {
     const desktopLogger = new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'desktop') });
     const backendLogger = new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'backend') });
     configStore.loadConfig((message) => desktopLogger.warn(message));
+    installProcessGuards(process, (m) => desktopLogger.error(m));
     desktopLogger.info(`Starting PharmaCore ERP Desktop v${appVersion} (packaged=${app.isPackaged})`);
     const trust = { getLoopbackPort: () => loopback?.port ?? 0, assetsDir };
     installSecurityPolicy(app, trust, (m) => desktopLogger.warn(m));
@@ -96,6 +98,7 @@ if (!app.requestSingleInstanceLock()) {
       assetsDir,
       isQuitting: () => isQuitting,
       hasTray: () => Boolean(tray?.active),
+      log: (m) => desktopLogger.error(m),
     });
 
     backups = new BackupScheduler({
