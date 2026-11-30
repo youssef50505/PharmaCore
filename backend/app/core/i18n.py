@@ -152,6 +152,7 @@ EXACT: dict[str, str] = {
     "This month is not closed.": "الشهر ده مش مقفول.",
     "This month is already closed.": "الشهر ده مقفول بالفعل.",
     "Only the owner can do this.": "ده للمالك بس.",
+    "Only the owner can charge a tax rate different from the shop setting.": "بس المالك يقدر يحسب ضريبة غير نسبة المحل.",
     "only an invalid receipt can be re-issued": "الإيصال المرفوض بس هو اللي يتعاد إصداره.",
     "re-issue of return receipts is not supported yet": "إعادة إصدار إيصالات المرتجع مش مدعومة لسه.",
     "Period too long (max 2 years)": "الفترة طويلة جدًا (الحد الأقصى سنتين).",
