@@ -66,6 +66,7 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "receipt_footer_en": _text(300),
     "receipt_footer_ar": _text(300),
     "near_expiry_days": _int(1, 365),
+    "po_approval_limit": _decimal(Decimal("0"), Decimal("100000000")),  # 0 = no approval step
     "default_min_stock": _int(0, 100000),
     "auto_logout_minutes": _int(5, 1440),
     "pricing_policy": _choice("default_price", "batch_price"),

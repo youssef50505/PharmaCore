@@ -48,6 +48,10 @@ class PurchaseOrder(Base):
     supplier_id = Column(Integer, ForeignKey("suppliers.id"), nullable=False)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
     status = Column(String(30), default="pending")  # pending, partial, received, cancelled
+    # approved (default) or awaiting_approval: an order above the owner's po_approval_limit waits for an admin before goods can be received
+    approval_status = Column(String(20), default="approved", server_default="approved", nullable=False)
+    approved_by = Column(Integer, nullable=True)  # user id, no FK so the creator relationship stays unambiguous
+    approved_at = Column(DateTime, nullable=True)
     total_amount = Column(Money, default=0.0)
     paid_amount = Column(Money, default=0.0)
     order_date = Column(Date, default=clock.today)
