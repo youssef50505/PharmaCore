@@ -31,6 +31,7 @@ function setup(tb: any = TB, journal: any = JOURNAL) {
     calls.push(url);
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
     if (url.includes('/api/ledger/trial-balance')) return Promise.resolve(json(tb ? 200 : 403, tb ?? { detail: 'no' }));
+    if (url.includes('/api/ledger/cash-flow')) return Promise.resolve(json(200, { opening_known: false, opening: 0, lines: [{ source: 'sales', inflow: 1150, outflow: 0, net: 1150 }, { source: 'purchases', inflow: 0, outflow: 300, net: -300 }], net_change: 850, closing: 850 }));
     if (url.includes('/api/ledger/journal')) return Promise.resolve(json(200, journal));
     if (url.includes('/api/ledger/balance-sheet')) return Promise.resolve(json(200, BS));
     if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
@@ -125,5 +126,15 @@ describe('LedgerPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Reopen' }));
     expect(await screen.findByText('Give a reason for reopening the month.')).toBeInTheDocument();
     prompt.mockRestore();
+  });
+
+  it('shows the cash-flow tab with inflow, outflow, net change and closing cash', async () => {
+    const calls = setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Cash flow' }));
+    expect(await screen.findByText('Net change')).toBeInTheDocument();
+    expect(screen.getByText('Closing cash and bank')).toBeInTheDocument();
+    expect(screen.getByText(/opening cash starts from zero/)).toBeInTheDocument();
+    expect(calls.some((u) => u.includes('/api/ledger/cash-flow?'))).toBe(true);
   });
 });
