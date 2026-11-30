@@ -1,0 +1,20 @@
+# Secret scan config. The demo accounts (admin/admin123 and friends) are documented sample logins that only exist
+# while PHARMACORE_DEMO_DATA=1; they are not secrets, so test, seed, script and doc files are allowed to contain them.
+title = "PharmaCore"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "demo logins and test fixtures"
+paths = [
+  '''backend/tests/''',
+  '''backend/scripts/''',
+  '''backend/app/modules/platform/seed\.py''',
+  '''docs/''',
+  '''frontend/e2e/''',
+  '''frontend/src/.*\.test\.tsx?''',
+  '''desktop/e2e/''',
+  '''desktop/src/.*\.test\.ts''',
+  '''package-lock\.json''',
+]
