@@ -25,6 +25,7 @@ from app.models.base import Money, Price, local_now
 
 class Expense(Base):
     __tablename__ = "expenses"
+    __table_args__ = (*db_constraints.value_checks("expenses"),)
 
     id = Column(Integer, primary_key=True, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
@@ -49,6 +50,7 @@ class Shift(Base):
         # At most one open shift per branch, enforced by the database (the app checks and locks first).
         Index(db_constraints.SHIFT_INDEX, "branch_id", unique=True,
               postgresql_where=text("status = 'open'"), sqlite_where=text("status = 'open'")),
+        *db_constraints.value_checks("shifts"),
     )
 
     id = Column(Integer, primary_key=True, index=True)

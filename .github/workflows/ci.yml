@@ -212,6 +212,27 @@ jobs:
         env:
           PHARMACORE_TEST_PG: postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite
         run: python -m pytest tests -q
+      - name: Alembic upgrade head on PostgreSQL (fresh database, then a populated one with a bad row)
+        working-directory: backend
+        env:
+          PGPASSWORD: pharmacore
+        run: |
+          set -e
+          psql() { command psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 "$@"; }
+          psql -d postgres -c "CREATE DATABASE mig_fresh" -c "CREATE DATABASE mig_old"
+          DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_fresh python -m alembic upgrade head
+          # existing-style: stop one step before the value checks, plant a bad row, the upgrade must refuse and change nothing
+          export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_old
+          python -m alembic upgrade 0022_payroll_snapshots
+          # the baseline revision builds tables from the current models, so remove the check to mimic an old database
+          psql -d mig_old -c "ALTER TABLE customers DROP CONSTRAINT ck_customers_debt_non_negative"
+          psql -d mig_old -c "INSERT INTO customers (name_en, phone, debt_balance) VALUES ('bad', '01000000000', -5)"
+          if python -m alembic upgrade head > /tmp/mig.log 2>&1; then echo "upgrade should have refused"; exit 1; fi
+          grep -q "stopped and changed nothing" /tmp/mig.log
+          test "$(psql -d mig_old -tAc "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_customers_debt_non_negative'")" = "0"
+          psql -d mig_old -c "DELETE FROM customers WHERE name_en = 'bad'"
+          python -m alembic upgrade head
+          test "$(psql -d mig_old -tAc "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_customers_debt_non_negative'")" = "1"
       - name: Start the API on PostgreSQL and run the smoke script
         working-directory: backend
         env:
