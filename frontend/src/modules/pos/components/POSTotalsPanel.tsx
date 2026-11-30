@@ -3,6 +3,7 @@ import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { formatPct } from '@/shared/i18n/i18n';
 import { WALLET_FEE_PCT } from '@/modules/pos/lib/posMath';
+import { POSSplitPayments, type PayLeg } from '@/modules/pos/components/POSSplitPayments';
 
 export type Pay = 'cash' | 'card' | 'instapay' | 'wallet';
 export const PAY_LABELS: Record<Pay, { ar: string; en: string }> = {
@@ -39,11 +40,13 @@ interface Props {
   blocked: boolean;
   submitting: boolean;
   onComplete: () => void;
+  legs?: PayLeg[];
+  setLegs?: (l: PayLeg[]) => void;
 }
 
 /** Discount, payment method and totals panels plus the Complete Sale button (F9). Pure view: all state lives in POSPage. */
 export const POSTotalsPanel: React.FC<Props> = ({
-  cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, blocked, submitting, onComplete,
+  cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, blocked, submitting, onComplete, legs = [], setLegs,
 }) => {
   const { lang, t, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
@@ -91,7 +94,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
       <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('تفاصيل الدفع', 'Payment')}</div>
       <div className="p-3 space-y-2.5">
-        <div className="grid grid-cols-2 gap-1.5">
+        {legs.length < 2 && <div className="grid grid-cols-2 gap-1.5">
           {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => (
             <button
               key={pm}
@@ -102,8 +105,13 @@ export const POSTotalsPanel: React.FC<Props> = ({
               {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
             </button>
           ))}
-        </div>
-        <div>
+        </div>}
+        {setLegs && legs.length >= 2 && <POSSplitPayments legs={legs} setLegs={setLegs} amountDue={amountDue} />}
+        {setLegs && legs.length < 2 && hasCart && (
+          <button type="button" onClick={() => setLegs([{ method: paymentMethod, amount: '' }, { method: paymentMethod === 'cash' ? 'card' : 'cash', amount: '' }])}
+            className="text-[11px] font-bold text-teal-700 cursor-pointer">{L('تقسيم الدفع على أكتر من وسيلة', 'Split payment')}</button>
+        )}
+        {legs.length < 2 && <div>
           <label htmlFor="pos-amount-paid" className="text-[11px] font-semibold text-slate-500">{t('amountPaid')} (F4)</label>
           <input
             id="pos-amount-paid"
@@ -138,7 +146,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
               ))}
             </div>
           )}
-        </div>
+        </div>}
         <div className="grid grid-cols-2 gap-2">
           <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-end min-w-0">
             <div className="text-[11px] text-slate-500">{t('changeDue')}</div>

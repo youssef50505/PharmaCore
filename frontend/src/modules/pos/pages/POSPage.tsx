@@ -24,6 +24,7 @@ import { POSReturnModal } from '@/modules/pos/components/POSReturnModal';
 import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
 import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
 import { POSTotalsPanel, Pay } from '@/modules/pos/components/POSTotalsPanel';
+import { legsPayload, legsTotal, largestLegMethod, type PayLeg } from '@/modules/pos/components/POSSplitPayments';
 import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
 import { AlternativesModal, AlternativeMedicine } from '@/modules/catalog/components/AlternativesModal';
 import { ClinicalAlertsBanner, ClinicalAlert } from '@/modules/catalog/components/ClinicalAlertsBanner';
@@ -115,6 +116,8 @@ export const POSPage: React.FC = () => {
   const [redeemPoints, setRedeemPoints] = useState<number>(Number(DRAFT0.redeemPoints) || 0);
   const [paymentMethod, setPaymentMethod] = useState<Pay>(DRAFT0.paymentMethod || 'cash');
   const [amountPaid, setAmountPaid] = useState<string>(DRAFT0.amountPaid || '');
+  // two or more legs = split-tender sale; empty = one method as before
+  const [legs, setLegs] = useState<PayLeg[]>(Array.isArray(DRAFT0.legs) ? DRAFT0.legs : []);
   const [submitting, setSubmitting] = useState(false);
   const [checkoutKey, setCheckoutKey] = useState(() => `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [receiptSale, setReceiptSale] = useState<SaleRecord | null>(null);
@@ -136,13 +139,13 @@ export const POSPage: React.FC = () => {
   const [shortageOpen, setShortageOpen] = useState(false);
   const [shortageSeed, setShortageSeed] = useState<{ itemName?: string; medicineId?: number | null }>({});
   const [receiptQrDataUrl, setReceiptQrDataUrl] = useState('');
-  const snapshot = () => ({ cart, customerId, invoiceDiscount, notes, walkName, walkPhone, addr, orderType, driverId, redeemPoints, paymentMethod, amountPaid });
+  const snapshot = () => ({ cart, customerId, invoiceDiscount, notes, walkName, walkPhone, addr, orderType, driverId, redeemPoints, paymentMethod, amountPaid, legs });
   const applySnap = (sn: any) => {
     const d = sn || {};
     setCart(Array.isArray(d.cart) ? d.cart : []); setCustomerId(d.customerId || ''); setInvoiceDiscount(Number(d.invoiceDiscount) || 0);
     setNotes(d.notes || ''); setWalkName(d.walkName || ''); setWalkPhone(d.walkPhone || ''); setAddr(d.addr || '');
     setOrderType(d.orderType === 'delivery' ? 'delivery' : 'pickup'); setDriverId(d.driverId || ''); setRedeemPoints(Number(d.redeemPoints) || 0);
-    setPaymentMethod(d.paymentMethod || 'cash'); setAmountPaid(d.amountPaid || ''); setCustQuery('');
+    setPaymentMethod(d.paymentMethod || 'cash'); setAmountPaid(d.amountPaid || ''); setLegs(Array.isArray(d.legs) ? d.legs : []); setCustQuery('');
   };
   const liveTabs = tabs.map((x) => (x.id === activeTab ? { ...x, snap: snapshot() } : x));
   useEffect(() => {
@@ -187,7 +190,7 @@ export const POSPage: React.FC = () => {
   }, [medicines]);
   const resetDraft = () => {
     setCart([]); setInvoiceDiscount(0); setRedeemPoints(0); setAmountPaid(''); setCustomerId(''); setCustQuery('');
-    setNotes(''); setWalkName(''); setWalkPhone(''); setAddr(''); setOrderType('pickup'); setDriverId(''); setPaymentMethod('cash');
+    setNotes(''); setWalkName(''); setWalkPhone(''); setAddr(''); setOrderType('pickup'); setDriverId(''); setPaymentMethod('cash'); setLegs([]);
   };
   const [showKeys, setShowKeys] = useState(false);
   const [selRow, setSelRow] = useState(-1);
@@ -522,12 +525,17 @@ export const POSPage: React.FC = () => {
   };
 
   // ---- Totals ----
+  const splitOn = legs.length >= 2;
   const cap = DISCOUNT_CAP[user?.role || 'assistant'] ?? 10;
   const selectedCustomer = customers.find((c) => c.id === Number(customerId));
   const {
     grossSubtotal, lineDiscounts, netLines, loyaltyDiscount, manualDiscount, discountPct, overCap, overSubtotal,
     totalDue, hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
-  } = computeTotals(cart, { invoiceDiscount, redeemPoints, paymentMethod, amountPaid, cap });
+  } = computeTotals(cart, {
+    invoiceDiscount, redeemPoints, cap,
+    paymentMethod: splitOn && legs.some((l) => l.method === 'wallet') ? 'wallet' : paymentMethod, // the wallet fee applies when any leg is wallet
+    amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
+  });
   const blocked = !hasCart || submitting || overCap || overSubtotal || underpaid || (currentShift !== undefined && !currentShift?.shift) || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
 
   const handleCompleteSale = async () => {
@@ -544,8 +552,9 @@ export const POSPage: React.FC = () => {
           items: cart.flatMap(splitLineDiscount),
           discount_amount: invoiceDiscount,
           tax_rate: 0,
-          payment_method: paymentMethod,
+          payment_method: splitOn ? largestLegMethod(legs) : paymentMethod,
           amount_paid: paidNum,
+          ...(splitOn ? { payments: legsPayload(legs) } : {}),
           redeem_loyalty_points: redeemPoints,
           notes: notes.trim(),
           customer_name: customerId ? '' : walkName.trim(),
@@ -960,6 +969,8 @@ export const POSPage: React.FC = () => {
             blocked={blocked}
             submitting={submitting}
             onComplete={handleCompleteSale}
+            legs={legs}
+            setLegs={setLegs}
           />
         </div>
       ) : (
