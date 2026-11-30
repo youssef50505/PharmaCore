@@ -450,9 +450,16 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
 
 
 def _as_number(x):
-    """'1234.50' -> Decimal-exact float so Excel can sum it. Anything else stays text."""
-    if isinstance(x, str) and re.fullmatch(r"-?\d+(\.\d+)?", x.strip()):
-        return float(Decimal(x.strip()))
+    """'1234.50' -> Decimal-exact float so Excel can sum it. Anything else stays text.
+    Strings with a leading zero ('0100...', '00123') stay text even outside text_cols: they are
+    codes (phones, barcodes), not quantities, and converting them would drop digits (issue #182)."""
+    if isinstance(x, str):
+        s = x.strip()
+        if re.fullmatch(r"-?\d+(\.\d+)?", s):
+            int_part = s.lstrip("-").split(".", 1)[0]
+            if len(int_part) > 1 and int_part.startswith("0"):
+                return x
+            return float(Decimal(s))
     return x
 
 
