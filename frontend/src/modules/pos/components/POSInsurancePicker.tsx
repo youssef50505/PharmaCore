@@ -2,12 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatPct } from '@/shared/i18n/i18n';
+import { localIsoDate } from '@/shared/i18n/localDate';
 
 export interface EligiblePolicy { id: number; label: string; pct: number; limit: number | null; member_no: string }
 interface Pol { id: number; company_id: number; company_name_en: string; company_name_ar: string; member_no: string; coverage_pct: number | null; per_invoice_limit: number | null; valid_from: string | null; valid_to: string | null; is_active: boolean }
 interface Co { id: number; default_coverage_pct: number; is_active: boolean }
-
-const today = () => new Date().toISOString().slice(0, 10);
 
 /** The company share the server will compute: pct of the total, capped by the invoice limit and the total. Display only. */
 export const estimateShare = (total: number, p: { pct: number; limit: number | null } | undefined) => {
@@ -27,7 +26,7 @@ export function useEligiblePolicies(customerId: number | ''): EligiblePolicy[] {
     Promise.all([apiRequest<Pol[]>(`/api/customers/${customerId}/policies`), apiRequest<Co[]>('/api/insurance/companies')])
       .then(([pols, cos]) => {
         if (!alive) return;
-        const d = today();
+        const d = localIsoDate();
         setRows(pols.filter((p) => {
           const co = cos.find((c) => c.id === p.company_id);
           return p.is_active && co?.is_active && (!p.valid_from || d >= p.valid_from) && (!p.valid_to || d <= p.valid_to);
