@@ -5,28 +5,31 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
 
 
+MAX_UNITS = 100_000_000  # units on one stock line; inside a 32-bit column, above the load test stock (10M)
+
+
 class MedicineCreate(_Base):
-    name_en: str = Field(min_length=1)
-    name_ar: str = Field(min_length=1)
-    brand_name: str = ""
-    active_ingredient: str = ""
-    barcode: str = Field(min_length=1)
-    category: str = "General"
-    manufacturer: str = ""
-    dosage_form: str = "Tablet"
-    strength: str = ""
-    package_size: str = ""
+    name_en: str = Field(min_length=1, max_length=160)
+    name_ar: str = Field(min_length=1, max_length=160)
+    brand_name: str = Field(default="", max_length=120)
+    active_ingredient: str = Field(default="", max_length=180)
+    barcode: str = Field(min_length=1, max_length=80)
+    category: str = Field(default="General", max_length=80)
+    manufacturer: str = Field(default="", max_length=120)
+    dosage_form: str = Field(default="Tablet", max_length=60)
+    strength: str = Field(default="", max_length=60)
+    package_size: str = Field(default="", max_length=80)
     purchase_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     selling_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
-    min_stock: int = Field(default=15, ge=0)
-    storage_requirements: str = "Room temp (<25°C)"
-    image_url: str = ""
+    min_stock: int = Field(default=15, ge=0, le=MAX_UNITS)
+    storage_requirements: str = Field(default="Room temp (<25°C)", max_length=160)
+    image_url: str = Field(default="", max_length=255)
     requires_prescription: bool = False
     controlled_class: Literal['', 'narcotic', 'psychotropic'] = ''
     strips_per_box: int = Field(default=1, ge=1, le=100)
     tablets_per_strip: int = Field(default=1, ge=1, le=1000)
-    initial_quantity: int = Field(default=0, ge=0)
-    batch_number: Optional[str] = None
+    initial_quantity: int = Field(default=0, ge=0, le=MAX_UNITS)
+    batch_number: Optional[str] = Field(default=None, max_length=80)
     manufacture_date: Optional[date] = None
     expiry_date: Optional[date] = None
     branch_id: Optional[int] = None
@@ -35,21 +38,21 @@ class MedicineCreate(_Base):
 
 
 class MedicineUpdate(_Base):
-    name_en: Optional[str] = None
-    name_ar: Optional[str] = None
-    brand_name: Optional[str] = None
-    active_ingredient: Optional[str] = None
-    barcode: Optional[str] = None
-    category: Optional[str] = None
-    manufacturer: Optional[str] = None
-    dosage_form: Optional[str] = None
-    strength: Optional[str] = None
-    package_size: Optional[str] = None
+    name_en: Optional[str] = Field(default=None, max_length=160)
+    name_ar: Optional[str] = Field(default=None, max_length=160)
+    brand_name: Optional[str] = Field(default=None, max_length=120)
+    active_ingredient: Optional[str] = Field(default=None, max_length=180)
+    barcode: Optional[str] = Field(default=None, max_length=80)
+    category: Optional[str] = Field(default=None, max_length=80)
+    manufacturer: Optional[str] = Field(default=None, max_length=120)
+    dosage_form: Optional[str] = Field(default=None, max_length=60)
+    strength: Optional[str] = Field(default=None, max_length=60)
+    package_size: Optional[str] = Field(default=None, max_length=80)
     purchase_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
-    min_stock: Optional[int] = Field(default=None, ge=0)
-    storage_requirements: Optional[str] = None
-    image_url: Optional[str] = None
+    min_stock: Optional[int] = Field(default=None, ge=0, le=MAX_UNITS)
+    storage_requirements: Optional[str] = Field(default=None, max_length=160)
+    image_url: Optional[str] = Field(default=None, max_length=255)
     requires_prescription: Optional[bool] = None
     controlled_class: Optional[Literal['', 'narcotic', 'psychotropic']] = None
     strips_per_box: Optional[int] = Field(default=None, ge=1, le=100)
@@ -66,10 +69,10 @@ class BatchCreate(_Base):
     medicine_id: int
     branch_id: int
     supplier_id: Optional[int] = None
-    batch_number: str = Field(min_length=1)
+    batch_number: str = Field(min_length=1, max_length=80)
     manufacture_date: Optional[date] = None
     expiry_date: date
-    quantity: int = Field(gt=0)
+    quantity: int = Field(gt=0, le=MAX_UNITS)
     purchase_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
 
@@ -80,15 +83,15 @@ class StockAdjustmentIn(_Base):
     medicine_id: int
     batch_id: Optional[int] = None
     branch_id: int
-    movement_type: str
-    quantity: int = Field(gt=0)
-    reason: str = ""
+    movement_type: str = Field(max_length=40)
+    quantity: int = Field(gt=0, le=MAX_UNITS)
+    reason: str = Field(default="", max_length=255)
 
 
 class StocktakeItemIn(_Base):
     batch_id: int
-    physical_quantity: int = Field(ge=0)
-    reason: str = "Physical stocktake count"
+    physical_quantity: int = Field(ge=0, le=MAX_UNITS)
+    reason: str = Field(default="Physical stocktake count", max_length=255)
 
 
 class BranchCreate(_Base):
@@ -119,8 +122,8 @@ class StockTransferCreate(_Base):
     from_branch_id: int
     to_branch_id: int
     medicine_id: int
-    quantity: int = Field(gt=0)
-    notes: str = ""
+    quantity: int = Field(gt=0, le=MAX_UNITS)
+    notes: str = Field(default="", max_length=255)
 
 
 class ControlledDispensingIn(_Base):
