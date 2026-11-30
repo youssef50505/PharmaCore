@@ -129,6 +129,35 @@ allowed_origins_env = os.getenv(
 )
 allowed_origins = [o.strip() for o in allowed_origins_env.split(",") if o.strip()]
 
+class CatchAllMiddleware:
+    """Turn an unhandled exception into the JSON 500 from INSIDE the request-id, CORS and security
+    layers. Starlette's own catch-all sits outside every middleware, so its 500 had no request_id
+    (the context variable was already reset), no X-Request-ID and no CORS headers: a browser could
+    not even read the error body."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        started = [False]
+
+        async def tracked_send(message):
+            if message["type"] == "http.response.start":
+                started[0] = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, tracked_send)
+        except Exception as exc:
+            if started[0]:
+                raise  # the answer is already on the wire; nothing sensible left to send
+            response = await unhandled_exception_handler(Request(scope, receive), exc)
+            await response(scope, receive, send)
+
+
+app.add_middleware(CatchAllMiddleware)  # innermost: its 500 still passes through the layers below
 app.add_middleware(IdempotencyMiddleware)  # inside the attribution check: a stale screen is refused first
 app.add_middleware(SessionAttributionMiddleware)
 # CORS wraps the two middlewares above: their early answers (409 active_user_mismatch, 422/409 idempotency)
@@ -174,7 +203,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     record_server_error(request.method, request.url.path, current_request_id(), exc)
     return JSONResponse(
         status_code=500,
-        content=error_body(500, "حصلت خطأ في السيرفر. حاول تاني. (Internal server error)", "internal_error"),
+        content=error_body(500, "حصل خطأ في السيرفر. حاول تاني. (Internal server error)", "internal_error"),
     )
 
 
