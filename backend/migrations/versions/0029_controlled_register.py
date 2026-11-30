@@ -1,7 +1,7 @@
 """Controlled-drug register: medicines.controlled_class and the controlled_dispensing table.
 
 Revision ID: 0029_controlled_register
-Revises: 0028_sale_payments
+Revises: 0028_sale_payments, 0028_sqlite_value_triggers (merges the two heads)
 Create Date: 2026-11-30
 
 Adds one column (default empty = not controlled, so every existing medicine stays as it is) and one new table.
@@ -13,7 +13,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0029_controlled_register"
-down_revision = "0028_sale_payments"
+down_revision = ("0028_sale_payments", "0028_sqlite_value_triggers")
 branch_labels = None
 depends_on = None
 
