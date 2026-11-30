@@ -167,18 +167,12 @@ export const DashboardPage: React.FC = () => {
   <div className={`${data?.role_view === 'sales' ? 'h-64' : 'h-72'} w-full`} dir="ltr">
     <ResponsiveContainer width="100%" height="100%">
       <AreaChart data={(data?.sales_chart || []).map((r: any) => ({ ...r, label: formatChartLabel(r.label, lang) }))}>
-        <defs>
-          <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#0d9488" stopOpacity={0.28} />
-            <stop offset="95%" stopColor="#0d9488" stopOpacity={0} />
-          </linearGradient>
 
-        </defs>
         <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
         <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} />
         <YAxis tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={(v: number) => formatNum(v, lang)} />
         <Tooltip formatter={money as (v: any) => string} />
-        <Area type="monotone" dataKey="sales" name={lang === 'ar' ? 'المبيعات' : 'Sales'} stroke="#0d9488" strokeWidth={2.5} fill="url(#salesFill)" />
+        <Area type="monotone" dataKey="sales" name={lang === 'ar' ? 'المبيعات' : 'Sales'} stroke="#0d9488" strokeWidth={2.5} fill="#0d9488" fillOpacity={0.12} />
         {data?.sales_chart?.some((r: any) => r.profit !== undefined) && <Area type="monotone" dataKey="profit" name={lang === 'ar' ? 'الربح' : 'Profit'} stroke="#10b981" strokeWidth={2} fill="#10b981" fillOpacity={0.1} />}
       </AreaChart>
     </ResponsiveContainer>
@@ -452,12 +446,12 @@ export const DashboardPage: React.FC = () => {
               <div key={item.medicine_id} className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="w-6 h-6 rounded-lg bg-teal-700 text-white text-xs font-bold flex items-center justify-center shrink-0">
-                    {idx + 1}
+                    {formatNum(idx + 1, lang)}
                   </span>
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-800 truncate">{pick(item.name_en, item.name_ar)}</div>
                     <div className="text-[11px] text-slate-500">
-                      {item.units_sold} {lang === 'ar' ? (item.unit === 'tablet' ? 'قرص' : 'عبوة') : 'units sold'}
+                      {formatNum(item.units_sold, lang)} {lang === 'ar' ? (item.unit === 'tablet' ? 'قرص' : 'عبوة') : 'units sold'}
                     </div>
                   </div>
                 </div>
