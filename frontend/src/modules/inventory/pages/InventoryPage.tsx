@@ -5,6 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
+import { parseCount, countErrorText, digitsToAscii } from '@/shared/lib/countInput';
 import { StocktakeHistory } from '@/modules/inventory/components/StocktakeHistory';
 import { StockCountPanel } from '@/modules/inventory/components/StockCountPanel';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
@@ -106,18 +107,43 @@ export const InventoryPage: React.FC = () => {
     });
   };
 
+  // Every typed count, read once: a number, blank, or a named problem. Blank rows are left alone.
+  const countRows = (data?.batches || []).map((b: any) => ({ b, p: parseCount(counts[b.id] ?? '') }));
+  const countErrors = countRows.filter((r: any) => 'error' in r.p);
+  const countChanges = countRows.filter((r: any) => 'value' in r.p && r.p.value !== r.b.quantity);
+  const countEntered = countRows.filter((r: any) => 'value' in r.p).length;
+  const netUnits = countChanges.reduce((t: number, r: any) => t + (r.p.value - r.b.quantity), 0);
+  const focusCount = (batchId: number) => {
+    const el = document.querySelector<HTMLInputElement>(`[data-count-input="${batchId}"]`);
+    el?.focus(); el?.select();
+  };
+  const stepCount = (batchId: number, dir: 1 | -1) => {
+    const ids: number[] = (data?.batches || []).map((x: any) => x.id);
+    const next = ids[ids.indexOf(batchId) + dir];
+    if (next !== undefined) focusCount(next);
+  };
+
   const handleStocktake = () => {
-    const items = Object.entries(counts)
-      .filter(([, val]) => val !== '')
-      .map(([batchId, val]) => ({
-        batch_id: Number(batchId),
-        physical_quantity: Math.max(0, Number(val)),
-        reason: 'Physical stocktake verification',
-      }));
-    if (items.length === 0) {
+    if (countErrors.length > 0) {
+      notify(pick(`Fix ${countErrors.length} count(s) marked in red first.`, `صحّح ${countErrors.length} كمية معلّمة بالأحمر الأول.`), 'error');
+      focusCount(countErrors[0].b.id);
+      return;
+    }
+    if (countEntered === 0) {
       notify(pick('Enter physical counts for at least one batch first.', 'اكتب الجرد الفعلي لتشغيلة واحدة على الأقل الأول.'), 'info');
       return;
     }
+    if (countChanges.length === 0) {
+      notify(pick('Every count you entered matches the system. Nothing to adjust.', 'كل الكميات اللي كتبتها زي النظام. مفيش حاجة تتعدل.'), 'info');
+      return;
+    }
+    const items = countChanges.map((r: any) => ({ batch_id: r.b.id, physical_quantity: r.p.value as number, reason: 'Physical stocktake verification' }));
+    const zeroed = countChanges.filter((r: any) => r.p.value === 0 && r.b.quantity > 0).length;
+    const sign = netUnits > 0 ? `+${netUnits}` : String(netUnits);
+    const ok = window.confirm(
+      pick(`Apply ${items.length} stock change(s)? Net ${sign} units.`, `تطبيق ${items.length} تعديل في المخزون؟ الصافي ${sign} وحدة.`) +
+      (zeroed ? pick(` ${zeroed} batch(es) will be set to zero.`, ` ${zeroed} تشغيلة هتتصفّر.`) : ''));
+    if (!ok) return;
     return guard(async () => {
     try {
       const res = await apiRequest<{ adjusted_count: number }>('/api/inventory/stocktake', {
@@ -445,14 +471,27 @@ export const InventoryPage: React.FC = () => {
               <p className="text-xs text-slate-500">{pick('Enter actual counted quantities to automatically compute and record stock variances.', 'اكتب الكميات الفعلية بعد الجرد، والنظام يحسب الفروق ويسجلها.')}</p>
             </div>
             {canEdit && (
+              <div className="flex items-center gap-2">
+              {countEntered > 0 && (
+                <button type="button" onClick={() => setCounts({})} className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">{pick('Clear counts', 'مسح الكميات')}</button>
+              )}
               <button
                 onClick={handleStocktake}
                 className="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
               >
                 {lang === 'ar' ? 'اعتماد فروقات الجرد' : 'Apply Stocktake Counts'}
               </button>
+              </div>
             )}
           </div>
+          {countEntered > 0 && (
+            <div data-testid="count-summary" className="px-4 py-2 border-b border-slate-100 text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
+              <span>{pick('Counted', 'اتعد')}: <b className="tabular-nums">{countEntered}</b></span>
+              <span>{pick('With a difference', 'فيها فرق')}: <b className="tabular-nums">{countChanges.length}</b></span>
+              <span>{pick('Net units', 'صافي الوحدات')}: <b className="tabular-nums"><bdi dir="ltr">{netUnits > 0 ? `+${netUnits}` : netUnits}</bdi></b></span>
+              {countErrors.length > 0 && <span className="text-rose-700 font-bold">{pick('Needs fixing', 'محتاج تصحيح')}: {countErrors.length}</span>}
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
@@ -464,28 +503,44 @@ export const InventoryPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {(data?.batches || []).map((b: any) => {
+                {countRows.map(({ b, p }: any) => {
                   const valStr = counts[b.id] ?? '';
-                  const diff = valStr === '' ? 0 : Number(valStr) - b.quantity;
+                  const hasVal = 'value' in p;
+                  const diff = hasVal ? p.value - b.quantity : 0;
+                  const err = 'error' in p ? (p.error as any) : null;
+                  const label = `${pick('Physical count', 'الجرد الفعلي')}: ${pick(b.medicine_name_en, b.medicine_name_ar)} ${b.batch_number}`;
                   return (
-                    <tr key={b.id}>
+                    <tr key={b.id} className={err ? 'bg-rose-50/60' : hasVal && diff !== 0 ? 'bg-amber-50/50' : ''}>
                       <td className="px-4 py-2.5">
                         <div className="font-semibold text-xs">{pick(b.medicine_name_en, b.medicine_name_ar)}</div>
                         <div className="text-[11px] font-mono text-slate-400">{b.batch_number} • {pick(b.branch_name_en, b.branch_name_ar)}</div>
                       </td>
-                      <td className="px-4 py-2.5 text-center font-bold">{b.quantity}</td>
+                      <td className="px-4 py-2.5 text-center font-bold tabular-nums">{b.quantity}</td>
                       <td className="px-4 py-2.5 text-center">
                         <input
-                          type="number"
-                          min={0}
+                          type="text"
+                          inputMode="numeric"
+                          dir="ltr"
+                          autoComplete="off"
+                          data-count-input={b.id}
+                          aria-label={label}
+                          aria-invalid={err ? true : undefined}
+                          aria-describedby={err ? `count-err-${b.id}` : undefined}
                           value={valStr}
                           placeholder={String(b.quantity)}
-                          onChange={(e) => setCounts({ ...counts, [b.id]: e.target.value })}
-                          className="w-24 px-2.5 py-1 rounded-lg border border-slate-200 text-center text-xs"
+                          onFocus={(e) => e.target.select()}
+                          onChange={(e) => setCounts({ ...counts, [b.id]: digitsToAscii(e.target.value) })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); stepCount(b.id, 1); }
+                            else if (e.key === 'ArrowUp') { e.preventDefault(); stepCount(b.id, -1); }
+                            else if (e.key === 'Escape') { setCounts((c) => { const n = { ...c }; delete n[b.id]; return n; }); }
+                          }}
+                          className={`w-24 px-2.5 py-1 rounded-lg border text-center text-xs tabular-nums ${err ? 'border-rose-400 bg-white' : 'border-slate-200'}`}
                         />
+                        {err && <div id={`count-err-${b.id}`} role="alert" className="mt-1 text-[11px] text-rose-700">{countErrorText(err, pick)}</div>}
                       </td>
-                      <td className={`px-4 py-2.5 text-center font-bold text-xs ${diff > 0 ? 'text-emerald-700' : diff < 0 ? 'text-rose-600' : 'text-slate-400'}`}>
-                        {valStr === '' ? '-' : diff > 0 ? `+${diff}` : diff}
+                      <td className={`px-4 py-2.5 text-center font-bold text-xs tabular-nums ${diff > 0 ? 'text-emerald-700' : diff < 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                        {hasVal ? <bdi dir="ltr">{diff > 0 ? `+${diff}` : diff}</bdi> : '-'}
                       </td>
                     </tr>
                   );

@@ -70,3 +70,56 @@ describe('StockCountPanel approval queue', () => {
     expect(screen.queryByText(/Count applied/)).toBeNull();
   });
 });
+
+describe('StockCountPanel quantity entry', () => {
+  beforeEach(() => { localStorage.clear(); localStorage.setItem('pharmacore_token', 'tok'); localStorage.setItem('pharmacore_lang', 'en'); vi.spyOn(window, 'confirm').mockReturnValue(true); });
+
+  async function openCount() {
+    const calls = setup('pharmacist', { adjusted_count: 1 });
+    await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByText('Panadol');
+    return calls;
+  }
+  const scanBody = (calls: any[]) => JSON.parse(calls.filter((c) => c.url.includes('/scan')).pop()!.init.body);
+
+  it('reads an Arabic quantity and an Arabic-keyboard barcode', async () => {
+    const calls = await openCount();
+    const q = screen.getByLabelText('Quantity');
+    await userEvent.clear(q); await userEvent.type(q, '١٢');
+    await userEvent.type(screen.getByLabelText('Barcode'), '٦٢٢١{enter}');
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/scan'))).toBe(true));
+    expect(scanBody(calls)).toMatchObject({ barcode: '6221', quantity: 12, mode: 'add' });
+  });
+
+  it('rejects decimals, negatives and blank without calling the server', async () => {
+    const calls = await openCount();
+    const q = screen.getByLabelText('Quantity');
+    for (const [v, msg] of [['2.5', /whole number/], ['-1', /negative/], ['', /Type the quantity/]] as const) {
+      await userEvent.clear(q); if (v) await userEvent.type(q, v);
+      await userEvent.type(screen.getByLabelText('Barcode'), '123{enter}');
+      expect(await screen.findByRole('alert')).toHaveTextContent(msg);
+    }
+    expect(calls.some((c) => c.url.includes('/scan'))).toBe(false);
+  });
+
+  it('refuses adding zero but allows setting the count to zero', async () => {
+    const calls = await openCount();
+    const q = screen.getByLabelText('Quantity');
+    await userEvent.clear(q); await userEvent.type(q, '0');
+    await userEvent.type(screen.getByLabelText('Barcode'), '123{enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent(/at least 1/);
+    expect(calls.some((c) => c.url.includes('/scan'))).toBe(false);
+    await userEvent.selectOptions(screen.getByLabelText('Mode'), 'set');
+    await userEvent.click(screen.getByRole('button', { name: 'Count it' }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/scan'))).toBe(true));
+    expect(scanBody(calls)).toMatchObject({ quantity: 0, mode: 'set' });
+  });
+
+  it('goes back to 1 after a scan so the next box is not added twice', async () => {
+    await openCount();
+    const q = screen.getByLabelText('Quantity') as HTMLInputElement;
+    await userEvent.clear(q); await userEvent.type(q, '6');
+    await userEvent.type(screen.getByLabelText('Barcode'), '123{enter}');
+    await waitFor(() => expect(q.value).toBe('1'));
+  });
+});

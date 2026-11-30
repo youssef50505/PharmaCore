@@ -45,6 +45,7 @@ describe('Inventory writes', () => {
   });
 
   it('applying the stocktake twice sends one POST', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<AppProvider><InventoryPage /></AppProvider>);
     fireEvent.click(await screen.findByRole('button', { name: /Physical Stocktake/ }));
     const input = await waitFor(() => { const i = document.querySelector('table input') as HTMLInputElement; expect(i).toBeTruthy(); return i; });

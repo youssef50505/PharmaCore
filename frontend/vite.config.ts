@@ -33,6 +33,11 @@ export default defineConfig({
               test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
             },
             {
+              // Shared app code in one chunk: separate per-file chunks cost ~2.7 KB gzip in stream overhead (448 vs 451 KB total).
+              name: 'shared',
+              test: /[\\/]src[\\/]shared[\\/]/,
+            },
+            {
               name: 'charts',
               test: /[\\/]node_modules[\\/](recharts|d3-[^\\/]+|victory-vendor)[\\/]/,
             },

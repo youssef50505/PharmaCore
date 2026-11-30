@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { parseCount, countErrorText, digitsToAscii } from '@/shared/lib/countInput';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 
 interface Head { id: number; branch_id: number; status: 'open' | 'awaiting_approval' | 'applied' | 'cancelled'; note: string; created_at: string | null; applied_at: string | null; lines?: number; approval_reason?: string; variance_gross_value?: number | string | null; review_note?: string }
@@ -23,6 +24,7 @@ export const StockCountPanel: React.FC = () => {
   const [note, setNote] = useState('');
   const [barcode, setBarcode] = useState('');
   const [qty, setQty] = useState('1');
+  const [qtyError, setQtyError] = useState('');
   const [mode, setMode] = useState<'add' | 'set'>('add');
   const [pending, setPending] = useState<Pending | null>(null);
   const [cam, setCam] = useState(false);
@@ -46,13 +48,20 @@ export const StockCountPanel: React.FC = () => {
 
   const scan = (code: string, extra: { batch_number?: string; quantity?: number; mode?: 'add' | 'set' } = {}) => guard(async () => {
     if (!detail || !code.trim()) return;
-    const quantity = extra.quantity ?? Number(qty);
-    if (!(quantity > 0) || !Number.isFinite(quantity)) { notify(pick('Quantity must be more than zero.', 'الكمية لازم تكون أكتر من صفر.'), 'error'); return; }
     const m = extra.mode ?? mode;
+    let quantity = extra.quantity;
+    if (quantity === undefined) {
+      const pq = parseCount(qty, 100000);
+      if ('empty' in pq) { setQtyError(pick('Type the quantity.', 'اكتب الكمية.')); return; }
+      if ('error' in pq) { setQtyError(countErrorText(pq.error, pick, 100000)); return; }
+      if (pq.value < 1 && m === 'add') { setQtyError(pick('Add at least 1 unit. To record none on the shelf, use "Set the count to this" with 0.', 'ضيف وحدة على الأقل. لو الرف فاضي استخدم "تحديد العدد بالقيمة دي" واكتب 0.')); return; }
+      quantity = pq.value;
+    }
+    setQtyError('');
     try {
       const r: any = await apiRequest(`/api/inventory/counts/${detail.id}/scan`, { method: 'POST', body: JSON.stringify({ barcode: code.trim(), quantity, mode: m, ...(extra.batch_number ? { batch_number: extra.batch_number } : {}) }) });
       if (r.status === 'batch_required') { setPending({ barcode: code.trim(), medicine_name_en: r.medicine_name_en, medicine_name_ar: r.medicine_name_ar, candidates: r.candidates || [], quantity, mode: m }); return; }
-      setPending(null); setBarcode(''); await open(detail.id); inputRef.current?.focus();
+      setPending(null); setBarcode(''); setQty('1'); await open(detail.id); inputRef.current?.focus();
     } catch (e: any) { notify(e.message, 'error'); inputRef.current?.select(); }
   });
 
@@ -168,8 +177,11 @@ export const StockCountPanel: React.FC = () => {
         </div>
         <form onSubmit={(e) => { e.preventDefault(); scan(barcode); }} className="flex flex-wrap items-end gap-2">
           <label className="text-xs text-slate-600 flex-1 min-w-[200px]">{pick('Barcode', 'الباركود')}
-            <input ref={inputRef} autoFocus dir="ltr" value={barcode} onChange={(e) => setBarcode(e.target.value)} className={`${inp} block w-full font-mono`} /></label>
-          <label className="text-xs text-slate-600 w-24">{pick('Quantity', 'الكمية')}<input type="number" min={1} value={qty} onChange={(e) => setQty(e.target.value)} className={`${inp} block w-full`} /></label>
+            <input ref={inputRef} autoFocus dir="ltr" value={barcode} onChange={(e) => setBarcode(digitsToAscii(e.target.value))} className={`${inp} block w-full font-mono`} /></label>
+          <label className="text-xs text-slate-600 w-24">{pick('Quantity', 'الكمية')}
+            <input type="text" inputMode="numeric" dir="ltr" autoComplete="off" value={qty} aria-invalid={qtyError ? true : undefined} aria-describedby={qtyError ? 'count-qty-err' : undefined}
+              onFocus={(e) => e.target.select()} onChange={(e) => { setQty(digitsToAscii(e.target.value)); setQtyError(''); }}
+              className={`${inp} block w-full tabular-nums ${qtyError ? 'border-rose-400' : ''}`} /></label>
           <label className="text-xs text-slate-600">{pick('Mode', 'الطريقة')}
             <select value={mode} onChange={(e) => setMode(e.target.value as 'add' | 'set')} className={`${inp} block`}>
               <option value="add">{pick('Add to the count', 'إضافة للعدد')}</option><option value="set">{pick('Set the count to this', 'تحديد العدد بالقيمة دي')}</option>
@@ -177,6 +189,7 @@ export const StockCountPanel: React.FC = () => {
           <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{pick('Count it', 'عدّ')}</button>
           {hasDetector() && <button type="button" onClick={() => setCam((c) => !c)} className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">{cam ? pick('Stop camera', 'إيقاف الكاميرا') : pick('Scan with camera', 'سكان بالكاميرا')}</button>}
         </form>
+        {qtyError && <p id="count-qty-err" role="alert" className="text-xs text-rose-700">{qtyError}</p>}
         {cam && <video ref={videoRef} muted playsInline className="w-full max-w-sm rounded-xl bg-black" />}
         {pending && (
           <div role="group" aria-label={pick('Choose the lot', 'اختار التشغيلة')} className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2 text-xs">
