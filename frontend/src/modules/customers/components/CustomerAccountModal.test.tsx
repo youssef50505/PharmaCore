@@ -1,0 +1,48 @@
+import React from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AppProvider } from '@/shared/state/AppContext';
+import { CustomerAccountModal } from '@/modules/customers/components/CustomerAccountModal';
+import { json } from '@/test/helpers';
+
+const USER = { id: 1, username: 'p', full_name_en: 'P', full_name_ar: 'ص', role: 'pharmacist', branch_id: 2, branch_name_en: 'M', branch_name_ar: 'م', email: 'a@b.c' };
+const ST = { opening_balance: 0, lines: [{ date: '2026-11-10T10:00:00', type: 'sale', reference: 'INV-3', description: '', debit: 300, credit: 0, balance: 300 }, { date: '2026-11-12T10:00:00', type: 'payment', reference: 'PAY-1', description: '', debit: 0, credit: 100, balance: 200 }], closing_balance: 200, current_debt_balance: 250, unreconciled: 50 };
+
+function setup() {
+  const posts: any[] = [];
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+    if (url.includes('/api/auth/me')) return Promise.resolve(json(200, USER));
+    if (init?.method === 'POST') { posts.push({ url, body: JSON.parse(init.body) }); return Promise.resolve(json(200, {})); }
+    if (url.includes('/statement')) return Promise.resolve(json(200, ST));
+    return Promise.resolve(json(200, []));
+  }));
+  render(<AppProvider><CustomerAccountModal customer={{ id: 4, name_en: 'Mona' }} onClose={() => {}} /></AppProvider>);
+  return posts;
+}
+
+describe('CustomerAccountModal', () => {
+  beforeEach(() => { localStorage.clear(); localStorage.setItem('pharmacore_token', 'tok'); localStorage.setItem('pharmacore_lang', 'en'); });
+
+  it('shows the statement and the unexplained part of the debt', async () => {
+    setup();
+    expect(await screen.findByText('INV-3')).toBeInTheDocument();
+    expect(screen.getByText('PAY-1')).toBeInTheDocument();
+    expect(screen.getByText(/not explained by the movements/)).toBeInTheDocument();
+  });
+
+  it('takes a payment with the branch and an idempotency key, and refuses more than the debt', async () => {
+    const posts = setup();
+    await screen.findByText('INV-3');
+    const amount = screen.getByLabelText('Amount received');
+    fireEvent.change(amount, { target: { value: '999' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Take payment' }));
+    expect(posts).toHaveLength(0);
+    fireEvent.change(amount, { target: { value: '100' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Take payment' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].url).toContain('/api/customers/4/payments');
+    expect(posts[0].body).toMatchObject({ amount: 100, method: 'cash', branch_id: 2 });
+    expect(String(posts[0].body.idempotency_key).length).toBeGreaterThan(8);
+  });
+});

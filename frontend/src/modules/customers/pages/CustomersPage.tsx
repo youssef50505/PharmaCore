@@ -6,12 +6,14 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatDate } from '@/shared/i18n/i18n';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
+import { CustomerAccountModal } from '@/modules/customers/components/CustomerAccountModal';
 import { PoliciesModal } from '@/modules/customers/components/PoliciesModal';
 import { RefillRadarPanel } from '@/modules/customers/components/RefillRadarPanel';
 
 export const CustomersPage: React.FC = () => {
   const { user, lang, pick, money, notify } = useApp();
   const [policyCust, setPolicyCust] = useState<any>(null);
+  const [accountCust, setAccountCust] = useState<any>(null);
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -170,6 +172,13 @@ export const CustomersPage: React.FC = () => {
                 <History className="w-3.5 h-3.5" />
                 {lang === 'ar' ? 'المشتريات' : 'History'}
               </button>
+              <button
+                onClick={() => setAccountCust(c)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                {lang === 'ar' ? 'الحساب' : 'Account'}
+              </button>
               {user?.role === 'admin' && (
                 <button
                   onClick={() => setPolicyCust(c)}
@@ -211,6 +220,7 @@ export const CustomersPage: React.FC = () => {
         </div>
       )}
 
+      {accountCust && <CustomerAccountModal customer={accountCust} onClose={() => setAccountCust(null)} onChanged={load} />}
       {policyCust && <PoliciesModal customer={policyCust} onClose={() => setPolicyCust(null)} />}
 
       {/* Purchase History Modal */}
