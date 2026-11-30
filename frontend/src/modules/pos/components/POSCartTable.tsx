@@ -3,7 +3,7 @@ import { ArrowLeftRight, Trash2 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { MedImage } from '@/shared/ui/MedImage';
-import { expiryHint, DEFAULT_NEAR_EXPIRY_DAYS } from '@/modules/pos/lib/expiryHint';
+import { expiryHint, expiryText, DEFAULT_NEAR_EXPIRY_DAYS } from '@/modules/pos/lib/expiryHint';
 import { lineGross, lineTabs, poolTablets, stripsOk, tabletsOk, tabsPerBox, unitPrice } from '@/modules/pos/lib/posMath';
 
 export interface CartLine {
@@ -29,8 +29,6 @@ interface Props {
   onAlternatives: (lid: string, medicineId: number) => void;
   nearExpiryDays?: number;
 }
-
-const expiryText = (m: MedicineItem) => (m.nearest_expiry ? m.nearest_expiry.slice(0, 7) : '-');
 
 /** The invoice lines grid: quantity (box/strip/tablet), discount, batch and stock per line. Pure view: cart state lives in POSPage. */
 export const POSCartTable: React.FC<Props> = ({
@@ -157,7 +155,7 @@ export const POSCartTable: React.FC<Props> = ({
                 {money(Math.max(0, lineGross(line) - line.discount))}
               </td>
               <td className="px-2 py-1.5 text-center text-[11px] text-slate-500">
-                {line.medicine.nearest_batch_number} • {expiryText(line.medicine)}
+                {line.medicine.nearest_batch_number} • {expiryText(line.medicine.nearest_expiry, lang)}
                 {expiryHint(line.medicine.nearest_expiry, nearExpiryDays) !== 'ok' && (
                   <span className="ms-1 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 font-bold">{L('قريب الانتهاء', 'Near expiry')}</span>
                 )}
