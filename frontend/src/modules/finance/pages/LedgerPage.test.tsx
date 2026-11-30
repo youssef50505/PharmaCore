@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { LedgerPage } from '@/modules/finance/pages/LedgerPage';
@@ -34,6 +34,7 @@ function setup(tb: any = TB, journal: any = JOURNAL) {
     if (url.includes('/api/ledger/cash-flow')) return Promise.resolve(json(200, { opening_known: false, opening: 0, lines: [{ source: 'sales', inflow: 1150, outflow: 0, net: 1150 }, { source: 'purchases', inflow: 0, outflow: 300, net: -300 }], net_change: 850, closing: 850 }));
     if (url.includes('/api/ledger/journal')) return Promise.resolve(json(200, journal));
     if (url.includes('/api/ledger/balance-sheet')) return Promise.resolve(json(200, BS));
+    if (url.includes('/api/ledger/reconciliation')) return Promise.resolve(json(200, { payables: { ledger: 100, suppliers: 100, difference: 0, matches: true }, receivables: { ledger: 500, customers: 450, difference: 50, matches: false } }));
     if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
     if (url.includes('/api/ledger/periods')) return Promise.resolve(json(200, PERIODS));
     if (url.includes('/api/ledger/accounts')) return Promise.resolve(json(200, ACCOUNTS));
@@ -115,6 +116,30 @@ describe('LedgerPage', () => {
     expect(await screen.findByText('Total equity')).toBeInTheDocument();
     expect(screen.getByText(/No opening balances yet/)).toBeInTheDocument();
     expect(screen.getByText('Balanced')).toBeInTheDocument();
+  });
+
+  it('shows the ledger against supplier and customer records on the balance sheet', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Balance sheet' }));
+    expect(await screen.findByText('Ledger against the records')).toBeInTheDocument();
+    expect(screen.getByText('Matches')).toBeInTheDocument();
+    expect(screen.getByText(/Difference/)).toBeInTheDocument();
+  });
+
+  it('sends the receivables opening balance with the other amounts', async () => {
+    const puts: any[] = [];
+    const calls = setup();
+    const f = (globalThis as any).fetch as ReturnType<typeof vi.fn>;
+    const inner = f.getMockImplementation()!;
+    f.mockImplementation((url: string, init?: any) => { if (init?.method === 'PUT') { puts.push(JSON.parse(init.body)); return Promise.resolve(json(200, { recorded: true })); } return inner(url, init); });
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Opening balances' }));
+    fireEvent.change(await screen.findByLabelText('Owed by customers'), { target: { value: '75' } });
+    fireEvent.submit(screen.getByLabelText('Owed by customers').closest('form')!);
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toMatchObject({ receivables: 75, payables: 0 });
+    expect(calls.length).toBeGreaterThan(0);
   });
 
   it('saves opening balances with a PUT and refuses a negative amount', async () => {
