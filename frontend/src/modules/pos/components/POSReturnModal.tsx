@@ -16,6 +16,7 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
   const { lang, pick, money, notify } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
 
+  const title = L('مرتجع فاتورة', 'Return items');
   const [returnQty, setReturnQty] = useState<Record<number, number>>({});
   const [returnReason, setReturnReason] = useState('');
   const returnGuard = useSubmitGuard();
@@ -24,6 +25,12 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
     setReturnQty({});
     setReturnReason('');
   }, [sale?.id]);
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
 
   if (!sale) return null;
 
@@ -58,13 +65,13 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
       <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
         <div className="flex items-center justify-between mb-1">
           <h3 className="font-bold text-slate-900">
-            {L('مرتجع فاتورة', 'Return items')} {sale.invoice_number}
+            {title} {sale.invoice_number}
           </h3>
-          <button type="button" onClick={onClose} className="p-1 rounded-lg hover:bg-slate-100 cursor-pointer">
+          <button type="button" onClick={onClose} aria-label={L('إغلاق', 'Close')} className="p-1 rounded-lg hover:bg-slate-100 cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
