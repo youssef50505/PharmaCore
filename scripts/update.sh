@@ -6,7 +6,9 @@
 set -e
 cd "$(dirname "$0")/.."
 
-if [ -x backend/venv/bin/python ]; then PY="$PWD/backend/venv/bin/python"
+# backend/.venv is the project standard (Makefile, start.bat); the older names still work.
+if [ -x backend/.venv/bin/python ]; then PY="$PWD/backend/.venv/bin/python"
+elif [ -x backend/venv/bin/python ]; then PY="$PWD/backend/venv/bin/python"
 elif [ -x venv/bin/python ]; then PY="$PWD/venv/bin/python"
 else PY=python3; fi
 

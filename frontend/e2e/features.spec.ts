@@ -24,8 +24,30 @@ test('role dashboards render role-specific content', async ({ page }) => {
   await expect(page.getByText('My hours this month')).toBeVisible({ timeout: 15_000 });
 });
 
-test('admin can refund a completed sale and stock is restored', async ({ page }) => {
+test('admin can refund a completed sale and stock is restored', async ({ page, request }) => {
   page.on('dialog', (d) => d.accept());
+  // returns need an open shift in the branch (since #150); open one for the owner and close it again at the end
+  const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
+  const owner = { Authorization: `Bearer ${adm.access_token}` };
+  const current = await (await request.get('/api/shifts/current', { headers: owner })).json();
+  let openedShiftId: number | null = null;
+  if (!current.shift) {
+    const opened = await request.post('/api/shifts/open', { headers: owner, data: { branch_id: adm.user.branch_id, opening_cash: 500 } });
+    expect(opened.ok()).toBeTruthy();
+    openedShiftId = (await opened.json()).id;
+  }
+  try {
+    await refundWholeSale(page);
+  } finally {
+    if (openedShiftId !== null) {
+      const fig = await (await request.get('/api/shifts/current', { headers: owner })).json();
+      const expected = fig.shift?.expected_cash ?? fig.shift?.figures?.expected_cash ?? 500;
+      await request.post(`/api/shifts/${openedShiftId}/close`, { headers: owner, data: { counted_cash: expected, difference_reason: '', notes: 'e2e' } });
+    }
+  }
+});
+
+async function refundWholeSale(page: Page) {
   await login(page, 'admin', 'admin123');
 
   await navItem(page, 'Point of Sale (POS)').click();
@@ -44,7 +66,7 @@ test('admin can refund a completed sale and stock is restored', async ({ page })
 
   await expect(page.getByText('Return saved and stock restored')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Refunded', { exact: true }).first()).toBeVisible();
-});
+}
 
 test('supplier statement opens and deactivate rules are enforced', async ({ page }) => {
   page.on('dialog', (d) => d.accept());

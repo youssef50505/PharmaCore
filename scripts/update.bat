@@ -6,12 +6,16 @@ rem pre-update backup is in backend\backups\.
 setlocal
 cd /d "%~dp0.."
 
+rem Use the project virtualenv (backend\.venv, same as start.bat) so the new dependencies land where the app runs.
+set "PY=python"
+if exist "%CD%\backend\.venv\Scripts\python.exe" set "PY=%CD%\backend\.venv\Scripts\python.exe"
+
 echo ==^> Pulling the latest code
 git pull --ff-only
 if ERRORLEVEL 1 goto :fail
 
 echo ==^> Updating backend dependencies
-python -m pip install -r backend\requirements.txt
+"%PY%" -m pip install -r backend\requirements.txt
 if ERRORLEVEL 1 goto :fail
 
 echo ==^> Updating frontend dependencies
@@ -19,7 +23,7 @@ pushd frontend && npm ci && popd
 if ERRORLEVEL 1 goto :fail
 
 echo ==^> Backing up the database and applying migrations (safe_upgrade)
-pushd backend && python -m app.modules.platform.safe_upgrade && popd
+pushd backend && "%PY%" -m app.modules.platform.safe_upgrade && popd
 if ERRORLEVEL 1 goto :fail
 
 echo.
