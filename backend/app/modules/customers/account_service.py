@@ -47,7 +47,8 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
             prior = db.query(CustomerPayment).filter(CustomerPayment.idempotency_key == key).first()
             if prior:
                 if prior.customer_id != customer_id or money_round(D(prior.amount)) != money_round(D(payload.amount)):
-                    raise ApiError(409, "idempotency_key_reused", "This idempotency key was used for a different payment.")
+                    # 422 like the Idempotency-Key middleware and the sales/returns/delivery endpoints: one code, one status
+                    raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different payment.")
                 now = db.get(Customer, customer_id)
                 return {**payment_out(prior), "debt_balance": money_float(D(now.debt_balance)),
                         "loyalty_points_earned": int(money_round(D(prior.amount)) // Decimal("20")),
