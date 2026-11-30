@@ -57,6 +57,17 @@ class LedgerDoorCashTests(base.DeliveryCashTests):
         self.assertAlmostEqual(10.0, after.get("1100", 0) - before, places=2)
         self.assertAlmostEqual(total - 10, after.get("1050", 0), places=2)
 
+    def test_refunding_a_door_order_the_driver_never_collected_clears_cash_with_drivers(self):
+        before = self.balances()
+        sale = self.order()
+        sale_id = sale.json()["id"]
+        self.assertEqual(200, self.post(sale_id, "cancel").status_code)
+        refund = self.c.post(f"/api/sales/{sale_id}/refund", headers=self.h["admin"])
+        self.assertEqual(200, refund.status_code, refund.text)
+        after = self.balances()
+        self.assertAlmostEqual(before.get("1000", 0), after.get("1000", 0), places=2)  # no drawer money was ever involved
+        self.assertAlmostEqual(before.get("1050", 0), after.get("1050", 0), places=2)
+
 
 # the inherited delivery tests are not re-run here
 for _name in [n for n in dir(base.DeliveryCashTests) if n.startswith("test_") and n not in LedgerDoorCashTests.__dict__]:

@@ -13,7 +13,7 @@ from typing import Optional
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
-from app.models import Medicine, Sale, SaleClaim, SaleItem, SaleReturn, StockMovement
+from app.models import DeliveryRemittance, Medicine, Sale, SaleClaim, SaleItem, SaleReturn, StockMovement
 from app.shared.services import D
 
 ZERO = Decimal("0")
@@ -75,7 +75,8 @@ def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
     )
     day = func.coalesce(first_refund.c.at, Sale.created_at)
     rq = (
-        db.query(Sale.branch_id, Sale.payment_method, Sale.total_amount, Sale.tax_amount, Sale.total_cost, day.label("refund_day"), Sale.amount_paid)
+        db.query(Sale.branch_id, Sale.payment_method, Sale.total_amount, Sale.tax_amount, Sale.total_cost, day.label("refund_day"), Sale.amount_paid,
+                 Sale.id, Sale.cash_at_door, Sale.delivery_status, Sale.delivery_collected)
         .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
         .filter(Sale.status == "refunded", day >= lo, day < hi)
         # an invoice settled through returns is booked per return below (refund day = the day of each return)
@@ -84,9 +85,18 @@ def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
     if branch_id:
         rq = rq.filter(Sale.branch_id == branch_id)
     agg: dict[tuple, dict] = {}
-    for b, pm, total, tax, cost, rday, paid in rq.all():
+    refunded = rq.all()
+    door_ids = [r[7] for r in refunded if r[8] and r[2] is not None and r[1] == "cash"]
+    remitted: dict[int, Decimal] = {}
+    if door_ids:  # what the driver already handed over is in cash, the rest of a door invoice is still with him (1050)
+        for sid, amt in db.query(DeliveryRemittance.sale_id, func.sum(DeliveryRemittance.amount)).filter(DeliveryRemittance.sale_id.in_(door_ids)).group_by(DeliveryRemittance.sale_id).all():
+            remitted[sid] = D(str(amt or 0))
+    for b, pm, total, tax, cost, rday, paid, sid, at_door, dstatus, dcollected in refunded:
         d_ = _as_day(rday) if by_day else None
         row = agg.setdefault((b, pm, d_), {"branch_id": b, "payment_method": pm, "sign": -1, "whole": True, "count": 0, "total": ZERO, "tax": ZERO, "cost": ZERO, "debt": ZERO, "insured": ZERO})
+        if at_door and pm == "cash":
+            short = max(ZERO, D(str(total)) - D(str(dcollected or 0))) if dstatus == "delivered" else ZERO
+            row["door_out"] = row.get("door_out", ZERO) + max(ZERO, D(str(total)) - short - remitted.get(sid, ZERO))
         if pm == "credit":  # the unpaid debt is cancelled, what the customer paid up front goes back
             row["debt"] += D(str(total)) - min(D(str(paid or 0)), D(str(total)))
         if by_day:

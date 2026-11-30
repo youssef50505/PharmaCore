@@ -105,7 +105,7 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
                               [(cash, paid - door, ZERO), ("1050", door - short, ZERO), ("1100", debt + short, ZERO), ("1110", insured, ZERO), ("4000", ZERO, net), ("2100", ZERO, tax), ("5000", cost, ZERO), ("1200", ZERO, cost)]))
         else:
             out.append(_entry(r["day"], "refunds", f"Refunds ({r['payment_method']}) x{r['count']}",
-                              [("4900", net, ZERO), ("2100", tax, ZERO), (cash, ZERO, paid), ("1100", ZERO, debt), ("1110", ZERO, insured), ("1200", cost, ZERO), ("5000", ZERO, cost)]))
+                              [("4900", net, ZERO), ("2100", tax, ZERO), (cash, ZERO, paid - _dec(r.get("door_out"))), ("1050", ZERO, _dec(r.get("door_out"))), ("1100", ZERO, debt), ("1110", ZERO, insured), ("1200", cost, ZERO), ("5000", ZERO, cost)]))
 
     rem = db.query(DeliveryRemittance).filter(DeliveryRemittance.created_at >= lo, DeliveryRemittance.created_at < hi)
     if branch_id:
