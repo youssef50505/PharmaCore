@@ -10,7 +10,7 @@ from app.core.database import get_db
 from app.models import User
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import require_roles
-from app.modules.inventory import ledger_report, stock_service
+from app.modules.inventory import expiry_discounts, ledger_report, stock_service
 
 
 from app.modules.inventory.stock_service import (  # noqa: F401  (names other modules and tests import from here)
@@ -55,6 +55,17 @@ def stock_ledger(
 ):
     """Opening, movements by kind and closing quantity per medicine for a period (default: this month, all branches)."""
     return ledger_report.stock_ledger(db, current_user, branch_id, medicine_id, date_from, date_to, q, limit, offset)
+
+
+@router.get("/api/inventory/expiry-discounts")
+def expiry_discounts_list(
+    days: int = Query(default=90, ge=1, le=365),
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    """Batches expiring within `days` that recent sales will not clear, with a suggested discount (suggestion only)."""
+    return expiry_discounts.suggestions(db, current_user, days, branch_id)
 
 
 @router.post("/api/inventory/adjust")
