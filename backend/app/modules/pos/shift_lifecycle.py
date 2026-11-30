@@ -26,7 +26,7 @@ from app.modules.auth.sessions import close_session, shared_mode_on
 from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import D, money_float, money_round
 from app.modules.pos.shift_read_model import (
-    CORRECTION_TYPES, resolve_branch, shift_figures, person_name, close_slip, shift_out,
+    CORRECTION_TYPES, prefetch_shift_lists, resolve_branch, shift_figures, person_name, close_slip, shift_out,
 )
 from app.modules.pos.schemas import ShiftCorrectionIn
 from app.schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
@@ -358,7 +358,8 @@ def list_shifts(db: Session, current_user: User, branch_id: Optional[int], limit
     elif branch_id:
         q = q.filter(Shift.branch_id == branch_id)
     rows = q.order_by(Shift.opened_at.desc()).limit(limit).all()
-    return [shift_out(db, s, current_user, with_figures=False) for s in rows]
+    pre = prefetch_shift_lists(db, rows)
+    return [shift_out(db, s, current_user, with_figures=False, pre=pre[s.id]) for s in rows]
 
 
 def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftReopen):
