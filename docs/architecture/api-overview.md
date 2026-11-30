@@ -312,6 +312,8 @@
 | `branch_last_active` | The last active branch cannot be deactivated (400). |
 | `branch_has_staff` | The branch still has active staff (400). |
 | `branch_has_stock` | The branch still has stock (400). |
+| `transfer_not_found` | Transfer not found (404). |
+| `transfer_not_in_transit` | The transfer is not in transit, so it cannot be received or cancelled (400). |
 | `transfer_same_branch` | A transfer needs two different branches (400). |
 | `transfer_branch_inactive` | A transfer cannot start or end at a deactivated branch (400). |
 | `record_not_found` | The record does not exist or does not belong to this shift/branch (404). |

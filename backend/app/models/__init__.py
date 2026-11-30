@@ -19,6 +19,7 @@ from app.models.catalog_inventory import (
     StocktakeLine,
     StocktakeSession,
     StockTransfer,
+    StockTransferLine,
 )
 from app.models.purchasing import (
     PurchaseOrder,
@@ -91,6 +92,7 @@ __all__ = [
     "StocktakeLine",
     "StocktakeSession",
     "StockTransfer",
+    "StockTransferLine",
     "ShortageRequest",
     "Supplier",
     "PurchaseOrder",
