@@ -337,6 +337,7 @@ export const InventoryPage: React.FC = () => {
                 <th className="px-4 py-3 text-center">{pick('Days left', 'تكفي (يوم)')}</th>
                 <th className="px-4 py-3 text-center">{pick('Suggested Qty', 'الكمية المقترحة')}</th>
                 <th className="px-4 py-3 text-end">{pick('Est. Cost', 'التكلفة التقديرية')}</th>
+                <th className="px-4 py-3 text-start">{pick('Best supplier', 'أفضل مورد')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -349,6 +350,15 @@ export const InventoryPage: React.FC = () => {
                   <td className="px-4 py-3 text-center">{r.days_of_cover == null ? '-' : formatNum(r.days_of_cover, lang, 1)}</td>
                   <td className="px-4 py-3 text-center font-bold text-teal-700">+{r.suggested_order_qty}</td>
                   <td className="px-4 py-3 text-end font-semibold">{money(r.estimated_cost)}</td>
+                  <td className="px-4 py-3 text-xs">
+                    {r.best_supplier_id ? (
+                      <>
+                        <span className="font-bold text-slate-800">{pick(r.best_supplier_name_en, r.best_supplier_name_ar)}</span>
+                        {r.best_unit_price != null && <span className="text-slate-600"> · {money(r.best_unit_price)}</span>}
+                        {r.estimated_cost_best != null && <span className="block text-slate-500">{pick('Est.', 'تقدير')} {money(r.estimated_cost_best)} · {pick(`${r.best_lead_days} days`, `${r.best_lead_days} يوم`)}</span>}
+                      </>
+                    ) : <span className="text-slate-400">{pick('No quote', 'مفيش عرض')}</span>}
+                  </td>
                 </tr>
               ))}
             </tbody>

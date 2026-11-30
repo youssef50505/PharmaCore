@@ -7,13 +7,14 @@ import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, Rotate
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
+import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
 
 const PO_STATUS_AR: Record<string, string> = { pending: 'معلق', ordered: 'مطلوب', partial: 'استلام جزئي', received: 'مستلم', cancelled: 'ملغي' };
 
 export const SuppliersPage: React.FC = () => {
   const { user, lang, pick, money, branches, selectedBranchId, notify } = useApp();
   const guard = useSubmitGuard();
-  const [tab, setTab] = useState<'orders' | 'suppliers' | 'aging'>('orders');
+  const [tab, setTab] = useState<'orders' | 'suppliers' | 'aging' | 'prices'>('orders');
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
   const [ordersTotal, setOrdersTotal] = useState(0);
@@ -391,6 +392,12 @@ export const SuppliersPage: React.FC = () => {
           >
             {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({formatNum(suppliers.length, lang)})
           </button>
+          <button
+            onClick={() => setTab('prices')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'prices' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
+          >
+            {lang === 'ar' ? 'أسعار الموردين' : 'Price Lists'}
+          </button>
           {canManage && (
             <button
               onClick={() => setTab('aging')}
@@ -517,6 +524,8 @@ export const SuppliersPage: React.FC = () => {
             </div>
           )}
         </div>
+      ) : tab === 'prices' ? (
+        <SupplierPricesPanel suppliers={suppliers} medicines={medicines} />
       ) : tab === 'aging' ? (
         <div className="space-y-3">
           {(!aging || aging.suppliers.length === 0) && (
@@ -724,6 +733,7 @@ export const SuppliersPage: React.FC = () => {
                       placeholder={lang === 'ar' ? 'التكلفة' : 'Cost'}
                       className="col-span-3 px-2.5 py-2 rounded-xl border border-slate-200 text-xs"
                     />
+                    <QuoteHint medicineId={String(item.medicine_id)} onUse={(price) => updatePoItem(idx, { unit_cost: price })} />
                   </div>
                 ))}
                 <button
