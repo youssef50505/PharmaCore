@@ -11,7 +11,7 @@
 | `POST /api/auth/login` | تسجيل الدخول، بيرجع token + الدور + الصفحات المسموحة | عام (مع throttle) |
 | `POST /api/auth/change-password` | تغيير كلمة السر | أي مستخدم |
 | `GET /api/auth/me` | بيانات المستخدم الحالي وصلاحياته | أي مستخدم |
-| `GET /api/dashboard/summary` | ملخص الـ dashboard (الربح للمالك بس) | أي مستخدم |
+| `GET /api/dashboard/summary` | ملخص الـ dashboard (الربح للمالك بس). `best_sellers` لفترة الرسم البياني المختارة (14 يوم / 6 أسابيع / 6 شهور) صافي من المرتجعات، والوحدات بأصغر وحدة (`unit`: tablet أو box). `branch_id` غير موجود يرجع 404 `branch_not_found` | أي مستخدم |
 | `GET /api/medicines` | قائمة الأدوية، صفحة واحدة: `limit` (افتراضي 100، أقصى 500) و`offset`، وعدد النتائج الكلي في هيدر `X-Total-Count` | أي مستخدم |
 | `POST /api/medicines` | إضافة دواء | admin, pharmacist, inventory_manager |
 | `PUT /api/medicines/{id}` | تعديل دواء | admin, pharmacist, inventory_manager |

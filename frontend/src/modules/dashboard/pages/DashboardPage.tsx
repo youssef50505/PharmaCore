@@ -480,7 +480,7 @@ export const DashboardPage: React.FC = () => {
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-800 truncate">{pick(item.name_en, item.name_ar)}</div>
                     <div className="text-[11px] text-slate-500">
-                      {item.units_sold} {lang === 'ar' ? 'عبوة' : 'units sold'}
+                      {item.units_sold} {lang === 'ar' ? (item.unit === 'tablet' ? 'قرص' : 'عبوة') : 'units sold'}
                     </div>
                   </div>
                 </div>
