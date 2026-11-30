@@ -48,7 +48,10 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
                 if prior.customer_id != customer_id or money_round(D(prior.amount)) != money_round(D(payload.amount)):
                     raise ApiError(409, "idempotency_key_reused", "This idempotency key was used for a different payment.")
                 return {**payment_out(prior), "debt_balance": money_float(D(db.get(Customer, customer_id).debt_balance))}
-        c = _customer(db, customer_id)
+        # row lock: with several server processes on PostgreSQL the process-wide lock alone would not stop two payments overdrawing the debt
+        c = db.query(Customer).filter(Customer.id == customer_id).with_for_update().first()
+        if not c:
+            raise ApiError(404, "customer_not_found", "Customer not found.")
         if payload.method == "cash" and not db.query(Shift.id).filter(Shift.branch_id == payload.branch_id, Shift.status == "open").first():
             raise ApiError(409, "shift_required", "Open a shift for this branch before taking a cash payment.")
         amount = money_round(D(payload.amount))
