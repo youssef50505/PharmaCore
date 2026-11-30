@@ -13,6 +13,7 @@ from app.modules.auth.api import sessions_api
 from app.modules.auth.api import setup
 from app.modules.catalog.api import catalog_import_api
 from app.modules.catalog.api import clinical_api
+from app.modules.catalog.api import controlled_api
 from app.modules.eptts.api import eptts_api
 from app.modules.finance.api import einvoice_api
 from app.modules.finance.api import finance_api
@@ -64,6 +65,7 @@ ROUTERS = [
     (owner_kpi.router, True, True),
     (clinical_api.router, True, True),
     (catalog_import_api.router, True, True),
+    (controlled_api.router, True, True),
     (shortages.router, True, True),
     (einvoice_api.router, True, True),
     (eptts_api.router, True, True),

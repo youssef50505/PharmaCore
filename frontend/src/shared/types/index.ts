@@ -79,6 +79,7 @@ export interface MedicineItem {
   tablets_per_strip: number;
   available_tablets: number;
   requires_prescription: boolean;
+  controlled_class?: string;
   is_active: boolean;
   available_quantity: number;
   expired_quantity: number;

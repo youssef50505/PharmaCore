@@ -11,6 +11,7 @@ from sqlalchemy import (
     Text,
     ForeignKey,
     CheckConstraint,
+    UniqueConstraint,
     Index,
     event,
     text,
@@ -47,6 +48,7 @@ class Medicine(Base):
     storage_requirements = Column(String(160), default="Room temperature (15-25°C)")
     image_url = Column(String(255), default="")
     requires_prescription = Column(Boolean, default=False)
+    controlled_class = Column(String(20), nullable=False, default="", server_default="")  # '' | narcotic | psychotropic: kept in the controlled-drug register
     strips_per_box = Column(Integer, default=1)      # strips in one box (1 = not sold by strip)
     tablets_per_strip = Column(Integer, default=1)   # tablets/capsules in one strip (tablets per box if strips_per_box = 1)
     egs_tax_code = Column(String(60), default="")    # ETA EGS/GS1 tax code (e.g. EG-100001-...)
@@ -242,3 +244,20 @@ class StocktakeLine(Base):
     session = relationship("StocktakeSession", back_populates="lines")
     batch = relationship("MedicineBatch")
     medicine = relationship("Medicine")
+
+
+class ControlledDispensing(Base):
+    """Who a controlled medicine was dispensed to and on which prescription (the register's sale entries)."""
+    __tablename__ = "controlled_dispensing"
+    __table_args__ = (UniqueConstraint("sale_id", "medicine_id", name="uq_controlled_dispensing_sale_medicine"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    sale_id = Column(Integer, ForeignKey("sales.id"), nullable=False, index=True)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False, index=True)
+    prescription_no = Column(String(60), nullable=False)
+    patient_name = Column(String(140), nullable=False)
+    patient_national_id = Column(String(20), nullable=False)
+    prescriber_name = Column(String(140), nullable=False)
+    prescriber_license = Column(String(60), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now, index=True)

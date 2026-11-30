@@ -67,6 +67,7 @@ export const MedicinesPage: React.FC = () => {
     min_stock: 15,
     storage_requirements: 'Room temp (<25°C)',
     requires_prescription: false,
+    controlled_class: '',
     initial_quantity: 20,
     batch_number: '',
     expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
@@ -157,6 +158,7 @@ export const MedicinesPage: React.FC = () => {
       min_stock: 15,
       storage_requirements: 'Room temp (<25°C)',
       requires_prescription: false,
+      controlled_class: '',
       initial_quantity: 25,
       batch_number: `B${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`,
       expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
@@ -185,6 +187,7 @@ export const MedicinesPage: React.FC = () => {
       min_stock: m.min_stock,
       storage_requirements: m.storage_requirements,
       requires_prescription: m.requires_prescription,
+      controlled_class: m.controlled_class || '',
       initial_quantity: 0,
       batch_number: '',
       expiry_date: '',
@@ -219,6 +222,7 @@ export const MedicinesPage: React.FC = () => {
             min_stock: Number(form.min_stock),
             storage_requirements: form.storage_requirements,
             requires_prescription: form.requires_prescription,
+            controlled_class: form.controlled_class,
           }),
         });
         notify(lang === 'ar' ? 'تم تحديث بيانات الدواء' : 'Medicine updated successfully');
@@ -742,6 +746,14 @@ export const MedicinesPage: React.FC = () => {
                   <input type="checkbox" checked={form.requires_prescription} onChange={(e) => setForm({ ...form, requires_prescription: e.target.checked })} />
                   <ShieldAlert className="w-4 h-4 text-rose-600" />
                   {t('rxRequired')}
+                </label>
+                <label className="flex items-center gap-2 mt-2 text-xs font-semibold text-slate-700">
+                  {lang === 'ar' ? 'دواء مخدر / مؤثر عقلياً (يُسجَّل في دفتر المخدرات)' : 'Controlled drug (kept in the controlled register)'}
+                  <select value={form.controlled_class} onChange={(e) => setForm({ ...form, controlled_class: e.target.value })} className="px-2 py-1 rounded-lg border border-slate-200 text-xs font-normal">
+                    <option value="">{lang === 'ar' ? 'لا' : 'No'}</option>
+                    <option value="narcotic">{lang === 'ar' ? 'مخدر' : 'Narcotic'}</option>
+                    <option value="psychotropic">{lang === 'ar' ? 'مؤثر عقلي' : 'Psychotropic'}</option>
+                  </select>
                 </label>
               </div>
 
