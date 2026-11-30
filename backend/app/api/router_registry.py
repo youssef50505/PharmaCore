@@ -8,6 +8,7 @@ from app.api import operations
 from app.modules.analytics.api import owner_kpi
 from app.modules.analytics.api import report_extras
 from app.modules.finance.api import ledger_api
+from app.modules.hr.api import payroll_run as payroll_run_api
 from app.modules.analytics.api import reports
 from app.modules.auth.api import quick_switch
 from app.modules.auth.api import sessions_api
@@ -56,6 +57,7 @@ ROUTERS = [
     (daily_closing.router, True, True),
     (report_extras.router, True, True),
     (ledger_api.router, True, True),
+    (payroll_run_api.router, True, True),
     (attendance_report.router, True, True),
     (sessions_api.router, True, True),
     (leaves.router, True, True),
