@@ -1,9 +1,9 @@
 // Read a medicine box photo (browser only, free): Tesseract.js OCR plus a small heuristic parser.
-// Fully offline: the OCR worker, engine and English data are served from our own /tess folder (copied from
+// Fully offline: the OCR worker, engine and English and Arabic data are served from our own /tess folder (copied from
 // node_modules by scripts/copy-tess.mjs before dev and build) and load on the first scan.
 
 export type ScanLine = { text: string; conf: number; h: number };
-export type ScanResult = { name: string; active: string; strength: string; form: string; qty: string; conf: { name?: number; active?: number } };
+export type ScanResult = { name: string; nameAr: string; active: string; strength: string; form: string; qty: string; conf: { name?: number; active?: number } };
 
 const FORMS: Record<string, RegExp> = {
   Tablet: /tablets?|film[- ]coated|\btabs?\b/i, Capsule: /capsules?|\bcaps?\b/i, Syrup: /syrup/i, Suspension: /suspension/i,
@@ -13,7 +13,7 @@ const FORMS: Record<string, RegExp> = {
 const NOISE = /^(each|contains|keep|store|manufactured|made in|egypt|batch|b\.?no|exp|mfg|price|rx|only|for|use|dosage|dose|warning|read|leaflet|pharma|pharmaceutical|industries|co\b)/i;
 
 export function parseDrug(lines: ScanLine[], text: string): ScanResult {
-  const out: ScanResult = { name: '', active: '', strength: '', form: '', qty: '', conf: {} };
+  const out: ScanResult = { name: '', nameAr: '', active: '', strength: '', form: '', qty: '', conf: {} };
   const sm = text.match(/(\d+(?:[.,]\d+)?)\s*(mg|mcg|µg|g|iu|%)\s*(?:\/\s*(\d+(?:[.,]\d+)?)\s*(ml|g))?/i);
   if (sm) out.strength = sm[0].replace(/\s*\/\s*/, '/').replace(/\s+/g, ' ').trim();
   for (const k of Object.keys(FORMS)) if (FORMS[k].test(text)) { out.form = k; break; }
@@ -37,6 +37,10 @@ export function parseDrug(lines: ScanLine[], text: string): ScanResult {
     out.name = cand[0].text.trim().replace(/[^A-Za-z0-9 \-+.]/g, '').trim();
     out.conf.name = cand[0].conf;
   }
+  // Arabic brand name: the tallest line with real Arabic letters (digits and Latin are dropped, they are read elsewhere)
+  const arLines = lines.filter((l) => (l.text.match(/[\u0621-\u064A]/g) || []).length >= 3 && l.conf > 40);
+  arLines.sort((a, b) => b.h - a.h);
+  if (arLines.length) out.nameAr = arLines[0].text.replace(/[^\u0621-\u064A\s]/g, '').replace(/\s+/g, ' ').trim();
   if (!out.active) {
     const rest = cand.filter((l) => l !== cand[0] && /^[A-Za-z][A-Za-z -]{4,}$/.test(l.text.trim()));
     const withMg = lines.find((l) => /^[A-Za-z][A-Za-z -]{3,}\s+\d+\s*(mg|mcg|g)\b/i.test(l.text.trim()));
@@ -54,7 +58,7 @@ async function getWorker() {
       const { createWorker } = await import('tesseract.js');
       // Our own files only: no CDN, so it also works on a pharmacy PC without internet.
       const base = `${import.meta.env.BASE_URL}tess`;
-      const w = await createWorker('eng', 1, { workerPath: `${base}/worker.min.js`, corePath: base, langPath: base });
+      const w = await createWorker('eng+ara', 1, { workerPath: `${base}/worker.min.js`, corePath: base, langPath: base });
       await w.setParameters({ tessedit_pageseg_mode: '11' as any }); // sparse text, good for boxes
       return w;
     })().catch((e) => { workerPromise = null; throw e; });
@@ -83,8 +87,8 @@ export async function scanBox(src: CanvasImageSource, w: number, h: number): Pro
   const canvas = preprocess(src, w, h);
   const collect = (r: any, minConf: number) => (r.data.blocks || []).forEach((b: any) => b.paragraphs.forEach((p: any) => p.lines.forEach((l: any) => {
     const t = String(l.text).replace(/\n/g, ' ').trim();
-    const key = t.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (l.confidence < minConf || key.length < 4 || lines.some((o) => o.text.toLowerCase().replace(/[^a-z0-9]/g, '') === key)) return;
+    const key = t.toLowerCase().replace(/[^a-z0-9\u0621-\u064A]/g, '');
+    if (l.confidence < minConf || key.length < 4 || lines.some((o) => o.text.toLowerCase().replace(/[^a-z0-9\u0621-\u064A]/g, '') === key)) return;
     lines.push({ text: t, conf: l.confidence, h: l.bbox.y1 - l.bbox.y0 });
   })));
   collect(await worker.recognize(canvas, {}, { blocks: true }), 0);
