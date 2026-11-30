@@ -15,7 +15,8 @@ import crypto from 'node:crypto';
 
 export const APP_CSP = [
   "default-src 'self'",
-  "script-src 'self'",
+  // 'wasm-unsafe-eval' lets the bundled OCR engine (WebAssembly) start; it does not allow eval() or inline scripts.
+  "script-src 'self' 'wasm-unsafe-eval'",
   // React and chart libraries set style attributes; scripts stay strict.
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",

@@ -1,5 +1,6 @@
 // Read a medicine box photo (browser only, free): Tesseract.js OCR plus a small heuristic parser.
-// The OCR engine and English language data are served from /tess (frontend/public/tess) and load on first scan.
+// Fully offline: the OCR worker, engine and English data are served from our own /tess folder (copied from
+// node_modules by scripts/copy-tess.mjs before dev and build) and load on the first scan.
 
 export type ScanLine = { text: string; conf: number; h: number };
 export type ScanResult = { name: string; active: string; strength: string; form: string; qty: string; conf: { name?: number; active?: number } };
@@ -51,8 +52,9 @@ async function getWorker() {
   if (!workerPromise) {
     workerPromise = (async () => {
       const { createWorker } = await import('tesseract.js');
-      // OCR engine and English data load from the jsDelivr CDN on first scan (free, nothing bundled in the repo).
-      const w = await createWorker('eng', 1);
+      // Our own files only: no CDN, so it also works on a pharmacy PC without internet.
+      const base = `${import.meta.env.BASE_URL}tess`;
+      const w = await createWorker('eng', 1, { workerPath: `${base}/worker.min.js`, corePath: base, langPath: base });
       await w.setParameters({ tessedit_pageseg_mode: '11' as any }); // sparse text, good for boxes
       return w;
     })().catch((e) => { workerPromise = null; throw e; });
