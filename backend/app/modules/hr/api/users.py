@@ -52,12 +52,15 @@ def list_users(
         q = q.filter(User.branch_id == current_user.branch_id)  # a shift manager sees his own branch only
     users = q.order_by(User.id.asc()).offset(offset).limit(limit).all()
     out = []
+    # one grouped query for the page instead of one per user
+    stats = {
+        uid: (n, total)
+        for uid, n, total in db.query(Sale.cashier_id, func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
+        .filter(Sale.cashier_id.in_([u.id for u in users]), Sale.status == "completed")
+        .group_by(Sale.cashier_id).all()
+    } if users else {}
     for u in users:
-        sales_stats = (
-            db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
-            .filter(Sale.cashier_id == u.id, Sale.status == "completed")
-            .first()
-        )
+        sales_stats = stats.get(u.id, (0, 0.0))
         out.append(
             {
                 "id": u.id,
