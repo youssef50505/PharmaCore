@@ -58,8 +58,12 @@ describe('notification badge freshness', () => {
     setup(() => n);
     await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('1'), { timeout: WAIT });
     n = 4;
-    act(() => { window.dispatchEvent(new Event('focus')); });
-    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('4'), { timeout: WAIT });
+    // the focus listener is attached by a passive effect that can lag the first render on a loaded runner:
+    // re-send the (idempotent) event until it has been heard
+    await waitFor(() => {
+      act(() => { window.dispatchEvent(new Event('focus')); });
+      expect(screen.getByTestId('unread')).toHaveTextContent('4');
+    }, { timeout: WAIT });
   });
 
   it('refreshes when the tab becomes visible again', async () => {
@@ -67,8 +71,10 @@ describe('notification badge freshness', () => {
     setup(() => n);
     await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('1'), { timeout: WAIT });
     n = 2;
-    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
-    await waitFor(() => expect(screen.getByTestId('unread')).toHaveTextContent('2'), { timeout: WAIT });
+    await waitFor(() => {
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(screen.getByTestId('unread')).toHaveTextContent('2');
+    }, { timeout: WAIT });
   });
 
   it('polls every minute while the tab stays open', async () => {
