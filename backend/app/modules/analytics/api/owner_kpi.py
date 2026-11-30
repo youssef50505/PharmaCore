@@ -1,5 +1,6 @@
-"""Owner KPI dashboard numbers (read only, owner only). Sales are completed sales; refunded ones are not counted."""
+"""Owner KPI dashboard numbers (read only, owner only). Refunds count negative on the day they were made."""
 from datetime import datetime, time, timedelta
+from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -11,18 +12,17 @@ from app.models import CashOutRequest, Medicine, MedicineBatch, Sale, Shift, Use
 from app.shared.services import get_settings_dict
 from app.core.security import require_roles
 from app.core import clock
+from app.modules.finance.accounting import sale_effects, totals
 
 router = APIRouter()
 
 
 def _range_sales(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
-    q = db.query(func.coalesce(func.sum(Sale.total_amount), 0.0), func.count(Sale.id)).filter(
-        Sale.status == "completed", Sale.created_at >= start, Sale.created_at < end)
-    if branch_id:
-        q = q.filter(Sale.branch_id == branch_id)
-    total, n = q.one()
-    total = round(float(total), 2)
-    return {"revenue": total, "invoices": int(n), "avg_ticket": round(total / n, 2) if n else 0.0}
+    rows = sale_effects(db, start, end, branch_id)
+    t = totals(rows)
+    gross = float((t["sales_total"] - t["refund_total"]).quantize(Decimal("0.01")))
+    n = t["invoices"] - sum(r["count"] for r in rows if r["sign"] < 0 and r.get("whole"))
+    return {"revenue": gross, "invoices": n, "avg_ticket": round(gross / n, 2) if n else 0.0}
 
 
 def _drawer_variance(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
@@ -56,11 +56,11 @@ def owner_kpi(
     today0 = datetime.combine(clock.now().date(), time.min)
     today, yest, week = (_day_sales(db, today0 - timedelta(days=n), branch_id) for n in (0, 1, 7))
 
-    sq = db.query(Sale.payment_method, func.coalesce(func.sum(Sale.total_amount), 0.0)).filter(
-        Sale.status == "completed", Sale.created_at >= today0, Sale.created_at < today0 + timedelta(days=1))
-    if branch_id:
-        sq = sq.filter(Sale.branch_id == branch_id)
-    split = {m or "other": round(float(t), 2) for m, t in sq.group_by(Sale.payment_method).all()}
+    split_d: dict[str, Decimal] = {}
+    for r in sale_effects(db, today0, today0 + timedelta(days=1), branch_id):
+        key = r["payment_method"] or "other"
+        split_d[key] = split_d.get(key, Decimal("0")) + (r["total"] if r["sign"] > 0 else -r["total"])
+    split = {m: round(float(t), 2) for m, t in split_d.items()}
     total_pay = sum(split.values())
     cash, card = split.get("cash", 0.0), split.get("card", 0.0)
     payment_split = {**split, "cash": cash, "card": card, "other": round(total_pay - cash - card, 2),
