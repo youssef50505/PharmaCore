@@ -289,6 +289,7 @@
 | `branch_forbidden` | The user may only work in their own branch (403). |
 | `branch_invalid` | Branch is unknown or inactive (400). |
 | `branch_not_found` | No such branch. |
+| `setup_incomplete` | No branch exists yet; finish the setup first (409). |
 | `branch_code_taken` | The branch code is already used (400). |
 | `branch_changed_elsewhere` | The branch was edited by someone else (412, ETag mismatch). |
 | `branch_main_cannot_deactivate` | The main branch cannot be deactivated (400). |
