@@ -10,10 +10,11 @@ import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { formatPct } from '@/shared/i18n/i18n';
 import { DailyClosing } from '@/modules/shifts/components/DailyClosing';
 import { LoadError } from '@/shared/ui/LoadError';
+import { EInvoicePanel } from '@/modules/finance/components/EInvoicePanel';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 
 export const FinancePage: React.FC = () => {
-  const { lang, pick, money, branches, selectedBranchId, notify } = useApp();
+  const { lang, pick, money, branches, selectedBranchId, notify, user } = useApp();
   const nextSignal = useAbortSignal();
   const [days, setDays] = useState(30);
   const [dFrom, setDFrom] = useState('');
@@ -148,7 +149,7 @@ export const FinancePage: React.FC = () => {
   const methodLabel: Record<string, [string, string]> = { cash: ['Cash', 'كاش'], bank_transfer: ['Bank transfer', 'تحويل بنكي'], instapay: ['InstaPay', 'إنستاباي'], card: ['Card', 'كارت'], wallet: ['Wallet', 'محفظة'], credit: ['Credit', 'آجل'] };
   const lab = (m: Record<string, [string, string]>, k: string) => (m[k] ? tr(m[k][0], m[k][1]) : k);
 
-  const [view, setView] = useState<'all' | 'closing' | 'pnl' | 'expenses'>('all');
+  const [view, setView] = useState<'all' | 'closing' | 'pnl' | 'expenses' | 'einvoice'>('all');
   const showSec = (id: 'closing' | 'pnl' | 'expenses') => view === 'all' || view === id;
 
   return (
@@ -160,7 +161,8 @@ export const FinancePage: React.FC = () => {
           { id: 'closing', ar: 'الإغلاق اليومي', en: 'Daily Closing' },
           { id: 'pnl', ar: 'الأرباح والخسائر', en: 'P&L & Charts' },
           { id: 'expenses', ar: 'المصروفات', en: 'Expenses' },
-        ] as const).map((tabItem) => (
+          { id: 'einvoice', ar: 'الفاتورة الإلكترونية', en: 'E-invoice' },
+        ] as const).filter((tabItem) => tabItem.id !== 'einvoice' || user?.role === 'admin').map((tabItem) => (
           <button
             key={tabItem.id}
             type="button"
@@ -393,6 +395,7 @@ export const FinancePage: React.FC = () => {
         </table>
       </div>
       )}
+      {view === 'einvoice' && user?.role === 'admin' && <EInvoicePanel />}
     </div>
   );
 };
