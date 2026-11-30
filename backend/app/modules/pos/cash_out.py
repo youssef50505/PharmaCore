@@ -115,6 +115,9 @@ def shift_cash_out_void(db: Session, current_user: User, shift_id: int, expense_
             raise ApiError(400, "shift_closed", "This shift is already closed.")
         if not (can_see_expected_cash(current_user) or (can_close_shift(current_user) and exp.recorded_by == current_user.id)):
             raise ApiError(403, "cash_out_cancel_forbidden", "Only the person who recorded it or the owner can cancel it.")
+        if not can_see_expected_cash(current_user) and db.query(CashOutRequest.id).filter(CashOutRequest.expense_id == exp.id).first():
+            # the owner approved this payout: the person who asked for it cannot undo the owner's decision
+            raise ApiError(403, "cash_out_cancel_forbidden", "The owner approved this payment. Only the owner can cancel it.")
         if exp.category == "supplier_payment" or exp.payment_method != "cash" or exp.created_at < shift.opened_at:
             raise ApiError(400, "cash_out_not_in_shift", "This record does not belong to the open shift.")
         if exp.shift_id is not None and exp.shift_id != shift.id:

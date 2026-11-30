@@ -280,6 +280,37 @@ class ShiftSecurityMatrix(unittest.TestCase):
                              ("GET", "/api/registers"), ("POST", "/api/cash-out-requests/1/approve")):
             self.assertIn(self.c.request(method, path, json={}).status_code, (401, 403), path)
 
+    # ---- per-employee overrides ------------------------------------------------------------------------
+    def set_override(self, role, allow=None, deny=None):
+        db = SessionLocal()
+        try:
+            db.query(User).filter(User.id == self.uid[role]).update({"perm_allow": allow, "perm_deny": deny})
+            db.commit()
+        finally:
+            db.close()
+
+    def test_deny_close_shift_override_blocks_open_close_handover(self):
+        self.reset()
+        sid = self.open("admin", members=("pharmacist",))
+        self.set_override("pharmacist", deny='["close_shift"]')
+        try:
+            self.assertEqual(self.call("pharmacist", "POST", f"/api/shifts/{sid}/close", {"counted_cash": 100}).status_code, 403)
+            self.assertEqual(self.call("pharmacist", "POST", f"/api/shifts/{sid}/handover",
+                                       {"to_user_id": self.uid["shift"], "counted_cash": 100}).status_code, 403)
+            self.assertEqual(self.call("pharmacist", "POST", "/api/shifts/open", {"opening_cash": 1}).status_code, 403)
+        finally:
+            self.set_override("pharmacist")
+
+    def test_approved_payout_cannot_be_voided_by_the_requester(self):
+        """Once the owner approved a payout above the limit, the person who asked cannot silently delete it."""
+        self.reset()
+        sid = self.open()
+        rid = self.call("pharmacist", "POST", f"/api/shifts/{sid}/cash-out", {"description": "big payout", "amount": 5000}).json()["request_id"]
+        eid = self.call("admin", "POST", f"/api/cash-out-requests/{rid}/approve").json()["expense_id"]
+        r = self.call("pharmacist", "DELETE", f"/api/shifts/{sid}/cash-out/{eid}")
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertEqual(self.call("admin", "DELETE", f"/api/shifts/{sid}/cash-out/{eid}").status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()
