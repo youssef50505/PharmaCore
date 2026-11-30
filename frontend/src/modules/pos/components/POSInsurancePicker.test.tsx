@@ -1,5 +1,5 @@
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
@@ -55,30 +55,43 @@ describe('POSInsurancePicker', () => {
   });
 });
 
-describe('POSInsurancePicker policy validity uses the local business day', () => {
-  it('keeps a policy that runs to today and drops one that ended yesterday, just after Cairo midnight', async () => {
-    const prevTz = process.env.TZ;
-    process.env.TZ = 'Africa/Cairo';
+describe('POSInsurancePicker policy validity follows the device calendar day', () => {
+  // 00:30 on 2026-12-01 in Cairo (UTC+2) is still 2026-11-30 in UTC.
+  const INSTANT = '2026-11-30T22:30:00Z';
+  const POLS = [
+    P({ id: 1, member_no: 'ENDS-YESTERDAY', valid_to: '2026-11-30' }),
+    P({ id: 2, member_no: 'ENDS-TODAY', valid_to: '2026-12-01' }),
+    P({ id: 3, member_no: 'STARTS-TODAY', valid_from: '2026-12-01' }),
+    P({ id: 4, member_no: 'STARTS-TOMORROW', valid_from: '2026-12-02' }),
+  ];
+  const prevTz = process.env.TZ;
+  afterEach(() => { vi.useRealTimers(); process.env.TZ = prevTz; });
+
+  const renderAt = async (tz: string) => {
+    process.env.TZ = tz;
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    // 00:30 on 2026-12-01 in Cairo (UTC+2) is still 2026-11-30 in UTC: the UTC day would keep
-    // yesterday's policy and hide today's.
-    vi.setSystemTime(new Date('2026-11-30T22:30:00Z'));
-    try {
-      stubPolicies([
-        P({ id: 1, member_no: 'ENDS-YESTERDAY', valid_to: '2026-11-30' }),
-        P({ id: 2, member_no: 'ENDS-TODAY', valid_to: '2026-12-01' }),
-        P({ id: 3, member_no: 'STARTS-TODAY', valid_from: '2026-12-01' }),
-        P({ id: 4, member_no: 'STARTS-TOMORROW', valid_from: '2026-12-02' }),
-      ]);
-      render(<AppProvider><Host customerId={9} /></AppProvider>);
-      expect(await screen.findByRole('option', { name: /ENDS-TODAY/ })).toBeInTheDocument();
-      expect(screen.getByRole('option', { name: /STARTS-TODAY/ })).toBeInTheDocument();
-      expect(screen.queryByRole('option', { name: /ENDS-YESTERDAY/ })).toBeNull();
-      expect(screen.queryByRole('option', { name: /STARTS-TOMORROW/ })).toBeNull();
-    } finally {
-      vi.useRealTimers();
-      process.env.TZ = prevTz;
-    }
+    vi.setSystemTime(new Date(INSTANT));
+    stubPolicies(POLS);
+    render(<AppProvider><Host customerId={9} /></AppProvider>);
+    await screen.findAllByRole('option', { name: /ENDS-TODAY|ENDS-YESTERDAY/ });
+  };
+
+  it('on a terminal set to the pharmacy timezone, keeps a policy that runs to today and drops yesterday\'s', async () => {
+    await renderAt('Africa/Cairo');
+    expect(screen.getByRole('option', { name: /ENDS-TODAY/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /STARTS-TODAY/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /ENDS-YESTERDAY/ })).toBeNull();
+    expect(screen.queryByRole('option', { name: /STARTS-TOMORROW/ })).toBeNull();
+  });
+
+  it('on a terminal left on UTC it follows the UTC day, which is the documented remaining condition', async () => {
+    // localIsoDate reads the device clock, not PHARMACORE_TZ (see its docstring and the desktop guide),
+    // so this test pins the known divergence instead of claiming unconditional Cairo alignment.
+    await renderAt('UTC');
+    // UTC day is 2026-11-30: the policy that expired yesterday in Cairo is still offered, and the one
+    // starting today is hidden until UTC midnight.
+    expect(screen.getByRole('option', { name: /ENDS-YESTERDAY/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /STARTS-TODAY/ })).toBeNull();
   });
 
   it('never builds the business day from toISOString (UTC day)', () => {
