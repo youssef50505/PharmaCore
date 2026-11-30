@@ -119,7 +119,7 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
     # medicine ids (SQLite refuses more than 32,766 bound values; the scan used to fail at 100k medicines).
     rows = (
         db.query(MedicineBatch.branch_id, MedicineBatch.medicine_id, MedicineBatch.quantity, MedicineBatch.status,
-                 MedicineBatch.expiry_date, MedicineBatch.purchase_price, Medicine.min_stock)
+                 MedicineBatch.expiry_date, MedicineBatch.purchase_price, Medicine.min_stock, MedicineBatch.loose_units)
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
         .filter(Medicine.is_active == True)  # noqa: E712
         .all()
@@ -129,18 +129,20 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
     min_stock: dict[int, int] = {}
     expired: dict[int, list] = {}
     near: dict[int, list] = {}
-    for bid_, mid_, qty, status, expiry, cost, mn in rows:
+    for bid_, mid_, qty, status, expiry, cost, mn, loose in rows:
         key = (bid_, mid_)
         avail.setdefault(key, 0)
         min_stock[mid_] = mn
-        if qty <= 0 or status in ("disposed", "returned"):
+        if status in ("disposed", "returned") or (qty <= 0 and not (loose or 0) > 0):
             continue
         if expiry <= today:
-            expired.setdefault(bid_, []).append((qty, cost))
+            if qty > 0:
+                expired.setdefault(bid_, []).append((qty, cost))
         else:
             if status == "active":
-                avail[key] += qty
-            if expiry <= today + timedelta(days=near_days):
+                # a batch with only an opened box left (qty 0, loose tablets) is still stock: count it as one box
+                avail[key] += qty if qty > 0 else 1
+            if qty > 0 and expiry <= today + timedelta(days=near_days):
                 near.setdefault(bid_, []).append((qty, cost))
 
     # names only for the medicines that are actually low (the alert lists five and counts the rest)
