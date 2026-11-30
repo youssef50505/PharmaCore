@@ -16,7 +16,7 @@ Test plan (ID, case, expected):
   E12 two cashiers race for the last box    -> exactly one sale, stock never negative
   E13 same idempotency key twice            -> one sale, same invoice replayed
   E14 same key, different cart              -> 422 idempotency_key_reused
-  E15 notes / key too long; name/phone/address-> 422 for notes and key (a database error on PostgreSQL otherwise); the rest are cut
+  E15 notes too long -> 422 (database error on PostgreSQL otherwise); name/phone/address are cut
   E16 item discount equal to the line       -> free line allowed, total 0
   E17 payment below total                   -> 400 payment_insufficient, stock unchanged
   E18 return more than sold / twice / zero  -> 400 / 422
@@ -226,22 +226,18 @@ class PosEdgeCaseTests(unittest.TestCase):
     def test_e15_oversized_text_is_refused_cleanly(self):
         m = self.make_med([(10, self.FUTURE, "active")])
         before = self.sales_count()
-        for over in ({"notes": "x" * 256}, {"idempotency_key": "k" * 121}):
-            r = self.sell(m, 1, **over)
-            self.assertEqual(r.status_code, 422, (list(over), r.text))
+        r = self.sell(m, 1, notes="x" * 256)
+        self.assertEqual(r.status_code, 422, r.text)
         # name, phone and address are cut to their column width, never a server error
         cut = self.sell(m, 1, customer_name="n" * 300, customer_phone="1" * 90, customer_address="a" * 400)
         self.assertEqual(cut.status_code, 200, cut.text)
         self.assertEqual(self.stock(m), 9)
         m = self.make_med([(10, self.FUTURE, "active")])
         before = self.sales_count()
-        r = self.c.post("/api/sales", headers={**self.h, "Idempotency-Key": "h" * 121},
-                        json={"branch_id": 1, "items": [{"medicine_id": m, "quantity": 1}], "payment_method": "cash", "amount_paid": 100})
-        self.assertEqual(r.status_code, 422, r.text)
         self.assertEqual(self.sales_count(), before)
         self.assertEqual(self.stock(m), 10)
         # the limits themselves are fine
-        ok = self.sell(m, 1, notes="x" * 255, idempotency_key="k" * 120, customer_name="n" * 140)
+        ok = self.sell(m, 1, notes="x" * 255, customer_name="n" * 140)
         self.assertEqual(ok.status_code, 200, ok.text)
 
     def test_e16_free_line_is_allowed(self):

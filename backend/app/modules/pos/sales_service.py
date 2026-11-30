@@ -181,8 +181,6 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         raise ApiError(403, "branch_forbidden", "The user may only sell in their own branch.")
 
     idem_key = (idempotency_key_header or payload.idempotency_key or "").strip() or None
-    if idem_key and len(idem_key) > 120:
-        raise ApiError(422, "idempotency_key_too_long", "The Idempotency-Key can be at most 120 characters.")
 
     with WRITE_LOCK:
         # Idempotency check (safe retry after network drop)

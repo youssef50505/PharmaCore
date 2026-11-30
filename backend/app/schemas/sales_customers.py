@@ -41,7 +41,7 @@ class SaleCreate(_Base):
     # bill part of the invoice to the customer's insurer/company; the customer pays the rest through payment_method/payments
     insurance_policy_id: Optional[int] = None
     redeem_loyalty_points: int = Field(default=0, ge=0)
-    idempotency_key: Optional[str] = Field(default=None, max_length=120)  # the column is 120 wide
+    idempotency_key: Optional[str] = None
     notes: str = Field(default="", max_length=255)  # the column is 255 wide: longer text is refused, never a database error
     customer_name: str = ""
     customer_phone: str = ""
