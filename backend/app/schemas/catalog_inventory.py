@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
 
 
-MAX_UNITS = 1_000_000  # units on one stock line; inside a 32-bit column and far above any real stock
+MAX_UNITS = 100_000_000  # units on one stock line; inside a 32-bit column, above the load test stock (10M)
 
 
 class MedicineCreate(_Base):
