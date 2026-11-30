@@ -274,7 +274,7 @@ export const ShiftsPage: React.FC = () => {
             </>
           )}
 
-          {shift.can_close && (shift.members || []).some((m: any) => m.is_responsible && m.id === user?.id || isOwner) && (
+          {shift.can_close && (isOwner || isResponsible(shift, user!.id)) && (
             <div className="border-t border-slate-100 pt-4 space-y-3" data-testid="handover-panel">
               <div className="font-bold text-sm flex items-center gap-1.5"><Repeat className="w-4 h-4 text-teal-700" />{ar ? 'تسليم الدرج لزميل' : 'Hand the drawer to a colleague'}</div>
               <p className="text-xs text-slate-500">{isOwner ? (ar ? 'المتوقع ظاهر لك كمالك.' : 'You see the expected amount as the owner.') : (ar ? 'عدّ الكاش اللي في الدرج واكتبه من غير ما تعرف المتوقع. الشيفت يفضل مفتوح.' : 'Count the cash in the drawer without seeing the expected amount. The shift stays open.')}</p>
@@ -318,7 +318,7 @@ export const ShiftsPage: React.FC = () => {
             </div>
           )}
 
-          {shift.can_close && (
+          {shift.can_close && user?.permissions?.manage_drawer && (
             <div className="border-t border-slate-100 pt-4 space-y-3" data-testid="cashout-panel">
               <div className="font-bold text-sm flex items-center gap-1.5"><ReceiptText className="w-4 h-4 text-amber-600" />{ar ? 'مصروف من الدرج (فاتورة كهرباء، إنترنت...)' : 'Paid from the drawer (electricity, internet...)'}</div>
               <p className="text-xs text-slate-500">{ar ? 'سجّل أي فلوس خرجت من الدرج هنا. بتتخصم من المتوقع فمش هيظهر عجز، وبتتكتب في إيصال القفل والمدير بيشوفها.' : 'Record cash paid out of the drawer here. It lowers the expected cash so no shortage shows, appears on the closing slip, and the owner sees it.'}</p>

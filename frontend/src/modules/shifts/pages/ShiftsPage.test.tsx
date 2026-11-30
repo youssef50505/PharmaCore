@@ -126,7 +126,7 @@ describe('ShiftsPage cash-out approval', () => {
       cash_out_requests: [{ id: 3, at: new Date().toISOString(), category: 'maintenance', description: 'AC repair', amount: 500, reference_no: 'R-1', by: { en: 'Sara', ar: 'سارة' }, by_id: 5, status: 'pending' }],
       figures: { sales_total: 0, invoices: 0, by_method: [] },
     };
-    const user = { id: 5, username: role, full_name_en: 'T', full_name_ar: 'ت', role, branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true, see_expected_cash: owner } };
+    const user = { id: 5, username: role, full_name_en: 'T', full_name_ar: 'ت', role, branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true, manage_drawer: true, see_expected_cash: owner } };
     vi.stubGlobal('fetch', vi.fn((url: string) => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
       if (url.includes('/api/users')) return Promise.resolve(json(200, []));
