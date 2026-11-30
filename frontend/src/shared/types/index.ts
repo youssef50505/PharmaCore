@@ -179,6 +179,7 @@ export type PageId =
   | 'digest'
   | 'ledger'
   | 'payroll'
-  | 'controlled';
+  | 'controlled'
+  | 'transfers';
 
 

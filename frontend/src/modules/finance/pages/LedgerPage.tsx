@@ -5,10 +5,11 @@ import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 
-type Tab = 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'accounts';
+type Tab = 'cash' | 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'accounts';
 
 interface TbRow { code: string; name_en: string; name_ar: string; type: string; debit: number; credit: number; balance: number }
 interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: number; balanced: boolean; net_income: number; opening_balances_recorded: boolean }
+interface CashFlow { opening_known: boolean; opening: number; lines: { source: string; inflow: number; outflow: number; net: number }[]; net_change: number; closing: number }
 interface JournalEntry { date: string; source: string; memo: string; lines: { account: string; debit: number; credit: number }[] }
 interface BsRow { code: string; name_en: string; name_ar: string; amount: number }
 interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean }
@@ -43,6 +44,7 @@ export const LedgerPage: React.FC = () => {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   // the trial balance endpoint always says opening_balances_recorded is false, so ask the opening-balances endpoint
   const [openingRecorded, setOpeningRecorded] = useState(false);
+  const [cf, setCf] = useState<CashFlow | null>(null);
   const [bs, setBs] = useState<BalanceSheet | null>(null);
   const [asOf, setAsOf] = useState(iso(new Date()));
   const [opening, setOpening] = useState<Opening | null>(null);
@@ -72,6 +74,7 @@ export const LedgerPage: React.FC = () => {
       try {
         setLoading(true);
         setErr('');
+        if (tab === 'cash') setCf(await apiRequest(`/api/ledger/cash-flow?${qs}`, { signal }));
         if (tab === 'trial') {
           setTb(await apiRequest(`/api/ledger/trial-balance?${qs}`, { signal }));
           try { setOpeningRecorded(!!(await apiRequest<Opening>('/api/ledger/opening-balances', { signal })).recorded); } catch (e: any) { if (e?.name === 'AbortError') throw e; }
@@ -138,6 +141,7 @@ export const LedgerPage: React.FC = () => {
         <div role="tablist" className="flex gap-2">
           {tabBtn('trial', 'Trial balance', 'ميزان المراجعة')}
           {tabBtn('journal', 'Journal', 'قيود اليومية')}
+          {tabBtn('cash', 'Cash flow', 'التدفق النقدي')}
           {tabBtn('balance', 'Balance sheet', 'الميزانية')}
           {tabBtn('opening', 'Opening balances', 'الأرصدة الافتتاحية')}
           {tabBtn('periods', 'Month close', 'قفل الشهور')}
@@ -148,7 +152,7 @@ export const LedgerPage: React.FC = () => {
             <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
           </label>
         )}
-        {(tab === 'trial' || tab === 'journal') && (
+        {(tab === 'trial' || tab === 'journal' || tab === 'cash') && (
           <div className="flex items-end gap-2">
             <label className="text-xs text-slate-600">{pick('From', 'من')}
               <input type="date" value={dFrom} onChange={(e) => setDFrom(e.target.value)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
@@ -163,6 +167,39 @@ export const LedgerPage: React.FC = () => {
       {msg && <div role="status" className="text-xs font-bold text-slate-700">{msg}</div>}
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={6} label={pick('Loading', 'جاري التحميل')} /> : (
         <>
+          {tab === 'cash' && cf && (
+            <div className="space-y-3">
+              {!cf.opening_known && (
+                <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                  {pick('No opening balances yet, so the opening cash starts from zero. Enter them in the Opening balances tab.', 'مفيش أرصدة افتتاحية لسه، فالنقدية الافتتاحية بتبدأ من صفر. سجلها من تبويب الأرصدة الافتتاحية.')}
+                </p>
+              )}
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+                <table className="w-full">
+                  <thead className="bg-slate-50"><tr>
+                    <th className="px-4 py-2 text-xs font-bold text-slate-500 text-start">{pick('Source', 'المصدر')}</th>
+                    <th className="px-4 py-2 text-xs font-bold text-slate-500 text-end">{pick('Cash in', 'داخل')}</th>
+                    <th className="px-4 py-2 text-xs font-bold text-slate-500 text-end">{pick('Cash out', 'خارج')}</th>
+                    <th className="px-4 py-2 text-xs font-bold text-slate-500 text-end">{pick('Net', 'الصافي')}</th>
+                  </tr></thead>
+                  <tbody className="divide-y divide-slate-100">
+                    <tr className="font-bold"><td className="px-4 py-2.5 text-xs">{pick('Opening cash and bank', 'النقدية والبنك أول المدة')}</td><td /><td /><td className="px-4 py-2.5 text-xs tabular-nums text-end">{money(cf.opening)}</td></tr>
+                    {cf.lines.map((l) => (
+                      <tr key={l.source}>
+                        <td className="px-4 py-2.5 text-xs">{pick(...(SOURCES[l.source] || [l.source, l.source]))}</td>
+                        <td className="px-4 py-2.5 text-xs tabular-nums text-end">{money(l.inflow)}</td>
+                        <td className="px-4 py-2.5 text-xs tabular-nums text-end">{money(l.outflow)}</td>
+                        <td className={`px-4 py-2.5 text-xs tabular-nums text-end ${l.net < 0 ? 'text-rose-700' : ''}`}>{money(l.net)}</td>
+                      </tr>
+                    ))}
+                    <tr className="font-bold"><td className="px-4 py-2.5 text-xs">{pick('Net change', 'صافي التغير')}</td><td /><td /><td className="px-4 py-2.5 text-xs tabular-nums text-end">{money(cf.net_change)}</td></tr>
+                    <tr className="font-bold"><td className="px-4 py-2.5 text-xs">{pick('Closing cash and bank', 'النقدية والبنك آخر المدة')}</td><td /><td /><td className="px-4 py-2.5 text-xs tabular-nums text-end">{money(cf.closing)}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              {cf.lines.length === 0 && <p className="text-xs text-slate-500">{pick('No cash movements in this period.', 'مفيش حركة نقدية في الفترة دي.')}</p>}
+            </div>
+          )}
           {tab === 'trial' && tb && (
             <div className="space-y-3">
               {!tb.opening_balances_recorded && !openingRecorded && (

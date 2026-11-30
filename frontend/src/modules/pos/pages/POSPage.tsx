@@ -24,6 +24,7 @@ import { POSReturnModal } from '@/modules/pos/components/POSReturnModal';
 import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
 import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
 import { POSTotalsPanel, Pay } from '@/modules/pos/components/POSTotalsPanel';
+import { POSControlledCapture, controlledMeds, rxComplete, rxPayload, type RxCapture } from '@/modules/pos/components/POSControlledCapture';
 import { legsPayload, legsTotal, largestLegMethod, type PayLeg } from '@/modules/pos/components/POSSplitPayments';
 import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
 import { AlternativesModal, AlternativeMedicine } from '@/modules/catalog/components/AlternativesModal';
@@ -118,6 +119,8 @@ export const POSPage: React.FC = () => {
   const [amountPaid, setAmountPaid] = useState<string>(DRAFT0.amountPaid || '');
   // two or more legs = split-tender sale; empty = one method as before
   const [legs, setLegs] = useState<PayLeg[]>(Array.isArray(DRAFT0.legs) ? DRAFT0.legs : []);
+  // prescription details for controlled medicines, by medicine id. Kept in memory only: never written to the saved draft.
+  const [rx, setRx] = useState<Record<number, RxCapture>>({});
   const [submitting, setSubmitting] = useState(false);
   const [checkoutKey, setCheckoutKey] = useState(() => `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [receiptSale, setReceiptSale] = useState<SaleRecord | null>(null);
@@ -190,7 +193,7 @@ export const POSPage: React.FC = () => {
   }, [medicines]);
   const resetDraft = () => {
     setCart([]); setInvoiceDiscount(0); setRedeemPoints(0); setAmountPaid(''); setCustomerId(''); setCustQuery('');
-    setNotes(''); setWalkName(''); setWalkPhone(''); setAddr(''); setOrderType('pickup'); setDriverId(''); setPaymentMethod('cash'); setLegs([]);
+    setNotes(''); setWalkName(''); setWalkPhone(''); setAddr(''); setOrderType('pickup'); setDriverId(''); setPaymentMethod('cash'); setLegs([]); setRx({});
   };
   const [showKeys, setShowKeys] = useState(false);
   const [selRow, setSelRow] = useState(-1);
@@ -536,7 +539,8 @@ export const POSPage: React.FC = () => {
     paymentMethod: splitOn && legs.some((l) => l.method === 'wallet') ? 'wallet' : paymentMethod, // the wallet fee applies when any leg is wallet
     amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
   });
-  const blocked = !hasCart || submitting || overCap || overSubtotal || underpaid || (currentShift !== undefined && !currentShift?.shift) || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
+  const rxMissing = controlledMeds(cart).some((m) => !rxComplete(rx[m.id]));
+  const blocked = !hasCart || rxMissing || submitting || overCap || overSubtotal || underpaid || (currentShift !== undefined && !currentShift?.shift) || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
 
   const handleCompleteSale = async () => {
     if (blocked || submittingRef.current) return;
@@ -555,6 +559,7 @@ export const POSPage: React.FC = () => {
           payment_method: splitOn ? largestLegMethod(legs) : paymentMethod,
           amount_paid: paidNum,
           ...(splitOn ? { payments: legsPayload(legs) } : {}),
+          ...(controlledMeds(cart).length ? { controlled_dispensing: rxPayload(cart, rx) } : {}),
           redeem_loyalty_points: redeemPoints,
           notes: notes.trim(),
           customer_name: customerId ? '' : walkName.trim(),
@@ -564,6 +569,7 @@ export const POSPage: React.FC = () => {
           driver_id: orderType === 'delivery' && driverId ? driverId : null,
         }),
       });
+      setRx({});
       setCheckoutKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       setReceiptSale(sale);
       closeTab(activeTab);
@@ -940,6 +946,8 @@ export const POSPage: React.FC = () => {
               onAlternatives={(lid, medicineId) => { setAltReplaceLid(lid); setAltMedicineId(medicineId); }}
             />
           </div>
+
+          <POSControlledCapture cart={cart} rx={rx} setRx={setRx} />
 
           {/* Totals and payment */}
           <POSTotalsPanel
