@@ -1,10 +1,19 @@
 """Request bodies for customers and drivers."""
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class DriverIn(BaseModel):
     name: Optional[str] = None
     phone: Optional[str] = None
     is_active: Optional[bool] = None
+
+
+class CustomerPaymentIn(BaseModel):
+    """A customer paying down their credit debt at the counter."""
+    amount: float = Field(gt=0, le=1_000_000, allow_inf_nan=False)
+    method: str = "cash"  # cash | card | instapay | wallet
+    branch_id: int
+    note: str = Field(default="", max_length=255)
+    idempotency_key: str | None = Field(default=None, max_length=120)

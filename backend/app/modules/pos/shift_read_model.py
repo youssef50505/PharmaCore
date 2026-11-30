@@ -18,7 +18,7 @@ from app.core.permissions import (
     can_see_shift_figures,
 )
 from app.models import (
-    AuditLog, Branch, CashOutRequest, Expense, Sale, SaleReturn, Shift, ShiftHandover,
+    AuditLog, Branch, CashOutRequest, CustomerPayment, Expense, Sale, SaleReturn, Shift, ShiftHandover,
     SupplierPayment, SystemSetting, User,
 )
 from app.shared.services import D, money_float, money_round
@@ -160,12 +160,16 @@ def shift_figures(db: Session, shift: Shift) -> dict:
             or_(SupplierPayment.branch_id == shift.branch_id, SupplierPayment.branch_id.is_(None))).all()),
         Decimal("0"),
     )
-    expected = money_round(opening + cash_sales - refunds_cash - expenses_cash - supplier_cash)
+    debt_cash = sum((D(p.amount) for p in db.query(CustomerPayment).filter(
+        CustomerPayment.branch_id == shift.branch_id, CustomerPayment.method == "cash",
+        CustomerPayment.created_at >= start, CustomerPayment.created_at <= end).all()), Decimal("0"))
+    expected = money_round(opening + cash_sales + debt_cash - refunds_cash - expenses_cash - supplier_cash)
     return {
         "invoices": sum(1 for s in sales if s.status == "completed"),
         "sales_total": money_float(sum(by_method.values(), Decimal("0"))),
         "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(by_method.items())],
         "cash_sales": money_float(cash_sales),
+        "cash_debt_collections": money_float(debt_cash),
         "cash_refunds": money_float(refunds_cash),
         "returns_total": money_float(returns_total),
         "cash_expenses": money_float(expenses_cash),
