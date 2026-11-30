@@ -121,7 +121,7 @@ export const InventoryPage: React.FC = () => {
         method: 'POST',
         body: JSON.stringify(items),
       });
-      notify(`Stocktake applied (${res.adjusted_count} batches adjusted)`);
+      notify(lang === 'ar' ? `تم اعتماد الجرد (تم تعديل ${formatNum(res.adjusted_count, lang)} تشغيلة)` : `Stocktake applied (${res.adjusted_count} batches adjusted)`);
       setCounts({});
       load();
     } catch (err: any) {
