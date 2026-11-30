@@ -1,17 +1,17 @@
 """Scan-based stock counts: stock_counts and stock_count_lines.
 
-Revision ID: 0037_stock_counts
-Revises: 0036_insurance_accounts
+Revision ID: 0038_stock_counts
+Revises: 0037_customer_payments
 Create Date: 2026-11-30
 
-Two new tables. No existing data is changed. Rollback: `alembic downgrade 0036_insurance_accounts` drops them (open
+Two new tables. No existing data is changed. Rollback: `alembic downgrade 0037_customer_payments` drops them (open
 counts are lost; applied stocktakes keep their own tables). Idempotent: skips tables that exist.
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0037_stock_counts"
-down_revision = "0036_insurance_accounts"
+revision = "0038_stock_counts"
+down_revision = "0037_customer_payments"
 branch_labels = None
 depends_on = None
 
