@@ -189,6 +189,18 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   <span>{t('total')}</span>
                   <span>{money(sale.total_amount)}</span>
                 </div>
+                {sale.insurance && (
+                  <>
+                    <div className="flex justify-between text-sky-800">
+                      <span>{L('تغطية', 'Covered by')} {L(sale.insurance.company_name_ar || sale.insurance.company_name_en, sale.insurance.company_name_en)} (<bdi dir="ltr">{sale.insurance.coverage_pct}%</bdi>)</span>
+                      <span>{money(sale.insurance.company_share)}</span>
+                    </div>
+                    <div className="flex justify-between font-bold">
+                      <span>{L('على العميل', 'Customer pays')}</span>
+                      <span>{money(sale.insurance.customer_share)}</span>
+                    </div>
+                  </>
+                )}
                 {(sale.wallet_fee || 0) > 0 && (
                   <div className="flex justify-between text-amber-700">
                     <span>{L('رسوم المحفظة', 'Wallet fee')}</span>

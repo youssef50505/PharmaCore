@@ -23,6 +23,7 @@ import { POSSalesHistoryTable } from '@/modules/pos/components/POSSalesHistoryTa
 import { POSReturnModal } from '@/modules/pos/components/POSReturnModal';
 import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
 import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
+import { POSInsurancePicker, estimateShare, useEligiblePolicies } from '@/modules/pos/components/POSInsurancePicker';
 import { POSTotalsPanel, Pay } from '@/modules/pos/components/POSTotalsPanel';
 import { POSControlledCapture, controlledMeds, rxComplete, rxPayload, type RxCapture } from '@/modules/pos/components/POSControlledCapture';
 import { legsPayload, legsTotal, largestLegMethod, type PayLeg } from '@/modules/pos/components/POSSplitPayments';
@@ -100,6 +101,10 @@ export const POSPage: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [cart, setCart] = useState<CartLine[]>(Array.isArray(DRAFT0.cart) ? DRAFT0.cart : []);
   const [customerId, setCustomerId] = useState<number | ''>(DRAFT0.customerId || '');
+  const [policyId, setPolicyId] = useState<number | ''>('');
+  const eligiblePolicies = useEligiblePolicies(customerId);
+  const policy = eligiblePolicies.find((x) => x.id === policyId);
+  useEffect(() => { if (policyId && !eligiblePolicies.some((x) => x.id === policyId)) setPolicyId(''); }, [eligiblePolicies, policyId]);
   const [invoiceDiscount, setInvoiceDiscount] = useState<number>(Number(DRAFT0.invoiceDiscount) || 0);
   const [notes, setNotes] = useState<string>(DRAFT0.notes || '');
   const [custQuery, setCustQuery] = useState('');
@@ -531,11 +536,18 @@ export const POSPage: React.FC = () => {
   const splitOn = legs.length >= 2;
   const cap = DISCOUNT_CAP[user?.role || 'assistant'] ?? 10;
   const selectedCustomer = customers.find((c) => c.id === Number(customerId));
+  const totalsInput = {
+    invoiceDiscount, redeemPoints, cap,
+    paymentMethod: splitOn && legs.some((l) => l.method === 'wallet') ? 'wallet' : paymentMethod,
+    amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
+  };
+  const policyTotal = computeTotals(cart, totalsInput).totalDue;
+  const insuranceShare = policy ? estimateShare(policyTotal, policy) : 0;
   const {
     grossSubtotal, lineDiscounts, netLines, loyaltyDiscount, manualDiscount, discountPct, overCap, overSubtotal,
     totalDue, hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
   } = computeTotals(cart, {
-    invoiceDiscount, redeemPoints, cap,
+    invoiceDiscount, redeemPoints, cap, insuranceShare,
     paymentMethod: splitOn && legs.some((l) => l.method === 'wallet') ? 'wallet' : paymentMethod, // the wallet fee applies when any leg is wallet
     amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
   });
@@ -553,6 +565,7 @@ export const POSPage: React.FC = () => {
         body: JSON.stringify({
           branch_id: activeBranchId,
           customer_id: customerId ? Number(customerId) : null,
+          ...(policy ? { insurance_policy_id: policy.id } : {}),
           items: cart.flatMap(splitLineDiscount),
           discount_amount: invoiceDiscount,
           tax_rate: 0,
@@ -570,6 +583,7 @@ export const POSPage: React.FC = () => {
         }),
       });
       setRx({});
+      setPolicyId('');
       setCheckoutKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       setReceiptSale(sale);
       closeTab(activeTab);
@@ -948,6 +962,8 @@ export const POSPage: React.FC = () => {
           </div>
 
           <POSControlledCapture cart={cart} rx={rx} setRx={setRx} />
+
+          <POSInsurancePicker policies={eligiblePolicies} value={policyId} onChange={setPolicyId} total={policyTotal} />
 
           {/* Totals and payment */}
           <POSTotalsPanel
