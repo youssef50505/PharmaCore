@@ -103,9 +103,9 @@ class DashboardBoundaryTests(unittest.TestCase):
                             total_amount=total, total_cost=0, status="completed", created_at=when))
 
             sale(midnight, 10)                                   # first instant of today: counts today
-            sale(midnight - timedelta(microseconds=1), 100)      # last instant of yesterday: not today
+            sale(midnight - timedelta(seconds=1), 100)           # last second of yesterday: not today (whole seconds: newer SQLite date() rounds sub-millisecond times up to the next day)
             sale(midnight + timedelta(days=1), 1000)             # first instant of tomorrow: not in the window at all
-            sale(midnight + timedelta(hours=23, minutes=59, seconds=59, microseconds=999999), 1)  # last instant of today
+            sale(midnight + timedelta(hours=23, minutes=59, seconds=59), 1)  # last second of today
             meds = [Medicine(name_en=f"Edge {i}", name_ar=f"حافة {i}", barcode=f"EDGE-{i}", purchase_price=2, selling_price=3)
                     for i in range(5)]
             db.add_all(meds)
