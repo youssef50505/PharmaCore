@@ -165,6 +165,7 @@ def list_purchase_orders(
             "supplier_name_ar": po.supplier.name_ar if po.supplier else "",
             "branch_id": po.branch_id,
             "branch_name_en": po.branch.name_en if po.branch else "",
+            "branch_name_ar": po.branch.name_ar if po.branch else "",
             "status": po.status,
             "approval_status": po.approval_status or "approved",
             "total_amount": po.total_amount,

@@ -158,6 +158,7 @@ def movement_row(mv: StockMovement) -> dict:
         "medicine_name_ar": mv.medicine.name_ar if mv.medicine else "",
         "batch_number": mv.batch.batch_number if mv.batch else "",
         "branch_name_en": mv.branch.name_en if mv.branch else "",
+        "branch_name_ar": mv.branch.name_ar if mv.branch else "",
         "movement_type": mv.movement_type,
         "quantity_change": mv.quantity_change,
         "unit_cost": mv.unit_cost,
