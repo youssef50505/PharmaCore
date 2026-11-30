@@ -35,3 +35,31 @@ class DeliveryCompleteIn(BaseModel):
     """The driver is back with a result: delivered (with the cash collected) or failed (with a reason)."""
     collected_amount: float | None = Field(default=None, ge=0, le=1_000_000, allow_inf_nan=False)
     note: str = Field(default="", max_length=255)
+
+
+class InsuranceCompanyIn(BaseModel):
+    name_en: str = Field(min_length=1, max_length=140)
+    name_ar: str = Field(default="", max_length=140)
+    kind: str = "insurer"  # insurer | company
+    phone: str = Field(default="", max_length=40)
+    contact_person: str = Field(default="", max_length=140)
+    default_coverage_pct: float = Field(default=0.0, ge=0, le=100, allow_inf_nan=False)
+    notes: str = Field(default="", max_length=2000)
+    is_active: bool = True
+
+
+class CustomerPolicyIn(BaseModel):
+    company_id: int
+    member_no: str = Field(default="", max_length=80)
+    coverage_pct: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)  # blank: the company default
+    per_invoice_limit: float | None = Field(default=None, ge=0, le=1_000_000, allow_inf_nan=False)
+    valid_from: str | None = None  # YYYY-MM-DD
+    valid_to: str | None = None
+    is_active: bool = True
+
+
+class ClaimSettlementIn(BaseModel):
+    amount: float = Field(gt=0, le=100_000_000, allow_inf_nan=False)
+    method: str = Field(default="bank", max_length=40)
+    reference: str = Field(default="", max_length=120)
+    note: str = Field(default="", max_length=255)

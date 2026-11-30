@@ -38,6 +38,8 @@ class SaleCreate(_Base):
     payments: Optional[List[PaymentIn]] = None  # split tender; when set it replaces payment_method/amount_paid
     # prescription capture for controlled medicines on this invoice, keyed by medicine_id; required for every controlled line
     controlled_dispensing: Optional[Dict[int, ControlledCaptureIn]] = None
+    # bill part of the invoice to the customer's insurer/company; the customer pays the rest through payment_method/payments
+    insurance_policy_id: Optional[int] = None
     redeem_loyalty_points: int = Field(default=0, ge=0)
     idempotency_key: Optional[str] = None
     notes: str = ""
