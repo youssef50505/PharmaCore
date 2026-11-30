@@ -153,25 +153,33 @@ class AdvanceTests(unittest.TestCase):
             self.assertNotIn("advance_outstanding", e)
 
     def test_skipped_month_has_no_deduction_and_settle_marks_paid(self):
-        a = self.make(self.pharm, 300, 3, "2027-01-02")
-        self.c.post(f"/api/advances/{a['id']}/skip", json={"period": "2027-02"}, headers=self.h["admin"])
+        a = self.make(self.pharm, 300, 3, "2026-01-02")
+        self.c.post(f"/api/advances/{a['id']}/skip", json={"period": "2026-02"}, headers=self.h["admin"])
         rep = lambda m, h="admin": [e for e in self.c.get(f"/api/attendance/report?month={m}", headers=self.h[h]).json()["employees"] if e["user_id"] == self.pharm][0]
-        self.assertEqual(rep("2027-01")["advance_deduction"], 100.0)
-        self.assertEqual(rep("2027-02")["advance_deduction"], 0.0)
-        self.assertEqual(self.c.post("/api/advances/settle", json={"period": "2027-01"}, headers=self.h["shift"]).status_code, 403)
-        r = self.c.post("/api/advances/settle", json={"period": "2027-01"}, headers=self.h["admin"])
+        self.assertEqual(rep("2026-01")["advance_deduction"], 100.0)
+        self.assertEqual(rep("2026-02")["advance_deduction"], 0.0)
+        self.assertEqual(self.c.post("/api/advances/settle", json={"period": "2026-01"}, headers=self.h["shift"]).status_code, 403)
+        r = self.c.post("/api/advances/settle", json={"period": "2026-01"}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["settled_installments"], 1)
         self.assertEqual(r.json()["total"], 100.0)
-        self.assertEqual(rep("2027-01")["advance_deduction"], 100.0)  # paid still shows on that month's sheet
+        self.assertEqual(rep("2026-01")["advance_deduction"], 100.0)  # paid still shows on that month's sheet
         lst = self.c.get(f"/api/advances?user_id={self.pharm}", headers=self.h["admin"]).json()["advances"]
         mine = [x for x in lst if x["id"] == a["id"]][0]
         self.assertEqual(mine["outstanding"], 200.0)
-        self.assertEqual(self.c.post("/api/advances/settle", json={"period": "2027-01"}, headers=self.h["admin"]).json()["settled_installments"], 0)
+        self.assertEqual(self.c.post("/api/advances/settle", json={"period": "2026-01"}, headers=self.h["admin"]).json()["settled_installments"], 0)
+
+    def test_settling_a_future_month_is_refused(self):
+        a = self.make(self.pharm, 300, 3, "2026-01-02")
+        r = self.c.post("/api/advances/settle", json={"period": "2099-01"}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "advance_settle_future_month")
+        mine = [x for x in self.c.get(f"/api/advances?user_id={self.pharm}", headers=self.h["admin"]).json()["advances"] if x["id"] == a["id"]][0]
+        self.assertEqual(mine["outstanding"], 300.0)
 
     def test_advance_fully_repaid_becomes_settled(self):
-        a = self.make(self.cashier, 50, 1, "2027-05-01")
-        self.c.post("/api/advances/settle", json={"period": "2027-05"}, headers=self.h["admin"])
+        a = self.make(self.cashier, 50, 1, "2026-05-01")
+        self.c.post("/api/advances/settle", json={"period": "2026-05"}, headers=self.h["admin"])
         got = [x for x in self.c.get("/api/advances?status=settled", headers=self.h["admin"]).json()["advances"] if x["id"] == a["id"]]
         self.assertEqual(len(got), 1)
 
