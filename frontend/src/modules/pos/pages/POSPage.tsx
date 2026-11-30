@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDate } from '@/shared/i18n/i18n';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { matchesSearch, normalizeSearch } from '@/shared/lib/searchText';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
 import { MedicineItem, SaleRecord } from '@/shared/types';
@@ -89,6 +89,7 @@ export const POSPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>(boot.activeTab && (boot.tabs || []).some((x: any) => x.id === boot.activeTab) ? boot.activeTab : (tabs[0]?.id || 't1'));
   const DRAFT0: any = (tabs.find((x) => x.id === activeTab) || tabs[0])?.snap || {};
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+  const N = (n: number) => formatNum(n, lang);
 
   const activeBranchId = selectedBranchId || user?.branch_id || branches[0]?.id || 1;
   const activeBranch = branches.find((b) => b.id === activeBranchId);
@@ -359,8 +360,8 @@ export const POSPage: React.FC = () => {
         if (v > lim) {
           notify(
             part === 'strips'
-              ? L(`الأشرطة لا تزيد عن عدد أشرطة العلبة (${lim}). اكتب علبة بدل كده.`, `Strips cannot exceed the strips in one box (${lim}). Use the Box column instead.`)
-              : L(`الأقراص لا تزيد عن عدد أقراص الشريط (${lim}). اكتب شريط بدل كده.`, `Tablets cannot exceed the tablets in one strip (${lim}). Use the Strip column instead.`),
+              ? L(`الأشرطة لا تزيد عن عدد أشرطة العلبة (${N(lim)}). اكتب علبة بدل كده.`, `Strips cannot exceed the strips in one box (${lim}). Use the Box column instead.`)
+              : L(`الأقراص لا تزيد عن عدد أقراص الشريط (${N(lim)}). اكتب شريط بدل كده.`, `Tablets cannot exceed the tablets in one strip (${lim}). Use the Strip column instead.`),
             'error'
           );
           v = lim;
@@ -617,10 +618,9 @@ export const POSPage: React.FC = () => {
       notify(L('علّق أو أفرغ الفاتورة الحالية أولاً', 'Hold or clear the current invoice first'), 'error');
       return;
     }
-    // refresh stock info from the latest medicine list
+    // refresh stock info from the latest medicine list; a line that is now short stays so the cashier sees it
     const fresh = h.cart
-          .map((l: any) => ({ lid: l.lid || newLid(), medicine: medicines.find((m) => m.id === l.medicine.id) || l.medicine, boxes: l.boxes ?? l.quantity ?? 1, strips: l.strips || 0, tabs: l.tabs || 0, discount: l.discount || 0 }))
-      .filter((l: CartLine) => !overStock(l));
+          .map((l: any) => ({ lid: l.lid || newLid(), medicine: medicines.find((m) => m.id === l.medicine.id) || l.medicine, boxes: l.boxes ?? l.quantity ?? 1, strips: l.strips || 0, tabs: l.tabs || 0, discount: l.discount || 0 }));
     setNotes(h.notes || '');
     setCart(fresh);
     setCustomerId(h.customerId);
@@ -708,7 +708,7 @@ export const POSPage: React.FC = () => {
           </button>
           <button onClick={() => setShowHeld((s) => !s)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold cursor-pointer">
             <PlayCircle className="w-4 h-4" />
-            {L('فواتير معلّقة', 'Held')} ({held.length}) F7
+            {L('فواتير معلّقة', 'Held')} ({N(held.length)}) F7
           </button>
           <button onClick={() => setShowKeys((s) => !s)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 text-xs font-semibold cursor-pointer">
             <Keyboard className="w-4 h-4" />
@@ -750,13 +750,13 @@ export const POSPage: React.FC = () => {
           {liveTabs.map((x, i) => {
             const sn = x.snap || {};
             const c = (customers || []).find((cc: any) => cc.id === Number(sn.customerId));
-            const label = (c ? (c.name_en || c.name_ar) : sn.walkName) || L(`فاتورة ${i + 1}`, `Invoice ${i + 1}`);
+            const label = (c ? (c.name_en || c.name_ar) : sn.walkName) || L(`فاتورة ${N(i + 1)}`, `Invoice ${i + 1}`);
             const count = ((sn.cart || []) as CartLine[]).length;
             const on = x.id === activeTab;
             return (
               <div key={x.id} className={`inline-flex items-center rounded-lg border text-xs font-bold overflow-hidden ${on ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200'}`}>
                 <button type="button" aria-pressed={on} onClick={() => switchTab(x.id)} className="px-3 py-1.5 cursor-pointer max-w-[180px] truncate" title={`Alt+${i + 1}`}>
-                  <span className="opacity-60 me-1">{i + 1}</span>{label}{count > 0 && <span className={`ms-1.5 px-1.5 rounded-full ${on ? 'bg-white/20' : 'bg-slate-100'}`}>{count}</span>}
+                  <span className="opacity-60 me-1">{N(i + 1)}</span>{label}{count > 0 && <span className={`ms-1.5 px-1.5 rounded-full ${on ? 'bg-white/20' : 'bg-slate-100'}`}>{N(count)}</span>}
                 </button>
                 {liveTabs.length > 1 && <button type="button" onClick={() => closeTab(x.id)} className="px-2 py-1.5 opacity-70 hover:opacity-100 cursor-pointer" title="Alt+W">✕</button>}
               </div>
@@ -795,7 +795,7 @@ export const POSPage: React.FC = () => {
             held.map((h) => (
               <div key={h.id} className="flex items-center justify-between gap-2 text-xs p-2 rounded-xl bg-amber-50">
                 <span>
-                  {formatDate(h.at, lang, true)} • {h.cart.reduce((s, l) => s + lineCount(l), 0)} {L('عبوة', 'items')} •{' '}
+                  {formatDate(h.at, lang, true)} • {N(h.cart.reduce((s, l) => s + lineCount(l), 0))} {L('عبوة', 'items')} •{' '}
                   {h.cart.map((l) => pick(l.medicine.name_en, l.medicine.name_ar)).slice(0, 3).join('، ')}
                 </span>
                 <span className="flex gap-1.5">
@@ -938,7 +938,7 @@ export const POSPage: React.FC = () => {
           {/* Invoice lines grid */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="px-4 py-2.5 bg-slate-700 text-white text-xs font-bold flex items-center justify-between">
-              <span>{L('أصناف الفاتورة', 'Invoice items')} ({cart.reduce((s, x) => s + lineCount(x), 0)})</span>
+              <span>{L('أصناف الفاتورة', 'Invoice items')} ({N(cart.reduce((s, x) => s + lineCount(x), 0))})</span>
               <span className="flex items-center gap-3">
                 <button onClick={() => openSearch()} className="inline-flex items-center gap-1 bg-teal-600 hover:bg-teal-500 px-2 py-0.5 rounded-lg cursor-pointer">
                   <ScanBarcode className="w-4 h-4" /> {L('بحث', 'Search')} F2
