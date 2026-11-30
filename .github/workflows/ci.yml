@@ -279,6 +279,13 @@ jobs:
           psql -d mig_old -c "DELETE FROM customers WHERE name_en = 'bad'"
           python -m alembic upgrade head
           test "$(psql -d mig_old -tAc "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_customers_debt_non_negative'")" = "1"
+          # v2.0.1 upgrade drill: a database stamped at the v2.0.1 head (0023) with real rows upgrades cleanly
+          psql -d postgres -c "CREATE DATABASE mig_v201"
+          export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_v201
+          python -m alembic upgrade 0023_value_check_constraints
+          psql -d mig_v201 -c "INSERT INTO customers (name_en, phone, debt_balance) VALUES ('v201', '01000000001', 12.5)"
+          python -m alembic upgrade head
+          test "$(psql -d mig_v201 -tAc "SELECT count(*) FROM customers WHERE name_en = 'v201' AND debt_balance = 12.5")" = "1"
       - name: Start the API on PostgreSQL and run the smoke script
         working-directory: backend
         env:
