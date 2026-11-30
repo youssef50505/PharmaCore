@@ -13,11 +13,22 @@ export function digitsToAscii(s: string): string {
   });
 }
 
+/** Typed money (EGP): same keyboard freedom as parseCount but decimals allowed. null when not a number. */
+export function parseMoney(raw: string): number | null {
+  const s = normDigits(raw);
+  if (s === '') return null;
+  if (!/^[-+]?\d+(\.\d*)?$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
 export type CountError = 'invalid' | 'negative' | 'decimal' | 'too_big';
 export type CountParse = { empty: true } | { value: number } | { error: CountError };
 
+const normDigits = (raw: string) => digitsToAscii(String(raw ?? '')).replace(/[\s\u200e\u200f\u202a-\u202e]/g, '').replace(/[,٬]/g, '').replace(/[٫]/g, '.').replace(/[−–]/g, '-');
+
 export function parseCount(raw: string, max = MAX_COUNT_UNITS): CountParse {
-  let s = digitsToAscii(String(raw ?? '')).replace(/[\s\u200e\u200f\u202a-\u202e]/g, '').replace(/[,٬]/g, '').replace(/[٫]/g, '.').replace(/[−–]/g, '-');
+  let s = normDigits(raw);
   if (s === '') return { empty: true };
   if (!/^[-+]?\d+(\.\d+)?$/.test(s)) return { error: 'invalid' };
   const n = Number(s);

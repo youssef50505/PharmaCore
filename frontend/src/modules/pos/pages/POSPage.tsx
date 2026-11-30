@@ -32,7 +32,6 @@ import { AlternativesModal, AlternativeMedicine } from '@/modules/catalog/compon
 import { ClinicalAlertsBanner, ClinicalAlert } from '@/modules/catalog/components/ClinicalAlertsBanner';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
 import {
-  Unit,
   computeTotals,
   lineCount,
   lineGross,
@@ -60,12 +59,6 @@ interface HeldCart {
 }
 
 const newLid = () => `l-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-const UNIT_LABEL: Record<Unit, { ar: string; en: string }> = {
-  box: { ar: 'علبة', en: 'Box' },
-  strip: { ar: 'شريط', en: 'Strip' },
-  tablet: { ar: 'قرص', en: 'Tablet' },
-};
-
 // Max combined discount (% of the invoice) by role. Matches the server rule for cashiers (10%).
 const DISCOUNT_CAP: Record<string, number> = { assistant: 10, pharmacist: 20, admin: 100 };
 
@@ -92,7 +85,6 @@ export const POSPage: React.FC = () => {
   const N = (n: number) => formatNum(n, lang);
 
   const activeBranchId = selectedBranchId || user?.branch_id || branches[0]?.id || 1;
-  const activeBranch = branches.find((b) => b.id === activeBranchId);
   const [tab, setTab] = useState<'register' | 'history' | 'return'>('register');
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
@@ -353,6 +345,7 @@ export const POSPage: React.FC = () => {
   };
 
   const setPart = (lid: string, part: 'boxes' | 'strips' | 'tabs', raw: number) => {
+    if (Number.isNaN(raw)) return;
     setCart((prev) =>
       prev.map((l) => {
         if (l.lid !== lid) return l;
@@ -382,12 +375,14 @@ export const POSPage: React.FC = () => {
   };
 
   const setLineDiscount = (lid: string, raw: number) => {
+    if (Number.isNaN(raw)) return;
     setCart((prev) =>
       prev.map((l) => (l.lid === lid ? { ...l, discount: Math.min(lineGross(l), Math.max(0, raw || 0)) } : l))
     );
   };
 
   const setLineDiscountPct = (lid: string, pct: number) => {
+    if (Number.isNaN(pct)) return;
     setCart((prev) =>
       prev.map((l) => {
         if (l.lid !== lid) return l;
@@ -547,8 +542,8 @@ export const POSPage: React.FC = () => {
   const policyTotal = computeTotals(cart, totalsInput).totalDue;
   const insuranceShare = policy ? estimateShare(policyTotal, policy) : 0;
   const {
-    grossSubtotal, lineDiscounts, netLines, loyaltyDiscount, manualDiscount, discountPct, overCap, overSubtotal,
-    totalDue, hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
+    grossSubtotal, lineDiscounts, loyaltyDiscount, discountPct, overCap, overSubtotal,
+    hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
   } = computeTotals(cart, {
     invoiceDiscount, redeemPoints, cap, insuranceShare,
     paymentMethod: splitOn && legs.some((l) => l.method === 'wallet') ? 'wallet' : paymentMethod, // the wallet fee applies when any leg is wallet
@@ -700,8 +695,7 @@ export const POSPage: React.FC = () => {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
-            type="button"
-            onClick={() => { setShortageSeed({}); setShortageOpen(true); }}
+                        onClick={() => { setShortageSeed({}); setShortageOpen(true); }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
           >
             <ClipboardList className="w-4 h-4 text-teal-700" />
@@ -737,8 +731,7 @@ export const POSPage: React.FC = () => {
             </span>
           </div>
           <button
-            type="button"
-            onClick={() => setPage('shifts')}
+                        onClick={() => setPage('shifts')}
             className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
           >
             {L('فتح شيفت الآن', 'Open Shift Now')}
@@ -756,35 +749,37 @@ export const POSPage: React.FC = () => {
             const on = x.id === activeTab;
             return (
               <div key={x.id} className={`inline-flex items-center rounded-lg border text-xs font-bold overflow-hidden ${on ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200'}`}>
-                <button type="button" aria-pressed={on} onClick={() => switchTab(x.id)} className="px-3 py-1.5 cursor-pointer max-w-[180px] truncate" title={`Alt+${i + 1}`}>
+                <button aria-pressed={on} onClick={() => switchTab(x.id)} className="px-3 py-1.5 cursor-pointer max-w-[180px] truncate" title={`Alt+${i + 1}`}>
                   <span className="opacity-60 me-1">{N(i + 1)}</span>{label}{count > 0 && <span className={`ms-1.5 px-1.5 rounded-full ${on ? 'bg-white/20' : 'bg-slate-100'}`}>{N(count)}</span>}
                 </button>
-                {liveTabs.length > 1 && <button type="button" onClick={() => closeTab(x.id)} className="px-2 py-1.5 opacity-70 hover:opacity-100 cursor-pointer" title="Alt+W">✕</button>}
+                {liveTabs.length > 1 && <button onClick={() => closeTab(x.id)} className="px-2 py-1.5 opacity-70 hover:opacity-100 cursor-pointer" title="Alt+W">✕</button>}
               </div>
             );
           })}
-          <button type="button" onClick={newTab} className="px-3 py-1.5 rounded-lg border border-dashed border-teal-400 text-teal-700 text-xs font-bold cursor-pointer">{L('+ فاتورة جديدة (Alt+N)', '+ New invoice (Alt+N)')}</button>
+          <button onClick={newTab} className="px-3 py-1.5 rounded-lg border border-dashed border-teal-400 text-teal-700 text-xs font-bold cursor-pointer">{L('+ فاتورة جديدة (Alt+N)', '+ New invoice (Alt+N)')}</button>
         </div>
       )}
 
       {showKeys && (
         <div className="rounded-xl bg-slate-800 text-slate-100 text-xs p-3 flex flex-wrap gap-x-6 gap-y-1">
-          <span><b>F2</b> {L('بحث/باركود', 'Search/scan')}</span>
-          <span><b>↑ ↓ Enter</b> {L('اختيار وإضافة', 'Pick & add')}</span>
-          <span><b>F1</b> {L('نقدي', 'Cash')}</span>
-          <span><b>F3</b> {L('كارت', 'Card')}</span>
-          <span><b>F4</b> {L('المبلغ المدفوع', 'Amount paid')}</span>
-          <span><b>Alt+N</b> {L('فاتورة جديدة', 'New invoice')}</span>
-          <span><b>Alt+1..9</b> {L('تبديل الفاتورة', 'Switch invoice')}</span>
-          <span><b>Alt+W</b> {L('إغلاق الفاتورة', 'Close invoice')}</span>
-          <span><b>F6</b> {L('تعليق الفاتورة', 'Hold')}</span>
-          <span><b>F7</b> {L('الفواتير المعلّقة', 'Held list')}</span>
-          <span><b>F8</b> {L('تفريغ', 'Clear')}</span>
-          <span><b>F9 / Ctrl+Enter</b> {L('إتمام البيع', 'Complete sale')}</span>
-          <span><b>Enter</b> {L('الخانة التالية', 'Next cell')}</span>
-          <span><b>↑ ↓</b> {L('خانة فوق/تحت', 'Cell above/below')}</span>
-          <span><b>Insert / Shift+Enter</b> {L('سطر جديد تحت الحالي', 'New row below')}</span>
-          <span><b>Del</b> {L('حذف الصنف المحدد', 'Delete selected line')}</span>
+          {([
+            ['F2', 'بحث/باركود', 'Search/scan'],
+            ['↑ ↓ Enter', 'اختيار وإضافة', 'Pick & add'],
+            ['F1', 'نقدي', 'Cash'],
+            ['F3', 'كارت', 'Card'],
+            ['F4', 'المبلغ المدفوع', 'Amount paid'],
+            ['Alt+N', 'فاتورة جديدة', 'New invoice'],
+            ['Alt+1..9', 'تبديل الفاتورة', 'Switch invoice'],
+            ['Alt+W', 'إغلاق الفاتورة', 'Close invoice'],
+            ['F6', 'تعليق الفاتورة', 'Hold'],
+            ['F7', 'الفواتير المعلّقة', 'Held list'],
+            ['F8', 'تفريغ', 'Clear'],
+            ['F9 / Ctrl+Enter', 'إتمام البيع', 'Complete sale'],
+            ['Enter', 'الخانة التالية', 'Next cell'],
+            ['↑ ↓', 'خانة فوق/تحت', 'Cell above/below'],
+            ['Insert / Shift+Enter', 'سطر جديد تحت الحالي', 'New row below'],
+            ['Del', 'حذف الصنف المحدد', 'Delete selected line']
+          ] as const).map(([k, ar, en]) => <span key={k}><b>{k}</b> {L(ar, en)}</span>)}
         </div>
       )}
 
@@ -837,7 +832,7 @@ export const POSPage: React.FC = () => {
                 className="w-full sm:w-56 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
               />
               {selectedCustomer && (
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setCustomerId(''); setCustQuery(''); setRedeemPoints(0); setAddr(''); }} className="absolute end-1.5 top-1 text-slate-400 hover:text-rose-600 cursor-pointer text-xs">✕</button>
+                <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setCustomerId(''); setCustQuery(''); setRedeemPoints(0); setAddr(''); }} className="absolute end-1.5 top-1 text-slate-400 hover:text-rose-600 cursor-pointer text-xs">✕</button>
               )}
               {custOpen && !selectedCustomer && custQuery.trim() !== '' && (
                 <div className="absolute z-40 mt-1 w-72 max-h-64 overflow-y-auto bg-white rounded-xl border border-slate-200 shadow-xl">
@@ -845,8 +840,7 @@ export const POSPage: React.FC = () => {
                   {custMatches.map((c, i) => (
                     <button
                       key={c.id}
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
+                                            onMouseDown={(e) => e.preventDefault()}
                       onClick={() => chooseCustomer(c)}
                       className={`w-full text-start px-3 py-1.5 flex items-center gap-2 cursor-pointer ${i === custHi ? 'bg-teal-50' : 'hover:bg-slate-50'}`}
                     >
@@ -884,8 +878,8 @@ export const POSPage: React.FC = () => {
               />
             )}
             <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs font-bold" role="group" aria-label={pick('order type', 'نوع الطلب')}>
-              <button type="button" onClick={() => setOrderType('pickup')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'pickup' ? 'bg-teal-700 text-white' : 'bg-white text-slate-600'}`}>{L('استلام من الصيدلية', 'Pickup')}</button>
-              <button type="button" onClick={() => setOrderType('delivery')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'delivery' ? 'bg-amber-700 text-white' : 'bg-white text-slate-600'}`}>{L('توصيل (Alt+D)', 'Delivery (Alt+D)')}</button>
+              <button onClick={() => setOrderType('pickup')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'pickup' ? 'bg-teal-700 text-white' : 'bg-white text-slate-600'}`}>{L('استلام من الصيدلية', 'Pickup')}</button>
+              <button onClick={() => setOrderType('delivery')} className={`px-2.5 py-1 cursor-pointer ${orderType === 'delivery' ? 'bg-amber-700 text-white' : 'bg-white text-slate-600'}`}>{L('توصيل (Alt+D)', 'Delivery (Alt+D)')}</button>
             </div>
             {orderType === 'delivery' && (
               <select

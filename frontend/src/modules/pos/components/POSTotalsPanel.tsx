@@ -1,4 +1,5 @@
 import React from 'react';
+import { parseMoney } from '@/shared/lib/countInput';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum, formatPct } from '@/shared/i18n/i18n';
@@ -49,6 +50,8 @@ interface Props {
 export const POSTotalsPanel: React.FC<Props> = ({
   cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
 }) => {
+  const numOr = (raw: string): number | null => (raw.trim() === '' ? 0 : parseMoney(raw));
+
   const { lang, t, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   return (
@@ -60,12 +63,11 @@ export const POSTotalsPanel: React.FC<Props> = ({
           <label htmlFor="pos-discount" className="text-[11px] font-semibold text-slate-500">{t('discount')} ({L('ج.م', 'EGP')}) — {L('الحد الأقصى', 'max')} {formatPct(cap, lang)}</label>
           <input
             id="pos-discount"
-            type="number"
-            min={0}
-            step="0.5"
+            type="text"
+            inputMode="decimal"
             value={invoiceDiscount}
             onFocus={(e) => e.target.select()}
-            onChange={(e) => setInvoiceDiscount(Math.max(0, Number(e.target.value)))}
+            onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setInvoiceDiscount(Math.max(0, v)); }}
             className={`w-full mt-1 px-2.5 py-2 rounded-xl border bg-white text-xs ${overCap || overSubtotal ? 'border-rose-400' : 'border-slate-200'}`}
           />
           {(overCap || overSubtotal) && (
@@ -80,11 +82,10 @@ export const POSTotalsPanel: React.FC<Props> = ({
           <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-teal-50 border border-teal-200">
             <span className="text-teal-800 font-semibold">{L(`نقاط الولاء: ${formatNum(selectedCustomer.loyalty_points, lang)}`, `Loyalty: ${selectedCustomer.loyalty_points} pts`)}</span>
             <input
-              type="number"
-              min={0}
-              max={selectedCustomer.loyalty_points}
+              type="text"
+              inputMode="numeric"
               value={redeemPoints}
-              onChange={(e) => setRedeemPoints(Math.min(selectedCustomer.loyalty_points, Math.max(0, Number(e.target.value))))}
+              onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setRedeemPoints(Math.min(selectedCustomer.loyalty_points, Math.max(0, Math.floor(v)))); }}
               className="w-20 px-2 py-1 rounded-lg border border-teal-300 bg-white text-xs"
             />
           </div>
@@ -123,10 +124,9 @@ export const POSTotalsPanel: React.FC<Props> = ({
           <input
             id="pos-amount-paid"
             ref={paidRef}
-            type="number"
-            min={0}
-            step="0.5"
-            value={amountPaid}
+            type="text"
+            inputMode="decimal"
+                        value={amountPaid}
             placeholder={hasCart ? String(amountDue) : ''}
             onChange={(e) => setAmountPaid(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') onComplete(); }}
