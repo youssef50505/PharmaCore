@@ -54,10 +54,11 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
         limit = cash_out_threshold(db)
         since = window_start()
         dup_exp = (db.query(Expense)
-                   .filter(Expense.branch_id == shift.branch_id, Expense.category == payload.category, Expense.description == payload.description.strip(),
+                   .filter(Expense.branch_id == shift.branch_id, Expense.shift_id == shift.id,
+                           Expense.category == payload.category, Expense.description == payload.description.strip(),
                            Expense.amount == money_float(amount), Expense.reference_no == payload.reference_no.strip(),
                            Expense.recorded_by == current_user.id, Expense.payment_method == "cash", Expense.created_at >= since).first())
-        if dup_exp:  # double-click or retry: report the cash-out the first request recorded
+        if dup_exp:  # double-click or retry on THIS drawer: report the cash-out the first request recorded
             return {"id": dup_exp.id, "amount": dup_exp.amount, "cash_outs": cash_outs(db, shift), "requests": cash_out_requests_out(db, shift, current_user)}
         # The limit counts what this person already took out in this shift (paid or waiting), so a big payout
         # cannot be split into small ones. Voided cash-outs and cancelled or rejected requests no longer count.
