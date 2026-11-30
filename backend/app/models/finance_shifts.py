@@ -44,18 +44,41 @@ class Expense(Base):
     recorder = relationship("User")
 
 
+class Register(Base):
+    """A cash drawer in a branch. A branch can run one drawer or several at the same time (two counters, a
+    night window); each open shift belongs to exactly one register, so the drawers never share a cash count.
+    A branch that never adds a register keeps working: it gets one called "Main"."""
+    __tablename__ = "registers"
+    __table_args__ = (
+        Index("uq_registers_branch_name", "branch_id", "name", unique=True),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    name = Column(String(60), nullable=False, default="Main")
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=local_now)
+
+    branch = relationship("Branch")
+
+
 class Shift(Base):
-    """A work shift with its cash drawer. One open shift per branch at a time."""
+    """A work shift with its cash drawer. One open shift per register at a time."""
     __tablename__ = "shifts"
     __table_args__ = (
-        # At most one open shift per branch, enforced by the database (the app checks and locks first).
-        Index(db_constraints.SHIFT_INDEX, "branch_id", unique=True,
+        # At most one open shift per register, enforced by the database (the app checks and locks first).
+        Index(db_constraints.REGISTER_SHIFT_INDEX, "register_id", unique=True,
               postgresql_where=text("status = 'open'"), sqlite_where=text("status = 'open'")),
+        # A shift written without a register (old rows, hand-written scripts) still cannot double up in a branch.
+        Index(db_constraints.SHIFT_INDEX, "branch_id", unique=True,
+              postgresql_where=text("status = 'open' AND register_id IS NULL"),
+              sqlite_where=text("status = 'open' AND register_id IS NULL")),
         *db_constraints.value_checks("shifts"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    register_id = Column(Integer, nullable=True, index=True)  # no FK: SQLite cannot add one without rebuilding the table
     opened_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     opened_at = Column(DateTime, default=local_now, index=True)
     opening_cash = Column(Money, nullable=False, default=0.0)
@@ -74,6 +97,7 @@ class Shift(Base):
     closed_session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True)
 
     branch = relationship("Branch")
+    register = relationship("Register", primaryjoin="foreign(Shift.register_id) == Register.id", viewonly=True)
     opener = relationship("User", foreign_keys=[opened_by])
     closer = relationship("User", foreign_keys=[closed_by])
     members = relationship("ShiftMember", back_populates="shift", cascade="all, delete-orphan")

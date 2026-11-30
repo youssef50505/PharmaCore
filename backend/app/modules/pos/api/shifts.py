@@ -18,7 +18,7 @@ from app.modules.pos.shift_read_model import (  # noqa: F401  (names other modul
     CASH_OUT_CATEGORIES, CORRECTION_TYPES, DEFAULT_CASH_OUT_THRESHOLD, cash_out_threshold as _cash_out_threshold,
     person_name as _name, shift_figures as _figures,
 )
-from app.schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
+from app.schemas import RegisterIn, ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
 
 router = APIRouter()
 
@@ -152,3 +152,18 @@ def reject_cash_out(request_id: int, payload: CashOutReject, db: Session = Depen
 @router.delete("/api/cash-out-requests/{request_id}")
 def cancel_cash_out_request(request_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return cash_out_service.cancel_cash_out_request(db, current_user, request_id)
+
+
+@router.get("/api/registers")
+def list_registers(branch_id: Optional[int] = Query(default=None), db: Session = Depends(get_db),
+                   current_user: User = Depends(get_current_user)):
+    """The cash drawers of a branch, with the shift open on each one. A branch that never added a drawer has
+    one called "Main", created on first use."""
+    return shift_lifecycle.list_registers(db, current_user, branch_id)
+
+
+@router.post("/api/registers")
+def create_register(payload: RegisterIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Owner only: add a drawer to a branch. A branch that runs two counters adds a second one and opens a
+    shift on each; a single-drawer branch never needs this."""
+    return shift_lifecycle.create_register(db, current_user, payload)

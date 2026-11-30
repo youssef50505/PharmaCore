@@ -46,6 +46,7 @@ from app.schemas.sales_customers import (
     SaleReturnCreate,
     ShiftClose,
     ShiftHandoverIn,
+    RegisterIn,
     ShiftOpen,
     ShiftReopen,
 )
@@ -94,6 +95,7 @@ __all__ = [
     "SaleCreate",
     "CustomerCreate",
     "CustomerUpdate",
+    "RegisterIn",
     "ShiftOpen",
     "ShiftReopen",
     "ShiftClose",

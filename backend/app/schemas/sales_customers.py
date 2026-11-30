@@ -77,8 +77,14 @@ class CustomerUpdate(_Base):
 
 class ShiftOpen(_Base):
     branch_id: Optional[int] = None
+    register_id: Optional[int] = None  # which drawer; a branch with one drawer can leave it out
     opening_cash: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     member_ids: list[int] = Field(default_factory=list)
+
+
+class RegisterIn(_Base):
+    branch_id: Optional[int] = None
+    name: str = Field(min_length=1, max_length=60)
 
 
 class ShiftReopen(_Base):

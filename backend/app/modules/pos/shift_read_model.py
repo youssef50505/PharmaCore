@@ -7,7 +7,7 @@ cash supplier payments in the shift window; handovers restart the window at the 
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.core import clock
@@ -56,6 +56,23 @@ def shift_window(shift: Shift, start=None):
     return (start or shift.opened_at), (shift.closed_at or clock.now())
 
 
+def drawer_condition(model, shift: Shift, start, end):
+    """Rows whose money moved through this drawer.
+
+    A row tagged with the shift belongs to it, provided it happened while the shift was open (a tag can never
+    outlive its shift: an id that is reused by a later shift must not pick up old rows). A row written before
+    registers existed (`shift_id` NULL) is counted by branch and the drawer segment's window, which is exactly
+    how it was counted then, so an old closed shift still reports the figures it was closed on.
+    """
+    shift_end = shift.closed_at or clock.now()
+    return and_(
+        model.branch_id == shift.branch_id,
+        or_(and_(model.shift_id == shift.id,
+                 model.created_at >= shift.opened_at, model.created_at <= shift_end),
+            and_(model.shift_id.is_(None), model.created_at >= start, model.created_at <= end)),
+    )
+
+
 def is_split(sale: Sale) -> bool:
     """A sale paid across several tenders has one payment row per leg; a single-tender sale has at most one."""
     return len(sale.payments or []) > 1
@@ -95,8 +112,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     start, end = shift_window(shift, start)
     sales = (
         db.query(Sale)
-        .filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
-                Sale.status.in_(("completed", "refunded")))
+        .filter(drawer_condition(Sale, shift, start, end), Sale.status.in_(("completed", "refunded")))
         .all()
     )
     by_method: dict[str, Decimal] = {}
@@ -127,13 +143,16 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     refund_ids = [int(r[0]) for r in refund_rows if str(r[0]).isdigit()]
     refunds_cash = Decimal("0")
     if refund_ids:
-        refunded = db.query(Sale).filter(Sale.id.in_(refund_ids), Sale.branch_id == shift.branch_id,
-                                         Sale.payment_method.in_(("cash", "credit"))).all()
+        refunded = db.query(Sale).filter(
+            Sale.id.in_(refund_ids), Sale.branch_id == shift.branch_id,
+            Sale.payment_method.in_(("cash", "credit")),
+            # a whole-sale refund is counted in the drawer that made the sale; rows from before registers
+            # existed keep the branch-and-window rule they were closed on
+            or_(Sale.shift_id == shift.id, Sale.shift_id.is_(None))).all()
         refunds_cash = sum((D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s) for s in refunded), Decimal("0"))
 
     # returns made in this shift (partial or full): money goes back the way the sale was paid
-    returns = db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id,
-                                          SaleReturn.created_at >= start, SaleReturn.created_at <= end).all()
+    returns = db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end)).all()
     returns_total = sum((D(r.refund_amount) for r in returns), Decimal("0"))
     refunds_cash += sum((D(r.refund_amount) - D(r.company_part or 0) for r in returns if r.refund_method == "cash"), Decimal("0"))
     refunds_cash += sum((credit_return_cash_part(db, r) for r in returns), Decimal("0"))
@@ -161,8 +180,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
         Decimal("0"),
     )
     debt_cash = sum((D(p.amount) for p in db.query(CustomerPayment).filter(
-        CustomerPayment.branch_id == shift.branch_id, CustomerPayment.method == "cash",
-        CustomerPayment.created_at >= start, CustomerPayment.created_at <= end).all()), Decimal("0"))
+        drawer_condition(CustomerPayment, shift, start, end), CustomerPayment.method == "cash").all()), Decimal("0"))
     expected = money_round(opening + cash_sales + debt_cash - refunds_cash - expenses_cash - supplier_cash)
     return {
         "invoices": sum(1 for s in sales if s.status == "completed"),
@@ -191,7 +209,7 @@ def figures_by_person(db: Session, shift: Shift) -> list:
             r["session_ids"].add(sid)
         return r
 
-    for sl in db.query(Sale).filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
+    for sl in db.query(Sale).filter(drawer_condition(Sale, shift, start, end),
                                     Sale.status.in_(("completed", "refunded"))).all():
         if is_split(sl):
             row(sl.cashier_id, sl.session_id)["cash_sales"] += split_cash_in(sl)
@@ -294,6 +312,7 @@ def all_cash_out_requests(db: Session, shift: Shift) -> list:
 def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: bool) -> dict:
     slip = {
         "shift_id": shift.id, "branch_name_en": shift.branch.name_en if shift.branch else "", "branch_name_ar": shift.branch.name_ar if shift.branch else "",
+        "register_name": shift.register.name if shift.register else "",
         "opened_at": shift.opened_at.isoformat() if shift.opened_at else None,
         "closed_at": shift.closed_at.isoformat() if shift.closed_at else None, "opened_by": person_name(shift.opener),
         "closed_by": closed_by, "invoices": fig["invoices"], "sales_total": fig["sales_total"],
@@ -314,6 +333,8 @@ def shift_out(db: Session, shift: Shift, user: User, with_figures: bool = True) 
         "branch_id": shift.branch_id,
         "branch_name_en": shift.branch.name_en if shift.branch else "",
         "branch_name_ar": shift.branch.name_ar if shift.branch else "",
+        "register_id": shift.register_id,
+        "register_name": shift.register.name if shift.register else "",
         "status": shift.status,
         "opened_at": shift.opened_at.isoformat() if shift.opened_at else None,
         "closed_at": shift.closed_at.isoformat() if shift.closed_at else None,

@@ -111,6 +111,8 @@ class SalesValidationTests(unittest.TestCase):
         try:
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
+            # the sales this file made earlier keep no drawer, so the new shift does not inherit them
+            db.query(Sale).update({"shift_id": None})
             db.commit()
         finally:
             db.close()
