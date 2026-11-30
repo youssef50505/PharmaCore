@@ -230,6 +230,8 @@ def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
             raise ApiError(400, "csv_negative_values", f"Negative price or stock not allowed in CSV row {idx}.")
         if p_price > MAX_MONEY or s_price > MAX_MONEY:
             raise ApiError(400, "csv_price_too_large", f"Price is too large in CSV row {idx}.")
+        p_price = money_float(D(p_price))  # piasters only, like every other price write
+        s_price = money_float(D(s_price))
 
         existing = known.get(barcode)
         if existing:
@@ -270,6 +272,9 @@ def create_medicine(db: Session, current_user: User, payload: MedicineCreate) ->
         raise ApiError(400, "medicine_barcode_taken", "A medicine with this barcode already exists.")
     if payload.manufacture_date and payload.expiry_date and payload.expiry_date <= payload.manufacture_date:
         raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
+
+    if payload.initial_quantity > 0 and payload.branch_id and not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
+        raise ApiError(404, "branch_not_found", "Branch not found.")
 
     med = Medicine(
         name_en=payload.name_en.strip(),

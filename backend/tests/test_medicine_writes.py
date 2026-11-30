@@ -65,6 +65,21 @@ class MedicineWrites(unittest.TestCase):
         self.assertEqual(r.json()["purchase_price"], 10.01)
         self.assertEqual(r.json()["selling_price"], 12.35)
 
+    def test_create_with_stock_needs_existing_branch(self):
+        body = {"name_en": "Ghost Branch Med", "name_ar": "دواء", "barcode": "GBM-1", "category": "x",
+                "dosage_form": "Tablet", "purchase_price": 1, "selling_price": 2, "initial_quantity": 5, "branch_id": 999999}
+        r = self.c.post("/api/medicines", headers=self.h, json=body)
+        self.assertEqual((r.status_code, r.json()["code"]), (404, "branch_not_found"), r.text)
+        # nothing was created
+        self.assertEqual(self.c.get("/api/medicines/barcode/GBM-1", headers=self.h).status_code, 404)
+
+    def test_csv_import_rounds_prices_to_piastres(self):
+        csv_bytes = "barcode,name_en,purchase_price,selling_price\nCSV-R-1,Rounded,10.005,12.345\n".encode()
+        r = self.c.post("/api/medicines/import/csv", files={"file": ("m.csv", csv_bytes, "text/csv")}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        got = self.c.get("/api/medicines/barcode/CSV-R-1", headers=self.h).json()
+        self.assertEqual((got["purchase_price"], got["selling_price"]), (10.01, 12.35))
+
     def test_batch_needs_existing_branch_and_supplier(self):
         self.assertEqual(self.batch(branch_id=999999, batch_number="MW-2").status_code, 404)
         self.assertEqual(self.batch(supplier_id=999999, batch_number="MW-3").status_code, 404)
