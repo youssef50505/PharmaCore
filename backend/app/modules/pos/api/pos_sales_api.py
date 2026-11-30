@@ -25,7 +25,7 @@ def create_sale(
     payload: SaleCreate,
     idempotency_key_header: Optional[str] = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "cashier"])),
 ):
     return sales_service.create_sale(payload=payload, idempotency_key_header=idempotency_key_header, db=db, current_user=current_user)
 
