@@ -1,18 +1,18 @@
 """Transfers that travel: stock_transfer_lines plus closed_by and closed_at on stock_transfers.
 
-Revision ID: 0031_transfer_in_transit
-Revises: 0030_po_approval
+Revision ID: 0032_transfer_in_transit
+Revises: 0031_po_approval
 Create Date: 2026-11-30
 
 One new table and two nullable columns. Existing transfers (all 'completed') are untouched. Rollback:
-`alembic downgrade 0030_po_approval` drops them; transfers still in transit at that moment would lose their
+`alembic downgrade 0031_po_approval` drops them; transfers still in transit at that moment would lose their
 batch lines, so receive or cancel them first. Idempotent: skips what already exists.
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0031_transfer_in_transit"
-down_revision = "0030_po_approval"
+revision = "0032_transfer_in_transit"
+down_revision = "0031_po_approval"
 branch_labels = None
 depends_on = None
 

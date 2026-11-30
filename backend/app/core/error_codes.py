@@ -105,6 +105,8 @@ SPECIFIC_CODES: dict[str, str] = {
     "po_receive_exceeds_remaining": "Received quantity is more than what is still on order (400).",
     "transfer_not_found": "Transfer not found (404).",
     "transfer_not_in_transit": "The transfer is not in transit, so it cannot be received or cancelled (400).",
+    "po_awaiting_approval": "The order is above the approval limit and must be approved by the owner before receiving (400).",
+    "po_not_awaiting_approval": "The order is not waiting for approval (400).",
     "po_already_cancelled": "The order is already cancelled (400).",
     "supplier_inactive": "The supplier is inactive and cannot receive new orders (400).",
     "medicine_inactive": "The medicine is inactive and cannot be ordered (400).",
