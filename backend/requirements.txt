@@ -8,6 +8,7 @@ PyJWT==2.15.1
 reportlab==5.1.2
 openpyxl==3.1.5
 psycopg2-binary==2.9.13
+psycopg[binary]==3.3.9  # EVAL: SQLAlchemy 2.1 defaults plain postgresql:// URLs to psycopg v3
 arabic-reshaper==3.1.0
 python-bidi==0.6.12
 alembic==1.20.1
