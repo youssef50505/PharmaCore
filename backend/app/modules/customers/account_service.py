@@ -48,7 +48,10 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
             if prior:
                 if prior.customer_id != customer_id or money_round(D(prior.amount)) != money_round(D(payload.amount)):
                     raise ApiError(409, "idempotency_key_reused", "This idempotency key was used for a different payment.")
-                return {**payment_out(prior), "debt_balance": money_float(D(db.get(Customer, customer_id).debt_balance))}
+                now = db.get(Customer, customer_id)
+                return {**payment_out(prior), "debt_balance": money_float(D(now.debt_balance)),
+                        "loyalty_points_earned": int(money_round(D(prior.amount)) // Decimal("20")),
+                        "loyalty_points": int(now.loyalty_points or 0)}
         # row lock: with several server processes on PostgreSQL the process-wide lock alone would not stop two payments overdrawing the debt
         c = db.query(Customer).filter(Customer.id == customer_id).with_for_update().first()
         if not c:
@@ -65,15 +68,23 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
         if amount > debt:
             raise ApiError(400, "payment_exceeds_debt", f"The customer owes {money_float(debt):.2f}; cannot take more.")
         c.debt_balance = money_float(debt - amount)
+        # points follow money actually paid: a credit sale earns on the part paid up front, so the payment that
+        # settles the rest of the debt earns on what it pays (same 1 point per 20 EGP as a sale)
+        points_earned = int(amount // Decimal("20"))
+        if points_earned > 0:
+            c.loyalty_points = int(c.loyalty_points or 0) + points_earned
         p = CustomerPayment(customer_id=c.id, branch_id=payload.branch_id, shift_id=drawer.id if drawer else None,
                             user_id=user.id, amount=money_float(amount), method=payload.method,
                             note=payload.note.strip(), idempotency_key=key)
         db.add(p)
         db.flush()
-        log_audit(db, "CUSTOMER_DEBT_PAYMENT", "customer", str(c.id), f"{money_float(amount):.2f} EGP by {payload.method}", user=user)
+        log_audit(db, "CUSTOMER_DEBT_PAYMENT", "customer", str(c.id),
+                  f"{money_float(amount):.2f} EGP by {payload.method}" + (f" (+{points_earned} loyalty points)" if points_earned else ""),
+                  user=user)
         db.commit()
         db.refresh(p)
-        return {**payment_out(p), "debt_balance": money_float(D(c.debt_balance))}
+        return {**payment_out(p), "debt_balance": money_float(D(c.debt_balance)),
+                "loyalty_points_earned": points_earned, "loyalty_points": int(c.loyalty_points or 0)}
 
 
 def list_payments(db: Session, customer_id: int, user: User) -> list:
