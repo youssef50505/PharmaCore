@@ -6,6 +6,7 @@ from typing import Optional
 from sqlalchemy import and_, case, false, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
+from app.modules.finance.accounting import sale_effects, totals
 from app.modules.platform.alerts import visible_notifications
 from app.models import (
     Medicine,
@@ -32,18 +33,25 @@ def month_starts(today: date, count: int = 6) -> list[date]:
     return out[::-1]
 
 
-def sales_chart(sales_q, today: date, period: str, with_profit: bool = True) -> list:
-    """Revenue/transactions buckets for the chart. Profit rows only for the owner view.
-    One grouped query over the whole rendered range instead of a query per bucket."""
+def chart_window(today: date, period: str) -> tuple[datetime, datetime]:
+    """The half-open time window the chart for this period renders."""
     if period == "daily":
         range_start = today - timedelta(days=13)
     elif period == "weekly":
         range_start = today - timedelta(days=41)
     else:
         range_start = month_starts(today)[0]
-    lo = datetime.combine(range_start, datetime.min.time())
-    hi = datetime.combine(today + timedelta(days=1), datetime.min.time())
-    rows = (
+    return (datetime.combine(range_start, datetime.min.time()),
+            datetime.combine(today + timedelta(days=1), datetime.min.time()))
+
+
+def sales_chart(sales_q, today: date, period: str, with_profit: bool = True, db: Optional[Session] = None, branch_id: Optional[int] = None) -> list:
+    """Revenue/transactions buckets for the chart. Profit rows only for the owner view.
+    One grouped query over the whole rendered range instead of a query per bucket.
+    With db the shop-wide chart is net of refunds on the refund day (accounting.sale_effects); the per-cashier
+    and per-shift charts (db=None) keep counting their completed sales."""
+    lo, hi = chart_window(today, period)
+    rows = [] if db is not None else (
         sales_q.with_entities(
             func.date(Sale.created_at),
             func.count(Sale.id),
@@ -56,6 +64,15 @@ def sales_chart(sales_q, today: date, period: str, with_profit: bool = True) -> 
         .all()
     )
     daily = {str(r[0]): (int(r[1]), D(str(r[2])), D(str(r[3])), D(str(r[4]))) for r in rows}
+    if db is not None:
+        by_day: dict[date, list] = {}
+        for r in sale_effects(db, lo, hi, branch_id, by_day=True):
+            by_day.setdefault(r["day"], []).append(r)
+        for d_, rows_ in by_day.items():
+            t = totals(rows_)
+            cancelled = sum(r["count"] for r in rows_ if r["sign"] < 0 and r.get("whole"))
+            # (count, gross sales, cost, tax) net of refunds
+            daily[d_.isoformat()] = (t["invoices"] - cancelled, t["sales_total"] - t["refund_total"], t["cogs"], t["tax"])
 
     def bucket(d0: date, d1: date):
         n, amt, cost, tax = 0, Decimal("0"), Decimal("0"), Decimal("0")
@@ -220,20 +237,12 @@ def dashboard_data(branch_id, period, db, current_user):
     if branch_id:
         sales_q = sales_q.filter(Sale.branch_id == branch_id)
 
-    tx_cnt, s_amt, s_tax, s_cost = (
-        sales_q.with_entities(
-            func.count(Sale.id),
-            func.coalesce(func.sum(Sale.total_amount), 0.0),
-            func.coalesce(func.sum(Sale.tax_amount), 0.0),
-            func.coalesce(func.sum(Sale.total_cost), 0.0),
-        )
-        .filter(Sale.created_at >= today_start)
-        .one()
-    )
-    amt_d = D(str(s_amt))
-    total_sales_today = money_float(amt_d)
-    total_profit_today = money_float(amt_d - D(str(s_tax)) - D(str(s_cost)))
-    transactions_today = int(tx_cnt or 0)
+    # net of refunds made today (accounting.sale_effects)
+    today_rows = sale_effects(db, today_start, today_start + timedelta(days=1), branch_id)
+    today_t = totals(today_rows)
+    total_sales_today = money_float(today_t["sales_total"] - today_t["refund_total"])
+    total_profit_today = money_float(today_t["revenue"] - today_t["cogs"])
+    transactions_today = today_t["invoices"] - sum(r["count"] for r in today_rows if r["sign"] < 0 and r.get("whole"))
 
     # SQL aggregates over active medicines & sellable batches instead of loading all Medicine ORM rows.
     total_medicines = int(db.query(func.count(Medicine.id)).filter(Medicine.is_active == True).scalar() or 0)
@@ -307,7 +316,7 @@ def dashboard_data(branch_id, period, db, current_user):
         po_q = po_q.filter(PurchaseOrder.branch_id == branch_id)
     pending_orders = po_q.count()
 
-    chart_data = sales_chart(sales_q, today, period)
+    chart_data = sales_chart(sales_q, today, period, db=db, branch_id=branch_id)
 
     best_q = (
         db.query(

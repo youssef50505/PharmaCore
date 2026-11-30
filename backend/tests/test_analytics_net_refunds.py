@@ -1,0 +1,95 @@
+"""Analytics, branch comparison, owner KPI and the dashboard count a refund as a negative on the day it was made
+(docs/accounting-rules.md), the same as the profit and loss report. The sale keeps counting on its sale day."""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_anet_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'an.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core import clock  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Branch, Medicine, Sale, SaleItem, StockMovement, User  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+
+
+class AnalyticsNetOfRefundsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            db.query(SaleItem).delete()
+            db.query(Sale).delete()
+            admin = db.query(User).filter(User.username == "admin").first()
+            br = db.query(Branch).order_by(Branch.id).first()
+            med = db.query(Medicine).order_by(Medicine.id).first()
+            noon = clock.now().replace(hour=12, minute=0, second=0, microsecond=0)
+            cls.today, cls.yesterday = noon.date(), (noon - timedelta(days=1)).date()
+
+            def sale(n, total, cost, tax, when, status="completed"):
+                s = Sale(invoice_number=f"AN-{n}", branch_id=br.id, cashier_id=admin.id, subtotal=total - tax, tax_amount=tax,
+                         total_amount=total, total_cost=cost, status=status, created_at=when)
+                db.add(s)
+                db.flush()
+                return s
+
+            sale(1, 200, 80, 0, noon)                                   # today, kept
+            r = sale(2, 114, 50, 14, noon - timedelta(days=1), "refunded")  # yesterday, refunded today
+            db.add(StockMovement(medicine_id=med.id, branch_id=br.id, movement_type="refund", quantity_change=1,
+                                 reference_type="REFUND", reference_id=r.id, created_at=noon))
+            sale(3, 100, 40, 0, noon - timedelta(days=1))              # yesterday, kept
+            db.commit()
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def test_analytics_daily_series_and_summary(self):
+        d = self.c.get(f"/api/reports/analytics?date_from={self.yesterday}&date_to={self.today}", headers=self.h).json()
+        days = {r["date"]: r for r in d["daily"]}
+        # yesterday: 114 + 100 sold; today: 200 sold, 114 refunded
+        self.assertEqual(days[self.yesterday.isoformat()]["sales"], 214.0)
+        self.assertEqual(days[self.today.isoformat()]["sales"], 200.0 - 114.0)
+        # profit today: 120 on the new sale, minus the refunded sale's net revenue (100) and plus its cost back (50)
+        self.assertEqual(days[self.today.isoformat()]["profit"], 120.0 - (100.0 - 50.0))
+        self.assertEqual(d["summary"]["total_sales"], 300.0)
+        self.assertEqual(d["summary"]["total_transactions"], 2)  # the fully refunded invoice is not an invoice any more
+        # money adds up: the daily series sums to the summary
+        self.assertAlmostEqual(sum(r["sales"] for r in d["daily"]), d["summary"]["total_sales"], places=2)
+
+    def test_branch_comparison_net(self):
+        d = self.c.get(f"/api/reports/branch-comparison?date_from={self.yesterday}&date_to={self.today}", headers=self.h).json()
+        self.assertEqual(d["totals"]["total_sales"], 300.0)
+        self.assertEqual(d["totals"]["invoices"], 2)
+
+    def test_owner_kpi_today_is_net_of_the_refund(self):
+        d = self.c.get("/api/kpi/owner", headers=self.h).json()
+        self.assertEqual(d["today"]["revenue"], 86.0)
+        self.assertEqual(d["yesterday"]["revenue"], 214.0)
+        self.assertEqual(d["payment_split"]["other"] + d["payment_split"]["cash"] + d["payment_split"]["card"], 86.0)
+
+    def test_dashboard_cards_and_chart_are_net(self):
+        d = self.c.get("/api/dashboard/summary?period=daily", headers=self.h).json()
+        self.assertEqual(d["kpis"]["total_sales_today"], 86.0)
+        chart = d["sales_chart"]
+        self.assertEqual(chart[-1]["sales"], 86.0)
+        self.assertEqual(chart[-2]["sales"], 214.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

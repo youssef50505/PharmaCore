@@ -7,7 +7,7 @@ from fastapi import Response
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
-from app.modules.finance.accounting import pct_change
+from app.modules.finance.accounting import pct_change, sale_effects, totals as acct_totals
 from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SystemSetting, User
 from app.core.permissions import can_see_profit, effective_roles, permissions_for
 from app.modules.analytics.report_export import (
@@ -24,15 +24,17 @@ from app.core.errors import ApiError
 from app.modules.analytics.reports_schemas import _Scope
 
 
+def net_figures(rows: list[dict]) -> dict:
+    """Sales (gross, with tax), profit and invoice count from accounting rows. A refund counts negative on the day
+    it was made; the sale keeps counting on its sale day (docs/accounting-rules.md)."""
+    t = acct_totals(rows)
+    # invoices: sales made, minus invoices refunded in full (a partial return does not cancel the invoice)
+    cancelled = sum(r["count"] for r in rows if r["sign"] < 0 and r.get("whole"))
+    return {"sales": t["sales_total"] - t["refund_total"], "profit": t["revenue"] - t["cogs"], "count": t["invoices"] - cancelled}
+
+
 def sales_totals(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
-    q = db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= start, Sale.created_at < end)
-    if branch_id:
-        q = q.filter(Sale.branch_id == branch_id)
-    # three columns, not whole Sale rows: hydrating every sale as an ORM object was the slow part (1.0 s for 150k rows)
-    sales = q.with_entities(Sale.total_amount, Sale.tax_amount, Sale.total_cost).all()
-    total = sum((D(s.total_amount) for s in sales), Decimal("0"))
-    profit = sum((D(s.total_amount) - D(s.tax_amount) - D(s.total_cost) for s in sales), Decimal("0"))
-    return {"sales": total, "profit": profit, "count": len(sales)}
+    return net_figures(sale_effects(db, start, end, branch_id))
 
 
 def smallest_units(tpb_by_med: dict, medicine_id, box_qty, loose_qty) -> tuple[int, str]:
@@ -166,19 +168,21 @@ def category_breakdown(db: Session, scope: _Scope) -> list[dict]:
     ]
 
 
-def period_comparison(db: Session, scope: _Scope, sales, d_start: date, d_end: date, total_sales: Decimal, total_profit: Decimal) -> dict:
+def period_comparison(db: Session, scope: _Scope, count: int, d_start: date, d_end: date, total_sales: Decimal, total_profit: Decimal) -> dict:
     """The period block, the previous period of the same length, the change in percent and the daily series."""
     days = (d_end - d_start).days + 1
     prev = sales_totals(db, scope.start - timedelta(days=days), scope.start, scope.branch_id)
     daily: dict[date, dict] = {d_start + timedelta(days=i): {"sales": Decimal("0"), "profit": Decimal("0"), "invoices": 0} for i in range(days)}
-    for s in sales:
-        row = daily.get(s.created_at.date())
+    day_rows: dict[date, list] = {}
+    for r in sale_effects(db, scope.start, scope.end, scope.branch_id, by_day=True):
+        day_rows.setdefault(r["day"], []).append(r)
+    for d, rows_ in day_rows.items():
+        row = daily.get(d)
         if row is not None:
-            row["sales"] += D(s.total_amount)
-            row["profit"] += D(s.total_amount) - D(s.tax_amount) - D(s.total_cost)
-            row["invoices"] += 1
+            f = net_figures(rows_)
+            row["sales"], row["profit"], row["invoices"] = f["sales"], f["profit"], f["count"]
     prev_avg = prev["sales"] / D(prev["count"]) if prev["count"] else Decimal("0")
-    cur_avg = total_sales / D(len(sales)) if sales else Decimal("0")
+    cur_avg = total_sales / D(count) if count else Decimal("0")
     return {
         "period": {"date_from": d_start.isoformat(), "date_to": d_end.isoformat(), "days": days},
         "previous_period": {
@@ -192,7 +196,7 @@ def period_comparison(db: Session, scope: _Scope, sales, d_start: date, d_end: d
         "change_pct": {
             "total_sales": pct_change(total_sales, prev["sales"]),
             "total_profit": pct_change(total_profit, prev["profit"]),
-            "total_transactions": pct_change(D(len(sales)), D(prev["count"])),
+            "total_transactions": pct_change(D(count), D(prev["count"])),
             "avg_ticket": pct_change(cur_avg, prev_avg),
         },
         "daily": [
@@ -338,17 +342,18 @@ def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_
 
     # Only the columns the totals and the daily series need: loading whole Sale rows made
     # the all-time report hydrate every sale as an ORM object (seconds at 200k sales).
-    sales = scope.apply(db.query(Sale)).with_entities(Sale.total_amount, Sale.tax_amount, Sale.total_cost, Sale.created_at).all()
-    total_sales = sum((D(s.total_amount) for s in sales), Decimal("0"))
-    total_profit = sum((D(s.total_amount) - D(s.tax_amount) - D(s.total_cost) for s in sales), Decimal("0"))
+    # Net of refunds on the refund day (accounting.sale_effects); all-time uses an open window.
+    fig = net_figures(sale_effects(
+        db, period_start or datetime(1970, 1, 1), period_end or datetime(2100, 1, 1), branch_id))
+    total_sales, total_profit, n_sales = fig["sales"], fig["profit"], fig["count"]
 
     most_sold, least_sold, highest_profit = medicine_leaders(db, scope)
     result = {
         "summary": {
             "total_sales": money_float(total_sales),
             "total_profit": money_float(total_profit),
-            "total_transactions": len(sales),
-            "avg_ticket": money_float(total_sales / D(len(sales))) if sales else 0.0,
+            "total_transactions": n_sales,
+            "avg_ticket": money_float(total_sales / D(n_sales)) if n_sales else 0.0,
         },
         "most_sold": most_sold,
         "least_sold": least_sold,
@@ -357,7 +362,7 @@ def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_
         "category_breakdown": category_breakdown(db, scope),
     }
     if has_period:
-        result.update(period_comparison(db, scope, sales, d_start, d_end, total_sales, total_profit))
+        result.update(period_comparison(db, scope, n_sales, d_start, d_end, total_sales, total_profit))
     if not can_see_profit(current_user):
         without_profit(result)
     return result
@@ -371,14 +376,10 @@ def branch_comparison(date_from: Optional[date], date_to: Optional[date], db: Se
     prev_start = start - timedelta(days=days)
 
     def totals(lo: datetime, hi: datetime) -> dict:
-        out: dict[int, dict] = {}
-        for s_ in (db.query(Sale.branch_id, Sale.total_amount, Sale.tax_amount, Sale.total_cost)
-                   .filter(Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi).all()):
-            t = out.setdefault(s_.branch_id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
-            t["sales"] += D(s_.total_amount)
-            t["profit"] += D(s_.total_amount) - D(s_.tax_amount) - D(s_.total_cost)
-            t["count"] += 1
-        return out
+        by_branch: dict[int, list] = {}
+        for r in sale_effects(db, lo, hi):
+            by_branch.setdefault(r["branch_id"], []).append(r)
+        return {b: net_figures(rows_) for b, rows_ in by_branch.items()}
 
     cur, prev = totals(start, end), totals(prev_start, start)
     show_profit = can_see_profit(current_user)
