@@ -136,6 +136,7 @@ EXACT: dict[str, str] = {
     "Expense not found": "المصروف غير موجود.",
     "Expense amount must be at least 0.01": "مبلغ المصروف لازم يكون 0.01 جنيه على الأقل.",
     "Amount must be at least 0.01.": "المبلغ لازم يكون 0.01 جنيه على الأقل.",
+    "A correction must change the drawer by at least 0.01.": "التصحيح لازم يغيّر الدرج بـ 0.01 جنيه على الأقل.",
     "Unknown expense category": "بند مصروف غير معروف.",
     "Unknown payment method": "طريقة دفع غير معروفة.",
     "Unknown group": "مجموعة غير معروفة.",
