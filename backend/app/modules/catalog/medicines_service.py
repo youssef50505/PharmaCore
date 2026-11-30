@@ -207,6 +207,7 @@ def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
     seen_rows: dict[str, int] = {}
     created = 0
     updated = 0
+    reactivated = 0
     for idx, row in enumerate(rows, start=2):
         barcode = (row.get("barcode") or "").strip()
         name_en = (row.get("name_en") or "").strip()
@@ -238,8 +239,19 @@ def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
             existing.name_en = name_en
             existing.name_ar = (row.get("name_ar") or existing.name_ar).strip()
             existing.active_ingredient = (row.get("active_ingredient") or existing.active_ingredient).strip()
+            changes = [
+                f"{field}: {getattr(existing, field)} -> {new}"
+                for field, new in (("purchase_price", p_price), ("selling_price", s_price))
+                if D(getattr(existing, field)) != D(new)
+            ]
+            if changes:
+                log_audit(db, "MEDICINE_PRICE_CHANGED", "medicine", str(existing.id),
+                          f"{existing.name_en} (CSV import): " + "; ".join(changes), user=current_user, severity="warning")
             existing.purchase_price = p_price
             existing.selling_price = s_price
+            if not existing.is_active:
+                existing.is_active = True  # a row in the import file means the medicine is sold again
+                reactivated += 1
             updated += 1
         else:
             db.add(
@@ -262,9 +274,9 @@ def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
                 )
             )
             created += 1
-    log_audit(db, "MEDICINES_IMPORTED", "medicine", details=f"CSV import: {created} created, {updated} updated.", user=current_user)
+    log_audit(db, "MEDICINES_IMPORTED", "medicine", details=f"CSV import: {created} created, {updated} updated, {reactivated} reactivated.", user=current_user)
     db.commit()
-    return {"created": created, "updated": updated}
+    return {"created": created, "updated": updated, "reactivated": reactivated}
 
 
 def create_medicine(db: Session, current_user: User, payload: MedicineCreate) -> dict:
@@ -390,6 +402,8 @@ def add_medicine_batch(db: Session, current_user: User, payload: BatchCreate) ->
     med = db.query(Medicine).filter(Medicine.id == payload.medicine_id).first()
     if not med:
         raise ApiError(404, "medicine_not_found", "Medicine not found.")
+    if not med.is_active:
+        raise ApiError(400, "medicine_inactive", "This medicine is inactive. Reactivate it before adding a batch.")
     if payload.manufacture_date and payload.expiry_date <= payload.manufacture_date:
         raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
     if not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
