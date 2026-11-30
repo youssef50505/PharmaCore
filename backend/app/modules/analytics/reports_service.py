@@ -7,7 +7,7 @@ from fastapi import Response
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
-from app.modules.finance.accounting import pct_change, sale_effects, totals as acct_totals
+from app.modules.finance.accounting import cashier_effects, pct_change, sale_effects, totals as acct_totals
 from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SystemSetting, User
 from app.core.permissions import can_see_profit, effective_roles, permissions_for
 from app.modules.analytics.report_export import (
@@ -118,26 +118,20 @@ def medicine_leaders(db: Session, scope: _Scope, n: int = 8) -> tuple[list, list
 
 
 def employee_performance(db: Session, scope: _Scope) -> list[dict]:
-    q = scope.apply(
-        db.query(
-            User.full_name_en,
-            User.full_name_ar,
-            User.role,
-            func.count(Sale.id).label("tx_count"),
-            func.coalesce(func.sum(Sale.total_amount), 0.0).label("revenue"),
-        )
-        .join(Sale, Sale.cashier_id == User.id)
-    )
-    return [
+    """Sales per cashier, net of refunds taken off the cashier who made the sale (accounting.cashier_effects)."""
+    eff = cashier_effects(db, scope.start or datetime(1970, 1, 1), scope.end or datetime(2100, 1, 1), scope.branch_id)
+    users = {u.id: u for u in db.query(User).filter(User.id.in_(list(eff) or [0])).all()}
+    rows = [
         {
-            "name_en": r.full_name_en,
-            "name_ar": r.full_name_ar,
-            "role": r.role,
-            "transactions": int(r.tx_count or 0),
-            "revenue": money_float(D(r.revenue or 0)),
+            "name_en": users[cid].full_name_en,
+            "name_ar": users[cid].full_name_ar,
+            "role": users[cid].role,
+            "transactions": max(0, v["count"]),
+            "revenue": money_float(v["total"]),
         }
-        for r in q.group_by(User.id).order_by(func.sum(Sale.total_amount).desc()).all()
+        for cid, v in eff.items() if cid in users
     ]
+    return sorted(rows, key=lambda r: r["revenue"], reverse=True)
 
 
 def category_breakdown(db: Session, scope: _Scope) -> list[dict]:

@@ -12,7 +12,7 @@ from app.models import CashOutRequest, Medicine, MedicineBatch, Sale, Shift, Use
 from app.shared.services import get_settings_dict
 from app.core.security import require_roles
 from app.core import clock
-from app.modules.finance.accounting import sale_effects, totals
+from app.modules.finance.accounting import cashier_effects, sale_effects, totals
 
 router = APIRouter()
 
@@ -67,14 +67,11 @@ def owner_kpi(
                      "cash_pct": round(cash / total_pay * 100, 1) if total_pay else 0.0,
                      "card_pct": round(card / total_pay * 100, 1) if total_pay else 0.0}
 
-    tq = db.query(Sale.cashier_id, func.sum(Sale.total_amount), func.count(Sale.id)).filter(
-        Sale.status == "completed", Sale.created_at >= today0, Sale.created_at < today0 + timedelta(days=1))
-    if branch_id:
-        tq = tq.filter(Sale.branch_id == branch_id)
-    rows = tq.group_by(Sale.cashier_id).order_by(func.sum(Sale.total_amount).desc()).limit(5).all()
+    eff = cashier_effects(db, today0, today0 + timedelta(days=1), branch_id)
+    rows = sorted(((cid, v["total"], v["count"]) for cid, v in eff.items()), key=lambda r: r[1], reverse=True)[:5]
     names = {u.id: u for u in db.query(User).filter(User.id.in_([r[0] for r in rows] or [0])).all()}
     top_staff = [{"user_id": uid, "name_ar": names[uid].full_name_ar if uid in names else "", "name_en": names[uid].full_name_en if uid in names else "",
-                  "role": names[uid].role if uid in names else "", "total": round(float(t), 2), "invoices": int(n)} for uid, t, n in rows]
+                  "role": names[uid].role if uid in names else "", "total": round(float(t), 2), "invoices": max(0, int(n))} for uid, t, n in rows]
 
     shift_variance = _drawer_variance(db, today0 - timedelta(days=7), today0 + timedelta(days=1), branch_id)
     trend = [{"date": (today0 - timedelta(days=n)).date().isoformat(), "revenue": _day_sales(db, today0 - timedelta(days=n), branch_id)["revenue"]}

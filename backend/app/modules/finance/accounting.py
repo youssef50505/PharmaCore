@@ -129,6 +129,54 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
     return list(agg.values())
 
 
+def cashier_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int] = None) -> dict[int, dict]:
+    """Per cashier of the original sale: {cashier_id: {"total", "count"}} for [lo, hi), gross (tax included).
+    Sales count on their sale day; a refund is taken off the cashier who made the sale, on the refund day.
+    An invoice refunded in full also leaves the count; a partial return only lowers the total."""
+    out: dict[int, dict] = {}
+
+    def row(cid):
+        return out.setdefault(cid, {"total": ZERO, "count": 0})
+
+    sq = db.query(Sale.cashier_id, func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0)).filter(
+        Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi)
+    if branch_id:
+        sq = sq.filter(Sale.branch_id == branch_id)
+    for cid, n, total in sq.group_by(Sale.cashier_id).all():
+        r = row(cid)
+        r["count"] += int(n)
+        r["total"] += D(str(total))
+
+    first_refund = (
+        db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
+        .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery()
+    )
+    day = func.coalesce(first_refund.c.at, Sale.created_at)
+    rq = (
+        db.query(Sale.cashier_id, Sale.total_amount)
+        .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
+        .filter(Sale.status == "refunded", day >= lo, day < hi)
+        .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists())
+    )
+    if branch_id:
+        rq = rq.filter(Sale.branch_id == branch_id)
+    for cid, total in rq.all():
+        r = row(cid)
+        r["count"] -= 1
+        r["total"] -= D(str(total))
+
+    retq = (
+        db.query(Sale.cashier_id, func.coalesce(func.sum(SaleReturn.refund_amount), 0.0))
+        .join(Sale, Sale.id == SaleReturn.sale_id)
+        .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
+    )
+    if branch_id:
+        retq = retq.filter(SaleReturn.branch_id == branch_id)
+    for cid, amount in retq.group_by(Sale.cashier_id).all():
+        row(cid)["total"] -= D(str(amount))
+    return out
+
+
 def totals(rows: list[dict]) -> dict:
     """Net-of-tax figures: revenue, tax, cogs, plus the gross sales and refunds that make them up."""
     t = {k: ZERO for k in ("sales_total", "sales_tax", "sales_cost", "refund_total", "refund_tax", "refund_cost")}

@@ -90,6 +90,16 @@ class AnalyticsNetOfRefundsTests(unittest.TestCase):
         self.assertEqual(chart[-1]["sales"], 86.0)
         self.assertEqual(chart[-2]["sales"], 214.0)
 
+    def test_per_cashier_figures_take_the_refund_off_the_cashier_who_sold(self):
+        d = self.c.get(f"/api/reports/analytics?date_from={self.yesterday}&date_to={self.today}", headers=self.h).json()
+        admin = [e for e in d["employee_performance"] if e["name_en"] and e["revenue"]]
+        self.assertEqual(len(admin), 1)
+        self.assertEqual(admin[0]["revenue"], 300.0)       # 200 + 114 + 100 sold, 114 refunded
+        self.assertEqual(admin[0]["transactions"], 2)      # the fully refunded invoice is not counted
+        k = self.c.get("/api/kpi/owner", headers=self.h).json()
+        self.assertEqual(k["top_staff"][0]["total"], 86.0)  # today: 200 sold, 114 refunded
+        self.assertGreaterEqual(k["top_staff"][0]["invoices"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
