@@ -111,7 +111,7 @@ export const POSPage: React.FC = () => {
   const [orderType, setOrderType] = useState<'pickup' | 'delivery'>(DRAFT0.orderType === 'delivery' ? 'delivery' : 'pickup');
   const [driverId, setDriverId] = useState<number | ''>(DRAFT0.driverId || '');
   const [drivers, setDrivers] = useState<any[]>([]);
-  useEffect(() => { apiRequest<any[]>('/api/drivers').then((d) => setDrivers(d.filter((x) => x.is_active))).catch(() => {}); }, []);
+  useEffect(() => { apiRequest('/api/drivers/sync', { method: 'POST' }).catch(() => {}).then(() => apiRequest<any[]>('/api/drivers')).then((d) => setDrivers(d.filter((x) => x.is_active))).catch(() => {}); }, []);
   const [redeemPoints, setRedeemPoints] = useState<number>(Number(DRAFT0.redeemPoints) || 0);
   const [paymentMethod, setPaymentMethod] = useState<Pay>(DRAFT0.paymentMethod || 'cash');
   const [amountPaid, setAmountPaid] = useState<string>(DRAFT0.amountPaid || '');

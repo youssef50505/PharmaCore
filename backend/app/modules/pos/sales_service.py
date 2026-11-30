@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Optional
 from fastapi import Response
 from sqlalchemy import func, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.modules.platform import seed as seed_mod
@@ -104,6 +105,22 @@ def serialize_sale(sale: Sale) -> dict:
     }
 
 
+def _sale_by_idempotency_key(db: Session, idem_key: str) -> Optional[Sale]:
+    return (
+        db.query(Sale)
+        .options(joinedload(Sale.items), joinedload(Sale.branch), joinedload(Sale.customer), joinedload(Sale.cashier))
+        .filter(Sale.idempotency_key == idem_key)
+        .first()
+    )
+
+
+def _replay_sale(existing: Sale, payload: SaleCreate, current_user: User) -> dict:
+    """A retry gets the saved sale back, but only the person and branch that made it: a key reused by someone else is an error, not their invoice."""
+    if existing.cashier_id != current_user.id or existing.branch_id != payload.branch_id:
+        raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different request.")
+    return serialize_sale(existing)
+
+
 def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: Session, current_user: User):
     if not payload.items:
         raise ApiError(400, "sale_cart_empty", "Cart cannot be empty.")
@@ -121,19 +138,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
     with WRITE_LOCK:
         # Idempotency check (safe retry after network drop)
         if idem_key:
-            existing_sale = (
-                db.query(Sale)
-                .options(
-                    joinedload(Sale.items),
-                    joinedload(Sale.branch),
-                    joinedload(Sale.customer),
-                    joinedload(Sale.cashier),
-                )
-                .filter(Sale.idempotency_key == idem_key)
-                .first()
-            )
+            existing_sale = _sale_by_idempotency_key(db, idem_key)
             if existing_sale:
-                return serialize_sale(existing_sale)
+                return _replay_sale(existing_sale, payload, current_user)
 
         branch = db.query(Branch).filter(Branch.id == payload.branch_id, Branch.is_active == True).first()
         if not branch:
@@ -310,7 +317,15 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         if customer and payload.customer_address.strip() and payload.customer_address.strip() != (customer.address or ""):
             customer.address = payload.customer_address.strip()[:255]
         db.add(sale)
-        db.flush()
+        try:
+            db.flush()
+        except IntegrityError:
+            # two workers with the same key (PostgreSQL, several processes): the unique key let one through, the other replays it
+            db.rollback()
+            saved = _sale_by_idempotency_key(db, idem_key) if idem_key else None
+            if saved is None:
+                raise
+            return _replay_sale(saved, payload, current_user)
 
         for med, item_in, allocs, item_disc, unit, line_gross in prepared_allocations:
             if unit != "box":

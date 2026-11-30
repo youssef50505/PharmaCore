@@ -128,7 +128,7 @@ export const SettingsPage: React.FC = () => {
   const [drivers, setDrivers] = useState<any[]>([]);
   const [drvName, setDrvName] = useState('');
   const [drvPhone, setDrvPhone] = useState('');
-  const loadDrivers = () => apiRequest<any[]>('/api/drivers', { signal: getMountSignal() }).then(setDrivers).catch(() => {});
+  const loadDrivers = () => apiRequest('/api/drivers/sync', { method: 'POST' }).catch(() => {}).then(() => apiRequest<any[]>('/api/drivers', { signal: getMountSignal() })).then(setDrivers).catch(() => {});
   useEffect(() => { loadDrivers(); }, []);
   const addDriver = (e: React.FormEvent) => {
     e.preventDefault();

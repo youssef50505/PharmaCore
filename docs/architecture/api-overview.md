@@ -211,6 +211,7 @@
 | `PUT /api/customers/{customer_id}` | تعديل عميل (`If-Match`؛ رصيد الدين للمالك والصيدلي بس) | أي مستخدم (الدين: admin, pharmacist) |
 | `GET /api/customers/{customer_id}/purchases` | مشتريات عميل | أي مستخدم |
 | `PUT /api/drivers/{driver_id}` | تعديل سائق | admin, pharmacist |
+| `POST /api/drivers/sync` | تحديث السائقين من موظفي التوصيل (القائمة GET لا تكتب) | أي مستخدم |
 | `PUT/DELETE /api/finance/expenses/{expense_id}` | تعديل/حذف مصروف (`If-Match` على التعديل) | حق finance |
 | `GET /api/finance/daily-closing/export` | تصدير تقفيل اليوم (محكوم بحد التصدير) | admin |
 | `DELETE /api/leaves/{leave_id}` | حذف إجازة | حق manage_staff |

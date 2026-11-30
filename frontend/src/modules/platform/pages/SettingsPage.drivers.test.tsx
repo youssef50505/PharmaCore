@@ -10,14 +10,14 @@ const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: '
 
 describe('SettingsPage delivery drivers', () => {
   let fn: ReturnType<typeof vi.fn>;
-  const posts = () => fn.mock.calls.filter((c: any[]) => String(c[0]).includes('/api/drivers') && c[1]?.method === 'POST');
+  const posts = () => fn.mock.calls.filter((c: any[]) => String(c[0]).includes('/api/drivers') && !String(c[0]).endsWith('/sync') && c[1]?.method === 'POST');
   beforeEach(() => {
     localStorage.clear();
     localStorage.setItem('pharmacore_token', 'tok');
     fn = vi.fn((url: string, init?: RequestInit) => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
       if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
-      if (url.includes('/api/drivers') && init?.method === 'POST') return new Promise((r) => setTimeout(() => r(json(200, {})), 50));
+      if (url.includes('/api/drivers') && !url.endsWith('/sync') && init?.method === 'POST') return new Promise((r) => setTimeout(() => r(json(200, {})), 50));
       return Promise.resolve(json(200, url.includes('/api/security/role-matrix') ? { roles: {}, capabilities: [] } : []));
     });
     vi.stubGlobal('fetch', fn);

@@ -81,6 +81,7 @@ EXPECTED_PATHS = [
     ("/api/customers/{customer_id}/purchases", "get"),
     ("/api/drivers", "get"),
     ("/api/drivers", "post"),
+    ("/api/drivers/sync", "post"),
     ("/api/drivers/{driver_id}", "put"),
 ]
 
