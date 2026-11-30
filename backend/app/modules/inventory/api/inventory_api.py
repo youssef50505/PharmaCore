@@ -1,5 +1,6 @@
 """HTTP routes only: the logic lives in `app.modules.inventory.stock_service`."""
 
+from datetime import date
 from typing import List, Optional
 from app.shared.pagination import MAX_LIMIT
 from fastapi import APIRouter, Depends, Query, Response
@@ -9,7 +10,7 @@ from app.core.database import get_db
 from app.models import User
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import require_roles
-from app.modules.inventory import stock_service
+from app.modules.inventory import ledger_report, stock_service
 
 
 from app.modules.inventory.stock_service import (  # noqa: F401  (names other modules and tests import from here)
@@ -38,6 +39,22 @@ def inventory_overview(
         branch_id=branch_id, db=db, current_user=current_user,
         batch_limit=batch_limit, batch_offset=batch_offset, batch_search=batch_search, batch_status=batch_status,
     )
+
+
+@router.get("/api/inventory/stock-ledger")
+def stock_ledger(
+    branch_id: Optional[int] = Query(default=None),
+    medicine_id: Optional[int] = Query(default=None),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    q: str = Query(default="", max_length=100),
+    limit: int = Query(default=100, ge=1, le=MAX_LIMIT),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+):
+    """Opening, movements by kind and closing quantity per medicine for a period (default: this month, all branches)."""
+    return ledger_report.stock_ledger(db, current_user, branch_id, medicine_id, date_from, date_to, q, limit, offset)
 
 
 @router.post("/api/inventory/adjust")
