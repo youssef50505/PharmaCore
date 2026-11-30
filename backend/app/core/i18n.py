@@ -202,6 +202,17 @@ EXACT: dict[str, str] = {
     "This idempotency key was used for a different payment.": "مفتاح التكرار ده اتستخدم في دفعة تانية.",
     "Only administrators or pharmacists can manage drivers.": "بس المالك أو الصيدلي يقدر يدير السائقين.",
     "Driver not found.": "السائق مش موجود.",
+    # insurance and company accounts (owner only)
+    "Only the owner can manage insurance accounts.": "المالك بس هو اللي يقدر يدير حسابات التأمين.",
+    "Kind must be insurer or company.": "النوع لازم يكون شركة تأمين أو شركة متعاقدة.",
+    "A company with this name already exists.": "في شركة بنفس الاسم ده موجودة بالفعل.",
+    "Insurance company not found.": "شركة التأمين مش موجودة.",
+    "valid_to is before valid_from.": "تاريخ الانتهاء قبل تاريخ البداية.",
+    "Policy not found.": "الوثيقة مش موجودة.",
+    "Policy not found for this customer.": "الوثيقة دي مش تابعة للعميل ده.",
+    "This policy or its company is not active.": "الوثيقة دي أو شركتها موقوفة.",
+    "This policy is outside its validity dates.": "الوثيقة دي خارج فترة صلاحيتها.",
+    "An insured sale needs a registered customer.": "البيع بالتأمين محتاج عميل مسجل.",
 }
 
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
@@ -232,6 +243,7 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Medicine #(\d+) not found\.$"), "الدواء رقم {0} مش موجود."),
     # customers: a payment bigger than the debt, a bad date range, a bad list limit
     (re.compile(r"^The customer owes ([\d.]+); cannot take more\.$"), "العميل عليه {0}؛ مش ممكن تستلم أكتر من كده."),
+    (re.compile(r"^The company owes ([\d.]+); cannot settle more\.$"), "الشركة عليها {0}؛ مش ممكن تسجل دفعة أكبر من كده."),
     (re.compile(r"^(from|to) must be YYYY-MM-DD\.$"), "{0} لازم يكون بالصيغة YYYY-MM-DD."),
     (re.compile(r"^limit must be between 1 and (\d+)\.$"), "الحد لازم يكون بين 1 و{0}."),
 ]
