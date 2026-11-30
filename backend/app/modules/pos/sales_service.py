@@ -592,9 +592,11 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
 
 def refund_sale(sale_id: int, db: Session, current_user: User):
     with WRITE_LOCK:
-        owner = db.query(Sale.branch_id).filter(Sale.id == sale_id).first()
+        owner = db.query(Sale.branch_id, Sale.order_type, Sale.delivery_status).filter(Sale.id == sale_id).first()
         if owner and not in_own_branch(current_user, owner[0]):
             raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's invoice is not visible to staff
+        if owner:
+            returns_service.refuse_while_with_driver(owner[1], owner[2])
         # the money goes back out of a drawer, which can be a different drawer than the one that made the sale
         refund_shift = returns_service.require_open_shift(db, owner[0], current_user) if owner else None
         if db.query(SaleClaim.id).filter(SaleClaim.sale_id == sale_id).first():

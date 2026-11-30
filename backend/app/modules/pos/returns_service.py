@@ -47,6 +47,16 @@ def require_open_shift(db: Session, branch_id: int, current_user: User):
         raise
 
 
+def refuse_while_with_driver(order_type: Optional[str], delivery_status: Optional[str]) -> None:
+    """Goods that left with the driver are not on the shelf: they cannot go back to stock until the delivery is closed.
+
+    A delivery order is refundable once the driver reports it delivered or failed (the goods are back); while it is out
+    for delivery the stock is physically with the driver, so a refund would put phantom boxes on the shelf."""
+    if (order_type or "") == "delivery" and (delivery_status or "") == "out_for_delivery":
+        raise ApiError(409, "delivery_in_progress",
+                       "The goods are out with the driver. Mark the delivery delivered or failed before returning them.")
+
+
 def returned_so_far(db: Session, sale_item_id: int) -> tuple:
     rows = db.query(SaleReturnItem.quantity, SaleReturnItem.amount).filter(SaleReturnItem.sale_item_id == sale_item_id).all()
     return sum(r[0] for r in rows), sum((D(r[1]) for r in rows), Decimal("0"))
@@ -169,6 +179,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's invoice is not visible to staff
         if sale.status != "completed":
             raise ApiError(400, "sale_not_completed", "Only completed sales can have returns.")
+        refuse_while_with_driver(sale.order_type, sale.delivery_status)
         refund_shift = require_open_shift(db, sale.branch_id, current_user)
 
         wanted: dict = {}

@@ -88,6 +88,20 @@ class DeliveryLifecycleTests(unittest.TestCase):
         events = [e["event"] for e in self.c.get(f"/api/sales/{s['id']}/delivery", headers=self.admin).json()]
         self.assertEqual(events, ["assigned", "out_for_delivery", "delivered"])
 
+    def test_no_refund_or_return_while_the_goods_are_with_the_driver(self):
+        s = self.order()
+        self.post(s, "start", self.drv1)
+        refund = self.c.post(f"/api/sales/{s['id']}/refund", headers=self.admin)
+        self.assertEqual(409, refund.status_code, refund.text)
+        self.assertEqual("delivery_in_progress", refund.json()["code"])
+        ret = self.c.post(f"/api/sales/{s['id']}/returns", headers=self.admin,
+                          json={"items": [{"sale_item_id": s["items"][0]["id"], "quantity": 1}]})
+        self.assertEqual(409, ret.status_code, ret.text)
+        self.assertEqual("delivery_in_progress", ret.json()["code"])
+        # the driver reports the delivery failed, so the goods are back: the refund goes through
+        self.post(s, "fail", self.drv1, note="customer refused")
+        self.assertEqual(200, self.c.post(f"/api/sales/{s['id']}/refund", headers=self.admin).status_code)
+
     def test_cannot_deliver_before_start_or_restart_after_delivery(self):
         s = self.order()
         self.assertEqual(self.post(s, "deliver", self.drv1).status_code, 409)

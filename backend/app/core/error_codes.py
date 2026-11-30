@@ -195,6 +195,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "not_a_delivery_order": "The sale is not a delivery order (400).",
     "delivery_already_done": "The delivery is already completed (409).",
     "delivery_cancelled": "The delivery was cancelled (409).",
+    "delivery_in_progress": "The goods are with the driver; close the delivery before refunding or returning them (409).",
     "medicine_not_in_sale": "The medicine is not on that sale (400).",
     "dispensing_already_recorded": "Prescription details for this sale and medicine are already recorded (400).",
     "medicine_image_not_found": "No image exists for this medicine (404).",
