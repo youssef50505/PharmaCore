@@ -175,6 +175,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "customer_history_forbidden": "This role cannot see customer purchase history (403).",
     "customer_changed_elsewhere": "The customer was edited by someone else (412, ETag mismatch).",
     "customer_debt_forbidden": "Only the owner or a pharmacist may change a customer debt balance (403).",
+    "customer_update_forbidden": "This role cannot edit customers (403).",
     "driver_forbidden": "Only the owner or a pharmacist may manage drivers (403).",
     "driver_name_required": "A driver needs a name of at least 2 characters (400).",
     "driver_not_found": "No such driver (404).",
