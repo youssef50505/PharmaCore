@@ -307,6 +307,9 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 batch = db.query(MedicineBatch).filter(MedicineBatch.id == line.batch_id).first()
                 if not batch or batch.medicine_id != med.id or batch.branch_id != branch_id:
                     raise ApiError(400, "batch_mismatch", f"That batch does not belong to {med.name_en} in this branch.")
+                if batch.status in ("disposed", "returned"):
+                    # a batch written off or sent back to the supplier stays closed; reactivating it would put destroyed stock on the shelf
+                    raise ApiError(400, "batch_unavailable", f"Batch {batch.batch_number} of {med.name_en} was disposed or returned to the supplier. Choose another batch.")
             elif line.batch_number and line.expiry_date:
                 if line.expiry_date <= clock.today():
                     raise ApiError(400, "batch_expired", f"{med.name_en} is expired, it cannot go back to stock.")
