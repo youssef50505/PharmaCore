@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { ConfigStore } from '../config/store';
 import { SidecarManager } from '../sidecar/manager';
+import { StartupTiming } from '../logging/startupTiming';
 import { decideWizard, SetupStateStore } from './firstRun';
 import type { WindowManager } from '../window/windowManager';
 
@@ -21,6 +22,7 @@ export interface StartupDeps {
  */
 export async function startOrSetUp(deps: StartupDeps): Promise<'wizard' | 'app' | 'error'> {
   const { configStore, stateStore, windowManager, sidecar } = deps;
+  const timing = new StartupTiming();
   const dirs = configStore.getUserDataDirs();
   const decision = decideWizard({
     isPackaged: deps.isPackaged,
@@ -32,17 +34,25 @@ export async function startOrSetUp(deps: StartupDeps): Promise<'wizard' | 'app' 
   if (decision.run) {
     deps.log('First run: showing the setup wizard');
     await windowManager.loadWizard();
+    timing.mark('wizard');
+    deps.log(`Startup timing: ${timing.summary()}`);
     return 'wizard';
   }
   if (decision.markDone) stateStore.markDone(decision.markDone);
 
   await windowManager.loadSplash(sidecar.getStatus());
+  timing.mark('splash');
   try {
     await sidecar.start(configStore.loadConfig());
+    timing.mark('engine');
     await windowManager.loadApp(deps.loopbackPort);
+    timing.mark('app');
+    deps.log(`Startup timing: ${timing.summary()}`);
     return 'app';
   } catch (err: unknown) {
     deps.log(`Startup failed: ${err instanceof Error ? err.message : String(err)}`);
+    timing.mark('engine-failed');
+    deps.log(`Startup timing: ${timing.summary()}`);
     windowManager.sendStatus(sidecar.getStatus());
     return 'error';
   }
