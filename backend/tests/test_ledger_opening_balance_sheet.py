@@ -55,7 +55,7 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         self.assertEqual(r.json()["payables"], 800.0)
         db = SessionLocal()
         try:
-            self.assertEqual(db.query(OpeningBalance).count(), 10)  # both versions kept
+            self.assertEqual(db.query(OpeningBalance).count(), 12)  # both versions kept
         finally:
             db.close()
         j = self.c.get("/api/ledger/journal?date_from=2019-03-01&date_to=2019-03-31", headers=self.h).json()

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from sqlalchemy import func
 
-from app.models import CustomerPayment, Expense, OpeningBalance, PurchaseOrder, SupplierCreditNote, SupplierPayment
+from app.models import ClaimSettlement, CustomerPayment, Expense, OpeningBalance, PurchaseOrder, SupplierCreditNote, SupplierPayment
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.purchasing.purchases_service import po_received_value
 from app.shared.services import D, money_float
@@ -23,6 +23,7 @@ ACCOUNTS = {
     "1000": ("Cash", "الخزنة", "asset"),
     "1010": ("Bank and cards", "البنك والبطاقات", "asset"),
     "1100": ("Accounts receivable (customers)", "العملاء (مدينون)", "asset"),
+    "1110": ("Insurance and company receivables", "مستحقات شركات التأمين والشركات", "asset"),
     "1200": ("Inventory", "المخزون", "asset"),
     "2000": ("Accounts payable (suppliers)", "الموردين (دائنون)", "liability"),
     "2100": ("VAT payable", "ضريبة القيمة المضافة المستحقة", "liability"),
@@ -56,7 +57,7 @@ def _dec(v) -> Decimal:
     return D(str(v or 0)).quantize(Decimal("0.01"))
 
 
-OPENING_ASSETS = ("1000", "1010", "1100", "1200")
+OPENING_ASSETS = ("1000", "1010", "1100", "1110", "1200")
 OPENING_ACCOUNTS = OPENING_ASSETS + ("2000",)
 
 
@@ -94,13 +95,14 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
         debt = _dec(r.get("debt"))  # credit sales: the unpaid part is owed by the customer (1100), not money received
         net = total - tax
         cash = "1000" if r["payment_method"] == "credit" else money_account(r["payment_method"])  # a down payment is drawer cash
-        paid = total - debt
+        insured = _dec(r.get("insured"))  # the company's share (1110), the same kind of "owed to us" as a customer's debt
+        paid = total - debt - insured
         if r["sign"] > 0:
             out.append(_entry(r["day"], "sales", f"Sales ({r['payment_method']}) x{r['count']}",
-                              [(cash, paid, ZERO), ("1100", debt, ZERO), ("4000", ZERO, net), ("2100", ZERO, tax), ("5000", cost, ZERO), ("1200", ZERO, cost)]))
+                              [(cash, paid, ZERO), ("1100", debt, ZERO), ("1110", insured, ZERO), ("4000", ZERO, net), ("2100", ZERO, tax), ("5000", cost, ZERO), ("1200", ZERO, cost)]))
         else:
             out.append(_entry(r["day"], "refunds", f"Refunds ({r['payment_method']}) x{r['count']}",
-                              [("4900", net, ZERO), ("2100", tax, ZERO), (cash, ZERO, paid), ("1100", ZERO, debt), ("1200", cost, ZERO), ("5000", ZERO, cost)]))
+                              [("4900", net, ZERO), ("2100", tax, ZERO), (cash, ZERO, paid), ("1100", ZERO, debt), ("1110", ZERO, insured), ("1200", cost, ZERO), ("5000", ZERO, cost)]))
 
     pq = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(
         PurchaseOrder.status.in_(("received", "partial")))
@@ -133,6 +135,13 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
         a = _dec(p.amount)
         out.append(_entry(p.created_at.date(), "customer_payments", f"Customer payment #{p.id}",
                           [(money_account(p.method), a, ZERO), ("1100", ZERO, a)]))
+
+    sq_ = db.query(ClaimSettlement).filter(ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi)
+    if not branch_id:  # a settlement from a company carries no branch
+        for st in sq_.all():
+            a = _dec(st.amount)
+            out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}",
+                              [(money_account(st.method), a, ZERO), ("1110", ZERO, a)]))
 
     eq = db.query(Expense).filter(Expense.expense_date >= first, Expense.expense_date <= last)
     if branch_id:
@@ -177,7 +186,7 @@ def balance_sheet(db: Session, as_of: date) -> dict:
     entries = journal(db, start, as_of) if start <= as_of else []
     tb = trial_balance(entries)
     bal = {r["code"]: D(str(r["balance"])) for r in tb["accounts"]}
-    assets = {k: bal.get(k, ZERO) for k in ("1000", "1010", "1100", "1200")}
+    assets = {k: bal.get(k, ZERO) for k in ("1000", "1010", "1100", "1110", "1200")}
     liabilities = {k: -bal.get(k, ZERO) for k in ("2000", "2100")}
     equity_opening = -bal.get("3000", ZERO)
     profit = D(str(tb["net_income"]))
@@ -225,8 +234,9 @@ def reconciliation(db: Session, as_of: date) -> dict:
     """Check the ledger against the subsidiary records on `as_of` (shop wide, today's balances for suppliers).
     Payables: the ledger's 2000 balance against the sum of every supplier's balance due. A difference is shown, never
     hidden: it points at a record the ledger does not see (a receipt with no date, an unapplied credit note).
-    Receivables: the ledger's 1100 balance against the sum of every customer's debt balance."""
-    from app.models import Customer, Supplier
+    Receivables: the ledger's 1100 balance against the sum of every customer's debt balance.
+    Insurance: the ledger's 1110 balance against what the companies still owe on their claims."""
+    from app.models import Customer, SaleClaim, Supplier
     bs = balance_sheet(db, as_of)
     ledger_ap = next((D(str(a["amount"])) for a in bs["liabilities"] if a["code"] == "2000"), ZERO)
     subsidiary = sum((D(str(s.balance_due or 0)) for s in db.query(Supplier).all()), ZERO)
@@ -234,9 +244,14 @@ def reconciliation(db: Session, as_of: date) -> dict:
     ledger_ar = next((D(str(a["amount"])) for a in bs["assets"] if a["code"] == "1100"), ZERO)
     owed = sum((D(str(c.debt_balance or 0)) for c in db.query(Customer).all()), ZERO)
     ar_diff = ledger_ar - owed
+    ledger_ins = next((D(str(a["amount"])) for a in bs["assets"] if a["code"] == "1110"), ZERO)
+    claims = sum((D(str(c.company_share)) - D(str(c.reversed_amount)) - D(str(c.settled_amount)) for c in db.query(SaleClaim).all()), ZERO)
+    ins_diff = ledger_ins - claims
     return {"as_of": as_of.isoformat(), "opening_balances_recorded": bs["opening_balances_recorded"],
             "payables": {"ledger": money_float(ledger_ap), "suppliers": money_float(subsidiary), "difference": money_float(diff),
                          "matches": diff == ZERO},
             "receivables": {"ledger": money_float(ledger_ar), "customers": money_float(owed), "difference": money_float(ar_diff),
                             "matches": ar_diff == ZERO},
+            "insurance": {"ledger": money_float(ledger_ins), "claims": money_float(claims), "difference": money_float(ins_diff),
+                          "matches": ins_diff == ZERO},
             "balance_sheet_balanced": bs["balanced"]}
