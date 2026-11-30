@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   buildCashDrawerKickBytes,
   buildTestReceiptHtml,
+  listPrinters,
   ESC_POS_DRAWER_KICK,
   normalizeMargins,
   openCashDrawer,
@@ -268,5 +269,36 @@ describe('Receipt margin calibration and raw ESC/POS transport', () => {
       }
     );
     expect(invocations).toBe(10);
+  });
+});
+
+describe('listPrinters on a Chromium that no longer reports a default printer', () => {
+  const fakeWindow = (names: string[]) =>
+    ({
+      isDestroyed: () => false,
+      getPrintersAsync: async () => names.map((name) => ({ name, displayName: `${name} (copy)` })),
+    }) as unknown as BrowserWindow['webContents'];
+
+  it('marks the printer the app is configured to print to', async () => {
+    const list = await listPrinters(fakeWindow(['EPSON TM-T20III', 'Microsoft Print to PDF']), 'epson tm-t20iii');
+    expect(list).toEqual([
+      { name: 'EPSON TM-T20III', displayName: 'EPSON TM-T20III (copy)', isDefault: true },
+      { name: 'Microsoft Print to PDF', displayName: 'Microsoft Print to PDF (copy)', isDefault: false },
+    ]);
+  });
+
+  it('marks nothing when no printer is configured yet', async () => {
+    const list = await listPrinters(fakeWindow(['EPSON TM-T20III']), '');
+    expect(list[0].isDefault).toBe(false);
+  });
+
+  it('reports no status, because Chromium stopped providing one', async () => {
+    const list = await listPrinters(fakeWindow(['EPSON TM-T20III']), 'EPSON TM-T20III');
+    expect('status' in list[0]).toBe(false);
+  });
+
+  it('returns nothing for a destroyed window', async () => {
+    const dead = { isDestroyed: () => true } as unknown as BrowserWindow['webContents'];
+    expect(await listPrinters(dead, 'x')).toEqual([]);
   });
 });

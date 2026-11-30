@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "electron": "^35.0.0",
+    "electron": "^45.5.0",
     "electron-builder": "^26.0.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
