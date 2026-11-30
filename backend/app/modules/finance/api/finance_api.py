@@ -26,6 +26,18 @@ def finance_summary(
     return svc.finance_summary(db, current_user, branch_id, days, date_from, date_to)
 
 
+@router.get("/api/finance/expenses")
+def list_expenses(
+    branch_id: Optional[int] = Query(default=None),
+    days: int = Query(default=30, ge=1, le=365),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_capability("finance")),
+):
+    return svc.list_expenses(db, branch_id, days, date_from, date_to)
+
+
 @router.post("/api/finance/expenses")
 def create_expense(
     payload: ExpenseCreate,

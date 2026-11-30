@@ -56,9 +56,24 @@ export const FinancePage: React.FC = () => {
   const shownExpenses: any[] = (data?.expenses || []).filter((e: any) =>
     (!fCat || e.category === fCat) && (!fText || matchesSearch(e.description, fText)));
   const shownTotal = shownExpenses.reduce((a: number, e: any) => a + Number(e.amount || 0), 0);
-  const exportCsv = () => {
+  const exportCsv = async () => {
+    // the page holds only the newest 100 expenses: when the period has more, the CSV asks for all of them
+    let source: any[] = data?.expenses || [];
+    if ((data?.expenses_count ?? 0) > source.length) {
+      try {
+        const qs = new URLSearchParams({ days: String(days) });
+        if (dFrom && dTo) { qs.set('date_from', dFrom); qs.set('date_to', dTo); }
+        if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+        source = (await apiRequest(`/api/finance/expenses?${qs.toString()}`)).expenses || source;
+      } catch (e: any) {
+        setErr(e?.message || 'تعذر تحميل البيانات');
+        return;
+      }
+    }
+    const rowsToExport = source.filter((e: any) =>
+      (!fCat || e.category === fCat) && (!fText || matchesSearch(e.description, fText)));
     const rows = [['date', 'branch', 'category', 'description', 'method', 'amount'].join(',')].concat(
-      shownExpenses.map((e: any) => [e.expense_date, e.branch_name_en, e.category, e.description, e.payment_method, e.amount].map(csvCell).join(',')));
+      rowsToExport.map((e: any) => [e.expense_date, e.branch_name_en, e.category, e.description, e.payment_method, e.amount].map(csvCell).join(',')));
     const blob = new Blob(['\ufeff' + rows.join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = 'expenses.csv'; a.click(); URL.revokeObjectURL(a.href);
