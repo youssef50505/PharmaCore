@@ -87,10 +87,31 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
     return out
 
 
+_PHONE_RE = re.compile(r"[\d+\-\s()]{4,40}")
+
+
+def _clean_name(value: Optional[str]) -> str:
+    name = (value or "").strip()
+    if not name:
+        raise ApiError(400, "customer_name_required", "Customer name cannot be empty.")
+    return name
+
+
+def _clean_phone(value: Optional[str]) -> str:
+    """Digits (Arabic-Indic or Latin), spaces, + - ( ) only. The stored value is trimmed, so the unique check sees what is stored."""
+    phone = (value or "").strip()
+    if not _PHONE_RE.fullmatch(phone):
+        raise ApiError(400, "customer_phone_invalid", "Phone must be 4 to 40 characters: digits, spaces, + - ( ).")
+    return phone
+
+
 def create_customer(db: Session, current_user: User, payload: CustomerCreate):
-    if db.query(Customer).filter(Customer.phone == payload.phone.strip()).first():
+    data = payload.model_dump()
+    data["name_en"] = _clean_name(data["name_en"])
+    data["phone"] = _clean_phone(data["phone"])
+    if db.query(Customer).filter(Customer.phone == data["phone"]).first():
         raise ApiError(400, "customer_phone_taken", "A customer with this phone number already exists.")
-    cust = Customer(**payload.model_dump())
+    cust = Customer(**data)
     db.add(cust)
     db.flush()
     log_audit(db, "CUSTOMER_CREATED", "customer", str(cust.id), f"Created customer {cust.name_en}", user=current_user)
@@ -117,6 +138,10 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
         data.pop("allergies", None)
         data.pop("chronic_conditions", None)
         data.pop("notes", None)
+    if "name_en" in data:
+        data["name_en"] = _clean_name(data["name_en"])
+    if "phone" in data:
+        data["phone"] = _clean_phone(data["phone"])
     for k, v in data.items():
         setattr(cust, k, v)
     log_audit(db, "CUSTOMER_UPDATED", "customer", str(cust.id), f"Updated fields: {', '.join(data.keys())}", user=current_user)
@@ -125,7 +150,12 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
     return row_with_etag(cust, customer_etag(cust))
 
 
-def customer_purchases(db: Session, customer_id: int) -> list:
+def customer_purchases(db: Session, current_user: User, customer_id: int) -> list:
+    """Purchase history lists the medicines a person bought, so the delivery role (who only needs a name, phone and address) does not get it."""
+    if not has_role(current_user, "admin", "pharmacist", "cashier"):
+        raise ApiError(403, "customer_history_forbidden", "Your role cannot see customer purchase history.")
+    if not db.query(Customer.id).filter(Customer.id == customer_id).first():
+        raise ApiError(404, "customer_not_found", "Customer not found.")
     sales = (
         db.query(Sale)
         .options(joinedload(Sale.items))

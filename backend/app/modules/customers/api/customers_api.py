@@ -52,7 +52,7 @@ def customer_purchases(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return svc.customer_purchases(db, customer_id)
+    return svc.customer_purchases(db, current_user, customer_id)
 
 
 @router.get("/api/drivers")
