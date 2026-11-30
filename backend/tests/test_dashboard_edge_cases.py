@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, User  # noqa: E402
+from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -163,6 +163,49 @@ class DashboardBoundaryTests(unittest.TestCase):
     def test_branch_filter_excludes_other_branches(self):
         d = self.c.get(f"/api/dashboard/summary?branch_id={self.br_id}", headers=self.h).json()
         self.assertEqual(d["kpis"]["total_sales_today"], 11.0)
+
+
+class DashboardRefundDayTests(unittest.TestCase):
+    """A refund comes off the day it is made, not the day of the sale; a refund and its sale on different days
+    must not make the chart or the cards drift apart."""
+
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            _wipe_stock_and_sales(db)
+            admin = db.query(User).filter(User.username == "admin").first()
+            br = db.query(Branch).order_by(Branch.id).first()
+            med = Medicine(name_en="R", name_ar="ر", barcode="EDGE-R", purchase_price=1, selling_price=2)
+            db.add(med)
+            db.flush()
+            midnight = datetime.combine(clock.today(), datetime.min.time())
+            s = Sale(invoice_number="R-1", branch_id=br.id, cashier_id=admin.id, subtotal=50, tax_amount=0, total_amount=50,
+                     total_cost=0, status="refunded", created_at=midnight - timedelta(hours=1))
+            db.add(s)
+            db.flush()
+            db.add(StockMovement(medicine_id=med.id, branch_id=br.id, movement_type="IN", quantity_change=1,
+                                 reference_type="REFUND", reference_id=s.id, created_at=midnight + timedelta(minutes=5)))
+            db.commit()
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.h = _login(cls.c)
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def test_refund_is_taken_off_the_refund_day_and_the_chart_agrees_with_the_cards(self):
+        d = self.c.get("/api/dashboard/summary?period=daily", headers=self.h).json()
+        self.assertEqual(d["kpis"]["total_sales_today"], -50.0)
+        self.assertEqual(d["kpis"]["transactions_today"], 0)  # never below zero
+        self.assertEqual(d["sales_chart"][-1]["sales"], -50.0)
+        self.assertEqual(d["sales_chart"][-2]["sales"], 50.0)
+        self.assertEqual(d["recent_transactions"], [])  # a refunded invoice is not a completed sale
 
 
 class DashboardManySalesTests(unittest.TestCase):
