@@ -64,6 +64,14 @@ PharmaCore ships as a standalone Windows desktop application (Electron + bundled
 
 Full packaging, LAN setup, hardware calibration, and safety guide: **[Desktop & Hardware Operations Guide](docs/operations/desktop-guide.md)**.
 
+## Download (Windows installer)
+
+Every release publishes a ready Windows installer on the **[Releases page](https://github.com/youssef50505/PharmaCore/releases)**: download the latest `PharmaCore-ERP-Setup-*.exe` and run it. Installed apps update themselves automatically when a new release is published.
+
+تحميل نسخة الويندوز: افتح صفحة **[Releases](https://github.com/youssef50505/PharmaCore/releases)** وحمّل أحدث ملف `PharmaCore-ERP-Setup-*.exe` وشغّله. البرنامج بيحدّث نفسه تلقائياً مع كل نسخة جديدة.
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation
+
 ## Demo accounts
 
 Only exist while `PHARMACORE_DEMO_DATA=1`.

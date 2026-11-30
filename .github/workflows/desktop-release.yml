@@ -8,6 +8,8 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+  repository_dispatch:
+    types: [auto-release]  # from auto-release.yml: builds and publishes like a tag push
 
 concurrency:
   group: desktop-release-${{ github.ref }}
@@ -21,27 +23,32 @@ jobs:
     name: Build Standalone Windows Installer (Zero-Python NSIS .exe)
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      # Tag pushes use the ref name; an auto-release dispatch carries the tag in the payload.
+      TAG: ${{ github.event.client_payload.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.client_payload.tag || github.ref }}
 
       - name: Tag must match the desktop version
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'repository_dispatch'
         shell: pwsh
         run: |
           $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
-          $tag = "${{ github.ref_name }}"
+          $tag = "$env:TAG"
           # v2.0.0 for the release, v2.0.0-rc1 for a candidate of that same version (one product version, see CONTRIBUTING.md).
           if ($tag -ne "v$version" -and $tag -notmatch "^v$([regex]::Escape($version))-rc\d+$") {
             throw "Tag $tag does not match desktop/package.json version $version (expected v$version or v$version-rcN)."
           }
 
       - name: Stamp the candidate number into the build (v2.0.0-rc1 builds as 2.0.0-rc1)
-        if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+        if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'repository_dispatch') && contains(env.TAG, '-rc')
         shell: pwsh
         working-directory: desktop
         run: |
           # Build-time only, nothing is committed: main keeps the one product version.
-          $candidate = "${{ github.ref_name }}".Substring(1)
+          $candidate = "$env:TAG".Substring(1)
           npm version $candidate --no-git-tag-version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -234,7 +241,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: verify-install
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'repository_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -248,7 +255,7 @@ jobs:
       - name: Create the release (pre-release when the tag has a suffix such as -rc1)
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ github.event.client_payload.tag || github.ref_name }}
         run: |
           set -euo pipefail
           ls -l dist

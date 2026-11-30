@@ -33,7 +33,7 @@ describe('Dashboard requests (performance)', () => {
     vi.stubGlobal('fetch', f);
     render(<AppProvider><Gate /></AppProvider>);
     await waitFor(() => expect(screen.getByTestId('owner-kpi')).toBeInTheDocument(), { timeout: 5000 });
-    await waitFor(() => expect(screen.getByTestId('owner-kpi')).toHaveTextContent('7'));
+    await waitFor(() => expect(screen.getByTestId('owner-kpi')).toHaveTextContent('٧'));
     const summaryCalls = f.mock.calls.filter((c) => String(c[0]).includes('/api/dashboard/summary'));
     expect(summaryCalls).toHaveLength(1);
     // the first-steps card still gets its medicine count: the page has 0 medicines in this fixture

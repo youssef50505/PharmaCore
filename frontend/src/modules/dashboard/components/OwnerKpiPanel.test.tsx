@@ -40,6 +40,7 @@ describe('OwnerKpiPanel', () => {
     expect(screen.getByTestId('kpi-trend').querySelector('polyline')).not.toBeNull();
     expect(screen.getByTestId('kpi-refunds')).toHaveTextContent('2');
     expect(screen.getByTestId('kpi-refunds')).toHaveTextContent('5');
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/api/dashboard/summary'))).toBe(false);
     expect(box).toHaveTextContent(/—|-/); // no % against a zero last week
   });
 });

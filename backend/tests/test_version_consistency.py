@@ -48,6 +48,7 @@ def test_rc_suffix_only_allowed_on_desktop():
     assert not SEMVER.match("2.0.0-rc1")
 
 
-def test_version_is_2_0_1():
-    """Guards the release the team is shipping; bump this together with the three files above."""
-    assert _api_version() == "2.0.1"
+def test_version_matches_the_desktop_release_version():
+    """Guards the release the team is shipping: the API version equals the desktop package version.
+    The auto-release workflow bumps every version file together, so no literal is pinned here."""
+    assert _api_version() == RC_SUFFIX.sub("", _package_version("desktop/package.json"))

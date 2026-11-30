@@ -1,0 +1,94 @@
+name: Auto Release
+
+# After CI is green on main, cut the next patch release automatically so the Windows installer
+# and the auto-update feed always track the latest main - no manual tag step.
+#
+# Safety:
+#   * runs only when the CI workflow on main finished GREEN (workflow_run.conclusion == success)
+#   * skips when main has moved since that CI run (a newer CI will trigger the release instead)
+#   * skips when the newest tag already points at the current main (nothing changed)
+#   * pause any time: set the repository variable AUTO_RELEASE_PAUSED=true, or disable this workflow
+#
+# The version-bump commit carries [skip ci], so it does not start CI again. The tag is pushed by
+# GITHUB_TOKEN, which does not fire workflows, so the desktop release build is started with an
+# explicit repository_dispatch instead (that event type is exempt from the no-trigger rule).
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  bump-and-release:
+    name: Bump patch version, tag, dispatch the installer build
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      vars.AUTO_RELEASE_PAUSED != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Skip when this CI run is no longer the newest main
+        id: stale
+        run: |
+          set -euo pipefail
+          current=$(git rev-parse HEAD)
+          run_sha="${{ github.event.workflow_run.head_sha }}"
+          if [ "$current" != "$run_sha" ]; then
+            echo "main is now $current (this run was for $run_sha); the newer CI run releases instead"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip when the newest tag already covers this commit
+        id: dup
+        if: steps.stale.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          latest=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          if [ -n "$latest" ] && [ "$(git rev-parse "$latest^{commit}")" = "$(git rev-parse HEAD)" ]; then
+            echo "tag $latest already points at this commit; nothing to release"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump the patch version in every version file
+        id: bump
+        if: steps.stale.outputs.skip != 'true' && steps.dup.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          old=$(jq -r .version desktop/package.json)
+          new=$(python3 -c "import sys; a,b,c = sys.argv[1].split('.'); print(f'{a}.{b}.{int(c)+1}')" "$old")
+          echo "bumping $old -> $new"
+          cd desktop && npm version "$new" --no-git-tag-version --allow-same-version && cd ..
+          cd frontend && npm version "$new" --no-git-tag-version --allow-same-version && cd ..
+          sed -i "s/^\\(\\s*version=\\)\"$old\"/\\1\"$new\"/" backend/app/main.py
+          grep -q "version=\"$new\"" backend/app/main.py
+          echo "new_version=$new" >> "$GITHUB_OUTPUT"
+
+      - name: Commit the bump, tag it, push, dispatch the release build
+        if: steps.bump.outputs.new_version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          new="${{ steps.bump.outputs.new_version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add desktop/package.json desktop/package-lock.json frontend/package.json frontend/package-lock.json backend/app/main.py
+          git commit -m "chore(release): v$new [skip ci]"
+          git tag "v$new"
+          git push origin main
+          git push origin "v$new"
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=auto-release -F "client_payload[tag]=v$new"
+          echo "dispatched the desktop release build for v$new"
