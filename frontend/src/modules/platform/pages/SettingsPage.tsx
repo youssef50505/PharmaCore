@@ -377,7 +377,7 @@ export const SettingsPage: React.FC = () => {
           <div>
             <label htmlFor="set-stocktake-pct" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'حد فرق الجرد بالنسبة (%)' : 'Stock count difference limit (%)'}</label>
             <input id="set-stocktake-pct" type="number" min={0} max={100} step="0.1" dir="ltr" value={settings.stocktake_approval_pct ?? '10'} onChange={(e) => setField('stocktake_approval_pct', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
-            <p className="mt-1 text-[11px] text-slate-500">{lang === 'ar' ? 'جرد فرقه أكبر من أي حد من الاتنين من غير الأدمن ينتظر موافقة الأدمن قبل ما المخزون يتعدل. 0 = الحد مقفول.' : 'A count from a non-admin that differs by more than either limit waits for an admin before stock changes. 0 = that limit is off.'}</p>
+            <p className="mt-1 text-[11px] text-slate-500">{lang === 'ar' ? 'جرد فرقه فوق أي حد ينتظر موافقة الأدمن. 0 = الحد مقفول.' : 'A count over either limit waits for an admin. 0 = limit off.'}</p>
           </div>
           <div className="sm:col-span-2">
             <label htmlFor="set-field-10" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تذييل الفاتورة (إنجليزي)' : 'Receipt Footer (English)'}</label>

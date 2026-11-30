@@ -182,6 +182,10 @@ export async function apiRequest<T = any>(
     if (code === 'count_not_awaiting_approval') {
       msg = say('الجرد ده مش في انتظار موافقة (يمكن حد وافق عليه أو رجّعه).', 'This count is not waiting for approval (someone may have already approved or sent it back).');
     }
+    if (code === 'delivery_not_delivered') msg = say('السائق بيسلّم الكاش بعد ما الطلب يتعلّم متسلّم.', 'The driver hands the cash over after the order is marked delivered.');
+    if (code === 'delivery_no_cash_due') msg = say('فلوس الطلب ده اتاخدت على الكاشير، مفيش حاجة تتسلّم.', 'This order was paid at the register; there is nothing to hand over.');
+    if (code === 'delivery_cash_not_remitted') msg = say('السائق لسه شايل كاش الطلب ده. استلم الكاش منه الأول.', 'The driver still holds this order\'s cash. Collect it from him first.');
+    if (code === 'collect_at_door_needs_cash') msg = say('الدفع عند التسليم كاش بس، من غير تقسيم دفع.', 'Pay on delivery is cash only, with no split payment.');
     if (code === 'register_required') {
       msg = say('الفرع فيه أكتر من درج. اختار الدرج اللي هتفتح عليه الشفت.', 'This branch has more than one drawer. Choose the drawer for this shift.');
     }

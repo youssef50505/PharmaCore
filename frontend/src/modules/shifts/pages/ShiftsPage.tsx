@@ -117,6 +117,8 @@ export const ShiftsPage: React.FC = () => {
     .filter((u: any) => u.id !== user?.id && closerRoles.includes(u.role) && (staff.length ? true : !isResponsible(shift, u.id)));
   const card = 'bg-white rounded-2xl border border-slate-200';
 
+  // the close slip lists the delivery cash per person; the total is their sum (older slips carry no such field)
+  const slipDoorCash = slip ? Number(slip.cash_delivery_remittances ?? (slip.by_person || []).reduce((t: number, p: any) => t + Number(p.cash_delivery_remittances || 0), 0)) : 0;
   return (
     <div className="space-y-5 max-w-4xl">
       <div>
@@ -180,7 +182,7 @@ export const ShiftsPage: React.FC = () => {
               </li>
             ))}
           </ul>
-          <p className="text-[11px] text-slate-500 mt-2">{ar ? 'الفاتورة بتتسجل على الدرج اللي أنت عضو في شفته. لو أكتر من درج مفتوح ومفيش واحد منهم بتاعك، النظام هيطلب منك تحدد.' : 'A sale is recorded on the drawer whose shift you are a member of. With several drawers open and none of them yours, the system asks you to pick.'}</p>
+          <p className="text-[11px] text-slate-500 mt-2">{ar ? 'الفاتورة بتتسجل على درج شفتك.' : 'A sale is recorded on the drawer of your shift.'}</p>
         </div>
       )}
 
@@ -188,8 +190,7 @@ export const ShiftsPage: React.FC = () => {
         <div className={`${card} p-4`} data-testid="add-drawer">
           <div className="text-sm font-bold text-slate-800 mb-1">{ar ? 'أدراج الفرع' : 'Branch drawers'}</div>
           <p className="text-[11px] text-slate-500 mb-2">
-            {ar ? 'افتح درج لكل كاشير. الفواتير بتتسجل على درج صاحب الشفت، وعدّ آخر اليوم يبقى لكل درج لوحده. الفرع اللي فيه كاشير واحد مش محتاج غير الدرج الافتراضي.'
-              : 'One drawer per cashier. Sales land on the drawer of the person running the shift, and the end-of-day count stays per drawer. A branch with one counter only needs the default drawer.'}
+            {ar ? 'درج لكل كاشير. العدّ آخر اليوم لكل درج لوحده.' : 'One drawer per cashier. The end-of-day count is per drawer.'}
           </p>
           <div className="flex items-end gap-2 flex-wrap">
             <label className="text-xs text-slate-500">
@@ -239,7 +240,7 @@ export const ShiftsPage: React.FC = () => {
                   <div className="text-xs text-teal-800 font-bold">{ar ? 'الكاش المتوقع في الدرج الآن' : 'Expected cash in the drawer now'}</div>
                   <div className="text-2xl sm:text-3xl font-extrabold text-teal-800 mt-1">{money(expected)}</div>
                   <div className="text-[11px] text-teal-700 mt-1">
-                    {ar ? 'افتتاح' : 'Opening'} {money(shift.opening_cash)} + {ar ? 'مبيعات كاش' : 'cash sales'} {money(fig.cash_sales)} − {ar ? 'مرتجعات' : 'refunds'} {money(fig.cash_refunds)} − {ar ? 'مصروفات' : 'expenses'} {money(fig.cash_expenses + fig.cash_supplier_payments)}
+                    {ar ? 'افتتاح' : 'Opening'} {money(shift.opening_cash)} + {ar ? 'مبيعات كاش' : 'cash sales'} {money(fig.cash_sales)}{fig.cash_delivery_remittances > 0 ? <> + {ar ? 'تحصيلات التوصيل' : 'delivery collections'} {money(fig.cash_delivery_remittances)}</> : null} − {ar ? 'مرتجعات' : 'refunds'} {money(fig.cash_refunds)} − {ar ? 'مصروفات' : 'expenses'} {money(fig.cash_expenses + fig.cash_supplier_payments)}
                   </div>
                 </div>
               )}
@@ -445,6 +446,9 @@ export const ShiftsPage: React.FC = () => {
               <div className="flex justify-between font-bold"><span>{ar ? 'إجمالي المبيعات' : 'Total sales'}</span><span>{money(slip.sales_total)}</span></div>
               {slip.by_method.map((m: any) => <div key={m.method} className="flex justify-between text-slate-600"><span>{methodLabel[m.method] ? (ar ? methodLabel[m.method].ar : methodLabel[m.method].en) : m.method}</span><span>{money(m.amount)}</span></div>)}
             </div>
+            {slipDoorCash > 0 && (
+              <div className="flex justify-between" data-testid="slip-delivery-cash"><span>{ar ? 'تحصيلات التوصيل' : 'Delivery collections'}</span><span>{money(slipDoorCash)}</span></div>
+            )}
             {slip.opening_cash !== undefined && slip.counted_cash !== null && slip.counted_cash !== undefined && (
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-net-earned">
                 <div className="flex justify-between"><span>{ar ? 'العهدية (أول الشيفت)' : 'Opening float'}</span><span>{money(slip.opening_cash)}</span></div>

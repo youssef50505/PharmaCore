@@ -42,11 +42,12 @@ interface Props {
   onComplete: () => void;
   legs?: PayLeg[];
   setLegs?: (l: PayLeg[]) => void;
+  collectAtDoor?: boolean;
 }
 
 /** Discount, payment method and totals panels plus the Complete Sale button (F9). Pure view: all state lives in POSPage. */
 export const POSTotalsPanel: React.FC<Props> = ({
-  cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, blocked, submitting, onComplete, legs = [], setLegs,
+  cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
 }) => {
   const { lang, t, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
@@ -94,6 +95,12 @@ export const POSTotalsPanel: React.FC<Props> = ({
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
       <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('تفاصيل الدفع', 'Payment')}</div>
       <div className="p-3 space-y-2.5">
+        {collectAtDoor && (
+          <p data-testid="door-note" className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs font-bold text-amber-900">
+            {L('الدفع عند التسليم: السائق هيحصّل ', 'Pay on delivery: the driver collects ')}<bdi dir="ltr" className="tabular-nums">{money(amountDue)}</bdi>{L(' كاش من العميل. مفيش دفع على الكاشير دلوقتي.', ' in cash at the door. Nothing is paid at the till now.')}
+          </p>
+        )}
+        <div className={collectAtDoor ? 'hidden' : 'space-y-2.5'}>
         {legs.length < 2 && <div className="grid grid-cols-2 gap-1.5">
           {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => (
             <button
@@ -156,6 +163,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
             <div className="text-[11px] text-slate-500">{L('المتبقي', 'Remaining')}</div>
             <div className="text-base xl:text-lg font-extrabold text-rose-700 tabular-nums truncate">{hasCart ? money(underpaid ? -diff : 0) : '—'}</div>
           </div>
+        </div>
         </div>
       </div>
     </div>

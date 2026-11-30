@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { digitsToAscii } from '@/shared/lib/countInput';
 
 interface Order {
   id: number; invoice_number: string; total_amount: number; payment_method: string; delivery_status: string; driver_id: number | null; driver_name: string;
+  cash_at_door?: boolean; delivery_collected?: number; delivery_remitted?: number; delivery_unremitted?: number;
   customer_name: string; customer_phone: string; customer_address: string; created_at: string;
   delivery_events: { id: number; event: string; driver_name: string; note: string; amount: number | null; created_at: string | null }[];
 }
@@ -24,6 +26,9 @@ export const DeliveryPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState(false);
   const [tick, setTick] = useState(0);
+  const [drawer, setDrawer] = useState('');
+  const [amt, setAmt] = useState<Record<number, string>>({});
+  const keys = useRef<Record<number, string>>({}); // one key per remit attempt, so a retried tap cannot take the cash twice
 
   useEffect(() => {
     if (!branch) return;
@@ -36,6 +41,11 @@ export const DeliveryPage: React.FC = () => {
       .catch(() => { if (alive) { setErr(true); setLoading(false); } });
     return () => { alive = false; };
   }, [branch, staff, tick]);
+
+  useEffect(() => {
+    if (!branch || (user && user.role === 'delivery')) return;
+    apiRequest<any>(`/api/shifts/current?branch_id=${branch}`).then((c) => setDrawer(c?.shift?.register_name || '')).catch(() => setDrawer(''));
+  }, [branch, user]);
 
   const act = (o: Order, step: 'assign' | 'start' | 'deliver' | 'fail' | 'cancel', body: Record<string, unknown> = {}) => guard(async () => {
     if (step === 'cancel' && !window.confirm(pick('Cancel this delivery order? The invoice stays; refund it from Returns if needed.', 'إلغاء طلب التوصيل؟ الفاتورة بتفضل، والاسترجاع من المرتجعات لو لزم.'))) return;
@@ -53,10 +63,26 @@ export const DeliveryPage: React.FC = () => {
     } catch (e: any) { notify(e.message, 'error'); }
   });
 
+  const remit = (o: Order) => guard(async () => {
+    const owed = o.delivery_unremitted ?? 0;
+    const raw = (amt[o.id] ?? String(owed)).trim();
+    const value = Number(digitsToAscii(raw).replace(/[٫,]/g, '.'));
+    if (!(value > 0) || !Number.isFinite(value)) { notify(pick('Type the amount the driver handed over.', 'اكتب المبلغ اللي السائق سلّمه.'), 'error'); return; }
+    if (value > owed + 0.0001) { notify(pick(`The driver only owes ${money(owed)}.`, `السائق عليه ${money(owed)} بس.`), 'error'); return; }
+    keys.current[o.id] ||= `remit-${o.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      await apiRequest(`/api/sales/${o.id}/delivery/remit`, { method: 'POST', headers: { 'Idempotency-Key': keys.current[o.id] }, body: JSON.stringify({ amount: value }) });
+      delete keys.current[o.id];
+      setAmt((a) => { const n = { ...a }; delete n[o.id]; return n; });
+      notify(pick(`Took ${money(value)} from the driver${drawer ? ` into drawer ${drawer}` : ''}`, `تم استلام ${money(value)} من السائق${drawer ? ` في درج ${drawer}` : ''}`));
+      setTick((t) => t + 1);
+    } catch (e: any) { notify(e.message, 'error'); }
+  });
+
   const label: Record<string, [string, string]> = {
-    assigned: ['Assigned', 'اتسند'], out_for_delivery: ['Out for delivery', 'في الطريق'], failed: ['Failed', 'فشل'],
+    assigned: ['Assigned', 'اتسند'], delivered: ['Delivered, cash not handed over', 'اتسلّم والكاش لسه معاه'], out_for_delivery: ['Out for delivery', 'في الطريق'], failed: ['Failed', 'فشل'],
   };
-  const color: Record<string, string> = { assigned: 'bg-sky-50 text-sky-800', out_for_delivery: 'bg-amber-50 text-amber-800', failed: 'bg-rose-50 text-rose-800' };
+  const color: Record<string, string> = { assigned: 'bg-sky-50 text-sky-800', delivered: 'bg-amber-50 text-amber-800', out_for_delivery: 'bg-amber-50 text-amber-800', failed: 'bg-rose-50 text-rose-800' };
   const btn = 'px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer';
   return (
     <div className="space-y-4">
@@ -82,6 +108,14 @@ export const DeliveryPage: React.FC = () => {
                   <span>{pick('Driver', 'السائق')}: <b>{o.driver_name || '-'}</b></span>
                   <span className="font-bold tabular-nums">{money(o.total_amount)} · {o.payment_method === 'cash' ? pick('cash', 'كاش') : o.payment_method}</span>
                 </div>
+                {o.cash_at_door && (
+                  <div data-testid="door-cash" className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 space-y-1">
+                    <div className="font-bold">{pick('Pay on delivery', 'الدفع عند التسليم')}: <bdi dir="ltr" className="tabular-nums">{money(o.total_amount)}</bdi></div>
+                    {(o.delivery_unremitted ?? 0) > 0 && (
+                      <div>{pick('Driver still holds', 'لسه مع السائق')}: <b className="tabular-nums"><bdi dir="ltr">{money(o.delivery_unremitted ?? 0)}</bdi></b></div>
+                    )}
+                  </div>
+                )}
                 {last?.note && st === 'failed' && <p className="text-xs text-rose-700">{last.note}</p>}
                 <div className="flex flex-wrap gap-2 items-center pt-1">
                   {staff && (st === 'assigned' || st === 'failed') && (
@@ -99,6 +133,17 @@ export const DeliveryPage: React.FC = () => {
                       <button type="button" onClick={() => act(o, 'deliver')} className={`${btn} bg-emerald-700 text-white`}>{pick('Delivered', 'تم التسليم')}</button>
                       <button type="button" onClick={() => act(o, 'fail')} className={`${btn} border border-rose-300 text-rose-700`}>{pick('Failed', 'فشل')}</button>
                     </>
+                  )}
+                  {user?.role !== 'delivery' && o.cash_at_door && st === 'delivered' && (o.delivery_unremitted ?? 0) > 0 && (
+                    <div className="flex flex-wrap items-end gap-2 w-full">
+                      <label className="text-xs text-slate-600">{pick('Amount handed over', 'المبلغ المسلّم')}
+                        <input dir="ltr" inputMode="decimal" autoComplete="off" value={amt[o.id] ?? String(o.delivery_unremitted)} onFocus={(e) => e.target.select()}
+                          onChange={(e) => setAmt({ ...amt, [o.id]: digitsToAscii(e.target.value) })}
+                          className="block w-28 mt-1 px-2 py-1.5 rounded-lg border border-slate-200 text-xs tabular-nums" />
+                      </label>
+                      <button type="button" onClick={() => remit(o)} className={`${btn} bg-emerald-700 text-white`}>{pick('Collect delivery cash', 'تحصيل كاش التوصيل')}</button>
+                      <span className="text-[11px] text-slate-500">{drawer ? pick(`Goes into drawer: ${drawer}`, `هيدخل درج: ${drawer}`) : pick('Goes into your open drawer', 'هيدخل الدرج المفتوح بتاعك')}</span>
+                    </div>
                   )}
                   {staff && (st === 'assigned' || st === 'failed') && <button type="button" onClick={() => act(o, 'cancel')} className={`${btn} text-rose-700`}>{pick('Cancel order', 'إلغاء الطلب')}</button>}
                 </div>

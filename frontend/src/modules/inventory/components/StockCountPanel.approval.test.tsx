@@ -65,7 +65,7 @@ describe('StockCountPanel approval queue', () => {
     const calls = setup('pharmacist', { id: 7, status: 'awaiting_approval', needs_approval: true, gross_value: 750 });
     await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Apply the count' }));
-    expect(await screen.findByText(/sent to the owner for approval/)).toBeInTheDocument();
+    expect(await screen.findByText(/sent for approval/)).toBeInTheDocument();
     expect(calls.some((c) => c.url.includes('/counts/7/apply'))).toBe(true);
     expect(screen.queryByText(/Count applied/)).toBeNull();
   });
