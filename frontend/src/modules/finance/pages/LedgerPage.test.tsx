@@ -19,6 +19,12 @@ const TB = {
 const JOURNAL = { entries: [{ date: '2026-11-02', source: 'sales', memo: 'Sales (cash) x3', lines: [{ account: '1000', debit: 1150, credit: 0 }, { account: '4000', debit: 0, credit: 1000 }, { account: '2100', debit: 0, credit: 150 }] }] };
 const ACCOUNTS = [{ code: '1000', name_en: 'Cash', name_ar: 'الخزنة', type: 'asset' }, { code: '4000', name_en: 'Sales', name_ar: 'المبيعات', type: 'income' }];
 
+const BS = { as_of: '2026-11-30', opening_balances_recorded: false, opening_as_of: null,
+  assets: [{ code: '1000', name_en: 'Cash', name_ar: 'الخزنة', amount: 500 }], total_assets: 500,
+  liabilities: [{ code: '2100', name_en: 'VAT payable', name_ar: 'ضريبة', amount: 100 }], total_liabilities: 100,
+  equity: { opening_equity: 0, profit_since_opening: 400, total: 400 }, balanced: true };
+let PERIODS: any[] = [{ month: '2026-10', closed_at: '2026-11-02T10:00:00', note: 'ok', summary: { revenue: 9000, net_income: 1200 } }];
+
 function setup(tb: any = TB, journal: any = JOURNAL) {
   const calls: string[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string) => {
@@ -26,6 +32,9 @@ function setup(tb: any = TB, journal: any = JOURNAL) {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
     if (url.includes('/api/ledger/trial-balance')) return Promise.resolve(json(tb ? 200 : 403, tb ?? { detail: 'no' }));
     if (url.includes('/api/ledger/journal')) return Promise.resolve(json(200, journal));
+    if (url.includes('/api/ledger/balance-sheet')) return Promise.resolve(json(200, BS));
+    if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
+    if (url.includes('/api/ledger/periods')) return Promise.resolve(json(200, PERIODS));
     if (url.includes('/api/ledger/accounts')) return Promise.resolve(json(200, ACCOUNTS));
     return Promise.resolve(json(200, []));
   }));
@@ -82,5 +91,39 @@ describe('LedgerPage', () => {
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2000-01-01' } });
     expect(await screen.findByText('The start date is after the end date.')).toBeInTheDocument();
     expect(calls.length).toBe(n);
+  });
+
+  it('shows the balance sheet with equity, a balanced flag and the no-opening note', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Balance sheet' }));
+    expect(await screen.findByText('Total equity')).toBeInTheDocument();
+    expect(screen.getByText(/No opening balances yet/)).toBeInTheDocument();
+    expect(screen.getByText('Balanced')).toBeInTheDocument();
+  });
+
+  it('saves opening balances with a PUT and refuses a negative amount', async () => {
+    const calls = setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Opening balances' }));
+    const cash = await screen.findByLabelText('Cash in drawer and safe');
+    fireEvent.change(cash, { target: { value: '-5' } });
+    fireEvent.submit(cash.closest('form')!);
+    expect(await screen.findByText('Amounts must be zero or more.')).toBeInTheDocument();
+    fireEvent.change(cash, { target: { value: '250' } });
+    fireEvent.submit(cash.closest('form')!);
+    expect(await screen.findByText(/Opening balances saved/)).toBeInTheDocument();
+    expect(calls.filter((c) => c.includes('/opening-balances')).length).toBeGreaterThan(1);
+  });
+
+  it('lists closed months and reopens one only with a reason', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Month close' }));
+    expect(await screen.findByText('2026-10')).toBeInTheDocument();
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue('  ');
+    await userEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+    expect(await screen.findByText('Give a reason for reopening the month.')).toBeInTheDocument();
+    prompt.mockRestore();
   });
 });

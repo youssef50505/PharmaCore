@@ -91,7 +91,7 @@ export const FinancePage: React.FC = () => {
       notify(lang === 'ar' ? 'تم الحذف' : 'Expense deleted');
       load();
     } catch (err: any) {
-      notify(err.message, 'error');
+      notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
     }
   };
 
@@ -105,7 +105,7 @@ export const FinancePage: React.FC = () => {
     try {
       await apiDownload(`/api/reports/export?${qs.toString()}`, 'financial_report.pdf');
     } catch (err: any) {
-      notify(err.message, 'error');
+      notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
     }
   };
 
@@ -133,7 +133,7 @@ export const FinancePage: React.FC = () => {
         setExpForm({ ...expForm, description: '', amount: 500 });
         load();
       } catch (err: any) {
-        notify(err.message, 'error');
+        notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
       } finally {
         setSaving(false);
       }
