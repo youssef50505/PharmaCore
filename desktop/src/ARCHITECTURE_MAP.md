@@ -6,7 +6,7 @@ Electron 35 commercial desktop shell with a bundled PyInstaller FastAPI sidecar 
 desktop/src/
   main.ts                               thin composition root (< 200 lines; guarded by tests/architecture.test.ts)
   preload.ts                            contextBridge IPC surface (uses IPC_CHANNELS only)
-  window/                               windowManager.ts, menu.ts, notifier.ts, tray.ts, statusLabels.ts
+  window/                               windowManager.ts, menu.ts, notifier.ts, tray.ts, statusLabels.ts, crashRecovery.ts
   security/                             csp.ts (hash-pinned local pages), install.ts, navigation.ts
   server/                               discovery.ts (LAN), loopback.ts (proxy), serverMonitor.ts, serverUrl.ts
   setup/                                firstRun.ts, provision.ts, startup.ts, wizard.ts, engineApi.ts
