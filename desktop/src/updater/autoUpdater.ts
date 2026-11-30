@@ -6,6 +6,23 @@ import { DesktopUpdateInfo } from '../shared/types';
 /** Release feed used when the user has not configured `updateFeedUrl`. Must match `publish.url` in electron-builder.config.cjs. */
 export const DEFAULT_UPDATE_FEED_URL = 'https://github.com/youssef50505/PharmaCore/releases/latest/download';
 
+/**
+ * The release page comes from a remote feed and the menu hands it to the operating system's browser opener.
+ * Keep only a plain web address (http or https, no embedded credentials); anything else (file:, smb:, a custom
+ * app protocol) is dropped, so a bad feed can make the update check say "no page" but never launch a program.
+ */
+export function safeReleaseUrl(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+    if (url.username || url.password) return undefined;
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
 export interface ParsedSemver {
   core: [number, number, number];
   prerelease: string[];
@@ -252,11 +269,12 @@ export class DesktopUpdater {
         return result;
       }
 
-      const releaseUrl =
+      const releaseUrl = safeReleaseUrl(
         (typeof data.html_url === 'string' && data.html_url) ||
-        (typeof data.releaseUrl === 'string' && data.releaseUrl) ||
-        (typeof data.url === 'string' && data.url) ||
-        undefined;
+          (typeof data.releaseUrl === 'string' && data.releaseUrl) ||
+          (typeof data.url === 'string' && data.url) ||
+          undefined,
+      );
       const notes =
         (typeof data.body === 'string' && data.body.slice(0, 2000)) ||
         (typeof data.notes === 'string' && data.notes.slice(0, 2000)) ||
