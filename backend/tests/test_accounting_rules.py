@@ -72,6 +72,35 @@ class AccountingRulesTests(unittest.TestCase):
         self.assertEqual(d["cogs"], 80.0 - 20.0)
         self.assertEqual(d["info"]["refunds_total"], 50.0 + 999.0)
 
+    def test_vat_report_matches_the_profit_and_loss_tax_line(self):
+        for month, collected, refunded in (("2019-03", 21.0, 0.0), ("2019-04", 0.0, 7.0)):
+            v = self.c.get(f"/api/reports/vat?month={month}", headers=self.h).json()
+            self.assertEqual(v["tax_collected"], collected)
+            self.assertEqual(v["tax_refunded"], refunded)
+            self.assertEqual(v["net_tax_due"], self.pnl(month)["info"]["tax_collected"])
+            self.assertEqual(v["net_taxable_sales"], self.pnl(month)["revenue"])
+            self.assertAlmostEqual(sum(d["net_tax"] for d in v["days"]), v["net_tax_due"], places=2)
+            self.assertFalse(v["input_vat_recorded"])
+        cashier = self.c.post("/api/auth/login", json={"username": "cashier", "password": "cash123"}).json()["access_token"]
+        r = self.c.get("/api/reports/vat?month=2019-03", headers={"Authorization": f"Bearer {cashier}"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_reconciliation_daily_rows_equal_the_period_and_the_sales_minus_refunds(self):
+        """Ledger check: per-day rows add up to the period rows, and revenue + tax = sales minus refunds (gross)."""
+        from app.modules.finance.accounting import sale_effects, totals
+        db = SessionLocal()
+        try:
+            lo, hi = datetime(2019, 3, 1), datetime(2019, 5, 1)
+            whole = totals(sale_effects(db, lo, hi))
+            daily = totals(sale_effects(db, lo, hi, by_day=True))
+            for k in ("sales_total", "sales_tax", "sales_cost", "refund_total", "refund_tax", "refund_cost", "revenue", "tax", "cogs"):
+                self.assertEqual(whole[k], daily[k], k)
+            self.assertEqual(whole["revenue"] + whole["tax"], whole["sales_total"] - whole["refund_total"])
+            # sales 114 + 57 + 200 + 999, refunds 57 + 999 (legacy one nets to zero on its sale day)
+            self.assertEqual(whole["sales_total"] - whole["refund_total"], 114 + 200)
+        finally:
+            db.close()
+
     def test_net_profit_deducts_estimated_payroll_when_not_recorded(self):
         d = self.pnl("2019-03")
         i = d["info"]

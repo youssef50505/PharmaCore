@@ -124,6 +124,43 @@ def profit_loss(
     }
 
 
+@router.get("/api/reports/vat")
+def vat_report(
+    month: Optional[str] = Query(default=None),
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Output VAT of a month for the tax return: taxable sales (net of tax), tax collected, tax given back on refunds
+    (on the refund day, accounting.py) and the net tax due, with one row per day. Input VAT on purchases is not recorded
+    by the system, so `input_vat_recorded` is false and the net is output VAT only."""
+    _owner(current_user)
+    if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
+        raise ApiError(400, "branch_invalid", "Branch not found.")
+    first, last, label = _month_bounds(month)
+    lo = datetime.combine(first, datetime.min.time())
+    hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
+    rows = sale_effects(db, lo, hi, branch_id, by_day=True)
+    t = totals(rows)
+    by_day: dict = {}
+    for r in rows:
+        by_day.setdefault(r["day"], []).append(r)
+    days = []
+    for d in sorted(by_day):
+        dt = totals(by_day[d])
+        days.append({"date": d.isoformat(), "taxable_sales": money_float(dt["sales_total"] - dt["sales_tax"]),
+                     "tax_collected": money_float(dt["sales_tax"]), "tax_refunded": money_float(dt["refund_tax"]),
+                     "net_tax": money_float(dt["tax"])})
+    return {
+        "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
+        "taxable_sales": money_float(t["sales_total"] - t["sales_tax"]),
+        "refunded_sales": money_float(t["refund_total"] - t["refund_tax"]),
+        "net_taxable_sales": money_float(t["revenue"]),
+        "tax_collected": money_float(t["sales_tax"]), "tax_refunded": money_float(t["refund_tax"]),
+        "net_tax_due": money_float(t["tax"]), "input_vat_recorded": False, "days": days,
+    }
+
+
 @router.get("/api/reports/profit-loss/export")
 def profit_loss_export(
     month: Optional[str] = Query(default=None),
