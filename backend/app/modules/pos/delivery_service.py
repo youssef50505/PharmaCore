@@ -15,6 +15,7 @@ so a retried submit after a network drop is safe.
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from app.core import clock
@@ -250,21 +251,35 @@ def cancel(db: Session, sale_id: int, note: str, current_user: User) -> dict:
 
 
 def queue(db: Session, branch_id: int, current_user: User) -> list:
-    """Open delivery work for a branch. Staff and assistants see the branch queue; a driver sees only his own."""
+    """Open delivery work for a branch. Staff and assistants see the branch queue; a driver sees only his own.
+
+    A delivered pay-at-the-door order stays on the queue until the driver hands the cash over: the handover only
+    happens after delivery, so without it the money would have nowhere to land."""
+    # delivered orders are only interesting while the driver still owes cash for them
+    statuses = or_(Sale.delivery_status.in_(ACTIVE_STATES),
+                   and_(Sale.delivery_status == "delivered", Sale.cash_at_door == True))  # noqa: E712
     if has_role(current_user, "delivery") and not _staff(current_user):
         driver = _driver_of(db, current_user)
         if driver is None:
             return []
         q = db.query(Sale).filter(Sale.branch_id == branch_id, Sale.order_type == "delivery",
-                                  Sale.delivery_status.in_(ACTIVE_STATES), Sale.driver_id == driver.id)
+                                  statuses, Sale.driver_id == driver.id)
     else:
         if not has_role(current_user, *QUEUE_ROLES):
             raise ApiError(403, "role_forbidden", "Permission denied.")
         if not in_own_branch(current_user, branch_id):
             raise ApiError(403, "branch_forbidden", "The user may only work in their own branch.")
-        q = db.query(Sale).filter(Sale.branch_id == branch_id, Sale.order_type == "delivery",
-                                  Sale.delivery_status.in_(ACTIVE_STATES))
-    return [_serialize_order(db, s) for s in q.order_by(Sale.created_at).all()]
+        q = db.query(Sale).filter(Sale.branch_id == branch_id, Sale.order_type == "delivery", statuses)
+    rows = q.order_by(Sale.created_at).all()
+    delivered = [s for s in rows if s.delivery_status == "delivered"]
+    unremitted: dict = {}
+    if delivered:
+        sums = dict(db.query(DeliveryRemittance.sale_id, func.sum(DeliveryRemittance.amount))
+                    .filter(DeliveryRemittance.sale_id.in_([s.id for s in delivered]))
+                    .group_by(DeliveryRemittance.sale_id).all())
+        for s in delivered:
+            unremitted[s.id] = D(s.delivery_collected or 0) - D(sums.get(s.id) or 0)
+    return [_serialize_order(db, s) for s in rows if s.delivery_status != "delivered" or unremitted.get(s.id, 0) > 0]
 
 
 def history(db: Session, sale_id: int, current_user: User) -> list:

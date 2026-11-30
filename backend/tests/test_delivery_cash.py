@@ -183,6 +183,33 @@ class DeliveryCashTests(unittest.TestCase):
         # the full amount still goes through
         self.assertEqual(200, self.post(sale_id, "deliver", collected_amount=total).status_code)
 
+    def test_a_delivered_order_stays_on_the_queue_until_the_cash_is_handed_over(self):
+        sale = self.order()
+        sale_id = sale.json()["id"]
+        total = float(sale.json()["total_amount"])
+        self.post(sale_id, "start")
+        self.post(sale_id, "deliver", collected_amount=total)
+
+        def queue():
+            r = self.c.get("/api/delivery/queue", headers=self.h["admin"], params={"branch_id": 1})
+            self.assertEqual(200, r.status_code, r.text)
+            return {row["id"]: row for row in r.json()}
+
+        rows = queue()
+        self.assertIn(sale_id, rows)  # delivered, but the driver still owes the cash
+        self.assertEqual("delivered", rows[sale_id]["delivery_status"])
+        self.assertAlmostEqual(total, float(rows[sale_id]["delivery_unremitted"]), places=2)
+        self.assertEqual(200, self.post(sale_id, "remit", amount=total).status_code)
+        self.assertNotIn(sale_id, queue())  # handed over: nothing left to collect
+
+    def test_a_register_paid_delivery_leaves_the_queue_when_delivered(self):
+        sale = self.order(collect_at_door=False)
+        sale_id = sale.json()["id"]
+        self.post(sale_id, "start")
+        self.post(sale_id, "deliver")
+        rows = self.c.get("/api/delivery/queue", headers=self.h["admin"], params={"branch_id": 1}).json()
+        self.assertNotIn(sale_id, {row["id"] for row in rows})
+
     def test_a_retried_handover_is_not_taken_twice(self):
         sale = self.order(customer=True)
         sale_id = sale.json()["id"]
