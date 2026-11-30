@@ -32,6 +32,7 @@ from app.models.sales_pos import (
     Driver,
     Sale,
     SaleItem,
+    SalePayment,
     SaleReturn,
     SaleReturnItem,
 )
@@ -100,6 +101,7 @@ __all__ = [
     "Customer",
     "Sale",
     "SaleItem",
+    "SalePayment",
     "SaleReturn",
     "SaleReturnItem",
     "Expense",

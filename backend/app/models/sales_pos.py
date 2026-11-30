@@ -94,6 +94,21 @@ class Sale(Base):
     customer = relationship("Customer")
     cashier = relationship("User")
     items = relationship("SaleItem", back_populates="sale", cascade="all, delete-orphan")
+    payments = relationship("SalePayment", back_populates="sale", cascade="all, delete-orphan", order_by="SalePayment.id")
+
+
+class SalePayment(Base):
+    """One tender leg of a sale. A single-tender sale has exactly one row; a split sale has one row per leg.
+    amount is what the customer handed over on that rail; any excess over amount_due came back as cash change."""
+    __tablename__ = "sale_payments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    sale_id = Column(Integer, ForeignKey("sales.id", ondelete="CASCADE"), nullable=False, index=True)
+    method = Column(String(40), nullable=False)  # cash, card, instapay, wallet, credit
+    amount = Column(Money, nullable=False)
+    created_at = Column(DateTime, default=local_now)
+
+    sale = relationship("Sale", back_populates="payments")
 
 
 class SaleItem(Base):

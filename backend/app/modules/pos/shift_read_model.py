@@ -56,6 +56,16 @@ def shift_window(shift: Shift, start=None):
     return (start or shift.opened_at), (shift.closed_at or clock.now())
 
 
+def is_split(sale: Sale) -> bool:
+    """A sale paid across several tenders has one payment row per leg; a single-tender sale has at most one."""
+    return len(sale.payments or []) > 1
+
+
+def split_cash_in(sale: Sale) -> Decimal:
+    """Net drawer cash from a split-tender sale: the cash legs minus the change handed back from the drawer."""
+    return sum((D(p.amount) for p in sale.payments if p.method == "cash"), Decimal("0")) - D(sale.change_amount or 0)
+
+
 def credit_down_payment(sale: Sale) -> Decimal:
     """Cash the customer handed over on a credit sale: only what covers the invoice stays in the drawer (the rest went back as change)."""
     if sale.payment_method != "credit":
@@ -92,9 +102,21 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     by_method: dict[str, Decimal] = {}
     for s in sales:
         if s.status == "completed":
-            by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
-    cash_sales = sum((D(s.total_amount) for s in sales if s.payment_method == "cash"), Decimal("0"))
+            if is_split(s):
+                # count each tender leg on its own rail; the wallet fee stays out, as for single-tender wallet sales
+                fee_left = D(s.wallet_fee or 0)
+                for p in s.payments:
+                    amt = D(p.amount)
+                    if p.method == "wallet" and fee_left > 0:
+                        take = min(amt, fee_left)
+                        amt -= take
+                        fee_left -= take
+                    by_method[p.method] = by_method.get(p.method, Decimal("0")) + amt
+            else:
+                by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
+    cash_sales = sum((D(s.total_amount) for s in sales if s.payment_method == "cash" and not is_split(s)), Decimal("0"))
     cash_sales += sum((credit_down_payment(s) for s in sales), Decimal("0"))
+    cash_sales += sum((split_cash_in(s) for s in sales if is_split(s)), Decimal("0"))
 
     # cash handed back for refunds during this shift (the sale itself may belong to an earlier shift)
     refund_rows = (
@@ -164,13 +186,15 @@ def figures_by_person(db: Session, shift: Shift) -> list:
         return r
 
     for sl in db.query(Sale).filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
-                                    Sale.payment_method == "cash", Sale.status.in_(("completed", "refunded"))).all():
-        row(sl.cashier_id, sl.session_id)["cash_sales"] += D(sl.total_amount)
-    for sl in db.query(Sale).filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
-                                    Sale.payment_method == "credit", Sale.status.in_(("completed", "refunded"))).all():
-        down = credit_down_payment(sl)
-        if down > 0:
-            row(sl.cashier_id, sl.session_id)["cash_sales"] += down
+                                    Sale.status.in_(("completed", "refunded"))).all():
+        if is_split(sl):
+            row(sl.cashier_id, sl.session_id)["cash_sales"] += split_cash_in(sl)
+        elif sl.payment_method == "cash":
+            row(sl.cashier_id, sl.session_id)["cash_sales"] += D(sl.total_amount)
+        elif sl.payment_method == "credit":
+            down = credit_down_payment(sl)
+            if down > 0:
+                row(sl.cashier_id, sl.session_id)["cash_sales"] += down
     for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.created_at >= start, AuditLog.created_at <= end).all():
         if not str(a.entity_id).isdigit() or a.user_id is None:
             continue

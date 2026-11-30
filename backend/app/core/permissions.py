@@ -32,7 +32,7 @@ SETTING_ASSISTANT_PURCHASES = "assistant_can_purchase"
 # Pages each role may open (the frontend menu is built from this list).
 ROLE_PAGES = {
     "admin": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers", "finance",
-              "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes", "branches", "security", "settings", "digest"],
+              "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes", "branches", "security", "settings", "digest", "ledger"],
     # The pharmacist absorbs the shift manager and inventory manager: pages are the union of the
     # three old lists (that union adds "employees" to the old pharmacist list).
     "pharmacist": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
