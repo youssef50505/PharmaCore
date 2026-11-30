@@ -26,13 +26,18 @@ src/
     dashboard      DashboardPage, OwnerDigestPage, OwnerKpiPanel, checklists, SetupWizard, HelpGuideModal
     notifications  NotificationsPage, NotificationBell
     pos            POSPage, posMath, expiryHint, POSReceiptModal, POSReturnModal, POSSalesHistoryTable,
-                   POSCartTable, POSSearchDialog, POSTotalsPanel, ReturnInvoice
-    catalog        MedicinesPage, BarcodeStudioPage, CatalogImportPage, AlternativesModal,
-                   ClinicalAlertsBanner, ImportItemsTable, ImportRunsPanel, PriceHistoryList
-    inventory      InventoryPage, ExpirationsPage, ShortageModal, ProductMovement
+                   POSCartTable, POSSearchDialog, POSSplitPayments, POSInsurancePicker,
+                   POSControlledCapture, POSTotalsPanel, ReturnInvoice
+    catalog        MedicinesPage, BarcodeStudioPage, CatalogImportPage, ControlledRegisterPage,
+                   AlternativesModal, ClinicalAlertsBanner, ImportItemsTable, ImportRunsPanel,
+                   PriceHistoryList, ScanBox
+    inventory      InventoryPage, ExpirationsPage, ExpiryDiscountsPanel, TransfersPage,
+                   StockLedgerPage, RecallsPage, StockCountPanel, StocktakeHistory,
+                   ShortageModal, ProductMovement
     purchasing     SuppliersPage
-    customers      CustomersPage, RefillRadarPanel
-    finance        FinancePage, ProfitLoss
+    customers      CustomersPage, RefillRadarPanel, CustomerAccountModal, PoliciesModal
+    delivery       DeliveryPage
+    finance        FinancePage, LedgerPage, InsurancePage, ProfitLoss, EInvoicePanel
     shifts         ShiftsPage, DailyClosing
     hr             EmployeesPage, RotaPage, AdvancesPage, HoursPage, RotaCompare, MyRota, PayslipButton,
                    SessionHoursPanel, OnNowPanel, WhoIsOn
