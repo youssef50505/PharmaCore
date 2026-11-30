@@ -12,12 +12,12 @@ Public repos run free, so also check that the repo did not become private.
 
 ## Re-run once billing works
 
-CI is one workflow (`.github/workflows/ci.yml`, name `CI`) with five jobs: `backend` (ruff lint + pytest, one process per file), `frontend` (tsc + build), `frontend-tests` (vitest), `e2e` (Playwright, uploads its report when it fails) and `postgres-smoke` (whole suite + smoke script against a `postgres:16` service). It runs on every pull request and on every push to `main`; a new push to a PR cancels the run it supersedes.
+CI is one workflow (`.github/workflows/ci.yml`, name `CI`) with these jobs: `backend` (ruff lint + pytest, one process per file, Python 3.12 and 3.13), `frontend` (tsc + build), `frontend-tests` (vitest), `desktop` (Electron tsc + build), `desktop-resilience` (packaged-sidecar drills), `e2e` (Playwright, uploads its report when it fails), `postgres-smoke` (whole suite + `pg_smoke.py` + the v2.0.1 upgrade drill + the POS load test with a 10-terminal 2-minute soak, against a `postgres:16` service), `compose-smoke` (builds the production docker-compose stack and runs `deploy/smoke.sh`), plus the `secret-scan` and `dependency-audit` gates. CodeQL runs as a separate workflow. CI runs on every pull request and on every push to `main`; a new push to a PR cancels the run it supersedes.
 
 1. Re-run the latest `main` run first (Actions, CI, newest run on branch `main`, "Re-run all jobs"). Fix anything red before merging more.
 2. For each open PR: open the PR, Checks tab, "Re-run all jobs". Or push an empty commit to the branch (`git commit --allow-empty -m "ci: retrigger"`), never force-push.
 3. With the API (token with repo scope): `POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun`. Find the run id with `GET /repos/{owner}/{repo}/actions/runs?branch={branch}&per_page=1`.
-4. Merge only when all five jobs are green.
+4. Merge only when every job is green.
 
 ## PRs merged while CI was blocked
 
