@@ -55,6 +55,8 @@ from app.schemas.purchasing_finance import (
     ReceivePORequest,
     SupplierCreate,
     SupplierPaymentIn,
+    SupplierPriceIn,
+    SupplierPricesUpdate,
     SupplierReturnIn,
     SupplierUpdate,
 )
@@ -104,6 +106,8 @@ __all__ = [
     "ReceivePORequest",
     "SupplierReturnIn",
     "SupplierPaymentIn",
+    "SupplierPriceIn",
+    "SupplierPricesUpdate",
     "ExpenseCreate",
     "AttendanceCorrection",
     "PayrollBonusIn",

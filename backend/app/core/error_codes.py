@@ -107,6 +107,8 @@ SPECIFIC_CODES: dict[str, str] = {
     "transfer_not_in_transit": "The transfer is not in transit, so it cannot be received or cancelled (400).",
     "po_awaiting_approval": "The order is above the approval limit and must be approved by the owner before receiving (400).",
     "po_not_awaiting_approval": "The order is not waiting for approval (400).",
+    "price_list_duplicate_medicine": "The same medicine appears twice in the price list (400).",
+    "supplier_price_not_found": "This supplier has no price for that medicine (404).",
     "po_already_cancelled": "The order is already cancelled (400).",
     "supplier_inactive": "The supplier is inactive and cannot receive new orders (400).",
     "medicine_inactive": "The medicine is inactive and cannot be ordered (400).",

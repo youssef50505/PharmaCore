@@ -27,6 +27,7 @@ from app.models.purchasing import (
     Supplier,
     SupplierCreditNote,
     SupplierPayment,
+    SupplierPrice,
 )
 from app.models.sales_pos import (
     Customer,
@@ -98,6 +99,7 @@ __all__ = [
     "PurchaseOrder",
     "PurchaseOrderItem",
     "SupplierPayment",
+    "SupplierPrice",
     "SupplierCreditNote",
     "Driver",
     "Customer",
