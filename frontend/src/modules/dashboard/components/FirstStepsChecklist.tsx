@@ -9,17 +9,16 @@ interface Step { id: string; ar: string; en: string; page: string; done: boolean
 
 /** Owner-only "start here" card for a brand-new pharmacy. Read-only: it only reads existing APIs
  *  and disappears once every step is done or the owner dismisses it. */
-export const FirstStepsChecklist: React.FC = () => {
+export const FirstStepsChecklist: React.FC<{ totalMedicines?: number }> = ({ totalMedicines }) => {
   const { lang, setPage, selectedBranchId } = useApp();
   const ar = lang === 'ar';
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(KEY) === '1');
   const [steps, setSteps] = useState<Step[] | null>(null);
-
   useEffect(() => {
     if (dismissed) return;
     const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
     Promise.all([
-      apiRequest<any>(`/api/dashboard/summary${qs}`).catch(() => null),
+      totalMedicines === undefined ? apiRequest<any>(`/api/dashboard/summary${qs}`).catch(() => null) : { kpis: { total_medicines: totalMedicines } },
       apiRequest<any[]>('/api/users').catch(() => null),
       apiRequest<any[]>(`/api/shifts?limit=10${selectedBranchId ? `&branch_id=${selectedBranchId}` : ''}`).catch(() => null),
       apiRequest<any>(`/api/kpi/owner${qs}`).catch(() => null),

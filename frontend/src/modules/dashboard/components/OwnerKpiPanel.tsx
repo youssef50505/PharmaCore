@@ -29,18 +29,16 @@ const Spark: React.FC<{ pts: { date: string; revenue: number }[]; label: string 
 // pct chips use formatPct (Arabic-Indic digits in the Arabic UI), keeping the explicit plus.
 const tone = (v: number | null) => (v == null ? 'text-slate-400' : v >= 0 ? 'text-emerald-700' : 'text-rose-700');
 
-/** Owner-only KPI strip at the top of the dashboard. Read only; low stock comes from the existing dashboard summary. */
-export const OwnerKpiPanel: React.FC = () => {
+/** Owner-only KPI strip at the top of the dashboard. Read only; low stock is passed in from the dashboard summary the page already loaded (no second summary request). */
+export const OwnerKpiPanel: React.FC<{ low?: number | null }> = ({ low = null }) => {
   const { lang, money, selectedBranchId, setPage } = useApp();
   const ar = lang === 'ar';
   const [k, setK] = useState<Kpi | null>(null);
-  const [low, setLow] = useState<number | null>(null);
 
   useEffect(() => {
     const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
     let stale = false;
     apiRequest<Kpi>(`/api/kpi/owner${qs}`).then((r) => { if (!stale) setK(r); }).catch(() => { if (!stale) setK(null); });
-    apiRequest<any>(`/api/dashboard/summary${qs}`).then((r) => { if (!stale) setLow(r?.kpis?.low_stock_count ?? null); }).catch(() => { if (!stale) setLow(null); });
     return () => { stale = true; };
   }, [selectedBranchId]);
 

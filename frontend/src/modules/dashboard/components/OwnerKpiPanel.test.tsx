@@ -20,11 +20,11 @@ describe('OwnerKpiPanel', () => {
     vi.stubGlobal('fetch', vi.fn((url: string) => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, USER));
       if (url.includes('/api/kpi/owner')) return Promise.resolve(json(200, KPI));
-      if (url.includes('/api/dashboard/summary')) return Promise.resolve(json(200, { kpis: { low_stock_count: 7 } }));
+      if (url.includes('/api/dashboard/summary')) return Promise.resolve(json(200, { kpis: { low_stock_count: 99 } }));
       return Promise.resolve(json(200, {}));
     }));
     localStorage.setItem('pharmacore_token', 'tok');
-    render(<AppProvider><OwnerKpiPanel /></AppProvider>);
+    render(<AppProvider><OwnerKpiPanel low={7} /></AppProvider>);
     await waitFor(() => expect(screen.getByTestId('owner-kpi')).toBeInTheDocument());
     const box = screen.getByTestId('owner-kpi');
     const printSpy = vi.fn(); vi.stubGlobal('print', printSpy);
@@ -35,6 +35,8 @@ describe('OwnerKpiPanel', () => {
     expect(box).toHaveTextContent(/منى|Mona/);
     expect(box).toHaveTextContent('87.5%');
     expect(box).toHaveTextContent('7');
+    // the low stock count comes from the dashboard's own summary: the panel must not fetch it a second time
+    expect((fetch as any).mock.calls.some((c: any[]) => String(c[0]).includes('/api/dashboard/summary'))).toBe(false);
     expect(screen.getByTestId('kpi-trend').querySelector('polyline')).not.toBeNull();
     expect(screen.getByTestId('kpi-refunds')).toHaveTextContent('2');
     expect(screen.getByTestId('kpi-refunds')).toHaveTextContent('5');

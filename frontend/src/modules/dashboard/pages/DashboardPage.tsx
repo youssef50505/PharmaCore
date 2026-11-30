@@ -319,8 +319,8 @@ export const DashboardPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {refreshError}
-      {role === 'admin' && <FirstStepsChecklist />}
-      {role === 'admin' && <OwnerKpiPanel />}
+      {role === 'admin' && <FirstStepsChecklist totalMedicines={data ? kpis.total_medicines ?? 0 : undefined} />}
+      {role === 'admin' && <OwnerKpiPanel low={kpis.low_stock_count ?? null} />}
       {/* KPI Row 1 */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {primaryCards.map((card) => {
