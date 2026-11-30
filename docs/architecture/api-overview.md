@@ -492,6 +492,7 @@
 | `delivery_not_delivered` | The driver's cash is taken after the delivery is marked delivered (409). |
 | `remittance_exceeds_collected` | The handover is more than the driver still owes on this delivery (409). |
 | `delivery_cash_not_remitted` | The driver still holds this delivery's cash; take the handover before refunding (409). |
+| `delivery_shortfall_needs_customer` | The driver collected less than the bill and the order has no customer to carry the difference (409). |
 | `medicine_not_in_sale` | The medicine is not on that sale (400). |
 | `dispensing_already_recorded` | Prescription details for this sale and medicine are already recorded (400). |
 | `quantity_invalid` | Quantity or unit is not valid for the medicine (400). |
