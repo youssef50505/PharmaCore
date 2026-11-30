@@ -87,6 +87,26 @@ class PurchaseOrderItem(Base):
     medicine = relationship("Medicine")
 
 
+class SupplierPrice(Base):
+    """What a supplier quotes for a medicine (price list): unit price, delivery lead time and minimum order."""
+    __tablename__ = "supplier_prices"
+    __table_args__ = (
+        Index("uq_supplier_prices_supplier_medicine", "supplier_id", "medicine_id", unique=True),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    supplier_id = Column(Integer, ForeignKey("suppliers.id"), nullable=False)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False, index=True)
+    unit_price = Column(Price, nullable=False)
+    lead_days = Column(Integer, default=0, nullable=False)
+    min_order_qty = Column(Integer, default=1, nullable=False)
+    updated_by = Column(Integer, nullable=True)
+    updated_at = Column(DateTime, default=local_now)
+
+    supplier = relationship("Supplier")
+    medicine = relationship("Medicine")
+
+
 class SupplierPayment(Base):
     __tablename__ = "supplier_payments"
 

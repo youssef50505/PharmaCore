@@ -1,0 +1,83 @@
+"""Supplier price lists: save, list, delete, cheapest-supplier comparison, reorder suggestions showing the best quote.
+Isolated temporary SQLite database."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_purchases_hunt as _hunt  # noqa: E402
+from test_purchases_hunt import SessionLocal, Medicine  # noqa: E402
+
+_Base = _hunt.PurchaseHuntTests
+_INHERITED = {n: None for n in dir(_Base) if n.startswith("test_")}
+
+
+class SupplierPriceTests(_Base):
+    locals().update(_INHERITED)
+
+    def new_med(self, tag, min_stock=1000):
+        db = SessionLocal()
+        try:
+            m = Medicine(name_en=tag, name_ar="دواء", barcode=tag, category="x", dosage_form="Tablet", purchase_price=10, selling_price=20, min_stock=min_stock)
+            db.add(m)
+            db.commit()
+            return m.id
+        finally:
+            db.close()
+
+    def save(self, sup, med, price, lead=0, minq=1, role="admin"):
+        return self.call(role, "PUT", f"/api/suppliers/{sup}/prices", {"prices": [{"medicine_id": med, "unit_price": price, "lead_days": lead, "min_order_qty": minq}]})
+
+    def test_save_update_list_delete(self):
+        sup, med = self.mk_supplier(), self.new_med("SP1")
+        r = self.save(sup, med, 8.5, 2, 5)
+        self.assertEqual((r.status_code, r.json()["created"], r.json()["updated"]), (200, 1, 0), r.text)
+        r = self.save(sup, med, 9.25, 3, 5)
+        self.assertEqual((r.json()["created"], r.json()["updated"]), (0, 1))
+        rows = self.call("pharmacist", "GET", f"/api/suppliers/{sup}/prices").json()
+        self.assertEqual([(x["medicine_id"], x["unit_price"], x["lead_days"], x["min_order_qty"]) for x in rows], [(med, 9.25, 3, 5)])
+        self.assertEqual(self.call("admin", "DELETE", f"/api/suppliers/{sup}/prices/{med}").status_code, 200)
+        self.assertEqual(self.call("admin", "DELETE", f"/api/suppliers/{sup}/prices/{med}").json()["code"], "supplier_price_not_found")
+        self.assertEqual(self.call("admin", "GET", f"/api/suppliers/{sup}/prices").json(), [])
+
+    def test_compare_is_cheapest_first_and_skips_inactive_suppliers(self):
+        med = self.new_med("SP2")
+        a, b, c = self.mk_supplier(), self.mk_supplier(), self.mk_supplier()
+        self.save(a, med, 9, 4)
+        self.save(b, med, 7, 6)
+        self.save(c, med, 5, 1)
+        self.assertEqual(self.call("admin", "POST", f"/api/suppliers/{c}/deactivate").status_code, 200)
+        q = self.call("pharmacist", "GET", f"/api/purchases/price-compare?medicine_id={med}").json()
+        self.assertEqual([x["supplier_id"] for x in q["quotes"]], [b, a])
+        self.assertEqual(q["purchase_price"], 10.0)
+
+    def test_reorder_suggestion_shows_the_best_quote_and_hides_it_from_cost_blind_roles(self):
+        med = self.new_med("SP3")
+        a, b = self.mk_supplier(), self.mk_supplier()
+        self.save(a, med, 9, 4, 1)
+        self.save(b, med, 6, 2, 50)
+        ov = self.call("admin", "GET", "/api/inventory/overview").json()
+        sg = next(x for x in ov["reorder_suggestions"] if x["medicine_id"] == med)
+        self.assertEqual((sg["best_supplier_id"], sg["best_unit_price"], sg["best_lead_days"]), (b, 6.0, 2))
+        self.assertEqual(sg["estimated_cost_best"], round(max(sg["suggested_order_qty"], 50) * 6.0, 2))
+        self.assertEqual(sg["estimated_cost"], round(sg["suggested_order_qty"] * 10.0, 2))  # existing figure unchanged
+        other = self.new_med("SP3b")
+        sg2 = next(x for x in self.call("admin", "GET", "/api/inventory/overview").json()["reorder_suggestions"] if x["medicine_id"] == other)
+        self.assertIsNone(sg2["best_supplier_id"])
+        ov2 = self.call("assistant", "GET", "/api/inventory/overview")
+        if ov2.status_code == 200:
+            sg3 = next(x for x in ov2.json()["reorder_suggestions"] if x["medicine_id"] == med)
+            self.assertIsNone(sg3["best_unit_price"])
+
+    def test_validation_and_roles(self):
+        sup, med = self.mk_supplier(), self.new_med("SP4")
+        self.assertEqual(self.save(sup, med, 0).status_code, 422)
+        self.assertEqual(self.save(sup, med, -3).status_code, 422)
+        self.assertEqual(self.save(sup, 999999, 5).json()["code"], "medicine_not_found")
+        self.assertEqual(self.save(999999, med, 5).json()["code"], "supplier_not_found")
+        dup = self.call("admin", "PUT", f"/api/suppliers/{sup}/prices", {"prices": [{"medicine_id": med, "unit_price": 1}, {"medicine_id": med, "unit_price": 2}]})
+        self.assertEqual(dup.json()["code"], "price_list_duplicate_medicine")
+        self.assertEqual(self.save(sup, med, 5, role="cashier").status_code, 403)
+        self.assertEqual(self.call("cashier", "GET", f"/api/purchases/price-compare?medicine_id={med}").status_code, 403)
+        self.call("admin", "POST", f"/api/suppliers/{sup}/deactivate")
+        self.assertEqual(self.save(sup, med, 5).json()["code"], "supplier_inactive")
