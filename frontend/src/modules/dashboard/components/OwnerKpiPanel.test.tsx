@@ -24,7 +24,7 @@ describe('OwnerKpiPanel', () => {
       return Promise.resolve(json(200, {}));
     }));
     localStorage.setItem('pharmacore_token', 'tok');
-    render(<AppProvider><OwnerKpiPanel /></AppProvider>);
+    render(<AppProvider><OwnerKpiPanel low={7} /></AppProvider>);
     await waitFor(() => expect(screen.getByTestId('owner-kpi')).toBeInTheDocument());
     const box = screen.getByTestId('owner-kpi');
     const printSpy = vi.fn(); vi.stubGlobal('print', printSpy);
