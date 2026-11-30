@@ -8,15 +8,20 @@ import { json } from '@/test/helpers';
 
 const ADMIN = { id: 1, username: 'a', full_name_en: 'A', full_name_ar: 'أ', role: 'admin', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: 'a@b.c' };
 const CO = { id: 5, name_en: 'MedLife', name_ar: 'ميدلايف', kind: 'insurer', phone: '0100', contact_person: 'Sara', default_coverage_pct: 80, notes: '', is_active: true };
+const CO2 = { ...CO, id: 6, name_en: 'Nile', name_ar: 'النيل', phone: '0111', contact_person: 'Omar' };
 const STMT = { company: CO, lines: [{ claim_id: 1, sale_id: 7, invoice_number: 'INV-7', date: '2026-11-20T10:00:00', customer: 'Mona', member_no: 'M1', invoice_total: 200, coverage_pct: 80, company_share: 160, reversed: 0, settled: 0, outstanding: 160 }], totals: { claimed: 160, reversed: 0, settled: 0, outstanding: 160 }, settlements: [] };
 
-function setup() {
+function setup(companies: any[] = [CO]) {
   const writes: { url: string; method: string; body: any; headers?: any }[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
     if (init?.method && init.method !== 'GET') { writes.push({ url, method: init.method, body: JSON.parse(init.body), headers: init.headers }); return Promise.resolve(json(200, {})); }
-    if (url.includes('/statement')) return Promise.resolve(json(200, STMT));
-    if (url.includes('/api/insurance/companies')) return Promise.resolve(json(200, [CO]));
+    if (url.includes('/statement')) {
+      const id = Number(url.match(/companies\/(\d+)\/statement/)?.[1]);
+      const company = companies.find((c) => c.id === id) ?? companies[0];
+      return Promise.resolve(json(200, { ...STMT, company }));
+    }
+    if (url.includes('/api/insurance/companies')) return Promise.resolve(json(200, companies));
     return Promise.resolve(json(200, []));
   }));
   render(<AppProvider><InsurancePage /></AppProvider>);
@@ -103,6 +108,85 @@ describe('InsurancePage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Record payment' }));
     await waitFor(() => expect(writes).toHaveLength(2));
     expect(String(new Headers(writes[1].headers).get('Idempotency-Key'))).not.toBe(key);
+  });
+
+  it('keeps the statement open when the open company is clicked again, and closes it with Close', async () => {
+    setup();
+    const statementBtn = await screen.findByRole('button', { name: 'Statement' });
+    await userEvent.click(statementBtn);
+    expect(await screen.findByText('INV-7')).toBeInTheDocument();
+    await userEvent.click(statementBtn);
+    expect(await screen.findByText('INV-7')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Statement' })).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(screen.getByRole('button', { name: 'Close statement' }));
+    await waitFor(() => expect(screen.queryByText('INV-7')).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Statement' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('does not carry a typed payment from one company statement to another', async () => {
+    setup([CO, CO2]);
+    const statementBtns = await screen.findAllByRole('button', { name: 'Statement' });
+    await userEvent.click(statementBtns[0]);
+    fireEvent.change(await screen.findByLabelText('Amount received'), { target: { value: '100' } });
+    const amountInput = () => screen.getByLabelText('Amount received') as HTMLInputElement;
+    expect(amountInput().value).toBe('100');
+    await userEvent.click(statementBtns[1]);
+    await waitFor(() => expect(amountInput().value).toBe(''));
+  });
+
+  it('keeps the contact person and the phone as separate, spaced elements', async () => {
+    setup();
+    expect(await screen.findByText('Sara')).toBeInTheDocument();
+    expect(screen.getByText('0100')).toBeInTheDocument();
+  });
+
+  it('a kept retry key cannot migrate to another company after switching statements', async () => {
+    const writes = setup([CO, CO2]);
+    const statementBtns = await screen.findAllByRole('button', { name: 'Statement' });
+    await userEvent.click(statementBtns[0]);
+    await screen.findByText('INV-7');
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    // uncertain payment on company 5: network drops, the key is kept
+    const f = globalThis.fetch as any;
+    const orig = f.getMockImplementation();
+    f.mockImplementation((url: string, init?: any) => {
+      if (init?.method === 'POST' && url.includes('/settlements')) { writes.push({ url, method: init.method, body: JSON.parse(init.body), headers: init.headers }); return Promise.reject(new Error('network down')); }
+      return orig(url, init);
+    });
+    fireEvent.change(await screen.findByLabelText('Amount received'), { target: { value: '100' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Record payment' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    const keyA = String(new Headers(writes[0].headers).get('Idempotency-Key'));
+    f.mockImplementation(orig);
+    // switch to company 6: fields clear; the same typed amount must mint a NEW key for company 6
+    await userEvent.click(statementBtns[1]);
+    await screen.findByRole('heading', { name: 'Nile' });
+    fireEvent.change(await screen.findByLabelText('Amount received'), { target: { value: '100' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Record payment' }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[1].url).toContain('/api/insurance/companies/6/settlements');
+    const keyB = String(new Headers(writes[1].headers).get('Idempotency-Key'));
+    expect(keyB).toMatch(/^settle-6-/);
+    expect(keyB).not.toBe(keyA);
+  });
+
+  it('a late statement response cannot overwrite the newly selected company', async () => {
+    setup([CO, CO2]);
+    const f = globalThis.fetch as any;
+    const orig = f.getMockImplementation();
+    let release: (v: any) => void = () => {};
+    f.mockImplementation((url: string, init?: any) => {
+      if (!init?.method && url.includes('/companies/5/statement')) return new Promise((res) => { release = res; });
+      return orig(url, init);
+    });
+    const statementBtns = await screen.findAllByRole('button', { name: 'Statement' });
+    await userEvent.click(statementBtns[0]); // company 5: response held back
+    await userEvent.click(statementBtns[1]); // switch to company 6 before 5 answers
+    expect(await screen.findByRole('heading', { name: 'Nile' })).toBeInTheDocument();
+    release(json(200, STMT)); // company 5's late answer lands now
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole('heading', { name: 'Nile' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'MedLife' })).toBeNull();
   });
 
   it('reuses the same Idempotency-Key when a payment retry follows a failed attempt', async () => {
