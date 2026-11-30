@@ -11,7 +11,7 @@ from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK
 from app.models import Expense, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, StocktakeLine, StocktakeSession, Supplier, User
-from app.core.permissions import can_see_profit
+from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
 from app.shared.search import escape_like, normalize_query
@@ -56,6 +56,17 @@ def _daily_sales(db: Session, branch_id: Optional[int], today: date) -> dict:
     return {mid: D(total) / D(VELOCITY_DAYS) for mid, total in q.group_by(SaleItem.medicine_id).all()}
 
 
+def _best_fields(q: Optional[dict], qty: int) -> dict:
+    """Cheapest supplier quote for a reorder line (empty keys when no supplier has a price for it)."""
+    if not q:
+        return {"best_supplier_id": None, "best_supplier_name_en": None, "best_supplier_name_ar": None,
+                "best_unit_price": None, "best_lead_days": None, "estimated_cost_best": None}
+    qty = max(qty, q["min_order_qty"])
+    return {"best_supplier_id": q["supplier_id"], "best_supplier_name_en": q["supplier_name_en"],
+            "best_supplier_name_ar": q["supplier_name_ar"], "best_unit_price": q["unit_price"],
+            "best_lead_days": q["lead_days"], "estimated_cost_best": money_float(D(qty) * D(q["unit_price"]))}
+
+
 def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> list:
     """Active medicines at or under their minimum stock, with a suggested order size and its estimated cost."""
     batch_cond = and_(
@@ -91,6 +102,8 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
     )
     suggestions = []
     daily = _daily_sales(db, branch_id, today)
+    from app.modules.purchasing.supplier_prices_service import best_quotes
+    quotes = best_quotes(db, [r.id for r in rows])  # cheapest supplier quote per medicine, when a price list exists
     for r in rows:
         available = int(r.available or 0)
         per_day = daily.get(r.id, Decimal("0"))
@@ -109,6 +122,7 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
                 "days_of_cover": round(available / float(per_day), 1) if per_day > 0 else None,
                 "suggested_order_qty": suggested_qty,
                 "estimated_cost": money_float(D(suggested_qty) * D(r.purchase_price)),
+                **_best_fields(quotes.get(r.id), suggested_qty),
             }
         )
     return suggestions
@@ -221,9 +235,14 @@ def inventory_overview(
         .all()
     )
 
+    suggestions = reorder_suggestions(db, branch_id, today)
+    if not can_see_cost(current_user):  # roles that sell without seeing costs do not see supplier quotes either
+        for sg in suggestions:
+            for k in ("best_unit_price", "estimated_cost_best"):
+                sg[k] = None
     return {
         "valuation": stock_valuation(active_batches, current_user),
-        "reorder_suggestions": reorder_suggestions(db, branch_id, today),
+        "reorder_suggestions": suggestions,
         "batches": [overview_batch_row(b, today) for b in page],
         "batches_total": total,
         "movements": [movement_row(mv) for mv in recent_movements(db, branch_id)],

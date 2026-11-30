@@ -4,10 +4,11 @@ from fastapi import APIRouter
 
 from app.modules.customers.api import customers_api
 from app.modules.inventory.api import inventory_api
-from app.modules.purchasing.api import purchases_api, suppliers_api
+from app.modules.purchasing.api import purchases_api, supplier_prices_api, suppliers_api
 
 router = APIRouter()
 router.include_router(inventory_api.router)
 router.include_router(suppliers_api.router)
+router.include_router(supplier_prices_api.router)
 router.include_router(purchases_api.router)
 router.include_router(customers_api.router)

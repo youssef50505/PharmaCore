@@ -82,3 +82,14 @@ class ExpenseCreate(_Base):
     reference_no: str = Field(default="", max_length=80)
 
     _trim = field_validator("category", "description", mode="after")(_strip_required)
+
+
+class SupplierPriceIn(_Base):
+    medicine_id: int
+    unit_price: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
+    lead_days: int = Field(default=0, ge=0, le=365)
+    min_order_qty: int = Field(default=1, ge=1, le=1000000)
+
+
+class SupplierPricesUpdate(_Base):
+    prices: List[SupplierPriceIn] = Field(min_length=1, max_length=500)
