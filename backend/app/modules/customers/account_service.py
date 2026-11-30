@@ -143,6 +143,15 @@ def _movements(db: Session, customer_id: int) -> list:
                 unpaid = max(Decimal("0"), D(s.total_amount) - D(s.amount_paid))
                 if unpaid > 0 and str(s.id) in when:
                     moves.append((when[str(s.id)], 1, "refund", s.invoice_number, "Refund of credit sale", Decimal("0"), unpaid))
+    # a driver who collected less than the bill at the door puts the difference on the customer's debt: the statement
+    # has to show that debit, or the debt it created looks like an unexplained manual edit
+    from app.modules.pos.delivery_service import expected_cash  # local import: pos imports customers' models through sales
+    for s in db.query(Sale).filter(Sale.customer_id == customer_id, Sale.cash_at_door == True,  # noqa: E712
+                                   Sale.delivery_status == "delivered").order_by(Sale.id).all():
+        short = max(Decimal("0"), expected_cash(s) - D(s.delivery_collected or 0))
+        if short > 0:
+            moves.append((s.delivered_at or s.created_at, 0, "delivery_shortfall", s.invoice_number,
+                          "Short collection at the door", short, Decimal("0")))
     for p in db.query(CustomerPayment).filter(CustomerPayment.customer_id == customer_id).order_by(CustomerPayment.id).all():
         moves.append((p.created_at, 2, "payment", f"PAY-{p.id}", f"Payment ({p.method})", Decimal("0"), D(p.amount)))
     moves.sort(key=lambda m: (m[0], m[1]))
