@@ -95,6 +95,7 @@ class Sale(Base):
     cashier = relationship("User")
     items = relationship("SaleItem", back_populates="sale", cascade="all, delete-orphan")
     payments = relationship("SalePayment", back_populates="sale", cascade="all, delete-orphan", order_by="SalePayment.id")
+    controlled_dispensing = relationship("ControlledDispensing", primaryjoin="Sale.id == foreign(ControlledDispensing.sale_id)", viewonly=True, order_by="ControlledDispensing.id")
 
 
 class SalePayment(Base):
