@@ -12,7 +12,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'ldoor.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.core.database import SessionLocal  # noqa: E402
-from app.models import Sale  # noqa: E402
+from app.core import clock  # noqa: E402
 from app.modules.finance.ledger import journal  # noqa: E402
 import test_delivery_cash as base  # noqa: E402
 
@@ -21,8 +21,7 @@ class LedgerDoorCashTests(base.DeliveryCashTests):
     def balances(self):
         db = SessionLocal()
         try:
-            sale = db.query(Sale).order_by(Sale.id.desc()).first()
-            day = sale.created_at.date()
+            day = clock.today()  # sales are stamped with the app clock, not the CI machine's date
             out = {}
             for e in journal(db, day, day, 1):
                 for a, d, c in e["lines"]:
