@@ -10,7 +10,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from app.core.monthcheck import check_year_month
 from app.core.database import WRITE_LOCK
-from app.core.permissions import has_role
+from app.core.permissions import has_role, is_owner
 from app.models import (
     Attendance,
     Leave,
@@ -129,7 +129,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     # attendance in this month (they were dropped from the payroll the moment the account was switched off).
     worked_this_month = db.query(Attendance.user_id).filter(Attendance.work_date >= first, Attendance.work_date <= last)
     uq = db.query(User).filter(or_(User.is_active == True, User.id.in_(worked_this_month)))  # noqa: E712
-    if current_user.role != "admin" and current_user.branch_id:
+    if not is_owner(current_user) and current_user.branch_id:
         uq = uq.filter(User.branch_id == current_user.branch_id)
     elif branch_id:
         uq = uq.filter(User.branch_id == branch_id)
@@ -163,11 +163,11 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                 Sale.created_at < datetime.combine(last, time(0, 0)) + timedelta(days=1))
         .group_by(Sale.cashier_id)
         .all()
-    ) if current_user.role == "admin" else {}
+    ) if is_owner(current_user) else {}
     bonuses = {
         b.user_id: b
         for b in db.query(PayrollBonus).filter(PayrollBonus.month == month_key).all()
-    } if current_user.role == "admin" else {}
+    } if is_owner(current_user) else {}
 
     def _extras(uid: int) -> dict:
         b = bonuses.get(uid)
@@ -280,10 +280,10 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "permission_count": len(permission_list),
             "permission_hours": round(sum(p["hours"] for p in permission_list), 2),
             "permission_days": permission_list,
-            **(pay_block(db, u, hours) if current_user.role == "admin" else {}),
-            **(_extras(u.id) if current_user.role == "admin" else {}),
+            **(pay_block(db, u, hours) if is_owner(current_user) else {}),
+            **(_extras(u.id) if is_owner(current_user) else {}),
         })
-    if current_user.role == "admin" and out:
+    if is_owner(current_user) and out:
         from app.modules.hr.advance_service import month_deductions  # owner only: advances are never shown to a shift manager
         ded = month_deductions(db, [e["user_id"] for e in out], f"{y:04d}-{m:02d}")
         for e in out:
@@ -327,7 +327,7 @@ def month_report(db: Session, current_user: User, month: Optional[str], branch_i
     """The owner's report for a month. A locked month returns the numbers frozen at lock time (`locked: true`);
     `live` recomputes them so the owner can see what would differ."""
     key = month or clock.today().strftime("%Y-%m")
-    if current_user.role == "admin" and not live:
+    if is_owner(current_user) and not live:
         snap = locked_snapshot(db, key)
         if snap is not None:
             if branch_id:

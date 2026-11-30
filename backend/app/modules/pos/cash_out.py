@@ -9,6 +9,7 @@ from app.core.attribution import current_session_id
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import (
+    is_owner,
     can_close_shift,
     can_manage_drawer,
     can_see_expected_cash,
@@ -45,7 +46,7 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
             raise ApiError(404, "shift_not_found", "Shift not found.")
-        if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
+        if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
             raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
         if shift.status != "open":
             raise ApiError(400, "shift_closed", "This shift is already closed.")
@@ -127,7 +128,7 @@ def list_cash_out_requests(db: Session, current_user: User, shift_id: int):
     shift = db.query(Shift).filter(Shift.id == shift_id).first()
     if not shift:
         raise ApiError(404, "shift_not_found", "Shift not found.")
-    if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
+    if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
         raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
     return cash_out_requests_out(db, shift, current_user)
 

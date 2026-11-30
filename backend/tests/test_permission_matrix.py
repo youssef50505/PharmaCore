@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.core.permissions import ALL_PAGES, ROLE_PAGES, ROLES, permissions_for  # noqa: E402
+from app.core.permissions import ALL_PAGES, OWNER_ROLES, ROLE_PAGES, ROLES, permissions_for  # noqa: E402
 
 EXPECTED = {
     "admin": {
@@ -56,6 +56,18 @@ class PermissionMatrixTests(unittest.TestCase):
             self.assertIn(role, ROLES)
         granted = {p for pages in ROLE_PAGES.values() for p in pages}
         self.assertEqual(granted | {"hours"}, set(ALL_PAGES))
+
+    def test_owner_role_aliases_match_admin(self):
+        # Roles are being renamed admin -> owner: both names in OWNER_ROLES must give the same
+        # capabilities, and the is_owner helper (used by the branch-scope and pay gates) must accept both.
+        from app.core.permissions import is_owner, can_see_profit
+        self.assertEqual(sorted(OWNER_ROLES), ["admin", "owner"])
+        for role in OWNER_ROLES:
+            with self.subTest(role=role):
+                self.assertTrue(is_owner(role))
+                self.assertTrue(can_see_profit(role))
+                self.assertEqual(permissions_for(role, {}), permissions_for("admin", {}))
+        self.assertFalse(is_owner("pharmacist"))
 
     def test_unknown_role_gets_hours_only(self):
         got = permissions_for("no-such-role", {})

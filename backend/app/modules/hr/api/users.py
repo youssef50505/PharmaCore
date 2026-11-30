@@ -48,7 +48,7 @@ def list_users(
     current_user: User = Depends(require_capability("view_staff")),
 ):
     q = db.query(User).options(joinedload(User.branch))
-    if current_user.role != "admin" and current_user.branch_id:
+    if not is_owner(current_user) and current_user.branch_id:
         q = q.filter(User.branch_id == current_user.branch_id)  # a shift manager sees his own branch only
     users = q.order_by(User.id.asc()).offset(offset).limit(limit).all()
     out = []
@@ -73,11 +73,11 @@ def list_users(
                 "branch_id": u.branch_id,
                 "branch_name_en": u.branch.name_en if u.branch else "",
                 "branch_name_ar": u.branch.name_ar if u.branch else "",
-                "salary": u.salary if current_user.role == "admin" else 0.0,
+                "salary": u.salary if is_owner(current_user) else 0.0,
                 "shift_schedule": u.shift_schedule,
                 "weekly_off": u.weekly_off or "Friday",
-                "overtime_limit_hours": u.overtime_limit_hours if current_user.role == "admin" else None,
-                "overtime_multiplier": u.overtime_multiplier if current_user.role == "admin" else None,
+                "overtime_limit_hours": u.overtime_limit_hours if is_owner(current_user) else None,
+                "overtime_multiplier": u.overtime_multiplier if is_owner(current_user) else None,
                 "is_active": u.is_active,
                 "etag": user_etag(u),
                 **employment_view(u, current_user),
@@ -88,7 +88,7 @@ def list_users(
                 "last_login": u.last_login.isoformat() if u.last_login else None,
                 "has_pin": bool(u.pin_hash),
                 "sales_count": int(sales_stats[0] or 0),
-                "sales_total": money_float(D(sales_stats[1] or 0)) if current_user.role == "admin" else 0.0,
+                "sales_total": money_float(D(sales_stats[1] or 0)) if is_owner(current_user) else 0.0,
             }
         )
     return out
