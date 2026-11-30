@@ -5,6 +5,7 @@ Errors are `ApiError` with stable codes (app/core/error_codes.py).
 """
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
@@ -110,11 +111,14 @@ def create_register(db: Session, current_user: User, payload) -> dict:
     name = (payload.name or "").strip()
     if len(name) < 1:
         raise ApiError(400, "register_name_required", "Give the drawer a name.")
-    if db.query(Register).filter(Register.branch_id == bid, Register.name == name).first():
+    # names are compared without case: "Main" and "MAIN" read as the same drawer in the list, the shift card and
+    # the close slip, so a second one is refused
+    if db.query(Register).filter(Register.branch_id == bid, func.lower(Register.name) == name.lower()).first():
         raise ApiError(409, "register_name_taken", f"A drawer called {name} already exists in this branch.")
     reg = Register(branch_id=bid, name=name[:60], is_active=True)
     db.add(reg)
-    log_audit(db, "REGISTER_CREATED", "register", str(reg.id or ""), f"Drawer {reg.name}", user=current_user)
+    db.flush()  # the audit row names the drawer it created, so it needs the id
+    log_audit(db, "REGISTER_CREATED", "register", str(reg.id), f"Drawer {reg.name}", user=current_user)
     db.commit()
     db.refresh(reg)
     return {"id": reg.id, "branch_id": reg.branch_id, "name": reg.name, "is_active": bool(reg.is_active),
