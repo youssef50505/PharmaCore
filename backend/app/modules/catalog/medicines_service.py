@@ -16,7 +16,7 @@ from app.core.errors import ApiError
 from app.models import Branch, Medicine, MedicineBatch, MedicineImage, StockMovement, Supplier, User
 from app.core.permissions import can_see_cost
 from app.schemas import MAX_MONEY, BatchCreate, MedicineCreate, MedicineUpdate
-from app.shared.search import escape_like, normalize_query
+from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query
 from app.core.security import log_audit
 from app.shared.services import (
     D,
@@ -58,11 +58,13 @@ def list_medicines(
     term = normalize_query(search)
     if term:
         like = f"%{escape_like(term)}%"
+        like_ar = f"%{escape_like(fold_arabic(term))}%"  # Arabic spellings are compared folded (أ/ا, ة/ه, ى/ي, vowels)
         q = q.filter(
             or_(
                 Medicine.name_en.ilike(like, escape="\\"),
-                Medicine.name_ar.ilike(like, escape="\\"),
+                fold_arabic_column(Medicine.name_ar).ilike(like_ar, escape="\\"),
                 Medicine.brand_name.ilike(like, escape="\\"),
+                fold_arabic_column(Medicine.brand_name).ilike(like_ar, escape="\\"),
                 Medicine.active_ingredient.ilike(like, escape="\\"),
                 Medicine.barcode.ilike(like, escape="\\"),
             )

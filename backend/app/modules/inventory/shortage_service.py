@@ -16,7 +16,7 @@ from app.core.permissions import has_role, is_owner
 from app.core.security import in_own_branch, log_audit
 from app.models import Branch, Customer, Medicine, Sale, ShortageRequest, User
 from app.modules.inventory.shortage_schemas import ShortageCreate, ShortageUpdate
-from app.shared.search import escape_like, normalize_digits, normalize_query
+from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_digits, normalize_query
 
 SHORTAGE_ROLES = ("admin", "pharmacist", "assistant")
 VALID_STATUSES = {"open", "ordered", "fulfilled", "cancelled"}
@@ -119,9 +119,12 @@ def list_shortages(db: Session, current_user: User, status: Optional[str], branc
     term = normalize_query(search)
     if term:
         like = f"%{escape_like(term)}%"
+        like_ar = f"%{escape_like(fold_arabic(term))}%"
         q = q.filter(
             or_(
                 ShortageRequest.item_name.ilike(like, escape="\\"),
+                fold_arabic_column(ShortageRequest.item_name).ilike(like_ar, escape="\\"),
+                fold_arabic_column(ShortageRequest.customer_name).ilike(like_ar, escape="\\"),
                 ShortageRequest.customer_name.ilike(like, escape="\\"),
                 ShortageRequest.customer_phone.ilike(like, escape="\\"),
                 ShortageRequest.notes.ilike(like, escape="\\"),
