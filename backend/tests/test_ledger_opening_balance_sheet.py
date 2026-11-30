@@ -1,0 +1,79 @@
+"""Opening balances and the balance sheet: the sheet always balances, versions are kept, only the owner can write."""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_bs_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'rx.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Branch, Expense, OpeningBalance, Sale, User  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+
+
+class OpeningBalanceSheetTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            admin = db.query(User).filter(User.username == "admin").first()
+            br = db.query(Branch).order_by(Branch.id).first()
+            db.add(Sale(invoice_number="BS-1", branch_id=br.id, cashier_id=admin.id, subtotal=100, tax_amount=14, total_amount=114,
+                        total_cost=60, status="completed", payment_method="cash", created_at=datetime(2019, 3, 5, 10)))
+            db.add(Expense(branch_id=br.id, category="rent", description="rent", amount=30, payment_method="cash",
+                           expense_date=datetime(2019, 3, 6).date()))
+            db.commit()
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        t = lambda u, p: {"Authorization": "Bearer " + cls.c.post("/api/auth/login", json={"username": u, "password": p}).json()["access_token"]}
+        cls.h, cls.cashier = t("admin", "admin123"), t("cashier", "cash123")
+
+    def test_a_without_opening_balances_the_sheet_still_balances_and_says_so(self):
+        b = self.c.get("/api/ledger/balance-sheet?as_of=2019-03-31", headers=self.h).json()
+        self.assertFalse(b["opening_balances_recorded"])
+        self.assertTrue(b["balanced"])
+
+    def test_b_opening_balances_flow_into_journal_and_balance_sheet_and_keep_versions(self):
+        put = lambda **kw: self.c.put("/api/ledger/opening-balances", headers=self.h, json={"as_of": "2019-03-01", **kw})
+        self.assertEqual(put(cash=1000, bank=500, inventory=2000, payables=700).status_code, 200)
+        r = put(cash=1000, bank=500, inventory=2000, payables=800, note="fixed")
+        self.assertEqual(r.json()["version"], 2)
+        self.assertEqual(r.json()["payables"], 800.0)
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.query(OpeningBalance).count(), 8)  # both versions kept
+        finally:
+            db.close()
+        j = self.c.get("/api/ledger/journal?date_from=2019-03-01&date_to=2019-03-31", headers=self.h).json()
+        op = next(e for e in j["entries"] if e["source"] == "opening")
+        self.assertAlmostEqual(sum(l["debit"] for l in op["lines"]), sum(l["credit"] for l in op["lines"]))
+        b = self.c.get("/api/ledger/balance-sheet?as_of=2019-03-31", headers=self.h).json()
+        self.assertTrue(b["opening_balances_recorded"])
+        self.assertTrue(b["balanced"])
+        amounts = {a["code"]: a["amount"] for a in b["assets"]}
+        self.assertEqual(amounts["1000"], 1000 + 114 - 30)      # cash: opening + the sale - the rent
+        self.assertEqual(amounts["1200"], 2000 - 60)            # stock: opening - cost of what was sold
+        self.assertEqual(b["equity"]["opening_equity"], 1000 + 500 + 2000 - 800)
+        self.assertEqual(b["equity"]["profit_since_opening"], 100 - 60 - 30)
+        self.assertEqual({a["code"]: a["amount"] for a in b["liabilities"]}["2100"], 14.0)
+
+    def test_c_only_the_owner_writes_and_negative_amounts_are_refused(self):
+        body = {"as_of": "2019-03-01", "cash": 1}
+        self.assertEqual(self.c.put("/api/ledger/opening-balances", headers=self.cashier, json=body).status_code, 403)
+        self.assertEqual(self.c.get("/api/ledger/balance-sheet", headers=self.cashier).status_code, 403)
+        self.assertEqual(self.c.put("/api/ledger/opening-balances", headers=self.h, json={**body, "cash": -5}).status_code, 422)
+
+
+if __name__ == "__main__":
+    unittest.main()

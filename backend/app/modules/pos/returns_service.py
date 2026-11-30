@@ -28,7 +28,7 @@ from app.core.permissions import can_see_expected_cash, has_role
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import D, money_float, money_round, restore_tablets, tablets_per_box
-from app.modules.pos.shift_read_model import cash_out_threshold
+from app.modules.pos.shift_read_model import cash_out_threshold, credit_debt_part
 
 # admin, shift manager (counts as pharmacist), pharmacist and assistant (counts as cashier)
 RETURN_ROLES = ["admin", "pharmacist", "cashier"]
@@ -89,6 +89,8 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
             return Decimal("0")
         return money_round(paid_total * D(it.line_total) / lines_sum)
 
+    already = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
+    remaining = max(Decimal("0"), paid_total - already)
     plan = []
     for item_id, qty in wanted.items():
         it = items_by_id.get(item_id)
@@ -103,15 +105,17 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
             amount = full - done_amount  # last piece takes the rounding rest
         else:
             amount = money_round(full * D(qty) / D(it.quantity))
-        plan.append((it, qty, max(Decimal("0"), amount)))
+        # Rounding each unit or line independently must never pay more than
+        # either the remaining line allocation or the remaining invoice total.
+        amount = min(max(Decimal("0"), amount), max(Decimal("0"), full - done_amount), remaining)
+        plan.append((it, qty, amount))
+        remaining -= amount
 
     # when this return gives back the very last piece, the sum of all returns must equal what was paid
     qty_left_after = {i.id: i.quantity - returned_so_far(db, i.id)[0] - wanted.get(i.id, 0) for i in sale.items}
     if all(v <= 0 for v in qty_left_after.values()) and plan:
-        already = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
-        delta = paid_total - already - sum((a for _, _, a in plan), Decimal("0"))
         it0, q0, a0 = plan[-1]
-        plan[-1] = (it0, q0, max(Decimal("0"), a0 + delta))
+        plan[-1] = (it0, q0, a0 + remaining)
     return plan
 
 
@@ -189,7 +193,10 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                 lost_points = int((D(sale.loyalty_points_earned or 0) * share).to_integral_value())
                 cust.loyalty_points = max(0, cust.loyalty_points - lost_points)
                 if sale.payment_method == "credit":
-                    cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - refund_total))
+                    # the unpaid debt is cancelled first; what the customer had paid up front goes back as cash
+                    prior = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id, SaleReturn.id != ret.id).all()), Decimal("0"))
+                    debt_part = credit_debt_part(sale, refund_total, prior)
+                    cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - debt_part))
 
         # everything given back: the invoice counts as refunded
         db.flush()

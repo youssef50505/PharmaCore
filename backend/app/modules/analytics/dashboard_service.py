@@ -6,7 +6,7 @@ from typing import Optional
 from sqlalchemy import and_, case, false, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
-from app.modules.finance.accounting import sale_effects, totals
+from app.modules.finance.accounting import cashier_effects, sale_effects, totals
 from app.modules.platform.alerts import visible_notifications
 from app.models import (
     Medicine,
@@ -186,11 +186,10 @@ def my_sales_dashboard(db: Session, current_user: User, period: str) -> dict:
     today = clock.today()
     today_start = datetime.combine(today, datetime.min.time())
     sales_q = db.query(Sale).filter(Sale.status == "completed", Sale.cashier_id == current_user.id)
-    cnt, total_amt = (
-        sales_q.with_entities(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
-        .filter(Sale.created_at >= today_start)
-        .one()
-    )
+    # net of refunds, like the owner view: a refund comes off the cashier who made the sale (accounting.cashier_effects)
+    mine = cashier_effects(db, today_start, today_start + timedelta(days=1), None).get(
+        current_user.id, {"total": 0, "count": 0})
+    cnt, total_amt = max(int(mine["count"]), 0), mine["total"]
     return {
         "role_view": "sales",
         "kpis": {

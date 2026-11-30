@@ -20,7 +20,7 @@
     "dist:win": "node scripts/ensure-electron.cjs && node scripts/generate-icons.mjs && npm run build && electron-builder --win nsis --publish never --config electron-builder.config.cjs"
   },
   "devDependencies": {
-    "@types/node": "^22.10.0",
+    "@types/node": "^26.6.11",
     "electron": "^45.5.0",
     "electron-builder": "^26.0.0",
     "esbuild": "^0.28.2",
