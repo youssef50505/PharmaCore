@@ -59,17 +59,20 @@ def shift_window(shift: Shift, start=None):
 def drawer_condition(model, shift: Shift, start, end, time_col=None):
     """Rows whose money moved through this drawer.
 
-    A row tagged with the shift belongs to it, provided it happened while the shift was open (a tag can never
-    outlive its shift: an id that is reused by a later shift must not pick up old rows). A row written before
+    A row tagged with the shift belongs to it, provided it happened inside the drawer segment (a tag can never
+    outlive its shift: an id that is reused by a later shift must not pick up old rows, and `start` is never
+    before the shift opened). The segment begins at the last handover's count, so a tagged row from an earlier
+    segment must not count again: the handover's counted cash already carries it. A row written before
     registers existed (`shift_id` NULL) is counted by branch and the drawer segment's window, which is exactly
     how it was counted then, so an old closed shift still reports the figures it was closed on.
     """
     shift_end = shift.closed_at or clock.now()
     ts = time_col if time_col is not None else model.created_at
+    seg_start = start if start is not None else shift.opened_at
     return and_(
         model.branch_id == shift.branch_id,
-        or_(and_(model.shift_id == shift.id, ts >= shift.opened_at, ts <= shift_end),
-            and_(model.shift_id.is_(None), ts >= start, ts <= end)),
+        or_(and_(model.shift_id == shift.id, ts >= seg_start, ts <= shift_end),
+            and_(model.shift_id.is_(None), ts >= seg_start, ts <= end)),
     )
 
 
