@@ -169,8 +169,8 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
             raise ApiError(404, "batch_not_found", "Batch not found.")
         if batch.supplier_id != sup.id:
             raise ApiError(400, "batch_wrong_supplier", "This batch was not supplied by this supplier.")
-        if batch.status != "active":
-            raise ApiError(400, "batch_not_returnable", f"Batch is {batch.status}; only active batches can be returned.")
+        if batch.status not in ("active", "recalled"):  # a recalled lot is exactly what goes back to the supplier
+            raise ApiError(400, "batch_not_returnable", f"Batch is {batch.status}; only active or recalled batches can be returned.")
         if payload.quantity > batch.quantity:
             raise ApiError(400, "batch_quantity_insufficient", f"Only {batch.quantity} units are in stock for this batch.")
         amount = money_round(D(payload.quantity) * D(batch.purchase_price))
@@ -234,7 +234,7 @@ def returnable_batches(supplier_id: int, db: Session, current_user: User):
     batches = (
         db.query(MedicineBatch)
         .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch))
-        .filter(MedicineBatch.supplier_id == supplier_id, MedicineBatch.status == "active", MedicineBatch.quantity > 0)
+        .filter(MedicineBatch.supplier_id == supplier_id, MedicineBatch.status.in_(["active", "recalled"]), MedicineBatch.quantity > 0)
         .order_by(MedicineBatch.expiry_date.asc())
         .all()
     )

@@ -322,6 +322,9 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
             bn = rec.batch_number.strip()
             if not bn:
                 raise ApiError(400, "batch_number_required", "Batch number cannot be empty.")
+            from app.modules.inventory.recall_service import is_recalled
+            if is_recalled(db, it.medicine_id, bn):
+                raise ApiError(400, "batch_recalled", f"Lot {bn} is under an open recall and cannot be received.")
             dup = (
                 db.query(MedicineBatch)
                 .filter(

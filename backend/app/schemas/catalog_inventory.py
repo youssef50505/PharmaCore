@@ -131,3 +131,13 @@ class ControlledDispensingIn(_Base):
     patient_national_id: str = Field(min_length=14, max_length=14, pattern=r"^\d{14}$")
     prescriber_name: str = Field(min_length=1, max_length=140)
     prescriber_license: str = Field(default="", max_length=60)
+
+
+class RecallCreate(_Base):
+    medicine_id: int
+    batch_number: str = Field(min_length=1, max_length=80)
+    reason: str = Field(default="", max_length=255)
+
+
+class RecallClose(_Base):
+    action: Literal["release", "keep"]
