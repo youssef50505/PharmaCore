@@ -75,7 +75,7 @@ End-user pharmacy PCs install a **single self-contained Windows NSIS installer**
 
 1. **Freeze the FastAPI Backend (`PyInstaller`)**:
    - `backend/requirements-build.txt` pins `pyinstaller==6.22.3` alongside `backend/requirements.txt`.
-   - `node desktop/scripts/build-sidecar.mjs` invokes `pyinstaller --noconfirm --clean backend/pharmacore_engine.spec --distpath desktop/sidecar-dist` to package Python 3.12, FastAPI, Uvicorn, SQLAlchemy, Alembic migrations, ReportLab, OpenPyXL, Cryptography, and Arabic RTL shaping libraries into `desktop/sidecar-dist/pharmacore-engine/pharmacore-engine.exe`.
+   - `node desktop/scripts/build-sidecar.mjs` invokes `pyinstaller --noconfirm --clean backend/pharmacore_engine.spec --distpath desktop/sidecar-dist` to package Python 3.13, FastAPI, Uvicorn, SQLAlchemy, Alembic migrations, ReportLab, OpenPyXL, Cryptography, and Arabic RTL shaping libraries into `desktop/sidecar-dist/pharmacore-engine/pharmacore-engine.exe`.
    - Build artifacts (`desktop/sidecar-dist/` and `backend/build/`) are ignored by `.gitignore`.
 2. **Smoke-Test the Frozen Binary**:
    ```powershell
