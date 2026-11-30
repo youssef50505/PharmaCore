@@ -370,6 +370,15 @@ export const SettingsPage: React.FC = () => {
             <input id="set-po-approval-limit" type="number" min={0} step="1" dir="ltr" value={settings.po_approval_limit ?? '0'} onChange={(e) => setField('po_approval_limit', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
             <p className="mt-1 text-[11px] text-slate-500">{lang === 'ar' ? 'أمر شراء أكبر من الحد من غير الأدمن ينتظر موافقة الأدمن قبل الاستلام.' : 'A purchase order above the limit from a non-admin waits for an admin to approve it before goods can be received.'}</p>
           </div>
+          <div>
+            <label htmlFor="set-stocktake-value" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'حد فرق الجرد بالقيمة (جنيه بسعر التكلفة)' : 'Stock count difference limit (EGP at cost)'}</label>
+            <input id="set-stocktake-value" type="number" min={0} step="1" dir="ltr" value={settings.stocktake_approval_value ?? '500'} onChange={(e) => setField('stocktake_approval_value', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-stocktake-pct" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'حد فرق الجرد بالنسبة (%)' : 'Stock count difference limit (%)'}</label>
+            <input id="set-stocktake-pct" type="number" min={0} max={100} step="0.1" dir="ltr" value={settings.stocktake_approval_pct ?? '10'} onChange={(e) => setField('stocktake_approval_pct', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <p className="mt-1 text-[11px] text-slate-500">{lang === 'ar' ? 'جرد فرقه أكبر من أي حد من الاتنين من غير الأدمن ينتظر موافقة الأدمن قبل ما المخزون يتعدل. 0 = الحد مقفول.' : 'A count from a non-admin that differs by more than either limit waits for an admin before stock changes. 0 = that limit is off.'}</p>
+          </div>
           <div className="sm:col-span-2">
             <label htmlFor="set-field-10" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تذييل الفاتورة (إنجليزي)' : 'Receipt Footer (English)'}</label>
             <input id="set-field-10" value={settings.receipt_footer_en || ''} onChange={(e) => setField('receipt_footer_en', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />

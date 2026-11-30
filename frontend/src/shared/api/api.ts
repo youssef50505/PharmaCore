@@ -176,6 +176,12 @@ export async function apiRequest<T = any>(
       msg = say('أكتر من درج مفتوح في الفرع. اشتغل من درج أنت عضو فيه، أو اقفل واحد منهم الأول.',
         'More than one drawer is open in this branch. Work from a drawer you are a member of, or close one first.');
     }
+    if (code === 'stocktake_needs_approval') {
+      msg = say('الفرق في الجرد أكبر من حد المالك. ابعته كجرد بالسكان عشان المالك يوافق عليه.', 'This count differs by more than the owner\'s limit. Send it as a stock count so the owner can approve it.');
+    }
+    if (code === 'count_not_awaiting_approval') {
+      msg = say('الجرد ده مش في انتظار موافقة (يمكن حد وافق عليه أو رجّعه).', 'This count is not waiting for approval (someone may have already approved or sent it back).');
+    }
     if (code === 'register_required') {
       msg = say('الفرع فيه أكتر من درج. اختار الدرج اللي هتفتح عليه الشفت.', 'This branch has more than one drawer. Choose the drawer for this shift.');
     }
