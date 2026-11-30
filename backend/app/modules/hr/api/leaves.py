@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
 from app.core.monthcheck import check_year_month
-from app.core.database import get_db
+from app.core.database import WRITE_LOCK, get_db
+from app.shared.dedupe import pg_serialize
 from app.models import Leave, User
 from app.core.security import log_audit, require_capability
 from app.modules.hr.payroll_lock import assert_range_open
@@ -95,28 +96,31 @@ def create_leave(
         raise ApiError(404, "employee_not_found", "User not found.")
     if current_user.role != "admin" and target.branch_id != current_user.branch_id:
         raise ApiError(403, "branch_forbidden", "You can only record leave for your own branch.")
-    assert_range_open(db, payload.date_from, payload.date_to)
-    overlap = (
-        db.query(Leave)
-        .filter(Leave.user_id == target.id, Leave.date_from <= payload.date_to, Leave.date_to >= payload.date_from)
-        .first()
-    )
-    if overlap:
-        raise ApiError(400, "leave_overlap", f"Overlaps an existing leave ({overlap.date_from} to {overlap.date_to}).")
-    l = Leave(
-        user_id=target.id,
-        branch_id=target.branch_id,
-        date_from=payload.date_from,
-        date_to=payload.date_to,
-        kind=payload.kind,
-        hours=payload.hours if payload.kind == "permission" else None,
-        note=payload.note.strip(),
-        created_by=current_user.id,
-    )
-    db.add(l)
-    db.flush()
-    log_audit(db, "LEAVE_CREATED", "leave", str(l.id), f"Leave {l.kind} for {target.username} {l.date_from}..{l.date_to}", user=current_user)
-    db.commit()
+    # check and insert under one lock: two requests for overlapping dates could both pass the overlap check
+    with WRITE_LOCK:
+        pg_serialize(db, "leaves-write")
+        assert_range_open(db, payload.date_from, payload.date_to)
+        overlap = (
+            db.query(Leave)
+            .filter(Leave.user_id == target.id, Leave.date_from <= payload.date_to, Leave.date_to >= payload.date_from)
+            .first()
+        )
+        if overlap:
+            raise ApiError(400, "leave_overlap", f"Overlaps an existing leave ({overlap.date_from} to {overlap.date_to}).")
+        l = Leave(
+            user_id=target.id,
+            branch_id=target.branch_id,
+            date_from=payload.date_from,
+            date_to=payload.date_to,
+            kind=payload.kind,
+            hours=payload.hours if payload.kind == "permission" else None,
+            note=payload.note.strip(),
+            created_by=current_user.id,
+        )
+        db.add(l)
+        db.flush()
+        log_audit(db, "LEAVE_CREATED", "leave", str(l.id), f"Leave {l.kind} for {target.username} {l.date_from}..{l.date_to}", user=current_user)
+        db.commit()
     return _leave_dict(l, target)
 
 
