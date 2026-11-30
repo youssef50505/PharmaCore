@@ -56,6 +56,8 @@ describe('FinancePage exports and expense branch', () => {
     await user.click(await screen.findByRole('button', { name: /Financial PDF/ }));
     expect(await screen.findByText(/Export refused/)).toBeInTheDocument();
     expect(calls.find((c) => c.url.includes('/api/reports/export'))!.url).toContain('lang=en');
+    // same period as the summary on screen, so the PDF is not "everything ever recorded"
+    expect(calls.find((c) => c.url.includes('/api/reports/export'))!.url).toMatch(/date_from=\d{4}-\d{2}-\d{2}&date_to=\d{4}-\d{2}-\d{2}/);
   });
 
   it('records a new expense against a branch that exists, even when the branch list loaded after the form', async () => {

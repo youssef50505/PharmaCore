@@ -81,6 +81,10 @@ export const FinancePage: React.FC = () => {
 
   const exportFinancialPdf = async () => {
     const qs = new URLSearchParams({ report_type: 'financial', fmt: 'pdf', lang });
+    // the PDF covers the same period as the summary on screen (the server defaults to everything otherwise)
+    const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (dFrom && dTo) { qs.set('date_from', dFrom); qs.set('date_to', dTo); }
+    else { const end = new Date(); const start = new Date(); start.setDate(end.getDate() - (days - 1)); qs.set('date_from', ymd(start)); qs.set('date_to', ymd(end)); }
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
     try {
       await apiDownload(`/api/reports/export?${qs.toString()}`, 'financial_report.pdf');
