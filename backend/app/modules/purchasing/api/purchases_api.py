@@ -87,3 +87,12 @@ def cancel_purchase_order(
     current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
 ):
     return purchases_service.cancel_purchase_order(po_id=po_id, db=db, current_user=current_user)
+
+
+@router.post("/api/purchases/{po_id}/approve")
+def approve_purchase_order(
+    po_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    return purchases_service.approve_purchase_order(po_id=po_id, db=db, current_user=current_user)

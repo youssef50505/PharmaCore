@@ -150,3 +150,11 @@ def cash_flow(date_from: date = Query(...), date_to: date = Query(...), branch_i
     expenses, opening), with the opening and closing position."""
     _check(db, current_user, date_from, date_to, branch_id)
     return ledger.cash_flow(db, date_from, date_to, branch_id)
+
+
+@router.get("/api/ledger/reconciliation")
+def reconciliation(as_of: Optional[date] = Query(default=None), db: Session = Depends(get_db),
+                   current_user: User = Depends(get_current_user)):
+    """Ledger payables against the sum of supplier balances due. `payables.difference` is ledger minus suppliers."""
+    _owner(current_user)
+    return ledger.reconciliation(db, as_of or clock.today())

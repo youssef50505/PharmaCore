@@ -10,6 +10,7 @@ from app.core.monthcheck import check_year_month
 from app.schemas import AttendanceCorrection
 from app.core.security import log_audit
 from app.core.errors import ApiError
+from app.core.permissions import is_owner
 from app.modules.hr.payroll_lock import assert_range_open
 
 
@@ -120,7 +121,7 @@ def sweep_auto_checkout(db: Session) -> int:
 def list_attendance(limit: int, offset: int, db: Session, current_user: User):
     sweep_auto_checkout(db)
     q = db.query(Attendance).options(joinedload(Attendance.user), joinedload(Attendance.branch))
-    if current_user.role != "admin":
+    if not is_owner(current_user):
         if current_user.role == "shift_manager" and current_user.branch_id:
             q = q.filter(Attendance.branch_id == current_user.branch_id)
         else:
@@ -215,7 +216,7 @@ def correct_attendance(attendance_id: int, payload: AttendanceCorrection, db: Se
         # Session rows are rebuilt from work_sessions by sync_attendance; editing them here
         # would be overwritten. Correct the session itself instead.
         raise ApiError(409, "attendance_managed_by_sessions", "attendance_managed_by_sessions: this row is mirrored from a work session. Correct the session instead (POST /api/sessions/{id}/correct).")
-    if current_user.role != "admin" and a.branch_id != current_user.branch_id:
+    if not is_owner(current_user) and a.branch_id != current_user.branch_id:
         raise ApiError(403, "branch_forbidden", "You can only correct attendance in your own branch.")
     assert_range_open(db, a.work_date, a.work_date)
     new_in = clock.to_local_naive(payload.check_in) if payload.check_in is not None else a.check_in

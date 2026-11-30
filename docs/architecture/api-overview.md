@@ -186,6 +186,7 @@
 | `PUT /api/ledger/opening-balances` | المالك يدخل ما كان عند الصيدلية يوم البداية: `as_of, cash, bank, inventory, payables, note`. كل حفظ نسخة جديدة والقديمة تبقى | admin |
 | `GET /api/ledger/balance-sheet?as_of=` | الميزانية في يوم (الافتراضي اليوم) للمحل كله: أصول، التزامات (الموردين وضريبة القيمة المضافة)، حقوق ملكية (افتتاحي + ربح منذ البداية)، `balanced` | admin |
 | `GET /api/ledger/cash-flow?date_from=&date_to=&branch_id=` | حركة الخزنة والبنك في الفترة: سطر لكل مصدر (مبيعات، مرتجعات، دفعات موردين، مصروفات، افتتاحي)، الرصيد الافتتاحي والختامي (`opening_known=false` مع فلتر فرع) | admin |
+| `GET /api/ledger/reconciliation?as_of=` | مطابقة الدفتر مع السجلات: رصيد الموردين في الدفتر مقابل مجموع مستحقات الموردين (`payables.difference`, `matches`) وهل الميزانية متوازنة | admin |
 | `GET /api/ledger/periods` | الشهور المقفولة محاسبيًا (الأحدث أول) مع أرقام الشهر وقت القفل | admin |
 | `POST /api/ledger/periods/{month}/close` | قفل شهر انتهى (`YYYY-MM`): المصروفات المؤرخة فيه تتجمد (409 `period_closed`). 409 `month_not_finished` قبل ما الشهر يخلص، و409 `period_already_closed` | admin |
 | `POST /api/ledger/periods/{month}/reopen` | فتح شهر مقفول، السبب مطلوب (400 `period_reopen_reason_required`)، 404 `period_not_closed`، ويتسجل في سجل المراجعة | admin |
@@ -360,6 +361,8 @@
 | `po_status_invalid` | The order status does not allow receiving (400). |
 | `po_item_not_found` | No such purchase order item (404). |
 | `po_receive_exceeds_remaining` | Received quantity is more than what is still on order (400). |
+| `po_awaiting_approval` | The order is above the approval limit and must be approved by the owner before receiving (400). |
+| `po_not_awaiting_approval` | The order is not waiting for approval (400). |
 | `po_already_cancelled` | The order is already cancelled (400). |
 | `supplier_inactive` | The supplier is inactive and cannot receive new orders (400). |
 | `medicine_inactive` | The medicine is inactive and cannot be ordered (400). |

@@ -81,6 +81,29 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         self.assertAlmostEqual(apr["opening"], cash, places=2)
         self.assertTrue(apr["opening_known"])
 
+    def test_b_zzz_reconciliation_shows_the_payables_difference(self):
+        from app.models import Supplier
+        db = SessionLocal()
+        try:
+            db.query(Supplier).update({"balance_due": 0.0})
+            first = db.query(Supplier).order_by(Supplier.id).first()
+            first.balance_due = 800.0  # what the opening balances say we owed
+            db.commit()
+        finally:
+            db.close()
+        r = self.c.get("/api/ledger/reconciliation?as_of=2019-03-31", headers=self.h).json()
+        self.assertEqual(r["payables"], {"ledger": 800.0, "suppliers": 800.0, "difference": 0.0, "matches": True})
+        self.assertTrue(r["balance_sheet_balanced"])
+        db = SessionLocal()
+        try:
+            db.query(Supplier).order_by(Supplier.id).first().balance_due = 750.0
+            db.commit()
+        finally:
+            db.close()
+        r = self.c.get("/api/ledger/reconciliation?as_of=2019-03-31", headers=self.h).json()
+        self.assertEqual(r["payables"]["difference"], 50.0)
+        self.assertFalse(r["payables"]["matches"])
+
     def test_c_only_the_owner_writes_and_negative_amounts_are_refused(self):
         body = {"as_of": "2019-03-01", "cash": 1}
         self.assertEqual(self.c.put("/api/ledger/opening-balances", headers=self.cashier, json=body).status_code, 403)

@@ -16,6 +16,7 @@ from app.core.database import WRITE_LOCK, get_db
 from app.shared.dedupe import pg_serialize
 from app.models import Leave, User
 from app.core.security import log_audit, require_capability
+from app.core.permissions import is_owner
 from app.modules.hr.payroll_lock import assert_range_open
 
 router = APIRouter()
@@ -59,7 +60,7 @@ def list_leaves(
     current_user: User = Depends(require_capability("view_staff")),
 ):
     q = db.query(Leave).join(User, Leave.user_id == User.id)
-    if current_user.role != "admin" and current_user.branch_id:
+    if not is_owner(current_user) and current_user.branch_id:
         q = q.filter(Leave.branch_id == current_user.branch_id)  # a shift manager sees his own branch only
     if user_id is not None:
         q = q.filter(Leave.user_id == user_id)
@@ -94,7 +95,7 @@ def create_leave(
     target = db.query(User).filter(User.id == payload.user_id).first()
     if not target:
         raise ApiError(404, "employee_not_found", "User not found.")
-    if current_user.role != "admin" and target.branch_id != current_user.branch_id:
+    if not is_owner(current_user) and target.branch_id != current_user.branch_id:
         raise ApiError(403, "branch_forbidden", "You can only record leave for your own branch.")
     # check and insert under one lock: two requests for overlapping dates could both pass the overlap check
     with WRITE_LOCK:
@@ -133,7 +134,7 @@ def delete_leave(
     l = db.query(Leave).filter(Leave.id == leave_id).first()
     if not l:
         raise ApiError(404, "leave_not_found", "Leave not found.")
-    if current_user.role != "admin" and l.branch_id != current_user.branch_id:
+    if not is_owner(current_user) and l.branch_id != current_user.branch_id:
         raise ApiError(403, "branch_forbidden", "You can only remove leave from your own branch.")
     assert_range_open(db, l.date_from, l.date_to)
     log_audit(db, "LEAVE_DELETED", "leave", str(l.id), f"Removed leave {l.kind} for user {l.user_id} {l.date_from}..{l.date_to}", user=current_user)

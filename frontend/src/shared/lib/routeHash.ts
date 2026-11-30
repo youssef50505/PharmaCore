@@ -26,6 +26,7 @@ export const HASH_PAGES = [
   'settings',
   'digest',
   'ledger',
+  'payroll',
   'controlled',
 ] as const satisfies readonly PageId[];
 

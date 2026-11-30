@@ -24,7 +24,7 @@ from app.models import (
     StockMovement,
     User,
 )
-from app.core.permissions import can_see_expected_cash, has_role
+from app.core.permissions import can_see_expected_cash, has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import D, money_float, money_round, restore_tablets, tablets_per_box
@@ -290,7 +290,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
     branch_id = payload.branch_id or current_user.branch_id
     if not branch_id:
         raise ApiError(400, "branch_required", "Choose a branch.")
-    if current_user.role != "admin" and current_user.branch_id and branch_id != current_user.branch_id:
+    if not is_owner(current_user) and current_user.branch_id and branch_id != current_user.branch_id:
         raise ApiError(403, "branch_forbidden", "This is not your branch.")
     can_set_price = has_role(current_user, "admin", "pharmacist")
 
@@ -423,7 +423,7 @@ def list_returns(db: Session, current_user: User, sale_id: Optional[int], limit:
     q = db.query(SaleReturn).options(joinedload(SaleReturn.sale), joinedload(SaleReturn.user), joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
     if sale_id:
         q = q.filter(SaleReturn.sale_id == sale_id)
-    if current_user.role != "admin" and current_user.branch_id:
+    if not is_owner(current_user) and current_user.branch_id:
         q = q.filter(SaleReturn.branch_id == current_user.branch_id)
     rows = q.order_by(SaleReturn.created_at.desc()).limit(limit).all()
     return [_serialize_return(r) for r in rows]

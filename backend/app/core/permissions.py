@@ -32,7 +32,7 @@ SETTING_ASSISTANT_PURCHASES = "assistant_can_purchase"
 # Pages each role may open (the frontend menu is built from this list).
 ROLE_PAGES = {
     "admin": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers", "finance",
-              "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes", "branches", "security", "settings", "digest", "controlled", "ledger"],
+              "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes", "branches", "security", "settings", "digest", "ledger", "payroll", "controlled"],
     # The pharmacist absorbs the shift manager and inventory manager: pages are the union of the
     # three old lists (that union adds "employees" to the old pharmacist list).
     "pharmacist": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
@@ -85,13 +85,13 @@ def can_close_shift(user_or_role) -> bool:
 def can_manage_drawer(user_or_role) -> bool:
     """Drawer money operations (cash-outs) and switch-screen sensitivity stay with the
     roles that managed the drawer before close_shift was widened to every working role."""
-    return _apply(user_or_role, "manage_drawer", role_of(user_or_role) in ("admin", "shift_manager", "pharmacist"))
+    return _apply(user_or_role, "manage_drawer", is_owner(user_or_role) or role_of(user_or_role) in ("shift_manager", "pharmacist"))
 
 
 def can_see_shift_figures(user_or_role) -> bool:
     """Shift sales figures stay with the roles that managed the drawer before; the wider
     close permission does not widen what a closer sees."""
-    return _apply(user_or_role, "see_shift_figures", role_of(user_or_role) in ("admin", "shift_manager", "pharmacist"))
+    return _apply(user_or_role, "see_shift_figures", is_owner(user_or_role) or role_of(user_or_role) in ("shift_manager", "pharmacist"))
 
 
 def can_see_expected_cash(user_or_role) -> bool:
@@ -101,7 +101,7 @@ def can_see_expected_cash(user_or_role) -> bool:
 
 def can_purchase(user_or_role, settings: Optional[dict] = None) -> bool:
     role = role_of(user_or_role)
-    if role in ("admin", "shift_manager", "pharmacist", "inventory_manager"):
+    if is_owner(user_or_role) or role in ("shift_manager", "pharmacist", "inventory_manager"):
         base = True
     elif role == "assistant":
         base = str((settings or {}).get(SETTING_ASSISTANT_PURCHASES, "false")).lower() in ("1", "true", "yes", "on")
@@ -113,7 +113,9 @@ def can_purchase(user_or_role, settings: Optional[dict] = None) -> bool:
 def permissions_for(user_or_role, settings: Optional[dict] = None) -> dict:
     role = role_of(user_or_role)
     allow, deny = _overrides(user_or_role)
-    pages = [p for p in ROLE_PAGES.get(role, ["hours"]) if PAGE_PREFIX + p not in deny]
+    # admin is being renamed owner: both names get the owner page list.
+    page_role = "admin" if role in OWNER_ROLES else role
+    pages = [p for p in ROLE_PAGES.get(page_role, ["hours"]) if PAGE_PREFIX + p not in deny]
     for key in sorted(allow):
         if key.startswith(PAGE_PREFIX):
             page = key[len(PAGE_PREFIX):]
@@ -125,7 +127,7 @@ def permissions_for(user_or_role, settings: Optional[dict] = None) -> dict:
         "manage_drawer": can_manage_drawer(user_or_role),
         "see_expected_cash": can_see_expected_cash(user_or_role),
         "manage_staff": _apply(user_or_role, "manage_staff", role in OWNER_ROLES),
-        "view_staff": _apply(user_or_role, "view_staff", has_role(user_or_role, "admin", "shift_manager")),
+        "view_staff": _apply(user_or_role, "view_staff", is_owner(user_or_role) or has_role(user_or_role, "shift_manager")),
         "purchases": can_purchase(user_or_role, settings),
         "finance": _apply(user_or_role, "finance", role in OWNER_ROLES),
     }
