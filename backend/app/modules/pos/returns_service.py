@@ -48,6 +48,20 @@ def require_open_shift(db: Session, branch_id: int, current_user: User):
         raise
 
 
+def unremitted_delivery_cash(db: Session, sale_id: int, collected) -> Decimal:
+    """Cash the driver collected on this invoice and has not handed over yet: it is in nobody's drawer."""
+    from app.models import DeliveryRemittance
+    remitted = sum((D(r.amount) for r in db.query(DeliveryRemittance).filter(DeliveryRemittance.sale_id == sale_id).all()), Decimal("0"))
+    return max(Decimal("0"), D(collected or 0) - remitted)
+
+
+def refuse_unremitted_delivery_cash(db: Session, sale) -> None:
+    """A pay-at-the-door invoice is refunded from a drawer, so the driver has to hand his cash over first."""
+    if getattr(sale, "cash_at_door", False) and unremitted_delivery_cash(db, sale.id, sale.delivery_collected) > 0:
+        raise ApiError(409, "delivery_cash_not_remitted",
+                       "The driver still holds this delivery's cash. Take his handover into the drawer first, then refund.")
+
+
 def refuse_while_with_driver(order_type: Optional[str], delivery_status: Optional[str]) -> None:
     """Goods that left with the driver are not on the shelf: they cannot go back to stock until the delivery is closed.
 
@@ -197,6 +211,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         if sale.status != "completed":
             raise ApiError(400, "sale_not_completed", "Only completed sales can have returns.")
         refuse_while_with_driver(sale.order_type, sale.delivery_status)
+        refuse_unremitted_delivery_cash(db, sale)
         refund_shift = require_open_shift(db, sale.branch_id, current_user)
 
         wanted: dict = {}

@@ -21,7 +21,7 @@ from app.core import clock
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import in_own_branch, log_audit
-from app.models import DeliveryEvent, Driver, Sale, User
+from app.models import DeliveryEvent, DeliveryRemittance, Driver, Sale, User
 from app.shared.services import D, money_float, money_round
 
 STAFF_ROLES = ("admin", "pharmacist")          # assign, reassign, cancel
@@ -59,9 +59,19 @@ def _event(db: Session, sale: Sale, event: str, actor: User, driver_id: Optional
               f"Invoice {sale.invoice_number} delivery {event}", user=actor)
 
 
+def remitted_total(db: Session, sale: Sale) -> Decimal:
+    """Cash already handed over for this delivery."""
+    return sum((D(r.amount) for r in db.query(DeliveryRemittance).filter(DeliveryRemittance.sale_id == sale.id).all()), Decimal("0"))
+
+
 def _serialize_order(db: Session, sale: Sale) -> dict:
     from app.modules.pos.sales_service import serialize_sale
     data = serialize_sale(sale)
+    remitted = remitted_total(db, sale)
+    collected = D(sale.delivery_collected or 0)
+    data["cash_at_door"] = bool(sale.cash_at_door)
+    data["delivery_remitted"] = money_float(remitted)
+    data["delivery_unremitted"] = money_float(max(Decimal("0"), collected - remitted)) if sale.cash_at_door else 0.0
     data["delivery_events"] = [
         {"id": e.id, "event": e.event, "actor_id": e.actor_id, "driver_id": e.driver_id,
          "driver_name": e.driver.name if e.driver else "", "note": e.note or "",
@@ -137,6 +147,56 @@ def deliver(db: Session, sale_id: int, collected: Optional[float], note: str, cu
         sale.delivery_collected = money_float(amount)
         _event(db, sale, "delivered", current_user, sale.driver_id, note, amount)
         db.commit()
+        return _serialize_order(db, sale)
+
+
+def remit(db: Session, sale_id: int, amount: Decimal, note: str, current_user: User, idem_key: Optional[str] = None) -> dict:
+    """The driver hands the cash he collected into a drawer. This is the only way a pay-at-the-door invoice becomes drawer cash."""
+    if not has_role(current_user, *STAFF_ROLES, "cashier", "assistant"):
+        raise ApiError(403, "role_forbidden", "Only staff working a drawer can take a driver's cash.")
+    from app.core.database import WRITE_LOCK
+    from app.modules.pos.shift_lifecycle import open_shift_for
+    key = (idem_key or "").strip() or None
+    with WRITE_LOCK:
+        if key:
+            prior = db.query(DeliveryRemittance).filter(DeliveryRemittance.idempotency_key == key).first()
+            if prior:
+                if prior.sale_id != sale_id:
+                    raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for another delivery.")
+                return _serialize_order(db, db.get(Sale, sale_id))
+        sale = _sale(db, sale_id)
+        _check_branch(current_user, sale)
+        if not sale.cash_at_door:
+            raise ApiError(400, "delivery_no_cash_due", "This order's money was taken at the register; there is nothing to hand over.")
+        if sale.delivery_status != "delivered":
+            raise ApiError(409, "delivery_not_delivered", "The driver hands the cash over after the delivery is marked delivered.")
+        drawer = open_shift_for(db, sale.branch_id, current_user)  # cash goes into a drawer, so one has to be open
+        collected = D(sale.delivery_collected or 0)
+        already = remitted_total(db, sale)
+        remaining = max(Decimal("0"), collected - already)
+        value = money_round(D(amount))
+        if value > remaining:
+            raise ApiError(409, "remittance_exceeds_collected",
+                           f"The driver still owes {money_float(remaining):.2f} EGP of this delivery; cannot take {money_float(value):.2f}.")
+        db.add(DeliveryRemittance(sale_id=sale.id, branch_id=sale.branch_id, shift_id=drawer.id, user_id=current_user.id,
+                                  amount=money_float(value), note=(note or "")[:255], idempotency_key=key))
+        # points follow money actually paid, like a debt payment
+        if sale.customer_id:
+            from app.models import Customer
+            cust = db.get(Customer, sale.customer_id)
+            points = int(value // Decimal("20"))
+            if cust is not None and points > 0:
+                cust.loyalty_points = int(cust.loyalty_points or 0) + points
+        log_audit(db, "DELIVERY_REMITTED", "sale", str(sale.id),
+                  f"Invoice {sale.invoice_number}: {money_float(value):.2f} EGP handed over into drawer {drawer.id}", user=current_user)
+        try:
+            db.commit()
+        except Exception:  # noqa: BLE001 - a raced duplicate key is a replay, not an error the cashier should see
+            db.rollback()
+            if key and db.query(DeliveryRemittance).filter(DeliveryRemittance.idempotency_key == key).first():
+                return _serialize_order(db, db.get(Sale, sale_id))
+            raise
+        db.refresh(sale)
         return _serialize_order(db, sale)
 
 

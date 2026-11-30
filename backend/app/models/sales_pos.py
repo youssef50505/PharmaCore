@@ -94,6 +94,7 @@ class Sale(Base):
     delivery_status = Column(String(20), nullable=False, default="", server_default="")  # "" for pickup; assigned/out_for_delivery/delivered/failed/cancelled for delivery
     delivered_at = Column(DateTime, nullable=True)
     delivery_collected = Column(Money, nullable=False, default=0.0, server_default="0")  # cash the driver says he collected from the customer
+    cash_at_door = Column(Boolean, nullable=False, default=False, server_default="0")  # the driver collects this invoice's cash; it is drawer cash only when he remits it
     created_at = Column(DateTime, default=local_now, index=True)
 
     branch = relationship("Branch")
@@ -157,6 +158,24 @@ class SaleItem(Base):
     medicine = relationship("Medicine")
     batch = relationship("MedicineBatch")
     return_items = relationship("SaleReturnItem", back_populates="sale_item")
+
+
+class DeliveryRemittance(Base):
+    """Cash a driver handed over from a delivery he collected at the door. It is the only way that money enters a drawer."""
+    __tablename__ = "delivery_remittances"
+
+    id = Column(Integer, primary_key=True, index=True)
+    sale_id = Column(Integer, ForeignKey("sales.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    shift_id = Column(Integer, nullable=True, index=True)  # the drawer that took the cash (NULL when no drawer was open)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    amount = Column(Money, nullable=False)
+    note = Column(String(255), default="")
+    idempotency_key = Column(String(120), unique=True, nullable=True, index=True)
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    sale = relationship("Sale")
+    user = relationship("User")
 
 
 class DeliveryEvent(Base):

@@ -47,6 +47,7 @@ class SaleCreate(_Base):
     customer_phone: str = ""
     customer_address: str = ""
     order_type: str = "pickup"
+    collect_at_door: bool = False  # delivery order whose cash the driver collects at the door, not at the till
     driver_id: Optional[int] = None
 
 

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.errors import ApiError
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
-from app.models import AuditLog, Branch, CustomerPayment, Expense, Sale, SaleReturn, Shift, SupplierPayment, User
+from app.models import AuditLog, Branch, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift, SupplierPayment, User
 from app.core.permissions import can_see_expected_cash
 from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
@@ -80,6 +80,8 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
     # by_method cash legs of split sales include the change that went back out of the drawer; take the net instead
     cash_sales += sum((split_cash_in(s) - sum((D(p.amount) for p in s.payments if p.method == "cash"), Decimal("0")) for s in sales if is_split(s)), Decimal("0"))
+    # a pay-at-the-door delivery is not cash at the till; the driver's handover is what reaches a drawer
+    cash_sales -= sum((D(s.total_amount) for s in sales if s.cash_at_door and not is_split(s)), Decimal("0"))
 
     eq = db.query(Expense).filter(Expense.created_at >= lo, Expense.created_at < hi, Expense.category != "supplier_payment")
     if branch_id:
@@ -141,7 +143,8 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         return any(sh.branch_id == bid and ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max) for sh in covering_shifts)
 
     cash_sales_out = sum(((split_cash_in(s) if is_split(s) else D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s))
-                          for s in sales if (is_split(s) or s.payment_method in ("cash", "credit")) and not in_shift(s.created_at, s.branch_id)), Decimal("0"))
+                          for s in sales if (is_split(s) or s.payment_method in ("cash", "credit")) and not s.cash_at_door
+                          and not in_shift(s.created_at, s.branch_id)), Decimal("0"))
     cash_exp_out = sum((D(e.amount) for e in expenses if e.payment_method == "cash" and not in_shift(e.created_at, e.branch_id)), Decimal("0"))
 
     dcq = db.query(CustomerPayment).filter(CustomerPayment.created_at >= lo, CustomerPayment.created_at < hi)
@@ -150,7 +153,11 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     debt_rows = dcq.all()
     debt_total = sum((D(p.amount) for p in debt_rows), Decimal("0"))
     debt_cash = sum((D(p.amount) for p in debt_rows if p.method == "cash"), Decimal("0"))
-    net_cash_recorded = cash_sales + debt_cash - refunds_cash - expenses_cash - supplier_cash
+    rmq = db.query(DeliveryRemittance).filter(DeliveryRemittance.created_at >= lo, DeliveryRemittance.created_at < hi)
+    if branch_id:
+        rmq = rmq.filter(DeliveryRemittance.branch_id == branch_id)
+    remit_cash = sum((D(r.amount) for r in rmq.all()), Decimal("0"))
+    net_cash_recorded = cash_sales + debt_cash + remit_cash - refunds_cash - expenses_cash - supplier_cash
     return {
         "day": day.isoformat(),
         "branch_id": branch_id,
@@ -168,6 +175,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "closed_shifts": len(rows) - open_count, "open_shifts": open_count,
             "expected_cash": money_float(exp_sum), "counted_cash": money_float(cnt_sum), "variance": money_float(var_sum),
             "net_cash_recorded": money_float(net_cash_recorded),
+            "cash_delivery_remittances": money_float(remit_cash),
             "cash_sales_outside_shifts": money_float(cash_sales_out),
             "cash_expenses_outside_shifts": money_float(cash_exp_out),
             "balanced": open_count == 0 and var_sum == 0 and cash_sales_out == 0 and cash_exp_out == 0 and bool(rows),

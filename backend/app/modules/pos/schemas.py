@@ -37,6 +37,12 @@ class DeliveryCompleteIn(BaseModel):
     note: str = Field(default="", max_length=255)
 
 
+class DeliveryRemitIn(BaseModel):
+    """The driver hands over the cash he collected at the door; it enters the drawer that takes it."""
+    amount: float = Field(gt=0, le=1_000_000, allow_inf_nan=False)
+    note: str = Field(default="", max_length=255)
+
+
 class InsuranceCompanyIn(BaseModel):
     name_en: str = Field(min_length=1, max_length=140)
     name_ar: str = Field(default="", max_length=140)

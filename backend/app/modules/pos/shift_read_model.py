@@ -18,8 +18,8 @@ from app.core.permissions import (
     can_see_shift_figures,
 )
 from app.models import (
-    AuditLog, Branch, CashOutRequest, CustomerPayment, Expense, Sale, SaleReturn, Shift, ShiftHandover,
-    SupplierPayment, SystemSetting, User,
+    AuditLog, Branch, CashOutRequest, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift,
+    ShiftHandover, SupplierPayment, SystemSetting, User,
 )
 from app.shared.services import D, money_float, money_round
 
@@ -130,9 +130,11 @@ def shift_figures(db: Session, shift: Shift) -> dict:
                     by_method[p.method] = by_method.get(p.method, Decimal("0")) + amt
             else:
                 by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
-    cash_sales = sum((D(s.total_amount) for s in sales if s.payment_method == "cash" and not is_split(s)), Decimal("0"))
-    cash_sales += sum((credit_down_payment(s) for s in sales), Decimal("0"))
-    cash_sales += sum((split_cash_in(s) for s in sales if is_split(s)), Decimal("0"))
+    # a pay-at-the-door delivery takes no cash at the till: that money arrives later, with the driver's remittance
+    till_sales = [s for s in sales if not s.cash_at_door]
+    cash_sales = sum((D(s.total_amount) for s in till_sales if s.payment_method == "cash" and not is_split(s)), Decimal("0"))
+    cash_sales += sum((credit_down_payment(s) for s in till_sales), Decimal("0"))
+    cash_sales += sum((split_cash_in(s) for s in till_sales if is_split(s)), Decimal("0"))
 
     # cash handed back for refunds during this shift (the sale itself may belong to an earlier shift)
     refund_rows = (
@@ -183,13 +185,17 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     )
     debt_cash = sum((D(p.amount) for p in db.query(CustomerPayment).filter(
         drawer_condition(CustomerPayment, shift, start, end), CustomerPayment.method == "cash").all()), Decimal("0"))
-    expected = money_round(opening + cash_sales + debt_cash - refunds_cash - expenses_cash - supplier_cash)
+    # cash the driver handed over from deliveries he collected at the door (the invoice itself was not drawer cash)
+    remit_cash = sum((D(r.amount) for r in db.query(DeliveryRemittance).filter(
+        drawer_condition(DeliveryRemittance, shift, start, end)).all()), Decimal("0"))
+    expected = money_round(opening + cash_sales + debt_cash + remit_cash - refunds_cash - expenses_cash - supplier_cash)
     return {
         "invoices": sum(1 for s in sales if s.status == "completed"),
         "sales_total": money_float(sum(by_method.values(), Decimal("0"))),
         "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(by_method.items())],
         "cash_sales": money_float(cash_sales),
         "cash_debt_collections": money_float(debt_cash),
+        "cash_delivery_remittances": money_float(remit_cash),
         "cash_refunds": money_float(refunds_cash),
         "returns_total": money_float(returns_total),
         "cash_expenses": money_float(expenses_cash),
@@ -206,13 +212,16 @@ def figures_by_person(db: Session, shift: Shift) -> list:
 
     def row(uid, sid):
         r = acc.setdefault(uid, {"user_id": uid, "session_ids": set(), "cash_sales": Decimal("0"), "cash_refunds": Decimal("0"),
-                                 "cash_expenses": Decimal("0"), "cash_supplier_payments": Decimal("0")})
+                                 "cash_expenses": Decimal("0"), "cash_supplier_payments": Decimal("0"),
+                                 "cash_delivery_remittances": Decimal("0")})
         if sid:
             r["session_ids"].add(sid)
         return r
 
     for sl in db.query(Sale).filter(drawer_condition(Sale, shift, start, end),
                                     Sale.status.in_(("completed", "refunded"))).all():
+        if sl.cash_at_door:  # collected by the driver: it shows up when he remits it, below
+            continue
         if is_split(sl):
             row(sl.cashier_id, sl.session_id)["cash_sales"] += split_cash_in(sl)
         elif sl.payment_method == "cash":
@@ -244,6 +253,8 @@ def figures_by_person(db: Session, shift: Shift) -> list:
         part = credit_return_cash_part(db, rt)
         if part > 0:
             row(rt.user_id, None)["cash_refunds"] += part
+    for rm in db.query(DeliveryRemittance).filter(drawer_condition(DeliveryRemittance, shift, start, end)).all():
+        row(rm.user_id, None)["cash_delivery_remittances"] += D(rm.amount)
     for p in db.query(SupplierPayment).filter(SupplierPayment.payment_method == "cash", SupplierPayment.paid_at >= start,
                                               SupplierPayment.paid_at <= end,
                                               or_(SupplierPayment.branch_id == shift.branch_id, SupplierPayment.branch_id.is_(None))).all():
@@ -252,11 +263,12 @@ def figures_by_person(db: Session, shift: Shift) -> list:
     users = {u.id: u for u in db.query(User).filter(User.id.in_(list(acc))).all()} if acc else {}
     out = []
     for uid, r in sorted(acc.items()):
-        net = r["cash_sales"] - r["cash_refunds"] - r["cash_expenses"] - r["cash_supplier_payments"]
+        net = r["cash_sales"] + r["cash_delivery_remittances"] - r["cash_refunds"] - r["cash_expenses"] - r["cash_supplier_payments"]
         out.append({"user_id": uid, "name": person_name(users.get(uid)), "session_ids": sorted(r["session_ids"]),
                     "cash_sales": money_float(r["cash_sales"]), "cash_refunds": money_float(r["cash_refunds"]),
                     "cash_expenses": money_float(r["cash_expenses"]),
-                    "cash_supplier_payments": money_float(r["cash_supplier_payments"]), "net": money_float(net)})
+                    "cash_supplier_payments": money_float(r["cash_supplier_payments"]),
+                    "cash_delivery_remittances": money_float(r["cash_delivery_remittances"]), "net": money_float(net)})
     return out
 
 
