@@ -57,3 +57,19 @@ describe('POSTotalsPanel split payment', () => {
     expect(setLegs).toHaveBeenLastCalledWith([three[1], three[2]]);
   });
 });
+
+describe('Arabic-digit split amounts', () => {
+  it('sums, filters and compares legs typed with Arabic-Indic digits', () => {
+    const legs = [
+      { method: 'cash' as const, amount: '٦٠' },
+      { method: 'card' as const, amount: '٤٠٫٥' },
+    ];
+    expect(legsTotal(legs)).toBe(100.5);
+    expect(legsPayload(legs)).toEqual([
+      { method: 'cash', amount: 60 },
+      { method: 'card', amount: 40.5 },
+    ]);
+    expect(largestLegMethod(legs)).toBe('cash');
+    expect(largestLegMethod([legs[1], legs[0]])).toBe('cash');
+  });
+});

@@ -27,6 +27,10 @@ describe('POSCartTable', () => {
     expect(p.setPart).toHaveBeenCalledWith('a', 'boxes', 3);
     fireEvent.change(document.querySelector('input[data-c="3"]') as HTMLInputElement, { target: { value: '5' } });
     expect(p.setLineDiscount).toHaveBeenCalledWith('a', 5);
+    fireEvent.change(qty, { target: { value: '٣' } });
+    expect(p.setPart).toHaveBeenCalledWith('a', 'boxes', 3);
+    fireEvent.change(qty, { target: { value: 'abc' } });
+    expect(p.setPart).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getAllByRole('button')[0]);
     expect(p.onAlternatives).toHaveBeenCalledWith('a', 7);
     fireEvent.click(screen.getAllByRole('button')[1]);

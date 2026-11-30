@@ -31,7 +31,7 @@ export const rxPayload = (cart: CartLine[], rx: Record<number, RxCapture>) => {
 
 /** Prescription details for each narcotic or psychotropic line. The till will not complete the sale until every one is filled. */
 export const POSControlledCapture: React.FC<{ cart: CartLine[]; rx: Record<number, RxCapture>; setRx: (v: Record<number, RxCapture>) => void }> = ({ cart, rx, setRx }) => {
-  const { pick } = useApp();
+  const { lang, pick } = useApp();
   const meds = controlledMeds(cart);
   if (meds.length === 0) return null;
   const set = (id: number, patch: Partial<RxCapture>) => setRx({ ...rx, [id]: { ...(rx[id] || EMPTY_RX), ...patch } });

@@ -113,7 +113,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
       <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-bold text-slate-900">{L('إيصال البيع', 'Sales Receipt')}</h3>
-          <button type="button" onClick={onClose} className="p-1 rounded-lg hover:bg-slate-100 cursor-pointer">
+          <button onClick={onClose} className="p-1 rounded-lg hover:bg-slate-100 cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -243,16 +243,14 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
             />
           </label>
           <button
-            type="button"
-            onClick={triggerPrint}
+                        onClick={triggerPrint}
             className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Printer className="w-4 h-4" />
             {t('print')}
           </button>
           <button
-            type="button"
-            onClick={() => {
+                        onClick={() => {
               notify(L('اختر "حفظ كـ PDF" من نافذة الطباعة', 'Choose "Save as PDF" in the print window'), 'info' as any);
               triggerPrint();
             }}
@@ -263,8 +261,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           </button>
           {desktop && (
             <button
-              type="button"
-              onClick={handleOpenDrawer}
+                            onClick={handleOpenDrawer}
               disabled={openingDrawer}
               className="px-3 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
             >

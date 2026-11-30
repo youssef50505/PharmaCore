@@ -1,4 +1,5 @@
 import React from 'react';
+import { parseMoney } from '@/shared/lib/countInput';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { formatPct } from '@/shared/i18n/i18n';
@@ -49,8 +50,10 @@ interface Props {
 export const POSTotalsPanel: React.FC<Props> = ({
   cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
 }) => {
-  const { lang, t, money } = useApp();
+  const { lang, t, money, pick } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+  const numOr = (raw: string): number | null => (raw.trim() === '' ? 0 : parseMoney(raw));
+  const onNum = (fn: (v: number) => void) => (e: React.ChangeEvent<HTMLInputElement>) => { const v = numOr(e.target.value); if (v !== null) fn(v); };
   return (
   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
@@ -60,12 +63,11 @@ export const POSTotalsPanel: React.FC<Props> = ({
           <label htmlFor="pos-discount" className="text-[11px] font-semibold text-slate-500">{t('discount')} (EGP) — {L('الحد الأقصى', 'max')} {formatPct(cap, lang)}</label>
           <input
             id="pos-discount"
-            type="number"
-            min={0}
-            step="0.5"
+            type="text"
+            inputMode="decimal"
             value={invoiceDiscount}
             onFocus={(e) => e.target.select()}
-            onChange={(e) => setInvoiceDiscount(Math.max(0, Number(e.target.value)))}
+            onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setInvoiceDiscount(Math.max(0, v)); }}
             className={`w-full mt-1 px-2.5 py-2 rounded-xl border bg-white text-xs ${overCap || overSubtotal ? 'border-rose-400' : 'border-slate-200'}`}
           />
           {(overCap || overSubtotal) && (
@@ -80,11 +82,10 @@ export const POSTotalsPanel: React.FC<Props> = ({
           <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-teal-50 border border-teal-200">
             <span className="text-teal-800 font-semibold">{L(`نقاط الولاء: ${selectedCustomer.loyalty_points}`, `Loyalty: ${selectedCustomer.loyalty_points} pts`)}</span>
             <input
-              type="number"
-              min={0}
-              max={selectedCustomer.loyalty_points}
+              type="text"
+              inputMode="numeric"
               value={redeemPoints}
-              onChange={(e) => setRedeemPoints(Math.min(selectedCustomer.loyalty_points, Math.max(0, Number(e.target.value))))}
+              onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setRedeemPoints(Math.min(selectedCustomer.loyalty_points, Math.max(0, Math.floor(v)))); }}
               className="w-20 px-2 py-1 rounded-lg border border-teal-300 bg-white text-xs"
             />
           </div>
@@ -105,8 +106,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
           {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => (
             <button
               key={pm}
-              type="button"
-              onClick={() => setPaymentMethod(pm)}
+                            onClick={() => setPaymentMethod(pm)}
               className={`py-2 px-2 leading-tight rounded-lg text-[11px] font-bold border transition cursor-pointer whitespace-nowrap truncate ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
             >
               {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
@@ -115,7 +115,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
         </div>}
         {setLegs && legs.length >= 2 && <POSSplitPayments legs={legs} setLegs={setLegs} amountDue={amountDue} />}
         {setLegs && legs.length < 2 && hasCart && (
-          <button type="button" onClick={() => setLegs([{ method: paymentMethod, amount: '' }, { method: paymentMethod === 'cash' ? 'card' : 'cash', amount: '' }])}
+          <button onClick={() => setLegs([{ method: paymentMethod, amount: '' }, { method: paymentMethod === 'cash' ? 'card' : 'cash', amount: '' }])}
             className="text-[11px] font-bold text-teal-700 cursor-pointer">{L('تقسيم الدفع على أكتر من وسيلة', 'Split payment')}</button>
         )}
         {legs.length < 2 && <div>
@@ -123,9 +123,8 @@ export const POSTotalsPanel: React.FC<Props> = ({
           <input
             id="pos-amount-paid"
             ref={paidRef}
-            type="number"
-            min={0}
-            step="0.5"
+            type="text"
+            inputMode="decimal"
             value={amountPaid}
             placeholder={hasCart ? String(amountDue) : ''}
             onChange={(e) => setAmountPaid(e.target.value)}
@@ -135,8 +134,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
           {paymentMethod === 'cash' && hasCart && (
             <div className="flex flex-wrap gap-1 mt-1.5">
               <button
-                type="button"
-                onClick={() => setAmountPaid(String(amountDue))}
+                                onClick={() => setAmountPaid(String(amountDue))}
                 className="px-2 py-0.5 rounded-md bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-[10px] font-bold cursor-pointer"
               >
                 {L('بالضبط', 'Exact')}
@@ -144,8 +142,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
               {[50, 100, 200, 500].map((note) => (
                 <button
                   key={note}
-                  type="button"
-                  onClick={() => setAmountPaid(String(note))}
+                                    onClick={() => setAmountPaid(String(note))}
                   className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold tabular-nums cursor-pointer"
                 >
                   {note}

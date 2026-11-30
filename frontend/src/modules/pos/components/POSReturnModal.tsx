@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { parseMoney } from '@/shared/lib/countInput';
 import { X } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
@@ -64,7 +65,7 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
           <h3 className="font-bold text-slate-900">
             {L('مرتجع فاتورة', 'Return items')} {sale.invoice_number}
           </h3>
-          <button type="button" onClick={onClose} className="p-1 rounded-lg hover:bg-slate-100 cursor-pointer">
+          <button onClick={onClose} className="p-1 rounded-lg hover:bg-slate-100 cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -87,14 +88,14 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
                   </div>
                 </div>
                 <input
-                  type="number"
-                  min={0}
-                  max={left}
+                  type="text"
+                  inputMode="numeric"
                   disabled={left === 0}
                   value={returnQty[it.id] || 0}
                   onChange={(e) => {
-                    const v = Math.max(0, Math.min(left, Number(e.target.value) || 0));
-                    setReturnQty({ ...returnQty, [it.id]: v });
+                    const n = e.target.value.trim() === '' ? 0 : parseMoney(e.target.value);
+                    if (n === null) return;
+                    setReturnQty({ ...returnQty, [it.id]: Math.max(0, Math.min(left, Math.floor(n))) });
                   }}
                   className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-center text-sm"
                 />
@@ -114,15 +115,13 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
           </div>
           <div className="flex gap-2">
             <button
-              type="button"
-              onClick={onClose}
+                            onClick={onClose}
               className="px-4 py-2 rounded-xl text-sm text-slate-600 hover:bg-slate-100 cursor-pointer"
             >
               {L('إلغاء', 'Cancel')}
             </button>
             <button
-              type="button"
-              onClick={submitReturn}
+                            onClick={submitReturn}
               className="px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
             >
               {L('تأكيد المرتجع', 'Confirm return')}

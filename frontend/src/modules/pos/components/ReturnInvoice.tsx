@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { parseMoney } from '@/shared/lib/countInput';
 import { Search, Trash2 } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
@@ -25,15 +26,15 @@ const METHODS: { id: string; en: string; ar: string }[] = [
 /** First thing wrong with the return lines, or null. Checked before the request so the cashier gets a clear message. */
 export function lineProblem(lines: { price: string; batchId: string; batchNumber: string; expiry: string }[]): { ar: string; en: string } | null {
   for (const l of lines) {
-    const price = Number(l.price);
-    if (l.price.trim() === '' || !Number.isFinite(price) || price < 0) return { ar: 'السعر لازم يكون رقم صحيح من صفر أو أكتر', en: 'Price must be a number, zero or more' };
+    const price = parseMoney(l.price);
+    if (price === null || price < 0) return { ar: 'السعر لازم يكون رقم صحيح من صفر أو أكتر', en: 'Price must be a number, zero or more' };
     if (l.batchId === 'new' && (!l.batchNumber.trim() || !l.expiry)) return { ar: 'الباتش الجديد محتاج رقم باتش وتاريخ صلاحية', en: 'A new batch needs a batch number and an expiry date' };
   }
   return null;
 }
 
 export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> = ({ branchId, onDone }) => {
-  const { lang, notify, money, user } = useApp();
+  const { lang, notify, money, user, pick } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   const canPrice = !!user && ['admin', 'shift_manager', 'pharmacist'].includes(user.role);
 
@@ -73,7 +74,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> 
   };
 
   const change = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, k) => (k === i ? { ...l, ...patch } : l)));
-  const total = lines.reduce((s, l) => s + (Number(l.price) || 0) * l.qty, 0);
+  const total = lines.reduce((s, l) => s + (parseMoney(l.price) ?? 0) * l.qty, 0);
 
   const submit = async () => {
     if (!lines.length) { notify(L('ضيف صنف للمرتجع', 'Add an item to return'), 'error'); return; }
@@ -85,7 +86,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> 
         medicine_id: l.med.id,
         quantity: l.qty,
         unit: l.unit,
-        unit_price: Number(l.price),
+        unit_price: parseMoney(l.price) ?? 0,
         ...(l.batchId === 'new' ? { batch_number: l.batchNumber, expiry_date: l.expiry || undefined } : { batch_id: Number(l.batchId) }),
       }));
       const res = await apiRequest('/api/returns', {
@@ -166,11 +167,11 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> 
                   </select>
                 </td>
                 <td className="px-3 py-2">
-                  <input type="number" min={1} value={l.qty} onChange={(e) => change(i, { qty: Math.max(1, Math.floor(Number(e.target.value)) || 1) })} className="w-16 border border-slate-300 rounded-lg px-2 py-1 text-center" />
+                  <input type="text" inputMode="numeric" aria-label={L('الكمية', 'Quantity')} value={l.qty} onChange={(e) => { const v = parseMoney(e.target.value); if (e.target.value.trim() === '' || v !== null) change(i, { qty: Math.max(1, Math.floor(v ?? 0) || 1) }); }} className="w-16 border border-slate-300 rounded-lg px-2 py-1 text-center" />
                 </td>
                 <td className="px-3 py-2">
                   <input
-                    type="number" min={0} step="0.01" value={l.price} disabled={!canPrice}
+                    type="text" inputMode="decimal" aria-label={L('السعر', 'Price')} value={l.price} disabled={!canPrice}
                     title={canPrice ? '' : L('تعديل السعر للصيدلي أو المدير بس', 'Only the pharmacist or owner can change the price')}
                     onChange={(e) => change(i, { price: e.target.value })}
                     className="w-24 border border-slate-300 rounded-lg px-2 py-1 disabled:bg-slate-100 disabled:text-slate-500"
@@ -190,7 +191,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> 
                     </div>
                   )}
                 </td>
-                <td className="px-3 py-2 text-end font-bold">{money((Number(l.price) || 0) * l.qty)}</td>
+                <td className="px-3 py-2 text-end font-bold">{money((parseMoney(l.price) ?? 0) * l.qty)}</td>
                 <td className="px-3 py-2 text-end">
                   <button onClick={() => setLines(lines.filter((_, k) => k !== i))} className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer"><Trash2 className="w-4 h-4" /></button>
                 </td>

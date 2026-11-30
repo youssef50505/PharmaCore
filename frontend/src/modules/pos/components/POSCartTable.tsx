@@ -3,7 +3,8 @@ import { ArrowLeftRight, Trash2 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { MedImage } from '@/shared/ui/MedImage';
-import { expiryHint, DEFAULT_NEAR_EXPIRY_DAYS } from '@/modules/pos/lib/expiryHint';
+import { parseMoney } from '@/shared/lib/countInput';
+import { expiryHint, expiryText, DEFAULT_NEAR_EXPIRY_DAYS } from '@/modules/pos/lib/expiryHint';
 import { lineGross, lineTabs, poolTablets, stripsOk, tabletsOk, tabsPerBox, unitPrice } from '@/modules/pos/lib/posMath';
 
 export interface CartLine {
@@ -30,13 +31,16 @@ interface Props {
   nearExpiryDays?: number;
 }
 
-const expiryText = (m: MedicineItem) => (m.nearest_expiry ? m.nearest_expiry.slice(0, 7) : '-');
 
 /** The invoice lines grid: quantity (box/strip/tablet), discount, batch and stock per line. Pure view: cart state lives in POSPage. */
 export const POSCartTable: React.FC<Props> = ({
   cart, searchOpen, insertAt, selRow, setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, nearExpiryDays = DEFAULT_NEAR_EXPIRY_DAYS,
 }) => {
-  const { lang, t, pick, money } = useApp();
+  // Typed digits may be Arabic-Indic; '' means zero (same as the old number inputs).
+  const numOr = (raw: string): number | null => (raw.trim() === '' ? 0 : parseMoney(raw));
+  const onNum = (fn: (v: number) => void) => (e: React.ChangeEvent<HTMLInputElement>) => { const v = numOr(e.target.value); if (v !== null) fn(v); };
+
+  const { lang, t, money, pick } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   return (
     <div className="overflow-x-auto min-h-[96px] [@media(min-height:900px)]:min-h-[180px] max-h-[36vh] xl:max-h-[42vh] overflow-y-auto">
@@ -84,13 +88,12 @@ export const POSCartTable: React.FC<Props> = ({
               </td>
               <td className="px-2 py-1.5 text-center">
                 <input
-                  type="number"
-                  min={0}
-                  
+                  type="text"
+                  inputMode="numeric"
                   aria-label={`${pick(line.medicine.name_en, line.medicine.name_ar)} - ${L('العلب', 'boxes')}`}
                   value={line.boxes}
                   onFocus={(e) => e.target.select()}
-                  onChange={(e) => setPart(line.lid, 'boxes', Number(e.target.value))}
+                  onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'boxes', v); }}
                   {...(idx === cart.length - 1 && !stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
                   data-r={idx} data-c={0} onKeyDown={(e) => navCell(e, idx)}
                   className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
@@ -98,14 +101,13 @@ export const POSCartTable: React.FC<Props> = ({
               </td>
               <td className="px-2 py-1.5 text-center">
                 <input
-                  type="number"
-                  min={0}
-                  max={Math.max(1, line.medicine.strips_per_box || 1)}
+                  type="text"
+                  inputMode="numeric"
                   disabled={!stripsOk(line.medicine)}
                   aria-label={`${pick(line.medicine.name_en, line.medicine.name_ar)} - ${L('الشرائط', 'strips')}`}
                   value={line.strips}
                   onFocus={(e) => e.target.select()}
-                  onChange={(e) => setPart(line.lid, 'strips', Number(e.target.value))}
+                  onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'strips', v); }}
                   {...(idx === cart.length - 1 && stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
                   data-r={idx} data-c={1} onKeyDown={(e) => navCell(e, idx)}
                   className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
@@ -113,13 +115,13 @@ export const POSCartTable: React.FC<Props> = ({
               </td>
               <td className="px-2 py-1.5 text-center">
                 <input
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
                   disabled={!tabletsOk(line.medicine)}
                   aria-label={`${pick(line.medicine.name_en, line.medicine.name_ar)} - ${L('الأقراص', 'tabs')}`}
                   value={line.tabs}
                   onFocus={(e) => e.target.select()}
-                  onChange={(e) => setPart(line.lid, 'tabs', Number(e.target.value))}
+                  onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'tabs', v); }}
                   data-r={idx} data-c={2} onKeyDown={(e) => navCell(e, idx)}
                   className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
                 />
@@ -128,25 +130,22 @@ export const POSCartTable: React.FC<Props> = ({
               <td className="px-2 py-1.5 text-center">
                 <div className="flex items-center justify-center gap-1">
                   <input
-                    type="number"
-                    min={0}
-                    step="0.5"
+                    type="text"
+                    inputMode="decimal"
                     title={L('خصم بالقيمة', 'Discount (EGP)')}
                     value={line.discount}
                     onFocus={(e) => e.target.select()}
-                    onChange={(e) => setLineDiscount(line.lid, Number(e.target.value))}
+                    onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setLineDiscount(line.lid, v); }}
                     data-r={idx} data-c={3} onKeyDown={(e) => navCell(e, idx)}
                     className="w-16 text-center py-1 rounded-lg border border-slate-300"
                   />
                   <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    step="0.5"
+                    type="text"
+                    inputMode="decimal"
                     title={L('خصم %', 'Discount %')}
                     value={lineGross(line) > 0 ? Number(((line.discount / lineGross(line)) * 100).toFixed(1)) : 0}
                     onFocus={(e) => e.target.select()}
-                    onChange={(e) => setLineDiscountPct(line.lid, Number(e.target.value))}
+                    onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setLineDiscountPct(line.lid, v); }}
                     data-r={idx} data-c={4} onKeyDown={(e) => navCell(e, idx)}
                     className="w-14 text-center py-1 rounded-lg border border-slate-300"
                   />
@@ -166,14 +165,13 @@ export const POSCartTable: React.FC<Props> = ({
               <td className="px-2 py-1.5 text-center">
                 <div className="inline-flex items-center gap-1">
                   <button
-                    type="button"
-                    title={L('البدائل بالمادة الفعالة', 'Alternatives')}
+                                        title={L('البدائل بالمادة الفعالة', 'Alternatives')}
                     onClick={(e) => { e.stopPropagation(); onAlternatives(line.lid, line.medicine.id); }}
                     className="p-1 text-slate-400 hover:text-teal-700 cursor-pointer"
                   >
                     <ArrowLeftRight className="w-4 h-4" />
                   </button>
-                  <button type="button" onClick={(e) => { e.stopPropagation(); removeLine(line.lid); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer">
+                  <button onClick={(e) => { e.stopPropagation(); removeLine(line.lid); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>

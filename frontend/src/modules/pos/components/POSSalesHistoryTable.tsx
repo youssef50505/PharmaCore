@@ -91,8 +91,7 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
                   <td className="px-4 py-3 text-end">
                     <div className="inline-flex items-center gap-1.5">
                       <button
-                        type="button"
-                        onClick={() => onViewReceipt(s)}
+                                                onClick={() => onViewReceipt(s)}
                         className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
                         title={viewLabel}
                         aria-label={viewLabel}
@@ -100,8 +99,7 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
                         <Printer className="w-4 h-4" />
                       </button>
                       <button
-                        type="button"
-                        onClick={() => (onDownloadPdf ? onDownloadPdf(s) : onViewReceipt(s))}
+                                                onClick={() => (onDownloadPdf ? onDownloadPdf(s) : onViewReceipt(s))}
                         className="p-1.5 rounded-lg hover:bg-teal-50 text-teal-700 cursor-pointer"
                         title={pdfLabel}
                         aria-label={pdfLabel}
@@ -110,8 +108,7 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
                       </button>
                       {s.status === 'completed' && canReturn && (
                         <button
-                          type="button"
-                          onClick={() => onReturn(s)}
+                                                    onClick={() => onReturn(s)}
                           className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer"
                           title={returnLabel}
                           aria-label={returnLabel}

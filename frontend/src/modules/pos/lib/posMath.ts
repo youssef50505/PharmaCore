@@ -1,4 +1,5 @@
 import { MedicineItem } from '@/shared/types';
+import { parseMoney } from '@/shared/lib/countInput';
 
 // Pure money and unit maths of the POS screen. No React, no state: everything here is unit tested.
 
@@ -64,7 +65,7 @@ export function computeTotals(cart: PosLine[], i: TotalsInput) {
   const customerPart = Math.max(0, fixed2(totalDue - Math.min(i.insuranceShare ?? 0, totalDue)));
   const walletFee = i.paymentMethod === 'wallet' && hasCart ? Math.round(customerPart * WALLET_FEE_PCT) / 100 : 0;
   const amountDue = fixed2(customerPart + walletFee);
-  const paidNum = i.amountPaid === '' ? amountDue : Number(i.amountPaid);
+  const paidNum = i.amountPaid.trim() === '' ? amountDue : (parseMoney(i.amountPaid) ?? amountDue);
   const diff = fixed2(paidNum - amountDue);
   const changeDue = hasCart ? Math.max(0, diff) : 0;
   const underpaid = hasCart && diff < 0;

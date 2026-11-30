@@ -18,7 +18,7 @@ export const estimateShare = (total: number, p: { pct: number; limit: number | n
 
 /** Active, in-date policies of the chosen customer. Empty for walk-in customers. */
 export function useEligiblePolicies(customerId: number | ''): EligiblePolicy[] {
-  const { pick } = useApp();
+  const { lang, pick } = useApp();
   const [rows, setRows] = useState<EligiblePolicy[]>([]);
   useEffect(() => {
     if (!customerId) { setRows([]); return; }

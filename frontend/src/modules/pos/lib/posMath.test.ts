@@ -131,3 +131,17 @@ describe('insured totals', () => {
     expect(t.walletFee).toBe(Math.round(20 * WALLET_FEE_PCT) / 100);
   });
 });
+
+describe('Arabic-digit paid amount', () => {
+  it('treats ١٠٠ as 100 and gives change', () => {
+    const t = computeTotals([line()], { invoiceDiscount: 0, redeemPoints: 0, cap: 10, paymentMethod: 'cash', amountPaid: '١٢٠' });
+    expect(t.paidNum).toBe(120);
+    expect(t.changeDue).toBe(20);
+    expect(t.underpaid).toBe(false);
+  });
+  it('keeps exact-payment behavior for empty or unreadable input instead of NaN', () => {
+    const t = computeTotals([line()], { invoiceDiscount: 0, redeemPoints: 0, cap: 10, paymentMethod: 'cash', amountPaid: 'xyz' });
+    expect(t.paidNum).toBe(t.amountDue);
+    expect(t.changeDue).toBe(0);
+  });
+});

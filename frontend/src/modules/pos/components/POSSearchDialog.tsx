@@ -18,18 +18,17 @@ interface Props {
   nearExpiryDays?: number;
 }
 
-import { expiryHint, DEFAULT_NEAR_EXPIRY_DAYS } from '@/modules/pos/lib/expiryHint';
+import { expiryHint, expiryText, DEFAULT_NEAR_EXPIRY_DAYS } from '@/modules/pos/lib/expiryHint';
 
-const expiryText = (m: MedicineItem) => (m.nearest_expiry ? m.nearest_expiry.slice(0, 7) : '-');
 
 /** Medicine search dialog (F2 or "/"): scan or type, arrows to move, Enter to add, Esc to close. Rendered only while open. */
 export const POSSearchDialog: React.FC<Props> = ({
   search, onSearchChange, filteredMeds, hi, inputRef, onKeyDown, onPick, onAlternatives, onLogShortage, onClose, nearExpiryDays = DEFAULT_NEAR_EXPIRY_DAYS,
 }) => {
-  const { lang, t, pick, money } = useApp();
+  const { lang, t, money, pick } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-start justify-center p-4 pt-16" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-slate-900/50 flex items-start justify-center p-4 pt-16" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
         <div className="p-3 border-b border-slate-100 relative">
           <ScanBarcode className="w-5 h-5 text-teal-700 absolute start-6 top-6" />
@@ -50,8 +49,7 @@ export const POSSearchDialog: React.FC<Props> = ({
             <div className="text-center py-8 space-y-2.5">
               <div className="text-xs text-slate-400">{L('مفيش نتائج', 'No results')}</div>
               <button
-                type="button"
-                onClick={() => onLogShortage(search.trim(), null)}
+                                onClick={() => onLogShortage(search.trim(), null)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
               >
                 <ClipboardList className="w-3.5 h-3.5" />
@@ -69,8 +67,7 @@ export const POSSearchDialog: React.FC<Props> = ({
                 className={`flex items-center gap-2 px-3 py-2 ${active ? 'bg-teal-50' : 'bg-white hover:bg-slate-50'}`}
               >
                 <button
-                  type="button"
-                  disabled={out}
+                                    disabled={out}
                   onClick={() => onPick(med)}
                   className={`flex-1 min-w-0 flex items-center gap-3 text-start ${out ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'}`}
                 >
@@ -85,8 +82,7 @@ export const POSSearchDialog: React.FC<Props> = ({
                   </div>
                 </button>
                 <button
-                  type="button"
-                  onClick={() => onAlternatives(med.id)}
+                                    onClick={() => onAlternatives(med.id)}
                   title={L('البدائل بالمادة الفعالة', 'Smart alternatives')}
                   className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-[11px] font-bold cursor-pointer"
                 >
@@ -95,8 +91,7 @@ export const POSSearchDialog: React.FC<Props> = ({
                 </button>
                 {out && (
                   <button
-                    type="button"
-                    onClick={() => onLogShortage(pick(med.name_en, med.name_ar), med.id)}
+                                        onClick={() => onLogShortage(pick(med.name_en, med.name_ar), med.id)}
                     title={L('تسجيل ناقص', 'Log shortage')}
                     className="shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold cursor-pointer"
                   >

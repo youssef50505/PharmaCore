@@ -44,7 +44,7 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     const labels = Array.from(batch.options).map((o) => o.textContent);
     expect(labels.some((t) => /OTHER-BRANCH/.test(t || ''))).toBe(false);
     expect(labels.some((t) => /EXPIRED/.test(t || ''))).toBe(false);
-    const [qty] = screen.getAllByRole('spinbutton');
+    const qty = screen.getByLabelText(/Quantity|الكمية/);
     fireEvent.change(qty, { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -69,7 +69,7 @@ describe('ReturnInvoice (money out of the drawer)', () => {
   it('only pharmacist/owner roles can edit the refund price; a cashier gets a locked field', async () => {
     setup('assistant');
     await addPanadol();
-    const price = screen.getAllByRole('spinbutton')[1] as HTMLInputElement;
+    const price = screen.getByLabelText(/Price|السعر/) as HTMLInputElement;
     expect(price).toBeDisabled();
     expect(price.value).toBe('30');
   });
@@ -77,12 +77,13 @@ describe('ReturnInvoice (money out of the drawer)', () => {
   it('shows the refund total as price x quantity and never lets quantity drop below 1', async () => {
     setup('pharmacist');
     await addPanadol();
-    const [qty, price] = screen.getAllByRole('spinbutton') as HTMLInputElement[];
+    const qty = screen.getByLabelText(/Quantity|الكمية/) as HTMLInputElement;
+    const price = screen.getByLabelText(/Price|السعر/) as HTMLInputElement;
     fireEvent.change(price, { target: { value: '12.5' } });
     fireEvent.change(qty, { target: { value: '3' } });
     await waitFor(() => expect(screen.getAllByText(/37\.5/).length).toBeGreaterThan(0)); // 12.5 x 3
     fireEvent.change(qty, { target: { value: '0' } });
-    expect((screen.getAllByRole('spinbutton')[0] as HTMLInputElement).value).toBe('1'); // quantity never drops below 1
+    expect((screen.getByLabelText(/Quantity|الكمية/) as HTMLInputElement).value).toBe('1'); // quantity never drops below 1
     expect(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ })).not.toBeDisabled();
   });
 
@@ -93,7 +94,7 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
     await waitFor(() => expect(posts).toHaveLength(1));
     await waitFor(() => expect(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ })).not.toBeDisabled());
-    expect(screen.getAllByRole('spinbutton').length).toBe(2); // line still there
+    expect(screen.getByLabelText(/Quantity|الكمية/)).toBeInTheDocument(); // line still there
   });
 });
 

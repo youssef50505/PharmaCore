@@ -14,3 +14,6 @@ export function expiryHint(expiry: string | null | undefined, nearDays: number, 
 }
 
 export const DEFAULT_NEAR_EXPIRY_DAYS = 60;
+
+/** Batch expiry shown as YYYY-MM. */
+export const expiryText = (m: { nearest_expiry?: string | null }) => (m.nearest_expiry ? m.nearest_expiry.slice(0, 7) : '-');
