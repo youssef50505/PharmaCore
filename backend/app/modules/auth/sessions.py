@@ -71,7 +71,11 @@ def open_session(db: Session, user: User, device_id: str = "default", reason: st
     branch_id = user.branch_id
     if not branch_id:
         from app.models import Branch
-        branch_id = db.query(Branch.id).first()[0]
+        row = db.query(Branch.id).first()
+        if row is None:
+            from app.core.errors import ApiError
+            raise ApiError(409, "setup_incomplete", "No branch exists yet. Finish the setup first, then sign in.")
+        branch_id = row[0]
     s = WorkSession(user_id=user.id, branch_id=branch_id, device_id=device_id or "default", started_at=now,
                     last_activity_at=now, status="open", start_reason=reason)
     db.add(s)
