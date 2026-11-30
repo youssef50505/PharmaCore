@@ -5,6 +5,7 @@ import {
   DEFAULT_UPDATE_FEED_URL,
   DesktopUpdater,
   parseLatestYml,
+  safeReleaseUrl,
 } from '../src/updater/autoUpdater';
 
 const require = createRequire(import.meta.url);
@@ -125,5 +126,20 @@ describe('release configuration', () => {
     const pkg = require('../package.json');
     expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/);
     expect(pkg.build).toBeUndefined();
+  });
+});
+
+describe('safeReleaseUrl', () => {
+  it('keeps plain web addresses', () => {
+    expect(safeReleaseUrl('https://github.com/youssef50505/PharmaCore/releases/tag/v2.0.0')).toBe(
+      'https://github.com/youssef50505/PharmaCore/releases/tag/v2.0.0',
+    );
+  });
+
+  it('drops anything the operating system could launch or that embeds credentials', () => {
+    for (const bad of ['file:///C:/Windows/System32/calc.exe', 'smb://host/share', 'ms-msdt:/id', 'javascript:alert(1)', 'https://u:p@example.com/', 'not a url', '']) {
+      expect(safeReleaseUrl(bad)).toBeUndefined();
+    }
+    expect(safeReleaseUrl(undefined)).toBeUndefined();
   });
 });
