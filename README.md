@@ -1,5 +1,7 @@
 # PharmaCore
 
+[![CI](https://github.com/youssef50505/PharmaCore/actions/workflows/ci.yml/badge.svg)](https://github.com/youssef50505/PharmaCore/actions/workflows/ci.yml) [![CodeQL](https://github.com/youssef50505/PharmaCore/actions/workflows/codeql.yml/badge.svg)](https://github.com/youssef50505/PharmaCore/actions/workflows/codeql.yml) [![Release](https://img.shields.io/github/v/release/youssef50505/PharmaCore)](https://github.com/youssef50505/PharmaCore/releases/latest)
+
 نظام إدارة صيدلية كامل، بالعربي (RTL) والإنجليزي، بالجنيه المصري.
 A full pharmacy management system, bilingual (Arabic RTL / English LTR), priced in EGP.
 
