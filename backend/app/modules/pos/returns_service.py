@@ -28,6 +28,7 @@ from app.core.permissions import can_see_expected_cash, has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import D, money_float, money_round, restore_tablets, tablets_per_box
+from app.modules.pos import insurance_service
 from app.modules.pos.shift_read_model import cash_out_threshold, credit_debt_part
 
 # admin, shift manager (counts as pharmacist), pharmacist and assistant (counts as cashier)
@@ -155,12 +156,15 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         plan = _plan_sale_refund(db, sale, wanted)
 
         refund_total = sum((a for _, _, a in plan), Decimal("0"))
+        refunded_before = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
+        company_part = insurance_service.reverse_for_return(sale, refund_total, refunded_before)  # the insurer's share of this refund
         ret = SaleReturn(
             sale_id=sale.id,
             branch_id=sale.branch_id,
             user_id=current_user.id,
             refund_method=sale.payment_method or "cash",
             refund_amount=money_float(refund_total),
+            company_part=money_float(company_part),
             reason=(payload.reason or "")[:255],
         )
         db.add(ret)

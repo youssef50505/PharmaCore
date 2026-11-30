@@ -47,8 +47,8 @@ class RoleMatrixTests(unittest.TestCase):
         self.assertIn("security", admin["pages"])
         self.assertTrue(admin["see_profit"])
         self.assertTrue(admin["manage_staff"])
-        # delivery sees only dashboard + hours
-        self.assertEqual(sorted(roles["delivery"]["pages"]), ["dashboard", "hours"])
+        # delivery sees only dashboard, hours and the delivery queue
+        self.assertEqual(sorted(roles["delivery"]["pages"]), ["dashboard", "delivery", "hours"])
         self.assertFalse(roles["delivery"]["finance"])
         # assistant cannot see profit by default
         self.assertFalse(roles["assistant"]["see_profit"])

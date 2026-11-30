@@ -20,6 +20,7 @@ from app.models import (
     Notification,
     Sale,
     SaleItem,
+    SaleClaim,
     SalePayment,
     Shift,
     SaleReturn,
@@ -47,7 +48,7 @@ from app.shared.services import (
 )
 from app.core.errors import ApiError
 from app.modules.eptts import service as eptts_service
-from app.modules.pos import returns_service
+from app.modules.pos import insurance_service, returns_service
 
 
 SALE_PAYMENT_METHODS = ("cash", "card", "instapay", "wallet", "credit")
@@ -91,6 +92,7 @@ def serialize_sale(sale: Sale) -> dict:
              "prescriber_license": d.prescriber_license or ""}
             for d in sale.controlled_dispensing
         ],
+        "insurance": insurance_service.sale_view(sale.claim),
         "delivery_status": sale.delivery_status or "",
         "delivered_at": sale.delivered_at.isoformat() if sale.delivered_at else None,
         "delivery_collected": sale.delivery_collected or 0.0,
@@ -290,6 +292,16 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         taxable = max(Decimal("0"), net_subtotal - total_invoice_discount)
         tax_amount = money_round(taxable * (D(payload.tax_rate) / Decimal("100")))
         total_amount = money_round(taxable + tax_amount)
+        claim_plan = None
+        if payload.insurance_policy_id:
+            if payload.payment_method == "credit":
+                raise ApiError(400, "insurance_credit_unsupported", "An insured sale cannot also be a credit sale.")
+            claim_plan = insurance_service.plan_claim(db, customer.id if customer else None, payload.insurance_policy_id, total_amount)
+            # the customer's own tender(s) stay as sent; the company's share is one more leg, so drawer cash counts only what was handed over
+            own_legs = split_legs if split_legs is not None else [(payload.payment_method, money_round(D(payload.amount_paid)))]
+            split_legs = [leg for leg in own_legs if leg[1] > 0]
+            if claim_plan["company_share"] > 0:
+                split_legs.append(("insurance", claim_plan["company_share"]))
         if split_legs is not None:
             paid_dec = money_round(sum((amt for _, amt in split_legs), Decimal("0")))
             wallet_present = any(m == "wallet" for m, _ in split_legs)
@@ -304,7 +316,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 fee_pct = Decimal(str(settings.get("wallet_fee_pct", "1") or "0"))
             except Exception:
                 fee_pct = Decimal("1")
-            wallet_fee = money_round(total_amount * fee_pct / Decimal("100"))
+            wallet_fee = money_round((total_amount - (claim_plan["company_share"] if claim_plan else Decimal("0"))) * fee_pct / Decimal("100"))
         amount_due = total_amount + wallet_fee
 
         # split tenders must cover the bill in full; only a standalone credit sale may be paid in part
@@ -313,6 +325,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
 
         # the legacy payment_method stays meaningful for old reports: the largest leg of a split
         eff_method = payload.payment_method if split_legs is None else max(split_legs, key=lambda leg: leg[1])[0]
+        if claim_plan:  # a return refunds the customer the way they paid, never to the insurer
+            own = [leg for leg in split_legs if leg[0] != "insurance"]
+            eff_method = max(own, key=lambda leg: leg[1])[0] if own else "insurance"
 
         change_amount = max(Decimal("0"), money_round(paid_dec - amount_due))
 
@@ -390,6 +405,10 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             log_audit(db, "CONTROLLED_DISPENSED", "sale", str(sale.id),
                       f"{controlled_meds[mid].name_en} ({controlled_meds[mid].controlled_class}) prescription {entry.prescription_no.strip()}",
                       user=current_user, severity="warning")
+
+        if claim_plan:
+            db.flush()
+            insurance_service.record_claim(db, sale, claim_plan)
 
         # a delivery order starts its lifecycle assigned to the driver chosen at the register
         if order_type == "delivery" and driver is not None:
@@ -583,6 +602,8 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
             raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's invoice is not visible to staff
         if owner:
             returns_service.require_open_shift(db, owner[0])
+        if db.query(SaleClaim.id).filter(SaleClaim.sale_id == sale_id).first():
+            raise ApiError(400, "insured_sale_use_returns", "This invoice is billed to an insurer. Use a return so the company share is reversed too.")
         if db.query(SaleReturn.id).filter(SaleReturn.sale_id == sale_id).first():
             raise ApiError(400, "sale_has_returns", "This invoice already has returns. Use a return for the rest.")
         # Atomic compare-and-swap prevents concurrent double-refund stock inflation!

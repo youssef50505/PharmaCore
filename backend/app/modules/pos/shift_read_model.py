@@ -135,13 +135,15 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     returns = db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id,
                                           SaleReturn.created_at >= start, SaleReturn.created_at <= end).all()
     returns_total = sum((D(r.refund_amount) for r in returns), Decimal("0"))
-    refunds_cash += sum((D(r.refund_amount) for r in returns if r.refund_method == "cash"), Decimal("0"))
+    refunds_cash += sum((D(r.refund_amount) - D(r.company_part or 0) for r in returns if r.refund_method == "cash"), Decimal("0"))
     refunds_cash += sum((credit_return_cash_part(db, r) for r in returns), Decimal("0"))
     # the sales total of this shift is net of returns on its own invoices that are still open
     shift_sale_ids = {s.id for s in sales if s.status == "completed"}
     for r in returns:
         if r.sale_id is None or r.sale_id in shift_sale_ids:
-            by_method[r.refund_method] = by_method.get(r.refund_method, Decimal("0")) - D(r.refund_amount)
+            by_method[r.refund_method] = by_method.get(r.refund_method, Decimal("0")) - (D(r.refund_amount) - D(r.company_part or 0))
+            if D(r.company_part or 0) > 0:  # the insurer's part of the refund comes off the insurance rail, not the drawer
+                by_method["insurance"] = by_method.get("insurance", Decimal("0")) - D(r.company_part)
 
     expenses_cash = sum(
         (D(e.amount) for e in db.query(Expense).filter(
@@ -208,7 +210,7 @@ def figures_by_person(db: Session, shift: Shift) -> list:
             row(e.recorded_by, e.session_id)["cash_expenses"] += D(e.amount)
     for rt in db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "cash",
                                           SaleReturn.created_at >= start, SaleReturn.created_at <= end).all():
-        row(rt.user_id, None)["cash_refunds"] += D(rt.refund_amount)
+        row(rt.user_id, None)["cash_refunds"] += D(rt.refund_amount) - D(rt.company_part or 0)
     for rt in db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "credit",
                                           SaleReturn.created_at >= start, SaleReturn.created_at <= end).all():
         part = credit_return_cash_part(db, rt)
