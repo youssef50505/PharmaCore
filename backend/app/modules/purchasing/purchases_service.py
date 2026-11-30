@@ -3,6 +3,7 @@
 from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
+from fastapi import Response
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.database import WRITE_LOCK
@@ -120,19 +121,39 @@ def payables_aging(db: Session, current_user: User):
     }
 
 
-def list_purchase_orders(branch_id: Optional[int], db: Session, current_user: User):
-    q = (
-        db.query(PurchaseOrder)
-        .options(
+DEFAULT_PO_PAGE = 200
+
+
+def list_purchase_orders(
+    branch_id: Optional[int],
+    db: Session,
+    current_user: User,
+    response: Optional[Response] = None,
+    limit: int = DEFAULT_PO_PAGE,
+    offset: int = 0,
+    status: str = "",
+):
+    """Newest first, one page at a time; the full match count goes in the X-Total-Count header.
+    `status` is an optional comma list (e.g. "pending,partial")."""
+    q = db.query(PurchaseOrder)
+    if branch_id:
+        q = q.filter(PurchaseOrder.branch_id == branch_id)
+    wanted = [x.strip() for x in status.split(",") if x.strip()]
+    if wanted:
+        q = q.filter(PurchaseOrder.status.in_(wanted))
+    if response is not None:
+        response.headers["X-Total-Count"] = str(q.order_by(None).count())
+    orders = (
+        q.options(
             joinedload(PurchaseOrder.supplier),
             joinedload(PurchaseOrder.branch),
             joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.medicine),
         )
-        .order_by(PurchaseOrder.created_at.desc())
+        .order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
+        .limit(limit)
+        .offset(offset)
+        .all()
     )
-    if branch_id:
-        q = q.filter(PurchaseOrder.branch_id == branch_id)
-    orders = q.all()
     return [
         {
             "id": po.id,

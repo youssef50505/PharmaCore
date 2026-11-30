@@ -16,6 +16,9 @@ export const SuppliersPage: React.FC = () => {
   const [tab, setTab] = useState<'orders' | 'suppliers' | 'aging'>('orders');
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
+  const [ordersTotal, setOrdersTotal] = useState(0);
+  const [openOrders, setOpenOrders] = useState<any[]>([]);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
 
   const [supModal, setSupModal] = useState(false);
@@ -40,17 +43,39 @@ export const SuppliersPage: React.FC = () => {
   const [receiveScan, setReceiveScan] = useState('');
   const [receiveScanFeedback, setReceiveScanFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
+  const branchQs = selectedBranchId ? `branch_id=${selectedBranchId}&` : '';
   const load = async () => {
-    const [sups, pos, meds, agingData] = await Promise.all([
+    const poMeta: { total?: number } = {};
+    const [sups, pos, open, meds, agingData] = await Promise.all([
       apiRequest<any[]>('/api/suppliers?include_inactive=true'),
-      apiRequest<any[]>(`/api/purchases${selectedBranchId ? `?branch_id=${selectedBranchId}` : ''}`),
+      // newest orders, one page at a time; "load more" below the list fetches the rest
+      apiRequest<any[]>(`/api/purchases?${branchQs}limit=200`, {}, poMeta),
+      // every order that is still open, so the pending KPI is exact even when the list is paged
+      apiRequest<any[]>(`/api/purchases?${branchQs}status=pending,partial&limit=1000`),
       fetchAllMedicines<MedicineItem>(),
       canManage ? apiRequest<any>('/api/purchases/payables-aging').catch(() => null) : Promise.resolve(null),
     ]);
     setSuppliers(sups);
     setOrders(pos);
+    setOrdersTotal(poMeta.total ?? pos.length);
+    setOpenOrders(open);
     setMedicines(meds);
     if (agingData) setAging(agingData);
+  };
+
+  const loadMoreOrders = async () => {
+    setLoadingMore(true);
+    try {
+      const more = await apiRequest<any[]>(`/api/purchases?${branchQs}limit=200&offset=${orders.length}`);
+      setOrders((prev) => {
+        const seen = new Set(prev.map((o) => o.id));
+        return [...prev, ...more.filter((o) => !seen.has(o.id))];
+      });
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setLoadingMore(false);
+    }
   };
 
   useEffect(() => {
@@ -302,10 +327,8 @@ export const SuppliersPage: React.FC = () => {
   };
 
   const totalPayables = suppliers.reduce((sum, s) => sum + Number(s.balance_due || 0), 0);
-  const pendingOrdersCount = orders.filter((o) => o.status !== 'received' && o.status !== 'cancelled').length;
-  const pendingOrdersValue = orders
-    .filter((o) => o.status !== 'received' && o.status !== 'cancelled')
-    .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+  const pendingOrdersCount = openOrders.length;
+  const pendingOrdersValue = openOrders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
 
   return (
     <div className="space-y-5">
@@ -341,7 +364,7 @@ export const SuppliersPage: React.FC = () => {
             {formatNum(suppliers.length, lang)}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
-            {lang === 'ar' ? `${formatNum(orders.length, lang)} أمر شراء مسجل` : `${formatNum(orders.length, lang)} total orders`}
+            {lang === 'ar' ? `${formatNum(ordersTotal, lang)} أمر شراء مسجل` : `${formatNum(ordersTotal, lang)} total orders`}
           </div>
         </div>
       </div>
@@ -352,7 +375,7 @@ export const SuppliersPage: React.FC = () => {
             onClick={() => setTab('orders')}
             className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'orders' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
           >
-            {lang === 'ar' ? 'أوامر الشراء' : 'Purchase Orders'} ({formatNum(orders.length, lang)})
+            {lang === 'ar' ? 'أوامر الشراء' : 'Purchase Orders'} ({formatNum(ordersTotal, lang)})
           </button>
           <button
             onClick={() => setTab('suppliers')}
@@ -455,6 +478,23 @@ export const SuppliersPage: React.FC = () => {
               </div>
             </div>
           ))}
+          {ordersTotal > orders.length && (
+            <div className="flex items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-3 text-xs text-slate-600">
+              <span>
+                {lang === 'ar'
+                  ? `عرض ${formatNum(orders.length, lang)} من ${formatNum(ordersTotal, lang)} أمر شراء`
+                  : `Showing ${formatNum(orders.length, lang)} of ${formatNum(ordersTotal, lang)} orders`}
+              </span>
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={loadMoreOrders}
+                className="px-3 py-1.5 rounded-xl bg-teal-700 text-white font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {lang === 'ar' ? 'عرض المزيد' : 'Load more'}
+              </button>
+            </div>
+          )}
         </div>
       ) : tab === 'aging' ? (
         <div className="space-y-3">
