@@ -5,7 +5,7 @@ from pathlib import Path
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
 from sqlalchemy import update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
@@ -88,6 +88,27 @@ def medicine_etag(med: Medicine) -> str:
     return make_etag(med, MEDICINE_EDITABLE)
 
 
+def _near_expiry_days(med: Medicine) -> int:
+    """The owner's near_expiry_days setting (default 60). Read once per database session, so a list of
+    medicines costs one query and the flag agrees with the expiry alerts and reports."""
+    try:
+        sess = object_session(med)
+    except Exception:  # a plain object that is not a database row (tests, previews)
+        sess = None
+    if sess is None:
+        return 60
+    cached = sess.info.get("near_expiry_days")
+    if cached is not None:
+        return cached
+    row = sess.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
+    try:
+        days = max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
+    except (ValueError, OverflowError):
+        days = 60
+    sess.info["near_expiry_days"] = days
+    return days
+
+
 def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
     today = clock.today()
     all_batches = med.batches or []
@@ -108,7 +129,7 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
     nearest_expiry = sellable_batches[0].expiry_date.isoformat() if sellable_batches else None
     nearest_batch_no = sellable_batches[0].batch_number if sellable_batches else None
 
-    near_expiry_days = 60
+    near_expiry_days = _near_expiry_days(med)
     days_to_expiry = (sellable_batches[0].expiry_date - today).days if sellable_batches else None
 
     return {
