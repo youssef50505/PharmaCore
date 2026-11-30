@@ -1,0 +1,88 @@
+"""Stock ledger report: for each medicine, opening quantity, what came in and went out in the period by kind, and the
+closing quantity, all from the stock movement history. When the period ends today it also shows the quantity on the
+shelves now and the difference, so a movement that was never recorded (old data, direct database edits) is visible
+instead of hidden. Units only, no cost figures."""
+from datetime import date, datetime, time, timedelta
+from typing import Optional
+
+from sqlalchemy import case, func
+from sqlalchemy.orm import Session
+
+from app.core import clock
+from app.core.security import in_own_branch
+from app.models import Medicine, MedicineBatch, StockMovement, User
+
+KINDS = {
+    "received": ("purchase",),
+    "sold": ("sale",),
+    "customer_returned": ("refund",),
+    "supplier_returned": ("return_supplier",),
+    "counted": ("stocktake",),
+    "adjusted": ("adjustment_in", "adjustment_out"),
+    "disposed": ("disposal",),
+    "transferred_in": ("transfer_in",),
+    "transferred_out": ("transfer_out",),
+}
+_KNOWN = [t for ts in KINDS.values() for t in ts]
+
+
+def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medicine_id: Optional[int],
+                 date_from: Optional[date], date_to: Optional[date], q: str, limit: int, offset: int) -> dict:
+    today = clock.today()
+    date_to = date_to or today
+    date_from = date_from or date_to.replace(day=1)
+    lo = datetime.combine(date_from, time.min)
+    hi = datetime.combine(date_to + timedelta(days=1), time.min)
+    if not in_own_branch(current_user, None) and current_user.branch_id is not None:
+        branch_id = current_user.branch_id  # staff only see their own branch
+
+    qty = StockMovement.quantity_change
+    in_window = (StockMovement.created_at >= lo) & (StockMovement.created_at < hi)
+    cols = [
+        StockMovement.medicine_id.label("mid"),
+        func.coalesce(func.sum(case((StockMovement.created_at < lo, qty), else_=0)), 0).label("opening"),
+    ]
+    for kind, types in KINDS.items():
+        cols.append(func.coalesce(func.sum(case((in_window & StockMovement.movement_type.in_(types), qty), else_=0)), 0).label(kind))
+    cols.append(func.coalesce(func.sum(case((in_window & StockMovement.movement_type.notin_(_KNOWN), qty), else_=0)), 0).label("other"))
+    mq = db.query(*cols).filter(StockMovement.created_at < hi)
+    if branch_id:
+        mq = mq.filter(StockMovement.branch_id == branch_id)
+    if medicine_id:
+        mq = mq.filter(StockMovement.medicine_id == medicine_id)
+    rows = {r.mid: r for r in mq.group_by(StockMovement.medicine_id).all()}
+
+    on_hand: dict = {}
+    if date_to >= today:
+        bq = db.query(MedicineBatch.medicine_id, func.coalesce(func.sum(MedicineBatch.quantity), 0)).filter(MedicineBatch.quantity > 0)
+        if branch_id:
+            bq = bq.filter(MedicineBatch.branch_id == branch_id)
+        if medicine_id:
+            bq = bq.filter(MedicineBatch.medicine_id == medicine_id)
+        on_hand = {mid: int(n) for mid, n in bq.group_by(MedicineBatch.medicine_id).all()}
+
+    ids = set(rows) | set(on_hand)
+    meds_q = db.query(Medicine).filter(Medicine.id.in_(ids)) if ids else None
+    if meds_q is not None and q.strip():
+        like = f"%{q.strip().lower()}%"
+        meds_q = meds_q.filter(func.lower(Medicine.name_en).like(like) | func.lower(Medicine.name_ar).like(like) | func.lower(Medicine.barcode).like(like))
+    meds = meds_q.order_by(Medicine.name_en.asc(), Medicine.id.asc()).all() if meds_q is not None else []
+
+    out = []
+    for m in meds:
+        r = rows.get(m.id)
+        entry = {"medicine_id": m.id, "medicine_name_en": m.name_en, "medicine_name_ar": m.name_ar, "barcode": m.barcode,
+                 "opening": int(r.opening) if r else 0}
+        for kind in list(KINDS) + ["other"]:
+            entry[kind] = int(getattr(r, kind)) if r else 0
+        entry["closing"] = entry["opening"] + sum(entry[k] for k in list(KINDS) + ["other"])
+        if date_to >= today:
+            entry["on_hand_now"] = on_hand.get(m.id, 0)
+            entry["difference"] = entry["on_hand_now"] - entry["closing"]
+        if entry["opening"] or entry["closing"] or any(entry[k] for k in list(KINDS) + ["other"]) or entry.get("on_hand_now"):
+            out.append(entry)
+    return {
+        "date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
+        "total": len(out), "rows": out[offset:offset + limit],
+        "totals": {k: sum(e[k] for e in out) for k in ["opening"] + list(KINDS) + ["other", "closing"]},
+    }
