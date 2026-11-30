@@ -450,6 +450,7 @@
 | `loyalty_insufficient` | The customer has too few loyalty points (400). |
 | `medicine_not_found` | No such medicine (404). |
 | `medicine_not_controlled` | The medicine is not marked as a controlled drug (400). |
+| `controlled_prescription_required` | A controlled drug in the sale needs prescription details (400). |
 | `medicine_not_in_sale` | The medicine is not on that sale (400). |
 | `dispensing_already_recorded` | Prescription details for this sale and medicine are already recorded (400). |
 | `quantity_invalid` | Quantity or unit is not valid for the medicine (400). |

@@ -211,11 +211,16 @@ def my_shift_dashboard(db: Session, current_user: User, period: str) -> dict:
         for s in shifts if s.opened_at
     ]
     sales_q = db.query(Sale).filter(Sale.status == "completed", or_(*windows) if windows else false())
-    cnt, total_amt = (
-        sales_q.with_entities(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
-        .filter(Sale.created_at >= today_start)
-        .one()
-    )
+    # net of refunds made inside his shifts today (accounting.sale_effects per shift window)
+    cnt, total_amt, tomorrow = 0, D(0), today_start + timedelta(days=1)
+    for s in shifts:
+        lo, hi = max(s.opened_at, today_start), min((s.closed_at or clock.now()) + timedelta(microseconds=1), tomorrow)
+        if s.opened_at and lo < hi:
+            rows = sale_effects(db, lo, hi, s.branch_id)
+            t = totals(rows)
+            total_amt += t["sales_total"] - t["refund_total"]
+            cnt += t["invoices"] - sum(r["count"] for r in rows if r["sign"] < 0 and r.get("whole"))
+    cnt = max(cnt, 0)
     return {
         "role_view": "shift",
         "kpis": {

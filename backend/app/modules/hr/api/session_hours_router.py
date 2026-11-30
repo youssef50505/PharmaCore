@@ -12,6 +12,7 @@ from app.core.database import get_db
 from app.models import Attendance, User, WorkSession
 from app.core.permissions import has_role, is_owner
 from app.core.security import get_current_user, log_audit, require_capability
+from app.modules.hr.payroll_lock import assert_range_open
 from app.modules.hr.session_hours import daily_hours
 from app.modules.auth import sessions as S
 from app.core import clock
@@ -120,6 +121,9 @@ def correct_session(
         raise ApiError(400, "session_end_before_start", "Session end must be after its start.")
     if new_end - new_start > timedelta(hours=24):
         raise ApiError(400, "session_too_long", "A session cannot be longer than 24 hours.")
+    # a locked payroll month must not move: the correction touches the old days and the new ones
+    old_end = s.counted_end or s.started_at
+    assert_range_open(db, min(s.started_at, new_start).date(), max(old_end, new_end).date())
     others = db.query(WorkSession).filter(WorkSession.user_id == s.user_id, WorkSession.id != s.id).all()
     for o in others:
         o_end = o.counted_end if o.status != "open" else now
