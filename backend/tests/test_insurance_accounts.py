@@ -38,12 +38,15 @@ class InsuranceAccountTests(unittest.TestCase):
             cls.med_id = db.query(Medicine).filter(Medicine.requires_prescription == False, Medicine.controlled_class == "").first().id  # noqa: E712
             db.add(User(username="cash1", full_name_en="c", full_name_ar="c", password_hash=hash_password("pw12345678"),
                         role="assistant", branch_id=1, is_active=True))
+            db.add(User(username="drive1", full_name_en="d", full_name_ar="d", password_hash=hash_password("pw12345678"),
+                        role="delivery", branch_id=1, is_active=True))
             db.commit()
         finally:
             db.close()
         cls.c = TestClient(app)
         cls.admin = login(cls.c, "admin", "admin123")
         cls.cashier = login(cls.c, "cash1", "pw12345678")
+        cls.driver = login(cls.c, "drive1", "pw12345678")
         assert cls.c.post("/api/shifts/open", headers=cls.admin, json={"branch_id": 1, "opening_cash": 100}).status_code == 200
         cls.n = 0
 
@@ -194,6 +197,27 @@ class InsuranceAccountTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         after = self.figures()
         self.assertAlmostEqual(after["cash_refunds"] - mid["cash_refunds"], mine, places=2)
+
+    def test_policies_of_a_missing_customer_is_404(self):
+        r = self.c.get("/api/customers/999999/policies", headers=self.admin)
+        self.assertEqual(r.status_code, 404, r.text)
+        self.assertEqual(r.json().get("code"), "customer_not_found")
+
+    def test_a_reversed_statement_range_is_refused(self):
+        co, _, _ = self.mk()
+        r = self.c.get(f"/api/insurance/companies/{co}/statement?from=2026-12-01&to=2026-01-01", headers=self.admin)
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json().get("code"), "date_range_invalid")
+        ok = self.c.get(f"/api/insurance/companies/{co}/statement?from=2026-01-01&to=2026-12-01", headers=self.admin)
+        self.assertEqual(ok.status_code, 200, ok.text)
+
+    def test_the_delivery_role_cannot_read_companies_or_policies(self):
+        co, cu, _ = self.mk()
+        self.assertEqual(self.c.get("/api/insurance/companies", headers=self.driver).status_code, 403)
+        self.assertEqual(self.c.get(f"/api/customers/{cu}/policies", headers=self.driver).status_code, 403)
+        self.assertEqual(self.c.get(f"/api/insurance/companies/{co}/statement", headers=self.driver).status_code, 403)
+        self.assertEqual(self.c.get("/api/insurance/companies", headers=self.cashier).status_code, 200)
+        self.assertEqual(self.c.get(f"/api/customers/{cu}/policies", headers=self.cashier).status_code, 200)
 
     def test_receipt_pdf_still_builds_for_an_insured_sale(self):
         _, cu, pol = self.mk()

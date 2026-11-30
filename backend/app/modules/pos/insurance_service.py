@@ -50,7 +50,9 @@ def policy_out(p: CustomerPolicy) -> dict:
             "valid_to": p.valid_to.isoformat() if p.valid_to else None, "is_active": bool(p.is_active)}
 
 
-def list_companies(db: Session, include_inactive: bool) -> list:
+def list_companies(db: Session, include_inactive: bool, user: User) -> list:
+    if not has_role(user, "admin", "pharmacist", "assistant"):
+        raise ApiError(403, "role_forbidden", "Your role cannot see insurance companies.")
     q = db.query(InsuranceCompany)
     if not include_inactive:
         q = q.filter(InsuranceCompany.is_active == True)  # noqa: E712
@@ -101,6 +103,8 @@ def update_company(db: Session, company_id: int, payload, user: User) -> dict:
 def list_policies(db: Session, customer_id: int, user: User) -> list:
     if not has_role(user, "admin", "pharmacist", "assistant"):
         raise ApiError(403, "role_forbidden", "Your role cannot see customer insurance policies.")
+    if not db.get(Customer, customer_id):
+        raise ApiError(404, "customer_not_found", "Customer not found.")
     rows = db.query(CustomerPolicy).filter(CustomerPolicy.customer_id == customer_id).order_by(CustomerPolicy.id).all()
     return [policy_out(p) for p in rows]
 
@@ -211,6 +215,8 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
     if not company:
         raise ApiError(404, "insurance_company_not_found", "Insurance company not found.")
     df, dt = _date(date_from, "from"), _date(date_to, "to")
+    if df and dt and df > dt:
+        raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
     q = db.query(SaleClaim).filter(SaleClaim.company_id == company_id)
     if df:
         q = q.filter(SaleClaim.created_at >= datetime.combine(df, time.min))
