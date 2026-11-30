@@ -22,6 +22,16 @@ from app.core.permissions import can_see_profit
 from app.shared.services import D, money_float, serialize_medicine
 
 
+def month_starts(today: date, count: int = 6) -> list[date]:
+    """First day of each of the last `count` calendar months, oldest first, ending with today's month."""
+    y, m = today.year, today.month
+    out = []
+    for _ in range(count):
+        out.append(date(y, m, 1))
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    return out[::-1]
+
+
 def sales_chart(sales_q, today: date, period: str, with_profit: bool = True) -> list:
     """Revenue/transactions buckets for the chart. Profit rows only for the owner view.
     One grouped query over the whole rendered range instead of a query per bucket."""
@@ -30,7 +40,7 @@ def sales_chart(sales_q, today: date, period: str, with_profit: bool = True) -> 
     elif period == "weekly":
         range_start = today - timedelta(days=41)
     else:
-        range_start = (today.replace(day=1) - timedelta(days=150)).replace(day=1)
+        range_start = month_starts(today)[0]
     lo = datetime.combine(range_start, datetime.min.time())
     hi = datetime.combine(today + timedelta(days=1), datetime.min.time())
     rows = (
@@ -78,9 +88,7 @@ def sales_chart(sales_q, today: date, period: str, with_profit: bool = True) -> 
             row["label"] = f"{start_d.strftime('%b %d')}"
             chart_data.append(row)
     else:
-        for m_offset in range(5, -1, -1):
-            ref = today.replace(day=1) - timedelta(days=m_offset * 30)
-            m_start = ref.replace(day=1)
+        for m_start in month_starts(today):
             next_m = (m_start + timedelta(days=32)).replace(day=1)
             row = bucket(m_start, next_m - timedelta(days=1))
             row["label"] = m_start.strftime("%b %Y")
