@@ -66,8 +66,8 @@ def remitted_total(db: Session, sale: Sale) -> Decimal:
 
 
 def _serialize_order(db: Session, sale: Sale) -> dict:
-    from app.modules.pos.sales_service import serialize_sale
-    data = serialize_sale(sale)
+    from app.modules.pos.sales_service import hide_cost, serialize_sale
+    data = hide_cost(serialize_sale(sale))  # the delivery page never needs what the stock cost
     remitted = remitted_total(db, sale)
     collected = D(sale.delivery_collected or 0)
     data["cash_at_door"] = bool(sale.cash_at_door)
