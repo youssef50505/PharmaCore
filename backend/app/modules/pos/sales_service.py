@@ -28,7 +28,7 @@ from app.models import (
     StockMovement,
     User,
 )
-from app.core.permissions import effective_roles
+from app.core.permissions import can_see_cost, effective_roles
 from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import (
@@ -55,7 +55,21 @@ from app.modules.pos import insurance_service, returns_service
 SALE_PAYMENT_METHODS = ("cash", "card", "instapay", "wallet", "credit")
 
 
-def serialize_sale(sale: Sale) -> dict:
+def hide_cost(data: dict) -> dict:
+    """Take the pharmacy's purchase cost and profit out of an invoice before a role that must not see them gets it."""
+    data.pop("total_cost", None)
+    data.pop("profit", None)
+    for line in data.get("items", []):
+        line.pop("unit_cost", None)
+    return data
+
+
+def serialize_sale(sale: Sale, viewer: Optional[User] = None) -> dict:
+    data = _serialize_sale_full(sale)
+    return data if viewer is None or can_see_cost(viewer) else hide_cost(data)
+
+
+def _serialize_sale_full(sale: Sale) -> dict:
     return {
         "id": sale.id,
         "invoice_number": sale.invoice_number,
@@ -151,7 +165,7 @@ def _replay_sale(existing: Sale, payload: SaleCreate, current_user: User) -> dic
         raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different request.")
     if _cart_of_sale(existing) != _cart_of_request(payload):
         raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different cart.")
-    return serialize_sale(existing)
+    return serialize_sale(existing, current_user)
 
 
 def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: Session, current_user: User):
@@ -596,7 +610,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         )
         db.commit()
         db.refresh(sale)
-        return serialize_sale(sale)
+        return serialize_sale(sale, current_user)
 
 
 def list_sales(response: Response, branch_id: Optional[int], status: str, limit: int, offset: int, db: Session, current_user: User):
@@ -621,7 +635,7 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
         .limit(limit)
         .all()
     )
-    return [serialize_sale(s) for s in rows]
+    return [serialize_sale(s, current_user) for s in rows]
 
 
 def refund_sale(sale_id: int, db: Session, current_user: User):
@@ -707,7 +721,7 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
         )
         db.commit()
         db.refresh(sale)
-        return serialize_sale(sale)
+        return serialize_sale(sale, current_user)
 
 
 def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User):
