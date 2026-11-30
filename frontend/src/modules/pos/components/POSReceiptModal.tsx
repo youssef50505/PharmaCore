@@ -67,6 +67,11 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
               openDrawer,
             });
             if (res.ok) return;
+            // The thermal job may already have reached the printer, so a second silent job could print the receipt twice.
+            // Let the cashier decide in the print dialog instead.
+            notify(res.error || L('تعذرت الطباعة الصامتة، جاري فتح نافذة الطباعة', 'Silent print failed, opening dialog'), 'info');
+            printPage(lang);
+            return;
           }
           if (typeof bridge.printSilent === 'function') {
             const res = await bridge.printSilent({ deviceName: cfg.printerName || undefined, copies });
