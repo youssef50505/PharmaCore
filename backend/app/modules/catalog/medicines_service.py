@@ -305,6 +305,7 @@ def create_medicine(db: Session, current_user: User, payload: MedicineCreate) ->
         storage_requirements=payload.storage_requirements.strip(),
         image_url=payload.image_url.strip(),
         requires_prescription=payload.requires_prescription,
+        controlled_class=payload.controlled_class,
         strips_per_box=payload.strips_per_box,
         tablets_per_strip=payload.tablets_per_strip,
     )

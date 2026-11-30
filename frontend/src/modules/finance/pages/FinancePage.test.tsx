@@ -89,6 +89,15 @@ describe('FinancePage expenses (Arabic)', () => {
     expect(await screen.findByText('هذا الفرع موقوف.')).toBeInTheDocument();
   });
 
+  it('explains a closed accounting month when saving an expense is refused', async () => {
+    setup([EXP], (url, init) => (init?.method === 'POST' && url.includes('/api/finance/expenses') ? json(409, { detail: { code: 'period_closed', message: 'closed' } }) : undefined));
+    await screen.findByText('إيجار نوفمبر');
+    const desc = screen.getByLabelText('الوصف');
+    fireEvent.change(desc, { target: { value: 'مياه' } });
+    fireEvent.submit(desc.closest('form')!);
+    expect(await screen.findByText(/الشهر المحاسبي ده مقفول/)).toBeInTheDocument();
+  });
+
   it('offers purchase and backup in the ledger filter', async () => {
     setup([EXP]);
     await screen.findByText('إيجار نوفمبر');

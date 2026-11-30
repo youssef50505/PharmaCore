@@ -80,7 +80,7 @@ def get_settings_dict(db: Session) -> dict[str, str]:
 
 MEDICINE_EDITABLE = ("name_en", "name_ar", "brand_name", "active_ingredient", "barcode", "category", "manufacturer", "dosage_form",
                      "strength", "package_size", "purchase_price", "selling_price", "min_stock", "storage_requirements", "image_url",
-                     "requires_prescription", "strips_per_box", "tablets_per_strip", "is_active")
+                     "requires_prescription", "controlled_class", "strips_per_box", "tablets_per_strip", "is_active")
 
 
 def medicine_etag(med: Medicine) -> str:
@@ -167,6 +167,7 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
             if b.status == "active" and b.expiry_date > today and (b.quantity > 0 or (b.loose_units or 0) > 0)
         ),
         "requires_prescription": med.requires_prescription,
+        "controlled_class": med.controlled_class or "",
         "is_active": med.is_active,
         "available_quantity": available_qty,
         "expired_quantity": expired_qty,

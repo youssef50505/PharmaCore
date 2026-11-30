@@ -1,0 +1,105 @@
+"""Controlled-drug register (narcotic and psychotropic medicines).
+
+A medicine with `controlled_class` set is kept in the register. Its entries are the stock movements that already
+exist (receipts, sales, returns, counts, adjustments), with a running balance per branch; a sale entry also shows
+who it was dispensed to when the sale was recorded with `record_dispensing`. Nothing here blocks a sale: capture and
+enforcement at the till belong to the POS. This module only records and reports.
+"""
+from datetime import date, datetime, time, timedelta
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from app.core.errors import ApiError
+from app.core.security import in_own_branch, log_audit
+from app.models import ControlledDispensing, Medicine, Sale, SaleItem, StockMovement, User
+
+MOVEMENT_LABELS = {
+    "purchase": "receipt", "return_supplier": "supplier_return", "sale": "sale", "refund": "customer_return",
+    "stocktake": "count", "adjustment_in": "adjustment", "adjustment_out": "adjustment", "disposal": "disposal",
+    "transfer_in": "transfer_in", "transfer_out": "transfer_out",
+}
+
+
+def record_dispensing(payload, db: Session, current_user: User) -> dict:
+    med = db.query(Medicine).filter(Medicine.id == payload.medicine_id).first()
+    if not med:
+        raise ApiError(404, "medicine_not_found", "Medicine not found.")
+    if not med.controlled_class:
+        raise ApiError(400, "medicine_not_controlled", "This medicine is not marked as a controlled drug.")
+    sale = db.query(Sale).filter(Sale.id == payload.sale_id).first()
+    if not sale or not in_own_branch(current_user, sale.branch_id):
+        raise ApiError(404, "sale_not_found", "Sale not found.")
+    if not db.query(SaleItem.id).filter(SaleItem.sale_id == sale.id, SaleItem.medicine_id == med.id).first():
+        raise ApiError(400, "medicine_not_in_sale", "This medicine is not on that sale.")
+    if db.query(ControlledDispensing.id).filter(ControlledDispensing.sale_id == sale.id, ControlledDispensing.medicine_id == med.id).first():
+        raise ApiError(400, "dispensing_already_recorded", "The prescription details for this sale and medicine are already recorded.")
+    row = ControlledDispensing(
+        sale_id=sale.id, medicine_id=med.id, prescription_no=payload.prescription_no.strip(),
+        patient_name=payload.patient_name.strip(), patient_national_id=payload.patient_national_id,
+        prescriber_name=payload.prescriber_name.strip(), prescriber_license=payload.prescriber_license.strip(),
+        created_by=current_user.id,
+    )
+    db.add(row)
+    log_audit(db, "CONTROLLED_DISPENSED", "sale", str(sale.id), f"{med.name_en} ({med.controlled_class}) prescription {row.prescription_no}", user=current_user, severity="warning")
+    db.commit()
+    return {"id": row.id, "sale_id": sale.id, "medicine_id": med.id}
+
+
+def register(db: Session, current_user: User, medicine_id: Optional[int], branch_id: Optional[int],
+             date_from: Optional[date], date_to: Optional[date], limit: int, offset: int) -> dict:
+    """Entries oldest first with the balance after each one (per medicine and branch, from the start of history)."""
+    meds = db.query(Medicine).filter(Medicine.controlled_class != "")
+    if medicine_id:
+        meds = meds.filter(Medicine.id == medicine_id)
+    meds = {m.id: m for m in meds.all()}
+    if not meds:
+        return {"total": 0, "entries": []}
+    q = db.query(StockMovement).filter(StockMovement.medicine_id.in_(meds))
+    if branch_id:
+        q = q.filter(StockMovement.branch_id == branch_id)
+    if not in_own_branch(current_user, None) and current_user.branch_id is not None:
+        q = q.filter(StockMovement.branch_id == current_user.branch_id)
+    balance: dict = {}
+    entries = []
+    for mv in q.order_by(StockMovement.created_at.asc(), StockMovement.id.asc()).all():
+        key = (mv.medicine_id, mv.branch_id)
+        balance[key] = balance.get(key, 0) + mv.quantity_change
+        entries.append((mv, balance[key]))
+    lo = datetime.combine(date_from, time.min) if date_from else None
+    hi = datetime.combine(date_to + timedelta(days=1), time.min) if date_to else None
+    entries = [(mv, b) for mv, b in entries if (lo is None or mv.created_at >= lo) and (hi is None or mv.created_at < hi)]
+    total = len(entries)
+    page = entries[offset:offset + limit]
+    sale_ids = {mv.reference_id for mv, _ in page if mv.reference_type == "SALE" and mv.reference_id}
+    disp = {}
+    if sale_ids:
+        for d in db.query(ControlledDispensing).filter(ControlledDispensing.sale_id.in_(sale_ids)).all():
+            disp[(d.sale_id, d.medicine_id)] = d
+    out = []
+    for mv, bal in page:
+        med = meds[mv.medicine_id]
+        d = disp.get((mv.reference_id, mv.medicine_id)) if mv.reference_type == "SALE" else None
+        out.append({
+            "movement_id": mv.id,
+            "at": mv.created_at.isoformat() if mv.created_at else None,
+            "medicine_id": med.id,
+            "medicine_name_en": med.name_en,
+            "medicine_name_ar": med.name_ar,
+            "controlled_class": med.controlled_class,
+            "branch_id": mv.branch_id,
+            "batch_id": mv.batch_id,
+            "kind": MOVEMENT_LABELS.get(mv.movement_type, mv.movement_type),
+            "quantity_change": mv.quantity_change,
+            "balance_after": bal,
+            "reference_type": mv.reference_type,
+            "reference_id": mv.reference_id,
+            "reason": mv.reason,
+            "prescription_no": d.prescription_no if d else None,
+            "patient_name": d.patient_name if d else None,
+            "patient_national_id": d.patient_national_id if d else None,
+            "prescriber_name": d.prescriber_name if d else None,
+            "prescriber_license": d.prescriber_license if d else None,
+            "missing_prescription": bool(mv.reference_type == "SALE" and mv.quantity_change < 0 and d is None),
+        })
+    return {"total": total, "entries": out}
