@@ -72,6 +72,28 @@ class SalesValidationTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_delivery_role_cannot_sell(self):
+        # The delivery role has no POS page: selling is for admin, pharmacist and assistant (cashier alias).
+        r = self.c.post("/api/auth/login", json={"username": "delivery", "password": "deliver123"})
+        self.assertEqual(r.status_code, 200, r.text)
+        h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        before = self.count()
+        resp = self.c.post("/api/sales", headers=h, json={
+            "branch_id": 1, "items": [{"medicine_id": self.plain_med, "quantity": 1}],
+            "payment_method": "cash", "amount_paid": 100000})
+        self.assertEqual(resp.status_code, 403, resp.text)
+        self.assertEqual(self.count(), before)
+
+    def test_assistant_still_sells(self):
+        r = self.c.post("/api/auth/login", json={"username": "assistant", "password": "assist123"})
+        self.assertEqual(r.status_code, 200, r.text)
+        h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        self.ensure_open_shift()
+        resp = self.c.post("/api/sales", headers=h, json={
+            "branch_id": 1, "items": [{"medicine_id": self.plain_med, "quantity": 1}],
+            "payment_method": "cash", "amount_paid": 100000})
+        self.assertEqual(resp.status_code, 200, resp.text)
+
     def test_unknown_payment_method_is_refused(self):
         before = self.count()
         for m in ("bitcoin", "", "CASH", "bank_transfer"):
