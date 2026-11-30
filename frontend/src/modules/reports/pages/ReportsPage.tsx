@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { FileDown, FileSpreadsheet } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line, Legend } from 'recharts';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line } from 'recharts';
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDayMonth, formatNum, formatPct } from '@/shared/i18n/i18n';
@@ -21,6 +21,20 @@ const REPORT_EXPORTS = [
   { id: 'daily_profit', en: 'Daily Sales & Profit (period)', ar: 'المبيعات والربح يوم بيوم (للفترة)' },
   { id: 'payables_aging', en: 'Supplier Payables Aging', ar: 'أعمار مستحقات الموردين' },
 ];
+
+// Plain HTML legend: recharts' own Legend costs ~3 KB gzip for what two coloured dots do.
+function ChartLegend({ items }: { items: { label: string; color: string }[] }) {
+  return (
+    <div className="flex justify-center gap-4 pt-2 text-xs text-slate-600" data-testid="chart-legend">
+      {items.map((i) => (
+        <span key={i.label} className="inline-flex items-center gap-1.5">
+          <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: i.color }} />
+          {i.label}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 export const ReportsPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify, t } = useApp();
@@ -249,7 +263,6 @@ export const ReportsPage: React.FC = () => {
               <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(v: string) => formatDayMonth(v, lang)} />
               <YAxis tick={{ fontSize: 11 }} />
               <Tooltip />
-              <Legend />
               <Line type="monotone" dataKey="sales" name={lang === 'ar' ? 'المبيعات' : 'Sales'} stroke="#0d9488" strokeWidth={2} dot={false} />
               {sum.total_profit !== undefined && (
                 <Line type="monotone" dataKey="profit" name={lang === 'ar' ? 'الربح' : 'Profit'} stroke="#4f46e5" strokeWidth={2} dot={false} />
@@ -257,6 +270,7 @@ export const ReportsPage: React.FC = () => {
             </LineChart>
           </ResponsiveContainer>
         </div>
+        <ChartLegend items={[{ label: lang === 'ar' ? 'المبيعات' : 'Sales', color: '#0d9488' }, ...(sum.total_profit !== undefined ? [{ label: lang === 'ar' ? 'الربح' : 'Profit', color: '#4f46e5' }] : [])]} />
       </div>
 
       {/* Branch comparison (owner) */}
@@ -372,12 +386,12 @@ export const ReportsPage: React.FC = () => {
               <XAxis dataKey="category" tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} />
               <Tooltip />
-              <Legend />
               <Bar dataKey="revenue" name={lang === 'ar' ? 'الإيراد' : 'Revenue'} fill="#0d9488" radius={[8, 8, 0, 0]} />
               {sum.total_profit !== undefined && <Bar dataKey="profit" name={lang === 'ar' ? 'الربح' : 'Profit'} fill="#4f46e5" radius={[8, 8, 0, 0]} />}
             </BarChart>
           </ResponsiveContainer>
         </div>
+        <ChartLegend items={[{ label: lang === 'ar' ? 'الإيراد' : 'Revenue', color: '#0d9488' }, ...(sum.total_profit !== undefined ? [{ label: lang === 'ar' ? 'الربح' : 'Profit', color: '#4f46e5' }] : [])]} />
       </div>
 
       {/* Per-employee sales report (owner / shift manager) */}
