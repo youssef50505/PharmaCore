@@ -304,7 +304,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             change_amount=money_float(change_amount),
             payment_method=payload.payment_method,
             status="completed",
-            loyalty_points_earned=int(total_amount // Decimal("20")) if customer else 0,
+            # one point per 20 EGP actually paid: a credit sale earns on what was paid so far, not on the debt
+            loyalty_points_earned=int((min(paid_dec, total_amount) if payload.payment_method == "credit" else total_amount) // Decimal("20")) if customer else 0,
             loyalty_points_redeemed=payload.redeem_loyalty_points if customer else 0,
             notes=payload.notes,
             customer_name=((customer.name_en or customer.name_ar) if customer else payload.customer_name.strip())[:140],
