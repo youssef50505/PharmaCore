@@ -26,6 +26,10 @@ jobs:
     env:
       # Tag pushes use the ref name; an auto-release dispatch carries the tag in the payload.
       TAG: ${{ github.event.client_payload.tag || github.ref_name }}
+      # Free OSS signing via SignPath Foundation: signing turns on by itself once these secrets exist
+      # (repo Settings > Secrets and variables > Actions). Until then the installer ships unsigned.
+      SIGNPATH_READY: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' && secrets.SIGNPATH_PROJECT_SLUG != '' }}
+      SIGNPATH_POLICY: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -128,6 +132,45 @@ jobs:
           npm test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run dist:win
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload unsigned installer for signing
+        if: env.SIGNPATH_READY == 'true'
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installer
+          path: desktop/release/*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign the installer with SignPath
+        if: env.SIGNPATH_READY == 'true'
+        uses: signpath/github-action-submit-signing-request@v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          output-artifact-directory: signed
+
+      - name: Replace with the signed installer and refresh the update feed
+        if: env.SIGNPATH_READY == 'true'
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $signed = Get-ChildItem -Recurse ..\signed -Filter "*.exe" | Select-Object -First 1
+          if (-not $signed) { throw "SignPath returned no signed .exe" }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $target = "release\PharmaCore-ERP-Setup-$version.exe"
+          Copy-Item $signed.FullName $target -Force
+          $sig = Get-AuthenticodeSignature $target
+          if ($sig.Status -ne 'Valid') { throw "Signed installer signature status: $($sig.Status)" }
+          # Signing changed the bytes: the blockmap and latest.yml must be rebuilt for the signed file.
+          npx app-builder blockmap -i $target -o "$target.blockmap"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts\refresh-latest-yml.mjs $target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify Installer Output & Print SHA-256 Checksums
