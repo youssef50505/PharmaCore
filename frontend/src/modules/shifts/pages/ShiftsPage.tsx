@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { printPage } from '@/shared/lib/print';
+import { localizeDigits } from '@/shared/i18n/i18n';
+import { formatDateTime } from '@/shared/i18n/dateFormat';
 import { Wallet, PlayCircle, Lock, Repeat, Printer, ReceiptText } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
@@ -22,7 +24,7 @@ export const ShiftsPage: React.FC = () => {
   const nextSignal = useAbortSignal();
   const getMountSignal = useMountSignal();
   const ar = lang === 'ar';
-  const fmtDT = (v: string | null) => (v ? new Date(v).toLocaleString(ar ? 'ar-EG' : [], { dateStyle: 'short', timeStyle: 'short' }) : '-');
+  const fmtDT = (v: string | null) => formatDateTime(v, lang);
   const isOwner = !!user?.permissions?.see_expected_cash;
   const [cur, setCur] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
@@ -260,7 +262,7 @@ export const ShiftsPage: React.FC = () => {
                     <tbody className="divide-y divide-slate-100">
                       {shift.by_person.map((p: any) => (
                         <tr key={p.user_id}>
-                          <td className="px-3 py-2 font-bold whitespace-nowrap">{pick(p.name.en, p.name.ar)} <span className="text-slate-500 font-mono" dir="ltr">{p.session_ids.map((x: number) => `#${x}`).join(' ')}</span></td>
+                          <td className="px-3 py-2 font-bold whitespace-nowrap">{pick(p.name.en, p.name.ar)} <span className="text-slate-500 font-mono" dir="ltr">{p.session_ids.map((x: number) => `#${localizeDigits(String(x), lang)}`).join(' ')}</span></td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_sales)}</td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_refunds)}</td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_expenses + p.cash_supplier_payments)}</td>
@@ -436,7 +438,7 @@ export const ShiftsPage: React.FC = () => {
             </div>
           </div>
           <div className={`print-area mx-auto w-full ${slip.by_person ? 'a4-slip max-w-3xl' : 'max-w-sm'} bg-white border border-dashed border-slate-300 rounded-lg p-4 text-xs space-y-2 text-slate-800`} dir={ar ? 'rtl' : 'ltr'}>
-            <div className="text-center font-extrabold text-sm">{ar ? 'إيصال قفل شفت' : 'Shift closing slip'} #{slip.shift_id}</div>
+            <div className="text-center font-extrabold text-sm">{ar ? 'إيصال قفل شفت' : 'Shift closing slip'} #{localizeDigits(String(slip.shift_id), lang)}</div>
             <div className="text-center text-slate-500">{pick(slip.branch_name_en, slip.branch_name_ar)}</div>
             {slip.register_name ? <div className="text-center text-slate-600 font-bold">{ar ? 'الدرج' : 'Drawer'}: {slip.register_name}</div> : null}
             <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
