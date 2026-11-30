@@ -382,7 +382,7 @@ export const ShortageModal: React.FC<ShortageModalProps> = ({
                         href={row.whatsapp_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-bold"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-green-700 hover:bg-green-800 text-white text-xs font-bold"
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
                         {ar ? 'إبلاغ واتساب' : 'Notify WhatsApp'}

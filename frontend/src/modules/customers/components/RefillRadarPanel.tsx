@@ -204,7 +204,7 @@ export const RefillRadarPanel: React.FC<RefillRadarPanelProps> = ({
                     href={row.whatsapp_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-bold shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-green-700 hover:bg-green-800 text-white text-xs font-bold shrink-0"
                   >
                     <MessageCircle className="w-3.5 h-3.5" />
                     {ar ? 'تذكير واتساب' : 'WhatsApp Reminder'}
