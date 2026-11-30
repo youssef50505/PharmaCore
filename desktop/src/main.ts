@@ -18,6 +18,7 @@ import { startOrSetUp } from './setup/startup';
 import { createSetupRunner } from './setup/wizard';
 import { SidecarManager } from './sidecar/manager';
 import { DEFAULT_UPDATE_FEED_URL, DesktopUpdater } from './updater/autoUpdater';
+import { createUpdateInstaller } from './updater/wire';
 import { setupApplicationMenu } from './window/menu';
 import { TrayManager } from './window/tray';
 import { installProcessGuards } from './window/crashRecovery';
@@ -126,8 +127,9 @@ if (!app.requestSingleInstanceLock()) {
 
     const stateStore = new SetupStateStore(dirs.userData);
     const senders = createGuardedSenderChecks(trust);
+    const updateInstaller = createUpdateInstaller({ configStore, getWindowManager: () => windowManager, backupNow: () => backups!.runNow('manual'), log: (m) => desktopLogger.warn(m) });
     registerIpcHandlers({
-      configStore, sidecar, windowManager, updater, getLoopbackPort: trust.getLoopbackPort, appVersion,
+      configStore, sidecar, windowManager, updater, updateInstaller, getLoopbackPort: trust.getLoopbackPort, appVersion,
       isTrustedSender: senders.app, isWizardSender: senders.wizard, backupScheduler: backups,
       runSetup: createSetupRunner({ configStore, sidecar, windowManager, stateStore, getLoopbackPort: trust.getLoopbackPort, appVersion, isPackaged: app.isPackaged, log: desktopLogger }),
       isPackaged: app.isPackaged, log: (m) => desktopLogger.warn(m),

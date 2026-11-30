@@ -18,7 +18,7 @@ desktop/src/
   config/                               store.ts (atomic config persistence & recovery)
   shared/                               channels.ts (IPC_CHANNELS), types.ts, versionArg.ts
   sidecar/                              manager.ts, health.ts, failure.ts
-  updater/                              autoUpdater.ts
+  updater/                              autoUpdater.ts (version check), installer.ts (download/install), wire.ts
 ```
 
 ## Responsibility split
@@ -32,4 +32,4 @@ desktop/src/
 - `lifecycle/` — LAN connectivity monitoring, graceful shutdown (engine + loopback + scheduler)
 - `backup/` — Scheduled local SQLite backups and USB export
 - `sidecar/` — Backup-before-upgrade (`safe_upgrade`), FastAPI sidecar process supervision, crash backoff & watchdog
-- `updater/` — Signed release auto-updater
+- `updater/` — Update feed check (`autoUpdater.ts`), in-app download with progress and restart-to-update (`installer.ts`, electron-updater), and the single wiring point for the feed (`wire.ts`). Builds are unsigned for now, so Windows SmartScreen warns on the first install

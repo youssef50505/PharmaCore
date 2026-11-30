@@ -6,7 +6,7 @@ import { IPC_CHANNELS } from '../shared/channels';
 import { installCrashRecovery } from './crashRecovery';
 import { VERSION_ARG_PREFIX } from '../shared/versionArg';
 import { isAllowedExternalUrl } from '../security/navigation';
-import { DesktopEngineStatus, WindowBounds } from '../shared/types';
+import { DesktopEngineStatus, DesktopUpdateState, WindowBounds } from '../shared/types';
 
 export { isAllowedExternalUrl };
 
@@ -216,6 +216,16 @@ export class WindowManager {
     const win = this.createWindow();
     this.showingSplash = false;
     await win.loadURL(`http://127.0.0.1:${loopbackPort}/`);
+  }
+
+  sendUpdateState(state: DesktopUpdateState): void {
+    const win = this.window;
+    if (!win) return;
+    try {
+      win.webContents.send(IPC_CHANNELS.UPDATE_STATE_CHANGED, state);
+    } catch {
+      // ignore if renderer is navigating
+    }
   }
 
   sendStatus(status: DesktopEngineStatus): void {
