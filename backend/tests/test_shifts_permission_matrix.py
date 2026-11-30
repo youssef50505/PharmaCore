@@ -85,9 +85,10 @@ class ShiftPermissionMatrixTests(unittest.TestCase):
                 self.assertEqual("expected_cash" in body["shift"], role == OWNER, role)
                 self.assertEqual("figures" in body["shift"], role in SEES_FIGURES, role)
                 self.assertEqual("by_person" in body["shift"], role == OWNER, role)
-                # the drawer payments list is on the card for every role that can close a shift (all of them):
-                # the person counting the drawer sees what left it, the amounts of a cash-out are not hidden
-                self.assertIn("cash_outs", body["shift"], role)
+                # the drawer payments list is on the card for every role that can close a shift:
+                # the person counting the drawer sees what left it, the amounts of a cash-out are not hidden.
+                # Delivery never works a drawer (owner's rule), so its card has no cash_outs key.
+                self.assertEqual("cash_outs" in body["shift"], role != "delivery", role)
 
     def test_drawer_payments_need_the_manage_drawer_permission(self):
         """TC-SH-052: a cash-out is refused to the selling roles and to delivery with a stable code."""
@@ -137,17 +138,20 @@ class ShiftPermissionMatrixTests(unittest.TestCase):
                 self.assertEqual(r.status_code, 200 if role == OWNER else 403, r.text)
 
     def test_every_role_that_works_a_shift_can_open_one(self):
-        """TC-SH-056: close_shift defaults to every role, so the open endpoint is reachable by all six.
-
-        The delivery role has no shifts page in ROLE_PAGES but passes this gate: current behavior, flagged for the
-        owner to decide whether delivery should open a cash drawer at all.
+        """TC-SH-056: close_shift defaults to every drawer-working role, so the open endpoint is reachable by
+        five of the six. Delivery never works a drawer (owner's rule, settled after this case was flagged):
+        its open is refused with the stable shift_open_forbidden code.
         """
         for role in ROLES:
             self.reset()
             with self.subTest(role=role):
                 r = self.call(role, "POST", "/api/shifts/open", {"branch_id": self.branch, "opening_cash": 0})
-                self.assertEqual(r.status_code, 200, f"{role}: {r.text}")
-                self.assertEqual(r.json()["status"], "open", role)
+                if role == "delivery":
+                    self.assertEqual(r.status_code, 403, f"{role}: {r.text}")
+                    self.assertEqual(r.json().get("code") or r.json().get("detail", {}).get("code"), "shift_open_forbidden", r.text)
+                else:
+                    self.assertEqual(r.status_code, 200, f"{role}: {r.text}")
+                    self.assertEqual(r.json()["status"], "open", role)
 
 
 if __name__ == "__main__":
