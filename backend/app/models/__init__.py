@@ -22,6 +22,8 @@ from app.models.catalog_inventory import (
     StockTransferLine,
     BatchRecall,
     BatchRecallItem,
+    StockCount,
+    StockCountLine,
 )
 from app.models.purchasing import (
     PurchaseOrder,
@@ -107,6 +109,8 @@ __all__ = [
     "StockTransferLine",
     "BatchRecall",
     "BatchRecallItem",
+    "StockCount",
+    "StockCountLine",
     "ShortageRequest",
     "Supplier",
     "PurchaseOrder",

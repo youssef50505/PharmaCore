@@ -1,0 +1,192 @@
+"""Scan-based stock counts. A count is a draft for one branch: people (or phones) scan medicine barcodes and the counted
+units add up per batch. Nothing in stock changes until the count is applied, and then it goes through the normal
+stocktake (movements, audit, session report).
+
+Drift rule: sales and transfers keep happening while shelves are counted. Each line remembers the system quantity at its
+latest scan; applying sets the batch to counted + (system now - system at scan), so movements after the scan are kept and
+the variance equals counted minus the system quantity at scan. Batches nobody scanned are not touched."""
+from typing import Optional
+
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload
+
+from app.core.database import WRITE_LOCK
+from app.core.errors import ApiError
+from app.core.permissions import can_see_cost
+from app.core.security import in_own_branch, log_audit
+from app.models import MedicineBatch, Medicine, StockCount, StockCountLine, User
+from app.models.base import local_now
+from app.schemas import StocktakeItemIn
+
+_NOT_COUNTABLE = ("disposed", "returned")
+
+
+def _resolve_branch(user: User, branch_id: Optional[int]) -> int:
+    branch_id = branch_id or user.branch_id
+    if not branch_id:
+        raise ApiError(400, "branch_required", "Choose the branch to count.")
+    if not in_own_branch(user, branch_id):
+        raise ApiError(403, "branch_forbidden", "You can only count stock in your own branch.")
+    return branch_id
+
+
+def _load(db: Session, user: User, count_id: int) -> StockCount:
+    c = db.query(StockCount).options(joinedload(StockCount.lines).joinedload(StockCountLine.batch).joinedload(MedicineBatch.medicine)).filter(StockCount.id == count_id).first()
+    if not c:
+        raise ApiError(404, "count_not_found", "Stock count not found.")
+    if not in_own_branch(user, c.branch_id):
+        raise ApiError(403, "branch_forbidden", "You can only count stock in your own branch.")
+    return c
+
+
+def _head(c: StockCount) -> dict:
+    return {"id": c.id, "branch_id": c.branch_id, "status": c.status, "note": c.note or "", "lines": len(c.lines),
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+            "applied_at": c.applied_at.isoformat() if c.applied_at else None, "stocktake_session_id": c.stocktake_session_id}
+
+
+def create_count(db: Session, user: User, branch_id: Optional[int], note: str) -> dict:
+    c = StockCount(branch_id=_resolve_branch(user, branch_id), created_by=user.id, note=(note or "").strip())
+    db.add(c)
+    db.flush()
+    log_audit(db, "STOCK_COUNT_OPENED", "inventory", str(c.id), f"Stock count #{c.id} opened.", user=user)
+    db.commit()
+    return _head(c)
+
+
+def list_counts(db: Session, user: User, status: str, limit: int, offset: int) -> dict:
+    q = db.query(StockCount).options(joinedload(StockCount.lines))
+    if status:
+        q = q.filter(StockCount.status == status)
+    if user.branch_id and not in_own_branch(user, None):
+        q = q.filter(StockCount.branch_id == user.branch_id)
+    rows = q.order_by(StockCount.id.desc()).offset(offset).limit(limit).all()
+    return {"rows": [_head(c) for c in rows], "total": q.count()}
+
+
+def _line_row(l: StockCountLine, cost_visible: bool) -> dict:
+    b = l.batch
+    variance = l.counted_quantity - l.system_snapshot
+    row = {
+        "batch_id": l.batch_id, "medicine_id": b.medicine_id,
+        "medicine_name_en": b.medicine.name_en, "medicine_name_ar": b.medicine.name_ar, "barcode": b.medicine.barcode,
+        "batch_number": b.batch_number, "expiry_date": b.expiry_date.isoformat(), "counted_quantity": l.counted_quantity,
+        "system_quantity": b.quantity, "system_at_scan": l.system_snapshot, "variance": variance,
+    }
+    if cost_visible:
+        row["variance_value"] = round(variance * float(b.purchase_price or 0), 2)
+    return row
+
+
+def count_detail(db: Session, user: User, count_id: int) -> dict:
+    c = _load(db, user, count_id)
+    cost = can_see_cost(user)
+    rows = sorted((_line_row(l, cost) for l in c.lines), key=lambda r: (r["variance"] == 0, r["medicine_name_en"], r["batch_number"]))
+    scanned = {l.batch_id for l in c.lines}
+    uncounted = db.query(MedicineBatch.id).filter(
+        MedicineBatch.branch_id == c.branch_id, MedicineBatch.quantity > 0, MedicineBatch.status.notin_(_NOT_COUNTABLE),
+    ).all()
+    out = _head(c)
+    out.update({
+        "rows": rows,
+        "units_counted": sum(r["counted_quantity"] for r in rows),
+        "lines_with_variance": sum(1 for r in rows if r["variance"]),
+        "variance_units": sum(r["variance"] for r in rows),
+        "uncounted_batches": sum(1 for (i,) in uncounted if i not in scanned),
+    })
+    if cost:
+        out["variance_value"] = round(sum(r["variance_value"] for r in rows), 2)
+    return out
+
+
+def _require_open(c: StockCount) -> None:
+    if c.status != "open":
+        raise ApiError(400, "count_not_open", f"Stock count #{c.id} is {c.status}.")
+
+
+def scan(db: Session, user: User, count_id: int, barcode: str, batch_number: str, quantity: int, mode: str) -> dict:
+    barcode = (barcode or "").strip()
+    with WRITE_LOCK:
+        c = _load(db, user, count_id)
+        _require_open(c)
+        med = db.query(Medicine).filter(Medicine.barcode == barcode).first()
+        if not med:
+            raise ApiError(404, "medicine_not_found", "No medicine has this barcode.")
+        batches = db.query(MedicineBatch).filter(
+            MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == c.branch_id, MedicineBatch.status.notin_(_NOT_COUNTABLE),
+        ).order_by(MedicineBatch.expiry_date, MedicineBatch.id).all()
+        wanted = (batch_number or "").strip().lower()
+        if wanted:
+            batches = [b for b in batches if (b.batch_number or "").lower() == wanted]
+        if not batches:
+            raise ApiError(404, "batch_not_found", "This branch has no batch of this medicine to count.")
+        if len(batches) > 1:  # the barcode does not say which lot: let the counter pick, never guess
+            return {"status": "batch_required", "medicine_id": med.id, "medicine_name_en": med.name_en, "medicine_name_ar": med.name_ar,
+                    "candidates": [{"batch_id": b.id, "batch_number": b.batch_number, "expiry_date": b.expiry_date.isoformat(), "system_quantity": b.quantity} for b in batches]}
+        batch = batches[0]
+        line = db.query(StockCountLine).filter(StockCountLine.count_id == c.id, StockCountLine.batch_id == batch.id).first()
+        created = False
+        if line is None:
+            line = StockCountLine(count_id=c.id, batch_id=batch.id, counted_quantity=quantity, system_snapshot=batch.quantity)
+            db.add(line)
+            try:
+                db.flush()
+                created = True
+            except IntegrityError:  # another device scanned this batch for the first time at the same moment
+                db.rollback()
+                line = db.query(StockCountLine).filter(StockCountLine.count_id == c.id, StockCountLine.batch_id == batch.id).first()
+        if not created:
+            expr = StockCountLine.counted_quantity + quantity if mode == "add" else quantity  # in SQL so parallel scans add up
+            db.execute(update(StockCountLine).where(StockCountLine.id == line.id).values(counted_quantity=expr, system_snapshot=batch.quantity))
+        db.commit()
+        line = db.query(StockCountLine).filter(StockCountLine.count_id == c.id, StockCountLine.batch_id == batch.id).first()
+        return {"status": "counted", **_line_row(line, can_see_cost(user)), "batch_id": batch.id}
+
+
+def remove_line(db: Session, user: User, count_id: int, batch_id: int) -> dict:
+    with WRITE_LOCK:
+        c = _load(db, user, count_id)
+        _require_open(c)
+        line = next((l for l in c.lines if l.batch_id == batch_id), None)
+        if not line:
+            raise ApiError(404, "batch_not_found", "This batch is not in the count.")
+        db.delete(line)
+        db.commit()
+    return {"status": "removed", "batch_id": batch_id}
+
+
+def cancel(db: Session, user: User, count_id: int) -> dict:
+    with WRITE_LOCK:
+        c = _load(db, user, count_id)
+        _require_open(c)
+        c.status = "cancelled"
+        log_audit(db, "STOCK_COUNT_CANCELLED", "inventory", str(c.id), f"Stock count #{c.id} cancelled.", user=user)
+        db.commit()
+        return _head(c)
+
+
+def apply(db: Session, user: User, count_id: int) -> dict:
+    from app.modules.inventory import stock_service
+    with WRITE_LOCK:
+        c = _load(db, user, count_id)
+        _require_open(c)
+        if not c.lines:
+            raise ApiError(400, "count_empty", "Scan at least one item before applying the count.")
+        items = [StocktakeItemIn(batch_id=l.batch_id, physical_quantity=max(0, l.counted_quantity + l.batch.quantity - l.system_snapshot),
+                                 reason=f"Stock count #{c.id}") for l in c.lines]
+        # claim the count first so two simultaneous applies cannot both adjust stock
+        claimed = db.execute(update(StockCount).where(StockCount.id == c.id, StockCount.status == "open").values(status="applied", applied_at=local_now()))
+        db.commit()
+        if claimed.rowcount != 1:
+            raise ApiError(400, "count_not_open", f"Stock count #{c.id} is no longer open.")
+        try:
+            result = stock_service.apply_stocktake(items=items, db=db, current_user=user)
+        except Exception:
+            db.rollback()
+            db.execute(update(StockCount).where(StockCount.id == count_id).values(status="open", applied_at=None))
+            db.commit()
+            raise
+        db.execute(update(StockCount).where(StockCount.id == count_id).values(stocktake_session_id=result["session_id"]))
+        db.commit()
+    return {"id": count_id, "status": "applied", "stocktake_session_id": result["session_id"], "adjusted_count": result["adjusted_count"], "results": result["results"]}
