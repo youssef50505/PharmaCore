@@ -126,18 +126,26 @@ def _medicine_totals(db: Session, scope: _Scope) -> dict:
     return out
 
 
-def _tablets_per_box(db: Session) -> dict:
-    return {
-        mid: max(1, spb or 1) * max(1, tps or 1)
-        for mid, spb, tps in db.query(Medicine.id, Medicine.strips_per_box, Medicine.tablets_per_strip).all()
-    }
+def _tablets_per_box(db: Session, medicine_ids=None) -> dict:
+    """Tablets in a box per medicine. With medicine_ids only those rows are read (a pharmacy with 100k medicines
+    sells a few thousand in a period); a medicine not in the result counts as 1 in smallest_units."""
+    q = db.query(Medicine.id, Medicine.strips_per_box, Medicine.tablets_per_strip)
+    if medicine_ids is None:
+        rows = q.all()
+    else:
+        ids = [i for i in medicine_ids if i is not None]
+        rows = []
+        for i in range(0, len(ids), 500):  # stay under the SQL parameter limit
+            rows.extend(q.filter(Medicine.id.in_(ids[i:i + 500])).all())
+    return {mid: max(1, spb or 1) * max(1, tps or 1) for mid, spb, tps in rows}
 
 
 def medicine_rows(db: Session, scope: _Scope) -> list[dict]:
     """Revenue, profit and units sold per medicine, net of refunds on the refund day."""
-    tpb_by_med = _tablets_per_box(db)
+    totals_by_med = _medicine_totals(db, scope)
+    tpb_by_med = _tablets_per_box(db, list(totals_by_med))
     rows = []
-    for mid, t in _medicine_totals(db, scope).items():
+    for mid, t in totals_by_med.items():
         units, unit_label = smallest_units(tpb_by_med, mid, t["box_qty"], t["loose_qty"])
         rows.append({
             "medicine_id": mid,
