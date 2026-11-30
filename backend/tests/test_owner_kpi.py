@@ -95,7 +95,16 @@ class OwnerKpiTests(unittest.TestCase):
         self.assertEqual(d["refunds"]["today_amount"], 999.0)
 
     def test_zero_baseline_has_no_percent(self):
-        r = self.c.get("/api/kpi/owner", params={"branch_id": 99999}, headers=self.h["admin"])
+        from app.models import Branch
+        db = SessionLocal()
+        try:  # a real branch with no sales: zero baseline, not an unknown branch
+            b = Branch(name_en="Empty", name_ar="فارغ", code="EMPTY-KPI")
+            db.add(b)
+            db.commit()
+            empty_id = b.id
+        finally:
+            db.close()
+        r = self.c.get("/api/kpi/owner", params={"branch_id": empty_id}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 200)
         self.assertIsNone(r.json()["vs_yesterday_pct"])
         self.assertEqual(r.json()["today"]["revenue"], 0)

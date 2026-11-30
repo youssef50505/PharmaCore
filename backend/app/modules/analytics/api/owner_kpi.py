@@ -8,7 +8,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.models import CashOutRequest, Medicine, MedicineBatch, Sale, Shift, User
+from app.core.errors import ApiError
+from app.models import Branch, CashOutRequest, Medicine, MedicineBatch, Sale, Shift, User
 from app.shared.services import get_settings_dict
 from app.core.security import require_roles
 from app.core import clock
@@ -43,6 +44,12 @@ def _day_sales(db: Session, start: datetime, branch_id: Optional[int]) -> dict:
     return _range_sales(db, start, start + timedelta(days=1), branch_id)
 
 
+def _require_branch(db: Session, branch_id: Optional[int]) -> None:
+    """An unknown branch is an error, not an all-zero branch (same answer as /api/dashboard/summary)."""
+    if branch_id is not None and (not 0 < branch_id < 2 ** 31 or db.get(Branch, branch_id) is None):  # past the integer column is a 500 on Postgres
+        raise ApiError(404, "branch_not_found", "الفرع غير موجود.")
+
+
 def _pct(now_v: float, base: float) -> Optional[float]:
     return round((now_v - base) / base * 100, 1) if base else None
 
@@ -53,6 +60,7 @@ def owner_kpi(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
+    _require_branch(db, branch_id)
     today0 = datetime.combine(clock.now().date(), time.min)
     today, yest, week = (_day_sales(db, today0 - timedelta(days=n), branch_id) for n in (0, 1, 7))
 
@@ -133,6 +141,7 @@ def owner_digest(
 ):
     """Read-only daily/weekly digest for the owner: sales, drawer variance, low stock,
     expiring soon, pending approvals. Drives the digest page/print view."""
+    _require_branch(db, branch_id)
     days = 1 if period == "daily" else 7
     today0 = datetime.combine(clock.now().date(), time.min)
     start = today0 - timedelta(days=days - 1)
