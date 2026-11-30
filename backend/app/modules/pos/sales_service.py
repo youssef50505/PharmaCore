@@ -5,7 +5,7 @@ from typing import Optional
 from fastapi import Response
 from sqlalchemy import func, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
 from app.modules.platform import seed as seed_mod
 from app.modules.pos.shift_lifecycle import open_shift_for
@@ -215,8 +215,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             if pair in seen_pairs:
                 raise ApiError(400, "sale_duplicate_line", "Each medicine can appear once per unit on the invoice. Add the quantities together.")
             seen_pairs.add(pair)
+        active_meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_({i.medicine_id for i in payload.items}), Medicine.is_active == True).all()}
         for item in payload.items:
-            med_chk = db.query(Medicine).filter(Medicine.id == item.medicine_id, Medicine.is_active == True).first()
+            med_chk = active_meds.get(item.medicine_id)
             if not med_chk:
                 raise ApiError(404, "medicine_not_found", f"Medicine #{item.medicine_id} not found.")
             u_chk = (item.unit or "box").lower()
@@ -226,7 +227,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 raise ApiError(400, "quantity_invalid", f"{med_chk.name_en}: {exc}")
             need_tablets[med_chk.id] = need_tablets.get(med_chk.id, 0) + item.quantity * size_chk
         for mid_chk, need_chk in need_tablets.items():
-            med_chk = db.query(Medicine).filter(Medicine.id == mid_chk).first()
+            med_chk = active_meds[mid_chk]
             have_chk = serialize_medicine(med_chk, payload.branch_id)["available_tablets"]
             if need_chk > have_chk:
                 raise ApiError(400, "stock_insufficient", f"{med_chk.name_en}: only {have_chk} tablets in stock for this invoice (boxes + strips + tablets together).")
@@ -244,7 +245,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             if mid not in controlled_meds:
                 raise ApiError(400, "medicine_not_controlled", "This medicine is not marked as a controlled drug.")
         for item in payload.items:
-            med = db.query(Medicine).filter(Medicine.id == item.medicine_id, Medicine.is_active == True).first()
+            med = active_meds.get(item.medicine_id)
             if not med:
                 raise ApiError(404, "medicine_not_found", f"Medicine #{item.medicine_id} not found.")
             unit = (item.unit or "box").lower()
@@ -607,7 +608,10 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
     response.headers["X-Total-Count"] = str(base_q.count())
     rows = (
         base_q.options(
-            joinedload(Sale.items),
+            selectinload(Sale.items).selectinload(SaleItem.return_items),  # one query each, not one per invoice or line
+            selectinload(Sale.payments),
+            selectinload(Sale.controlled_dispensing),
+            selectinload(Sale.claim).joinedload(SaleClaim.company),
             joinedload(Sale.branch),
             joinedload(Sale.customer),
             joinedload(Sale.cashier),
