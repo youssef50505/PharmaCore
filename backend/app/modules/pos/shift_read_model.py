@@ -63,6 +63,23 @@ def credit_down_payment(sale: Sale) -> Decimal:
     return min(D(sale.amount_paid or 0), D(sale.total_amount))
 
 
+def credit_debt_part(sale: Sale, refund_amount: Decimal, prior_refunds: Decimal) -> Decimal:
+    """Part of a return on a credit sale that cancels the customer's unpaid debt: the debt goes first, the rest was paid money."""
+    unpaid = D(sale.total_amount) - credit_down_payment(sale)
+    return max(Decimal("0"), min(D(refund_amount), unpaid - D(prior_refunds)))
+
+
+def credit_return_cash_part(db: Session, ret: SaleReturn) -> Decimal:
+    """Cash handed back for a return on a credit sale (what the customer had paid up front); the debt part is no cash."""
+    if ret.refund_method != "credit" or ret.sale_id is None:
+        return Decimal("0")
+    sale = db.get(Sale, ret.sale_id)
+    if sale is None:
+        return Decimal("0")
+    prior = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == ret.sale_id, SaleReturn.id < ret.id).all()), Decimal("0"))
+    return D(ret.refund_amount) - credit_debt_part(sale, D(ret.refund_amount), prior)
+
+
 def shift_figures(db: Session, shift: Shift) -> dict:
     start, opening = drawer_segment(db, shift)
     start, end = shift_window(shift, start)
@@ -77,7 +94,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
         if s.status == "completed":
             by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
     cash_sales = sum((D(s.total_amount) for s in sales if s.payment_method == "cash"), Decimal("0"))
-    cash_sales += sum((credit_down_payment(s) for s in sales if s.status == "completed"), Decimal("0"))
+    cash_sales += sum((credit_down_payment(s) for s in sales), Decimal("0"))
 
     # cash handed back for refunds during this shift (the sale itself may belong to an earlier shift)
     refund_rows = (
@@ -89,14 +106,15 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     refunds_cash = Decimal("0")
     if refund_ids:
         refunded = db.query(Sale).filter(Sale.id.in_(refund_ids), Sale.branch_id == shift.branch_id,
-                                         Sale.payment_method == "cash").all()
-        refunds_cash = sum((D(s.total_amount) for s in refunded), Decimal("0"))
+                                         Sale.payment_method.in_(("cash", "credit"))).all()
+        refunds_cash = sum((D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s) for s in refunded), Decimal("0"))
 
     # returns made in this shift (partial or full): money goes back the way the sale was paid
     returns = db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id,
                                           SaleReturn.created_at >= start, SaleReturn.created_at <= end).all()
     returns_total = sum((D(r.refund_amount) for r in returns), Decimal("0"))
     refunds_cash += sum((D(r.refund_amount) for r in returns if r.refund_method == "cash"), Decimal("0"))
+    refunds_cash += sum((credit_return_cash_part(db, r) for r in returns), Decimal("0"))
     # the sales total of this shift is net of returns on its own invoices that are still open
     shift_sale_ids = {s.id for s in sales if s.status == "completed"}
     for r in returns:
@@ -149,16 +167,17 @@ def figures_by_person(db: Session, shift: Shift) -> list:
                                     Sale.payment_method == "cash", Sale.status.in_(("completed", "refunded"))).all():
         row(sl.cashier_id, sl.session_id)["cash_sales"] += D(sl.total_amount)
     for sl in db.query(Sale).filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
-                                    Sale.payment_method == "credit", Sale.status == "completed").all():
+                                    Sale.payment_method == "credit", Sale.status.in_(("completed", "refunded"))).all():
         down = credit_down_payment(sl)
         if down > 0:
             row(sl.cashier_id, sl.session_id)["cash_sales"] += down
     for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.created_at >= start, AuditLog.created_at <= end).all():
         if not str(a.entity_id).isdigit() or a.user_id is None:
             continue
-        sl = db.query(Sale).filter(Sale.id == int(a.entity_id), Sale.branch_id == shift.branch_id, Sale.payment_method == "cash").first()
+        sl = db.query(Sale).filter(Sale.id == int(a.entity_id), Sale.branch_id == shift.branch_id,
+                                   Sale.payment_method.in_(("cash", "credit"))).first()
         if sl:
-            row(a.user_id, a.session_id)["cash_refunds"] += D(sl.total_amount)
+            row(a.user_id, a.session_id)["cash_refunds"] += D(sl.total_amount) if sl.payment_method == "cash" else credit_down_payment(sl)
     for e in db.query(Expense).filter(Expense.branch_id == shift.branch_id, Expense.payment_method == "cash", Expense.created_at >= start,
                                       Expense.created_at <= end, Expense.category != "supplier_payment").all():
         if e.recorded_by:
@@ -166,6 +185,11 @@ def figures_by_person(db: Session, shift: Shift) -> list:
     for rt in db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "cash",
                                           SaleReturn.created_at >= start, SaleReturn.created_at <= end).all():
         row(rt.user_id, None)["cash_refunds"] += D(rt.refund_amount)
+    for rt in db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "credit",
+                                          SaleReturn.created_at >= start, SaleReturn.created_at <= end).all():
+        part = credit_return_cash_part(db, rt)
+        if part > 0:
+            row(rt.user_id, None)["cash_refunds"] += part
     for p in db.query(SupplierPayment).filter(SupplierPayment.payment_method == "cash", SupplierPayment.paid_at >= start,
                                               SupplierPayment.paid_at <= end,
                                               or_(SupplierPayment.branch_id == shift.branch_id, SupplierPayment.branch_id.is_(None))).all():

@@ -19,7 +19,10 @@ from app.models import AuditLog, Branch, Expense, Sale, SaleReturn, Shift, Suppl
 from app.core.permissions import can_see_expected_cash
 from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
-from app.modules.pos.shift_read_model import person_name as _name, shift_figures as _figures
+from app.modules.pos.shift_read_model import (
+    person_name as _name, shift_figures as _figures,
+    credit_down_payment, credit_return_cash_part,
+)
 from app.core import clock
 
 router = APIRouter()
@@ -54,7 +57,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             rq = rq.filter(Sale.branch_id == branch_id)
         refunded = rq.all()
     refunds_total = sum((D(s.total_amount) for s in refunded), Decimal("0"))
-    refunds_cash = sum((D(s.total_amount) for s in refunded if s.payment_method == "cash"), Decimal("0"))
+    refunds_cash = sum((D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s) for s in refunded if s.payment_method in ("cash", "credit")), Decimal("0"))
     # partial and stand-alone returns (return invoices) count on the day they were made
     retq = db.query(SaleReturn).filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
     if branch_id:
@@ -62,7 +65,8 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     returns_rows = retq.all()
     refunds_total += sum((D(r.refund_amount) for r in returns_rows), Decimal("0"))
     refunds_cash += sum((D(r.refund_amount) for r in returns_rows if r.refund_method == "cash"), Decimal("0"))
-    cash_sales = by_method.get("cash", Decimal("0"))
+    refunds_cash += sum((credit_return_cash_part(db, r) for r in returns_rows), Decimal("0"))
+    cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
 
     eq = db.query(Expense).filter(Expense.created_at >= lo, Expense.created_at < hi, Expense.category != "supplier_payment")
     if branch_id:
@@ -113,7 +117,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     def in_shift(ts: Optional[datetime], bid: int) -> bool:
         return any(sh.branch_id == bid and ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max) for sh in shifts)
 
-    cash_sales_out = sum((D(s.total_amount) for s in sales if s.payment_method == "cash" and not in_shift(s.created_at, s.branch_id)), Decimal("0"))
+    cash_sales_out = sum((D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s) for s in sales if s.payment_method in ("cash", "credit") and not in_shift(s.created_at, s.branch_id)), Decimal("0"))
     cash_exp_out = sum((D(e.amount) for e in expenses if e.payment_method == "cash" and not in_shift(e.created_at, e.branch_id)), Decimal("0"))
 
     net_cash_recorded = cash_sales - refunds_cash - expenses_cash - supplier_cash
