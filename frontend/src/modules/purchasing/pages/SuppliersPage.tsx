@@ -858,6 +858,11 @@ export const SuppliersPage: React.FC = () => {
                 <div className={`font-extrabold text-sm mt-1 ${statement.balance_due > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{money(statement.balance_due)}</div>
               </div>
             </div>
+            {statement.credit_available > 0 && (
+              <div className="mt-2 p-3 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-bold">
+                {lang === 'ar' ? 'رصيد دائن لدى المورد (يُخصم من الفاتورة القادمة)' : 'Credit with this supplier (used on the next receipt)'}: {money(statement.credit_available)}
+              </div>
+            )}
             <h4 className="font-bold text-xs mt-4 mb-2">{lang === 'ar' ? 'أوامر الشراء' : 'Purchase Orders'} ({formatNum(statement.purchase_orders.length, lang)})</h4>
             <div className="space-y-1.5">
               {statement.purchase_orders.map((p: any) => (

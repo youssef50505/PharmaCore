@@ -23,6 +23,7 @@ from app.core.permissions import has_role
 from app.schemas import SupplierCreate, SupplierPaymentIn, SupplierReturnIn, SupplierUpdate
 from app.core.security import log_audit
 from app.shared.services import D, money_float, money_round, next_sequence_number
+from app.modules.purchasing.supplier_credit import unapplied_credit
 from app.modules.purchasing.purchases_service import po_received_value as _po_received_value
 from app.core.errors import ApiError
 
@@ -223,6 +224,7 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
             "applied_to_balance": money_float(applied),
             "unapplied_credit": money_float(amount - applied),
             "new_balance_due": sup.balance_due,
+            "credit_available": money_float(unapplied_credit(db, sup.id)),
         }
 
 
@@ -303,6 +305,7 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
         "payment_terms": sup.payment_terms,
         "is_active": sup.is_active,
         "balance_due": money_float(D(sup.balance_due)),
+        "credit_available": money_float(unapplied_credit(db, sup.id)),
         "total_purchased": money_float(total_purchased),
         "total_paid": money_float(total_paid),
         "purchase_orders": [

@@ -31,6 +31,7 @@ from app.shared.services import (
 )
 from app.core.access import require_own_branch
 from app.core.errors import ApiError
+from app.modules.purchasing.supplier_credit import give_back_credit, use_credit_for_balance
 
 
 BUCKET_KEYS = ("current", "1-30", "31-60", "61-90", "90+")
@@ -379,16 +380,19 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         if all_fully_received:
             po.received_date = today
 
+        credit_used = Decimal("0")
         sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().first()
         if sup:
             sup.balance_due = money_float(D(sup.balance_due) + received_total_value)
+            credit_used = use_credit_for_balance(db, sup)
 
         log_audit(
             db,
             "PO_RECEIVED",
             "purchase_order",
             str(po.id),
-            f"Received {po.po_number} ({po.status}, {float(received_total_value):.2f} EGP)",
+            f"Received {po.po_number} ({po.status}, {float(received_total_value):.2f} EGP)"
+            + (f", supplier credit used {float(credit_used):.2f} EGP" if credit_used > 0 else ""),
             user=current_user,
         )
         db.commit()
@@ -396,6 +400,7 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
             "status": po.status,
             "po_number": po.po_number,
             "received_value": money_float(received_total_value),
+            "credit_used": money_float(credit_used),
             "price_changes": price_changes,
         }
 
@@ -439,7 +444,12 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
         if reversed_val > Decimal("0"):
             sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().first()
             if sup:
-                sup.balance_due = money_float(max(Decimal("0"), D(sup.balance_due) - reversed_val))
+                new_bal = D(sup.balance_due) - reversed_val
+                if new_bal < Decimal("0"):
+                    # the part of this order that credit had paid for: give the credit back, do not lose it
+                    give_back_credit(db, sup.id, -new_bal)
+                    new_bal = Decimal("0")
+                sup.balance_due = money_float(new_bal)
 
         po.status = "cancelled"
         log_audit(db, "PO_CANCELLED", "purchase_order", str(po.id), f"Cancelled {po.po_number}", user=current_user, severity="warning")
