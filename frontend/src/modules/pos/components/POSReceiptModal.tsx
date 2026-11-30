@@ -41,7 +41,10 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
 
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   const payInfo = RECEIPT_PAY_LABELS[sale.payment_method];
-  const payLabel = payInfo ? L(payInfo.ar, payInfo.en) : sale.payment_method;
+  const legLabel = (m: string) => { const i = RECEIPT_PAY_LABELS[m]; return i ? L(i.ar, i.en) : m; };
+  const payLabel = (sale.payments?.length ?? 0) > 1
+    ? sale.payments!.map((p) => `${legLabel(p.method)} ${money(p.amount)}`).join(' + ')
+    : payInfo ? L(payInfo.ar, payInfo.en) : sale.payment_method;
   const desktop = isDesktopApp();
 
   const triggerPrint = async () => {

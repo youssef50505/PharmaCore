@@ -111,6 +111,8 @@ export interface SaleRecord {
   amount_paid: number;
   change_amount: number;
   payment_method: string;
+  /** split-tender legs; empty on sales saved before split payments existed (show payment_method then) */
+  payments?: { method: string; amount: number }[];
   status: string;
   loyalty_points_earned: number;
   loyalty_points_redeemed: number;
