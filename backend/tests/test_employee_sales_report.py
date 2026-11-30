@@ -97,6 +97,8 @@ class EmployeeSalesReportTests(unittest.TestCase):
         target = next((s for s in sales if s["cashier_id"] == uid), None)
         self.assertIsNotNone(target, "seed has a completed sale by the cashier")
         sale_id = target["id"]
+        if self.send("admin", "GET", "/api/shifts/current").json().get("shift") is None:  # a refund needs an open shift
+            self.send("admin", "POST", "/api/shifts/open", {"opening_cash": 0})
         r = self.send("admin", "POST", f"/api/sales/{sale_id}/refund")
         self.assertEqual(r.status_code, 200, r.text)  # fresh database per file: the seed sale is not refunded yet
         d = self.get("admin", f"/api/reports/employee-sales?user_id={uid}").json()
