@@ -335,3 +335,9 @@ def test_migration_0018_upgrades_and_downgrades(tmp_path):
         cfg.attributes["connection"] = conn
         command.upgrade(cfg, "head")
     assert "eta_outbox" in inspect(eng).get_table_names()
+
+
+def test_reissue_conflict_messages_have_an_arabic_translation():
+    from app.core.i18n import translate_detail
+    for msg in ("Only the owner can do this.", "only an invalid receipt can be re-issued", "re-issue of return receipts is not supported yet"):
+        assert translate_detail(msg) != msg
