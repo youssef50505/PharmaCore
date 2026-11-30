@@ -45,6 +45,8 @@ async function addItem(page: Page, q = 'Panadol') {
   await page.keyboard.press('Escape');
 }
 
+const shot = (name: string) => (process.env.SHOT_DIR ? { path: `${process.env.SHOT_DIR}/${name}.png` } : {});
+
 const errors = (page: Page) => { const e: string[] = []; page.on('pageerror', (x) => e.push(x.message)); page.on('console', (m) => { if (m.type() === 'error') e.push(m.text()); }); return e; };
 
 test.describe('POS UI clicks', () => {
@@ -124,11 +126,11 @@ test.describe('POS UI clicks', () => {
     await page.keyboard.press('F9');
     await expect(page.getByText(/INV-/).first()).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('dialog').or(page.getByText(/Sale receipt|Receipt/i)).first()).toBeVisible();
-    await page.screenshot({ path: '/downloads/pos-ui/receipt-en.png' });
+    await page.screenshot(shot('pos-ui-receipt-en'));
     await page.locator('button:visible:has(svg.lucide-x)').first().click();
     await page.getByRole('button', { name: 'Sales History & Refunds' }).click();
     await expect(page.locator('table tbody tr').first()).toBeVisible();
-    await page.screenshot({ path: '/downloads/pos-ui/history-en.png' });
+    await page.screenshot(shot('pos-ui-history-en'));
   });
 
   test('POS-UI-06 delivery needs a driver, customer fields accept input', async ({ page }) => {
@@ -151,7 +153,7 @@ test.describe('POS UI clicks', () => {
       await addItem(page);
       const ov = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(ov).toBeLessThanOrEqual(0);
-      await page.screenshot({ path: `/downloads/pos-ui/cart-${lang}-${theme}-${vp.width}.png`, fullPage: true });
+      await page.screenshot({ ...shot(`pos-ui-cart-${lang}-${theme}-${vp.width}`), fullPage: true });
       expect(e.filter((x) => !/favicon|404/.test(x))).toEqual([]);
     });
   }
@@ -164,22 +166,22 @@ test.describe('POS UI clicks', () => {
     await page.getByRole('button', { name: 'Shortcuts' }).click();
     await page.getByRole('button', { name: 'Shortages' }).click();
     await page.waitForTimeout(500);
-    await page.screenshot({ path: '/downloads/pos-ui/shortage-modal-en.png' });
+    await page.screenshot(shot('pos-ui-shortage-modal-en'));
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'POS Register' })).toBeVisible({ timeout: 3000 });
     await page.getByRole('button', { name: 'POS Register' }).click();
     await page.getByRole('button', { name: 'Sales History & Refunds' }).click();
     await expect(page.locator('table tbody tr').first()).toBeVisible();
-    await page.screenshot({ path: '/downloads/pos-ui/history-admin-en.png' });
+    await page.screenshot(shot('pos-ui-history-admin-en'));
     await page.getByTitle('Authorized Return').first().click();
     await expect(page.locator('input[type=number][max]').first()).toBeVisible();
-    await page.screenshot({ path: '/downloads/pos-ui/return-modal-en.png' });
+    await page.screenshot(shot('pos-ui-return-modal-en'));
     await expect(page.getByRole('dialog', { name: /Return items/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: /Return items/ })).toHaveCount(0);
     await page.getByRole('button', { name: 'New Return' }).click();
-    await page.screenshot({ path: '/downloads/pos-ui/new-return-en.png' });
+    await page.screenshot(shot('pos-ui-new-return-en'));
     expect(e.filter((x) => !/favicon|404/.test(x))).toEqual([]);
   });
 });
