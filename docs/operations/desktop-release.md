@@ -59,4 +59,17 @@ The installer is **not signed**. Windows SmartScreen shows "Windows protected yo
 | OV code-signing certificate | roughly 100-400 USD per year | Publisher name shown. SmartScreen warning fades only after reputation builds. |
 | EV certificate or Azure Trusted Signing | roughly 250-600 USD per year (EV), about 10 USD per month (Azure) | Best SmartScreen behaviour. Needs a registered business or verified identity. |
 
-Recommendation: ship the release candidate unsigned to pilot pharmacies, buy a certificate before public launch. If a certificate is bought, store it as a repository secret (never in the code) and add the signing variables to the "Build, Test & Package" step. The pipeline needs no other change.
+Recommendation: ship the release candidate unsigned to pilot pharmacies, buy a certificate before public launch.
+
+## Free code signing via SignPath Foundation
+
+The pipeline is already wired for free OSS signing by [SignPath Foundation](https://signpath.org/) (certificate shown as publisher "SignPath Foundation"; requires an OSI-approved license in the repo). It turns on by itself once these repository secrets exist (Settings > Secrets and variables > Actions):
+
+| Secret | Where it comes from |
+| --- | --- |
+| `SIGNPATH_API_TOKEN` | SignPath.io project, API token |
+| `SIGNPATH_ORGANIZATION_ID` | SignPath.io organization settings |
+| `SIGNPATH_PROJECT_SLUG` | the SignPath project slug |
+| `SIGNPATH_SIGNING_POLICY_SLUG` | optional, defaults to `release-signing` |
+
+Until all three required secrets exist the build ships unsigned exactly as before (the signing steps skip themselves). When they exist: the unsigned installer is uploaded, signed by SignPath, the signed exe replaces it, its Authenticode signature is verified, and the blockmap plus `latest.yml` are regenerated for the signed bytes (`desktop/scripts/refresh-latest-yml.mjs`) so the auto-update feed keeps matching the installer. If a paid certificate is bought later instead, store it as a repository secret (never in the code) and adapt the same step.
