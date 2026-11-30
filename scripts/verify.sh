@@ -2,7 +2,7 @@
 # verify.sh - one-command local merge gates for PharmaCore.
 #
 # Runs the same gates documented in docs/TESTING.md and prints a summary:
-#   1. backend pytest, one file per process (sqlite, default)
+#   1. backend pytest, one process for the whole suite (sqlite, default)
 #   2. backend full suite on PostgreSQL, only when PHARMACORE_TEST_PG is set
 #   3. frontend: tsc --noEmit, vitest run, vite build, bundle budget
 #   4. smoke e2e (Playwright, fresh throwaway sqlite db, CI=true)
@@ -53,15 +53,8 @@ skip() {  # skip <name> <reason>
 
 backend_sqlite() {
   cd "$ROOT/backend" || return 1
-  local fail=0 f
-  for f in tests/test_*.py; do
-    if ! python -m pytest "$f" -q > /tmp/verify-one.log 2>&1; then
-      echo "FAIL $f"
-      tail -3 /tmp/verify-one.log
-      fail=1
-    fi
-  done
-  return $fail
+  # One process for the whole suite, the same command CI runs; tests/conftest.py isolates the modules.
+  python -m pytest tests -q
 }
 
 backend_postgres() {

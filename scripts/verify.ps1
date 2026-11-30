@@ -8,7 +8,7 @@
   timing, and a final PASS/FAIL summary table:
 
     Gate 1 - Backend lint:   ruff check backend
-    Gate 2 - Backend tests:  parallel pytest runner (one process per backend/tests/test_*.py)
+    Gate 2 - Backend tests:  pytest, one process for the whole suite (as CI)
                              + optional PostgreSQL full suite when $env:PHARMACORE_TEST_PG is set
     Gate 3 - Frontend:       npx.cmd tsc --noEmit, npx.cmd vitest run,
                              npm.cmd run build, node scripts/check-bundle-budget.mjs
@@ -235,108 +235,39 @@ function Skip-Gate {
 }
 
 function Invoke-ParallelPytest {
+    # Name kept for callers. One pytest process runs the whole suite, like CI;
+    # backend/tests/conftest.py isolates the modules from each other.
     param(
         [string]$PyExe,
         [string]$AggregateLog
     )
-    $testsDir = Join-Path $BackendDir "tests"
-    $testFiles = @(Get-ChildItem -Path $testsDir -Filter "test_*.py" -File | Sort-Object Name)
-    if ($testFiles.Count -eq 0) {
-        Set-Content -Path $AggregateLog -Value "No backend/tests/test_*.py files found." -Encoding UTF8
-        return @{ ExitCode = 1; Detail = "0 test files found" }
+    $outFile = Join-Path $PytestLogDir "all.out.log"
+    $errFile = Join-Path $PytestLogDir "all.err.log"
+    $proc = Start-Process `
+        -FilePath $PyExe `
+        -ArgumentList @("-m", "pytest", "tests", "-q") `
+        -WorkingDirectory $BackendDir `
+        -NoNewWindow `
+        -PassThru `
+        -RedirectStandardOutput $outFile `
+        -RedirectStandardError $errFile
+    # Cache Handle immediately for reliable ExitCode in Windows PowerShell 5.1
+    $null = $proc.Handle
+    $proc.WaitForExit()
+    $code = $proc.ExitCode
+    $proc.Dispose()
+    Merge-ProcessLogs -OutFile $outFile -ErrFile $errFile -CombinedFile $AggregateLog
+    $tail = (Get-Content -Path $AggregateLog -Tail 1 -ErrorAction SilentlyContinue)
+    if ($code -eq 0) {
+        return @{ ExitCode = 0; Detail = "pytest tests: $tail" }
     }
-
-    $queue = New-Object "System.Collections.Generic.Queue[System.IO.FileInfo]"
-    foreach ($tf in $testFiles) { $queue.Enqueue($tf) }
-
-    $running = New-Object System.Collections.ArrayList
-    $failedFiles = New-Object System.Collections.Generic.List[string]
-    $passedCount = 0
-    $completedCount = 0
-    $passLines = New-Object System.Collections.Generic.List[string]
-    $failLines = New-Object System.Collections.Generic.List[string]
-
-    while ($queue.Count -gt 0 -or $running.Count -gt 0) {
-        while ($running.Count -lt $MaxJobs -and $queue.Count -gt 0) {
-            $tf = $queue.Dequeue()
-            $outFile = Join-Path $PytestLogDir ($tf.BaseName + ".out.log")
-            $errFile = Join-Path $PytestLogDir ($tf.BaseName + ".err.log")
-            $proc = Start-Process `
-                -FilePath $PyExe `
-                -ArgumentList @("-m", "pytest", ("tests/" + $tf.Name), "-q") `
-                -WorkingDirectory $BackendDir `
-                -NoNewWindow `
-                -PassThru `
-                -RedirectStandardOutput $outFile `
-                -RedirectStandardError $errFile
-            # Cache Handle immediately for reliable ExitCode in Windows PowerShell 5.1
-            $null = $proc.Handle
-            $null = $running.Add([PSCustomObject]@{
-                Name    = $tf.Name
-                Process = $proc
-                OutFile = $outFile
-                ErrFile = $errFile
-            })
-        }
-
-        $completedAny = $false
-        for ($i = $running.Count - 1; $i -ge 0; $i--) {
-            $item = $running[$i]
-            if ($item.Process.HasExited) {
-                $completedAny = $true
-                $item.Process.WaitForExit()
-                $code = $item.Process.ExitCode
-                $item.Process.Dispose()
-
-                $combinedFile = Join-Path $PytestLogDir ($item.Name + ".log")
-                Merge-ProcessLogs -OutFile $item.OutFile -ErrFile $item.ErrFile -CombinedFile $combinedFile
-
-                $completedCount++
-                if ($code -eq 0) {
-                    $passedCount++
-                    $passLines.Add(("PASS  tests/{0}" -f $item.Name))
-                } else {
-                    $failedFiles.Add($item.Name)
-                    $failLines.Add(("FAIL  tests/{0} (exit {1})" -f $item.Name, $code))
-                    $failTail = Get-Content -Path $combinedFile -Tail 6 -ErrorAction SilentlyContinue
-                    foreach ($fl in $failTail) {
-                        $failLines.Add(("      " + $fl))
-                    }
-                }
-                if (($completedCount % 25) -eq 0 -and $completedCount -lt $testFiles.Count) {
-                    Write-Host ("    ... {0}/{1} pytest files finished ({2} failed)" -f $completedCount, $testFiles.Count, $failedFiles.Count) -ForegroundColor DarkGray
-                }
-                $running.RemoveAt($i)
-            }
-        }
-
-        if (-not $completedAny) {
-            Start-Sleep -Milliseconds 100
-        }
-    }
-
-    $summaryLines = New-Object System.Collections.Generic.List[string]
-    $summaryLines.Add(("Ran {0} pytest files with up to {1} parallel workers ({2} passed, {3} failed)." -f $testFiles.Count, $MaxJobs, $passedCount, $failedFiles.Count))
-    foreach ($pl in $passLines) { $summaryLines.Add($pl) }
-    if ($failLines.Count -gt 0) {
-        $summaryLines.Add("--- FAILURES ---")
-        foreach ($fl in $failLines) { $summaryLines.Add($fl) }
-    }
-
-    Set-Content -Path $AggregateLog -Value $summaryLines -Encoding UTF8
-    $detail = "{0}/{1} files passed (workers={2})" -f $passedCount, $testFiles.Count, $MaxJobs
-    if ($failedFiles.Count -gt 0) {
-        $detail = "{0} failed: {1}" -f $failedFiles.Count, ($failedFiles -join ", ")
-        return @{ ExitCode = 1; Detail = $detail }
-    }
-    return @{ ExitCode = 0; Detail = $detail }
+    return @{ ExitCode = 1; Detail = "pytest tests failed (exit $code): $tail" }
 }
 
 Write-Host "============================================================" -ForegroundColor White
 Write-Host "  PharmaCore ERP - Software Factory Verification Gates" -ForegroundColor White
 Write-Host ("  Repo:    {0}" -f $RepoRoot) -ForegroundColor DarkGray
 Write-Host ("  Logs:    {0}" -f $LogDir) -ForegroundColor DarkGray
-Write-Host ("  Workers: {0} parallel pytest processes" -f $MaxJobs) -ForegroundColor DarkGray
 Write-Host "============================================================" -ForegroundColor White
 Write-Host ""
 

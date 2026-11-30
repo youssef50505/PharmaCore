@@ -115,12 +115,12 @@ Owner (`admin`), shift manager, pharmacist, assistant, cashier, inventory manage
 
 ## Tests
 
-Backend: each test file creates its own temporary database, so run them **one file per process** (this is what CI does):
+Backend: the whole suite runs in **one pytest process** (this is what CI does). `backend/tests/conftest.py` uses a throwaway database and resets shared state between modules:
 
 ```bash
 cd backend
 pip install -r requirements-dev.txt
-for f in tests/test_*.py; do python -m pytest "$f" -q || exit 1; done   # or: ./scripts/verify.sh
+python -m pytest tests -q   # or: ./scripts/verify.sh
 ```
 
 Frontend:

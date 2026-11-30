@@ -30,11 +30,11 @@ Short imperative sentence: `finance: add expense filters`. Prefix with the area.
 ## Run the checks locally
 
 ```bash
-cd backend && for f in tests/test_*.py; do python -m pytest "$f" -q || exit 1; done   # or: ./scripts/verify.sh
+cd backend && python -m pytest tests -q   # or: ./scripts/verify.sh
 cd ../frontend && npm run build && npm run test
 ```
 
-Backend tests run one file per process on purpose: each file sets its own temporary database before importing the app.
+Backend tests run in one pytest process, like CI. `backend/tests/conftest.py` binds one throwaway database and resets shared state before every module (see docs/TESTING.md).
 
 ## Pull request description
 
