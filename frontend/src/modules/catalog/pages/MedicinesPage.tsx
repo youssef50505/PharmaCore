@@ -667,7 +667,7 @@ export const MedicinesPage: React.FC = () => {
                 <input value={form.active_ingredient} onChange={(e) => setForm({ ...form, active_ingredient: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600">Barcode *</label>
+                <label className="text-xs font-semibold text-slate-600">{pick('Barcode *', 'الباركود *')}</label>
                 <input required value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
               </div>
               <div>
@@ -707,11 +707,11 @@ export const MedicinesPage: React.FC = () => {
                 <input type="number" min={1} value={form.tablets_per_strip} onChange={(e) => setForm({ ...form, tablets_per_strip: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600">Purchase Price (EGP) *</label>
+                <label className="text-xs font-semibold text-slate-600">{pick('Purchase Price (EGP) *', 'سعر الشراء (ج.م) *')}</label>
                 <input type="number" step="0.01" required value={form.purchase_price} onChange={(e) => setForm({ ...form, purchase_price: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600">Selling Price (EGP) *</label>
+                <label className="text-xs font-semibold text-slate-600">{pick('Selling Price (EGP) *', 'سعر البيع (ج.م) *')}</label>
                 <input type="number" step="0.01" required value={form.selling_price} onChange={(e) => setForm({ ...form, selling_price: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
@@ -777,16 +777,16 @@ export const MedicinesPage: React.FC = () => {
                 </select>
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600">Batch Number *</label>
+                <label className="text-xs font-semibold text-slate-600">{pick('Batch Number *', 'رقم التشغيلة *')}</label>
                 <input required value={batchForm.batch_number} onChange={(e) => setBatchForm({ ...batchForm, batch_number: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600">Expiry Date *</label>
+                <label className="text-xs font-semibold text-slate-600">{pick('Expiry Date *', 'تاريخ الانتهاء *')}</label>
                 <input required type="date" value={batchForm.expiry_date} onChange={(e) => setBatchForm({ ...batchForm, expiry_date: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-semibold text-slate-600">Quantity *</label>
+                  <label className="text-xs font-semibold text-slate-600">{pick('Quantity *', 'الكمية *')}</label>
                   <input required type="number" min={1} value={batchForm.quantity} onChange={(e) => setBatchForm({ ...batchForm, quantity: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
                 </div>
                 <div>
