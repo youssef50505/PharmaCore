@@ -201,11 +201,15 @@ def _sync_delivery_staff(db: Session) -> None:
         low = {(u.full_name_ar or "").strip().lower(), (u.full_name_en or "").strip().lower(), name.lower()} - {""}
         match = next((d for d in drivers if (phone and (d.phone or "").strip() == phone) or (d.name or "").strip().lower() in low), None)
         if match:
+            # link the login to the driver row so the driver sees his own queue; never steal another user's link
+            if match.user_id is None:
+                match.user_id = u.id
+                changed = True
             if not u.is_active and match.is_active:
                 match.is_active = False
                 changed = True
         elif u.is_active and len(name) >= 2:
-            d = Driver(name=name, phone=phone, is_active=True)
+            d = Driver(name=name, phone=phone, is_active=True, user_id=u.id)
             db.add(d)
             drivers.append(d)
             changed = True
