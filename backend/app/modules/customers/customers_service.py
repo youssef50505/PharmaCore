@@ -155,7 +155,34 @@ def _driver_out(d: Driver) -> dict:
     return {"id": d.id, "name": d.name, "phone": d.phone or "", "is_active": bool(d.is_active)}
 
 
+def _sync_delivery_staff(db: Session) -> None:
+    """Delivery-role staff (Staff page) are also POS drivers: give each active one a driver row, matched by phone then name.
+    A staff member who is deactivated also deactivates the matching driver. No schema change."""
+    staff = db.query(User).filter(User.role == "delivery").all()
+    if not staff:
+        return
+    drivers = db.query(Driver).all()
+    changed = False
+    for u in staff:
+        name = ((u.full_name_ar or "").strip() or (u.full_name_en or "").strip())[:140]
+        phone = (u.phone or "").strip()[:40]
+        low = {(u.full_name_ar or "").strip().lower(), (u.full_name_en or "").strip().lower(), name.lower()} - {""}
+        match = next((d for d in drivers if (phone and (d.phone or "").strip() == phone) or (d.name or "").strip().lower() in low), None)
+        if match:
+            if not u.is_active and match.is_active:
+                match.is_active = False
+                changed = True
+        elif u.is_active and len(name) >= 2:
+            d = Driver(name=name, phone=phone, is_active=True)
+            db.add(d)
+            drivers.append(d)
+            changed = True
+    if changed:
+        db.commit()
+
+
 def list_drivers(db: Session) -> list:
+    _sync_delivery_staff(db)
     return [_driver_out(d) for d in db.query(Driver).order_by(Driver.is_active.desc(), Driver.name.asc()).all()]
 
 
@@ -191,3 +218,4 @@ def update_driver(db: Session, current_user: User, driver_id: int, payload: Driv
     log_audit(db, "DRIVER_UPDATED", "driver", str(d.id), f"{d.name} {d.phone} active={d.is_active}", user=current_user)
     db.commit()
     return _driver_out(d)
+
