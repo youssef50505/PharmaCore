@@ -19,6 +19,7 @@ from app.models import (
     Notification,
     PurchaseOrder,
     Sale,
+    SaleReturn,
     Shift,
     ShiftMember,
     User,
@@ -49,13 +50,14 @@ def chart_window(today: date, period: str) -> tuple[datetime, datetime]:
             datetime.combine(today + timedelta(days=1), datetime.min.time()))
 
 
-def sales_chart(sales_q, today: date, period: str, with_profit: bool = True, db: Optional[Session] = None, branch_id: Optional[int] = None) -> list:
+def sales_chart(sales_q, today: date, period: str, with_profit: bool = True, db: Optional[Session] = None, branch_id: Optional[int] = None,
+                cashier_id: Optional[int] = None) -> list:
     """Revenue/transactions buckets for the chart. Profit rows only for the owner view.
     One grouped query over the whole rendered range instead of a query per bucket.
     With db the shop-wide chart is net of refunds on the refund day (accounting.sale_effects); the per-cashier
-    and per-shift charts (db=None) keep counting their completed sales."""
+    chart (cashier_id) is net of refunds per bucket like his KPI card; the per-shift chart (db=None) counts completed sales."""
     lo, hi = chart_window(today, period)
-    rows = [] if db is not None else (
+    rows = [] if (db is not None and cashier_id is None) else (
         sales_q.with_entities(
             func.date(Sale.created_at),
             func.count(Sale.id),
@@ -68,7 +70,7 @@ def sales_chart(sales_q, today: date, period: str, with_profit: bool = True, db:
         .all()
     )
     daily = {str(r[0]): (int(r[1]), D(str(r[2])), D(str(r[3])), D(str(r[4]))) for r in rows}
-    if db is not None:
+    if db is not None and cashier_id is None:
         by_day: dict[date, list] = {}
         for r in sale_effects(db, lo, hi, branch_id, by_day=True):
             by_day.setdefault(r["day"], []).append(r)
@@ -79,6 +81,11 @@ def sales_chart(sales_q, today: date, period: str, with_profit: bool = True, db:
             daily[d_.isoformat()] = (t["invoices"] - cancelled, t["sales_total"] - t["refund_total"], t["cogs"], t["tax"])
 
     def bucket(d0: date, d1: date):
+        if cashier_id is not None and db is not None:
+            # one cashier's chart is net of refunds like his KPI card (accounting.cashier_effects)
+            mine = cashier_effects(db, datetime.combine(d0, datetime.min.time()),
+                                   datetime.combine(d1 + timedelta(days=1), datetime.min.time()), None).get(cashier_id)
+            return {"sales": money_float(mine["total"]) if mine else 0.0, "transactions": max(int(mine["count"]), 0) if mine else 0}
         n, amt, cost, tax = 0, Decimal("0"), Decimal("0"), Decimal("0")
         d = d0
         while d <= d1:
@@ -165,6 +172,12 @@ def shift_results(db: Session, current_user: User, limit: int = 7) -> list:
             .filter(Sale.status == "completed", drawer_condition(Sale, s, s.opened_at, end))
             .one()
         )
+        # a partial return paid out of this drawer comes off its result (a whole refund already left the completed sales)
+        returned = (
+            db.query(func.coalesce(func.sum(SaleReturn.refund_amount), 0.0))
+            .filter(drawer_condition(SaleReturn, s, s.opened_at, end)).scalar()
+        )
+        total_amt = D(str(total_amt)) - D(str(returned or 0))
         out.append(
             {
                 "id": s.id,
@@ -195,7 +208,7 @@ def my_sales_dashboard(db: Session, current_user: User, period: str) -> dict:
             "total_sales_today": money_float(D(str(total_amt))),
             "transactions_today": int(cnt or 0),
         },
-        "sales_chart": sales_chart(sales_q, today, period, with_profit=False),
+        "sales_chart": sales_chart(sales_q, today, period, with_profit=False, db=db, cashier_id=current_user.id),
         "recent_transactions": recent_transactions(sales_q),
     }
 
