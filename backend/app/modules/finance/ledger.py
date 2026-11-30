@@ -1,6 +1,6 @@
 """Double-entry ledger derived from the records the system already keeps (read only, no new tables).
 
-Every sale, refund, goods receipt, supplier payment, supplier credit note and expense is turned into a balanced journal
+Every sale, refund, goods receipt, supplier payment, supplier credit note, customer debt payment and expense is turned into a balanced journal
 entry on its own day, so the trial balance always balances and each figure can be traced back to its source document.
 Nothing here writes. Opening balances are entered by the owner (OpeningBalance); without them the asset accounts show only what the
 records moved and the report says so (`opening_balances_recorded`).
@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from sqlalchemy import func
 
-from app.models import Expense, OpeningBalance, PurchaseOrder, SupplierCreditNote, SupplierPayment
+from app.models import CustomerPayment, Expense, OpeningBalance, PurchaseOrder, SupplierCreditNote, SupplierPayment
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.purchasing.purchases_service import po_received_value
 from app.shared.services import D, money_float
@@ -22,6 +22,7 @@ from app.shared.services import D, money_float
 ACCOUNTS = {
     "1000": ("Cash", "الخزنة", "asset"),
     "1010": ("Bank and cards", "البنك والبطاقات", "asset"),
+    "1100": ("Accounts receivable (customers)", "العملاء (مدينون)", "asset"),
     "1200": ("Inventory", "المخزون", "asset"),
     "2000": ("Accounts payable (suppliers)", "الموردين (دائنون)", "liability"),
     "2100": ("VAT payable", "ضريبة القيمة المضافة المستحقة", "liability"),
@@ -55,7 +56,7 @@ def _dec(v) -> Decimal:
     return D(str(v or 0)).quantize(Decimal("0.01"))
 
 
-OPENING_ASSETS = ("1000", "1010", "1200")
+OPENING_ASSETS = ("1000", "1010", "1100", "1200")
 OPENING_ACCOUNTS = OPENING_ASSETS + ("2000",)
 
 
@@ -90,13 +91,16 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
 
     for r in sale_effects(db, lo, hi, branch_id, by_day=True):
         total, tax, cost = _dec(r["total"]), _dec(r["tax"]), _dec(r["cost"])
-        net, cash = total - tax, money_account(r["payment_method"])
+        debt = _dec(r.get("debt"))  # credit sales: the unpaid part is owed by the customer (1100), not money received
+        net = total - tax
+        cash = "1000" if r["payment_method"] == "credit" else money_account(r["payment_method"])  # a down payment is drawer cash
+        paid = total - debt
         if r["sign"] > 0:
             out.append(_entry(r["day"], "sales", f"Sales ({r['payment_method']}) x{r['count']}",
-                              [(cash, total, ZERO), ("4000", ZERO, net), ("2100", ZERO, tax), ("5000", cost, ZERO), ("1200", ZERO, cost)]))
+                              [(cash, paid, ZERO), ("1100", debt, ZERO), ("4000", ZERO, net), ("2100", ZERO, tax), ("5000", cost, ZERO), ("1200", ZERO, cost)]))
         else:
             out.append(_entry(r["day"], "refunds", f"Refunds ({r['payment_method']}) x{r['count']}",
-                              [("4900", net, ZERO), ("2100", tax, ZERO), (cash, ZERO, total), ("1200", cost, ZERO), ("5000", ZERO, cost)]))
+                              [("4900", net, ZERO), ("2100", tax, ZERO), (cash, ZERO, paid), ("1100", ZERO, debt), ("1200", cost, ZERO), ("5000", ZERO, cost)]))
 
     pq = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(
         PurchaseOrder.status.in_(("received", "partial")))
@@ -121,6 +125,14 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
             a = _dec(n.amount)
             out.append(_entry(n.created_at.date(), "supplier_credit", f"Credit note {n.credit_number}",
                               [("2000", a, ZERO), ("1200", ZERO, a)]))
+
+    cq = db.query(CustomerPayment).filter(CustomerPayment.created_at >= lo, CustomerPayment.created_at < hi)
+    if branch_id:
+        cq = cq.filter(CustomerPayment.branch_id == branch_id)
+    for p in cq.all():
+        a = _dec(p.amount)
+        out.append(_entry(p.created_at.date(), "customer_payments", f"Customer payment #{p.id}",
+                          [(money_account(p.method), a, ZERO), ("1100", ZERO, a)]))
 
     eq = db.query(Expense).filter(Expense.expense_date >= first, Expense.expense_date <= last)
     if branch_id:
@@ -165,7 +177,7 @@ def balance_sheet(db: Session, as_of: date) -> dict:
     entries = journal(db, start, as_of) if start <= as_of else []
     tb = trial_balance(entries)
     bal = {r["code"]: D(str(r["balance"])) for r in tb["accounts"]}
-    assets = {k: bal.get(k, ZERO) for k in ("1000", "1010", "1200")}
+    assets = {k: bal.get(k, ZERO) for k in ("1000", "1010", "1100", "1200")}
     liabilities = {k: -bal.get(k, ZERO) for k in ("2000", "2100")}
     equity_opening = -bal.get("3000", ZERO)
     profit = D(str(tb["net_income"]))
@@ -212,13 +224,19 @@ def cash_flow(db: Session, first: date, last: date, branch_id: Optional[int] = N
 def reconciliation(db: Session, as_of: date) -> dict:
     """Check the ledger against the subsidiary records on `as_of` (shop wide, today's balances for suppliers).
     Payables: the ledger's 2000 balance against the sum of every supplier's balance due. A difference is shown, never
-    hidden: it points at a record the ledger does not see (a receipt with no date, an unapplied credit note)."""
-    from app.models import Supplier
+    hidden: it points at a record the ledger does not see (a receipt with no date, an unapplied credit note).
+    Receivables: the ledger's 1100 balance against the sum of every customer's debt balance."""
+    from app.models import Customer, Supplier
     bs = balance_sheet(db, as_of)
     ledger_ap = next((D(str(a["amount"])) for a in bs["liabilities"] if a["code"] == "2000"), ZERO)
     subsidiary = sum((D(str(s.balance_due or 0)) for s in db.query(Supplier).all()), ZERO)
     diff = ledger_ap - subsidiary
+    ledger_ar = next((D(str(a["amount"])) for a in bs["assets"] if a["code"] == "1100"), ZERO)
+    owed = sum((D(str(c.debt_balance or 0)) for c in db.query(Customer).all()), ZERO)
+    ar_diff = ledger_ar - owed
     return {"as_of": as_of.isoformat(), "opening_balances_recorded": bs["opening_balances_recorded"],
             "payables": {"ledger": money_float(ledger_ap), "suppliers": money_float(subsidiary), "difference": money_float(diff),
                          "matches": diff == ZERO},
+            "receivables": {"ledger": money_float(ledger_ar), "customers": money_float(owed), "difference": money_float(ar_diff),
+                            "matches": ar_diff == ZERO},
             "balance_sheet_balanced": bs["balanced"]}

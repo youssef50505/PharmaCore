@@ -69,6 +69,7 @@ class OpeningBalancesIn(BaseModel):
     cash: Decimal = Field(default=Decimal("0"), ge=0, le=Decimal("999999999999"))
     bank: Decimal = Field(default=Decimal("0"), ge=0, le=Decimal("999999999999"))
     inventory: Decimal = Field(default=Decimal("0"), ge=0, le=Decimal("999999999999"))
+    receivables: Decimal = Field(default=Decimal("0"), ge=0, le=Decimal("999999999999"))
     payables: Decimal = Field(default=Decimal("0"), ge=0, le=Decimal("999999999999"))
     note: str = Field(default="", max_length=255)
 
@@ -84,7 +85,7 @@ def _opening_out(op: Optional[dict]) -> dict:
     a = op["amounts"]
     return {"recorded": True, "version": op["version"], "as_of": op["as_of"].isoformat(), "note": op["note"],
             "cash": money_float(a.get("1000", 0)), "bank": money_float(a.get("1010", 0)),
-            "inventory": money_float(a.get("1200", 0)), "payables": money_float(a.get("2000", 0))}
+            "inventory": money_float(a.get("1200", 0)), "receivables": money_float(a.get("1100", 0)), "payables": money_float(a.get("2000", 0))}
 
 
 @router.get("/api/ledger/opening-balances")
@@ -95,15 +96,15 @@ def get_opening_balances(db: Session = Depends(get_db), current_user: User = Dep
 
 @router.put("/api/ledger/opening-balances")
 def set_opening_balances(body: OpeningBalancesIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    """Owner enters what the shop had on `as_of` (cash, bank, stock value, owed to suppliers). Each save is a new
+    """Owner enters what the shop had on `as_of` (cash, bank, stock value, owed by customers, owed to suppliers). Each save is a new
     version; earlier versions are kept, so nothing is lost."""
     _owner(current_user)
     version = int(db.query(func.max(OpeningBalance.version)).scalar() or 0) + 1
-    for code, amount in (("1000", body.cash), ("1010", body.bank), ("1200", body.inventory), ("2000", body.payables)):
+    for code, amount in (("1000", body.cash), ("1010", body.bank), ("1200", body.inventory), ("1100", body.receivables), ("2000", body.payables)):
         db.add(OpeningBalance(version=version, as_of=body.as_of, account=code, amount=money_float(amount), note=body.note,
                               created_by=current_user.id))
     log_audit(db, "OPENING_BALANCES_SET", "opening_balances", str(version),
-              f"as of {body.as_of}: cash {body.cash}, bank {body.bank}, stock {body.inventory}, payables {body.payables}", user=current_user)
+              f"as of {body.as_of}: cash {body.cash}, bank {body.bank}, stock {body.inventory}, receivables {body.receivables}, payables {body.payables}", user=current_user)
     db.commit()
     return _opening_out(ledger.current_opening(db))
 
