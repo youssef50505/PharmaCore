@@ -6,16 +6,19 @@ from typing import Optional
 from sqlalchemy import and_, case, false, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
+from app.core.errors import ApiError
+from app.modules.analytics.reports_schemas import _Scope
+from app.modules.analytics.reports_service import medicine_rows
 from app.modules.finance.accounting import cashier_effects, sale_effects, totals
 from app.modules.platform.alerts import visible_notifications
 from app.modules.pos.shift_read_model import drawer_condition
 from app.models import (
+    Branch,
     Medicine,
     MedicineBatch,
     Notification,
     PurchaseOrder,
     Sale,
-    SaleItem,
     Shift,
     ShiftMember,
     User,
@@ -242,7 +245,7 @@ def dashboard_data(branch_id, period, db, current_user):
     today_t = totals(today_rows)
     total_sales_today = money_float(today_t["sales_total"] - today_t["refund_total"])
     total_profit_today = money_float(today_t["revenue"] - today_t["cogs"])
-    transactions_today = today_t["invoices"] - sum(r["count"] for r in today_rows if r["sign"] < 0 and r.get("whole"))
+    transactions_today = max(0, today_t["invoices"] - sum(r["count"] for r in today_rows if r["sign"] < 0 and r.get("whole")))
 
     # SQL aggregates over active medicines & sellable batches instead of loading all Medicine ORM rows.
     total_medicines = int(db.query(func.count(Medicine.id)).filter(Medicine.is_active == True).scalar() or 0)
@@ -318,32 +321,15 @@ def dashboard_data(branch_id, period, db, current_user):
 
     chart_data = sales_chart(sales_q, today, period, db=db, branch_id=branch_id)
 
-    best_q = (
-        db.query(
-            SaleItem.medicine_id,
-            SaleItem.medicine_name_en,
-            SaleItem.medicine_name_ar,
-            func.sum(SaleItem.quantity).label("units_sold"),
-            func.sum(SaleItem.line_total).label("revenue"),
-        )
-        .join(Sale, Sale.id == SaleItem.sale_id)
-        .filter(Sale.status == "completed")
-    )
-    if branch_id:
-        best_q = best_q.filter(Sale.branch_id == branch_id)
+    # the medicines of the period the chart shows, the same figures as the reports page: net of refunds, and a
+    # medicine sold by the tablet counts in tablets instead of adding tablets to boxes
+    chart_lo, chart_hi = chart_window(today, period)
+    leaders = sorted(medicine_rows(db, _Scope(branch_id, chart_lo, chart_hi)), key=lambda r: (-r["units_sold"], r["medicine_id"]))
     best_sellers = [
-        {
-            "medicine_id": r.medicine_id,
-            "name_en": r.medicine_name_en,
-            "name_ar": r.medicine_name_ar,
-            "units_sold": int(r.units_sold or 0),
-            "revenue": money_float(D(r.revenue or 0)),
-        }
-        for r in best_q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar)
-        .order_by(func.sum(SaleItem.quantity).desc())
-        .limit(7)
-        .all()
-    ]
+        {"medicine_id": r["medicine_id"], "name_en": r["name_en"], "name_ar": r["name_ar"],
+         "units_sold": r["units_sold"], "unit": r["unit"], "revenue": r["revenue"]}
+        for r in leaders if r["units_sold"] > 0
+    ][:7]
 
     recent_sales = (
         sales_q.options(joinedload(Sale.cashier), joinedload(Sale.customer), joinedload(Sale.branch))
@@ -409,6 +395,8 @@ def dashboard_data(branch_id, period, db, current_user):
 def dashboard_summary(branch_id: Optional[int], period: str, db: Session, current_user: User):
     if current_user.role == "delivery":
         return {"role_view": "hours"}
+    if branch_id is not None and db.get(Branch, branch_id) is None:  # an unknown branch is an error, not an all-zero branch
+        raise ApiError(404, "branch_not_found", "الفرع غير موجود.")
     # Roles that work the counter get their own sales dashboard instead of the pharmacy-wide one.
     if current_user.role in ("pharmacist", "assistant", "cashier"):
         return my_sales_dashboard(db, current_user, period)
