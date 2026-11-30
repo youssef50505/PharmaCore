@@ -31,7 +31,18 @@ Limits to know:
 
 - **The repository is private.** GitHub does not serve release files of a private repository to anonymous users, so the default feed answers 404 until the feed is public. Owner decision: make the repository public, or publish release files to a separate public repository (then change the feed URL in `desktop/electron-builder.config.cjs` and `desktop/src/updater/autoUpdater.ts`; a test fails if the two differ).
 - **`releases/latest` skips pre-releases.** While only `-rc` releases exist, the default feed has nothing to offer. This resolves itself at the first final release.
-- Updates are notify and download, not silent in-place install. Silent install (electron-updater) is the next step and works best once the installer is code signed.
+- The in-app installer needs an installed app: a development run (`npm start`) refuses to check, because there is no installed package to replace.
+
+## Updating from inside the app
+
+The installed app checks the feed itself (`desktop/src/updater/installer.ts`, electron-updater) and can download the update in place. Settings -> Desktop shows the current version, the new version, the release notes, a download with a progress bar, and a "Restart and update" button.
+
+What the app deliberately does not do:
+
+- **No silent install.** `autoDownload` and `autoInstallOnAppQuit` are off, so a till never restarts in the middle of a sale. The user starts the download, and the restart happens only when they press the button.
+- **No unsigned-install shortcut.** electron-updater verifies the download against the `sha512` in `latest.yml`. The build is unsigned, so Windows SmartScreen still warns on the *first* install of the app; an in-app update of an already installed app does not need a signature.
+
+Before quitting for the installer the app takes one more local backup; if that backup fails the update still goes ahead and the failure is written to the desktop log. The engine's `safe_upgrade` takes its own backup before running migrations on the next start.
 
 ## Code signing decision (owner)
 
