@@ -31,8 +31,10 @@ import {
   DesktopScannerDiagnostics,
   DesktopScannerScanEvent,
   DesktopUpdateInfo,
+  DesktopUpdateState,
   getDesktopBridge,
 } from '@/shared/lib/desktop';
+import { DesktopUpdateCard } from './DesktopUpdateCard';
 
 const STATUS_STYLES: Record<DesktopEngineStatus['state'], { badge: string; ar: string; en: string }> = {
   running: {
@@ -112,6 +114,8 @@ export const DesktopControlPanel: React.FC = () => {
   const [exportingBackup, setExportingBackup] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<DesktopUpdateInfo | null>(null);
+  const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
 
   const [logsOpen, setLogsOpen] = useState(false);
   const [logTarget, setLogTarget] = useState<'backend' | 'desktop'>('backend');
@@ -127,6 +131,8 @@ export const DesktopControlPanel: React.FC = () => {
     bridge.listPrinters().then((p) => { if (active) setPrinters(p); }).catch(() => {});
     bridge.listLocalBackups?.().then((b) => { if (active) setBackups(b); }).catch(() => {});
     bridge.getPrinterCalibration?.().then((c) => { if (active) setCalibration(c); }).catch(() => {});
+    bridge.getUpdateState?.().then((st) => { if (active) setUpdateState(st); }).catch(() => {});
+    const unsubUpdate = bridge.onUpdateState?.((st) => setUpdateState(st));
     const unsub = bridge.onStatusChange?.((next) => {
       if (active) setStatus(next);
     });
@@ -142,6 +148,7 @@ export const DesktopControlPanel: React.FC = () => {
       active = false;
       unsub?.();
       unsubScan?.();
+      unsubUpdate?.();
     };
   }, [bridge]);
 
@@ -401,6 +408,15 @@ export const DesktopControlPanel: React.FC = () => {
   const handleCheckUpdates = async () => {
     setCheckingUpdates(true);
     try {
+      if (bridge.checkUpdate) {
+        // The installed app checks the release feed itself and can download the update in place.
+        const next = await bridge.checkUpdate();
+        setUpdateState(next);
+        if (next.state === 'error') notify(next.error || L('تعذر التحقق من التحديثات', 'Update check failed'), 'error');
+        else if (next.state === 'available') notify(L(`يتوفر تحديث جديد: v${next.version}`, `Update available: v${next.version}`), 'info');
+        else notify(L('تطبيق الديسكتوب محدّث لأحدث إصدار', 'Desktop app is up to date'));
+        return;
+      }
       const info = await bridge.checkForUpdates();
       setUpdateInfo(info);
       if (info.error) {
@@ -419,6 +435,48 @@ export const DesktopControlPanel: React.FC = () => {
       setCheckingUpdates(false);
     }
   };
+
+  const handleDownloadUpdate = async () => {
+    try {
+      setUpdateState(await bridge.downloadUpdate());
+    } catch (err: any) {
+      notify(err?.message || L('تعذر تنزيل التحديث', 'Update download failed'), 'error');
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    setInstallingUpdate(true);
+    try {
+      const res = await bridge.installUpdate();
+      if (!res.ok) {
+        notify(res.error || L('تعذر تثبيت التحديث', 'Update install failed'), 'error');
+        setInstallingUpdate(false);
+        return;
+      }
+      notify(L('التطبيق هيتقفل ويثبت التحديث ثم يفتح تاني', 'The app will restart to finish the update'));
+    } catch (err: any) {
+      notify(err?.message || L('تعذر تثبيت التحديث', 'Update install failed'), 'error');
+      setInstallingUpdate(false);
+    }
+  };
+
+  // Newer builds report the installer state; older ones only report the release page, so map that
+  // report onto the same card instead of keeping two different update UIs around.
+  const updateView: DesktopUpdateState | null =
+    updateState ??
+    (updateInfo
+      ? updateInfo.error
+        ? { state: 'error', currentVersion: updateInfo.currentVersion, error: updateInfo.error }
+        : updateInfo.updateAvailable
+          ? {
+              state: 'available',
+              currentVersion: updateInfo.currentVersion,
+              version: updateInfo.latestVersion,
+              notes: updateInfo.notes,
+            }
+          : { state: 'none', currentVersion: updateInfo.currentVersion }
+      : null);
+  const canInstallUpdate = typeof bridge?.downloadUpdate === 'function' && typeof bridge?.checkUpdate === 'function';
 
   const statusMeta = status ? STATUS_STYLES[status.state] : null;
   const versionLabel = status?.version || bridge.appVersion || '2.0.0';
@@ -1080,55 +1138,17 @@ export const DesktopControlPanel: React.FC = () => {
               </div>
             )}
 
-            {updateInfo && (
-              <div
-                data-testid="desktop-update-result"
-                role="status"
-                className={`p-3 rounded-xl border text-xs ${
-                  updateInfo.error
-                    ? 'bg-rose-50 border-rose-200 text-rose-700'
-                    : updateInfo.updateAvailable
-                    ? 'bg-teal-50 border-teal-200 text-teal-800'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                }`}
-              >
-                {updateInfo.error ? (
-                  <div className="flex items-center gap-1.5 font-bold">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                    <span>{updateInfo.error}</span>
-                  </div>
-                ) : updateInfo.updateAvailable ? (
-                  <div className="space-y-1">
-                    <div className="font-bold">
-                      {L(
-                        `يتوفر تحديث جديد v${updateInfo.latestVersion} (الحالي v${updateInfo.currentVersion})`,
-                        `Update v${updateInfo.latestVersion} available (current v${updateInfo.currentVersion})`
-                      )}
-                    </div>
-                    {updateInfo.notes && <div className="text-[11px] opacity-90">{updateInfo.notes}</div>}
-                    {updateInfo.releaseUrl && (
-                      <a
-                        href={updateInfo.releaseUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-block underline font-bold"
-                      >
-                        {L('فتح صفحة التحديث', 'Open Release Page')}
-                      </a>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1.5 font-bold">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>
-                      {L(
-                        `أنت تعمل على أحدث إصدار (v${updateInfo.currentVersion})`,
-                        `You are on the latest version (v${updateInfo.currentVersion})`
-                      )}
-                    </span>
-                  </div>
-                )}
-              </div>
+            {updateView && (
+              <DesktopUpdateCard
+                state={updateView}
+                lang={lang}
+                busy={checkingUpdates || installingUpdate}
+                canInstall={canInstallUpdate}
+                releaseUrl={updateInfo?.releaseUrl}
+                onCheck={handleCheckUpdates}
+                onDownload={handleDownloadUpdate}
+                onInstall={handleInstallUpdate}
+              />
             )}
 
             {/* Expandable In-App Live Log Viewer */}
