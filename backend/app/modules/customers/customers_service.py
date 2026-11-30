@@ -152,6 +152,8 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
         data["name_en"] = _clean_name(data["name_en"])
     if "phone" in data:
         data["phone"] = _clean_phone(data["phone"])
+        if db.query(Customer.id).filter(Customer.phone == data["phone"], Customer.id != cust.id).first():
+            raise ApiError(400, "customer_phone_taken", "A customer with this phone number already exists.")
     for k, v in data.items():
         setattr(cust, k, v)
     log_audit(db, "CUSTOMER_UPDATED", "customer", str(cust.id), f"Updated fields: {', '.join(data.keys())}", user=current_user)

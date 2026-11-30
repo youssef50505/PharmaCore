@@ -8,6 +8,7 @@ TC-CS-05 assistant cannot change a debt balance; pharmacist can
 TC-CS-06 delivery cannot read purchases, payments or statement, and cannot take a payment
 TC-CS-07 no token is rejected on every customer route
 TC-CS-08 unknown fields in a create body are ignored (no mass assignment of debt or loyalty)
+TC-CS-10 editing a customer to another customer's phone is a clear 400, not a vague 409
 TC-CS-09 staff roles still read policies and edit customers (no regression)
 """
 import os
@@ -125,6 +126,14 @@ class CustomerSecurityTests(unittest.TestCase):
         for h in (self.admin, self.pha, self.ast):
             self.assertEqual(self.c.get(f"/api/customers/{self.cid}/policies", headers=h).status_code, 200)
         self.assertEqual(self.c.put(f"/api/customers/{self.cid}", headers=self.ast, json={"address": "6 Nile St"}).status_code, 200)
+
+    def test_10_update_duplicate_phone_is_clear_400(self):
+        a = self.c.post("/api/customers", headers=self.admin, json={"name_en": "A", "phone": "01044444441", "address": "abc"}).json()["id"]
+        b = self.c.post("/api/customers", headers=self.admin, json={"name_en": "B", "phone": "01044444442", "address": "abc"}).json()["id"]
+        r = self.c.put(f"/api/customers/{b}", headers=self.admin, json={"phone": "01044444441"})
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "customer_phone_taken")
+        self.assertEqual(self.c.put(f"/api/customers/{a}", headers=self.admin, json={"phone": "01044444441"}).status_code, 200)
 
 
 if __name__ == "__main__":
