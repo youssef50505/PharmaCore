@@ -141,3 +141,12 @@ def reopen_period(month: str, body: ReopenIn, db: Session = Depends(get_db), cur
     """Reopen a closed month. A reason is required (400 period_reopen_reason_required); the reopen is audited."""
     _owner(current_user)
     return period_close.reopen_month(db, current_user, month, body.reason)
+
+
+@router.get("/api/ledger/cash-flow")
+def cash_flow(date_from: date = Query(...), date_to: date = Query(...), branch_id: Optional[int] = Query(default=None),
+              db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Cash and bank money in and out for the period, one line per kind of record (sales, refunds, supplier payments,
+    expenses, opening), with the opening and closing position."""
+    _check(db, current_user, date_from, date_to, branch_id)
+    return ledger.cash_flow(db, date_from, date_to, branch_id)

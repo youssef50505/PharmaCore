@@ -180,3 +180,30 @@ def balance_sheet(db: Session, as_of: date) -> dict:
             "equity": {"opening_equity": money_float(equity_opening), "profit_since_opening": money_float(profit),
                        "total": money_float(equity_opening + profit)},
             "balanced": total_assets == total_liab + equity_opening + profit}
+
+
+def cash_flow(db: Session, first: date, last: date, branch_id: Optional[int] = None) -> dict:
+    """Money in and out of cash and bank accounts (1000 + 1010) for the period, grouped by the kind of record.
+    Opening is what those accounts held on the day before `first` (shop wide only: with a branch filter the opening
+    is not known and is reported as 0 with `opening_known` false)."""
+    op = current_opening(db)
+    opening, known = ZERO, bool(op) and not branch_id
+    if known:
+        pre_start = op["as_of"]
+        if pre_start < first:
+            pre = journal(db, pre_start, first - timedelta(days=1))
+            opening = sum((d - c for e in pre for a, d, c in e["lines"] if a in ("1000", "1010")), ZERO)
+        elif pre_start <= last:
+            pass  # the opening entry itself is inside the period and is listed as its own line below
+    by_source: dict[str, list[Decimal]] = {}
+    for e in journal(db, first, last, branch_id):
+        for a, d, c in e["lines"]:
+            if a in ("1000", "1010"):
+                s = by_source.setdefault(e["source"], [ZERO, ZERO])
+                s[0] += d
+                s[1] += c
+    lines = [{"source": k, "inflow": money_float(v[0]), "outflow": money_float(v[1]), "net": money_float(v[0] - v[1])}
+             for k, v in sorted(by_source.items())]
+    net = sum((v[0] - v[1] for v in by_source.values()), ZERO)
+    return {"date_from": first.isoformat(), "date_to": last.isoformat(), "branch_id": branch_id, "opening_known": known,
+            "opening": money_float(opening), "lines": lines, "net_change": money_float(net), "closing": money_float(opening + net)}
