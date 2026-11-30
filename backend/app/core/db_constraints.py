@@ -51,9 +51,9 @@ def pg_supports_rota_constraint(connection) -> bool:
 
 # 3. Value guards (CHECK constraints) for money and counts that the integrity scan already treats as errors
 #    when wrong. table -> [(constraint name, SQL condition)]. A NULL value passes a CHECK, so optional columns stay optional.
-#    Fresh installs get them through the models (create_all); existing PostgreSQL installs through revision 0022
-#    (which refuses, listing rows, when old data breaks one). Existing SQLite files keep the application checks only:
-#    adding a CHECK there means rebuilding the table, which is not worth the risk on a live pharmacy file.
+#    Fresh installs get them through the models (create_all); existing PostgreSQL installs through revision 0023
+#    (which refuses, listing rows, when old data breaks one). Existing SQLite files cannot take a CHECK without a
+#    table rebuild, so revision 0030 adds BEFORE INSERT/UPDATE triggers with the same rules (also refusing, listing rows).
 VALUE_CHECKS = {
     "users": [("ck_users_salary_non_negative", "salary >= 0")],
     "customers": [("ck_customers_debt_non_negative", "debt_balance >= 0")],

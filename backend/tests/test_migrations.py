@@ -3,6 +3,8 @@ import os
 import sys
 import tempfile
 import unittest
+
+import pytest
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_alembic_"))
@@ -114,5 +116,26 @@ class Migration0005Tests(unittest.TestCase):
             self.assertNotIn("uq_payroll_bonus_user_month", {i["name"] for i in inspect(own).get_indexes("payroll_bonuses")})
             with own.connect() as conn:
                 self.assertEqual(conn.execute(text("SELECT amount FROM payroll_bonuses")).scalar(), 100)
+        finally:
+            own.dispose()
+
+    def test_sqlite_value_triggers_guard_rows(self):
+        # Existing SQLite files get the value guards as triggers (0028); they must actually refuse bad rows.
+        own = create_engine(f"sqlite:///{(TMP / 'trig_mig.db').as_posix()}")
+        try:
+            c = cfg()
+            with own.begin() as conn:
+                c.attributes["connection"] = conn
+                command.upgrade(c, "head")
+            with own.connect() as conn:
+                names = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='trigger'"))}
+            self.assertIn("ck_expenses_amount_positive_ins", names)
+            self.assertIn("ck_expenses_amount_positive_upd", names)
+            with pytest.raises(Exception):
+                with own.begin() as conn:
+                    conn.execute(text("INSERT INTO expenses (branch_id, category, description, amount) VALUES (1, 'x', 'bad', -5)"))
+            with own.connect() as conn:
+                ok = conn.execute(text("INSERT INTO expenses (branch_id, category, description, amount) VALUES (1, 'x', 'ok', 5)")).rowcount
+            self.assertEqual(ok, 1)
         finally:
             own.dispose()
