@@ -15,23 +15,23 @@ EXPECTED = {
     "admin": {
         "pages": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers", "finance",
                   "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes",
-                  "branches", "security", "settings", "digest", "ledger", "payroll", "controlled", "transfers", "stockledger", "recalls"],
+                  "branches", "security", "settings", "digest", "ledger", "payroll", "controlled", "transfers", "stockledger", "recalls", "delivery"],
         "see_profit": True, "close_shift": True, "manage_drawer": True, "see_expected_cash": True,
         "manage_staff": True, "view_staff": True, "purchases": True, "finance": True,
     },
     "pharmacist": {
         "pages": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
-                  "employees", "shifts", "hours", "reports", "notifications", "barcodes", "controlled", "transfers", "stockledger", "recalls"],
+                  "employees", "shifts", "hours", "reports", "notifications", "barcodes", "controlled", "transfers", "stockledger", "recalls", "delivery"],
         "see_profit": False, "close_shift": True, "manage_drawer": True, "see_expected_cash": False,
         "manage_staff": False, "view_staff": True, "purchases": True, "finance": False,
     },
     "assistant": {
-        "pages": ["dashboard", "pos", "medicines", "customers", "shifts", "hours", "notifications", "barcodes"],
+        "pages": ["dashboard", "pos", "medicines", "customers", "shifts", "hours", "notifications", "barcodes", "delivery"],
         "see_profit": False, "close_shift": True, "manage_drawer": False, "see_expected_cash": False,
         "manage_staff": False, "view_staff": False, "purchases": False, "finance": False,
     },
     "delivery": {
-        "pages": ["dashboard", "hours"],
+        "pages": ["dashboard", "hours", "delivery"],
         "see_profit": False, "close_shift": True, "manage_drawer": False, "see_expected_cash": False,
         "manage_staff": False, "view_staff": False, "purchases": False, "finance": False,
     },

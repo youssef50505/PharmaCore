@@ -32,15 +32,15 @@ SETTING_ASSISTANT_PURCHASES = "assistant_can_purchase"
 # Pages each role may open (the frontend menu is built from this list).
 ROLE_PAGES = {
     "admin": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers", "finance",
-              "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes", "branches", "security", "settings", "digest", "ledger", "payroll", "controlled", "transfers", "stockledger", "recalls"],
+              "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes", "branches", "security", "settings", "digest", "ledger", "payroll", "controlled", "transfers", "stockledger", "recalls", "delivery"],
     # The pharmacist absorbs the shift manager and inventory manager: pages are the union of the
     # three old lists (that union adds "employees" to the old pharmacist list).
     "pharmacist": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
-                   "employees", "shifts", "hours", "reports", "notifications", "barcodes", "controlled", "transfers", "stockledger", "recalls"],
+                   "employees", "shifts", "hours", "reports", "notifications", "barcodes", "controlled", "transfers", "stockledger", "recalls", "delivery"],
     # The assistant sells, helps with medicines and customers, and works shifts (old cashier merged in:
     # pages are the union of the old assistant and old cashier pages, so no existing account loses access).
-    "assistant": ["dashboard", "pos", "medicines", "customers", "shifts", "hours", "notifications", "barcodes"],
-    "delivery": ["dashboard", "hours"],
+    "assistant": ["dashboard", "pos", "medicines", "customers", "shifts", "hours", "notifications", "barcodes", "delivery"],
+    "delivery": ["dashboard", "hours", "delivery"],
 }
 
 

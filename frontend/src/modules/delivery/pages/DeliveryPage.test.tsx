@@ -1,0 +1,60 @@
+import React from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AppProvider } from '@/shared/state/AppContext';
+import { DeliveryPage } from '@/modules/delivery/pages/DeliveryPage';
+import { json } from '@/test/helpers';
+
+const mk = (role: string) => ({ id: 1, username: 'u', full_name_en: 'U', full_name_ar: 'ي', role, branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: 'a@b.c' });
+const ORDER = (st: string, driver = 'Hany') => ({ id: 9, invoice_number: 'INV-9', total_amount: 150, payment_method: 'cash', delivery_status: st, driver_id: 2, driver_name: driver, customer_name: 'Mona', customer_phone: '0100', customer_address: 'Street 1', created_at: '2026-11-30T10:00:00', delivery_events: [] });
+
+function setup(role: string, order: any) {
+  const posts: { url: string; body: any }[] = [];
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+    if (url.includes('/api/auth/me')) return Promise.resolve(json(200, mk(role)));
+    if (init?.method === 'POST') { posts.push({ url, body: JSON.parse(init.body || '{}') }); return Promise.resolve(json(200, order)); }
+    if (url.includes('/api/delivery/queue')) return Promise.resolve(json(200, [order]));
+    if (url.includes('/api/drivers')) return Promise.resolve(json(200, [{ id: 2, name: 'Hany', is_active: true }, { id: 3, name: 'Old', is_active: false }]));
+    return Promise.resolve(json(200, []));
+  }));
+  render(<AppProvider><DeliveryPage /></AppProvider>);
+  return posts;
+}
+
+describe('DeliveryPage', () => {
+  beforeEach(() => { localStorage.clear(); localStorage.setItem('pharmacore_token', 'tok'); localStorage.setItem('pharmacore_lang', 'en'); });
+
+  it('lets staff reassign a failed order to an active driver only', async () => {
+    const posts = setup('admin', ORDER('failed'));
+    expect(await screen.findByText('INV-9')).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Old' })).toBeNull();
+    const assign = screen.getByRole('button', { name: 'Reassign' });
+    expect(assign).toBeDisabled();
+    await userEvent.selectOptions(screen.getByLabelText('Driver', { selector: 'select' }), '2');
+    await userEvent.click(assign);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].url).toContain('/api/sales/9/delivery/assign');
+    expect(posts[0].body).toEqual({ driver_id: 2 });
+  });
+
+  it('gives a driver start and nothing to assign or cancel', async () => {
+    const posts = setup('delivery', ORDER('assigned'));
+    await screen.findByText('INV-9');
+    expect(screen.queryByRole('button', { name: 'Cancel order' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Assign' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Start delivery' }));
+    await waitFor(() => expect(posts[0]?.url).toContain('/delivery/start'));
+  });
+
+  it('asks for a reason before marking a delivery failed', async () => {
+    const posts = setup('delivery', ORDER('out_for_delivery'));
+    await screen.findByText('INV-9');
+    const p = vi.spyOn(window, 'prompt').mockReturnValue('  ');
+    await userEvent.click(screen.getByRole('button', { name: 'Failed' }));
+    expect(posts).toHaveLength(0);
+    p.mockReturnValue('Nobody home');
+    await userEvent.click(screen.getByRole('button', { name: 'Failed' }));
+    await waitFor(() => expect(posts[0]?.body).toEqual({ note: 'Nobody home' }));
+  });
+});
