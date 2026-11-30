@@ -22,6 +22,7 @@ import {
   ArrowLeftRight,
   Hash,
   FileText,
+  BookOpen,
   CircleHelp,
   PanelLeftClose,
   PanelLeftOpen,
@@ -71,6 +72,7 @@ export const NAV_GROUPS: NavGroup[] = [
     labelEn: 'Finance & Reports',
     items: [
       { id: 'finance', icon: Wallet, labelKey: 'nav_finance' },
+      { id: 'ledger', icon: BookOpen, labelKey: 'nav_ledger' },
       { id: 'reports', icon: BarChart3, labelKey: 'nav_reports' },
       { id: 'digest', icon: FileText, labelKey: 'nav_digest' },
       { id: 'notifications', icon: Bell, labelKey: 'nav_notifications' },
