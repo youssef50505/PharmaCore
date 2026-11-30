@@ -5,7 +5,7 @@ from typing import Optional
 from fastapi import Response
 from sqlalchemy import func, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
 from app.modules.platform import seed as seed_mod
 from app.modules.pos.shift_lifecycle import open_shift_for
@@ -607,7 +607,10 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
     response.headers["X-Total-Count"] = str(base_q.count())
     rows = (
         base_q.options(
-            joinedload(Sale.items),
+            selectinload(Sale.items).selectinload(SaleItem.return_items),  # one query each, not one per invoice or line
+            selectinload(Sale.payments),
+            selectinload(Sale.controlled_dispensing),
+            selectinload(Sale.claim).joinedload(SaleClaim.company),
             joinedload(Sale.branch),
             joinedload(Sale.customer),
             joinedload(Sale.cashier),
