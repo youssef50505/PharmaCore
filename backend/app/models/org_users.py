@@ -47,6 +47,7 @@ class Branch(Base):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (*db_constraints.value_checks("users"),)
 
     id = Column(Integer, primary_key=True, index=True)
     username = Column(String(60), unique=True, nullable=False, index=True)

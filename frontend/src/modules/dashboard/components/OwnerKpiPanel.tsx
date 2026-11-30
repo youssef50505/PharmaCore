@@ -62,7 +62,7 @@ export const OwnerKpiPanel: React.FC = () => {
           <div key={c.label} className={card}>
             <div className="text-xs text-slate-500">{c.label}</div>
             <div className="text-2xl font-extrabold mt-1"><span dir="ltr" className="inline-block">{money(c.d.revenue)}</span></div>
-            <div className="text-[11px] text-slate-500 mt-1">{formatNum(c.d.invoices, lang)} {ar ? 'فاتورة' : 'invoices'} • {ar ? 'متوسط' : 'avg'} <span dir="ltr" className="inline-block">{money(c.d.avg_ticket)}</span></div>
+            <div className="text-[11px] text-slate-500 mt-1">{formatNum(Math.max(0, c.d.invoices), lang)} {ar ? 'فاتورة' : 'invoices'} • {ar ? 'متوسط' : 'avg'} <span dir="ltr" className="inline-block">{money(c.d.avg_ticket)}</span></div>
             {c.sub && <div className={`text-sm font-bold mt-2 ${tone(c.p)}`}><span dir="ltr" className="inline-block">{c.p == null ? '—' : formatPct(c.p, lang, true)}</span> <span className="text-[11px] font-normal text-slate-500">{c.sub}</span></div>}
           </div>
         ))}

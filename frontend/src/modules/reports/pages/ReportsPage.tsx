@@ -229,7 +229,7 @@ export const ReportsPage: React.FC = () => {
         )}
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{lang === 'ar' ? 'الفواتير المكتملة' : 'Completed Invoices'}</div>
-          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{sum.total_transactions || 0}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{Math.max(0, sum.total_transactions || 0)}</div>
           {delta('total_transactions')}
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
@@ -290,7 +290,7 @@ export const ReportsPage: React.FC = () => {
                     <td className="px-4 py-3 text-end text-xs">{pctBadge(b.sales_change_pct)}</td>
                     {b.total_profit !== undefined && <td className="px-4 py-3 text-end text-xs font-semibold text-indigo-700 whitespace-nowrap">{money(b.total_profit)}</td>}
                     {b.margin_pct !== undefined && <td className="px-4 py-3 text-end text-xs" dir="ltr">{formatPct(b.margin_pct, lang)}</td>}
-                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{formatNum(b.invoices, lang)}</td>
+                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{formatNum(Math.max(0, b.invoices), lang)}</td>
                     <td className="px-4 py-3 text-end text-xs text-slate-600 whitespace-nowrap">{money(b.avg_ticket)}</td>
                     <td className="px-4 py-3">
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
@@ -308,7 +308,7 @@ export const ReportsPage: React.FC = () => {
                   <td></td>
                   {branchCmp.totals.total_profit !== undefined && <td className="px-4 py-3 text-end text-indigo-700">{money(branchCmp.totals.total_profit)}</td>}
                   {branchCmp.totals.total_profit !== undefined && <td></td>}
-                  <td className="px-4 py-3 text-end">{branchCmp.totals.invoices}</td>
+                  <td className="px-4 py-3 text-end">{Math.max(0, branchCmp.totals.invoices)}</td>
                   <td></td>
                   <td></td>
                 </tr>

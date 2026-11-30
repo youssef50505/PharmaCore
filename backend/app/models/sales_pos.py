@@ -35,6 +35,7 @@ class Driver(Base):
 
 class Customer(Base):
     __tablename__ = "customers"
+    __table_args__ = (*db_constraints.value_checks("customers"),)
 
     id = Column(Integer, primary_key=True, index=True)
     name_en = Column(String(140), nullable=False)
