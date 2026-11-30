@@ -116,6 +116,23 @@ class SalePayment(Base):
     sale = relationship("Sale", back_populates="payments")
 
 
+class CustomerPayment(Base):
+    """Money a customer paid toward their credit debt. It lowers debt_balance and, when cash, goes into the drawer."""
+    __tablename__ = "customer_payments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    amount = Column(Money, nullable=False)
+    method = Column(String(40), nullable=False, default="cash")  # cash, card, instapay, wallet
+    note = Column(String(255), default="")
+    idempotency_key = Column(String(120), unique=True, nullable=True)
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    customer = relationship("Customer")
+
+
 class SaleItem(Base):
     __tablename__ = "sale_items"
 

@@ -1,0 +1,144 @@
+"""A customer's credit account: collecting debt payments and the statement of every movement on it."""
+from datetime import date, datetime, time
+from decimal import Decimal
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from app.core.database import WRITE_LOCK
+from app.core.errors import ApiError
+from app.core.permissions import has_role
+from app.core.security import in_own_branch, log_audit
+from app.models import AuditLog, Customer, CustomerPayment, Sale, SaleReturn, Shift, User
+from app.modules.pos.shift_read_model import credit_debt_part
+from app.shared.services import D, money_float, money_round
+
+PAYMENT_METHODS = ("cash", "card", "instapay", "wallet")
+
+
+def _require_staff(user: User) -> None:
+    if not has_role(user, "admin", "pharmacist", "cashier"):
+        raise ApiError(403, "role_forbidden", "Your role cannot work with customer accounts.")
+
+
+def _customer(db: Session, customer_id: int) -> Customer:
+    c = db.get(Customer, customer_id)
+    if not c:
+        raise ApiError(404, "customer_not_found", "Customer not found.")
+    return c
+
+
+def payment_out(p: CustomerPayment) -> dict:
+    return {"id": p.id, "customer_id": p.customer_id, "branch_id": p.branch_id, "amount": money_float(D(p.amount)), "method": p.method,
+            "note": p.note or "", "created_at": p.created_at.isoformat() if p.created_at else None}
+
+
+def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
+    """The customer pays part or all of their debt. Cash goes into the drawer, so a cash payment needs an open shift."""
+    _require_staff(user)
+    if payload.method not in PAYMENT_METHODS:
+        raise ApiError(400, "payment_method_invalid", "Payment method must be cash, card, instapay or wallet.")
+    if not in_own_branch(user, payload.branch_id):
+        raise ApiError(403, "branch_forbidden", "The user may only take payments in their own branch.")
+    key = (payload.idempotency_key or "").strip() or None
+    with WRITE_LOCK:
+        if key:
+            prior = db.query(CustomerPayment).filter(CustomerPayment.idempotency_key == key).first()
+            if prior:
+                if prior.customer_id != customer_id or money_round(D(prior.amount)) != money_round(D(payload.amount)):
+                    raise ApiError(409, "idempotency_key_reused", "This idempotency key was used for a different payment.")
+                return {**payment_out(prior), "debt_balance": money_float(D(db.get(Customer, customer_id).debt_balance))}
+        c = _customer(db, customer_id)
+        if payload.method == "cash" and not db.query(Shift.id).filter(Shift.branch_id == payload.branch_id, Shift.status == "open").first():
+            raise ApiError(409, "shift_required", "Open a shift for this branch before taking a cash payment.")
+        amount = money_round(D(payload.amount))
+        debt = D(c.debt_balance)
+        if amount > debt:
+            raise ApiError(400, "payment_exceeds_debt", f"The customer owes {money_float(debt):.2f}; cannot take more.")
+        c.debt_balance = money_float(debt - amount)
+        p = CustomerPayment(customer_id=c.id, branch_id=payload.branch_id, user_id=user.id, amount=money_float(amount),
+                            method=payload.method, note=payload.note.strip(), idempotency_key=key)
+        db.add(p)
+        db.flush()
+        log_audit(db, "CUSTOMER_DEBT_PAYMENT", "customer", str(c.id), f"{money_float(amount):.2f} EGP by {payload.method}", user=user)
+        db.commit()
+        db.refresh(p)
+        return {**payment_out(p), "debt_balance": money_float(D(c.debt_balance))}
+
+
+def list_payments(db: Session, customer_id: int, user: User) -> list:
+    _require_staff(user)
+    _customer(db, customer_id)
+    rows = db.query(CustomerPayment).filter(CustomerPayment.customer_id == customer_id).order_by(CustomerPayment.id.desc()).limit(200).all()
+    return [payment_out(p) for p in rows]
+
+
+def _date(value: Optional[str], field: str) -> Optional[date]:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise ApiError(400, "date_invalid", f"{field} must be YYYY-MM-DD.")
+
+
+def _movements(db: Session, customer_id: int) -> list:
+    """Every change to the customer's debt, rebuilt from what happened: credit sales, returns, refunds and payments."""
+    moves = []
+    sales = db.query(Sale).filter(Sale.customer_id == customer_id, Sale.payment_method == "credit").order_by(Sale.id).all()
+    by_id = {s.id: s for s in sales}
+    for s in sales:
+        unpaid = max(Decimal("0"), D(s.total_amount) - D(s.amount_paid))
+        if unpaid > 0:
+            moves.append((s.created_at, 0, "sale", s.invoice_number, "Credit sale", unpaid, Decimal("0")))
+    if by_id:
+        returns = db.query(SaleReturn).filter(SaleReturn.sale_id.in_(list(by_id))).order_by(SaleReturn.id).all()
+        returned_sale_ids = {r.sale_id for r in returns}
+        done: dict = {}
+        for r in returns:
+            s = by_id[r.sale_id]
+            part = credit_debt_part(s, D(r.refund_amount), done.get(r.sale_id, Decimal("0")))
+            done[r.sale_id] = done.get(r.sale_id, Decimal("0")) + D(r.refund_amount)
+            if part > 0:
+                moves.append((r.created_at, 1, "return", s.invoice_number, "Return on credit sale", Decimal("0"), part))
+        refunded = [s for s in sales if s.status == "refunded" and s.id not in returned_sale_ids]
+        if refunded:
+            when = {}
+            for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.entity_id.in_([str(s.id) for s in refunded])).all():
+                when[a.entity_id] = a.created_at
+            for s in refunded:
+                unpaid = max(Decimal("0"), D(s.total_amount) - D(s.amount_paid))
+                if unpaid > 0 and str(s.id) in when:
+                    moves.append((when[str(s.id)], 1, "refund", s.invoice_number, "Refund of credit sale", Decimal("0"), unpaid))
+    for p in db.query(CustomerPayment).filter(CustomerPayment.customer_id == customer_id).order_by(CustomerPayment.id).all():
+        moves.append((p.created_at, 2, "payment", f"PAY-{p.id}", f"Payment ({p.method})", Decimal("0"), D(p.amount)))
+    moves.sort(key=lambda m: (m[0], m[1]))
+    return moves
+
+
+def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: Optional[str], user: User) -> dict:
+    """Running-balance statement of a customer's debt. Balances are rebuilt from the movements; `unreconciled` is the part of the
+    current debt_balance they do not explain (an owner's manual edit, or debt from before payments were recorded)."""
+    _require_staff(user)
+    c = _customer(db, customer_id)
+    df, dt = _date(date_from, "from"), _date(date_to, "to")
+    lo = datetime.combine(df, time.min) if df else None
+    hi = datetime.combine(dt, time.max) if dt else None
+    balance, opening, lines = Decimal("0"), Decimal("0"), []
+    for when, _o, kind, ref, desc, debit, credit in _movements(db, customer_id):
+        if hi and when > hi:
+            continue
+        balance += debit - credit
+        if lo and when < lo:
+            opening = balance
+            continue
+        lines.append({"date": when.isoformat(), "type": kind, "reference": ref, "description": desc,
+                      "debit": money_float(debit), "credit": money_float(credit), "balance": money_float(balance)})
+    total = Decimal("0")
+    for _w, _o, _k, _r, _d, debit, credit in _movements(db, customer_id):
+        total += debit - credit
+    return {"customer": {"id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "", "phone": c.phone},
+            "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
+            "opening_balance": money_float(opening), "lines": lines,
+            "closing_balance": money_float(balance), "current_debt_balance": money_float(D(c.debt_balance)),
+            "unreconciled": money_float(D(c.debt_balance) - total)}

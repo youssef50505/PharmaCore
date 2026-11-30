@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.errors import ApiError
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
-from app.models import AuditLog, Branch, Expense, Sale, SaleReturn, Shift, SupplierPayment, User
+from app.models import AuditLog, Branch, CustomerPayment, Expense, Sale, SaleReturn, Shift, SupplierPayment, User
 from app.core.permissions import can_see_expected_cash
 from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
@@ -144,7 +144,13 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
                           for s in sales if (is_split(s) or s.payment_method in ("cash", "credit")) and not in_shift(s.created_at, s.branch_id)), Decimal("0"))
     cash_exp_out = sum((D(e.amount) for e in expenses if e.payment_method == "cash" and not in_shift(e.created_at, e.branch_id)), Decimal("0"))
 
-    net_cash_recorded = cash_sales - refunds_cash - expenses_cash - supplier_cash
+    dcq = db.query(CustomerPayment).filter(CustomerPayment.created_at >= lo, CustomerPayment.created_at < hi)
+    if branch_id:
+        dcq = dcq.filter(CustomerPayment.branch_id == branch_id)
+    debt_rows = dcq.all()
+    debt_total = sum((D(p.amount) for p in debt_rows), Decimal("0"))
+    debt_cash = sum((D(p.amount) for p in debt_rows if p.method == "cash"), Decimal("0"))
+    net_cash_recorded = cash_sales + debt_cash - refunds_cash - expenses_cash - supplier_cash
     return {
         "day": day.isoformat(),
         "branch_id": branch_id,
@@ -155,6 +161,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         "returns": {"count": len(refunded) + len(returns_rows), "total": money_float(refunds_total), "cash": money_float(refunds_cash)},
         "expenses": {"count": len(expenses), "total": money_float(expenses_total), "cash": money_float(expenses_cash),
                      "supplier_payments_total": money_float(supplier_total), "supplier_payments_cash": money_float(supplier_cash)},
+        "debt_collections": {"count": len(debt_rows), "total": money_float(debt_total), "cash": money_float(debt_cash)},
         "net_sales": money_float(gross - refunds_total),
         "shifts": rows,
         "reconciliation": {
