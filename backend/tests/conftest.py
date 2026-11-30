@@ -26,6 +26,8 @@ if _PG_URL:
     os.environ["DATABASE_URL"] = _PG_URL
 else:
     os.environ.setdefault("DATABASE_URL", f"sqlite:///{(_SESSION_TMP / 'suite.db').as_posix()}")
+# Demo data is off by default (known passwords); the suite logs in with the demo accounts.
+os.environ.setdefault("PHARMACORE_DEMO_DATA", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 if _PG_URL:

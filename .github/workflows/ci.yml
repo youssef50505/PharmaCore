@@ -217,6 +217,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:pharmacore@127.0.0.1:5432/pharmacore
           PHARMACORE_SECRET_KEY: ci-only-secret-key-not-for-production
+          PHARMACORE_DEMO_DATA: "1"
         run: |
           set -e
           python -m uvicorn app.main:app --port 8001 > /tmp/api.log 2>&1 &

@@ -25,7 +25,7 @@ Run `python backend/scripts/go_live_check.py` for a PASS/FAIL report of this lis
 
 * `pip-audit` (resolved environment, 3.11): no known vulnerabilities. `npm audit --omit=dev`: 0 vulnerabilities.
 * No secrets in tracked source. The only passwords in the repo are the demo accounts in `seed.py` (seeded only
-  while `PHARMACORE_DEMO_DATA` is on, which is the default for local use) and the e2e tests that log in with them.
+  while `PHARMACORE_DEMO_DATA=1`, which is opt-in) and the e2e tests that log in with them.
 * `docker-compose.yml` already requires `POSTGRES_PASSWORD` and `PHARMACORE_SECRET_KEY` and defaults demo data off.
 * `deploy/smoke.sh` falls back to `admin123` when no password is passed; that is only for a local demo run.
 * Outdated but not vulnerable (majors, not upgraded here): lucide-react 0.511 (1.x), recharts 2.15 (3.x),

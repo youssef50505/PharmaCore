@@ -34,7 +34,7 @@ class GoLiveTests(unittest.TestCase):
     def tearDown(self):
         self.db.close()
         if self._demo is None:
-            os.environ.pop("PHARMACORE_DEMO_DATA", None)
+            os.environ["PHARMACORE_DEMO_DATA"] = "1"
         else:
             os.environ["PHARMACORE_DEMO_DATA"] = self._demo
 

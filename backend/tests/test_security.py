@@ -130,7 +130,7 @@ class SecurityTests(unittest.TestCase):
             self.assertEqual(login(self.client, "admin", "admin123").status_code, 401)
             self.assertEqual(login(self.client, "admin", "Owner-Pass-2026").status_code, 200)
         finally:
-            os.environ.pop("PHARMACORE_DEMO_DATA")
+            os.environ["PHARMACORE_DEMO_DATA"] = "1"
             os.environ.pop("PHARMACORE_ADMIN_PASSWORD")
 
 
