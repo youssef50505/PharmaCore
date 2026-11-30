@@ -140,7 +140,7 @@ class DashboardBoundaryTests(unittest.TestCase):
         self.assertEqual(d["kpis"]["total_sales_today"], 11.0)
         self.assertEqual(d["kpis"]["transactions_today"], 2)
         chart = d["sales_chart"]
-        self.assertEqual(chart[-1]["sales"], 11.0)
+        self.assertEqual(chart[-1]["sales"], 11.0, chart[-3:])
         self.assertEqual(chart[-2]["sales"], 100.0)
         self.assertEqual(sum(r["sales"] for r in chart), 111.0)  # tomorrow's sale is in no bucket
 
