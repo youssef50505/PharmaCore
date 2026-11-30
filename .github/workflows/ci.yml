@@ -309,9 +309,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Compose file is valid
-        run: docker compose config -q
-      - name: Build and start the stack
+      - name: Write the CI .env and validate the compose file
         run: |
           set -e
           cat > .env <<'ENV'
@@ -321,7 +319,9 @@ jobs:
           PHARMACORE_DEMO_DATA=0
           PHARMACORE_STRICT_CONFIG=0
           ENV
-          docker compose up -d --build
+          docker compose config -q
+      - name: Build and start the stack
+        run: docker compose up -d --build
       - name: Wait for the stack and run the deploy smoke
         run: |
           set -e
