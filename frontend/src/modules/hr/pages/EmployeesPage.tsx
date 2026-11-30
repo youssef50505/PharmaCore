@@ -404,15 +404,15 @@ export const EmployeesPage: React.FC = () => {
             {list.length === 0 ? (
               <div className="p-4 text-xs text-slate-500">{ar ? 'لا يوجد موظفون حتى الآن' : 'No employees yet'}</div>
             ) : (
-              <table className="w-full text-sm">
-                <tbody className="divide-y divide-slate-100">
+              <table className="w-full text-sm max-lg:block">
+                <tbody className="divide-y divide-slate-100 max-lg:block">
                   {list.map((u) => (
-                    <tr key={u.id} className="hover:bg-slate-50">
-                      <td className="px-3 py-2.5">
+                    <tr key={u.id} className="hover:bg-slate-50 max-lg:flex max-lg:flex-col max-lg:gap-2 max-lg:p-3">
+                      <td className="px-3 py-2.5 max-lg:block max-lg:p-0">
                         <div className="font-bold text-slate-900 whitespace-nowrap">{pick(u.full_name_en, u.full_name_ar)}</div>
                         <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap">@{u.username} • {u.phone}</div>
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-3 py-2.5 max-lg:block max-lg:p-0">
                         {roleSelect(u)}
                         <div className="text-[11px] text-slate-500 mt-0.5 whitespace-nowrap">{pick(u.branch_name_en, u.branch_name_ar)}</div>
                         {u.needs_branch && (
@@ -421,7 +421,7 @@ export const EmployeesPage: React.FC = () => {
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-xs text-slate-600">
+                      <td className="px-3 py-2.5 text-xs text-slate-600 max-lg:block max-lg:p-0">
                         <div className="whitespace-nowrap text-[11px]">{u.shift_schedule}</div>
                         <select
                           value={u.weekly_off || 'Friday'}
@@ -435,9 +435,9 @@ export const EmployeesPage: React.FC = () => {
                         </select>
                       </td>
                       {isAdmin && (
-                        <td className="px-3 py-2.5 text-end text-xs font-semibold">
+                        <td className="px-3 py-2.5 text-end text-xs font-semibold max-lg:block max-lg:p-0 max-lg:text-start">
                           <div className="whitespace-nowrap tabular-nums">{money(u.salary)}</div>
-                          <div className="flex flex-wrap items-center justify-end gap-1 mt-1 font-normal">
+                          <div className="flex flex-wrap items-center justify-end gap-1 mt-1 font-normal max-lg:justify-start">
                             <input
                               type="number" min={0} step={1}
                               aria-label={`${ar ? 'حد الساعات قبل الإضافي' : 'Overtime limit'} ${u.username}`}
@@ -465,8 +465,8 @@ export const EmployeesPage: React.FC = () => {
                           </div>
                         </td>
                       )}
-                      <td className="px-3 py-2.5 text-center">
-                        <div className="flex flex-wrap items-center justify-center gap-1">
+                      <td className="px-3 py-2.5 text-center max-lg:block max-lg:p-0">
+                        <div className="flex flex-wrap items-center justify-center gap-1 max-lg:justify-start">
                           <button
                             disabled={!isAdmin || u.id === user?.id}
                             onClick={() => update(u, { is_active: !u.is_active }, u.is_active ? 'Deactivated' : 'Activated')}
