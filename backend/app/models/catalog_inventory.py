@@ -204,10 +204,15 @@ class StockCount(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     note = Column(String(255), default="")
-    status = Column(String(20), default="open", nullable=False)  # open, applied, cancelled
+    status = Column(String(20), default="open", nullable=False)  # open, awaiting_approval, applied, cancelled
     created_at = Column(DateTime, default=local_now)
     applied_at = Column(DateTime, nullable=True)
     stocktake_session_id = Column(Integer, nullable=True)  # plain int: no second link to the stocktake tables needed
+    variance_gross_value = Column(Money, nullable=True)   # sum of |units off| x cost when the count was sent for approval
+    approval_reason = Column(String(20), default="")       # value or percent: which limit the count went over
+    reviewed_by = Column(Integer, nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    review_note = Column(String(255), default="")
 
     branch = relationship("Branch")
     lines = relationship("StockCountLine", back_populates="count", cascade="all, delete-orphan")

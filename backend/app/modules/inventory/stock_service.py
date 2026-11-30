@@ -17,6 +17,7 @@ from app.core.security import in_own_branch, log_audit
 from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query
 from app.shared.services import D, money_float, money_round
 from app.core.errors import ApiError
+from app.modules.inventory import stocktake_approval
 
 
 def batch_sell_price(b: MedicineBatch):
@@ -352,6 +353,7 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
                 raise ApiError(403, "branch_forbidden", "You can only count stock in your own branch.")
             if found[item.batch_id].status in ("disposed", "returned") and item.physical_quantity > found[item.batch_id].quantity:
                 raise ApiError(400, "batch_not_active", "A disposed or returned batch cannot get stock back through a stocktake.")
+        stocktake_approval.refuse_if_needed(db, current_user, [(found[i.batch_id].quantity, i.physical_quantity, found[i.batch_id].purchase_price) for i in items])
         branches = {found[i.batch_id].branch_id for i in items}
         session = StocktakeSession(branch_id=branches.pop() if len(branches) == 1 else None, created_by=current_user.id,
                                    lines_counted=len(items))
