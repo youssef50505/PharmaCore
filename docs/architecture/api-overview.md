@@ -112,6 +112,8 @@
 | `POST /api/shifts/{id}/close` | قفل (blind) | admin, shift_manager, pharmacist |
 | `GET /api/shifts` | السجل | أي مستخدم |
 | `POST /api/shifts/{id}/reopen` | إعادة فتح بسبب مكتوب | admin بس |
+| `GET /api/registers` | دروج الكاش في الفرع، وكل درج والشيفت المفتوح عليه | أي مستخدم |
+| `POST /api/registers` | إضافة درج كاش للفرع (اسم) | admin بس |
 
 ## صحة النظام
 
