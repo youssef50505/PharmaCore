@@ -18,6 +18,7 @@ from app.models import (
     Supplier,
     User,
 )
+from app.models.base import local_now
 from app.core.permissions import has_role
 from app.schemas import PurchaseOrderCreate, ReceivePORequest
 from app.core.security import log_audit
@@ -165,6 +166,7 @@ def list_purchase_orders(
             "branch_id": po.branch_id,
             "branch_name_en": po.branch.name_en if po.branch else "",
             "status": po.status,
+            "approval_status": po.approval_status or "approved",
             "total_amount": po.total_amount,
             "paid_amount": po.paid_amount,
             "order_date": po.order_date.isoformat() if po.order_date else None,
@@ -218,12 +220,14 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
         seq_val = next_sequence_number(db, "po", start_at=102)
         po_number = f"PO-{clock.today().year}-{seq_val:04d}"
         total = money_float(sum((D(i.quantity_ordered) * D(i.unit_cost) for i in payload.items), Decimal("0")))
+        needs = approval_needed(db, total, current_user)
 
         po = PurchaseOrder(
             po_number=po_number,
             supplier_id=payload.supplier_id,
             branch_id=payload.branch_id,
             status="pending",
+            approval_status=needs,
             total_amount=total,
             paid_amount=0.0,
             order_date=clock.today(),
@@ -254,7 +258,35 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
         )
         log_audit(db, "PO_CREATED", "purchase_order", str(po.id), f"{po_number} total {total:.2f} EGP", user=current_user)
         db.commit()
-        return {"id": po.id, "po_number": po.po_number, "total_amount": po.total_amount}
+        return {"id": po.id, "po_number": po.po_number, "total_amount": po.total_amount, "approval_status": po.approval_status}
+
+
+def approval_needed(db: Session, total, current_user: User) -> str:
+    """'awaiting_approval' when the owner set po_approval_limit above 0 and this order is over it and the buyer is not an admin."""
+    if has_role(current_user, "admin"):
+        return "approved"
+    try:
+        limit = Decimal(str(get_settings_dict(db).get("po_approval_limit", "0") or "0"))
+    except Exception:
+        return "approved"
+    return "awaiting_approval" if limit > 0 and D(total) > limit else "approved"
+
+
+def approve_purchase_order(po_id: int, db: Session, current_user: User):
+    with WRITE_LOCK:
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).with_for_update().first()
+        if not po:
+            raise ApiError(404, "purchase_order_not_found", "Purchase order not found.")
+        if po.status == "cancelled":
+            raise ApiError(400, "po_already_cancelled", "Purchase order is already cancelled.")
+        if po.approval_status != "awaiting_approval":
+            raise ApiError(400, "po_not_awaiting_approval", "This purchase order is not waiting for approval.")
+        po.approval_status = "approved"
+        po.approved_by = current_user.id
+        po.approved_at = local_now()
+        log_audit(db, "PO_APPROVED", "purchase_order", str(po.id), f"{po.po_number} total {D(po.total_amount):.2f} EGP", user=current_user)
+        db.commit()
+        return {"id": po.id, "po_number": po.po_number, "approval_status": po.approval_status}
 
 
 def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, current_user: User):
@@ -268,6 +300,8 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         require_own_branch(current_user, po.branch_id)
         if po.status in ("received", "cancelled"):
             raise ApiError(400, "po_status_invalid", f"Cannot receive purchase order with status '{po.status}'.")
+        if po.approval_status == "awaiting_approval":
+            raise ApiError(400, "po_awaiting_approval", f"Purchase order {po.po_number} is above the approval limit and must be approved by the owner before goods are received.")
 
         may_set_default_price = has_role(current_user, "admin", "pharmacist")  # others cannot change selling prices
         items_map = {it.id: it for it in po.items}
