@@ -10,6 +10,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.core import clock
+from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
@@ -19,6 +20,19 @@ from app.shared.services import D, money_float, money_round
 
 KINDS = ("insurer", "company")
 SETTLEMENT_METHODS = ("bank", "cash", "cheque")  # what the page offers; the ledger books cash to 1000 and the rest to 1010
+# What a person can edit on each record. The tag is a keyed hash of exactly these fields (app/core/concurrency.py),
+# so two people editing the same company or policy cannot silently overwrite each other: the second save carries
+# a stale If-Match and is refused with 412 instead.
+_COMPANY_EDITABLE = ("name_en", "name_ar", "kind", "phone", "contact_person", "default_coverage_pct", "notes", "is_active")
+_POLICY_EDITABLE = ("company_id", "member_no", "coverage_pct", "per_invoice_limit", "valid_from", "valid_to", "is_active")
+
+
+def company_etag(c: InsuranceCompany) -> str:
+    return make_etag(c, _COMPANY_EDITABLE)
+
+
+def policy_etag(p: CustomerPolicy) -> str:
+    return make_etag(p, _POLICY_EDITABLE)
 
 
 def _require_owner(user: User) -> None:
@@ -38,7 +52,7 @@ def _date(value: Optional[str], field: str) -> Optional[date]:
 def company_out(c: InsuranceCompany) -> dict:
     return {"id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "", "kind": c.kind, "phone": c.phone or "",
             "contact_person": c.contact_person or "", "default_coverage_pct": money_float(D(c.default_coverage_pct)),
-            "notes": c.notes or "", "is_active": bool(c.is_active)}
+            "notes": c.notes or "", "is_active": bool(c.is_active), "etag": company_etag(c)}
 
 
 def policy_out(p: CustomerPolicy) -> dict:
@@ -48,7 +62,8 @@ def policy_out(p: CustomerPolicy) -> dict:
             "coverage_pct": None if p.coverage_pct is None else money_float(D(p.coverage_pct)),
             "per_invoice_limit": None if p.per_invoice_limit is None else money_float(D(p.per_invoice_limit)),
             "valid_from": p.valid_from.isoformat() if p.valid_from else None,
-            "valid_to": p.valid_to.isoformat() if p.valid_to else None, "is_active": bool(p.is_active)}
+            "valid_to": p.valid_to.isoformat() if p.valid_to else None, "is_active": bool(p.is_active),
+            "etag": policy_etag(p)}
 
 
 def list_companies(db: Session, include_inactive: bool, user: User) -> list:
@@ -87,12 +102,14 @@ def create_company(db: Session, payload, user: User) -> dict:
         return company_out(c)
 
 
-def update_company(db: Session, company_id: int, payload, user: User) -> dict:
+def update_company(db: Session, company_id: int, payload, user: User, if_match: Optional[str] = None) -> dict:
     _require_owner(user)
     with WRITE_LOCK:
         c = db.get(InsuranceCompany, company_id)
         if not c:
             raise ApiError(404, "insurance_company_not_found", "Insurance company not found.")
+        if not if_match_ok(if_match, company_etag(c)):
+            raise ApiError(412, "insurance_company_changed_elsewhere", PRECONDITION_DETAIL)
         if db.query(InsuranceCompany.id).filter(InsuranceCompany.name_en == payload.name_en.strip(), InsuranceCompany.id != c.id).first():
             raise ApiError(409, "insurance_company_exists", "A company with this name already exists.")
         _apply_company(c, payload)
@@ -139,12 +156,14 @@ def create_policy(db: Session, customer_id: int, payload, user: User) -> dict:
         return policy_out(p)
 
 
-def update_policy(db: Session, policy_id: int, payload, user: User) -> dict:
+def update_policy(db: Session, policy_id: int, payload, user: User, if_match: Optional[str] = None) -> dict:
     _require_owner(user)
     with WRITE_LOCK:
         p = db.get(CustomerPolicy, policy_id)
         if not p:
             raise ApiError(404, "policy_not_found", "Policy not found.")
+        if not if_match_ok(if_match, policy_etag(p)):
+            raise ApiError(412, "policy_changed_elsewhere", PRECONDITION_DETAIL)
         _apply_policy(db, p, payload)
         log_audit(db, "POLICY_UPDATED", "customer_policy", str(p.id), f"customer {p.customer_id}, company {p.company_id}", user=user)
         db.commit()
