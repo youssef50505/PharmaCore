@@ -19,7 +19,8 @@ from sqlalchemy import event  # noqa: E402
 
 @event.listens_for(engine, "connect")
 def _allow_bad_rows(dbapi_conn, _rec):  # old files can hold rows the new CHECKs forbid; this test plants them on purpose
-    dbapi_conn.execute("PRAGMA ignore_check_constraints=ON")
+    if engine.dialect.name == "sqlite":
+        dbapi_conn.execute("PRAGMA ignore_check_constraints=ON")
 
 
 engine.dispose()
@@ -49,6 +50,12 @@ class IntegrityTests(unittest.TestCase):
     def setUpClass(cls):
         Base.metadata.drop_all(bind=engine)
         Base.metadata.create_all(bind=engine)
+        if engine.dialect.name == "postgresql":  # same reason: drop the value CHECKs for this scratch schema
+            from app.core import db_constraints as dc
+            with engine.begin() as conn:
+                for table, checks in dc.VALUE_CHECKS.items():
+                    for name, _c in checks:
+                        conn.exec_driver_sql(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}")
         db = SessionLocal()
         try:
             seed_database(db)
