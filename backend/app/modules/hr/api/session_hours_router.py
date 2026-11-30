@@ -10,7 +10,7 @@ from app.core.monthcheck import check_year_month
 from app.core.errors import ApiError
 from app.core.database import get_db
 from app.models import Attendance, User, WorkSession
-from app.core.permissions import has_role
+from app.core.permissions import has_role, is_owner
 from app.core.security import get_current_user, log_audit, require_capability
 from app.modules.hr.session_hours import daily_hours
 from app.modules.auth import sessions as S
@@ -92,7 +92,7 @@ def sessions_needing_review(
     S.sweep(db)
     db.commit()
     q = db.query(WorkSession).options(joinedload(WorkSession.user)).filter(WorkSession.needs_review == True)  # noqa: E712
-    if current_user.role != "admin":
+    if not is_owner(current_user):
         q = q.filter(WorkSession.branch_id == current_user.branch_id)
     return [_session_row(s) for s in q.order_by(WorkSession.started_at.desc(), WorkSession.id.desc()).offset(offset).limit(limit).all()]
 
@@ -109,7 +109,7 @@ def correct_session(
     s = db.query(WorkSession).options(joinedload(WorkSession.user)).filter(WorkSession.id == session_id).first()
     if not s:
         raise ApiError(404, "session_not_found", "Session not found.")
-    if current_user.role != "admin" and s.branch_id != current_user.branch_id:
+    if not is_owner(current_user) and s.branch_id != current_user.branch_id:
         raise ApiError(403, "branch_forbidden", "You can only correct sessions in your own branch.")
     new_start = payload.started_at or s.started_at
     new_end = payload.ended_at
@@ -157,7 +157,7 @@ def who_is_on_now(
     aq = db.query(Attendance).options(joinedload(Attendance.user)).filter(
         Attendance.source != "session", Attendance.check_in.isnot(None), Attendance.check_out.is_(None),
         Attendance.work_date == clock.today())
-    if current_user.role != "admin":
+    if not is_owner(current_user):
         sq = sq.filter(WorkSession.branch_id == current_user.branch_id)
         aq = aq.filter(Attendance.branch_id == current_user.branch_id)
     out = []

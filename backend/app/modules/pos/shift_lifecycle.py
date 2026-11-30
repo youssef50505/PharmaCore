@@ -15,6 +15,7 @@ from app.core.permissions import (
     can_close_shift,
     can_see_expected_cash,
     can_see_shift_figures,
+    is_owner,
 )
 from app.core.security import log_audit
 from app.models import (
@@ -106,7 +107,7 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
             raise ApiError(404, "shift_not_found", "Shift not found.")
-        if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
+        if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
             raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
         if shift.status != "open":
             # The same closer sending the same count again within seconds is a double-click: show the slip again.
@@ -172,7 +173,7 @@ def list_shift_corrections(db: Session, current_user: User, shift_id: int):
     shift = db.query(Shift).filter(Shift.id == shift_id).first()
     if not shift:
         raise ApiError(404, "shift_not_found", "Shift not found.")
-    if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
+    if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
         raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
     rows = (
         db.query(ShiftCorrection)
@@ -240,7 +241,7 @@ def add_shift_correction(db: Session, current_user: User, shift_id: int, payload
 
 def list_shifts(db: Session, current_user: User, branch_id: Optional[int], limit: int):
     q = db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer), joinedload(Shift.members).joinedload(ShiftMember.user))
-    if current_user.role != "admin" and current_user.branch_id:
+    if not is_owner(current_user) and current_user.branch_id:
         q = q.filter(Shift.branch_id == current_user.branch_id)
     elif branch_id:
         q = q.filter(Shift.branch_id == branch_id)
@@ -290,12 +291,12 @@ def handover_shift(db: Session, current_user: User, shift_id: int, payload: Shif
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
             raise ApiError(404, "shift_not_found", "Shift not found.")
-        if current_user.role != "admin" and current_user.branch_id and shift.branch_id != current_user.branch_id:
+        if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
             raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
         if shift.status != "open":
             raise ApiError(400, "shift_closed", "This shift is closed.")
         responsible = next((m for m in shift.members if m.is_responsible), None)
-        if current_user.role != "admin" and (not responsible or responsible.user_id != current_user.id):
+        if not is_owner(current_user) and (not responsible or responsible.user_id != current_user.id):
             raise ApiError(403, "drawer_not_responsible", "Only the person responsible for the drawer can hand it over.")
         if payload.to_user_id == current_user.id:
             raise ApiError(400, "handover_same_user", "Choose another person to take the drawer.")

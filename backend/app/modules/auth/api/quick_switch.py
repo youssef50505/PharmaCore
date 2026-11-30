@@ -109,7 +109,7 @@ def set_pin(payload: PinSet, request: Request, db: Session = Depends(get_db), cu
 @router.delete("/api/auth/pin/{user_id}")
 def reset_pin(user_id: int, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Owner clears an employee PIN (forgotten or suspected)."""
-    if current_user.role != "admin":
+    if not is_owner(current_user):
         raise ApiError(403, "owner_only", "Only the owner can reset a PIN.")
     target = db.query(User).filter(User.id == user_id).first()
     if not target:

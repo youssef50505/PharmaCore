@@ -10,6 +10,7 @@ from app.core import clock
 from app.core.concurrency import if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
+from app.core.permissions import is_owner
 from app.core.security import log_audit
 from app.models import Branch, Medicine, MedicineBatch, Sale, StockMovement, StockTransfer, User, WorkSession
 from app.schemas import BranchCreate, BranchUpdate, StockTransferCreate
@@ -32,7 +33,7 @@ def branch_etag(b: Branch) -> str:
 def list_branches(db: Session, current_user: User) -> list:
     today = clock.today()
     bq = db.query(Branch).filter(~Branch.code.like(DELETED_CODE_PREFIX + "%"))  # deleted branches stay hidden
-    if current_user.role != "admin" and current_user.branch_id:
+    if not is_owner(current_user) and current_user.branch_id:
         bq = bq.filter(Branch.id == current_user.branch_id)  # other branches' sales are not shown
     branches = bq.order_by(Branch.is_main.desc(), Branch.id.asc()).all()
     out = []
@@ -183,7 +184,7 @@ def list_transfers(db: Session, current_user: User, limit: int, offset: int) -> 
         joinedload(StockTransfer.medicine),
         joinedload(StockTransfer.creator),
     )
-    if current_user.role != "admin" and current_user.branch_id:
+    if not is_owner(current_user) and current_user.branch_id:
         # staff see only the transfers that touch their own branch
         tq = tq.filter(or_(StockTransfer.from_branch_id == current_user.branch_id, StockTransfer.to_branch_id == current_user.branch_id))
     rows = tq.order_by(StockTransfer.created_at.desc(), StockTransfer.id.desc()).offset(offset).limit(limit).all()
