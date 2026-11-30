@@ -28,7 +28,7 @@ const SOURCES: Record<string, [string, string]> = {
   expenses: ['Expenses', 'مصروفات'],
 };
 const TYPES: Record<string, [string, string]> = {
-  asset: ['Asset', 'أصول'], liability: ['Liability', 'التزامات'], income: ['Income', 'إيرادات'], expense: ['Expense', 'مصروفات'],
+  equity: ['Equity', 'حقوق ملكية'], asset: ['Asset', 'أصول'], liability: ['Liability', 'التزامات'], income: ['Income', 'إيرادات'], expense: ['Expense', 'مصروفات'],
 };
 
 /** Owner-only view of the derived double-entry ledger: trial balance, journal and chart of accounts. Read only. */
@@ -41,6 +41,8 @@ export const LedgerPage: React.FC = () => {
   const [tb, setTb] = useState<TrialBalance | null>(null);
   const [entries, setEntries] = useState<JournalEntry[] | null>(null);
   const [accounts, setAccounts] = useState<Account[] | null>(null);
+  // the trial balance endpoint always says opening_balances_recorded is false, so ask the opening-balances endpoint
+  const [openingRecorded, setOpeningRecorded] = useState(false);
   const [bs, setBs] = useState<BalanceSheet | null>(null);
   const [asOf, setAsOf] = useState(iso(new Date()));
   const [opening, setOpening] = useState<Opening | null>(null);
@@ -70,7 +72,10 @@ export const LedgerPage: React.FC = () => {
       try {
         setLoading(true);
         setErr('');
-        if (tab === 'trial') setTb(await apiRequest(`/api/ledger/trial-balance?${qs}`, { signal }));
+        if (tab === 'trial') {
+          setTb(await apiRequest(`/api/ledger/trial-balance?${qs}`, { signal }));
+          try { setOpeningRecorded(!!(await apiRequest<Opening>('/api/ledger/opening-balances', { signal })).recorded); } catch (e: any) { if (e?.name === 'AbortError') throw e; }
+        }
         if (tab === 'journal') setEntries((await apiRequest(`/api/ledger/journal?${qs}`, { signal })).entries);
         if (tab === 'balance') setBs(await apiRequest(`/api/ledger/balance-sheet?as_of=${asOf}`, { signal }));
         if (tab === 'opening') {
@@ -160,7 +165,7 @@ export const LedgerPage: React.FC = () => {
         <>
           {tab === 'trial' && tb && (
             <div className="space-y-3">
-              {!tb.opening_balances_recorded && (
+              {!tb.opening_balances_recorded && !openingRecorded && (
                 <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
                   {pick('Opening balances are not recorded: cash, bank and inventory show only what moved in this period.', 'الأرصدة الافتتاحية غير مسجلة: الخزنة والبنك والمخزون بتعرض حركة الفترة بس.')}
                 </p>
