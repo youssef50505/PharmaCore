@@ -43,8 +43,12 @@ class AnalyticsNetOfRefundsTests(unittest.TestCase):
                 db.flush()
                 return s
 
-            sale(1, 200, 80, 0, noon)                                   # today, kept
+            s1 = sale(1, 200, 80, 0, noon)                                   # today, kept
+            db.add(SaleItem(sale_id=s1.id, medicine_id=med.id, medicine_name_en="M", medicine_name_ar="د", quantity=2,
+                            unit_price=100, unit_cost=40, line_total=200, unit="box"))
             r = sale(2, 114, 50, 14, noon - timedelta(days=1), "refunded")  # yesterday, refunded today
+            db.add(SaleItem(sale_id=r.id, medicine_id=med.id, medicine_name_en="M", medicine_name_ar="د", quantity=1,
+                            unit_price=114, unit_cost=50, line_total=114, unit="box"))
             db.add(StockMovement(medicine_id=med.id, branch_id=br.id, movement_type="refund", quantity_change=1,
                                  reference_type="REFUND", reference_id=r.id, created_at=noon))
             sale(3, 100, 40, 0, noon - timedelta(days=1))              # yesterday, kept
@@ -99,6 +103,17 @@ class AnalyticsNetOfRefundsTests(unittest.TestCase):
         k = self.c.get("/api/kpi/owner", headers=self.h).json()
         self.assertEqual(k["top_staff"][0]["total"], 86.0)  # today: 200 sold, 114 refunded
         self.assertGreaterEqual(k["top_staff"][0]["invoices"], 0)
+
+    def test_per_medicine_and_category_take_the_refund_back(self):
+        d = self.c.get(f"/api/reports/analytics?date_from={self.yesterday}&date_to={self.today}", headers=self.h).json()
+        top = d["most_sold"][0]
+        self.assertEqual(top["revenue"], 200.0)       # 200 + 114 sold, 114 refunded in the window
+        self.assertEqual(top["units_sold"], 2)        # 2 + 1 sold, 1 back
+        self.assertEqual(top["profit"], 200.0 - 80.0)
+        self.assertEqual(sum(c["revenue"] for c in d["category_breakdown"]), 200.0)
+        # a window that ends before the refund still shows the sale
+        d2 = self.c.get(f"/api/reports/analytics?date_from={self.yesterday}&date_to={self.yesterday}", headers=self.h).json()
+        self.assertEqual(d2["most_sold"][0]["units_sold"], 1)
 
 
 if __name__ == "__main__":
