@@ -28,15 +28,15 @@ jobs:
       - name: Scan the full history
         run: ./gitleaks detect --source . --config .gitleaks.toml --redact --no-banner --verbose
   dependency-audit:
-    # Known-vulnerability gate for pinned dependencies. pip-audit blocks on any finding; npm audit is
-    # report-only until the Electron 45 bump clears the 2 high findings in electron/extract-zip.
+    # Known-vulnerability gate for pinned dependencies. pip-audit and npm audit block on any high finding
+    # (the Electron 45 bump cleared the old electron/extract-zip findings).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - name: pip-audit (backend pins)
         run: |
           pip install pip-audit==2.9.0
@@ -44,20 +44,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: npm audit (desktop) - report only until Electron 45 lands
-        continue-on-error: true
+      - name: npm audit (desktop)
         working-directory: desktop
         run: npm audit --audit-level=high
-      - name: npm audit (frontend) - report only until Electron 45 lands
-        continue-on-error: true
+      - name: npm audit (frontend)
         working-directory: frontend
         run: npm audit --audit-level=high
   backend:
     name: backend (py${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # 3.12 is the shipped version and must pass. 3.13 is the next target: it is reported but does not block yet.
-    continue-on-error: ${{ matrix.python == '3.13' }}
+    # 3.13 is the shipped version (Dockerfile and single-version jobs). 3.12 stays in the matrix as the
+    # supported floor and must also pass.
     strategy:
       fail-fast: false
       matrix:
@@ -149,7 +147,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -r backend/requirements.txt
@@ -192,7 +190,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
           cache: pip
           cache-dependency-path: backend/requirements.txt
       # The Playwright config starts the API itself (python -m uvicorn), so the runtime requirements must be here.
@@ -244,7 +242,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
           cache: pip
           cache-dependency-path: |
             backend/requirements.txt
@@ -302,4 +300,4 @@ jobs:
         run: |
           set -e
           for i in $(seq 1 10); do curl -fsS http://127.0.0.1:8001/api/health >/dev/null 2>&1 && break; sleep 1; done
-          python ../deploy/loadtest/pos_load_test.py --base-url http://127.0.0.1:8001 --terminals 8             || { tail -80 /tmp/api.log; exit 1; }
+          python ../deploy/loadtest/pos_load_test.py --base-url http://127.0.0.1:8001 --terminals 10 --soak-minutes 2 || { tail -80 /tmp/api.log; exit 1; }

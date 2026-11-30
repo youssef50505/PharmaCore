@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models import User
-from app.modules.customers import customers_service as svc
-from app.modules.customers.customers_schemas import DriverIn
+from app.modules.customers import account_service, customers_service as svc
+from app.modules.customers.customers_schemas import CustomerPaymentIn, DriverIn
 from app.schemas import CustomerCreate, CustomerUpdate
 
 router = APIRouter()
@@ -53,6 +53,27 @@ def customer_purchases(
     current_user: User = Depends(get_current_user),
 ):
     return svc.customer_purchases(db, current_user, customer_id)
+
+
+@router.post("/api/customers/{customer_id}/payments")
+def customer_pay_debt(customer_id: int, payload: CustomerPaymentIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return account_service.record_payment(db, customer_id, payload, current_user)
+
+
+@router.get("/api/customers/{customer_id}/payments")
+def customer_payments(customer_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return account_service.list_payments(db, customer_id, current_user)
+
+
+@router.get("/api/customers/{customer_id}/statement")
+def customer_statement(
+    customer_id: int,
+    date_from: Optional[str] = Query(default=None, alias="from"),
+    date_to: Optional[str] = Query(default=None, alias="to"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return account_service.statement(db, customer_id, date_from, date_to, current_user)
 
 
 @router.get("/api/drivers")

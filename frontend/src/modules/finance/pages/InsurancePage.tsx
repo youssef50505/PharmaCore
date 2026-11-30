@@ -1,0 +1,184 @@
+import React, { useEffect, useState } from 'react';
+import { apiRequest } from '@/shared/api/api';
+import { useApp } from '@/shared/state/AppContext';
+import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { LoadError } from '@/shared/ui/LoadError';
+import { SkeletonList } from '@/shared/ui/Skeleton';
+
+interface Company { id: number; name_en: string; name_ar: string; kind: 'insurer' | 'company'; phone: string; contact_person: string; default_coverage_pct: number; notes: string; is_active: boolean }
+interface Line { claim_id: number; sale_id: number; invoice_number: string; date: string | null; customer: string; member_no: string; invoice_total: number; coverage_pct: number; company_share: number; reversed: number; settled: number; outstanding: number }
+interface Statement { company: Company; lines: Line[]; totals: { claimed: number; reversed: number; settled: number; outstanding: number }; settlements: { id: number; amount: number; method: string; reference: string; note: string; created_at: string | null }[] }
+
+const EMPTY = { name_en: '', name_ar: '', kind: 'insurer' as 'insurer' | 'company', phone: '', contact_person: '', default_coverage_pct: '80', notes: '' };
+
+/** Insurance and company accounts (owner): who covers what, what each company still owes, and the money received. */
+export const InsurancePage: React.FC = () => {
+  const { pick, money, notify } = useApp();
+  const guard = useSubmitGuard();
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState(false);
+  const [tick, setTick] = useState(0);
+  const [form, setForm] = useState(EMPTY);
+  const [editId, setEditId] = useState<number | null>(null);
+  const [stmt, setStmt] = useState<Statement | null>(null);
+  const [stmtTick, setStmtTick] = useState(0);
+  const [stmtId, setStmtId] = useState<number | null>(null);
+  const [pay, setPay] = useState({ amount: '', method: 'bank', reference: '', note: '' });
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true); setErr(false);
+    apiRequest<Company[]>('/api/insurance/companies?include_inactive=true')
+      .then((c) => { if (alive) { setCompanies(c); setLoading(false); } })
+      .catch(() => { if (alive) { setErr(true); setLoading(false); } });
+    return () => { alive = false; };
+  }, [tick]);
+
+  useEffect(() => {
+    if (stmtId == null) return;
+    let alive = true;
+    apiRequest<Statement>(`/api/insurance/companies/${stmtId}/statement`)
+      .then((s) => { if (alive) setStmt(s); })
+      .catch((e: any) => { if (alive) notify(e.message, 'error'); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stmtId, stmtTick]);
+
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    return guard(async () => {
+      const pct = Number(form.default_coverage_pct);
+      if (!form.name_en.trim() || !(pct >= 0 && pct <= 100)) { notify(pick('Type the company name and a coverage between 0 and 100.', 'اكتب اسم الشركة ونسبة تغطية بين 0 و100.'), 'error'); return; }
+      const body = { ...form, name_en: form.name_en.trim(), name_ar: form.name_ar.trim(), default_coverage_pct: pct, is_active: true };
+      try {
+        await apiRequest(editId ? `/api/insurance/companies/${editId}` : '/api/insurance/companies', { method: editId ? 'PUT' : 'POST', body: JSON.stringify(body) });
+        notify(pick('Saved', 'تم الحفظ'));
+        setForm(EMPTY); setEditId(null); setTick((t) => t + 1);
+      } catch (e2: any) { notify(e2.message, 'error'); }
+    });
+  };
+  const toggle = (c: Company) => guard(async () => {
+    try {
+      await apiRequest(`/api/insurance/companies/${c.id}`, { method: 'PUT', body: JSON.stringify({ ...c, is_active: !c.is_active }) });
+      setTick((t) => t + 1);
+    } catch (e: any) { notify(e.message, 'error'); }
+  });
+  const settle = (e: React.FormEvent) => {
+    e.preventDefault();
+    return guard(async () => {
+      const amount = Number(pay.amount);
+      if (!(amount > 0)) { notify(pick('Type the amount received.', 'اكتب المبلغ المستلم.'), 'error'); return; }
+      if (amount > (stmt?.totals.outstanding ?? 0) + 0.005) { notify(pick('That is more than the company owes.', 'المبلغ أكبر من المستحق على الشركة.'), 'error'); return; }
+      if (!window.confirm(pick(`Record ${money(amount)} received from ${stmt?.company.name_en}? It is applied to the oldest open claims first.`, `تسجيل استلام ${money(amount)} من ${stmt?.company.name_ar || stmt?.company.name_en}؟ بيتخصم من أقدم المطالبات الأول.`))) return;
+      try {
+        await apiRequest(`/api/insurance/companies/${stmtId}/settlements`, { method: 'POST', body: JSON.stringify({ amount, method: pay.method, reference: pay.reference.trim(), note: pay.note.trim() }) });
+        notify(pick('Payment recorded', 'تم تسجيل الدفعة'));
+        setPay({ amount: '', method: 'bank', reference: '', note: '' }); setStmtTick((t) => t + 1);
+      } catch (e2: any) { notify(e2.message, 'error'); }
+    });
+  };
+
+  const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
+  const td = 'px-3 py-2.5 text-xs tabular-nums';
+  const inp = 'block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
+  const day = (s: string | null) => (s ? s.slice(0, 10) : '');
+  const kind = (k: string) => (k === 'insurer' ? pick('Insurer', 'شركة تأمين') : pick('Company', 'شركة متعاقدة'));
+  return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-extrabold text-slate-800">{pick('Insurance and company accounts', 'التأمين وحسابات الشركات')}</h1>
+      <form onSubmit={save} className="bg-white rounded-2xl border border-slate-200 p-3 grid gap-2 md:grid-cols-4 items-end">
+        <label className="text-xs text-slate-600">{pick('Name (English)', 'الاسم (إنجليزي)')}<input value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className={inp} /></label>
+        <label className="text-xs text-slate-600">{pick('Name (Arabic)', 'الاسم (عربي)')}<input value={form.name_ar} onChange={(e) => setForm({ ...form, name_ar: e.target.value })} className={inp} /></label>
+        <label className="text-xs text-slate-600">{pick('Type', 'النوع')}
+          <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as 'insurer' | 'company' })} className={inp}>
+            <option value="insurer">{kind('insurer')}</option><option value="company">{kind('company')}</option>
+          </select></label>
+        <label className="text-xs text-slate-600">{pick('Default coverage %', 'نسبة التغطية %')}<input type="number" min={0} max={100} value={form.default_coverage_pct} onChange={(e) => setForm({ ...form, default_coverage_pct: e.target.value })} className={inp} /></label>
+        <label className="text-xs text-slate-600">{pick('Phone', 'التليفون')}<input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className={inp} dir="ltr" /></label>
+        <label className="text-xs text-slate-600">{pick('Contact person', 'المسؤول')}<input value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} className={inp} /></label>
+        <label className="text-xs text-slate-600 md:col-span-1">{pick('Notes', 'ملاحظات')}<input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={inp} /></label>
+        <div className="flex gap-2">
+          <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{editId ? pick('Save changes', 'حفظ التعديلات') : pick('Add company', 'إضافة شركة')}</button>
+          {editId && <button type="button" onClick={() => { setEditId(null); setForm(EMPTY); }} className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">{pick('Cancel', 'إلغاء')}</button>}
+        </div>
+      </form>
+      {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={3} label={pick('Loading companies', 'جاري تحميل الشركات')} /> : companies.length === 0 ? (
+        <p className="text-sm text-slate-500 p-6 text-center">{pick('No insurance companies yet.', 'مفيش شركات تأمين لسه.')}</p>
+      ) : (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <table className="w-full">
+            <thead className="bg-slate-50"><tr>
+              <th className={th}>{pick('Company', 'الشركة')}</th><th className={th}>{pick('Type', 'النوع')}</th><th className={th}>{pick('Coverage', 'التغطية')}</th>
+              <th className={th}>{pick('Contact', 'التواصل')}</th><th className={th}>{pick('Status', 'الحالة')}</th><th className={th}></th>
+            </tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              {companies.map((c) => (
+                <tr key={c.id} className={c.is_active ? '' : 'opacity-60'}>
+                  <td className="px-3 py-2.5 text-xs font-medium">{pick(c.name_en, c.name_ar || c.name_en)}</td>
+                  <td className={td}>{kind(c.kind)}</td>
+                  <td className={td}><bdi dir="ltr">{c.default_coverage_pct}%</bdi></td>
+                  <td className={td}>{c.contact_person} <bdi dir="ltr">{c.phone}</bdi></td>
+                  <td className={td}>{c.is_active ? pick('Active', 'نشطة') : pick('Inactive', 'موقوفة')}</td>
+                  <td className="px-3 py-2.5 flex gap-1.5">
+                    <button type="button" onClick={() => { setStmtId(c.id); setStmt(null); }} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Statement', 'كشف الحساب')}</button>
+                    <button type="button" onClick={() => { setEditId(c.id); setForm({ name_en: c.name_en, name_ar: c.name_ar, kind: c.kind, phone: c.phone, contact_person: c.contact_person, default_coverage_pct: String(c.default_coverage_pct), notes: c.notes }); }} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Edit', 'تعديل')}</button>
+                    <button type="button" onClick={() => toggle(c)} className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 cursor-pointer">{c.is_active ? pick('Deactivate', 'إيقاف') : pick('Activate', 'تفعيل')}</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {stmt && (
+        <section aria-label={pick('Company statement', 'كشف حساب الشركة')} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <h2 className="text-sm font-bold text-slate-800">{pick(stmt.company.name_en, stmt.company.name_ar || stmt.company.name_en)}</h2>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+            <div className="rounded-xl bg-slate-50 p-3">{pick('Claimed', 'المطالبات')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.claimed)}</div></div>
+            <div className="rounded-xl bg-slate-50 p-3">{pick('Reversed by returns', 'مرتجعات')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.reversed)}</div></div>
+            <div className="rounded-xl bg-slate-50 p-3">{pick('Received', 'المستلم')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.settled)}</div></div>
+            <div className="rounded-xl bg-amber-50 p-3">{pick('Still owed', 'المتبقي')}<div className="font-extrabold tabular-nums text-sm text-amber-800">{money(stmt.totals.outstanding)}</div></div>
+          </div>
+          {stmt.lines.length === 0 ? <p className="text-xs text-slate-500">{pick('No claims yet.', 'مفيش مطالبات لسه.')}</p> : (
+            <div className="overflow-x-auto"><table className="w-full">
+              <thead><tr>
+                <th className={th}>{pick('Invoice', 'الفاتورة')}</th><th className={th}>{pick('Date', 'التاريخ')}</th><th className={th}>{pick('Customer', 'العميل')}</th><th className={th}>{pick('Member no', 'رقم العضوية')}</th>
+                <th className={th}>{pick('Coverage', 'التغطية')}</th><th className={th}>{pick('Company share', 'حصة الشركة')}</th><th className={th}>{pick('Received', 'المستلم')}</th><th className={th}>{pick('Owed', 'المتبقي')}</th>
+              </tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {stmt.lines.map((l) => (
+                  <tr key={l.claim_id}>
+                    <td className={`${td} font-mono`}>{l.invoice_number}</td><td className={`${td} whitespace-nowrap`}>{day(l.date)}</td><td className="px-3 py-2.5 text-xs">{l.customer}</td>
+                    <td className={td}>{l.member_no}</td><td className={td}><bdi dir="ltr">{l.coverage_pct}%</bdi></td><td className={td}>{money(l.company_share)}</td><td className={td}>{money(l.settled)}</td>
+                    <td className={`${td} font-bold`}>{money(l.outstanding)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          )}
+          <form onSubmit={settle} className="grid gap-2 md:grid-cols-5 items-end border-t border-slate-100 pt-3">
+            <label className="text-xs text-slate-600">{pick('Amount received', 'المبلغ المستلم')}<input type="number" min={0} step="0.01" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} className={inp} /></label>
+            <label className="text-xs text-slate-600">{pick('Method', 'الطريقة')}
+              <select value={pay.method} onChange={(e) => setPay({ ...pay, method: e.target.value })} className={inp}>
+                <option value="bank">{pick('Bank transfer', 'تحويل بنكي')}</option><option value="cash">{pick('Cash', 'كاش')}</option><option value="cheque">{pick('Cheque', 'شيك')}</option>
+              </select></label>
+            <label className="text-xs text-slate-600">{pick('Reference', 'المرجع')}<input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} className={inp} /></label>
+            <label className="text-xs text-slate-600">{pick('Note', 'ملاحظة')}<input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} className={inp} /></label>
+            <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold cursor-pointer">{pick('Record payment', 'تسجيل الدفعة')}</button>
+          </form>
+          {stmt.settlements.length > 0 && (
+            <div>
+              <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Payments received', 'الدفعات المستلمة')}</h3>
+              <table className="w-full"><tbody>
+                {stmt.settlements.map((s) => (
+                  <tr key={s.id}><td className={`${td} whitespace-nowrap`}>{day(s.created_at)}</td><td className={`${td} font-bold`}>{money(s.amount)}</td><td className={td}>{s.method}</td><td className={td}>{s.reference}</td><td className="px-3 py-2.5 text-xs">{s.note}</td></tr>
+                ))}
+              </tbody></table>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+};

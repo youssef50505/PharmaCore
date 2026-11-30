@@ -26,6 +26,7 @@ const dict: Record<string, { en: string; ar: string }> = {
   nav_expirations: { en: 'Expirations (FEFO)', ar: 'تواريخ الصلاحية' },
   nav_suppliers: { en: 'Suppliers & Purchasing', ar: 'الموردون والمشتريات' },
   nav_customers: { en: 'Customers & Patients', ar: 'العملاء والمرضى' },
+  nav_insurance: { en: 'Insurance Accounts', ar: 'حسابات التأمين' },
   nav_ledger: { en: 'General Ledger', ar: 'دفتر الأستاذ' },
   nav_transfers: { en: 'Stock Transfers', ar: 'تحويلات المخزون' },
   nav_controlled: { en: 'Controlled Drugs', ar: 'سجل المخدرة' },
