@@ -63,6 +63,18 @@ def _retry_after(resp: httpx.Response) -> Optional[int]:
     return int(raw) if raw.isdigit() else None
 
 
+def _json(resp: httpx.Response) -> dict[str, Any]:
+    """The reply body as a JSON object. A proxy or an ETA outage page that answers 200 with something else is a
+    problem to retry later, not a crash that stops the whole queue cycle."""
+    try:
+        data = resp.json()
+    except ValueError:
+        raise EtaRetryableError(f"ETA sent an unreadable reply (HTTP {resp.status_code})", _retry_after(resp)) from None
+    if not isinstance(data, dict):
+        raise EtaRetryableError(f"ETA sent an unexpected reply (HTTP {resp.status_code})", _retry_after(resp))
+    return data
+
+
 def _error_text(resp: httpx.Response) -> tuple[str, str]:
     """(code, message) from a standard ETA error body, without echoing anything we sent."""
     try:
@@ -106,12 +118,16 @@ class EtaClient:
         if resp.status_code != 200:
             code, _ = _error_text(resp)
             raise EtaAuthError(f"ETA refused the POS login: {code or resp.status_code}")
-        body = resp.json()
+        body = _json(resp)
         token = body.get("access_token")
         if not token:
             raise EtaAuthError("ETA login returned no token")
         self._token = token
-        self._expires_at = self._clock() + max(0, int(body.get("expires_in", 3600)) - TOKEN_MARGIN_SECONDS)
+        try:
+            lifetime = int(body.get("expires_in", 3600))
+        except (TypeError, ValueError):
+            lifetime = 3600
+        self._expires_at = self._clock() + max(0, lifetime - TOKEN_MARGIN_SECONDS)
 
     def _bearer(self) -> dict[str, str]:
         if not self._token or self._clock() >= self._expires_at:
@@ -141,7 +157,7 @@ class EtaClient:
             headers={"Content-Type": "application/json"},
         )
         if resp.status_code in (200, 202):
-            data = resp.json()
+            data = _json(resp)
             return SubmitResult(
                 submission_uuid=str(data.get("submissionUUID") or data.get("submissionId") or ""),
                 accepted=list(data.get("acceptedDocuments") or []),
@@ -172,7 +188,7 @@ class EtaClient:
             if resp.status_code != 200:
                 code, message = _error_text(resp)
                 raise EtaRejectedError(message or f"HTTP {resp.status_code}", resp.status_code, code)
-            data = resp.json()
+            data = _json(resp)
             overall = str(data.get("status") or "")
             for r in data.get("receipts") or []:
                 errors = []
