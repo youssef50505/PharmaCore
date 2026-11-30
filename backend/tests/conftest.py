@@ -13,6 +13,7 @@ per-file runs CI does:
 import os
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 _SESSION_TMP = Path(tempfile.mkdtemp(prefix="pharmacore_suite_"))
@@ -46,6 +47,9 @@ import pytest  # noqa: E402
 import app.core.clock as _clock_mod  # noqa: E402
 
 _CLOCK_ANCHOR = _clock_mod.now().replace(day=15, hour=12, minute=0, second=0, microsecond=0)
+if os.environ.get("PHARMACORE_TEST_ANCHOR"):  # longevity check: PHARMACORE_TEST_ANCHOR=2027-01-15 runs the suite as if in that month
+    _a = datetime.fromisoformat(os.environ["PHARMACORE_TEST_ANCHOR"])
+    _CLOCK_ANCHOR = _CLOCK_ANCHOR.replace(year=_a.year, month=_a.month, day=_a.day)
 # midday on the 15th of the current month: past every fixed fixture date, never near midnight,
 # a month boundary, or the first days of a month (seed 'last month' windows)
 _CLOCK_REAL_NOW = _clock_mod.now
