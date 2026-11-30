@@ -58,6 +58,20 @@ describe('LedgerPage', () => {
     expect(screen.getByText(/Net income/)).toBeInTheDocument();
   });
 
+  it('says amounts are movement only when the opening balances are recorded but outside this view', async () => {
+    setup({ ...TB, opening_balances_recorded: true, opening_included: false, opening_as_of: '2026-10-01' });
+    expect(await screen.findByText('Cash')).toBeInTheDocument();
+    expect(screen.queryByText(/Opening balances are not recorded/)).toBeNull();
+    expect(screen.getByText(/movement only/)).toBeInTheDocument();
+  });
+
+  it('shows no opening note when the opening balances are part of the view', async () => {
+    setup({ ...TB, opening_balances_recorded: true, opening_included: true });
+    expect(await screen.findByText('Cash')).toBeInTheDocument();
+    expect(screen.queryByText(/movement only/)).toBeNull();
+    expect(screen.queryByText(/Opening balances are not recorded/)).toBeNull();
+  });
+
   it('shows an empty state when the period has no entries', async () => {
     setup({ ...TB, accounts: [], total_debit: 0, total_credit: 0, net_income: 0 });
     expect(await screen.findByText('No entries in this period.')).toBeInTheDocument();
