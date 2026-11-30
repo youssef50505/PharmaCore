@@ -348,11 +348,16 @@ def _financial_sheet(req: ExportRequest) -> Sheet:
     query = req.db.query(Expense).options(joinedload(Expense.branch)).filter(Expense.category != "supplier_payment")
     if req.branch_id:
         query = query.filter(Expense.branch_id == req.branch_id)
+    period = ""
+    if req.date_from or req.date_to:  # the export follows the period picked on screen (it used to ignore it)
+        start, end = _open_range(req.date_from, req.date_to)
+        query = query.filter(Expense.expense_date >= start, Expense.expense_date <= end)
+        period = req.range_title(start, end)
     rows = [
         [e.expense_date.isoformat(), req.name(e.branch), e.category, e.description, req.value(e.payment_method), f"{e.amount:.2f}"]
-        for e in query.order_by(Expense.expense_date.desc()).all()
+        for e in query.order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
     ]
-    return Sheet(["Date", "Branch", "Category", "Description", "Method", "Amount (EGP)"], rows, money_cols=[5], text_cols=[0])
+    return Sheet(["Date", "Branch", "Category", "Description", "Method", "Amount (EGP)"], rows, money_cols=[5], text_cols=[0], period=period)
 
 
 def _purchases_sheet(req: ExportRequest) -> Sheet:
