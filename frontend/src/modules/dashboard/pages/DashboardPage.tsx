@@ -1,3 +1,4 @@
+import { formatChartLabel } from '@/modules/dashboard/lib/chartLabel';
 import React, { useEffect, useState } from 'react';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { formatHoursMin, formatTime } from '@/shared/i18n/dateFormat';
@@ -26,14 +27,6 @@ import { useApp } from '@/shared/state/AppContext';
 import { OwnerKpiPanel } from '@/modules/dashboard/components/OwnerKpiPanel';
 import { LoadError } from '@/shared/ui/LoadError';
 import { FirstStepsChecklist } from '@/modules/dashboard/components/FirstStepsChecklist';
-
-/** API chart labels are English month/day or month/year buckets. */
-export function formatChartLabel(label: string, lang: string): string {
-  const date = new Date(label.length > 6 ? label : `${label} 2000`);
-  return lang === 'ar' && /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d+$/.test(label) && !isNaN(+date)
-    ? date.toLocaleDateString('ar-EG', { month: 'short', [label.length > 6 ? 'year' : 'day']: 'numeric' })
-    : label;
-}
 
 export const DashboardPage: React.FC = () => {
   const { user, lang, t, pick, money, selectedBranchId, setPage } = useApp();
@@ -336,7 +329,7 @@ export const DashboardPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {refreshError}
-      {role === 'admin' && <FirstStepsChecklist />}
+      {role === 'admin' && <FirstStepsChecklist medicines={kpis.total_medicines ?? 0} />}
       {role === 'admin' && <OwnerKpiPanel low={kpis.low_stock_count ?? null} />}
       {/* KPI Row 1 */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatChartLabel } from '../pages/DashboardPage';
+import { formatChartLabel } from './chartLabel';
 
 describe('formatChartLabel', () => {
   it('localizes a day bucket label', () => {
