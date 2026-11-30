@@ -31,6 +31,7 @@ from app.schemas.catalog_inventory import (
     StockAdjustmentIn,
     StockTransferCreate,
     StocktakeItemIn,
+    ControlledDispensingIn,
 )
 from app.schemas.sales_customers import (
     CustomerCreate,
@@ -79,6 +80,7 @@ __all__ = [
     "BatchCreate",
     "StockAdjustmentIn",
     "StocktakeItemIn",
+    "ControlledDispensingIn",
     "BranchCreate",
     "BranchUpdate",
     "StockTransferCreate",

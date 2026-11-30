@@ -1,6 +1,6 @@
 import re
 from datetime import date, datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
 
@@ -22,6 +22,7 @@ class MedicineCreate(_Base):
     storage_requirements: str = "Room temp (<25°C)"
     image_url: str = ""
     requires_prescription: bool = False
+    controlled_class: Literal['', 'narcotic', 'psychotropic'] = ''
     strips_per_box: int = Field(default=1, ge=1, le=100)
     tablets_per_strip: int = Field(default=1, ge=1, le=1000)
     initial_quantity: int = Field(default=0, ge=0)
@@ -50,6 +51,7 @@ class MedicineUpdate(_Base):
     storage_requirements: Optional[str] = None
     image_url: Optional[str] = None
     requires_prescription: Optional[bool] = None
+    controlled_class: Optional[Literal['', 'narcotic', 'psychotropic']] = None
     strips_per_box: Optional[int] = Field(default=None, ge=1, le=100)
     tablets_per_strip: Optional[int] = Field(default=None, ge=1, le=1000)
     is_active: Optional[bool] = None
@@ -119,3 +121,13 @@ class StockTransferCreate(_Base):
     medicine_id: int
     quantity: int = Field(gt=0)
     notes: str = ""
+
+
+class ControlledDispensingIn(_Base):
+    sale_id: int
+    medicine_id: int
+    prescription_no: str = Field(min_length=1, max_length=60)
+    patient_name: str = Field(min_length=1, max_length=140)
+    patient_national_id: str = Field(min_length=14, max_length=14, pattern=r"^\d{14}$")
+    prescriber_name: str = Field(min_length=1, max_length=140)
+    prescriber_license: str = Field(default="", max_length=60)
