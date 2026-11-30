@@ -20,6 +20,8 @@ from app.core.security import (
     get_current_user_even_if_locked,
     hash_password,
     log_audit,
+    normalize_pin,
+    pin_matches,
     record_failed_login,
     verify_password,
 )
@@ -28,7 +30,7 @@ from app.core import clock
 
 router = APIRouter()
 
-PIN_RE = re.compile(r"^\d{4,8}$")
+PIN_RE = re.compile(r"[0-9]{4,8}")
 
 
 class PinSet(BaseModel):
@@ -38,8 +40,8 @@ class PinSet(BaseModel):
 
 class SwitchRequest(BaseModel):
     user_id: int
-    pin: str | None = None
-    password: str | None = None
+    pin: str | None = Field(default=None, max_length=128)
+    password: str | None = Field(default=None, max_length=128)
 
 
 def _weak_pin(pin: str) -> bool:
@@ -93,9 +95,10 @@ def set_pin(payload: PinSet, request: Request, db: Session = Depends(get_db), cu
         db.commit()
         raise ApiError(400, "current_password_wrong", "Current password is wrong.")
     clear_failed_logins(key)
-    if not PIN_RE.match(payload.pin) or _weak_pin(payload.pin):
+    pin = normalize_pin(payload.pin)
+    if len(payload.pin) > 40 or not PIN_RE.fullmatch(pin) or _weak_pin(pin):
         raise ApiError(400, "pin_invalid", "PIN must be 4 to 8 digits and not obvious (1234, 0000).")
-    current_user.pin_hash = hash_password(payload.pin)
+    current_user.pin_hash = hash_password(pin)
     current_user.pin_set_at = clock.now()
     clear_failed_logins(f"pin:{current_user.id}")
     log_audit(db, "PIN_SET", "user", str(current_user.id), f"{current_user.username} set a quick-switch PIN.", user=current_user, request=request)
@@ -180,7 +183,7 @@ def switch_user(payload: SwitchRequest, request: Request, db: Session = Depends(
     if tap:
         ok = True
     elif payload.pin is not None:
-        ok = bool(target.pin_hash) and verify_password(payload.pin, target.pin_hash)
+        ok = bool(target.pin_hash) and pin_matches(payload.pin, target.pin_hash)
     else:
         ok = verify_password(payload.password or "", target.password_hash)
     if not ok:
