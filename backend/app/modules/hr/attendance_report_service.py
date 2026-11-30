@@ -5,7 +5,7 @@ import math
 import re
 from datetime import date, datetime, time, timedelta
 from typing import Optional
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from app.core.monthcheck import check_year_month
 from app.core.database import WRITE_LOCK
@@ -123,7 +123,10 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     first, last = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
     now = clock.now()
 
-    uq = db.query(User).filter(User.is_active == True)  # noqa: E712
+    # Someone deactivated mid-month still gets paid for the hours he worked: include inactive staff who have
+    # attendance in this month (they were dropped from the payroll the moment the account was switched off).
+    worked_this_month = db.query(Attendance.user_id).filter(Attendance.work_date >= first, Attendance.work_date <= last)
+    uq = db.query(User).filter(or_(User.is_active == True, User.id.in_(worked_this_month)))  # noqa: E712
     if current_user.role != "admin" and current_user.branch_id:
         uq = uq.filter(User.branch_id == current_user.branch_id)
     elif branch_id:
@@ -212,7 +215,11 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         if sched:
             created = u.created_at.date() if u.created_at else first
             d = first
-            while d <= last:
+            # a leaver is judged only up to his last day, never absent after he left
+            judge_until = last
+            if not u.is_active:
+                judge_until = min(last, u.termination_date or (max(days) if days else first))
+            while d <= judge_until:
                 if d.weekday() not in weekly_off and d >= created:
                     if d in user_leave_days and user_leave_days[d] != "permission":  # approved full-day leave is not an absence
                         d += timedelta(days=1)
@@ -245,6 +252,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "name_ar": u.full_name_ar,
             "role": u.role,
             "branch_id": u.branch_id,
+            "is_active": bool(u.is_active),
             "schedule": u.shift_schedule,
             "schedule_known": sched is not None,
             "days_worked": len(days),
