@@ -29,6 +29,7 @@ class Driver(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(140), nullable=False)
     phone = Column(String(40), default="")
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)  # login that works as this driver
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=local_now)
 
@@ -88,6 +89,9 @@ class Sale(Base):
     driver_name = Column(String(140), default="")
     eta_uuid = Column(String(80), default="", index=True)
     eta_status = Column(String(20), default="pending_config")
+    delivery_status = Column(String(20), nullable=False, default="", server_default="")  # "" for pickup; assigned/out_for_delivery/delivered/failed/cancelled for delivery
+    delivered_at = Column(DateTime, nullable=True)
+    delivery_collected = Column(Money, nullable=False, default=0.0, server_default="0")  # cash the driver says he collected from the customer
     created_at = Column(DateTime, default=local_now, index=True)
 
     branch = relationship("Branch")
@@ -133,6 +137,24 @@ class SaleItem(Base):
     medicine = relationship("Medicine")
     batch = relationship("MedicineBatch")
     return_items = relationship("SaleReturnItem", back_populates="sale_item")
+
+
+class DeliveryEvent(Base):
+    """One step in a delivery order's life: assignment, handover to the driver, delivery, failure, cancellation."""
+    __tablename__ = "delivery_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    sale_id = Column(Integer, ForeignKey("sales.id", ondelete="CASCADE"), nullable=False, index=True)
+    event = Column(String(30), nullable=False)  # assigned, out_for_delivery, delivered, failed, cancelled
+    actor_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="RESTRICT"), nullable=True)
+    note = Column(String(255), default="")
+    amount = Column(Money, nullable=True)  # cash collected, on delivered events
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    sale = relationship("Sale")
+    actor = relationship("User")
+    driver = relationship("Driver")
 
 
 class SaleReturn(Base):

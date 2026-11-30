@@ -1,4 +1,4 @@
-"""Request bodies of the shift endpoints."""
+"""Request bodies of the shift and delivery endpoints."""
 from pydantic import BaseModel, Field
 
 
@@ -23,3 +23,15 @@ class CashOutDecision(BaseModel):
 
 class CashOutReject(BaseModel):
     note: str = Field(min_length=3, max_length=255)
+
+
+class DeliveryAssignIn(BaseModel):
+    """Hand a delivery order to a driver (also used for reassignment after a failed run)."""
+    driver_id: int
+    note: str = Field(default="", max_length=255)
+
+
+class DeliveryCompleteIn(BaseModel):
+    """The driver is back with a result: delivered (with the cash collected) or failed (with a reason)."""
+    collected_amount: float | None = Field(default=None, ge=0, le=1_000_000, allow_inf_nan=False)
+    note: str = Field(default="", max_length=255)

@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.modules.analytics.api import dashboard_api
 from app.modules.auth.api import auth_api
 from app.modules.catalog.api import medicines_api
+from app.modules.pos.api import delivery
 from app.modules.pos.api import pos_sales_api
 
 router = APIRouter()
@@ -12,3 +13,4 @@ router.include_router(auth_api.router)
 router.include_router(dashboard_api.router)
 router.include_router(medicines_api.router)
 router.include_router(pos_sales_api.router)
+router.include_router(delivery.router)

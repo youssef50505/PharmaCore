@@ -1,0 +1,203 @@
+"""Delivery orders: lifecycle after a sale is made with order_type="delivery".
+
+States: assigned -> out_for_delivery -> delivered | failed; assigned|failed -> cancelled;
+failed -> assigned (reassignment). delivered and cancelled are terminal. The sale itself is
+unchanged: stock and invoice accounting stay as they were at sale time; a cancelled delivery whose
+goods never left is refunded through the normal returns flow when the customer cancels the purchase.
+
+Money rule (first iteration): the driver tells us what cash he collected at the door
+(delivery_collected on the sale, amount on the delivered event). Remitting that cash into a drawer
+is a separate step and not part of this module yet.
+
+Repeating the transition that is already in effect returns the current state without a new event,
+so a retried submit after a network drop is safe.
+"""
+from decimal import Decimal
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from app.core import clock
+from app.core.errors import ApiError
+from app.core.permissions import has_role
+from app.core.security import in_own_branch, log_audit
+from app.models import DeliveryEvent, Driver, Sale, User
+from app.shared.services import D, money_float, money_round
+
+STAFF_ROLES = ("admin", "pharmacist")          # assign, reassign, cancel
+QUEUE_ROLES = ("admin", "pharmacist", "assistant")  # branch queue view
+ACTIVE_STATES = ("assigned", "out_for_delivery", "failed")
+
+ERR_NOT_DELIVERY = ApiError(400, "not_a_delivery_order", "الطلب ده مش طلب توصيل.")
+
+
+def _staff(user: User) -> bool:
+    return has_role(user, *STAFF_ROLES)
+
+
+def _driver_of(db: Session, user: User) -> Optional[Driver]:
+    return db.query(Driver).filter(Driver.user_id == user.id, Driver.is_active == True).first()  # noqa: E712
+
+
+def _sale(db: Session, sale_id: int) -> Sale:
+    sale = db.get(Sale, sale_id)
+    if sale is None or (sale.order_type or "pickup") != "delivery":
+        raise ERR_NOT_DELIVERY
+    return sale
+
+
+def _check_branch(user: User, sale: Sale) -> None:
+    if not in_own_branch(user, sale.branch_id):
+        raise ApiError(403, "branch_forbidden", "The user may only work in their own branch.")
+
+
+def _event(db: Session, sale: Sale, event: str, actor: User, driver_id: Optional[int], note: str = "",
+           amount: Optional[Decimal] = None) -> None:
+    db.add(DeliveryEvent(sale_id=sale.id, event=event, actor_id=actor.id, driver_id=driver_id,
+                         note=(note or "")[:255], amount=money_float(amount) if amount is not None else None))
+    log_audit(db, "DELIVERY_" + event.upper(), "sale", str(sale.id),
+              f"Invoice {sale.invoice_number} delivery {event}", user=actor)
+
+
+def _serialize_order(db: Session, sale: Sale) -> dict:
+    from app.modules.pos.sales_service import serialize_sale
+    data = serialize_sale(sale)
+    data["delivery_events"] = [
+        {"id": e.id, "event": e.event, "actor_id": e.actor_id, "driver_id": e.driver_id,
+         "driver_name": e.driver.name if e.driver else "", "note": e.note or "",
+         "amount": e.amount, "created_at": e.created_at.isoformat() if e.created_at else None}
+        for e in db.query(DeliveryEvent).filter(DeliveryEvent.sale_id == sale.id).order_by(DeliveryEvent.id).all()
+    ]
+    return data
+
+
+def expected_cash(sale: Sale) -> Decimal:
+    """Cash the driver should come back with: the full bill for cash orders, the cash legs of a split, else zero."""
+    if sale.payments:
+        return sum((D(p.amount) for p in sale.payments if p.method == "cash"), Decimal("0")) - D(sale.change_amount or 0)
+    if sale.payment_method == "cash":
+        return D(sale.total_amount) + D(sale.wallet_fee or 0)
+    return Decimal("0")
+
+
+def assign(db: Session, sale_id: int, driver_id: int, note: str, current_user: User) -> dict:
+    if not _staff(current_user):
+        raise ApiError(403, "role_forbidden", "بس المالك أو الدكتور الصيدلي يقدروا يسندوا طلبات التوصيل.")
+    with _locked(db):
+        sale = _sale(db, sale_id)
+        _check_branch(current_user, sale)
+        driver = db.query(Driver).filter(Driver.id == driver_id, Driver.is_active == True).first()
+        if not driver:
+            raise ApiError(400, "delivery_driver_invalid", "السائق غير موجود أو غير نشط.")
+        if sale.delivery_status == "delivered":
+            raise ApiError(409, "delivery_already_done", "الطلب ده اتسلّم بالفعل.")
+        if sale.delivery_status == "cancelled":
+            raise ApiError(409, "delivery_cancelled", "الطلب ده اتلغى.")
+        if sale.delivery_status == "assigned" and sale.driver_id == driver.id:
+            return _serialize_order(db, sale)  # retried submit: already assigned to this driver
+        sale.driver_id = driver.id
+        sale.driver_name = driver.name[:140]
+        sale.delivery_status = "assigned"
+        _event(db, sale, "assigned", current_user, driver.id, note)
+        db.commit()
+        return _serialize_order(db, sale)
+
+
+def start(db: Session, sale_id: int, current_user: User) -> dict:
+    with _locked(db):
+        sale = _sale(db, sale_id)
+        _check_branch(current_user, sale)
+        actor_driver = _driver_of(db, current_user)
+        if not _staff(current_user) and (actor_driver is None or actor_driver.id != sale.driver_id):
+            raise ApiError(403, "role_forbidden", "الطلب ده مش مسند ليك.")
+        if sale.delivery_status == "out_for_delivery":
+            return _serialize_order(db, sale)
+        if sale.delivery_status != "assigned":
+            raise ApiError(409, "delivery_state_invalid", "لازم الطلب يكون مسند الأول.")
+        sale.delivery_status = "out_for_delivery"
+        _event(db, sale, "out_for_delivery", current_user, sale.driver_id)
+        db.commit()
+        return _serialize_order(db, sale)
+
+
+def deliver(db: Session, sale_id: int, collected: Optional[float], note: str, current_user: User) -> dict:
+    with _locked(db):
+        sale = _sale(db, sale_id)
+        _check_branch(current_user, sale)
+        actor_driver = _driver_of(db, current_user)
+        if not _staff(current_user) and (actor_driver is None or actor_driver.id != sale.driver_id):
+            raise ApiError(403, "role_forbidden", "الطلب ده مش مسند ليك.")
+        if sale.delivery_status == "delivered":
+            return _serialize_order(db, sale)
+        if sale.delivery_status != "out_for_delivery":
+            raise ApiError(409, "delivery_state_invalid", "الطلب لازم يكون خارج للتوصيل.")
+        amount = money_round(D(collected)) if collected is not None else expected_cash(sale)
+        sale.delivery_status = "delivered"
+        sale.delivered_at = clock.now()
+        sale.delivery_collected = money_float(amount)
+        _event(db, sale, "delivered", current_user, sale.driver_id, note, amount)
+        db.commit()
+        return _serialize_order(db, sale)
+
+
+def fail(db: Session, sale_id: int, note: str, current_user: User) -> dict:
+    with _locked(db):
+        sale = _sale(db, sale_id)
+        _check_branch(current_user, sale)
+        actor_driver = _driver_of(db, current_user)
+        if not _staff(current_user) and (actor_driver is None or actor_driver.id != sale.driver_id):
+            raise ApiError(403, "role_forbidden", "الطلب ده مش مسند ليك.")
+        if sale.delivery_status == "failed":
+            return _serialize_order(db, sale)
+        if sale.delivery_status != "out_for_delivery":
+            raise ApiError(409, "delivery_state_invalid", "الطلب لازم يكون خارج للتوصيل.")
+        sale.delivery_status = "failed"
+        _event(db, sale, "failed", current_user, sale.driver_id, note)
+        db.commit()
+        return _serialize_order(db, sale)
+
+
+def cancel(db: Session, sale_id: int, note: str, current_user: User) -> dict:
+    if not _staff(current_user):
+        raise ApiError(403, "role_forbidden", "بس المالك أو الدكتور الصيدلي يقدروا يلغوا طلب توصيل.")
+    with _locked(db):
+        sale = _sale(db, sale_id)
+        _check_branch(current_user, sale)
+        if sale.delivery_status == "cancelled":
+            return _serialize_order(db, sale)
+        if sale.delivery_status not in ("assigned", "failed", ""):
+            raise ApiError(409, "delivery_state_invalid", "مينفعش إلغاء طلب خرج للتوصيل أو اتسلّم.")
+        sale.delivery_status = "cancelled"
+        _event(db, sale, "cancelled", current_user, sale.driver_id, note)
+        db.commit()
+        return _serialize_order(db, sale)
+
+
+def queue(db: Session, branch_id: int, current_user: User) -> list:
+    """Open delivery work for a branch. Staff and assistants see the branch queue; a driver sees only his own."""
+    if has_role(current_user, "delivery") and not _staff(current_user):
+        driver = _driver_of(db, current_user)
+        if driver is None:
+            return []
+        q = db.query(Sale).filter(Sale.branch_id == branch_id, Sale.order_type == "delivery",
+                                  Sale.delivery_status.in_(ACTIVE_STATES), Sale.driver_id == driver.id)
+    else:
+        if not has_role(current_user, *QUEUE_ROLES):
+            raise ApiError(403, "role_forbidden", "Permission denied.")
+        if not in_own_branch(current_user, branch_id):
+            raise ApiError(403, "branch_forbidden", "The user may only work in their own branch.")
+        q = db.query(Sale).filter(Sale.branch_id == branch_id, Sale.order_type == "delivery",
+                                  Sale.delivery_status.in_(ACTIVE_STATES))
+    return [_serialize_order(db, s) for s in q.order_by(Sale.created_at).all()]
+
+
+def history(db: Session, sale_id: int, current_user: User) -> list:
+    sale = _sale(db, sale_id)
+    _check_branch(current_user, sale)
+    return _serialize_order(db, sale)["delivery_events"]
+
+
+def _locked(db: Session):
+    """Serialize transitions the same way sales are serialized (WRITE_LOCK covers SQLite's desktop deployment)."""
+    from app.core.database import WRITE_LOCK
+    return WRITE_LOCK

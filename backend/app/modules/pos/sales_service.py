@@ -13,6 +13,7 @@ from app.models import (
     Branch,
     ControlledDispensing,
     Customer,
+    DeliveryEvent,
     Driver,
     Medicine,
     MedicineBatch,
@@ -90,6 +91,9 @@ def serialize_sale(sale: Sale) -> dict:
              "prescriber_license": d.prescriber_license or ""}
             for d in sale.controlled_dispensing
         ],
+        "delivery_status": sale.delivery_status or "",
+        "delivered_at": sale.delivered_at.isoformat() if sale.delivered_at else None,
+        "delivery_collected": sale.delivery_collected or 0.0,
         "customer_code": str(sale.customer_id) if sale.customer_id else "",
         "customer_name": sale.customer_name or (((sale.customer.name_en or sale.customer.name_ar) if sale.customer else "")),
         "customer_phone": sale.customer_phone or (sale.customer.phone if sale.customer else ""),
@@ -353,6 +357,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             order_type=order_type,
             driver_id=driver.id if driver else None,
             driver_name=(driver.name if driver else "")[:140],
+            delivery_status="assigned" if order_type == "delivery" else "",
         )
         if customer and payload.customer_address.strip() and payload.customer_address.strip() != (customer.address or ""):
             customer.address = payload.customer_address.strip()[:255]
@@ -385,6 +390,10 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             log_audit(db, "CONTROLLED_DISPENSED", "sale", str(sale.id),
                       f"{controlled_meds[mid].name_en} ({controlled_meds[mid].controlled_class}) prescription {entry.prescription_no.strip()}",
                       user=current_user, severity="warning")
+
+        # a delivery order starts its lifecycle assigned to the driver chosen at the register
+        if order_type == "delivery" and driver is not None:
+            db.add(DeliveryEvent(sale_id=sale.id, event="assigned", actor_id=current_user.id, driver_id=driver.id))
 
         for med, item_in, allocs, item_disc, unit, line_gross in prepared_allocations:
             if unit != "box":

@@ -33,6 +33,7 @@ from app.models.purchasing import (
 )
 from app.models.sales_pos import (
     Customer,
+    DeliveryEvent,
     Driver,
     Sale,
     SaleItem,
@@ -107,6 +108,7 @@ __all__ = [
     "SupplierCreditNote",
     "Driver",
     "Customer",
+    "DeliveryEvent",
     "Sale",
     "SaleItem",
     "SalePayment",
