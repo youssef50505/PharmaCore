@@ -1,18 +1,18 @@
 """Purchase order approval: approval_status, approved_by, approved_at.
 
-Revision ID: 0027_po_approval
-Revises: 0026_controlled_register
+Revision ID: 0030_po_approval
+Revises: 0029_controlled_register
 Create Date: 2026-11-30
 
 Three columns on purchase_orders. approval_status defaults to 'approved' so every existing order is unchanged.
-No data is changed or dropped. Rollback: `alembic downgrade 0026_controlled_register` drops the columns
+No data is changed or dropped. Rollback: `alembic downgrade 0029_controlled_register` drops the columns
 (who approved and when is lost). Idempotent: skips columns that already exist.
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0027_po_approval"
-down_revision = "0026_controlled_register"
+revision = "0030_po_approval"
+down_revision = "0029_controlled_register"
 branch_labels = None
 depends_on = None
 
