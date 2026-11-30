@@ -84,6 +84,7 @@ EXACT: dict[str, str] = {
     "Record not found.": "السجل غير موجود.",
     "This record does not belong to the open shift.": "السجل ده مش تابع للشفت المفتوح.",
     "Only the person who recorded it or the owner can cancel it.": "بس اللي سجله أو المالك يقدروا يلغوه.",
+    "The owner approved this payment. Only the owner can cancel it.": "المالك وافق على الدفعة دي. بس المالك يقدر يلغيها.",
     "Only the person who asked or the owner can cancel it.": "بس صاحب الطلب أو المالك يقدروا يلغوه.",
     # 'reason_required' is a protocol prefix the frontend pattern-matches; keep it, translate the rest.
     "reason_required: the drawer does not match, write the reason.": "reason_required: الدرج مش مطابق، اكتب السبب.",
