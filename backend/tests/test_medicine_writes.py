@@ -80,6 +80,40 @@ class MedicineWrites(unittest.TestCase):
         got = self.c.get("/api/medicines/barcode/CSV-R-1", headers=self.h).json()
         self.assertEqual((got["purchase_price"], got["selling_price"]), (10.01, 12.35))
 
+    def test_csv_import_audits_price_change_and_reactivates(self):
+        from app.models import AuditLog
+        self.c.post("/api/medicines/import/csv", headers=self.h,
+                    files={"file": ("m.csv", b"barcode,name_en,purchase_price,selling_price\nCSV-A-1,Aud,5,8\n", "text/csv")})
+        mid = self.c.get("/api/medicines/barcode/CSV-A-1", headers=self.h).json()["id"]
+        db = SessionLocal()
+        try:
+            db.query(Medicine).filter(Medicine.id == mid).update({"is_active": False})
+            db.commit()
+        finally:
+            db.close()
+        r = self.c.post("/api/medicines/import/csv", headers=self.h,
+                        files={"file": ("m.csv", b"barcode,name_en,purchase_price,selling_price\nCSV-A-1,Aud,6,9\n", "text/csv")})
+        self.assertEqual((r.status_code, r.json()["reactivated"]), (200, 1), r.text)
+        db = SessionLocal()
+        try:
+            self.assertTrue(db.query(Medicine).filter(Medicine.id == mid).first().is_active)
+            self.assertEqual(db.query(AuditLog).filter(AuditLog.action == "MEDICINE_PRICE_CHANGED", AuditLog.entity_id == str(mid)).count(), 1)
+        finally:
+            db.close()
+
+    def test_batch_on_inactive_medicine_refused(self):
+        db = SessionLocal()
+        try:
+            m = Medicine(name_en="Off", name_ar="موقوف", barcode="OFF-1", category="x", dosage_form="Tablet",
+                         purchase_price=1, selling_price=2, min_stock=1, is_active=False)
+            db.add(m)
+            db.commit()
+            mid = m.id
+        finally:
+            db.close()
+        r = self.batch(medicine_id=mid, batch_number="OFF-B")
+        self.assertEqual((r.status_code, r.json()["code"]), (400, "medicine_inactive"), r.text)
+
     def test_batch_needs_existing_branch_and_supplier(self):
         self.assertEqual(self.batch(branch_id=999999, batch_number="MW-2").status_code, 404)
         self.assertEqual(self.batch(supplier_id=999999, batch_number="MW-3").status_code, 404)

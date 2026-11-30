@@ -247,6 +247,7 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         if po.status in ("received", "cancelled"):
             raise ApiError(400, "po_status_invalid", f"Cannot receive purchase order with status '{po.status}'.")
 
+        may_set_default_price = has_role(current_user, "admin", "pharmacist")  # others cannot change selling prices
         items_map = {it.id: it for it in po.items}
         received_total_value = Decimal("0")
         price_changes = []
@@ -289,7 +290,7 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                 if rec.batch_selling_price is not None
                 else (
                     money_round(D(rec.new_default_selling_price))
-                    if (rec.update_default_selling_price and rec.new_default_selling_price is not None)
+                    if (rec.update_default_selling_price and rec.new_default_selling_price is not None and may_set_default_price)
                     else old_selling_price
                 )
             )
@@ -336,7 +337,7 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                 margin_ratio = (old_selling_price / old_purchase_price) if old_purchase_price > Decimal("0") else Decimal("1.25")
                 suggested_sell = money_round(new_purchase_price * margin_ratio)
                 updated_default = False
-                if rec.update_default_selling_price and has_role(current_user, "admin", "pharmacist"):
+                if rec.update_default_selling_price and may_set_default_price:
                     med.selling_price = money_float(D(rec.new_default_selling_price) if rec.new_default_selling_price is not None else suggested_sell)
                     updated_default = True
                 price_changes.append(

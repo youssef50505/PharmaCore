@@ -100,5 +100,35 @@ class StockInputGuardTests(_Base):
         r = self.call("admin", "POST", "/api/inventory/stocktake", [{"batch_id": ids["EXP"], "physical_quantity": 0}])
         self.assertEqual(r.status_code, 200, r.text)
 
+    def test_receipt_default_price_override_needs_owner_or_pharmacist(self):
+        from app.core.security import hash_password
+        from app.models import User
+        db = SessionLocal()
+        try:
+            db.add(User(username="invmgr3", full_name_en="Inv Mgr", full_name_ar="مدير مخزون", email="im3@x.eg",
+                        phone="01000000333", password_hash=hash_password("Inv123456!"), role="inventory_manager",
+                        branch_id=self.branch_id, is_active=True))
+            db.commit()
+        finally:
+            db.close()
+        r = self.c.post("/api/auth/login", json={"username": "invmgr3", "password": "Inv123456!"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.h["invmgr"] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        s = self.mk_supplier()
+        po_id = self.po(s, self.med_id).json()["id"]
+        item_id = next(p for p in self.call("admin", "GET", "/api/purchases").json() if p["id"] == po_id)["items"][0]["id"]
+        r = self.call("invmgr", "POST", f"/api/purchases/{po_id}/receive", {"items": [{
+            "item_id": item_id, "quantity_received": 5, "batch_number": "INVMGR-1", "expiry_date": _hunt.EXPIRY,
+            "update_default_selling_price": True, "new_default_selling_price": 1.0}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            med = db.query(Medicine).filter(Medicine.id == self.med_id).first()
+            b = db.query(MedicineBatch).filter(MedicineBatch.batch_number == "INVMGR-1").first()
+            self.assertNotEqual(b.selling_price, 1.0)
+            self.assertEqual(b.selling_price, med.selling_price)
+        finally:
+            db.close()
+
 
 del _Base, _INHERITED  # keep the shared base out of collection
