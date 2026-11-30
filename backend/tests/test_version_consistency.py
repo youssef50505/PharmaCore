@@ -48,6 +48,6 @@ def test_rc_suffix_only_allowed_on_desktop():
     assert not SEMVER.match("2.0.0-rc1")
 
 
-def test_version_is_2_0_0():
+def test_version_is_2_0_1():
     """Guards the release the team is shipping; bump this together with the three files above."""
-    assert _api_version() == "2.0.0"
+    assert _api_version() == "2.0.1"
