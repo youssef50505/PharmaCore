@@ -58,3 +58,40 @@ describe('DeliveryPage', () => {
     await waitFor(() => expect(posts[0]?.body).toEqual({ note: 'Nobody home' }));
   });
 });
+
+describe('DeliveryPage cash collected at the door', () => {
+  beforeEach(() => { localStorage.clear(); localStorage.setItem('pharmacore_token', 'tok'); localStorage.setItem('pharmacore_lang', 'en'); });
+  const DOOR = { ...ORDER('delivered'), cash_at_door: true, delivery_collected: 150, delivery_remitted: 50, delivery_unremitted: 100 };
+
+  it('shows what the driver still holds and takes it with an Idempotency-Key', async () => {
+    const heads: any[] = [];
+    const posts = setup('pharmacist', DOOR);
+    const f = (globalThis.fetch as any);
+    const orig = f.getMockImplementation();
+    f.mockImplementation((url: string, init?: any) => { if (init?.headers) heads.push(init.headers); return orig(url, init); });
+    expect(await screen.findByTestId('door-cash')).toHaveTextContent('still holds');
+    const input = screen.getByLabelText('Amount handed over') as HTMLInputElement;
+    expect(input.value).toBe('100');
+    await userEvent.clear(input); await userEvent.type(input, '٦٠');
+    await userEvent.click(screen.getByRole('button', { name: 'Collect delivery cash' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].url).toContain('/api/sales/9/delivery/remit');
+    expect(posts[0].body).toEqual({ amount: 60 });
+    expect(heads.some((h) => h['Idempotency-Key'] && String(h['Idempotency-Key']).startsWith('remit-9-'))).toBe(true);
+  });
+
+  it('refuses more than the driver owes without calling the server', async () => {
+    const posts = setup('pharmacist', DOOR);
+    const input = (await screen.findByLabelText('Amount handed over')) as HTMLInputElement;
+    await userEvent.clear(input); await userEvent.type(input, '150');
+    await userEvent.click(screen.getByRole('button', { name: 'Collect delivery cash' }));
+    expect(await screen.findByText(/only owes/)).toBeInTheDocument();
+    expect(posts).toHaveLength(0);
+  });
+
+  it('gives the driver no collect button', async () => {
+    setup('delivery', DOOR);
+    await screen.findByTestId('door-cash');
+    expect(screen.queryByRole('button', { name: 'Collect delivery cash' })).toBeNull();
+  });
+});

@@ -122,6 +122,7 @@ export const POSPage: React.FC = () => {
   const [redeemPoints, setRedeemPoints] = useState<number>(Number(DRAFT0.redeemPoints) || 0);
   const [paymentMethod, setPaymentMethod] = useState<Pay>(DRAFT0.paymentMethod || 'cash');
   const [amountPaid, setAmountPaid] = useState<string>(DRAFT0.amountPaid || '');
+  const [collectAtDoor, setCollectAtDoor] = useState<boolean>(!!DRAFT0.collectAtDoor);
   // two or more legs = split-tender sale; empty = one method as before
   const [legs, setLegs] = useState<PayLeg[]>(Array.isArray(DRAFT0.legs) ? DRAFT0.legs : []);
   // prescription details for controlled medicines, by medicine id. Kept in memory only: never written to the saved draft.
@@ -147,13 +148,13 @@ export const POSPage: React.FC = () => {
   const [shortageOpen, setShortageOpen] = useState(false);
   const [shortageSeed, setShortageSeed] = useState<{ itemName?: string; medicineId?: number | null }>({});
   const [receiptQrDataUrl, setReceiptQrDataUrl] = useState('');
-  const snapshot = () => ({ cart, customerId, invoiceDiscount, notes, walkName, walkPhone, addr, orderType, driverId, redeemPoints, paymentMethod, amountPaid, legs });
+  const snapshot = () => ({ cart, customerId, invoiceDiscount, notes, walkName, walkPhone, addr, orderType, driverId, redeemPoints, paymentMethod, amountPaid, legs, collectAtDoor });
   const applySnap = (sn: any) => {
     const d = sn || {};
     setCart(Array.isArray(d.cart) ? d.cart : []); setCustomerId(d.customerId || ''); setInvoiceDiscount(Number(d.invoiceDiscount) || 0);
     setNotes(d.notes || ''); setWalkName(d.walkName || ''); setWalkPhone(d.walkPhone || ''); setAddr(d.addr || '');
     setOrderType(d.orderType === 'delivery' ? 'delivery' : 'pickup'); setDriverId(d.driverId || ''); setRedeemPoints(Number(d.redeemPoints) || 0);
-    setPaymentMethod(d.paymentMethod || 'cash'); setAmountPaid(d.amountPaid || ''); setLegs(Array.isArray(d.legs) ? d.legs : []); setCustQuery('');
+    setPaymentMethod(d.paymentMethod || 'cash'); setAmountPaid(d.amountPaid || ''); setLegs(Array.isArray(d.legs) ? d.legs : []); setCollectAtDoor(!!d.collectAtDoor); setCustQuery('');
   };
   const liveTabs = tabs.map((x) => (x.id === activeTab ? { ...x, snap: snapshot() } : x));
   useEffect(() => {
@@ -198,7 +199,7 @@ export const POSPage: React.FC = () => {
   }, [medicines]);
   const resetDraft = () => {
     setCart([]); setInvoiceDiscount(0); setRedeemPoints(0); setAmountPaid(''); setCustomerId(''); setCustQuery('');
-    setNotes(''); setWalkName(''); setWalkPhone(''); setAddr(''); setOrderType('pickup'); setDriverId(''); setPaymentMethod('cash'); setLegs([]); setRx({});
+    setNotes(''); setWalkName(''); setWalkPhone(''); setAddr(''); setOrderType('pickup'); setDriverId(''); setPaymentMethod('cash'); setLegs([]); setCollectAtDoor(false); setRx({});
   };
   const [showKeys, setShowKeys] = useState(false);
   const [selRow, setSelRow] = useState(-1);
@@ -551,8 +552,9 @@ export const POSPage: React.FC = () => {
     paymentMethod: splitOn && legs.some((l) => l.method === 'wallet') ? 'wallet' : paymentMethod, // the wallet fee applies when any leg is wallet
     amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
   });
+  const atDoor = orderType === 'delivery' && collectAtDoor; // the driver takes the cash at the door, so nothing is paid at the till
   const rxMissing = controlledMeds(cart).some((m) => !rxComplete(rx[m.id]));
-  const blocked = !hasCart || rxMissing || submitting || overCap || overSubtotal || underpaid || (currentShift !== undefined && !currentShift?.shift) || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
+  const blocked = !hasCart || rxMissing || submitting || overCap || overSubtotal || (underpaid && !atDoor) || (currentShift !== undefined && !currentShift?.shift) || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
 
   const handleCompleteSale = async () => {
     if (blocked || submittingRef.current) return;
@@ -569,9 +571,9 @@ export const POSPage: React.FC = () => {
           items: cart.flatMap(splitLineDiscount),
           discount_amount: invoiceDiscount,
           tax_rate: 0,
-          payment_method: splitOn ? largestLegMethod(legs) : paymentMethod,
-          amount_paid: paidNum,
-          ...(splitOn ? { payments: legsPayload(legs) } : {}),
+          payment_method: atDoor ? 'cash' : splitOn ? largestLegMethod(legs) : paymentMethod,
+          amount_paid: atDoor ? 0 : paidNum,
+          ...(atDoor ? { collect_at_door: true } : splitOn ? { payments: legsPayload(legs) } : {}),
           ...(controlledMeds(cart).length ? { controlled_dispensing: rxPayload(cart, rx) } : {}),
           redeem_loyalty_points: redeemPoints,
           notes: notes.trim(),
@@ -894,6 +896,12 @@ export const POSPage: React.FC = () => {
                 {drivers.map((d) => <option key={d.id} value={d.id}>{d.name}{d.phone ? ` • ${d.phone}` : ''}</option>)}
               </select>
             )}
+            {orderType === 'delivery' && (
+              <label className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 cursor-pointer">
+                <input type="checkbox" checked={collectAtDoor} onChange={(e) => setCollectAtDoor(e.target.checked)} className="w-4 h-4 accent-amber-700" />
+                {L('الدفع عند التسليم', 'Pay on delivery')}
+              </label>
+            )}
             <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('نقاط', 'Points')}</b> {selectedCustomer ? selectedCustomer.loyalty_points : '-'}</span>
             <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('فاتورة', 'Inv.')}</b> {L('تلقائي', 'Auto')}</span>
             <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('التاريخ', 'Date')}</b> {formatDate(new Date(), lang)}</span>
@@ -981,6 +989,7 @@ export const POSPage: React.FC = () => {
             amountPaid={amountPaid}
             setAmountPaid={setAmountPaid}
             paidRef={paidRef}
+            collectAtDoor={atDoor}
             hasCart={hasCart}
             amountDue={amountDue}
             changeDue={changeDue}

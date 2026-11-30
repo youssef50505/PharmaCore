@@ -76,7 +76,7 @@ export const StockCountPanel: React.FC = () => {
     try {
       const r = await apiRequest<{ adjusted_count?: number; needs_approval?: boolean; gross_value?: number | string }>(`/api/inventory/counts/${detail.id}/apply`, { method: 'POST' });
       if (r.needs_approval) {
-        notify(pick('The difference is over the owner\'s limit. The count was sent to the owner for approval. Stock has not changed.', 'الفرق أكبر من حد المالك. الجرد اتبعت للمالك للموافقة. المخزون ما اتغيرش.'), 'info');
+        notify(pick('Over the owner\'s limit: sent for approval. Stock has not changed.', 'فوق حد المالك: اتبعت للموافقة. المخزون ما اتغيرش.'), 'info');
         setDetail(null); loadList(); return;
       }
       notify(pick(`Count applied, ${r.adjusted_count} batches adjusted`, `تم تطبيق الجرد، اتعدلت ${r.adjusted_count} تشغيلة`));
@@ -135,7 +135,7 @@ export const StockCountPanel: React.FC = () => {
         {waiting.length > 0 && (
           <div data-testid="awaiting-approval" className="bg-amber-50 rounded-2xl border border-amber-200 p-4 space-y-2">
             <h3 className="font-bold text-sm text-amber-900">{pick('Waiting for the owner\'s approval', 'في انتظار موافقة المالك')} ({waiting.length})</h3>
-            <p className="text-xs text-amber-800">{pick('These counts differ by more than the limit. Stock changes only after approval.', 'الجرد ده فرقه أكبر من الحد. المخزون مش هيتغير إلا بعد الموافقة.')}</p>
+            <p className="text-xs text-amber-800">{pick('Over the limit. Stock changes after approval.', 'فوق الحد. المخزون بيتغير بعد الموافقة.')}</p>
             {isAdmin && <label className="text-xs text-slate-600 block">{pick('Note (optional)', 'ملاحظة (اختياري)')}<input aria-label={pick('Review note', 'ملاحظة المراجعة')} value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} maxLength={255} className={`${inp} block w-full max-w-md`} /></label>}
             <div className="divide-y divide-amber-100">
               {waiting.map((h) => (
