@@ -146,9 +146,11 @@ def shift_figures(db: Session, shift: Shift) -> dict:
         refunded = db.query(Sale).filter(
             Sale.id.in_(refund_ids), Sale.branch_id == shift.branch_id,
             Sale.payment_method.in_(("cash", "credit")),
-            # a whole-sale refund is counted in the drawer that made the sale; rows from before registers
-            # existed keep the branch-and-window rule they were closed on
-            or_(Sale.shift_id == shift.id, Sale.shift_id.is_(None))).all()
+            # a whole-invoice refund comes out of the drawer that handed the money back, which can be a different
+            # drawer than the one that made the sale. Rows refunded before registers existed keep the old rule.
+            or_(Sale.refund_shift_id == shift.id,
+                and_(Sale.refund_shift_id.is_(None),
+                     or_(Sale.shift_id == shift.id, Sale.shift_id.is_(None))))).all()
         refunds_cash = sum((D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s) for s in refunded), Decimal("0"))
 
     # returns made in this shift (partial or full): money goes back the way the sale was paid
@@ -224,6 +226,10 @@ def figures_by_person(db: Session, shift: Shift) -> list:
             continue
         sl = db.query(Sale).filter(Sale.id == int(a.entity_id), Sale.branch_id == shift.branch_id,
                                    Sale.payment_method.in_(("cash", "credit"))).first()
+        # the refund is this drawer's only when this drawer paid it (older rows: when the sale was made here)
+        if sl and ((sl.refund_shift_id is not None and sl.refund_shift_id != shift.id)
+                   or (sl.refund_shift_id is None and sl.shift_id is not None and sl.shift_id != shift.id)):
+            continue
         if sl:
             row(a.user_id, a.session_id)["cash_refunds"] += D(sl.total_amount) if sl.payment_method == "cash" else credit_down_payment(sl)
     for e in db.query(Expense).filter(drawer_condition(Expense, shift, start, end), Expense.payment_method == "cash",

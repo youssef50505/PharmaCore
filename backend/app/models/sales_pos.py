@@ -67,6 +67,7 @@ class Sale(Base):
     wallet_fee = Column(Money, default=0.0)  # fee added when paying by Vodafone/Orange Cash
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     shift_id = Column(Integer, nullable=True, index=True)  # the drawer that took the money (NULL on rows written before registers)
+    refund_shift_id = Column(Integer, nullable=True, index=True)  # drawer that paid a whole-invoice refund (NULL on older rows)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
     cashier_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)  # work session (shared device) that made the sale

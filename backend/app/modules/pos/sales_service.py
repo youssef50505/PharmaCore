@@ -595,8 +595,8 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
         owner = db.query(Sale.branch_id).filter(Sale.id == sale_id).first()
         if owner and not in_own_branch(current_user, owner[0]):
             raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's invoice is not visible to staff
-        if owner:
-            returns_service.require_open_shift(db, owner[0], current_user)
+        # the money goes back out of a drawer, which can be a different drawer than the one that made the sale
+        refund_shift = returns_service.require_open_shift(db, owner[0], current_user) if owner else None
         if db.query(SaleClaim.id).filter(SaleClaim.sale_id == sale_id).first():
             raise ApiError(400, "insured_sale_use_returns", "This invoice is billed to an insurer. Use a return so the company share is reversed too.")
         if db.query(SaleReturn.id).filter(SaleReturn.sale_id == sale_id).first():
@@ -605,7 +605,7 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
         res = db.execute(
             update(Sale)
             .where(Sale.id == sale_id, Sale.status == "completed")
-            .values(status="refunded")
+            .values(status="refunded", refund_shift_id=refund_shift.id if refund_shift else None)
         )
         if res.rowcount != 1:
             exists = db.query(Sale.id).filter(Sale.id == sale_id).first()
