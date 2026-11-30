@@ -216,6 +216,7 @@ export const DashboardPage: React.FC = () => {
     const kpis = data?.kpis || {};
     return (
       <div className="space-y-6">
+        {refreshError}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <button onClick={() => setPage('pos')} className="bg-white rounded-2xl border border-slate-200 p-5 text-start hover:border-teal-400 hover:shadow-md transition cursor-pointer">
             <div className="flex items-center justify-between mb-3">
