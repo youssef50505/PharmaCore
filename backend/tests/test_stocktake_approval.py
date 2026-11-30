@@ -124,3 +124,14 @@ class StocktakeApprovalTests(_Base):
     def test_settings_are_validated(self):
         for k, v in (("stocktake_approval_value", "-1"), ("stocktake_approval_pct", "150"), ("stocktake_approval_pct", "abc")):
             self.assertEqual(self.call("admin", "PUT", "/api/settings", {"settings": {k: v}}).status_code, 422, (k, v))
+
+    def test_awaiting_approval_queue_can_be_listed(self):
+        self.med("AQ1", 1000)
+        cid = self.count("pharmacist", "AQ1", 700)
+        self.call("pharmacist", "POST", f"/api/inventory/counts/{cid}/apply")
+        r = self.call("admin", "GET", "/api/inventory/counts?status=awaiting_approval")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn(cid, [x["id"] for x in r.json()["rows"]])
+        for st in ("open", "applied", "cancelled", ""):
+            self.assertEqual(self.call("admin", "GET", f"/api/inventory/counts?status={st}").status_code, 200)
+        self.assertEqual(self.call("admin", "GET", "/api/inventory/counts?status=bogus").status_code, 422)

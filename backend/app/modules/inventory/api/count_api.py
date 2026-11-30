@@ -41,7 +41,7 @@ def open_count(payload: CountCreate, db: Session = Depends(get_db), current_user
 
 
 @router.get("/api/inventory/counts")
-def list_counts(status: str = Query(default="", pattern="^(|open|applied|cancelled)$"), limit: int = Query(default=50, ge=1, le=MAX_LIMIT),
+def list_counts(status: str = Query(default="", pattern="^(|open|awaiting_approval|applied|cancelled)$"), limit: int = Query(default=50, ge=1, le=MAX_LIMIT),
                 offset: int = Query(default=0, ge=0), db: Session = Depends(get_db), current_user: User = Depends(require_roles(_ROLES))):
     return svc.list_counts(db, current_user, status, limit, offset)
 
