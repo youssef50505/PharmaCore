@@ -365,6 +365,11 @@ export const SettingsPage: React.FC = () => {
             <label htmlFor="set-field-9" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رسوم المحافظ الإلكترونية (%)' : 'E-wallet fee (%)'}</label>
             <input id="set-field-9" type="number" min={0} max={100} step="0.1" dir="ltr" value={settings.wallet_fee_pct ?? '1'} onChange={(e) => setField('wallet_fee_pct', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
+          <div>
+            <label htmlFor="set-po-approval-limit" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'حد موافقة أوامر الشراء (جنيه، 0 = بدون موافقة)' : 'Purchase order approval limit (EGP, 0 = off)'}</label>
+            <input id="set-po-approval-limit" type="number" min={0} step="1" dir="ltr" value={settings.po_approval_limit ?? '0'} onChange={(e) => setField('po_approval_limit', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <p className="mt-1 text-[11px] text-slate-500">{lang === 'ar' ? 'أمر شراء أكبر من الحد من غير الأدمن ينتظر موافقة الأدمن قبل الاستلام.' : 'A purchase order above the limit from a non-admin waits for an admin to approve it before goods can be received.'}</p>
+          </div>
           <div className="sm:col-span-2">
             <label htmlFor="set-field-10" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تذييل الفاتورة (إنجليزي)' : 'Receipt Footer (English)'}</label>
             <input id="set-field-10" value={settings.receipt_footer_en || ''} onChange={(e) => setField('receipt_footer_en', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />

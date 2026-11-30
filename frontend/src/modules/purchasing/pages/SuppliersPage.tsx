@@ -175,6 +175,14 @@ export const SuppliersPage: React.FC = () => {
     } catch (err: any) { notify(err.message, 'error'); }
   };
 
+  const handleApprovePO = async (po: any) => {
+    try {
+      await apiRequest(`/api/purchases/${po.id}/approve`, { method: 'POST' });
+      notify(lang === 'ar' ? `تمت الموافقة على ${po.po_number}` : `${po.po_number} approved`);
+      load();
+    } catch (err: any) { notify(err.message, 'error'); }
+  };
+
   const handlePaySupplier = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
@@ -435,6 +443,9 @@ export const SuppliersPage: React.FC = () => {
                     >
                       {lang === 'ar' ? (PO_STATUS_AR[po.status] || po.status) : po.status}
                     </span>
+                    {po.approval_status === 'awaiting_approval' && po.status !== 'cancelled' && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">{lang === 'ar' ? 'في انتظار الموافقة' : 'Awaiting approval'}</span>
+                    )}
                   </div>
                   <div className="text-xs text-slate-600 mt-1">
                     {pick(po.supplier_name_en, po.supplier_name_ar)} • {po.branch_name_en} • {po.order_date}
@@ -445,10 +456,20 @@ export const SuppliersPage: React.FC = () => {
                     <div className="text-sm whitespace-nowrap font-extrabold text-slate-900">{money(po.total_amount)}</div>
                     <div className="text-[11px] whitespace-nowrap text-slate-400">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(po.paid_amount)}</div>
                   </div>
+                  {po.approval_status === 'awaiting_approval' && po.status !== 'cancelled' && user?.role === 'admin' && (
+                    <button
+                      onClick={() => handleApprovePO(po)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+                    >
+                      {lang === 'ar' ? 'موافقة' : 'Approve'}
+                    </button>
+                  )}
                   {po.status !== 'received' && po.status !== 'cancelled' && (
                     <button
+                      disabled={po.approval_status === 'awaiting_approval'}
+                      title={po.approval_status === 'awaiting_approval' ? (lang === 'ar' ? 'محتاج موافقة الأدمن الأول' : 'Needs admin approval first') : undefined}
                       onClick={() => openReceive(po)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold cursor-pointer"
                     >
                       <PackageCheck className="w-4 h-4" />
                       {lang === 'ar' ? 'استلام وإضافة للمخزون' : 'Receive into Stock'}
