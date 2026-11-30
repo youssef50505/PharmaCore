@@ -26,6 +26,12 @@ Test plan (ID, case, expected):
   E22-E24 return invoice: long / blank batch number, expiry today -> 422 / reuses existing batch / 400
   E25 box + strip + tablet pooled stock     -> refused past the pool, sells to exactly zero
   E26 return invoice with no prior sale     -> 409
+  E27-E28 discount cap boundary (10% cashier), discount above value -> 403 / 400
+  E29 loyalty points above balance / above invoice value -> 400, balance untouched
+  E30 credit sale refund clears the unpaid debt only
+  E31 split tender short by 0.01, credit leg, zero / negative leg -> refused
+  E32-E34 concurrent refunds, returns and same-key submits -> one winner, stock exact
+  E35 tax rate bounds                       -> 422 outside 0..100
 """
 import os
 import sys
@@ -43,7 +49,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, Sale  # noqa: E402
+from app.core import security as sec  # noqa: E402
+from app.models import Customer, Medicine, MedicineBatch, Sale, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -55,11 +62,16 @@ class PosEdgeCaseTests(unittest.TestCase):
         db = SessionLocal()
         try:
             seed_database(db)
+            db.add(User(username="edgecashier", full_name_en="Edge Cashier", full_name_ar="كاشير", password_hash=sec.hash_password("cash12345"),
+                        role="cashier", branch_id=1, salary=1.0, is_active=True))
+            db.commit()
         finally:
             db.close()
         cls.c = TestClient(app)
         r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
         cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        r = cls.c.post("/api/auth/login", json={"username": "edgecashier", "password": "cash12345"})
+        cls.hc = {"Authorization": f"Bearer {r.json()['access_token']}"}
         cur = cls.c.get("/api/shifts/current?branch_id=1", headers=cls.h).json()
         if cur.get("shift") is None:
             cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": 1, "opening_cash": 0})
@@ -323,6 +335,121 @@ class PosEdgeCaseTests(unittest.TestCase):
         r = self.c.post("/api/returns", headers=self.h, json={"branch_id": 1, "items": [{"medicine_id": m, "quantity": 1}]})
         self.assertEqual(r.status_code, 409, r.text)
         self.assertEqual(self.stock(m), 10)
+
+    _phone = 0
+
+    def make_customer(self, points=0):
+        type(self)._phone += 1
+        db = SessionLocal()
+        try:
+            cust = Customer(name_en="Edge Cust", name_ar="عميل", phone="0100000%04d" % type(self)._phone, loyalty_points=points)
+            db.add(cust)
+            db.commit()
+            return cust.id
+        finally:
+            db.close()
+
+    def customer(self, cid):
+        db = SessionLocal()
+        try:
+            c = db.get(Customer, cid)
+            return c.loyalty_points, c.debt_balance
+        finally:
+            db.close()
+
+    def test_e27_cashier_discount_cap_boundary(self):
+        m = self.make_med([(20, self.FUTURE, "active")])
+        self.assertEqual(self.sell(m, 1, headers=self.hc, discount_amount=1.0).status_code, 200)  # exactly 10% of 10.00
+        r = self.sell(m, 1, headers=self.hc, discount_amount=1.01)
+        self.assertEqual(r.status_code, 403, r.text)
+        r = self.sell(m, 1, headers=self.hc, discount_amount=0.5, items=[{"medicine_id": m, "quantity": 1, "discount_amount": 0.6}])
+        self.assertEqual(r.status_code, 403, r.text)  # line and invoice discounts count together
+        self.assertEqual(self.stock(m), 19)
+
+    def test_e28_discount_above_invoice_value(self):
+        m = self.make_med([(20, self.FUTURE, "active")])
+        for over in ({"discount_amount": 10.01}, {"items": [{"medicine_id": m, "quantity": 1, "discount_amount": 10.01}]}):
+            r = self.sell(m, 1, **over)
+            self.assertEqual(r.status_code, 400, (over, r.text))
+        self.assertEqual(self.stock(m), 20)
+
+    def test_e29_loyalty_points_limits(self):
+        m = self.make_med([(20, self.FUTURE, "active")])
+        cid = self.make_customer(points=10)
+        r = self.sell(m, 1, customer_id=cid, redeem_loyalty_points=11)
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(self.customer(cid)[0], 10)
+        cid2 = self.make_customer(points=20)  # 20 points = 10 EGP = the whole invoice
+        r = self.sell(m, 1, customer_id=cid2, redeem_loyalty_points=20, amount_paid=0)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["total_amount"], 0)
+        self.assertEqual(self.customer(cid2)[0], 0)
+        cid3 = self.make_customer(points=50)  # 21 points are worth more than the invoice
+        r = self.sell(m, 1, customer_id=cid3, redeem_loyalty_points=21, amount_paid=0)
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(self.customer(cid3)[0], 50)
+
+    def test_e30_credit_sale_then_refund_clears_the_debt(self):
+        m = self.make_med([(20, self.FUTURE, "active")])
+        cid = self.make_customer()
+        s = self.sell(m, 3, customer_id=cid, payment_method="credit", amount_paid=10.0).json()  # 30 due, 10 paid
+        self.assertEqual(self.customer(cid)[1], 20)
+        r = self.c.post(f"/api/sales/{s['id']}/refund", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.customer(cid)[1], 0)
+        self.assertEqual(self.stock(m), 20)
+
+    def test_e31_split_payment_edges(self):
+        m = self.make_med([(20, self.FUTURE, "active")])
+        for legs in ([{"method": "cash", "amount": 4}, {"method": "card", "amount": 5.99}],  # 0.01 short
+                     [{"method": "credit", "amount": 10}], [{"method": "cash", "amount": 0}],
+                     [{"method": "cash", "amount": -1}, {"method": "card", "amount": 11}]):
+            r = self.sell(m, 1, payments=legs)
+            self.assertIn(r.status_code, (400, 422), (legs, r.text))
+        self.assertEqual(self.stock(m), 20)
+        r = self.sell(m, 1, payments=[{"method": "cash", "amount": 4}, {"method": "card", "amount": 6}])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["change_amount"], 0)
+
+    def _race(self, n, fn):
+        out = []
+        ts = [threading.Thread(target=lambda: out.append(fn())) for _ in range(n)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        return out
+
+    def test_e32_concurrent_refunds_of_one_sale(self):
+        m = self.make_med([(10, self.FUTURE, "active")])
+        s = self.sell(m, 4).json()
+        codes = self._race(5, lambda: self.c.post(f"/api/sales/{s['id']}/refund", headers=self.h).status_code)
+        self.assertEqual(codes.count(200), 1, codes)
+        self.assertEqual(self.stock(m), 10)
+
+    def test_e33_concurrent_returns_never_exceed_the_sold_quantity(self):
+        m = self.make_med([(10, self.FUTURE, "active")])
+        s = self.sell(m, 3).json()
+        item = s["items"][0]["id"]
+        codes = self._race(4, lambda: self.c.post(f"/api/sales/{s['id']}/returns", headers=self.h, json={"items": [{"sale_item_id": item, "quantity": 2}]}).status_code)
+        self.assertEqual(codes.count(200), 1, codes)
+        self.assertEqual(self.stock(m), 9)
+
+    def test_e34_concurrent_duplicate_submit_with_one_key(self):
+        m = self.make_med([(10, self.FUTURE, "active")])
+        before = self.sales_count()
+        codes = self._race(5, lambda: self.sell(m, 1, idempotency_key="edge-race-key").status_code)
+        self.assertEqual(codes, [200] * 5, codes)
+        self.assertEqual(self.sales_count(), before + 1)
+        self.assertEqual(self.stock(m), 9)
+
+    def test_e35_tax_rate_extremes(self):
+        m = self.make_med([(10, self.FUTURE, "active")])
+        self.assertEqual(self.sell(m, 1, tax_rate=101).status_code, 422)
+        self.assertEqual(self.sell(m, 1, tax_rate=-1).status_code, 422)
+        r = self.sell(m, 1, tax_rate=100)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["total_amount"], 20)
 
 
 if __name__ == "__main__":
