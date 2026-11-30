@@ -10,9 +10,10 @@ import { fileURLToPath } from 'node:url';
 
 // Budgets in KB of gzipped JS. Set after route-based code-splitting landed
 // (entry 93 KB, heaviest chunk 97.5 KB recharts, total 341 KB) with ~15% headroom.
+// Total raised 400 -> 450 KB on 2026-11-30 (owner decision): the app reached 397 KB with real features.
 const ENTRY_MAX_KB = 110;
 const CHUNK_MAX_KB = 130;
-const TOTAL_MAX_KB = 400;
+const TOTAL_MAX_KB = 450;
 
 const assets = join(dirname(fileURLToPath(import.meta.url)), '..', 'frontend', 'dist', 'assets');
 const files = readdirSync(assets).filter((f) => f.endsWith('.js'));

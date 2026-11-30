@@ -132,7 +132,7 @@ npm run test         # vitest
 npm run test:e2e     # playwright (starts the API and the UI itself, see frontend/playwright.config.ts)
 ```
 
-Desktop & one-command Windows verification (runs backend `ruff` + parallel `pytest`, frontend `tsc`/`vitest`/`build`/400 KB bundle budget, and desktop `build`/`test`):
+Desktop & one-command Windows verification (runs backend `ruff` + parallel `pytest`, frontend `tsc`/`vitest`/`build`/450 KB bundle budget, and desktop `build`/`test`):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1
