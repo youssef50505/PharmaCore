@@ -137,6 +137,7 @@ EXACT: dict[str, str] = {
     "Permission denied. Required permission: view_staff": "مش مسموح. الصلاحية المطلوبة: view_staff",
     "This report is for the owner only.": "التقرير ده للمالك بس.",
     "This accounting month is closed. Reopen it (with a reason) before changing it.": "الشهر ده مقفول محاسبيًا. افتحه من جديد (مع السبب) قبل ما تغيّر فيه.",
+    "Lock the payroll month first, so the amounts are fixed.": "اقفل شهر المرتبات الأول عشان المبالغ تتثبت.",
     "Give a reason for reopening the month.": "اكتب سبب فتح الشهر من جديد.",
     "This month is not closed.": "الشهر ده مش مقفول.",
     "This month is already closed.": "الشهر ده مقفول بالفعل.",

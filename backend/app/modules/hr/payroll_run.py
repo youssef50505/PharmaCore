@@ -1,0 +1,77 @@
+"""Payroll run: pay every employee of a locked payroll month in one action.
+
+The amounts come from the snapshot frozen when the month was locked (net pay = pay + bonus - advance installments), never
+from live figures. Each payment creates a `salaries` expense dated the last day of that month, so the profit and loss
+(which then stops estimating payroll) and the ledger see it. One payment per employee and month: running it again only
+pays whoever is still unpaid. A month closed in the books (modules/finance/period_close.py) must be reopened first."""
+from datetime import date, timedelta
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from app.core.database import WRITE_LOCK
+from app.core.errors import ApiError
+from app.core.security import log_audit
+from app.models import Expense, PayrollPayment, User
+from app.modules.finance.finance_service import EXPENSE_PAYMENT_METHODS
+from app.modules.finance.period_close import assert_expense_day_open, month_bounds
+from app.modules.hr.attendance_report_service import locked_snapshot
+from app.shared.services import D, money_float, money_round
+
+
+def _net(e: dict) -> float:
+    return money_float(money_round(D(str(e.get("total_pay", 0))) + D(str(e.get("bonus_amount", 0))) - D(str(e.get("advance_deduction", 0)))))
+
+
+def _rows(db: Session, month: str) -> list[dict]:
+    month_bounds(month)
+    snap = locked_snapshot(db, month)
+    if snap is None:
+        raise ApiError(409, "payroll_month_not_locked", "Lock the payroll month first, so the amounts are fixed.")
+    return snap
+
+
+def run_status(db: Session, month: str) -> dict:
+    snap = _rows(db, month)
+    paid = {p.user_id: p for p in db.query(PayrollPayment).filter(PayrollPayment.month == month).all()}
+    emps = []
+    for e in snap:
+        net = _net(e)
+        p = paid.get(e["user_id"])
+        emps.append({"user_id": e["user_id"], "name_en": e.get("name_en", ""), "name_ar": e.get("name_ar", ""), "net_pay": net,
+                     "paid": bool(p), "paid_amount": money_float(D(str(p.amount))) if p else None,
+                     "paid_at": p.paid_at.isoformat() if p and p.paid_at else None})
+    due = [x for x in emps if not x["paid"] and x["net_pay"] > 0]
+    return {"month": month, "employees": emps, "total_net": money_float(sum((D(str(x["net_pay"])) for x in emps), D(0))),
+            "total_paid": money_float(sum((D(str(x["paid_amount"])) for x in emps if x["paid"]), D(0))),
+            "unpaid_count": len(due), "unpaid_total": money_float(sum((D(str(x["net_pay"])) for x in due), D(0)))}
+
+
+def run_payroll(db: Session, user: User, month: str, payment_method: str, branch_fallback: Optional[int]) -> dict:
+    if payment_method not in EXPENSE_PAYMENT_METHODS:
+        raise ApiError(400, "payment_method_invalid", "Unknown payment method")
+    first, next_first = month_bounds(month)
+    pay_day: date = next_first - timedelta(days=1)
+    with WRITE_LOCK:
+        snap = _rows(db, month)
+        assert_expense_day_open(db, pay_day)
+        done = {p.user_id for p in db.query(PayrollPayment.user_id).filter(PayrollPayment.month == month).all()}
+        paid_now, total = 0, D(0)
+        for e in snap:
+            net = _net(e)
+            if e["user_id"] in done or net <= 0:
+                continue
+            branch = e.get("branch_id") or branch_fallback
+            if not branch:
+                raise ApiError(400, "branch_invalid", "Branch not found.")
+            exp = Expense(branch_id=branch, category="salaries", description=f"Payroll {month} - {e.get('name_en') or e['user_id']}"[:255],
+                          amount=net, payment_method=payment_method, expense_date=pay_day, reference_no=f"PAY-{month}-{e['user_id']}",
+                          recorded_by=user.id)
+            db.add(exp)
+            db.flush()
+            db.add(PayrollPayment(month=month, user_id=e["user_id"], amount=net, payment_method=payment_method, expense_id=exp.id, paid_by=user.id))
+            paid_now += 1
+            total += D(str(net))
+        log_audit(db, "PAYROLL_RUN", "payroll_month", month, f"Paid {paid_now} employees, {money_float(total):.2f} EGP by {payment_method}", user=user)
+        db.commit()
+    return {"month": month, "paid_now": paid_now, "total_paid_now": money_float(total), **run_status(db, month)}

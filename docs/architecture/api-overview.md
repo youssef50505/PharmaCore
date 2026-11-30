@@ -202,6 +202,8 @@
 | `GET /api/admin/data-integrity` | فحص سلامة البيانات (قراءة فقط): يرجّع أعداد وأمثلة IDs للصفوف المشبوهة | admin |
 | `GET /api/admin/export/full` | تصدير كل البيانات ZIP (CSV + manifest)، الاستيراد بسكريبت `import_export_zip.py` | admin |
 | `GET /api/payroll/locks` | الشهور المقفولة (شهر، وقت القفل، مين قفله، ملاحظة) | admin |
+| `GET /api/payroll/run?month=` | صافي مرتب كل موظف من اللقطة المثبتة وقت القفل وهل اتدفع. 409 `payroll_month_not_locked` لو الشهر مش مقفول | admin |
+| `POST /api/payroll/run` | دفع مرتبات شهر مقفول: `month, payment_method`. مصروف `salaries` لكل موظف مؤرخ آخر يوم في الشهر (الربح والخسارة والدفتر بيشوفوه). بيتكرر بأمان (اللي اتدفع بيتخطى). 409 `period_closed` لو الشهر مقفول في الدفاتر | admin |
 | `POST /api/payroll/lock` | قفل شهر رواتب خلص: 409 `month_not_finished` للشهر الحالي أو اللي جاي، و409 `payroll_month_locked` لو مقفول قبله | admin |
 | `POST /api/payroll/unlock` | فتح شهر مقفول بسبب مكتوب إجباري (422 `reason_required`، و404 `not_locked`) | admin |
 
@@ -469,6 +471,7 @@
 | `attendance_day_mismatch` | Times must belong to the record's day (400). |
 | `attendance_report_forbidden` | The user may not use the attendance report or payroll action (403). |
 | `payroll_month_locked` | The payroll month is locked (409). |
+| `payroll_month_not_locked` | The payroll run needs a locked payroll month (409). |
 | `period_closed` | The accounting month is closed; expenses dated in it cannot change (409). |
 | `period_already_closed` | The month is already closed (409). |
 | `period_not_closed` | The month is not closed (404). |
