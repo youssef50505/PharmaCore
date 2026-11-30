@@ -382,7 +382,8 @@ def shift_out(db: Session, shift: Shift, user: User, with_figures: bool = True) 
     if can_see_shift_figures(user) and with_figures:
         fig = shift_figures(db, shift)
         if not owner:
-            for k in ("expected_cash", "cash_sales", "cash_refunds", "cash_expenses", "cash_supplier_payments"):
+            for k in ("expected_cash", "cash_sales", "cash_refunds", "cash_expenses", "cash_supplier_payments",
+                          "cash_debt_collections", "cash_delivery_remittances"):
                 fig.pop(k, None)  # the drawer is counted blind
         data["figures"] = fig
     if owner and with_figures:
