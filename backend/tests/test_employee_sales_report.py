@@ -94,7 +94,7 @@ class EmployeeSalesReportTests(unittest.TestCase):
         uid = self.me["cashier"]["id"]
         # refund one of the cashier's completed sales
         sales = self.get("admin", "/api/sales?status=completed&limit=60").json()
-        target = next((s for s in sales if s["cashier_id"] == uid), None)
+        target = next((s for s in sales if s["cashier_id"] == uid and s["branch_id"] == 1), None)  # the shift opened below is on branch 1
         self.assertIsNotNone(target, "seed has a completed sale by the cashier")
         sale_id = target["id"]
         if self.send("admin", "GET", "/api/shifts/current").json().get("shift") is None:  # a refund needs an open shift
