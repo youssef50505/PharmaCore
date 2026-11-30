@@ -154,17 +154,18 @@ export const CustomersPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs gap-2">
-              <div>
-                <div className="text-slate-400">
-                  {c.total_orders} {lang === 'ar' ? 'فاتورة' : 'orders'} • {money(c.total_spent)}
+            <div className="pt-3 border-t border-slate-100 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+                <div className="text-slate-400 whitespace-nowrap">
+                  {c.total_orders} {lang === 'ar' ? 'فاتورة' : 'orders'} • <bdi dir="ltr">{money(c.total_spent)}</bdi>
                 </div>
                 {c.debt_balance > 0 && (
-                  <div className="text-rose-600 font-bold">
-                    {lang === 'ar' ? 'مديونية:' : 'Debt:'} {money(c.debt_balance)}
+                  <div className="text-rose-600 font-bold whitespace-nowrap">
+                    {lang === 'ar' ? 'مديونية:' : 'Debt:'} <bdi dir="ltr">{money(c.debt_balance)}</bdi>
                   </div>
                 )}
               </div>
+              <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => openHistory(c)}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
@@ -188,6 +189,7 @@ export const CustomersPage: React.FC = () => {
                   {lang === 'ar' ? 'التأمين' : 'Insurance'}
                 </button>
               )}
+              </div>
             </div>
           </div>
         ))}

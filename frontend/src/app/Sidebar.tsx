@@ -57,6 +57,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: 'shifts', icon: Wallet, labelKey: 'nav_shifts' },
       { id: 'customers', icon: Users, labelKey: 'nav_customers' },
       { id: 'delivery', icon: Bike, labelKey: 'nav_delivery' },
+      { id: 'insurance', icon: HeartHandshake, labelKey: 'nav_insurance' },
     ],
   },
   {
@@ -82,7 +83,6 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'finance', icon: Wallet, labelKey: 'nav_finance' },
       { id: 'ledger', icon: BookOpen, labelKey: 'nav_ledger' },
-      { id: 'insurance', icon: HeartHandshake, labelKey: 'nav_insurance' },
       { id: 'reports', icon: BarChart3, labelKey: 'nav_reports' },
       { id: 'digest', icon: FileText, labelKey: 'nav_digest' },
       { id: 'notifications', icon: Bell, labelKey: 'nav_notifications' },
