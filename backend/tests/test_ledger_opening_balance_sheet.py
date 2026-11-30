@@ -43,6 +43,9 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         b = self.c.get("/api/ledger/balance-sheet?as_of=2019-03-31", headers=self.h).json()
         self.assertFalse(b["opening_balances_recorded"])
         self.assertTrue(b["balanced"])
+        tb = self.c.get("/api/ledger/trial-balance?date_from=2019-03-01&date_to=2019-03-31", headers=self.h).json()
+        self.assertFalse(tb["opening_balances_recorded"])
+        self.assertFalse(tb["opening_included"])
 
     def test_b_opening_balances_flow_into_journal_and_balance_sheet_and_keep_versions(self):
         put = lambda **kw: self.c.put("/api/ledger/opening-balances", headers=self.h, json={"as_of": "2019-03-01", **kw})
@@ -58,6 +61,11 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         j = self.c.get("/api/ledger/journal?date_from=2019-03-01&date_to=2019-03-31", headers=self.h).json()
         op = next(e for e in j["entries"] if e["source"] == "opening")
         self.assertAlmostEqual(sum(l["debit"] for l in op["lines"]), sum(l["credit"] for l in op["lines"]))
+        for rng, included in (("2019-03-01&date_to=2019-03-31", True), ("2019-03-10&date_to=2019-03-31", False)):
+            tb = self.c.get(f"/api/ledger/trial-balance?date_from={rng}", headers=self.h).json()
+            self.assertTrue(tb["opening_balances_recorded"])
+            self.assertEqual(tb["opening_as_of"], "2019-03-01")
+            self.assertEqual(tb["opening_included"], included)
         b = self.c.get("/api/ledger/balance-sheet?as_of=2019-03-31", headers=self.h).json()
         self.assertTrue(b["opening_balances_recorded"])
         self.assertTrue(b["balanced"])

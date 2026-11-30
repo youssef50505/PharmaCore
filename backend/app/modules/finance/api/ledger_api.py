@@ -54,11 +54,14 @@ def journal(date_from: date = Query(...), date_to: date = Query(...), branch_id:
 def trial_balance(date_from: date = Query(...), date_to: date = Query(...), branch_id: Optional[int] = Query(default=None),
                   db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Debit and credit totals per account for the period. `balanced` is always true; `net_income` equals the profit
-    and loss before payroll estimates. Opening balances are not recorded, so asset accounts show movement only."""
+    and loss before payroll estimates. `opening_balances_recorded` says whether the owner entered opening balances;
+    `opening_included` says whether they fall inside this period and shop-wide view (otherwise asset accounts show movement only)."""
     _check(db, current_user, date_from, date_to, branch_id)
     tb = ledger.trial_balance(ledger.journal(db, date_from, date_to, branch_id))
+    op = ledger.current_opening(db)
     return {"date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
-            "opening_balances_recorded": False, **tb}
+            "opening_balances_recorded": bool(op), "opening_as_of": op["as_of"].isoformat() if op else None,
+            "opening_included": bool(op) and not branch_id and date_from <= op["as_of"] <= date_to, **tb}
 
 
 class OpeningBalancesIn(BaseModel):
