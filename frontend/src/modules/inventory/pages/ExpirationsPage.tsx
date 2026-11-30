@@ -4,6 +4,7 @@ import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
+import { ExpiryDiscountsPanel } from '@/modules/inventory/pages/ExpiryDiscountsPanel';
 
 export const ExpirationsPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify } = useApp();
@@ -207,6 +208,7 @@ export const ExpirationsPage: React.FC = () => {
           </tbody>
         </table>
       </div>
+      {canAct && <ExpiryDiscountsPanel />}
     </div>
   );
 };
