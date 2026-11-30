@@ -15,6 +15,8 @@ from app.models.catalog_inventory import (
     MedicinePriceHistory,
     ShortageRequest,
     StockMovement,
+    StocktakeLine,
+    StocktakeSession,
     StockTransfer,
 )
 from app.models.purchasing import (
@@ -80,6 +82,8 @@ __all__ = [
     "MedicineImage",
     "MedicineBatch",
     "StockMovement",
+    "StocktakeLine",
+    "StocktakeSession",
     "StockTransfer",
     "ShortageRequest",
     "Supplier",
