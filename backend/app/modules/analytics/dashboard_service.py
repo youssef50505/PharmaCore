@@ -151,10 +151,17 @@ def recent_transactions(sales_q, limit: int = 8) -> list:
     ]
 
 
-def own_shift_ids(db: Session, user: User) -> list:
-    """Shifts this person opened or worked in as a member."""
-    opened = [r[0] for r in db.query(Shift.id).filter(Shift.opened_by == user.id).all()]
-    member = [r[0] for r in db.query(ShiftMember.shift_id).filter(ShiftMember.user_id == user.id).all()]
+def own_shift_ids(db: Session, user: User, since: Optional[datetime] = None) -> list:
+    """Shifts this person opened or worked in as a member. `since` bounds the scan to shifts
+    opened at or after that time; a still-open shift always counts, however old it is."""
+    def windowed(q):
+        if since is not None:
+            q = q.filter(or_(Shift.opened_at >= since, Shift.closed_at.is_(None)))
+        return q
+    opened = [r[0] for r in windowed(db.query(Shift.id).filter(Shift.opened_by == user.id)).all()]
+    member_q = (db.query(ShiftMember.shift_id).join(Shift, Shift.id == ShiftMember.shift_id)
+                .filter(ShiftMember.user_id == user.id))
+    member = [r[0] for r in windowed(member_q).all()]
     return sorted(set(opened) | set(member))
 
 
@@ -218,7 +225,10 @@ def my_shift_dashboard(db: Session, current_user: User, period: str) -> dict:
     """Shift manager dashboard: sales totals of his own shifts only. No profit, cost or stock figures."""
     today = clock.today()
     today_start = datetime.combine(today, datetime.min.time())
-    shifts = db.query(Shift).filter(Shift.id.in_(own_shift_ids(db, current_user) or [0])).all()
+    # bound the shift scan to the chart window: without it every dashboard load builds one
+    # OR condition per shift the manager ever touched (accounting chart window)
+    chart_lo, _ = chart_window(today, period)
+    shifts = db.query(Shift).filter(Shift.id.in_(own_shift_ids(db, current_user, since=chart_lo) or [0])).all()
     windows = [
         drawer_condition(Sale, s, s.opened_at, s.closed_at or clock.now())
         for s in shifts if s.opened_at
