@@ -14,7 +14,7 @@ from app.core.errors import ApiError
 from app.core.permissions import can_see_profit
 from app.core.security import get_current_user, log_audit
 from app.models import Branch, OpeningBalance, User
-from app.modules.finance import ledger
+from app.modules.finance import ledger, period_close
 from app.shared.services import money_float
 
 router = APIRouter()
@@ -111,3 +111,33 @@ def balance_sheet(as_of: Optional[date] = Query(default=None), db: Session = Dep
     """Assets, liabilities and equity on a day (default today), shop wide. `balanced` is always true."""
     _owner(current_user)
     return ledger.balance_sheet(db, as_of or clock.today())
+
+
+class CloseIn(BaseModel):
+    note: str = Field(default="", max_length=255)
+
+
+class ReopenIn(BaseModel):
+    reason: str = Field(default="", max_length=255)
+
+
+@router.get("/api/ledger/periods")
+def list_periods(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """The months the owner closed, newest first, with the figures kept at close time."""
+    _owner(current_user)
+    return period_close.list_closes(db)
+
+
+@router.post("/api/ledger/periods/{month}/close")
+def close_period(month: str, body: CloseIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Close a finished month (YYYY-MM): its expenses are frozen and its figures kept. 409 month_not_finished before the
+    month is over, 409 period_already_closed if it already is."""
+    _owner(current_user)
+    return period_close.close_month(db, current_user, month, body.note)
+
+
+@router.post("/api/ledger/periods/{month}/reopen")
+def reopen_period(month: str, body: ReopenIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Reopen a closed month. A reason is required (400 period_reopen_reason_required); the reopen is audited."""
+    _owner(current_user)
+    return period_close.reopen_month(db, current_user, month, body.reason)

@@ -5,6 +5,7 @@ from typing import Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.modules.finance.period_close import assert_expense_day_open
 from app.modules.pos.shift_read_model import cash_out_threshold as _cash_out_threshold
 from app.core import clock
 from app.modules.finance.accounting import sale_effects, totals as acct_totals
@@ -207,6 +208,7 @@ def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exc
 
 def create_expense(db: Session, current_user: User, payload: ExpenseCreate) -> dict:
     _check_expense(db, payload)
+    assert_expense_day_open(db, payload.expense_date or clock.today())
     with WRITE_LOCK:
         pg_serialize(db, f"expense:{current_user.id}:{payload.branch_id}")
         # A double-click or a retry within a few seconds returns the expense the first request made.
@@ -256,6 +258,8 @@ def _update_expense_locked(expense_id, payload, db, current_user, if_match):
     if not if_match_ok(if_match, expense_etag(exp)):
         raise ApiError(412, "expense_changed_elsewhere", PRECONDITION_DETAIL)
     _check_expense(db, payload, keep_branch_id=exp.branch_id)
+    assert_expense_day_open(db, exp.expense_date)  # the old date and the new one must both be in open months
+    assert_expense_day_open(db, payload.expense_date)
     _enforce_cash_threshold(db, payload, current_user, exclude_id=exp.id)
     before = f"{exp.category} {exp.amount:.2f} {exp.expense_date}"
     exp.branch_id = payload.branch_id
@@ -281,6 +285,7 @@ def _delete_expense_locked(expense_id, db, current_user, if_match):
         raise ApiError(404, "expense_not_found", "Expense not found")
     if not if_match_ok(if_match, expense_etag(exp)):
         raise ApiError(412, "expense_changed_elsewhere", PRECONDITION_DETAIL)
+    assert_expense_day_open(db, exp.expense_date)
     log_audit(db, "EXPENSE_DELETED", "expense", str(exp.id), f"{exp.category} {exp.amount:.2f} {exp.expense_date} {exp.description}", user=current_user)
     db.query(CashOutRequest).filter(CashOutRequest.expense_id == exp.id).update({"expense_id": None})
     db.delete(exp)
