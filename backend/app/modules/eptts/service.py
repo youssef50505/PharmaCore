@@ -81,16 +81,26 @@ def record_packs(db: Session, sale_id: int, packs: list[dict[str, Any]], now: Op
     return out
 
 
-def record_return(db: Session, sale_id: int, now: Optional[datetime] = None) -> int:
-    """Mark every pack of a sale as returned and queue return events. Returns how many packs."""
+def record_return(db: Session, sale_id: int, now: Optional[datetime] = None, sale_item_ids: Optional[list[int]] = None,
+                  commit: bool = True) -> int:
+    """Mark the packs of a sale as returned and queue a return event for each. Returns how many packs.
+
+    sale_item_ids limits it to the packs recorded on those invoice lines (a partial return that gave a whole line back).
+    commit=False lets the caller's own transaction (a refund or return) carry the change, so money and packs stay together."""
     now = now or clock.now()
     sale = db.get(Sale, sale_id)
-    rows = db.query(SaleItemSerial).filter(SaleItemSerial.sale_id == sale_id, SaleItemSerial.status == "sold").all()
+    q = db.query(SaleItemSerial).filter(SaleItemSerial.sale_id == sale_id, SaleItemSerial.status == "sold")
+    if sale_item_ids is not None:
+        if not sale_item_ids:
+            return 0
+        q = q.filter(SaleItemSerial.sale_item_id.in_(sale_item_ids))
+    rows = q.all()
     for r in rows:
         r.status = "returned"
         db.add(EpttsEvent(event_type="return", branch_id=sale.branch_id, sale_id=sale_id, gtin=r.gtin, serial=r.serial,
                           batch=r.batch, units=r.units_sold, occurred_at=now, created_at=now))
-    db.commit()
+    if commit:
+        db.commit()
     return len(rows)
 
 

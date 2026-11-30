@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
 from app.core.errors import ApiError
+from app.modules.eptts import service as eptts_service
 from app.core.database import WRITE_LOCK
 from app.models import (
     Customer,
@@ -185,6 +186,8 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         # everything given back: the invoice counts as refunded
         db.flush()
         all_back = all(returned_so_far(db, it.id)[0] >= it.quantity for it in sale.items)
+        # packs scanned on a line that is now fully back are free again, and EDA hears of the return
+        eptts_service.record_return(db, sale.id, sale_item_ids=[it.id for it in sale.items if returned_so_far(db, it.id)[0] >= it.quantity], commit=False)
         if all_back:
             sale.status = "refunded"
 

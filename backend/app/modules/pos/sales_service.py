@@ -42,6 +42,7 @@ from app.shared.services import (
     unit_size,
 )
 from app.core.errors import ApiError
+from app.modules.eptts import service as eptts_service
 
 
 SALE_PAYMENT_METHODS = ("cash", "card", "instapay", "wallet", "credit")
@@ -551,6 +552,8 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
                 if sale.payment_method == "credit":
                     unpaid = max(Decimal("0"), D(sale.total_amount) - D(sale.amount_paid))
                     cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - unpaid))
+
+        eptts_service.record_return(db, sale.id, commit=False)  # the packs of a refunded invoice can be sold again, and EDA hears of the return
 
         log_audit(
             db,

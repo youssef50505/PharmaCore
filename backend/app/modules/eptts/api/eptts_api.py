@@ -59,6 +59,8 @@ def record(sale_id: int, payload: PacksIn, db: Session = Depends(get_db), curren
         raise ApiError(404, "sale_not_found", "Sale not found.")
     if not in_own_branch(current_user, sale.branch_id):
         raise ApiError(403, "branch_forbidden", "You can only work in your own branch.")
+    if sale.status != "completed":
+        raise ApiError(400, "sale_not_completed", "Packs can only be recorded on a completed sale.")
     try:
         rows = service.record_packs(db, sale_id, [p.model_dump() for p in payload.packs])
     except (Gs1Error, ValueError) as exc:
