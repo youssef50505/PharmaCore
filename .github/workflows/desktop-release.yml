@@ -193,6 +193,11 @@ jobs:
 
       - name: Start the installed app and wait for the engine
         shell: pwsh
+        env:
+          # A brand-new install normally shows the first-run setup wizard and does not start the engine
+          # until the wizard finishes. The smoke test has no one to click through it, so skip it; the app
+          # then starts the engine on the default config (ConfigStore.loadConfig falls back to defaults).
+          PHARMACORE_SKIP_SETUP_WIZARD: '1'
         run: |
           $app = Start-Process -FilePath "$env:INSTALL_DIR\PharmaCore ERP.exe" -PassThru
           $ok = $false
