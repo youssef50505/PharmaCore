@@ -715,7 +715,7 @@ export const POSPage: React.FC = () => {
       )}
 
       {tab === 'register' && (
-        <div className="flex items-center gap-1.5 flex-wrap" role="tablist" aria-label={pick('open invoices', 'فتح الفواتير')}>
+        <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label={pick('open invoices', 'فتح الفواتير')}>
           {liveTabs.map((x, i) => {
             const sn = x.snap || {};
             const c = (customers || []).find((cc: any) => cc.id === Number(sn.customerId));
@@ -724,7 +724,7 @@ export const POSPage: React.FC = () => {
             const on = x.id === activeTab;
             return (
               <div key={x.id} className={`inline-flex items-center rounded-lg border text-xs font-bold overflow-hidden ${on ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200'}`}>
-                <button type="button" role="tab" aria-selected={on} onClick={() => switchTab(x.id)} className="px-3 py-1.5 cursor-pointer max-w-[180px] truncate" title={`Alt+${i + 1}`}>
+                <button type="button" aria-pressed={on} onClick={() => switchTab(x.id)} className="px-3 py-1.5 cursor-pointer max-w-[180px] truncate" title={`Alt+${i + 1}`}>
                   <span className="opacity-60 me-1">{i + 1}</span>{label}{count > 0 && <span className={`ms-1.5 px-1.5 rounded-full ${on ? 'bg-white/20' : 'bg-slate-100'}`}>{count}</span>}
                 </button>
                 {liveTabs.length > 1 && <button type="button" onClick={() => closeTab(x.id)} className="px-2 py-1.5 opacity-70 hover:opacity-100 cursor-pointer" title="Alt+W">✕</button>}
