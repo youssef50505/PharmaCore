@@ -13,7 +13,9 @@ interface CashFlow { opening_known: boolean; opening: number; lines: { source: s
 interface JournalEntry { date: string; source: string; memo: string; lines: { account: string; debit: number; credit: number }[] }
 interface BsRow { code: string; name_en: string; name_ar: string; amount: number }
 interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean }
-interface Opening { recorded: boolean; version?: number; as_of?: string; note?: string; cash?: number; bank?: number; inventory?: number; payables?: number }
+interface Opening { recorded: boolean; version?: number; as_of?: string; note?: string; cash?: number; bank?: number; inventory?: number; payables?: number; receivables?: number }
+interface RecPart { ledger: number; difference: number; matches: boolean }
+interface Reconciliation { payables: RecPart & { suppliers: number }; receivables: RecPart & { customers: number } }
 interface PeriodClose { month: string; closed_at: string | null; note: string; summary: { revenue?: number; tax_net?: number; cogs?: number; net_income?: number } }
 interface Account { code: string; name_en: string; name_ar: string; type: string }
 
@@ -46,7 +48,8 @@ export const LedgerPage: React.FC = () => {
   const [bs, setBs] = useState<BalanceSheet | null>(null);
   const [asOf, setAsOf] = useState(iso(new Date()));
   const [opening, setOpening] = useState<Opening | null>(null);
-  const [opForm, setOpForm] = useState({ as_of: iso(new Date()), cash: '0', bank: '0', inventory: '0', payables: '0', note: '' });
+  const [opForm, setOpForm] = useState({ as_of: iso(new Date()), cash: '0', bank: '0', inventory: '0', payables: '0', receivables: '0', note: '' });
+  const [rec, setRec] = useState<Reconciliation | null>(null);
   const [periods, setPeriods] = useState<PeriodClose[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
@@ -77,11 +80,14 @@ export const LedgerPage: React.FC = () => {
           setTb(await apiRequest(`/api/ledger/trial-balance?${qs}`, { signal }));
         }
         if (tab === 'journal') setEntries((await apiRequest(`/api/ledger/journal?${qs}`, { signal })).entries);
-        if (tab === 'balance') setBs(await apiRequest(`/api/ledger/balance-sheet?as_of=${asOf}`, { signal }));
+        if (tab === 'balance') {
+          setBs(await apiRequest(`/api/ledger/balance-sheet?as_of=${asOf}`, { signal }));
+          try { setRec(await apiRequest<Reconciliation>(`/api/ledger/reconciliation?as_of=${asOf}`, { signal })); } catch (e: any) { if (e?.name === 'AbortError') throw e; setRec(null); }
+        }
         if (tab === 'opening') {
           const o: Opening = await apiRequest('/api/ledger/opening-balances', { signal });
           setOpening(o);
-          if (o.recorded) setOpForm({ as_of: o.as_of || opForm.as_of, cash: String(o.cash ?? 0), bank: String(o.bank ?? 0), inventory: String(o.inventory ?? 0), payables: String(o.payables ?? 0), note: o.note || '' });
+          if (o.recorded) setOpForm({ as_of: o.as_of || opForm.as_of, cash: String(o.cash ?? 0), bank: String(o.bank ?? 0), inventory: String(o.inventory ?? 0), payables: String(o.payables ?? 0), receivables: String(o.receivables ?? 0), note: o.note || '' });
         }
         if (tab === 'periods') setPeriods(await apiRequest('/api/ledger/periods', { signal }));
         if (tab === 'accounts' || !accounts) setAccounts(await apiRequest('/api/ledger/accounts', { signal }));
@@ -97,11 +103,11 @@ export const LedgerPage: React.FC = () => {
 
   const saveOpening = async (e: React.FormEvent) => {
     e.preventDefault();
-    const nums = [opForm.cash, opForm.bank, opForm.inventory, opForm.payables].map((v) => Number(v));
+    const nums = [opForm.cash, opForm.bank, opForm.inventory, opForm.payables, opForm.receivables].map((v) => Number(v));
     if (nums.some((n) => !Number.isFinite(n) || n < 0)) { setMsg(pick('Amounts must be zero or more.', 'المبالغ لازم تكون صفر أو أكتر.')); return; }
     setBusy(true); setMsg('');
     try {
-      await apiRequest('/api/ledger/opening-balances', { method: 'PUT', body: JSON.stringify({ as_of: opForm.as_of, cash: nums[0], bank: nums[1], inventory: nums[2], payables: nums[3], note: opForm.note }) });
+      await apiRequest('/api/ledger/opening-balances', { method: 'PUT', body: JSON.stringify({ as_of: opForm.as_of, cash: nums[0], bank: nums[1], inventory: nums[2], payables: nums[3], receivables: nums[4], note: opForm.note }) });
       setMsg(pick('Opening balances saved. Earlier versions are kept.', 'تم حفظ الأرصدة الافتتاحية. النسخ القديمة محفوظة.'));
       setTick((t) => t + 1);
     } catch (e2: any) { setMsg(e2?.message || pick('Could not save.', 'تعذر الحفظ.')); } finally { setBusy(false); }
@@ -282,6 +288,21 @@ export const LedgerPage: React.FC = () => {
                   <tr className="font-bold"><td className="px-2 py-1.5 text-xs">{pick('Total equity', 'إجمالي حقوق الملكية')}</td><td className={`${td} text-end`}>{money(bs.equity.total)}</td></tr>
                 </tbody></table>
               </div>
+              {rec && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-3">
+                  <h2 className="text-sm font-bold text-slate-800 mb-2">{pick('Ledger against the records', 'الدفتر مقابل السجلات')}</h2>
+                  <table className="w-full"><tbody>
+                    {([['Suppliers owed', 'مستحق للموردين', rec.payables.ledger, rec.payables.suppliers, rec.payables], ['Customers owe', 'مستحق على العملاء', rec.receivables.ledger, rec.receivables.customers, rec.receivables]] as const).map(([en, ar, led, sub, r]) => (
+                      <tr key={en}>
+                        <td className="px-2 py-1.5 text-xs font-medium">{pick(en, ar)}</td>
+                        <td className={td}>{pick('Ledger', 'الدفتر')}: {money(led)}</td>
+                        <td className={td}>{pick('Records', 'السجلات')}: {money(sub)}</td>
+                        <td className={`${td} font-bold ${r.matches ? 'text-emerald-700' : 'text-rose-700'}`}>{r.matches ? pick('Matches', 'متطابق') : `${pick('Difference', 'الفرق')}: ${money(r.difference)}`}</td>
+                      </tr>
+                    ))}
+                  </tbody></table>
+                </div>
+              )}
               <div className="text-xs font-bold text-slate-700">{bs.balanced ? pick('Balanced', 'متزن') : pick('Not balanced', 'غير متزن')}</div>
             </div>
           )}
@@ -290,7 +311,7 @@ export const LedgerPage: React.FC = () => {
               <p className="text-xs text-slate-600">{opening.recorded ? pick(`Version ${opening.version}, as of ${opening.as_of}. Saving creates a new version; older ones are kept.`, `النسخة ${opening.version} بتاريخ ${opening.as_of}. الحفظ بيعمل نسخة جديدة والقديمة بتتحفظ.`) : pick('Not recorded yet. Enter what the shop had on the opening date.', 'لسه متسجلتش. اكتب اللي كان موجود في المحل يوم الافتتاح.')}</p>
               <label className="block text-xs text-slate-600">{pick('As of date', 'بتاريخ')}
                 <input type="date" required value={opForm.as_of} onChange={(e) => setOpForm({ ...opForm, as_of: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
-              {([['cash', 'Cash in drawer and safe', 'النقدية'], ['bank', 'Bank and cards', 'البنك والبطاقات'], ['inventory', 'Stock value at cost', 'قيمة المخزون بالتكلفة'], ['payables', 'Owed to suppliers', 'مستحق للموردين']] as const).map(([k, en, ar]) => (
+              {([['cash', 'Cash in drawer and safe', 'النقدية'], ['bank', 'Bank and cards', 'البنك والبطاقات'], ['inventory', 'Stock value at cost', 'قيمة المخزون بالتكلفة'], ['payables', 'Owed to suppliers', 'مستحق للموردين'], ['receivables', 'Owed by customers', 'مستحق على العملاء']] as const).map(([k, en, ar]) => (
                 <label key={k} className="block text-xs text-slate-600">{pick(en, ar)}
                   <input type="number" min="0" step="0.01" value={opForm[k]} onChange={(e) => setOpForm({ ...opForm, [k]: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               ))}
