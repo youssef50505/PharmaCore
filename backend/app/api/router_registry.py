@@ -36,6 +36,7 @@ from app.modules.platform.api import notifications
 from app.modules.platform.api import settings_api
 from app.modules.platform.api import system_status_router
 from app.modules.pos.api import daily_closing
+from app.modules.pos.api import insurance_api
 from app.modules.pos.api import returns
 from app.modules.pos.api import shifts
 
@@ -75,6 +76,7 @@ ROUTERS = [
     (shortages.router, True, True),
     (einvoice_api.router, True, True),
     (eptts_api.router, True, True),
+    (insurance_api.router, True, True),
     (setup.router, False, False),
 ]
 

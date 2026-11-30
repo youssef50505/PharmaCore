@@ -31,6 +31,13 @@ from app.models.purchasing import (
     SupplierPayment,
     SupplierPrice,
 )
+from app.models.insurance import (
+    ClaimSettlement,
+    ClaimSettlementAllocation,
+    CustomerPolicy,
+    InsuranceCompany,
+    SaleClaim,
+)
 from app.models.sales_pos import (
     Customer,
     DeliveryEvent,
@@ -107,6 +114,11 @@ __all__ = [
     "SupplierPrice",
     "SupplierCreditNote",
     "Driver",
+    "InsuranceCompany",
+    "CustomerPolicy",
+    "SaleClaim",
+    "ClaimSettlement",
+    "ClaimSettlementAllocation",
     "Customer",
     "DeliveryEvent",
     "Sale",

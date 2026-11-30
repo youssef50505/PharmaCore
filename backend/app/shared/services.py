@@ -441,7 +441,13 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
     if sale.tax_amount > 0:
         rows.append(["", "", "", "Tax", f"{sale.tax_amount:.2f}"])
     rows.append(["", "", "", "TOTAL", f"{sale.total_amount:.2f} EGP"])
-    rows.append(["", "", "", "Paid / Change", f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
+    claim = getattr(sale, "claim", None)
+    if claim is not None:
+        rows.append(["", "", "", f"Insurer share ({claim.company.name_en if claim.company else ''}, {claim.coverage_pct:.0f}%)", f"{claim.company_share:.2f}"])
+        rows.append(["", "", "", "Customer share", f"{claim.customer_share:.2f}"])
+        rows.append(["", "", "", "Customer paid / Change", f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
+    else:
+        rows.append(["", "", "", "Paid / Change", f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
 
     subtitle = (
         f"Invoice: {sale.invoice_number} | Date: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
