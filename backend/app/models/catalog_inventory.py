@@ -178,11 +178,34 @@ class StockTransfer(Base):
     notes = Column(String(255), default="")
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=local_now)
+    # in-transit transfers (ship, then the destination confirms receipt): who closed it and when
+    closed_by = Column(Integer, nullable=True)
+    closed_at = Column(DateTime, nullable=True)
 
     from_branch = relationship("Branch", foreign_keys=[from_branch_id])
     to_branch = relationship("Branch", foreign_keys=[to_branch_id])
     medicine = relationship("Medicine")
-    creator = relationship("User")
+    creator = relationship("User", foreign_keys=[created_by])
+    lines = relationship("StockTransferLine", back_populates="transfer", cascade="all, delete-orphan")
+
+
+class StockTransferLine(Base):
+    """One source batch shipped on an in-transit transfer: kept so the destination can recreate the batch and a cancelled
+    transfer can put the units back."""
+    __tablename__ = "stock_transfer_lines"
+
+    id = Column(Integer, primary_key=True, index=True)
+    transfer_id = Column(Integer, ForeignKey("stock_transfers.id", ondelete="CASCADE"), nullable=False, index=True)
+    from_batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=False)
+    supplier_id = Column(Integer, nullable=True)
+    batch_number = Column(String(80), default="")
+    manufacture_date = Column(Date, nullable=True)
+    expiry_date = Column(Date, nullable=True)
+    quantity = Column(Integer, nullable=False)
+    purchase_price = Column(Price, nullable=True)
+    selling_price = Column(Price, nullable=True)
+
+    transfer = relationship("StockTransfer", back_populates="lines")
 
 
 class ShortageRequest(Base):
