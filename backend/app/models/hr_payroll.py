@@ -118,7 +118,7 @@ class PayrollBonus(Base):
     user = relationship("User", foreign_keys=[user_id])
 
     # one bonus row per employee and month: a race between two first saves cannot make a second row
-    __table_args__ = (Index("uq_payroll_bonus_user_month", "user_id", "month", unique=True),)
+    __table_args__ = (Index("uq_payroll_bonus_user_month", "user_id", "month", unique=True), *db_constraints.value_checks("payroll_bonuses"))
 
 
 class PayrollMonthLock(Base):
@@ -149,6 +149,7 @@ class PayrollSnapshot(Base):
 class EmployeeAdvance(Base):
     """Money advanced to an employee, repaid in monthly installments through payroll. Owner only."""
     __tablename__ = "employee_advances"
+    __table_args__ = (*db_constraints.value_checks("employee_advances"),)
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)

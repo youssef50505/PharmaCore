@@ -14,6 +14,15 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core import security as sec  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from sqlalchemy import event  # noqa: E402
+
+
+@event.listens_for(engine, "connect")
+def _allow_bad_rows(dbapi_conn, _rec):  # old files can hold rows the new CHECKs forbid; this test plants them on purpose
+    dbapi_conn.execute("PRAGMA ignore_check_constraints=ON")
+
+
+engine.dispose()
 from app.modules.platform.integrity import build_report  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402

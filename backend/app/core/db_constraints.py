@@ -47,3 +47,24 @@ def rota_overlap_pairs_sql() -> str:
 def pg_supports_rota_constraint(connection) -> bool:
     return connection.dialect.name == "postgresql" and connection.exec_driver_sql("SHOW server_version_num").scalar() is not None \
         and int(connection.exec_driver_sql("SHOW server_version_num").scalar()) >= 140000
+
+
+# 3. Value guards (CHECK constraints) for money and counts that the integrity scan already treats as errors
+#    when wrong. table -> [(constraint name, SQL condition)]. A NULL value passes a CHECK, so optional columns stay optional.
+#    Fresh installs get them through the models (create_all); existing PostgreSQL installs through revision 0022
+#    (which refuses, listing rows, when old data breaks one). Existing SQLite files keep the application checks only:
+#    adding a CHECK there means rebuilding the table, which is not worth the risk on a live pharmacy file.
+VALUE_CHECKS = {
+    "users": [("ck_users_salary_non_negative", "salary >= 0")],
+    "customers": [("ck_customers_debt_non_negative", "debt_balance >= 0")],
+    "expenses": [("ck_expenses_amount_positive", "amount > 0")],
+    "payroll_bonuses": [("ck_payroll_bonuses_amount_non_negative", "amount >= 0")],
+    "employee_advances": [("ck_employee_advances_amount_positive", "amount > 0")],
+    "shifts": [("ck_shifts_opening_cash_non_negative", "opening_cash >= 0")],
+}
+
+
+def value_checks(table: str) -> list:
+    """The CheckConstraint objects for one table, for the model's __table_args__."""
+    from sqlalchemy import CheckConstraint
+    return [CheckConstraint(cond, name=name) for name, cond in VALUE_CHECKS.get(table, [])]
