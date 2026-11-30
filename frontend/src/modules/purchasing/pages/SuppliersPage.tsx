@@ -448,7 +448,7 @@ export const SuppliersPage: React.FC = () => {
                     )}
                   </div>
                   <div className="text-xs text-slate-600 mt-1">
-                    {pick(po.supplier_name_en, po.supplier_name_ar)} • {po.branch_name_en} • {po.order_date}
+                    {pick(po.supplier_name_en, po.supplier_name_ar)} • {pick(po.branch_name_en, po.branch_name_ar || po.branch_name_en)} • {po.order_date}
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
