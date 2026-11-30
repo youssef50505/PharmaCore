@@ -47,6 +47,14 @@ describe('DeliveryPage', () => {
     await waitFor(() => expect(posts[0]?.url).toContain('/delivery/start'));
   });
 
+  it('hides start/deliver/fail from roles that can never drive (backend would 403)', async () => {
+    setup('cashier', ORDER('assigned'));
+    await screen.findByText('INV-9');
+    expect(screen.queryByRole('button', { name: 'Start delivery' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Assign' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel order' })).toBeNull();
+  });
+
   it('asks for a reason before marking a delivery failed', async () => {
     const posts = setup('delivery', ORDER('out_for_delivery'));
     await screen.findByText('INV-9');

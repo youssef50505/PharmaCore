@@ -19,6 +19,8 @@ export const DeliveryPage: React.FC = () => {
   const { user, pick, money, selectedBranchId, notify } = useApp();
   const guard = useSubmitGuard();
   const staff = !!user && ['admin', 'pharmacist'].includes(user.role);
+  // start/deliver/fail are staff-only or the assigned driver's; anyone else would only get a 403
+  const canDrive = staff || user?.role === 'delivery';
   const branch = selectedBranchId ?? user?.branch_id ?? null;
   const [rows, setRows] = useState<Order[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
@@ -127,8 +129,8 @@ export const DeliveryPage: React.FC = () => {
                       <button type="button" disabled={!pick_[o.id]} onClick={() => act(o, 'assign', { driver_id: Number(pick_[o.id]) })} className={`${btn} border border-slate-300 disabled:opacity-40`}>{st === 'failed' ? pick('Reassign', 'إعادة إسناد') : pick('Assign', 'إسناد')}</button>
                     </>
                   )}
-                  {st === 'assigned' && <button type="button" onClick={() => act(o, 'start')} className={`${btn} bg-teal-700 text-white`}>{pick('Start delivery', 'بدء التوصيل')}</button>}
-                  {st === 'out_for_delivery' && (
+                  {canDrive && st === 'assigned' && <button type="button" onClick={() => act(o, 'start')} className={`${btn} bg-teal-700 text-white`}>{pick('Start delivery', 'بدء التوصيل')}</button>}
+                  {canDrive && st === 'out_for_delivery' && (
                     <>
                       <button type="button" onClick={() => act(o, 'deliver')} className={`${btn} bg-emerald-700 text-white`}>{pick('Delivered', 'تم التسليم')}</button>
                       <button type="button" onClick={() => act(o, 'fail')} className={`${btn} border border-rose-300 text-rose-700`}>{pick('Failed', 'فشل')}</button>
