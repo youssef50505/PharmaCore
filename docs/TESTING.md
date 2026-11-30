@@ -54,17 +54,16 @@ The sections below describe each gate in detail and how to run it by hand.
 
 ## Backend (pytest)
 
-Each test file owns its own throwaway SQLite database, so run one file per process. Running the whole directory in one process can cross-contaminate files.
+The whole suite runs in one process, the same command CI uses. `backend/tests/conftest.py` makes that safe: the first import binds one throwaway SQLite database (never `backend/data/pharmacore.db`), and before every test module it resets the backup folder, the DB-backed login throttle and the export rate limiter. A module that needs its own folder declares `TEST_BACKUP_DIR`; a module that needs its own database builds a private engine (see `test_migrations.py`).
 
 ```bash
 cd backend
 pip install -r requirements-dev.txt   # requirements.txt + pytest + httpx
-fail=0
-for f in tests/test_*.py; do
-  python -m pytest "$f" -q > /tmp/be-one.log 2>&1 || { echo "FAIL $f"; fail=1; }
-done
-echo "BACKEND-RESULT: $fail"      # must print 0
+python -m pytest tests -q             # ~6 minutes on one CPU
+python -m pytest tests/test_x.py -q   # one file while developing
 ```
+
+If a file passes alone but fails in the full run, it leaked state or relied on another file's data: fix the file (give it its own engine or reset in `conftest.py`), do not go back to one process per file.
 
 ## Frontend (typecheck, unit tests, build)
 
