@@ -97,7 +97,7 @@ def create_user(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("manage_staff")),
 ):
-    if db.query(User).filter(User.username == payload.username.strip()).first():
+    if db.query(User).filter(func.lower(User.username) == payload.username.strip().lower()).first():
         raise ApiError(400, "username_taken", "Username already exists.")
     if not valid_role(payload.role):
         raise ApiError(400, "role_invalid", "Unknown role.")
