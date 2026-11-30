@@ -13,7 +13,7 @@ from typing import Optional
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
-from app.models import Medicine, Sale, SaleItem, SaleReturn, StockMovement
+from app.models import Medicine, Sale, SaleClaim, SaleItem, SaleReturn, StockMovement
 from app.shared.services import D
 
 ZERO = Decimal("0")
@@ -32,8 +32,9 @@ def _as_day(v) -> date:
 
 
 def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int] = None, by_day: bool = False) -> list[dict]:
-    """Rows of {branch_id, payment_method, sign, count, total, tax, cost, debt} for the half-open window [lo, hi).
+    """Rows of {branch_id, payment_method, sign, count, total, tax, cost, debt, insured} for the half-open window [lo, hi).
     debt is the part of a credit sale (or of its refund) that is customer debt, not money paid: 0 for every other method.
+    insured is the insurer's or company's share of the sales (or of the returns): owed by the company, not money received.
     sign +1: sales made in the window (completed or since refunded). sign -1: sales refunded in the window.
     With by_day each row also has a "day" (the sale day, or the refund day) and rows are split per day."""
     out: list[dict] = []
@@ -44,17 +45,18 @@ def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
         func.coalesce(func.sum(Sale.total_cost), 0.0),
         func.coalesce(func.sum(case((func.coalesce(Sale.amount_paid, 0) < Sale.total_amount, func.coalesce(Sale.amount_paid, 0)),
                                     else_=Sale.total_amount)), 0.0),
-    ).filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi)
+        func.coalesce(func.sum(SaleClaim.company_share), 0.0),
+    ).outerjoin(SaleClaim, SaleClaim.sale_id == Sale.id).filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi)
     if branch_id:
         sq = sq.filter(Sale.branch_id == branch_id)
     if by_day:
         sq = sq.add_columns(day_col).group_by(Sale.branch_id, Sale.payment_method, day_col)
     else:
         sq = sq.group_by(Sale.branch_id, Sale.payment_method)
-    for b, pm, n, total, tax, cost, paid, *d in sq.all():
+    for b, pm, n, total, tax, cost, paid, insured, *d in sq.all():
         debt = D(str(total)) - D(str(paid)) if pm == "credit" else ZERO
         row = {"branch_id": b, "payment_method": pm, "sign": 1, "count": int(n), "total": D(str(total)), "tax": D(str(tax)),
-               "cost": D(str(cost)), "debt": debt}
+               "cost": D(str(cost)), "debt": debt, "insured": D(str(insured))}
         if by_day:
             row["day"] = _as_day(d[0])
         out.append(row)
@@ -78,7 +80,7 @@ def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
     agg: dict[tuple, dict] = {}
     for b, pm, total, tax, cost, rday, paid in rq.all():
         d_ = _as_day(rday) if by_day else None
-        row = agg.setdefault((b, pm, d_), {"branch_id": b, "payment_method": pm, "sign": -1, "whole": True, "count": 0, "total": ZERO, "tax": ZERO, "cost": ZERO, "debt": ZERO})
+        row = agg.setdefault((b, pm, d_), {"branch_id": b, "payment_method": pm, "sign": -1, "whole": True, "count": 0, "total": ZERO, "tax": ZERO, "cost": ZERO, "debt": ZERO, "insured": ZERO})
         if pm == "credit":  # the unpaid debt is cancelled, what the customer paid up front goes back
             row["debt"] += D(str(total)) - min(D(str(paid or 0)), D(str(total)))
         if by_day:
@@ -136,11 +138,12 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
                 cost += per_unit * D(ri.quantity)
         method = ret.refund_method or "cash"
         d_ = ret.created_at.date() if by_day else None
-        row = agg.setdefault((ret.branch_id, method, d_), {"branch_id": ret.branch_id, "payment_method": method, "sign": -1, "count": 0, "total": ZERO, "tax": ZERO, "cost": ZERO, "debt": ZERO})
+        row = agg.setdefault((ret.branch_id, method, d_), {"branch_id": ret.branch_id, "payment_method": method, "sign": -1, "count": 0, "total": ZERO, "tax": ZERO, "cost": ZERO, "debt": ZERO, "insured": ZERO})
         if by_day:
             row["day"] = d_
         row["count"] += 1
         row["debt"] += debt
+        row["insured"] += D(str(ret.company_part or 0))
         row["total"] += amount
         row["tax"] += tax
         row["cost"] += cost
