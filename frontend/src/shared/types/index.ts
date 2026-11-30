@@ -178,6 +178,7 @@ export type PageId =
   | 'settings'
   | 'digest'
   | 'ledger'
-  | 'payroll';
+  | 'payroll'
+  | 'transfers';
 
 
