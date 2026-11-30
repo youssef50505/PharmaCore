@@ -468,6 +468,7 @@ def medicine_history(db: Session, current_user: User, medicine_id: int) -> list:
             **({"unit_cost": movement.unit_cost} if can_see_cost(current_user) else {}),
             "batch_number": movement.batch.batch_number if movement.batch else "",
             "branch_name_en": movement.branch.name_en if movement.branch else "",
+            "branch_name_ar": movement.branch.name_ar if movement.branch else "",
             "reason": movement.reason,
             "user_name": movement.user.full_name_en if movement.user else "System",
             "created_at": movement.created_at.isoformat(),
