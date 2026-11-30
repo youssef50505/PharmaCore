@@ -209,6 +209,16 @@ def test_reissue_links_old_uuid_and_keeps_chain(db):
         q.reissue(db, new.id, NOW)
 
 
+def test_reissue_of_a_return_receipt_is_a_clean_error(db):
+    make_sale(db, 1)
+    q.ingest(db, NOW)
+    row = db.query(EtaOutbox).one()
+    row.status, row.doc_kind = "invalid", "return"
+    db.commit()
+    with pytest.raises(ValueError, match="return receipts"):
+        q.reissue(db, row.id, NOW)
+
+
 def test_return_references_sale_receipt_and_full_refund_is_synthetic(db):
     s = make_sale(db, 1)
     q.ingest(db, NOW)

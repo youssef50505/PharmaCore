@@ -109,7 +109,7 @@ export const EInvoicePanel: React.FC = () => {
                 <td className="px-3 py-2 text-end">{r.attempts}</td>
                 <td className="px-3 py-2 text-rose-700 max-w-xs truncate" title={r.last_error || ''}>{r.last_error || ''}</td>
                 <td className="px-3 py-2 text-end">
-                  {owner && r.status === 'invalid' && (
+                  {owner && r.status === 'invalid' && r.kind === 'sale' && (
                     <button type="button" disabled={busy} onClick={() => act(`/api/einvoice/queue/${r.id}/reissue`, tr('Re-issued', 'اتعاد إصداره'))}
                       className="px-2 py-1 min-h-8 rounded-md border border-slate-200 font-bold cursor-pointer hover:bg-slate-50 disabled:opacity-50">{tr('Re-issue', 'أعد الإصدار')}</button>
                   )}

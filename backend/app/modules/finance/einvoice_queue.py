@@ -324,6 +324,8 @@ def reissue(db: Session, outbox_id: int, now: Optional[datetime] = None) -> EtaO
     old = db.get(EtaOutbox, outbox_id)
     if old is None or old.status != "invalid" or not old.uuid:
         raise ValueError("only an invalid receipt can be re-issued")
+    if old.doc_kind != "sale":
+        raise ValueError("re-issue of return receipts is not supported yet")
     settings = get_settings_dict(db)
     sale = (
         db.query(Sale)
@@ -331,8 +333,6 @@ def reissue(db: Session, outbox_id: int, now: Optional[datetime] = None) -> EtaO
         .filter(Sale.id == old.sale_id).first()
     )
     cfg = load_config(settings, sale.branch)
-    if old.doc_kind != "sale":
-        raise ValueError("re-issue of return receipts is not supported yet")
     doc = build_sale_receipt(sale, cfg, settings, old.previous_uuid, reference_old_uuid=old.uuid)
     problems = validate_receipt(doc)
     if problems:
