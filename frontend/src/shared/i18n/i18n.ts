@@ -129,6 +129,7 @@ const dict: Record<string, { en: string; ar: string }> = {
   openNow: { en: 'Open now', ar: 'مفتوح الآن' },
   closedState: { en: 'Closed', ar: 'مقفول' },
   noShiftsYet: { en: 'No shifts yet.', ar: 'مفيش شفتات لسه.' },
+  noAttendanceYet: { en: 'No attendance records yet.', ar: 'مفيش تسجيل حضور لسه.' },
   inCol: { en: 'In', ar: 'حضور' },
   outCol: { en: 'Out', ar: 'انصراف' },
   hoursCol: { en: 'Hours', ar: 'الساعات' },
