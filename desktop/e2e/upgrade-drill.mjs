@@ -174,6 +174,17 @@ async function main() {
     console.log('Upgrade drill passed.');
   } finally {
     await mgr.stop().catch(() => undefined);
+    if (!ok) {
+      // Show why the engine failed in the CI log: the temp folder is deleted right after.
+      try {
+        for (const f of fs.readdirSync(dirs.logDir)) {
+          const txt = fs.readFileSync(path.join(dirs.logDir, f), 'utf8');
+          console.error(`----- ${f} (last 60 lines) -----\n${txt.split('\n').slice(-60).join('\n')}`);
+        }
+      } catch {
+        // ignore
+      }
+    }
     try {
       fs.chmodSync(dirs.backupDir, 0o755);
     } catch {
