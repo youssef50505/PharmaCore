@@ -14,6 +14,12 @@ interface Entry {
 const PAGE = 100;
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
+const KIND_LABELS: Record<string, [string, string]> = {
+  receipt: ['Receipt', 'استلام'], supplier_return: ['Supplier return', 'مرتجع مورد'], sale: ['Sale', 'بيع'], customer_return: ['Customer return', 'مرتجع عميل'],
+  count: ['Stock count', 'جرد'], adjustment: ['Adjustment', 'تسوية'], disposal: ['Disposal', 'إتلاف'], transfer_in: ['Transfer in', 'تحويل وارد'], transfer_out: ['Transfer out', 'تحويل صادر'],
+};
+const CLASS_LABELS: Record<string, [string, string]> = { narcotic: ['Narcotic', 'مخدر'], psychotropic: ['Psychotropic', 'مؤثر عقلي'] };
+
 /** Controlled-drug register: every movement with the running balance and, on sales, who it went to and the prescription. */
 export const ControlledRegisterPage: React.FC = () => {
   const { pick, lang, selectedBranchId } = useApp();
@@ -90,10 +96,10 @@ export const ControlledRegisterPage: React.FC = () => {
                 <tr key={r.movement_id} className={r.missing_prescription ? 'bg-amber-50' : ''}>
                   <td className={`${td} whitespace-nowrap tabular-nums`}>{r.at ? r.at.slice(0, 16).replace('T', ' ') : ''}</td>
                   <td className={`${td} font-medium`}>{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
-                  <td className={td}>{r.controlled_class}</td>
-                  <td className={td}>{r.kind}</td>
-                  <td className={`${td} tabular-nums`}>{r.quantity_change > 0 ? `+${r.quantity_change}` : r.quantity_change}</td>
-                  <td className={`${td} tabular-nums font-bold`}>{r.balance_after}</td>
+                  <td className={td}>{pick(...(CLASS_LABELS[r.controlled_class] || [r.controlled_class, r.controlled_class]))}</td>
+                  <td className={td}>{pick(...(KIND_LABELS[r.kind] || [r.kind, r.kind]))}</td>
+                  <td className={`${td} tabular-nums`}><bdi dir="ltr">{r.quantity_change > 0 ? `+${r.quantity_change}` : r.quantity_change}</bdi></td>
+                  <td className={`${td} tabular-nums font-bold`}><bdi dir="ltr">{r.balance_after}</bdi></td>
                   <td className={td}>{r.missing_prescription ? <span className="font-bold text-amber-800">{pick('Missing', 'ناقصة')}</span> : r.prescription_no || ''}</td>
                   <td className={td}>{r.patient_name ? `${r.patient_name}${r.patient_national_id ? ` (${r.patient_national_id})` : ''}` : ''}</td>
                   <td className={td}>{r.prescriber_name ? `${r.prescriber_name}${r.prescriber_license ? ` #${r.prescriber_license}` : ''}` : ''}</td>
