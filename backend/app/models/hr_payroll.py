@@ -203,3 +203,19 @@ def _rota_constraint_ddl(target, connection, **kw):
 
 
 event.listen(RotaEntry.__table__, "after_create", _rota_constraint_ddl)
+
+
+class PayrollPayment(Base):
+    """One employee's pay for one locked payroll month, paid through a payroll run. `expense_id` is the salaries expense it
+    created, so the profit and loss and the ledger see it. One row per employee and month: a run can be repeated safely."""
+    __tablename__ = "payroll_payments"
+    __table_args__ = (UniqueConstraint("month", "user_id", name="uq_payroll_payment"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    month = Column(String(7), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    amount = Column(Money, nullable=False)
+    payment_method = Column(String(40), default="bank_transfer")
+    expense_id = Column(Integer, ForeignKey("expenses.id"), nullable=True)
+    paid_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    paid_at = Column(DateTime, default=local_now)

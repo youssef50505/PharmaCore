@@ -201,6 +201,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "attendance_day_mismatch": "Times must belong to the record's day (400).",
     "attendance_report_forbidden": "The user may not use the attendance report or payroll action (403).",
     "payroll_month_locked": "The payroll month is locked (409).",
+    "payroll_month_not_locked": "The payroll run needs a locked payroll month (409).",
     "period_closed": "The accounting month is closed; expenses dated in it cannot change (409).",
     "period_already_closed": "The month is already closed (409).",
     "period_not_closed": "The month is not closed (404).",
