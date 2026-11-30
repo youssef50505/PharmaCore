@@ -233,6 +233,23 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
+_PIN_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def normalize_pin(pin: str) -> str:
+    """A PIN as typed on an Arabic or Persian keyboard (٠-٩) becomes ASCII digits; spaces around it go."""
+    return (pin or "").translate(_PIN_DIGITS).strip()
+
+
+def pin_matches(pin: str, stored_hash: str) -> bool:
+    """Check a typed PIN. The normalized form is what new PINs are stored as; the raw text is tried
+    too, so a PIN saved before normalization (typed with Arabic digits) still works."""
+    if not stored_hash:
+        return False
+    norm = normalize_pin(pin)
+    return verify_password(norm, stored_hash) or (norm != pin and verify_password(pin, stored_hash))
+
+
 def create_access_token(user: User, sid: Optional[int] = None) -> str:
     now = datetime.now(timezone.utc)
     payload = {

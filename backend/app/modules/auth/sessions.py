@@ -290,9 +290,9 @@ def reset_sweep_throttle() -> None:
 
 def verify_session_credential(db: Session, user: User, password: Optional[str] = None, pin: Optional[str] = None) -> bool:
     """Password or PIN (lane B stores PIN hashes with the same PBKDF2 as passwords)."""
-    from app.core.security import verify_password
+    from app.core.security import pin_matches, verify_password
     if pin:
-        return bool(getattr(user, "pin_hash", None)) and verify_password(pin, user.pin_hash)
+        return bool(getattr(user, "pin_hash", None)) and pin_matches(pin, user.pin_hash)
     return bool(password) and verify_password(password, user.password_hash)
 
 
