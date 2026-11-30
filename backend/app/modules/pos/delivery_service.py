@@ -285,6 +285,14 @@ def queue(db: Session, branch_id: int, current_user: User) -> list:
 def history(db: Session, sale_id: int, current_user: User) -> list:
     sale = _sale(db, sale_id)
     _check_branch(current_user, sale)
+    if not _staff(current_user):
+        # the events carry driver names, notes and cash amounts: a driver reads only his own order, like the queue
+        actor_driver = _driver_of(db, current_user)
+        if has_role(current_user, "delivery"):
+            if actor_driver is None or actor_driver.id != sale.driver_id:
+                raise ApiError(403, "role_forbidden", "الطلب ده مش مسند ليك.")
+        elif not has_role(current_user, *QUEUE_ROLES):
+            raise ApiError(403, "role_forbidden", "Permission denied.")
     return _serialize_order(db, sale)["delivery_events"]
 
 
