@@ -26,6 +26,7 @@ export const HASH_PAGES = [
   'settings',
   'digest',
   'ledger',
+  'controlled',
 ] as const satisfies readonly PageId[];
 
 // Every PageId must be listed above: adding a page to the union without adding it here breaks this type.
