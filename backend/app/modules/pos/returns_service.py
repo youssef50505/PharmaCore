@@ -6,6 +6,7 @@ and is counted in the shift figures and the employee report. Delivery cannot mak
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 from sqlalchemy import func, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
@@ -164,9 +165,25 @@ def _points_share(points, before: Decimal, after: Decimal, total: Decimal) -> in
     return upto(after) - upto(before)
 
 
-def create_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate) -> dict:
+def _replay(db: Session, key: Optional[str], sale_id: Optional[int]) -> Optional[dict]:
+    """The return already written under this idempotency key, so a retried submit answers the same instead of refunding twice."""
+    if not key:
+        return None
+    prior = db.query(SaleReturn).filter(SaleReturn.idempotency_key == key).first()
+    if prior is None:
+        return None
+    if prior.sale_id != sale_id:
+        raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different return.")
+    return _serialize_return(prior)
+
+
+def create_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate, idem_key: Optional[str] = None) -> dict:
     """Give back items of one sale."""
+    key = (idem_key or payload.idempotency_key or "").strip() or None
     with WRITE_LOCK:
+        replay = _replay(db, key, sale_id)
+        if replay is not None:
+            return replay
         sale = (
             db.query(Sale)
             .options(joinedload(Sale.items))
@@ -199,9 +216,17 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             refund_amount=money_float(refund_total),
             company_part=money_float(company_part),
             reason=(payload.reason or "")[:255],
+            idempotency_key=key,
         )
         db.add(ret)
-        db.flush()
+        try:
+            db.flush()
+        except IntegrityError:  # two workers with the same key: the unique index let one through, the other replays it
+            db.rollback()
+            replay = _replay(db, key, sale_id)
+            if replay is None:
+                raise
+            return replay
 
         for it, qty, amount in plan:
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=it.id, medicine_id=it.medicine_id, batch_id=it.batch_id,
@@ -320,7 +345,7 @@ def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> 
     return remaining_quantity, remaining_value
 
 
-def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoiceCreate) -> dict:
+def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoiceCreate, idem_key: Optional[str] = None) -> dict:
     """Return invoice that is not tied to an old sale: the customer brings back any items.
     Stock goes back into a batch, the money goes back by the chosen method."""
     method = (payload.refund_method or "cash").lower()
@@ -333,7 +358,13 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         raise ApiError(403, "branch_forbidden", "This is not your branch.")
     can_set_price = has_role(current_user, "admin", "pharmacist")
 
+    key = (idem_key or payload.idempotency_key or "").strip() or None
     with WRITE_LOCK:
+        replay = _replay(db, key, None)
+        if replay is not None:
+            if replay["branch_id"] != branch_id:
+                raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different return.")
+            return replay
         refund_shift = require_open_shift(db, branch_id, current_user)
         # Serialize return allowance checks per medicine across workers, not only threads
         # inside one process. The lock is held until the transaction commits or rolls back.
@@ -426,10 +457,17 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             )
         ret = SaleReturn(
             sale_id=None, branch_id=branch_id, shift_id=refund_shift.id, user_id=current_user.id, refund_method=method,
-            refund_amount=money_float(total), reason=(payload.reason or "")[:255],
+            refund_amount=money_float(total), reason=(payload.reason or "")[:255], idempotency_key=key,
         )
         db.add(ret)
-        db.flush()
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            replay = _replay(db, key, None)
+            if replay is None:
+                raise
+            return replay
         for med, batch, unit, qty, price, tpb in plan:
             if batch.id is None:
                 db.add(batch)

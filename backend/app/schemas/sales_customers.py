@@ -112,6 +112,7 @@ class ReturnLine(_Base):
 class SaleReturnCreate(_Base):
     items: List[ReturnLine] = Field(min_length=1)
     reason: str = ""
+    idempotency_key: str = Field(default="", max_length=120)  # same key on a retry returns the first return, it never refunds twice
 
 
 class ReturnInvoiceLine(_Base):
@@ -129,3 +130,4 @@ class ReturnInvoiceCreate(_Base):
     items: List[ReturnInvoiceLine] = Field(min_length=1)
     refund_method: str = "cash"
     reason: str = ""
+    idempotency_key: str = Field(default="", max_length=120)
