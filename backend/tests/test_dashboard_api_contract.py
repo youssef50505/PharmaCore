@@ -109,6 +109,11 @@ class DashboardApiContractTests(unittest.TestCase):
     def test_owner_digest_unknown_branch_is_404_like_summary(self):
         self.assert_envelope(self.get("admin", "/api/kpi/owner-digest?branch_id=99999"), 404, "branch_not_found")
 
+    def test_owner_kpi_and_digest_branch_outside_integer_range_is_404(self):
+        for path in ("/api/kpi/owner", "/api/kpi/owner-digest"):
+            for bad in (0, -1, 2 ** 31, 99999999999999):
+                self.assert_envelope(self.get("admin", f"{path}?branch_id={bad}"), 404, "branch_not_found")
+
     def test_owner_digest_period_validation_and_shape(self):
         self.assert_envelope(self.get("admin", "/api/kpi/owner-digest?period=monthly"), 422)
         for p in ("daily", "weekly"):

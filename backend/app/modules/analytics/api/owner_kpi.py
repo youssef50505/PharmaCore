@@ -46,7 +46,7 @@ def _day_sales(db: Session, start: datetime, branch_id: Optional[int]) -> dict:
 
 def _require_branch(db: Session, branch_id: Optional[int]) -> None:
     """An unknown branch is an error, not an all-zero branch (same answer as /api/dashboard/summary)."""
-    if branch_id is not None and db.get(Branch, branch_id) is None:
+    if branch_id is not None and (not 0 < branch_id < 2 ** 31 or db.get(Branch, branch_id) is None):  # past the integer column is a 500 on Postgres
         raise ApiError(404, "branch_not_found", "الفرع غير موجود.")
 
 
