@@ -29,8 +29,9 @@ It shows "update available" with the installer link; the user downloads and runs
 
 Limits to know:
 
-- **The repository is private.** GitHub does not serve release files of a private repository to anonymous users, so the default feed answers 404 until the feed is public. Owner decision: make the repository public, or publish release files to a separate public repository (then change the feed URL in `desktop/electron-builder.config.cjs` and `desktop/src/updater/autoUpdater.ts`; a test fails if the two differ).
+- **Nothing is published yet.** The repository is public, so GitHub serves release files to anonymous users, but as of writing the release workflow has published no GitHub Release (the tags `v2.0.0`, `v2.0.0-rc3` and `v2.0.0-rc2` exist without assets), so `releases/latest/download/latest.yml` answers 404. The first run of the desktop release workflow that publishes its assets fixes this.
 - **`releases/latest` skips pre-releases.** While only `-rc` releases exist, the default feed has nothing to offer. This resolves itself at the first final release.
+- If the repository is ever made private again, the default feed stops working: GitHub does not serve release files of a private repository to anonymous users. Either keep it public or publish the release assets to a public repository and change the feed URL in `desktop/electron-builder.config.cjs` and `desktop/src/updater/autoUpdater.ts` (a test fails if the two differ).
 - The in-app installer needs an installed app: a development run (`npm start`) refuses to check, because there is no installed package to replace.
 
 ## Updating from inside the app
