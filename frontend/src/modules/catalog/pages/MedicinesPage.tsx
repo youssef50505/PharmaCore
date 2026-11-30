@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { apiDownload, apiRequest, MEDICINES_PAGE_SIZE } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDate, formatPct } from '@/shared/i18n/i18n';
+import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { MedicineItem } from '@/shared/types';
 import { MedImage, shrinkImage } from '@/shared/ui/MedImage';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
@@ -316,7 +316,7 @@ export const MedicinesPage: React.FC = () => {
         method: 'POST',
         body: fd,
       });
-      notify(`CSV Imported: ${res.created} created, ${res.updated} updated`);
+      notify(lang === 'ar' ? `تم استيراد الملف: ${formatNum(res.created, lang)} جديد، ${formatNum(res.updated, lang)} محدّث` : `CSV Imported: ${res.created} created, ${res.updated} updated`);
       load();
     } catch (err: any) {
       notify(err.message, 'error');
