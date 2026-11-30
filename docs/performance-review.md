@@ -80,3 +80,27 @@ in-process TestClient, SQLite WAL, 100,000 medicines, 200,000 batches, 200,000 s
 | POS, 4 cashiers + 1 writer | 86 sales/s, p95 50 ms | 86 sales/s, p95 51 ms | no failures |
 
 The benchmark now also seeds 1M stock movements and 20k customers (database 423 MB). Run to run noise is about 10 percent. Further findings and fixes follow in separate pull requests.
+
+## Insurance company statement (page 6)
+
+`GET /api/insurance/companies/{id}/statement` read the sale and then the customer of every claim one by one
+(`db.get` per claim), so a company with a year of insured invoices paid two extra reads per line, and each
+received payment lazy-loaded its allocations on top. The longer a pharmacy used the system, the slower the
+statement screen opened.
+
+Measured in-process (TestClient) on SQLite, claims written straight to the database:
+
+| Claims on the statement | Queries before | Queries after | Time before | Time after |
+|---|---|---|---|---|
+| 5 | 11 | 5 | 6 ms | 6 ms |
+| 300 | 306 | 5 | 58 ms | 18 ms |
+| 9 claims + 3 settlements with 9 allocations | 18 | 6 | - | - |
+
+What changed: the claims query carries `joinedload(SaleClaim.sale).joinedload(Sale.customer)` so the invoice
+and the customer of every line arrive in the same query, and the settlements load their allocations with one
+`selectinload`. The response shape and the totals math are unchanged; the per-claim fallback for a missing
+sale is kept.
+
+`backend/tests/test_insurance_statement_perf.py` pins the count (equal at 5 and 300 claims), the settlement
+allocations and the exact line and total figures. The statement is still unpaginated: it is a per-company
+document filtered by date, and a company with 300 claims prints the whole sheet anyway.
