@@ -3,7 +3,7 @@
 Every return puts the stock back, pays back the money (the same way the sale was paid)
 and is counted in the shift figures and the employee report. Delivery cannot make returns.
 """
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session, joinedload
@@ -133,6 +133,21 @@ def _put_sale_item_back(db: Session, it, qty: int) -> None:
         db.execute(update(MedicineBatch).where(MedicineBatch.id == it.batch_id).values(quantity=MedicineBatch.quantity + qty))
 
 
+def _points_share(points, before: Decimal, after: Decimal, total: Decimal) -> int:
+    """Points that belong to the part of the invoice refunded by this return. The share is rounded on the running total, so
+    many small returns add up to exactly the points of the invoice (no drift) and the last piece takes the rest."""
+    points = int(points or 0)
+    if points <= 0 or total <= 0:
+        return 0
+
+    def upto(amount: Decimal) -> int:
+        if amount >= total:
+            return points
+        return int((D(points) * amount / total).to_integral_value(rounding=ROUND_HALF_UP))
+
+    return upto(after) - upto(before)
+
+
 def create_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate) -> dict:
     """Give back items of one sale."""
     with WRITE_LOCK:
@@ -193,9 +208,11 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         if sale.customer_id:
             cust = db.query(Customer).filter(Customer.id == sale.customer_id).first()
             if cust and D(sale.total_amount) > 0:
-                share = refund_total / D(sale.total_amount)
-                lost_points = int((D(sale.loyalty_points_earned or 0) * share).to_integral_value())
-                cust.loyalty_points = max(0, cust.loyalty_points - lost_points)
+                # points follow the money: the earned ones are taken back and the redeemed ones given back in the same proportion
+                total = D(sale.total_amount)
+                lost_points = _points_share(sale.loyalty_points_earned, refunded_before, refunded_before + refund_total, total)
+                back_points = _points_share(sale.loyalty_points_redeemed, refunded_before, refunded_before + refund_total, total)
+                cust.loyalty_points = max(0, cust.loyalty_points - lost_points + back_points)
                 if sale.payment_method == "credit":
                     # the unpaid debt is cancelled first; what the customer had paid up front goes back as cash
                     prior = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id, SaleReturn.id != ret.id).all()), Decimal("0"))
