@@ -28,6 +28,7 @@ export const InsurancePage: React.FC = () => {
   const [stmtTick, setStmtTick] = useState(0);
   const [stmtId, setStmtId] = useState<number | null>(null);
   const [pay, setPay] = useState(EMPTY_PAY);
+  const [editActive, setEditActive] = useState(true);
   // One key per exact payment (company + body): a retry after a dropped answer replays it instead of
   // recording the money twice. A map, not one slot: an uncertain payment on company A must survive the
   // user opening company B and coming back, so its key is never displaced by another company's key.
@@ -57,13 +58,14 @@ export const InsurancePage: React.FC = () => {
     return guard(async () => {
       const pct = parseMoney(form.default_coverage_pct);
       if (!form.name_en.trim() || pct == null || !(pct >= 0 && pct <= 100)) { notify(pick('Type the company name and a coverage between 0 and 100.', 'اكتب اسم الشركة ونسبة تغطية بين 0 و100.'), 'error'); return; }
-      const body = { ...form, name_en: form.name_en.trim(), name_ar: form.name_ar.trim(), default_coverage_pct: pct, is_active: true };
+      // editing keeps the company's own status: saving a deactivated insurer must not quietly switch it back on
+      const body = { ...form, name_en: form.name_en.trim(), name_ar: form.name_ar.trim(), default_coverage_pct: pct, is_active: editId ? editActive : true };
       try {
         await apiRequest(editId ? `/api/insurance/companies/${editId}` : '/api/insurance/companies', { method: editId ? 'PUT' : 'POST', body: JSON.stringify(body) });
         notify(pick('Saved', 'تم الحفظ'));
         // The open statement shows the company header, so refresh it when that company was just edited.
         if (editId != null && editId === stmtId) setStmtTick((t) => t + 1);
-        setForm(EMPTY); setEditId(null); setTick((t) => t + 1);
+        setForm(EMPTY); setEditId(null); setEditActive(true); setTick((t) => t + 1);
       } catch (e2: any) { notify(e2.message, 'error'); }
     });
   };
@@ -123,7 +125,7 @@ export const InsurancePage: React.FC = () => {
         <label className="text-xs text-slate-600 md:col-span-1">{pick('Notes', 'ملاحظات')}<input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={inp} /></label>
         <div className="flex gap-2">
           <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{editId ? pick('Save changes', 'حفظ التعديلات') : pick('Add company', 'إضافة شركة')}</button>
-          {editId && <button type="button" onClick={() => { setEditId(null); setForm(EMPTY); }} className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">{pick('Cancel', 'إلغاء')}</button>}
+          {editId && <button type="button" onClick={() => { setEditId(null); setForm(EMPTY); setEditActive(true); }} className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">{pick('Cancel', 'إلغاء')}</button>}
         </div>
       </form>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={3} label={pick('Loading companies', 'جاري تحميل الشركات')} /> : companies.length === 0 ? (
@@ -151,7 +153,7 @@ export const InsurancePage: React.FC = () => {
                   <td className="px-3 py-2.5"><div className="flex flex-wrap gap-1.5">
                     <button type="button" onClick={() => openStatement(c)} aria-expanded={stmtId === c.id} aria-controls="insurance-statement"
                       className={`px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${stmtId === c.id ? 'border-teal-700 bg-teal-700 text-white' : 'border-slate-200'}`}>{pick('Statement', 'كشف الحساب')}</button>
-                    <button type="button" onClick={() => { setEditId(c.id); setForm({ name_en: c.name_en, name_ar: c.name_ar, kind: c.kind, phone: c.phone, contact_person: c.contact_person, default_coverage_pct: String(c.default_coverage_pct), notes: c.notes }); }} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Edit', 'تعديل')}</button>
+                    <button type="button" onClick={() => { setEditId(c.id); setEditActive(c.is_active); setForm({ name_en: c.name_en, name_ar: c.name_ar, kind: c.kind, phone: c.phone, contact_person: c.contact_person, default_coverage_pct: String(c.default_coverage_pct), notes: c.notes }); }} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Edit', 'تعديل')}</button>
                     <button type="button" onClick={() => toggle(c)} className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 cursor-pointer">{c.is_active ? pick('Deactivate', 'إيقاف') : pick('Activate', 'تفعيل')}</button>
                   </div></td>
                 </tr>

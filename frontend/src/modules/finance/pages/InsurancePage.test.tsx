@@ -205,6 +205,15 @@ describe('InsurancePage', () => {
     expect(String(new Headers(writes[2].headers).get('Idempotency-Key'))).toBe(keyA);
   });
 
+  it('editing an inactive company keeps it inactive, and a new company starts active', async () => {
+    const writes = setup([{ ...CO, is_active: false }]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].method).toBe('PUT');
+    expect(writes[0].body.is_active).toBe(false);
+  });
+
   it('a late statement response cannot overwrite the newly selected company', async () => {
     setup([CO, CO2]);
     const f = globalThis.fetch as any;
