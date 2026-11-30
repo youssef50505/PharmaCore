@@ -1,19 +1,19 @@
 """Controlled-drug register: medicines.controlled_class and the controlled_dispensing table.
 
-Revision ID: 0027_controlled_register
-Revises: 0026_accounting_period_closes
+Revision ID: 0028_controlled_register
+Revises: 0027_payroll_payments
 Create Date: 2026-11-30
 
 Adds one column (default empty = not controlled, so every existing medicine stays as it is) and one new table.
-No stored data is changed or dropped. Rollback: `alembic downgrade 0026_accounting_period_closes` removes the column
+No stored data is changed or dropped. Rollback: `alembic downgrade 0027_payroll_payments` removes the column
 and the table (prescription details recorded in between are lost, so export them first).
 Idempotent: skips what already exists.
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0027_controlled_register"
-down_revision = "0026_accounting_period_closes"
+revision = "0028_controlled_register"
+down_revision = "0027_payroll_payments"
 branch_labels = None
 depends_on = None
 
