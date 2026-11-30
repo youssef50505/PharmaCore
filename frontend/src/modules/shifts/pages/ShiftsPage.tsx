@@ -321,7 +321,7 @@ export const ShiftsPage: React.FC = () => {
             </div>
           )}
 
-          {shift.can_close && (
+          {shift.can_close && user?.permissions?.manage_drawer && (
             <div className="border-t border-slate-100 pt-4 space-y-3" data-testid="cashout-panel">
               <div className="font-bold text-sm flex items-center gap-1.5"><ReceiptText className="w-4 h-4 text-amber-600" />{ar ? 'مصروف من الدرج (فاتورة كهرباء، إنترنت...)' : 'Paid from the drawer (electricity, internet...)'}</div>
               <p className="text-xs text-slate-500">{ar ? 'سجّل أي فلوس خرجت من الدرج هنا. بتتخصم من المتوقع فمش هيظهر عجز، وبتتكتب في إيصال القفل والمدير بيشوفها.' : 'Record cash paid out of the drawer here. It lowers the expected cash so no shortage shows, appears on the closing slip, and the owner sees it.'}</p>

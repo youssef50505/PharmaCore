@@ -5,6 +5,7 @@ export interface Permissions {
   see_profit: boolean;
   close_shift: boolean;
   see_expected_cash: boolean;
+  manage_drawer?: boolean;
   manage_staff: boolean;
   view_staff: boolean;
   purchases: boolean;
