@@ -27,6 +27,31 @@ jobs:
           ./gitleaks version
       - name: Scan the full history
         run: ./gitleaks detect --source . --config .gitleaks.toml --redact --no-banner --verbose
+  dependency-audit:
+    # Known-vulnerability gate for pinned dependencies. pip-audit blocks on any finding; npm audit is
+    # report-only until the Electron 45 bump clears the 2 high findings in electron/extract-zip.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: pip-audit (backend pins)
+        run: |
+          pip install pip-audit==2.9.0
+          pip-audit -r backend/requirements.txt --progress-spinner off
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm audit (desktop) - report only until Electron 45 lands
+        continue-on-error: true
+        working-directory: desktop
+        run: npm audit --audit-level=high
+      - name: npm audit (frontend) - report only until Electron 45 lands
+        continue-on-error: true
+        working-directory: frontend
+        run: npm audit --audit-level=high
   backend:
     name: backend (py${{ matrix.python }})
     runs-on: ubuntu-latest
