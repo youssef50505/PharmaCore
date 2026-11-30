@@ -100,6 +100,30 @@ class DailyClosingTests(unittest.TestCase):
         self.assertEqual(self.get("cashier").status_code, 403)
         self.assertEqual(self.c.get(f"/api/finance/daily-closing/export?day={DAY}", headers=self.h["cashier"]).status_code, 403)
 
+    def test_overnight_shift_covers_next_day_cash_without_repeating_drawer_count(self):
+        from app.modules.pos.api.daily_closing import build_closing
+        from datetime import date
+
+        with SessionLocal() as db:
+            uid = db.query(User.id).filter(User.username == "admin").scalar()
+            overnight = Shift(branch_id=self.bid, opened_by=uid,
+                              opened_at=datetime(2018, 1, 1, 22), opening_cash=100,
+                              status="closed", closed_by=uid, closed_at=datetime(2018, 1, 2, 6),
+                              expected_cash=110, counted_cash=110, difference=0)
+            db.add(overnight)
+            db.add(Sale(invoice_number="DC-OVERNIGHT", branch_id=self.bid, cashier_id=uid,
+                        subtotal=10, total_amount=10, payment_method="cash", status="completed",
+                        created_at=datetime(2018, 1, 2, 1)))
+            db.add(Expense(branch_id=self.bid, category="other", description="Night bill", amount=2,
+                           payment_method="cash", expense_date=date(2018, 1, 2), created_at=datetime(2018, 1, 2, 2)))
+            db.flush()
+            d = build_closing(db, date(2018, 1, 2), self.bid)
+            self.assertEqual(d["reconciliation"]["cash_sales_outside_shifts"], 0)
+            self.assertEqual(d["reconciliation"]["cash_expenses_outside_shifts"], 0)
+            # Drawer counts stay on the shift-opening day, not repeated on each overlapping day.
+            self.assertEqual(d["shifts"], [])
+            db.rollback()
+
     def test_exports_arabic(self):
         pdf = self.c.get(f"/api/finance/daily-closing/export?day={DAY}&fmt=pdf&lang=ar", headers=self.h["admin"])
         self.assertEqual(pdf.status_code, 200)
