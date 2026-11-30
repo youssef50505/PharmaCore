@@ -144,6 +144,25 @@ EXACT: dict[str, str] = {
     "pg_restore is not installed on this server.": "pg_restore مش متثبت على السيرفر ده.",
     # code prefix kept: API consumers may pattern-match 'attendance_managed_by_sessions'
     "attendance_managed_by_sessions: this row is mirrored from a work session. Correct the session instead (POST /api/sessions/{id}/correct).": "attendance_managed_by_sessions: السجل ده متزامن من جلسة عمل. صحح الجلسة بدلًا منه (POST /api/sessions/{id}/correct).",
+    # sign-in, session and PIN (core security and the auth module). Protocol tokens such as
+    # 'session_closed' and 'session_locked' are not here on purpose: the frontend matches them.
+    "Session expired. Please sign in again.": "الجلسة انتهت. سجّل الدخول تاني.",
+    "Invalid authentication token.": "رمز الدخول غير صالح. سجّل الدخول تاني.",
+    "Authentication required.": "لازم تسجّل الدخول الأول.",
+    "User account not found or deactivated.": "الحساب مش موجود أو موقوف.",
+    "You can only work in your own branch.": "تقدر تشتغل في فرعك بس.",
+    "The work session does not belong to this user.": "جلسة العمل دي مش بتاعة المستخدم ده.",
+    "Only the person who locked it can unlock it. Use switch user.": "بس اللي قفلها يقدر يفتحها. استخدم تبديل المستخدم.",
+    "Invalid credentials.": "اسم المستخدم أو كلمة المرور غلط.",
+    "Invalid username or password.": "اسم المستخدم أو كلمة المرور غلط.",
+    "Account is deactivated. Contact administrator.": "الحساب ده موقوف. كلّم المدير.",
+    "Current password is wrong.": "كلمة المرور الحالية غلط.",
+    "The new password must be different.": "كلمة المرور الجديدة لازم تختلف عن القديمة.",
+    "PIN must be 4 to 8 digits and not obvious (1234, 0000).": "الـ PIN لازم يكون من 4 لـ 8 أرقام وما يكونش سهل التخمين (1234، 0000).",
+    "Only the owner can reset a PIN.": "بس المالك يقدر يمسح الـ PIN.",
+    "Wrong PIN or password.": "الـ PIN أو كلمة المرور غلط.",
+    "You are already signed in as this user.": "إنت داخل بالفعل بنفس المستخدم ده.",
+    "PIN or password required.": "لازم تكتب الـ PIN أو كلمة المرور.",
 }
 
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
@@ -160,6 +179,9 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Overlaps another slot: (\w+) (\S+)-(\S+)\.$"), "بتتعارض مع فترة تانية: {day0} {1}-{2}."),
     (re.compile(r"^Copy would overlap an existing slot on (\w+)\. Use replace to clear the target first\.$"), "النسخ هيتعارض مع فترة موجودة يوم {day0}. استخدم replace عشان تمسح الهدف الأول."),
     (re.compile(r"^Unknown permission keys: (.+)$"), "مفاتيح صلاحيات غير معروفة: {0}"),
+    (re.compile(r"^Too many failed attempts\. Try again in (\d+) seconds\.$"), "محاولات غلط كتير. جرّب تاني بعد {0} ثانية."),
+    (re.compile(r"^Permission denied\. Required role: (.+)$"), "مش مسموح. الدور المطلوب: {0}"),
+    (re.compile(r"^Permission denied\. Required permission: (.+)$"), "مش مسموح. الصلاحية المطلوبة: {0}"),
     (re.compile(r"^Invalid settings\. (.+)$"), "إعدادات غير صحيحة. {0}"),
 ]
 
