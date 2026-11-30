@@ -236,6 +236,8 @@ def create_stock_transfer(db: Session, current_user: User, payload: StockTransfe
                     MedicineBatch.medicine_id == payload.medicine_id,
                     MedicineBatch.branch_id == payload.to_branch_id,
                     MedicineBatch.batch_number == batch.batch_number,
+                    MedicineBatch.expiry_date == batch.expiry_date,
+                    MedicineBatch.status == "active",  # never pour stock into a disposed, returned or expired batch
                 )
                 .first()
             )
