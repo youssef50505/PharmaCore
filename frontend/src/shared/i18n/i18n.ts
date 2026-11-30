@@ -27,6 +27,7 @@ const dict: Record<string, { en: string; ar: string }> = {
   nav_suppliers: { en: 'Suppliers & Purchasing', ar: 'الموردون والمشتريات' },
   nav_customers: { en: 'Customers & Patients', ar: 'العملاء والمرضى' },
   nav_ledger: { en: 'General Ledger', ar: 'دفتر الأستاذ' },
+  nav_controlled: { en: 'Controlled Drugs', ar: 'سجل المخدرة' },
   nav_finance: { en: 'Financial Management', ar: 'الإدارة المالية' },
   nav_employees: { en: 'Employees & Shifts', ar: 'الموظفون والورديات' },
   nav_reports: { en: 'Reports & Analytics', ar: 'التقارير والتحليلات' },
