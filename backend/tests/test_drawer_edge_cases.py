@@ -79,6 +79,9 @@ class DrawerEdgeCaseTests(unittest.TestCase):
         self.assertEqual(st, "completed")
 
     def test_staff_can_refund_a_sale_of_own_branch(self):
+        cur = self.c.get("/api/shifts/current", headers=self.h["pharmacist"]).json()
+        if cur.get("shift") is None:  # a refund pays money out of the drawer, so a shift must be open
+            self.assertEqual(self.c.post("/api/shifts/open", headers=self.h["pharmacist"], json={"opening_cash": 0}).status_code, 200)
         r = self.c.post(f"/api/sales/{self.sale_other}/refund", headers=self.h["pharmacist"])
         self.assertEqual(r.status_code, 200, r.text)
 
