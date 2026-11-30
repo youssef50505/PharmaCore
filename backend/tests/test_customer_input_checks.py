@@ -67,6 +67,17 @@ class CustomerInputTests(unittest.TestCase):
         self.assertEqual(self.c.get(f"/api/customers/{cid}/purchases", headers=self.h["assistant"]).status_code, 200)
         self.assertEqual(self.c.get("/api/customers/999999/purchases", headers=self.h["admin"]).status_code, 404)
 
+    def test_delivery_cannot_list_customers(self):
+        # The customers page is closed to the delivery role; the list carries phones, debts and totals.
+        r = self.c.get("/api/customers", headers=self.h["delivery"])
+        self.assertEqual((r.status_code, r.json().get("code")), (403, "customer_list_forbidden"), r.text)
+        self.assertEqual(self.c.get("/api/customers", headers=self.h["assistant"]).status_code, 200)
+
+    def test_delivery_cannot_sync_drivers(self):
+        r = self.c.post("/api/drivers/sync", headers=self.h["delivery"])
+        self.assertEqual((r.status_code, r.json().get("code")), (403, "driver_forbidden"), r.text)
+        self.assertEqual(self.c.post("/api/drivers/sync", headers=self.h["admin"]).status_code, 200)
+
     def test_delivery_cannot_create_customers_but_the_assistant_can(self):
         body = {"name_en": "By Role", "phone": "01055550009", "address": "Cairo"}
         r = self.c.post("/api/customers", headers=self.h["delivery"], json=body)

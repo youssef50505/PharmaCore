@@ -27,6 +27,9 @@ def customer_etag(c) -> str:
 
 
 def list_customers(db: Session, current_user: User, search: str, limit: Optional[int], offset: int) -> list:
+    if not has_role(current_user, "admin", "pharmacist", "cashier"):
+        raise ApiError(403, "customer_list_forbidden", "Your role cannot see the customers list.")
+
     """limit=None returns the whole list, which the POS picker filters client side."""
     # A request with no limit must not return the entire catalogue: it would OOM the server
     # and the client. Default to DEFAULT_LIMIT; the caller can pass limit up to the documented cap of MAX_LIMIT.
@@ -219,8 +222,10 @@ def _sync_delivery_staff(db: Session) -> None:
         db.commit()
 
 
-def sync_drivers(db: Session) -> list:
+def sync_drivers(db: Session, current_user: User) -> list:
     """Explicit refresh of the driver rows from the delivery staff. Kept off the GET so a read never writes."""
+    if not has_role(current_user, "admin", "pharmacist"):
+        raise ApiError(403, "driver_forbidden", "Only administrators or pharmacists can manage drivers.")
     _sync_delivery_staff(db)
     return list_drivers(db)
 

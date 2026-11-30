@@ -83,7 +83,7 @@ def list_drivers(db: Session = Depends(get_db), current_user: User = Depends(get
 
 @router.post("/api/drivers/sync")
 def sync_drivers(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return svc.sync_drivers(db)
+    return svc.sync_drivers(db, current_user)
 
 
 @router.post("/api/drivers")
