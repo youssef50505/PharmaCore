@@ -11,6 +11,7 @@ from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK, get_db
 from app.shared.dedupe import pg_serialize
 from app.shared import dedupe as _dd
+from app.modules.hr.payroll_lock import assert_months_open
 from app.modules.hr.advance_service import month_deductions  # noqa: F401  (kept importable from the router)
 from app.models import AdvanceInstallment, EmployeeAdvance, User
 from app.core.security import log_audit, require_roles
@@ -147,6 +148,7 @@ def skip_installment(advance_id: int, payload: SkipIn, request: Request, db: Ses
         adv = _load(db, advance_id)
         if adv.status != "active":
             raise ApiError(409, "advance_not_active", "Advance is not active.")
+        assert_months_open(db, [payload.period])
         inst = next((i for i in adv.schedule if i.period == payload.period and i.status in ("due", "skipped")), None)
         if not inst:
             raise ApiError(404, "advance_installment_not_found", "No installment in that month.")

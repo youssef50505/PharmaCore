@@ -15,6 +15,7 @@ from app.core.monthcheck import check_year_month
 from app.core.database import get_db
 from app.models import Leave, User
 from app.core.security import log_audit, require_capability
+from app.modules.hr.payroll_lock import assert_range_open
 
 router = APIRouter()
 
@@ -94,6 +95,7 @@ def create_leave(
         raise ApiError(404, "employee_not_found", "User not found.")
     if current_user.role != "admin" and target.branch_id != current_user.branch_id:
         raise ApiError(403, "branch_forbidden", "You can only record leave for your own branch.")
+    assert_range_open(db, payload.date_from, payload.date_to)
     overlap = (
         db.query(Leave)
         .filter(Leave.user_id == target.id, Leave.date_from <= payload.date_to, Leave.date_to >= payload.date_from)
@@ -129,6 +131,7 @@ def delete_leave(
         raise ApiError(404, "leave_not_found", "Leave not found.")
     if current_user.role != "admin" and l.branch_id != current_user.branch_id:
         raise ApiError(403, "branch_forbidden", "You can only remove leave from your own branch.")
+    assert_range_open(db, l.date_from, l.date_to)
     log_audit(db, "LEAVE_DELETED", "leave", str(l.id), f"Removed leave {l.kind} for user {l.user_id} {l.date_from}..{l.date_to}", user=current_user)
     db.delete(l)
     db.commit()

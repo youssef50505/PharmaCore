@@ -10,6 +10,7 @@ from app.core.monthcheck import check_year_month
 from app.schemas import AttendanceCorrection
 from app.core.security import log_audit
 from app.core.errors import ApiError
+from app.modules.hr.payroll_lock import assert_range_open
 
 
 UNCLOSED_CAP_HOURS = 12  # same cap the payroll report uses for a forgotten check-out on a past day
@@ -216,6 +217,7 @@ def correct_attendance(attendance_id: int, payload: AttendanceCorrection, db: Se
         raise ApiError(409, "attendance_managed_by_sessions", "attendance_managed_by_sessions: this row is mirrored from a work session. Correct the session instead (POST /api/sessions/{id}/correct).")
     if current_user.role != "admin" and a.branch_id != current_user.branch_id:
         raise ApiError(403, "branch_forbidden", "You can only correct attendance in your own branch.")
+    assert_range_open(db, a.work_date, a.work_date)
     new_in = clock.to_local_naive(payload.check_in) if payload.check_in is not None else a.check_in
     new_out = clock.to_local_naive(payload.check_out) if payload.check_out is not None else a.check_out
     if new_in is None:
