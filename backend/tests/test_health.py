@@ -31,6 +31,11 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(body["status"], "ok")
         self.assertEqual(body["database"], "ok")
 
+    def test_health_reports_the_real_app_version(self):
+        # The system string used to be hard-coded ("v1.0.1" while shipping 2.x); it must follow app.version.
+        body = self.client.get("/api/health").json()
+        self.assertEqual(body["system"], f"PharmaCore v{main_mod.app.version}")
+
     def test_health_db_failure_returns_503(self):
         class _Boom:
             def execute(self, *a, **k):

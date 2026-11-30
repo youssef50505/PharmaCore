@@ -226,8 +226,8 @@ def health():
     except Exception:
         return JSONResponse(
             status_code=503,
-            content={"status": "degraded", "database": "unreachable", "system": "PharmaCore v1.0.1"},
+            content={"status": "degraded", "database": "unreachable", "system": f"PharmaCore v{app.version}"},
         )
-    return {"status": "ok", "database": "ok", "system": "PharmaCore v1.0.1", "mode": "pharmacy-management-v1"}
+    return {"status": "ok", "database": "ok", "system": f"PharmaCore v{app.version}", "mode": "pharmacy-management-v1"}
 
 
