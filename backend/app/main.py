@@ -181,6 +181,9 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "same-origin")
+    if request.url.path.startswith("/api/"):
+        # pharmacy figures and staff data must never sit in a browser, proxy or CDN cache (shared PCs)
+        response.headers.setdefault("Cache-Control", "no-store")
     return response
 
 register_routers(app)
