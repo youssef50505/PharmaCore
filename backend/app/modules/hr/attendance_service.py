@@ -12,11 +12,23 @@ from app.core.security import log_audit
 from app.core.errors import ApiError
 
 
+UNCLOSED_CAP_HOURS = 12  # same cap the payroll report uses for a forgotten check-out on a past day
+OVERNIGHT_WINDOW_HOURS = 16  # an open check-in younger than this still belongs to the shift in progress
+
+
 def hours(a: Attendance) -> float:
-    """Worked hours of one attendance record. An open record counts until now."""
+    """Worked hours of one attendance record. An open record counts until now, except a forgotten
+    check-out on a past day: it is capped at 12 hours, as in the payroll report, so the list and
+    "my hours" never show days of work that nobody did."""
     if not a.check_in:
         return 0.0
-    end = a.check_out or clock.now()
+    now = clock.now()
+    if a.check_out:
+        end = a.check_out
+    elif a.work_date >= now.date():
+        end = now
+    else:
+        end = min(now, a.check_in + timedelta(hours=UNCLOSED_CAP_HOURS))
     return round(max((end - a.check_in).total_seconds(), 0) / 3600, 2)
 
 
@@ -77,7 +89,7 @@ def sweep_auto_checkout(db: Session) -> int:
             end_dt = datetime.combine(a.work_date, time(23, 59))
         if now < end_dt + timedelta(minutes=grace_min):
             continue  # still inside the shift or its grace period
-        a.check_out = end_dt
+        a.check_out = max(end_dt, a.check_in)  # checked in after the shift ended: never close before the check-in
         a.notes = ((a.notes + " ") if a.notes else "") + "(auto checkout)"
         log_audit(
             db,
@@ -152,6 +164,20 @@ def toggle_my_attendance(db: Session, current_user: User):
     )
     now = clock.now()
     if not rec:
+        # A night shift: yesterday's record is still open, so this tap is the check-out, not a new check-in.
+        overnight = (
+            db.query(Attendance)
+            .filter(Attendance.user_id == current_user.id, Attendance.work_date == today - timedelta(days=1),
+                    Attendance.check_in.isnot(None), Attendance.check_out.is_(None),
+                    Attendance.check_in >= now - timedelta(hours=OVERNIGHT_WINDOW_HOURS))
+            .order_by(Attendance.id.desc()).first()
+        )
+        if overnight is not None:
+            overnight.check_out = now
+            log_audit(db, "ATTENDANCE_CHECKED_OUT", "user", str(current_user.id),
+                      f"{current_user.username} checked_out at {now:%H:%M} (night shift from {overnight.work_date})", user=current_user)
+            db.commit()
+            return {"action": "checked_out", "timestamp": now.isoformat()}
         branch_id = current_user.branch_id
         if not branch_id:
             row = db.query(Branch.id).first()
