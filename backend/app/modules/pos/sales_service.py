@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.modules.platform import seed as seed_mod
+from app.modules.pos.shift_lifecycle import open_shift_for
 from app.core.database import WRITE_LOCK
 from app.models import (
     Branch,
@@ -171,15 +172,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
 
         # Serialize against shift close: a sale must belong to an open drawer lifecycle.
         # PostgreSQL locks the open shift row; SQLite's process-wide WRITE_LOCK protects the
-        # single-process desktop deployment.
-        open_shift = (
-            db.query(Shift)
-            .filter(Shift.branch_id == payload.branch_id, Shift.status == "open")
-            .with_for_update()
-            .first()
-        )
-        if not open_shift:
-            raise ApiError(409, "shift_required", "Open a shift for this branch before recording a sale.")
+        # single-process desktop deployment. A branch with several drawers gives the one this cashier works in.
+        open_shift = open_shift_for(db, payload.branch_id, current_user, lock=True)
 
         settings = get_settings_dict(db)
         pricing_policy = settings.get("pricing_policy", "default_price")
@@ -351,6 +345,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             idempotency_key=idem_key,
             wallet_fee=money_float(wallet_fee),
             branch_id=payload.branch_id,
+            shift_id=open_shift.id,
             customer_id=customer.id if customer else None,
             cashier_id=current_user.id,
             subtotal=money_float(net_subtotal),
@@ -601,7 +596,7 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
         if owner and not in_own_branch(current_user, owner[0]):
             raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's invoice is not visible to staff
         if owner:
-            returns_service.require_open_shift(db, owner[0])
+            returns_service.require_open_shift(db, owner[0], current_user)
         if db.query(SaleClaim.id).filter(SaleClaim.sale_id == sale_id).first():
             raise ApiError(400, "insured_sale_use_returns", "This invoice is billed to an insurer. Use a return so the company share is reversed too.")
         if db.query(SaleReturn.id).filter(SaleReturn.sale_id == sale_id).first():

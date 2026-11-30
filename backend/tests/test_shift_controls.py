@@ -103,7 +103,8 @@ class ShiftControlTests(unittest.TestCase):
         db = SessionLocal()
         try:
             other = db.query(Branch).filter(Branch.id != self.branch).first()
-            db.query(Shift).update({"branch_id": other.id})  # pretend the open shift is elsewhere so the branch rule is not the blocker
+            # pretend the open shift is elsewhere and on no drawer, so the drawer rule is not the blocker either
+            db.query(Shift).update({"branch_id": other.id, "register_id": None})
             db.commit()
         finally:
             db.close()

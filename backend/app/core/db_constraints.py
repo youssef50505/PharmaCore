@@ -1,6 +1,7 @@
 """Database-level guards that back up the application checks (advisory locks and WRITE_LOCK stay the first line).
 
-1. shifts: at most one open shift per branch (partial unique index; PostgreSQL and SQLite).
+1. shifts: at most one open shift per register, and (for rows written without a register) at most one open
+   shift per branch (partial unique indexes; PostgreSQL and SQLite).
 2. rota_entries (PostgreSQL 14+ only): no two slots of one employee overlap, with the week wrapping around
    (Sunday night into Monday) exactly like the application's overlap check. SQLite keeps the application check.
 
@@ -9,6 +10,7 @@ Used by the models (fresh installs through create_all) and by the Alembic revisi
 import re
 
 SHIFT_INDEX = "uq_shifts_one_open_per_branch"
+REGISTER_SHIFT_INDEX = "uq_shifts_one_open_per_register"
 ROTA_CONSTRAINT = "ex_rota_no_overlap_per_user"
 
 WEEK = 10080  # minutes in a week

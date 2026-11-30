@@ -62,8 +62,14 @@ def _settled_with_due(db: Session) -> list[int]:
 
 
 def _two_open_shifts(db: Session) -> list[int]:
-    rows = db.query(Shift.branch_id).filter(Shift.status == "open").group_by(Shift.branch_id).having(func.count(Shift.id) > 1).all()
+    """One drawer can only have one open shift. A branch may run several drawers at once, so the branch is not the unit."""
+    rows = (db.query(Shift.register_id).filter(Shift.status == "open", Shift.register_id.isnot(None))
+            .group_by(Shift.register_id).having(func.count(Shift.id) > 1).all())
     return sorted(r[0] for r in rows)
+
+
+def _open_shifts_without_register(db: Session) -> list[int]:
+    return _ids(db, Shift.id, Shift.status == "open", Shift.register_id.is_(None))
 
 
 def run_checks(db: Session) -> list[dict]:
@@ -85,7 +91,8 @@ def run_checks(db: Session) -> list[dict]:
          _ids(db, Shift.id, Shift.status == "open", Shift.closed_at.isnot(None))),
         ("shifts_in_future", "error", "Shifts that opened in the future", "شفتات بدأت في المستقبل", _ids(db, Shift.id, Shift.opened_at > clock.now() + timedelta(hours=1))),
         ("shifts_open_over_a_day", "warning", "Shifts open for more than 24 hours", "شفتات مفتوحة من أكتر من 24 ساعة", _ids(db, Shift.id, Shift.status == "open", Shift.opened_at < day_ago)),
-        ("branches_with_two_open_shifts", "error", "Branches with two open shifts at once", "فروع فيها شفتين مفتوحين", _two_open_shifts(db)),
+        ("registers_with_two_open_shifts", "error", "Drawers with two open shifts at once", "درج فيه شفتين مفتوحين", _two_open_shifts(db)),
+        ("open_shifts_without_register", "warning", "Open shifts not tied to a cash drawer", "شفتات مفتوحة مش مربوطة بدرج", _open_shifts_without_register(db)),
         ("shifts_negative_cash", "error", "Shifts with negative opening or counted cash", "شفتات بنقدية بالسالب",
          _ids(db, Shift.id, or_(Shift.opening_cash < 0, Shift.counted_cash < 0))),
         ("shift_members_orphan", "error", "Shift members of a missing shift or employee", "أعضاء شفت لشفت أو موظف غير موجود",

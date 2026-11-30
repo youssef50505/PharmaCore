@@ -66,6 +66,7 @@ class Sale(Base):
     idempotency_key = Column(String(120), unique=True, nullable=True, index=True)
     wallet_fee = Column(Money, default=0.0)  # fee added when paying by Vodafone/Orange Cash
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    shift_id = Column(Integer, nullable=True, index=True)  # the drawer that took the money (NULL on rows written before registers)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
     cashier_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)  # work session (shared device) that made the sale
@@ -123,6 +124,7 @@ class CustomerPayment(Base):
     id = Column(Integer, primary_key=True, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    shift_id = Column(Integer, nullable=True, index=True)  # the drawer that took the money (NULL on older rows)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     amount = Column(Money, nullable=False)
     method = Column(String(40), nullable=False, default="cash")  # cash, card, instapay, wallet
@@ -181,6 +183,7 @@ class SaleReturn(Base):
     id = Column(Integer, primary_key=True, index=True)
     sale_id = Column(Integer, ForeignKey("sales.id"), nullable=True, index=True)  # empty for a stand-alone return invoice
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    shift_id = Column(Integer, nullable=True, index=True)  # the drawer the money went back out of (NULL on older rows)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     refund_method = Column(String(40), default="cash")  # how the money went back (same as the sale payment)
     refund_amount = Column(Money, default=0.0)

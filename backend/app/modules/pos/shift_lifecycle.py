@@ -19,7 +19,7 @@ from app.core.permissions import (
 )
 from app.core.security import log_audit
 from app.models import (
-    CashOutRequest, Shift, ShiftCorrection, ShiftHandover,
+    CashOutRequest, Register, Shift, ShiftCorrection, ShiftHandover,
     ShiftMember, User, WorkSession,
 )
 from app.modules.auth.sessions import close_session, shared_mode_on
@@ -30,6 +30,96 @@ from app.modules.pos.shift_read_model import (
 )
 from app.modules.pos.schemas import ShiftCorrectionIn
 from app.schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
+
+def branch_registers(db: Session, branch_id: int, active_only: bool = False) -> list:
+    q = db.query(Register).filter(Register.branch_id == branch_id)
+    if active_only:
+        q = q.filter(Register.is_active == True)  # noqa: E712
+    return q.order_by(Register.id).all()
+
+
+def default_register(db: Session, branch_id: int):
+    """The drawer a branch uses when the caller does not name one. A branch that never added a register gets
+    a "Main" one on first use, so a single-drawer shop never notices registers exist."""
+    regs = branch_registers(db, branch_id, active_only=True)
+    if regs:
+        return regs[0] if len(regs) == 1 else None
+    reg = Register(branch_id=branch_id, name="Main", is_active=True)
+    db.add(reg)
+    db.flush()
+    return reg
+
+
+def resolve_register(db: Session, branch_id: int, register_id):
+    """Which drawer the caller means: the one they named, or the branch's only one. A branch that runs several
+    drawers has to say which one."""
+    if register_id:
+        reg = db.query(Register).filter(Register.id == register_id, Register.branch_id == branch_id).first()
+        if not reg:
+            raise ApiError(404, "register_not_found", "No such drawer in this branch.")
+        if not reg.is_active:
+            raise ApiError(400, "register_inactive", "This drawer is deactivated.")
+        return reg
+    reg = default_register(db, branch_id)
+    if reg is None:
+        raise ApiError(400, "register_required", "This branch has more than one drawer. Choose the drawer for this shift.")
+    return reg
+
+
+def open_shift_for(db: Session, branch_id: int, current_user: User, lock: bool = False):
+    """The open drawer a sale, return or payment belongs to.
+
+    One drawer open in the branch: that one, exactly as before. Several: the drawer this user is working in
+    (a person cannot be in two open shifts at once). Nobody to attribute it to means the caller has to pick.
+    """
+    q = db.query(Shift).filter(Shift.branch_id == branch_id, Shift.status == "open")
+    if lock:
+        q = q.with_for_update()
+    rows = q.order_by(Shift.id).all()
+    if not rows:
+        raise ApiError(409, "shift_required", "Open a shift for this branch before recording a sale.")
+    if len(rows) == 1:
+        return rows[0]
+    mine = [s for s in rows if any(m.user_id == current_user.id for m in s.members)]
+    if len(mine) == 1:
+        return mine[0]
+    raise ApiError(409, "shift_ambiguous",
+                   "More than one drawer is open in this branch. Work from a drawer you are a member of, or close one.")
+
+
+def list_registers(db: Session, current_user: User, branch_id: Optional[int]) -> list:
+    """The drawers of a branch with the shift open on each one. A branch that never added one gets "Main"."""
+    bid = resolve_branch(current_user, branch_id, db)
+    if not branch_registers(db, bid):
+        default_register(db, bid)
+        db.commit()
+    out = []
+    for reg in branch_registers(db, bid):
+        open_row = db.query(Shift.id).filter(Shift.register_id == reg.id, Shift.status == "open").first()
+        out.append({"id": reg.id, "branch_id": reg.branch_id, "name": reg.name, "is_active": bool(reg.is_active),
+                    "open_shift_id": open_row[0] if open_row else None})
+    return out
+
+
+def create_register(db: Session, current_user: User, payload) -> dict:
+    """Owner only: add a drawer to a branch (two counters, a second window). Nothing changes for a branch that
+    keeps one drawer."""
+    if not is_owner(current_user):
+        raise ApiError(403, "register_forbidden", "Only the owner can add a cash drawer.")
+    bid = resolve_branch(current_user, payload.branch_id, db)
+    name = (payload.name or "").strip()
+    if len(name) < 1:
+        raise ApiError(400, "register_name_required", "Give the drawer a name.")
+    if db.query(Register).filter(Register.branch_id == bid, Register.name == name).first():
+        raise ApiError(409, "register_name_taken", f"A drawer called {name} already exists in this branch.")
+    reg = Register(branch_id=bid, name=name[:60], is_active=True)
+    db.add(reg)
+    log_audit(db, "REGISTER_CREATED", "register", str(reg.id or ""), f"Drawer {reg.name}", user=current_user)
+    db.commit()
+    db.refresh(reg)
+    return {"id": reg.id, "branch_id": reg.branch_id, "name": reg.name, "is_active": bool(reg.is_active),
+            "open_shift_id": None}
+
 
 def closed_view(db, shift, current_user, ended, fig=None):
     fig = fig or shift_figures(db, shift)
@@ -55,12 +145,21 @@ def correction_out(c: ShiftCorrection) -> dict:
 
 def current_shift(db: Session, current_user: User, branch_id: Optional[int]):
     bid = resolve_branch(current_user, branch_id, db)
-    shift = (
-        db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer), joinedload(Shift.members).joinedload(ShiftMember.user))
-        .filter(Shift.branch_id == bid, Shift.status == "open").first()
+    rows = (
+        db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.register), joinedload(Shift.opener),
+                                joinedload(Shift.closer), joinedload(Shift.members).joinedload(ShiftMember.user))
+        .filter(Shift.branch_id == bid, Shift.status == "open").order_by(Shift.id).all()
     )
+    mine = [s for s in rows if any(m.user_id == current_user.id for m in s.members)]
+    shift = mine[0] if len(mine) == 1 else (rows[0] if len(rows) == 1 else None)
     return {"branch_id": bid, "shift": shift_out(db, shift, current_user) if shift else None,
-            "can_open": can_close_shift(current_user)}
+            "can_open": can_close_shift(current_user),
+            "registers": [{"id": r.id, "name": r.name, "is_active": bool(r.is_active)} for r in branch_registers(db, bid)],
+            "open_shifts": [{"id": s.id, "register_id": s.register_id,
+                             "register_name": s.register.name if s.register else "",
+                             "opened_by": person_name(s.opener),
+                             "opened_at": s.opened_at.isoformat() if s.opened_at else None}
+                            for s in rows]}
 
 
 def open_shift(db: Session, current_user: User, payload: ShiftOpen):
@@ -71,8 +170,9 @@ def open_shift(db: Session, current_user: User, payload: ShiftOpen):
         # WRITE_LOCK only covers one process; on PostgreSQL with several workers two opens could both pass the
         # "no open shift" check, so serialize per branch with a transaction-scoped advisory lock too.
         pg_serialize(db, f"shift-open:{bid}")
-        if db.query(Shift.id).filter(Shift.branch_id == bid, Shift.status == "open").first():
-            raise ApiError(400, "shift_already_open", "This branch already has an open shift.")
+        register = resolve_register(db, bid, payload.register_id)
+        if db.query(Shift.id).filter(Shift.register_id == register.id, Shift.status == "open").first():
+            raise ApiError(400, "shift_already_open", f"The drawer {register.name} already has an open shift.")
         member_ids = list(dict.fromkeys([current_user.id] + list(payload.member_ids)))
         staff = db.query(User).filter(User.id.in_(member_ids)).all()
         if len(staff) != len(member_ids):
@@ -89,12 +189,14 @@ def open_shift(db: Session, current_user: User, payload: ShiftOpen):
         if busy:
             who = db.query(User).filter(User.id == busy[0].user_id).first()
             raise ApiError(400, "staff_in_open_shift", f"{who.username} is already in an open shift.")
-        shift = Shift(branch_id=bid, opened_by=current_user.id, opened_session_id=current_session_id(), opened_at=clock.now(),
+        shift = Shift(branch_id=bid, register_id=register.id, opened_by=current_user.id,
+                      opened_session_id=current_session_id(), opened_at=clock.now(),
                       opening_cash=money_float(D(payload.opening_cash)), status="open")
         shift.members = [ShiftMember(user_id=u.id, is_responsible=(u.id == current_user.id)) for u in staff]
         db.add(shift)
         db.flush()
-        log_audit(db, "SHIFT_OPENED", "shift", str(shift.id), f"Opening cash {shift.opening_cash:.2f}, staff {len(shift.members)}", user=current_user)
+        log_audit(db, "SHIFT_OPENED", "shift", str(shift.id),
+                  f"Drawer {register.name}, opening cash {shift.opening_cash:.2f}, staff {len(shift.members)}", user=current_user)
         db.commit()
     db.refresh(shift)
     return shift_out(db, shift, current_user)
@@ -240,7 +342,8 @@ def add_shift_correction(db: Session, current_user: User, shift_id: int, payload
 
 
 def list_shifts(db: Session, current_user: User, branch_id: Optional[int], limit: int):
-    q = db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer), joinedload(Shift.members).joinedload(ShiftMember.user))
+    q = db.query(Shift).options(joinedload(Shift.branch), joinedload(Shift.register), joinedload(Shift.opener),
+                                joinedload(Shift.closer), joinedload(Shift.members).joinedload(ShiftMember.user))
     if not is_owner(current_user) and current_user.branch_id:
         q = q.filter(Shift.branch_id == current_user.branch_id)
     elif branch_id:
@@ -260,8 +363,11 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
         pg_serialize(db, f"shift-open:{shift.branch_id}")  # same key as open_shift: a reopen races an open of the same branch
         if shift.status != "closed":
             raise ApiError(400, "shift_not_closed", "This shift is not closed.")
-        if db.query(Shift.id).filter(Shift.branch_id == shift.branch_id, Shift.status == "open").first():
-            raise ApiError(400, "shift_already_open", "Another shift is open in this branch. Close it first.")
+        busy_drawer = db.query(Shift.id).filter(Shift.status == "open", Shift.id != shift.id)
+        busy_drawer = busy_drawer.filter(Shift.register_id == shift.register_id) if shift.register_id \
+            else busy_drawer.filter(Shift.branch_id == shift.branch_id)
+        if busy_drawer.first():
+            raise ApiError(400, "shift_already_open", "Another shift is open on this drawer. Close it first.")
         busy = (
             db.query(ShiftMember).join(Shift, Shift.id == ShiftMember.shift_id)
             .filter(Shift.status == "open", ShiftMember.user_id.in_([m.user_id for m in shift.members] or [0])).first()

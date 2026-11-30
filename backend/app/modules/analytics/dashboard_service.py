@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
 from app.modules.finance.accounting import cashier_effects, sale_effects, totals
 from app.modules.platform.alerts import visible_notifications
+from app.modules.pos.shift_read_model import drawer_condition
 from app.models import (
     Medicine,
     MedicineBatch,
@@ -158,12 +159,7 @@ def shift_results(db: Session, current_user: User, limit: int = 7) -> list:
         end = s.closed_at or clock.now()
         cnt, total_amt = (
             db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
-            .filter(
-                Sale.status == "completed",
-                Sale.branch_id == s.branch_id,
-                Sale.created_at >= s.opened_at,
-                Sale.created_at <= end,
-            )
+            .filter(Sale.status == "completed", drawer_condition(Sale, s, s.opened_at, end))
             .one()
         )
         out.append(
@@ -207,7 +203,7 @@ def my_shift_dashboard(db: Session, current_user: User, period: str) -> dict:
     today_start = datetime.combine(today, datetime.min.time())
     shifts = db.query(Shift).filter(Shift.id.in_(own_shift_ids(db, current_user) or [0])).all()
     windows = [
-        and_(Sale.branch_id == s.branch_id, Sale.created_at >= s.opened_at, Sale.created_at <= (s.closed_at or clock.now()))
+        drawer_condition(Sale, s, s.opened_at, s.closed_at or clock.now())
         for s in shifts if s.opened_at
     ]
     sales_q = db.query(Sale).filter(Sale.status == "completed", or_(*windows) if windows else false())

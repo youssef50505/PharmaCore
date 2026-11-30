@@ -29,16 +29,22 @@ from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import D, money_float, money_round, restore_tablets, tablets_per_box
 from app.modules.pos import insurance_service
+from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import cash_out_threshold, credit_debt_part
 
 # admin, shift manager (counts as pharmacist), pharmacist and assistant (counts as cashier)
 RETURN_ROLES = ["admin", "pharmacist", "cashier"]
 
 
-def require_open_shift(db: Session, branch_id: int) -> None:
-    """Money handed back comes out of a drawer, so a refund or return needs an open shift in the branch, like a sale does."""
-    if not db.query(Shift.id).filter(Shift.branch_id == branch_id, Shift.status == "open").first():
-        raise ApiError(409, "shift_required", "Open a shift for this branch before recording a refund or return.")
+def require_open_shift(db: Session, branch_id: int, current_user: User):
+    """Money handed back comes out of a drawer, so a refund or return needs an open shift, like a sale does.
+    A branch with several drawers gives the one this user works in."""
+    try:
+        return open_shift_for(db, branch_id, current_user)
+    except ApiError as exc:
+        if exc.code == "shift_required":
+            raise ApiError(409, "shift_required", "Open a shift for this branch before recording a refund or return.")
+        raise
 
 
 def returned_so_far(db: Session, sale_item_id: int) -> tuple:
@@ -163,7 +169,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's invoice is not visible to staff
         if sale.status != "completed":
             raise ApiError(400, "sale_not_completed", "Only completed sales can have returns.")
-        require_open_shift(db, sale.branch_id)
+        refund_shift = require_open_shift(db, sale.branch_id, current_user)
 
         wanted: dict = {}
         for line in payload.items:
@@ -176,6 +182,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         ret = SaleReturn(
             sale_id=sale.id,
             branch_id=sale.branch_id,
+            shift_id=refund_shift.id,
             user_id=current_user.id,
             refund_method=sale.payment_method or "cash",
             refund_amount=money_float(refund_total),
@@ -316,7 +323,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
     can_set_price = has_role(current_user, "admin", "pharmacist")
 
     with WRITE_LOCK:
-        require_open_shift(db, branch_id)
+        refund_shift = require_open_shift(db, branch_id, current_user)
         # Serialize return allowance checks per medicine across workers, not only threads
         # inside one process. The lock is held until the transaction commits or rolls back.
         medicine_ids = sorted({line.medicine_id for line in payload.items})
@@ -407,7 +414,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 f"Returns above {approval_threshold:.2f} EGP must be completed by the owner.",
             )
         ret = SaleReturn(
-            sale_id=None, branch_id=branch_id, user_id=current_user.id, refund_method=method,
+            sale_id=None, branch_id=branch_id, shift_id=refund_shift.id, user_id=current_user.id, refund_method=method,
             refund_amount=money_float(total), reason=(payload.reason or "")[:255],
         )
         db.add(ret)

@@ -10,6 +10,7 @@ from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import in_own_branch, log_audit
 from app.models import AuditLog, Customer, CustomerPayment, Sale, SaleReturn, Shift, User
+from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
 from app.shared.services import D, money_float, money_round
 
@@ -52,15 +53,21 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
         c = db.query(Customer).filter(Customer.id == customer_id).with_for_update().first()
         if not c:
             raise ApiError(404, "customer_not_found", "Customer not found.")
-        if payload.method == "cash" and not db.query(Shift.id).filter(Shift.branch_id == payload.branch_id, Shift.status == "open").first():
-            raise ApiError(409, "shift_required", "Open a shift for this branch before taking a cash payment.")
+        drawer = None
+        if payload.method == "cash":
+            drawer = open_shift_for(db, payload.branch_id, user)  # cash goes into a drawer, so one has to be open
+        else:
+            # card and wallet money never touches the drawer; tag the shift only when the branch has exactly one open
+            open_rows = db.query(Shift).filter(Shift.branch_id == payload.branch_id, Shift.status == "open").limit(2).all()
+            drawer = open_rows[0] if len(open_rows) == 1 else None
         amount = money_round(D(payload.amount))
         debt = D(c.debt_balance)
         if amount > debt:
             raise ApiError(400, "payment_exceeds_debt", f"The customer owes {money_float(debt):.2f}; cannot take more.")
         c.debt_balance = money_float(debt - amount)
-        p = CustomerPayment(customer_id=c.id, branch_id=payload.branch_id, user_id=user.id, amount=money_float(amount),
-                            method=payload.method, note=payload.note.strip(), idempotency_key=key)
+        p = CustomerPayment(customer_id=c.id, branch_id=payload.branch_id, shift_id=drawer.id if drawer else None,
+                            user_id=user.id, amount=money_float(amount), method=payload.method,
+                            note=payload.note.strip(), idempotency_key=key)
         db.add(p)
         db.flush()
         log_audit(db, "CUSTOMER_DEBT_PAYMENT", "customer", str(c.id), f"{money_float(amount):.2f} EGP by {payload.method}", user=user)

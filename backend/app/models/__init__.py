@@ -56,6 +56,7 @@ from app.models.finance_shifts import (
     CashOutRequest,
     Expense,
     OpeningBalance,
+    Register,
     Shift,
     ShiftCorrection,
     ShiftHandover,
