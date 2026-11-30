@@ -38,6 +38,23 @@ class MonthBucketTests(unittest.TestCase):
             engine.dispose()
         self.assertEqual(labels, ["Oct 2026", "Nov 2026", "Dec 2026", "Jan 2027", "Feb 2027", "Mar 2027"])
 
+    def test_every_bucket_carries_an_iso_start_date_for_localised_axis_labels(self):
+        """TC-DASH-AR-01: the UI draws axis labels from `date` in the user's language."""
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            for period, n in (("daily", 14), ("weekly", 6), ("monthly", 6)):
+                rows = sales_chart(db.query(Sale), date(2027, 3, 31), period)
+                self.assertEqual(len(rows), n)
+                for r in rows:
+                    date.fromisoformat(r["date"])
+            monthly = sales_chart(db.query(Sale), date(2027, 3, 31), "monthly")
+            self.assertEqual(monthly[-1]["date"], "2027-03-01")
+        finally:
+            db.close()
+            engine.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()

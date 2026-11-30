@@ -100,6 +100,7 @@ def sales_chart(sales_q, today: date, period: str, with_profit: bool = True, db:
             d = today - timedelta(days=i)
             row = bucket(d, d)
             row["label"] = d.strftime("%b %d")
+            row["date"] = d.isoformat()
             chart_data.append(row)
     elif period == "weekly":
         for w in range(5, -1, -1):
@@ -107,12 +108,14 @@ def sales_chart(sales_q, today: date, period: str, with_profit: bool = True, db:
             start_d = end_d - timedelta(days=6)
             row = bucket(start_d, end_d)
             row["label"] = f"{start_d.strftime('%b %d')}"
+            row["date"] = start_d.isoformat()
             chart_data.append(row)
     else:
         for m_start in month_starts(today):
             next_m = (m_start + timedelta(days=32)).replace(day=1)
             row = bucket(m_start, next_m - timedelta(days=1))
             row["label"] = m_start.strftime("%b %Y")
+            row["date"] = m_start.isoformat()
             chart_data.append(row)
     # keep the original key order: label first, then sales/transactions[/profit]
     return [{"label": r.pop("label"), **r} for r in chart_data]

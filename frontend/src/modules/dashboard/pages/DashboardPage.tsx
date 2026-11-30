@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { formatDate, formatDayMonth, formatNum, type Lang } from '@/shared/i18n/i18n';
 import { formatHoursMin, formatTime } from '@/shared/i18n/dateFormat';
 import {
   TrendingUp,
@@ -27,9 +27,18 @@ import { OwnerKpiPanel } from '@/modules/dashboard/components/OwnerKpiPanel';
 import { LoadError } from '@/shared/ui/LoadError';
 import { FirstStepsChecklist } from '@/modules/dashboard/components/FirstStepsChecklist';
 
+const TICK = { fontSize: 11, fill: '#64748b' };
+
+// The API labels buckets in English ('Nov 18'); draw them from the bucket date in the UI language.
+function chartLabel(r: any, period: string, lang: Lang) {
+  if (!r?.date) return r?.label;
+  return (period === 'monthly' ? formatDate : formatDayMonth)(r.date, lang);
+}
+
 export const DashboardPage: React.FC = () => {
   const { user, lang, t, pick, money, selectedBranchId, setPage } = useApp();
   const role = user?.role || '';
+  const N = (v: number | undefined | null) => formatNum(v, lang);
   const [period, setPeriod] = useState<'daily' | 'weekly' | 'monthly'>('daily');
   const [data, setData] = useState<any>(null);
   const [hoursData, setHoursData] = useState<any>(null);
@@ -74,6 +83,21 @@ export const DashboardPage: React.FC = () => {
     );
   }
 
+  const periodToggle = (
+      <div className="inline-flex rounded-xl bg-slate-100 p-1">
+        {(['daily', 'weekly', 'monthly'] as const).map((p) => (
+          <button
+            key={p}
+            onClick={() => setPeriod(p)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              period === p ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {t(p)}
+          </button>
+        ))}
+      </div>
+  );
   const retry = () => { setErr(''); setTick((t) => t + 1); };
   if (err && !data && !hoursData) {
     return <LoadError onRetry={retry} />;
@@ -95,6 +119,18 @@ export const DashboardPage: React.FC = () => {
   };
 
 
+  const txRows = (data?.recent_transactions || []).map((tx: any) => (
+                  <tr key={tx.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 font-mono text-xs font-bold text-teal-700">{tx.invoice_number}</td>
+                    <td className="px-4 py-3 text-xs font-medium text-slate-700">{pick(tx.customer_name, tx.customer_name_ar)}</td>
+                    <td className="px-4 py-3">
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 uppercase">{pmLabel(tx.payment_method)}</span>
+                    </td>
+                    <td className="px-4 py-3 text-end font-bold text-slate-900">{money(tx.total_amount)}</td>
+                    <td className="px-4 py-3 text-end text-xs text-slate-500">{formatDate(tx.created_at, lang)}</td>
+                  </tr>
+                ));
+
   // Delivery dashboard: his own working hours.
   if (role === 'delivery') {
     const h = hoursData || {};
@@ -108,7 +144,7 @@ export const DashboardPage: React.FC = () => {
           </div>
           <div className="bg-white rounded-2xl border border-slate-200 p-5">
             <div className="text-xs font-semibold text-slate-500 mb-2">{t('daysWorked')}</div>
-            <div className="text-2xl font-extrabold text-slate-900">{formatNum(h.days_worked, lang)}</div>
+            <div className="text-2xl font-extrabold text-slate-900">{N(h.days_worked)}</div>
           </div>
           <div className={`rounded-2xl border p-5 ${h.checked_in_now ? 'border-emerald-200 bg-emerald-50/70' : 'border-slate-200 bg-white'}`}>
             <div className="text-xs font-semibold text-slate-500 mb-2">{t('myAttendance')}</div>
@@ -153,7 +189,6 @@ export const DashboardPage: React.FC = () => {
 
   // Counter roles (pharmacist / assistant / cashier): their own sales only.
   if (data?.role_view === 'sales') {
-    const kpis = data?.kpis || {};
     return (
       <div className="space-y-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -169,30 +204,18 @@ export const DashboardPage: React.FC = () => {
               <span className="text-xs font-semibold text-slate-500">{t('myTransactionsToday')}</span>
               <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-sky-50 text-sky-700"><Receipt className="w-4 h-4" /></div>
             </div>
-            <div className="text-2xl font-extrabold text-slate-900">{formatNum(Math.max(0, kpis.transactions_today), lang)}</div>
+            <div className="text-2xl font-extrabold text-slate-900">{N(Math.max(0, kpis.transactions_today))}</div>
           </button>
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <h3 className="font-bold text-slate-900">{t('mySalesOverview')}</h3>
-            <div className="inline-flex rounded-xl bg-slate-100 p-1">
-              {(['daily', 'weekly', 'monthly'] as const).map((p) => (
-                <button
-                  key={p}
-                  onClick={() => setPeriod(p)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    period === p ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {t(p)}
-                </button>
-              ))}
-            </div>
+            {periodToggle}
           </div>
           <div className="h-64 w-full" dir="ltr">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data?.sales_chart || []}>
+              <AreaChart data={(data?.sales_chart || []).map((r: any) => ({ ...r, label: chartLabel(r, period, lang) }))}>
                 <defs>
                   <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#0d9488" stopOpacity={0.28} />
@@ -200,8 +223,8 @@ export const DashboardPage: React.FC = () => {
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
+                <XAxis dataKey="label" tick={TICK} />
+                <YAxis tick={TICK} />
                 <Tooltip />
                 <Area type="monotone" dataKey="sales" name="Sales (EGP)" stroke="#0d9488" strokeWidth={2.5} fill="url(#salesFill)" />
               </AreaChart>
@@ -228,17 +251,7 @@ export const DashboardPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {(data?.recent_transactions || []).map((tx: any) => (
-                  <tr key={tx.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono text-xs font-bold text-teal-700">{tx.invoice_number}</td>
-                    <td className="px-4 py-3 text-xs font-medium text-slate-700">{pick(tx.customer_name, tx.customer_name_ar)}</td>
-                    <td className="px-4 py-3">
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 uppercase">{pmLabel(tx.payment_method)}</span>
-                    </td>
-                    <td className="px-4 py-3 text-end font-bold text-slate-900">{money(tx.total_amount)}</td>
-                    <td className="px-4 py-3 text-end text-xs text-slate-500">{formatDate(tx.created_at, lang)}</td>
-                  </tr>
-                ))}
+                {txRows}
                 {(!data?.recent_transactions || data.recent_transactions.length === 0) && (
                   <tr><td colSpan={5} className="px-4 py-6 text-center text-xs text-slate-400">{t('noSalesYet')}</td></tr>
                 )}
@@ -269,14 +282,14 @@ export const DashboardPage: React.FC = () => {
         }]),
     {
       label: t('transactionsToday'),
-      value: formatNum(Math.max(0, kpis.transactions_today), lang),
+      value: N(Math.max(0, kpis.transactions_today)),
       icon: Receipt,
       accent: 'bg-sky-50 text-sky-700',
       onClick: () => setPage('pos'),
     },
     {
       label: t('medicinesInStock'),
-      value: `${formatNum(kpis.total_medicines, lang)} / ${formatNum(kpis.total_stock_units, lang)}`,
+      value: `${N(kpis.total_medicines)} / ${N(kpis.total_stock_units)}`,
       icon: Pill,
       accent: 'bg-indigo-50 text-indigo-700',
       onClick: () => setPage('medicines'),
@@ -286,21 +299,21 @@ export const DashboardPage: React.FC = () => {
   const alertCards = [
     {
       label: t('lowStockAlerts'),
-      value: formatNum(kpis.low_stock_count, lang),
+      value: N(kpis.low_stock_count),
       icon: AlertTriangle,
       tone: 'border-amber-200 bg-amber-50/70 text-amber-800',
       onClick: () => setPage('inventory'),
     },
     {
       label: t('expiredNearExpiry'),
-      value: `${formatNum(kpis.expired_batches_count, lang)} / ${formatNum(kpis.near_expiry_batches_count, lang)}`,
+      value: `${N(kpis.expired_batches_count)} / ${N(kpis.near_expiry_batches_count)}`,
       icon: CalendarX2,
       tone: 'border-rose-200 bg-rose-50/70 text-rose-800',
       onClick: () => setPage('expirations'),
     },
     {
       label: t('pendingOrders'),
-      value: formatNum(kpis.pending_orders, lang),
+      value: N(kpis.pending_orders),
       icon: ClipboardList,
       tone: 'border-blue-200 bg-blue-50/70 text-blue-800',
       onClick: () => setPage('suppliers'),
@@ -400,7 +413,7 @@ export const DashboardPage: React.FC = () => {
                         {s.status === 'open' ? t('openNow') : t('closedState')}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{formatNum(s.transactions, lang)}</td>
+                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{N(s.transactions)}</td>
                     <td className="px-4 py-3 text-end font-bold text-slate-900">{money(s.sales_total)}</td>
                   </tr>
                 ))}
@@ -423,24 +436,12 @@ export const DashboardPage: React.FC = () => {
                 {lang === 'ar' ? 'المبيعات مقابل صافي الربح الإجمالي (ج.م)' : 'Revenue vs Gross Profit (EGP)'}
               </p>
             </div>
-            <div className="inline-flex rounded-xl bg-slate-100 p-1">
-              {(['daily', 'weekly', 'monthly'] as const).map((p) => (
-                <button
-                  key={p}
-                  onClick={() => setPeriod(p)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    period === p ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {t(p)}
-                </button>
-              ))}
-            </div>
+            {periodToggle}
           </div>
 
           <div className="h-72 w-full" dir="ltr">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data?.sales_chart || []}>
+              <AreaChart data={(data?.sales_chart || []).map((r: any) => ({ ...r, label: chartLabel(r, period, lang) }))}>
                 <defs>
                   <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#0d9488" stopOpacity={0.28} />
@@ -452,8 +453,8 @@ export const DashboardPage: React.FC = () => {
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
+                <XAxis dataKey="label" tick={TICK} />
+                <YAxis tick={TICK} />
                 <Tooltip />
                 <Area type="monotone" dataKey="sales" name="Sales (EGP)" stroke="#0d9488" strokeWidth={2.5} fill="url(#salesFill)" />
                 {data?.sales_chart?.some((r: any) => r.profit !== undefined) && <Area type="monotone" dataKey="profit" name="Profit (EGP)" stroke="#10b981" strokeWidth={2} fill="url(#profitFill)" />}
@@ -475,12 +476,12 @@ export const DashboardPage: React.FC = () => {
               <div key={item.medicine_id} className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="w-6 h-6 rounded-lg bg-teal-700 text-white text-xs font-bold flex items-center justify-center shrink-0">
-                    {idx + 1}
+                    {N(idx + 1)}
                   </span>
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-800 truncate">{pick(item.name_en, item.name_ar)}</div>
                     <div className="text-[11px] text-slate-500">
-                      {item.units_sold} {lang === 'ar' ? (item.unit === 'tablet' ? 'قرص' : 'عبوة') : 'units sold'}
+                      {N(item.units_sold)} {lang === 'ar' ? (item.unit === 'tablet' ? 'قرص' : 'عبوة') : 'units sold'}
                     </div>
                   </div>
                 </div>
@@ -512,23 +513,7 @@ export const DashboardPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {(data?.recent_transactions || []).map((tx: any) => (
-                  <tr key={tx.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono text-xs font-bold text-teal-700">{tx.invoice_number}</td>
-                    <td className="px-4 py-3 text-xs font-medium text-slate-700">
-                      {pick(tx.customer_name, tx.customer_name_ar)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 uppercase">
-                        {pmLabel(tx.payment_method)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-end font-bold text-slate-900">{money(tx.total_amount)}</td>
-                    <td className="px-4 py-3 text-end text-xs text-slate-500">
-                      {formatDate(tx.created_at, lang)}
-                    </td>
-                  </tr>
-                ))}
+                {txRows}
               </tbody>
             </table>
           </div>
@@ -548,7 +533,7 @@ export const DashboardPage: React.FC = () => {
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-slate-900 truncate">{pick(m.name_en, m.name_ar)}</div>
                   <div className="text-[11px] text-amber-800">
-                    {lang === 'ar' ? `المتاح: ${m.available_quantity} | الحد الأدنى: ${m.min_stock}` : `Stock: ${m.available_quantity} / Min: ${m.min_stock}`}
+                    {lang === 'ar' ? `المتاح: ${N(m.available_quantity)} | الحد الأدنى: ${N(m.min_stock)}` : `Stock: ${m.available_quantity} / Min: ${m.min_stock}`}
                   </div>
                 </div>
                 <span className="px-2 py-1 rounded-lg bg-amber-200/80 text-amber-900 text-[11px] font-bold shrink-0">

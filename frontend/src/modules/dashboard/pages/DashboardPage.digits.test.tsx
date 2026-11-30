@@ -37,6 +37,14 @@ describe('Dashboard in Arabic shows Arabic-Indic digits', () => {
     expect(await screen.findByText('٥', undefined, { timeout: 5000 })).toBeInTheDocument();
   });
 
+  it('best sellers rank and units, low-stock quantities (TC-DASH-AR-02)', async () => {
+    mount(ADMIN, { '/api/dashboard/summary': { kpis: {}, shift_results: [], sales_chart: [], recent_transactions: [],
+      best_sellers: [{ medicine_id: 1, name_en: 'Panadol', name_ar: 'بانادول', units_sold: 23, unit: 'box', revenue: 100 }],
+      low_stock_alerts: [{ id: 9, name_en: 'Augmentin', name_ar: 'أوجمنتين', available_quantity: 4, min_stock: 15 }] } });
+    expect(await screen.findByText('٢٣ عبوة', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByText('المتاح: ٤ | الحد الأدنى: ١٥')).toBeInTheDocument();
+  });
+
   it('delivery attendance hours, days and times', async () => {
     mount(DELIVERY, { '/api/attendance/me': { total_hours: 7.5, days_worked: 12, checked_in_now: false, records: [{ id: 1, work_date: '2026-11-27', check_in: '2026-11-27T09:05:00', check_out: '2026-11-27T17:05:00', hours: 8, open: false }] } });
     await screen.findByText('٧س ٣٠د', undefined, { timeout: 5000 });
