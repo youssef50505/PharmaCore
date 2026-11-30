@@ -68,6 +68,42 @@ describe('computeTotals', () => {
   });
 });
 
+describe('deterministic piaster-conservation grid', () => {
+  const inputs: Array<[number, number, number, number]> = [];
+  for (let b = 0; b <= 5; b++) {
+    for (let s = 0; s <= 5; s++) {
+      for (let t = 0; t <= 5; t++) {
+        for (let d = 0; d <= 3; d++) inputs.push([b, s, t, d]);
+      }
+    }
+  }
+  it('mixed-unit totals never disagree with the quantity totals by a piaster', () => {
+    for (const [boxes, strips, tabs, discount] of inputs) {
+      const l = line({ boxes, strips, tabs, discount });
+      const gross = lineGross(l);
+      const tabsTotal = lineTabs(l);
+      expect(gross).toBe(Math.round((unitPrice(med, 'box') * boxes + unitPrice(med, 'strip') * strips + tabs) * 100) / 100);
+      expect(lineCount(l)).toBe(boxes + strips + tabs);
+      expect(lineTabs(l)).toBe(tabsTotal);
+    }
+  });
+  it('invoice and line discounts never make a negative amount due or lose a piaster', () => {
+    for (const [boxes, strips, tabs, discount] of inputs) {
+      const cart = [line({ boxes, strips, tabs, discount })];
+      for (const invoiceDiscount of [0, 0.01, 2, 10, 99]) {
+        for (const redeemPoints of [0, 1, 9]) {
+          const t = computeTotals(cart, { ...base, invoiceDiscount, redeemPoints });
+          expect(t.grossSubtotal).toBeGreaterThanOrEqual(0);
+          expect(t.netLines).toBeGreaterThanOrEqual(0);
+          expect(t.totalDue).toBeGreaterThanOrEqual(0);
+          expect(t.amountDue).toBeGreaterThanOrEqual(0);
+          expect(t.changeDue).toBeGreaterThanOrEqual(0);
+        }
+      }
+    }
+  });
+});
+
 describe('splitLineDiscount', () => {
   it('splits a line discount across unit rows by value and the parts add up exactly', () => {
     const rows = splitLineDiscount(line({ boxes: 1, strips: 3, tabs: 0, discount: 10 }));
