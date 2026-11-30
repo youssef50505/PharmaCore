@@ -395,7 +395,7 @@ def dashboard_data(branch_id, period, db, current_user):
 def dashboard_summary(branch_id: Optional[int], period: str, db: Session, current_user: User):
     if current_user.role == "delivery":
         return {"role_view": "hours"}
-    if branch_id is not None and db.get(Branch, branch_id) is None:  # an unknown branch is an error, not an all-zero branch
+    if branch_id is not None and (not 0 < branch_id < 2 ** 31 or db.get(Branch, branch_id) is None):  # an unknown branch (or an id past the integer column, a 500 on Postgres) is an error, not an all-zero branch
         raise ApiError(404, "branch_not_found", "الفرع غير موجود.")
     # Roles that work the counter get their own sales dashboard instead of the pharmacy-wide one.
     if current_user.role in ("pharmacist", "assistant", "cashier"):
