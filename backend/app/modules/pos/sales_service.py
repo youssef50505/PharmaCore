@@ -5,7 +5,7 @@ from typing import Optional
 from fastapi import Response
 from sqlalchemy import func, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
 from app.modules.platform import seed as seed_mod
 from app.modules.pos.shift_lifecycle import open_shift_for
@@ -28,7 +28,7 @@ from app.models import (
     StockMovement,
     User,
 )
-from app.core.permissions import effective_roles, is_owner
+from app.core.permissions import can_see_cost, effective_roles, is_owner
 from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import (
@@ -47,7 +47,7 @@ from app.shared.services import (
     tablets_per_box,
     unit_size,
 )
-from app.core.errors import ApiError
+from app.core.errors import ApiError, clean_idempotency_key
 from app.modules.eptts import service as eptts_service
 from app.modules.pos import insurance_service, returns_service
 
@@ -55,7 +55,21 @@ from app.modules.pos import insurance_service, returns_service
 SALE_PAYMENT_METHODS = ("cash", "card", "instapay", "wallet", "credit")
 
 
-def serialize_sale(sale: Sale) -> dict:
+def hide_cost(data: dict) -> dict:
+    """Take the pharmacy's purchase cost and profit out of an invoice before a role that must not see them gets it."""
+    data.pop("total_cost", None)
+    data.pop("profit", None)
+    for line in data.get("items", []):
+        line.pop("unit_cost", None)
+    return data
+
+
+def serialize_sale(sale: Sale, viewer: Optional[User] = None) -> dict:
+    data = _serialize_sale_full(sale)
+    return data if viewer is None or can_see_cost(viewer) else hide_cost(data)
+
+
+def _serialize_sale_full(sale: Sale) -> dict:
     return {
         "id": sale.id,
         "invoice_number": sale.invoice_number,
@@ -151,7 +165,7 @@ def _replay_sale(existing: Sale, payload: SaleCreate, current_user: User) -> dic
         raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different request.")
     if _cart_of_sale(existing) != _cart_of_request(payload):
         raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different cart.")
-    return serialize_sale(existing)
+    return serialize_sale(existing, current_user)
 
 
 def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: Session, current_user: User):
@@ -180,7 +194,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
     if not in_own_branch(current_user, payload.branch_id):
         raise ApiError(403, "branch_forbidden", "The user may only sell in their own branch.")
 
-    idem_key = (idempotency_key_header or payload.idempotency_key or "").strip() or None
+    idem_key = clean_idempotency_key(idempotency_key_header, payload.idempotency_key)
 
     with WRITE_LOCK:
         # Idempotency check (safe retry after network drop)
@@ -228,8 +242,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             if pair in seen_pairs:
                 raise ApiError(400, "sale_duplicate_line", "Each medicine can appear once per unit on the invoice. Add the quantities together.")
             seen_pairs.add(pair)
+        active_meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_({i.medicine_id for i in payload.items}), Medicine.is_active == True).all()}
         for item in payload.items:
-            med_chk = db.query(Medicine).filter(Medicine.id == item.medicine_id, Medicine.is_active == True).first()
+            med_chk = active_meds.get(item.medicine_id)
             if not med_chk:
                 raise ApiError(404, "medicine_not_found", f"Medicine #{item.medicine_id} not found.")
             u_chk = (item.unit or "box").lower()
@@ -239,7 +254,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 raise ApiError(400, "quantity_invalid", f"{med_chk.name_en}: {exc}")
             need_tablets[med_chk.id] = need_tablets.get(med_chk.id, 0) + item.quantity * size_chk
         for mid_chk, need_chk in need_tablets.items():
-            med_chk = db.query(Medicine).filter(Medicine.id == mid_chk).first()
+            med_chk = active_meds[mid_chk]
             have_chk = serialize_medicine(med_chk, payload.branch_id)["available_tablets"]
             if need_chk > have_chk:
                 raise ApiError(400, "stock_insufficient", f"{med_chk.name_en}: only {have_chk} tablets in stock for this invoice (boxes + strips + tablets together).")
@@ -257,7 +272,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             if mid not in controlled_meds:
                 raise ApiError(400, "medicine_not_controlled", "This medicine is not marked as a controlled drug.")
         for item in payload.items:
-            med = db.query(Medicine).filter(Medicine.id == item.medicine_id, Medicine.is_active == True).first()
+            med = active_meds.get(item.medicine_id)
             if not med:
                 raise ApiError(404, "medicine_not_found", f"Medicine #{item.medicine_id} not found.")
             unit = (item.unit or "box").lower()
@@ -608,7 +623,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         )
         db.commit()
         db.refresh(sale)
-        return serialize_sale(sale)
+        return serialize_sale(sale, current_user)
 
 
 def list_sales(response: Response, branch_id: Optional[int], status: str, limit: int, offset: int, db: Session, current_user: User):
@@ -620,7 +635,10 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
     response.headers["X-Total-Count"] = str(base_q.count())
     rows = (
         base_q.options(
-            joinedload(Sale.items),
+            selectinload(Sale.items).selectinload(SaleItem.return_items),  # one query each, not one per invoice or line
+            selectinload(Sale.payments),
+            selectinload(Sale.controlled_dispensing),
+            selectinload(Sale.claim).joinedload(SaleClaim.company),
             joinedload(Sale.branch),
             joinedload(Sale.customer),
             joinedload(Sale.cashier),
@@ -630,7 +648,7 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
         .limit(limit)
         .all()
     )
-    return [serialize_sale(s) for s in rows]
+    return [serialize_sale(s, current_user) for s in rows]
 
 
 def refund_sale(sale_id: int, db: Session, current_user: User):
@@ -716,7 +734,7 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
         )
         db.commit()
         db.refresh(sale)
-        return serialize_sale(sale)
+        return serialize_sale(sale, current_user)
 
 
 def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User):

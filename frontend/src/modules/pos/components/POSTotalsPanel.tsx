@@ -1,7 +1,7 @@
 import React from 'react';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
-import { formatPct } from '@/shared/i18n/i18n';
+import { formatNum, formatPct } from '@/shared/i18n/i18n';
 import { WALLET_FEE_PCT } from '@/modules/pos/lib/posMath';
 import { POSSplitPayments, type PayLeg } from '@/modules/pos/components/POSSplitPayments';
 
@@ -57,7 +57,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
       <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الخصم', 'Discount')}</div>
       <div className="p-3 space-y-2.5 text-xs">
         <div>
-          <label htmlFor="pos-discount" className="text-[11px] font-semibold text-slate-500">{t('discount')} (EGP) — {L('الحد الأقصى', 'max')} {formatPct(cap, lang)}</label>
+          <label htmlFor="pos-discount" className="text-[11px] font-semibold text-slate-500">{t('discount')} ({L('ج.م', 'EGP')}) — {L('الحد الأقصى', 'max')} {formatPct(cap, lang)}</label>
           <input
             id="pos-discount"
             type="number"
@@ -78,7 +78,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
         </div>
         {selectedCustomer && selectedCustomer.loyalty_points > 0 && (
           <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-teal-50 border border-teal-200">
-            <span className="text-teal-800 font-semibold">{L(`نقاط الولاء: ${selectedCustomer.loyalty_points}`, `Loyalty: ${selectedCustomer.loyalty_points} pts`)}</span>
+            <span className="text-teal-800 font-semibold">{L(`نقاط الولاء: ${formatNum(selectedCustomer.loyalty_points, lang)}`, `Loyalty: ${selectedCustomer.loyalty_points} pts`)}</span>
             <input
               type="number"
               min={0}
@@ -172,7 +172,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
       <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الإجماليات', 'Totals')}</div>
       <div className="p-3 space-y-1.5 text-xs flex-1">
         <div className="flex justify-between text-slate-600"><span>{L('الإجمالي', 'Gross total')}</span><span>{money(grossSubtotal)}</span></div>
-        <div className="flex justify-between text-slate-600"><span>{L('الضريبة', 'Tax')} (0%)</span><span>{money(0)}</span></div>
+        <div className="flex justify-between text-slate-600"><span>{L('الضريبة', 'Tax')} ({formatPct(0, lang)})</span><span>{money(0)}</span></div>
         <div className="flex justify-between text-emerald-700 font-semibold"><span>{t('discount')}</span><span>-{money(lineDiscounts + invoiceDiscount + loyaltyDiscount)}</span></div>
         {walletFee > 0 && (
           <div className="flex justify-between text-amber-700 font-semibold"><span>{L(`رسوم المحفظة (${formatPct(WALLET_FEE_PCT, lang)})`, `Wallet fee (${formatPct(WALLET_FEE_PCT, lang)})`)}</span><span>+{money(walletFee)}</span></div>

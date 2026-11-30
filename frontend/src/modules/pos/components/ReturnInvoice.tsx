@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Search, Trash2 } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { formatDate } from '@/shared/i18n/i18n';
 import { MedicineItem } from '@/shared/types';
 
 // Return invoice: the customer brings back any items, no old invoice needed.
@@ -179,7 +180,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> 
                 <td className="px-3 py-2">
                   <select value={l.batchId} onChange={(e) => change(i, { batchId: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1 text-xs max-w-[180px]">
                     {batchesOf(l.med).map((b) => (
-                      <option key={b.id} value={b.id}>{b.batch_number} - {b.expiry_date}</option>
+                      <option key={b.id} value={b.id}>{b.batch_number} - {formatDate(b.expiry_date, lang)}</option>
                     ))}
                     <option value="new">{L('باتش جديد...', 'New batch...')}</option>
                   </select>

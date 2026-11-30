@@ -33,6 +33,8 @@ _AR_DAY_NAMES = {
 # trailing period where the router omits one). tests/test_error_i18n.py scans the
 # covered routers and fails when a static detail is missing here.
 EXACT: dict[str, str] = {
+    "Concurrent stock change detected: insufficient non-expired batch quantity.":
+        "المخزون اتغيّر في نفس اللحظة والكمية الصالحة ما بقتش كفاية. جرب تاني.",
     "Another request changed this at the same time (duplicate or already used). Refresh and try again.":
         "حد تاني غيّر ده في نفس اللحظة (مكرر أو مستخدم بالفعل). حدّث الصفحة وجرب تاني.",
     "Another export is running right now. Try again in a moment.":
@@ -203,6 +205,14 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Permission denied\. Required role: (.+)$"), "مش مسموح. الدور المطلوب: {0}"),
     (re.compile(r"^Permission denied\. Required permission: (.+)$"), "مش مسموح. الصلاحية المطلوبة: {0}"),
     (re.compile(r"^Invalid settings\. (.+)$"), "إعدادات غير صحيحة. {0}"),
+    # Stock errors raised while ringing up a sale (the cashier sees these in Arabic)
+    (re.compile(r"^(.+): only (\d+) tablets in stock for this invoice \(boxes \+ strips \+ tablets together\)\.$"), "{0}: المتاح {1} حبة بس في المخزون للفاتورة دي (علب + شرايط + حبوب مع بعض)."),
+    (re.compile(r"^(.+): Insufficient non-expired stock \(requested (\d+) tablets, available (\d+)\)\. Expired batches are blocked\.$"), "{0}: المخزون الصالح مش كفاية (المطلوب {1} حبة، المتاح {2}). التشغيلات المنتهية ممنوع بيعها."),
+    (re.compile(r"^(.+): Insufficient non-expired stock \(requested (\d+), available (\d+)\)\. Expired batches are blocked\.$"), "{0}: المخزون الصالح مش كفاية (المطلوب {1}، المتاح {2}). التشغيلات المنتهية ممنوع بيعها."),
+    (re.compile(r"^(.+): This medicine is not sold by tablet\.$"), "{0}: الدواء ده ما بيتباعش بالحبة."),
+    (re.compile(r"^(.+): This medicine is not sold by strip\.$"), "{0}: الدواء ده ما بيتباعش بالشريط."),
+    (re.compile(r"^(.+): Unknown unit\.$"), "{0}: وحدة البيع غير معروفة."),
+    (re.compile(r"^Medicine #(\d+) not found\.$"), "الدواء رقم {0} مش موجود."),
 ]
 
 
