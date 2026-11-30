@@ -250,7 +250,7 @@ def settle(db: Session, company_id: int, payload, user: User) -> dict:
         if not company:
             raise ApiError(404, "insurance_company_not_found", "Insurance company not found.")
         amount = money_round(D(payload.amount))
-        open_claims = [c for c in db.query(SaleClaim).filter(SaleClaim.company_id == company_id).order_by(SaleClaim.id).all()
+        open_claims = [c for c in db.query(SaleClaim).filter(SaleClaim.company_id == company_id).order_by(SaleClaim.id).with_for_update().all()
                        if claim_outstanding(c) > 0]
         owed = sum((claim_outstanding(c) for c in open_claims), Decimal("0"))
         if amount > owed:
