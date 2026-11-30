@@ -9,7 +9,7 @@ Decided in Nov 2026 by the main agent under the owner's grant of full access (ow
 3b. **Partial returns and return invoices** (`sale_returns`) follow rule 3 per return: booked on the day of the return, with the returned share of the invoice tax and the cost of the returned items. A return refunds the item's share of what the customer paid (invoice discount and tax included); the returns of one invoice add up to exactly its total. An invoice with returns cannot be fully refunded any more; when every piece is back it shows as refunded.
 4. The cash view (daily closing, finance `cash_net`) uses what was actually paid, tax included, and refunds on the day the money went back.
 
-Where it applies: monthly P&L (`/api/reports/profit-loss`, PDF/Excel), Finance summary (`/api/finance/summary`). Daily closing already used refund-day cash. Also converted: Analytics summary, daily series and period comparison, branch comparison, owner KPI (today / yesterday / week, payment split, trend) and the shop-wide dashboard cards and chart. Sales there are gross (tax included) minus refunds on the refund day; an invoice refunded in full no longer counts as an invoice (a partial return does not). Not yet converted: per-product, per-category, per-cashier and per-shift views (the shift manager's shift dashboard); they still sum `total_amount` of completed sales, because a refund is not attributed to a cashier or a medicine row there.
+Where it applies: monthly P&L (`/api/reports/profit-loss`, PDF/Excel), Finance summary (`/api/finance/summary`). Daily closing already used refund-day cash. Also converted: Analytics summary, daily series and period comparison, branch comparison, owner KPI (today / yesterday / week, payment split, trend) and the shop-wide dashboard cards and chart. Sales there are gross (tax included) minus refunds on the refund day; an invoice refunded in full no longer counts as an invoice (a partial return does not). 
 
 The counter-role (cashier, pharmacist, assistant) dashboard is net of refunds through `accounting.cashier_effects`, so a refund comes off the cashier who made the sale (test_my_sales_dashboard_net).
 
@@ -21,3 +21,5 @@ Payroll run (`/api/payroll/run`, migration 0027): pays a locked payroll month fr
 Cash flow (`/api/ledger/cash-flow`): the movement of cash 1000 and bank 1010 per kind of record, from the opening balances; the closing figure equals the balance sheet's cash and bank on the last day. Tested in test_ledger_opening_balance_sheet.
 
 Reconciliation (`/api/ledger/reconciliation`): ledger payables (2000) against the sum of supplier balances due. A difference is shown, not hidden; it points at a record the ledger does not see.
+
+The shift manager's own dashboard is net of refunds made inside his shifts today (accounting.sale_effects per shift window), tested in test_my_shift_dashboard_net.
