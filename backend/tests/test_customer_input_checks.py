@@ -1,0 +1,72 @@
+"""Customers: names and phones are checked on create and update, purchase history is closed to the delivery role."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_custinput_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'custinput.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+
+
+class CustomerInputTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.h = {}
+        for role, (u, p) in {"admin": ("admin", "admin123"), "assistant": ("assistant", "assist123"), "delivery": ("delivery", "deliver123")}.items():
+            r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
+            cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def make(self, phone, name="Test Customer"):
+        return self.c.post("/api/customers", headers=self.h["admin"], json={"name_en": name, "phone": phone, "address": "Cairo"})
+
+    def test_blank_name_and_letters_in_phone_are_refused_on_create(self):
+        r = self.make("01055550001", name="   ")
+        self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_name_required"), r.text)
+        r = self.make("abcdef")
+        self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_phone_invalid"), r.text)
+
+    def test_phone_is_stored_trimmed_and_the_duplicate_check_sees_it(self):
+        r = self.make(" 01055550002 ")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["phone"], "01055550002")
+        self.assertEqual(self.make("01055550002").status_code, 400)
+
+    def test_update_checks_name_and_phone(self):
+        cid = self.make("01055550003").json()["id"]
+        r = self.c.put(f"/api/customers/{cid}", headers=self.h["admin"], json={"name_en": "  "})
+        self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_name_required"), r.text)
+        r = self.c.put(f"/api/customers/{cid}", headers=self.h["admin"], json={"phone": "not a phone"})
+        self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_phone_invalid"), r.text)
+        r = self.c.put(f"/api/customers/{cid}", headers=self.h["admin"], json={"phone": " ٠١٠٥٥٥٥٠٠٠٣ "})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["phone"], "٠١٠٥٥٥٥٠٠٠٣")
+
+    def test_purchase_history_roles_and_unknown_customer(self):
+        cid = self.make("01055550004").json()["id"]
+        self.assertEqual(self.c.get(f"/api/customers/{cid}/purchases", headers=self.h["delivery"]).status_code, 403)
+        self.assertEqual(self.c.get(f"/api/customers/{cid}/purchases", headers=self.h["assistant"]).status_code, 200)
+        self.assertEqual(self.c.get("/api/customers/999999/purchases", headers=self.h["admin"]).status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
