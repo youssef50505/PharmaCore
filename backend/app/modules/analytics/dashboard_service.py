@@ -21,6 +21,7 @@ from app.models import (
     Sale,
     Shift,
     ShiftMember,
+    SystemSetting,
     User,
 )
 from app.core.permissions import can_see_profit
@@ -232,6 +233,14 @@ def my_shift_dashboard(db: Session, current_user: User, period: str) -> dict:
     }
 
 
+def _near_days(db: Session) -> int:
+    row = db.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
+    try:
+        return max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
+    except (ValueError, OverflowError):
+        return 60
+
+
 def dashboard_data(branch_id, period, db, current_user):
     today = clock.today()
     today_start = datetime.combine(today, datetime.min.time())
@@ -275,7 +284,7 @@ def dashboard_data(branch_id, period, db, current_user):
     low_stock_count = int(db.query(func.count()).select_from(low_q.subquery()).scalar() or 0)
     top_low_ids = [r.med_id for r in low_q.order_by(avail_expr.asc(), Medicine.id.asc()).limit(8).all()]
 
-    near_cutoff = today + timedelta(days=60)
+    near_cutoff = today + timedelta(days=_near_days(db))  # the owner's near_expiry_days setting, like the alerts and reports
     near_med_ids = [
         r[0]
         for r in (

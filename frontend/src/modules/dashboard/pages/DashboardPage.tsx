@@ -538,8 +538,8 @@ export const DashboardPage: React.FC = () => {
         <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-slate-900">{t('lowStockAlerts')}</h3>
-            <button onClick={() => setPage('expirations')} className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer">
-              {lang === 'ar' ? 'الصلاحيات' : 'Expirations'}
+            <button onClick={() => setPage('inventory')} className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer">
+              {lang === 'ar' ? 'المخزون' : 'Inventory'}
             </button>
           </div>
           <div className="space-y-2.5">
@@ -548,7 +548,7 @@ export const DashboardPage: React.FC = () => {
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-slate-900 truncate">{pick(m.name_en, m.name_ar)}</div>
                   <div className="text-[11px] text-amber-800">
-                    {lang === 'ar' ? `المتاح: ${m.available_quantity} | الحد الأدنى: ${m.min_stock}` : `Stock: ${m.available_quantity} / Min: ${m.min_stock}`}
+                    {lang === 'ar' ? `المتاح: ${formatNum(m.available_quantity, lang)} | الحد الأدنى: ${formatNum(m.min_stock, lang)}` : `Stock: ${m.available_quantity} / Min: ${m.min_stock}`}
                   </div>
                 </div>
                 <span className="px-2 py-1 rounded-lg bg-amber-200/80 text-amber-900 text-[11px] font-bold shrink-0">
