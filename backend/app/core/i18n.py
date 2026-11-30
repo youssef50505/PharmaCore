@@ -83,6 +83,7 @@ EXACT: dict[str, str] = {
     "Invalid month.": "الشهر غير صحيح.",
     "No installment in that month.": "مفيش قسط في الشهر ده.",
     "That month is already skipped.": "الشهر ده متأجل بالفعل.",
+    "A month that has not started yet cannot be settled.": "ما ينفعش تسوية شهر لسه ما بدأش.",
     # leaves
     "Leave not found.": "الإجازة غير موجودة.",
     "Employee not found.": "الموظف غير موجود.",
