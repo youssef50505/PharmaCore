@@ -15,7 +15,7 @@ from app.core import clock  # noqa: E402
 from app.core.audit_integrity import verify_audit_chain  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Medicine, MedicineBatch, Sale, StockMovement, StockTransfer, User  # noqa: E402
+from app.models import Branch, Medicine, MedicineBatch, Sale, Shift, StockMovement, StockTransfer, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -51,6 +51,10 @@ class BranchDeleteTests(unittest.TestCase):
         r = self.call("admin", "POST", "/api/branches/transfers",
                       {"from_branch_id": main_id, "to_branch_id": bid, "medicine_id": med_id, "quantity": 5})
         self.assertEqual(r.status_code, 200, r.text)
+        with SessionLocal() as db:  # a sale needs an open shift in its branch
+            admin_id = db.query(User).filter(User.username == "admin").first().id
+            db.add(Shift(branch_id=bid, opened_by=admin_id, opening_cash=0, status="open"))
+            db.commit()
         # a sale in the new branch, so sales, items and payments are removed with it
         r = self.call("admin", "POST", "/api/sales", {"branch_id": bid, "items": [{"medicine_id": med_id, "quantity": 1, "unit": "box"}],
                                                       "payment_method": "cash", "amount_paid": 100000})

@@ -368,6 +368,12 @@ def delete_branch(db: Session, current_user: User, branch_id: int, confirm: str)
         if staff:
             raise ApiError(400, "branch_has_staff", f"لا يمكن مسح فرع به {staff} موظف. انقل الموظفين لفرع آخر أولاً.")
         name, code = b.name_en, b.code
+        # This purge cannot be undone, so take a full restorable snapshot first. No snapshot, no delete.
+        try:
+            from app.modules.platform.backups import create_backup_file
+            backup_name = create_backup_file().name
+        except Exception:
+            raise ApiError(500, "branch_delete_backup_failed", "المسح اتلغى: معرفناش ناخد نسخة احتياطية قبل المسح. محدش اتأثر.")
         try:
             counts = _purge_rows(db, _branch_scope_rows(db, b.id))
             b.code = f"{DELETED_CODE_PREFIX}{b.id}"
@@ -376,7 +382,7 @@ def delete_branch(db: Session, current_user: User, branch_id: int, confirm: str)
             b.is_active = False
             total = sum(counts.values())
             log_audit(db, "BRANCH_DELETED", "branch", str(b.id),
-                      f"Deleted branch {name} ({code}) with {total} rows: {counts}"[:2000], user=current_user, severity="critical")
+                      f"Deleted branch {name} ({code}) with {total} rows: {counts}; backup {backup_name}"[:2000], user=current_user, severity="critical")
             db.commit()
         except IntegrityError:
             db.rollback()
