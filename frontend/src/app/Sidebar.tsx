@@ -87,6 +87,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: 'hours', icon: Clock, labelKey: 'nav_hours' },
       { id: 'rota', icon: CalendarClock, labelKey: 'nav_rota' },
       { id: 'advances', icon: Wallet, labelKey: 'nav_advances' },
+      { id: 'payroll', icon: Wallet, labelKey: 'nav_payroll' },
     ],
   },
   {
