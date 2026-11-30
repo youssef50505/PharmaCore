@@ -64,7 +64,11 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
             totals[cid] = (n, t)
 
     out = []
+    delivery_only = not has_role(current_user, "admin", "pharmacist", "assistant")
     for c in customers:
+        if delivery_only:  # delivery only needs who and where: no debt, spend, email, clinical data or refill dates
+            out.append({"id": c.id, "code": str(c.id), "name_en": c.name_en, "name_ar": c.name_ar, "phone": c.phone, "address": c.address})
+            continue
         stats = totals.get(c.id, (0, 0))
         out.append(
             {
@@ -133,6 +137,8 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
     cust = db.query(Customer).filter(Customer.id == customer_id).with_for_update().first()
     if not cust:
         raise ApiError(404, "customer_not_found", "Customer not found.")
+    if not has_role(current_user, "admin", "pharmacist", "assistant"):
+        raise ApiError(403, "customer_update_forbidden", "Your role cannot edit customers.")
     if not if_match_ok(if_match, customer_etag(cust)):
         raise ApiError(412, "customer_changed_elsewhere", PRECONDITION_DETAIL)
     data = payload.model_dump(exclude_unset=True)
