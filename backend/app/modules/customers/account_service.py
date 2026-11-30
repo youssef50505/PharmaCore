@@ -9,7 +9,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import in_own_branch, log_audit
-from app.models import AuditLog, Customer, CustomerPayment, Sale, SaleReturn, Shift, User
+from app.models import AuditLog, Branch, Customer, CustomerPayment, Sale, SaleReturn, Shift, User
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
 from app.shared.services import D, money_float, money_round
@@ -41,6 +41,10 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
         raise ApiError(400, "payment_method_invalid", "Payment method must be cash, card, instapay or wallet.")
     if not in_own_branch(user, payload.branch_id):
         raise ApiError(403, "branch_forbidden", "The user may only take payments in their own branch.")
+    if money_round(D(payload.amount)) <= 0:
+        raise ApiError(400, "payment_amount_invalid", "Payment amount must be at least 0.01.")
+    if not db.get(Branch, payload.branch_id):
+        raise ApiError(404, "branch_not_found", "Branch not found.")
     key = (payload.idempotency_key or "").strip() or None
     with WRITE_LOCK:
         if key:
