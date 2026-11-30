@@ -318,6 +318,7 @@ jobs:
           PHARMACORE_ADMIN_PASSWORD=ci-admin-password
           PHARMACORE_DEMO_DATA=0
           PHARMACORE_STRICT_CONFIG=0
+          DOMAIN=pharmacore.example.test
           ENV
           docker compose config -q
       - name: Build and start the stack
