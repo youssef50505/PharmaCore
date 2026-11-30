@@ -64,7 +64,7 @@ class RolesTests(unittest.TestCase):
 
     def test_login_returns_permissions(self):
         self.assertIn("finance", self.me["admin"]["permissions"]["pages"])
-        self.assertEqual(self.me["delivery"]["permissions"]["pages"], ["dashboard", "hours"])
+        self.assertEqual(self.me["delivery"]["permissions"]["pages"], ["dashboard", "hours", "delivery"])
         self.assertTrue(self.me["admin"]["permissions"]["see_profit"])
         for r in ("shift_manager", "pharmacist", "assistant", "cashier", "delivery"):
             self.assertFalse(self.me[r]["permissions"]["see_profit"], r)
