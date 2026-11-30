@@ -1,7 +1,7 @@
 """Shift read model: the figures, slips and JSON views of a shift and its drawer.
 
 Pure queries and shaping, no routing. Used by the shift lifecycle, the cash-out service, the daily closing
-report and the finance summary. Expected cash = opening cash + cash sales - cash refunds - cash expenses -
+report and the finance summary. Expected cash = opening cash + cash sales (and the cash part of credit sales) - cash refunds - cash expenses -
 cash supplier payments in the shift window; handovers restart the window at the last counted amount.
 """
 from decimal import Decimal
@@ -56,6 +56,13 @@ def shift_window(shift: Shift, start=None):
     return (start or shift.opened_at), (shift.closed_at or clock.now())
 
 
+def credit_down_payment(sale: Sale) -> Decimal:
+    """Cash the customer handed over on a credit sale: only what covers the invoice stays in the drawer (the rest went back as change)."""
+    if sale.payment_method != "credit":
+        return Decimal("0")
+    return min(D(sale.amount_paid or 0), D(sale.total_amount))
+
+
 def shift_figures(db: Session, shift: Shift) -> dict:
     start, opening = drawer_segment(db, shift)
     start, end = shift_window(shift, start)
@@ -70,6 +77,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
         if s.status == "completed":
             by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
     cash_sales = sum((D(s.total_amount) for s in sales if s.payment_method == "cash"), Decimal("0"))
+    cash_sales += sum((credit_down_payment(s) for s in sales if s.status == "completed"), Decimal("0"))
 
     # cash handed back for refunds during this shift (the sale itself may belong to an earlier shift)
     refund_rows = (
@@ -140,6 +148,11 @@ def figures_by_person(db: Session, shift: Shift) -> list:
     for sl in db.query(Sale).filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
                                     Sale.payment_method == "cash", Sale.status.in_(("completed", "refunded"))).all():
         row(sl.cashier_id, sl.session_id)["cash_sales"] += D(sl.total_amount)
+    for sl in db.query(Sale).filter(Sale.branch_id == shift.branch_id, Sale.created_at >= start, Sale.created_at <= end,
+                                    Sale.payment_method == "credit", Sale.status == "completed").all():
+        down = credit_down_payment(sl)
+        if down > 0:
+            row(sl.cashier_id, sl.session_id)["cash_sales"] += down
     for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.created_at >= start, AuditLog.created_at <= end).all():
         if not str(a.entity_id).isdigit() or a.user_id is None:
             continue
