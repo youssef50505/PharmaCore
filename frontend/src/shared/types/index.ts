@@ -181,6 +181,7 @@ export type PageId =
   | 'payroll'
   | 'controlled'
   | 'transfers'
-  | 'stockledger';
+  | 'stockledger'
+  | 'recalls';
 
 

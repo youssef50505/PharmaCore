@@ -30,6 +30,7 @@ const dict: Record<string, { en: string; ar: string }> = {
   nav_transfers: { en: 'Stock Transfers', ar: 'تحويلات المخزون' },
   nav_controlled: { en: 'Controlled Drugs', ar: 'سجل المخدرة' },
   nav_stockledger: { en: 'Stock Ledger', ar: 'كارت الصنف' },
+  nav_recalls: { en: 'Lot Recalls', ar: 'سحب التشغيلات' },
   nav_finance: { en: 'Financial Management', ar: 'الإدارة المالية' },
   nav_employees: { en: 'Employees & Shifts', ar: 'الموظفون والورديات' },
   nav_reports: { en: 'Reports & Analytics', ar: 'التقارير والتحليلات' },
