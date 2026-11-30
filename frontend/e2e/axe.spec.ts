@@ -7,7 +7,12 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const AXE_PATH = require.resolve('axe-core/axe.min.js');
 
-const PAGES = ['dashboard', 'pos', 'medicines', 'inventory', 'shifts', 'finance', 'employees', 'settings'];
+const PAGES = [
+  'dashboard', 'pos', 'medicines', 'inventory', 'shifts', 'finance', 'employees', 'settings',
+  // customer, insurance, stock-control and money pages: same scan, so a contrast or label regression on
+  // these is caught in CI instead of in a screenshot review
+  'customers', 'insurance', 'recalls', 'controlled', 'delivery', 'ledger', 'payroll', 'transfers', 'stockledger',
+];
 
 async function loginAs(page: Page, lang: 'ar' | 'en', theme: 'light' | 'dark') {
   await page.addInitScript(([l, th]) => {
@@ -32,7 +37,7 @@ async function scan(page: Page) {
 for (const lang of ['ar', 'en'] as const) {
   for (const theme of ['light', 'dark'] as const) {
     test(`axe: main pages, ${lang}, ${theme}`, async ({ page }, testInfo) => {
-      test.setTimeout(180_000);
+      test.setTimeout(360_000);
       await loginAs(page, lang, theme);
       const report: Record<string, unknown> = {};
       const critical: string[] = [];
