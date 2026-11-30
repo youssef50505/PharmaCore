@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.models import (
+    Branch,
     Medicine,
     MedicineBatch,
     Notification,
@@ -169,10 +170,29 @@ def list_purchase_orders(branch_id: Optional[int], db: Session, current_user: Us
     ]
 
 
+def _check_po_references(db: Session, payload: PurchaseOrderCreate) -> None:
+    """Fail with a clear 404/400 for a missing supplier, branch or medicine instead of a database error."""
+    sup = db.query(Supplier).filter(Supplier.id == payload.supplier_id).first()
+    if not sup:
+        raise ApiError(404, "supplier_not_found", "Supplier not found.")
+    if not sup.is_active:
+        raise ApiError(400, "supplier_inactive", "This supplier is inactive. Reactivate it before ordering from it.")
+    if not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
+        raise ApiError(404, "branch_not_found", "Branch not found.")
+    wanted = {i.medicine_id for i in payload.items}
+    found = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(wanted)).all()}
+    for mid in sorted(wanted):
+        if mid not in found:
+            raise ApiError(404, "medicine_not_found", f"Medicine #{mid} not found.")
+        if not found[mid].is_active:
+            raise ApiError(400, "medicine_inactive", f"Medicine #{mid} is inactive and cannot be ordered.")
+
+
 def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_user: User):
     if not payload.items:
         raise ApiError(400, "po_empty", "Purchase order must contain at least one item.")
     with WRITE_LOCK:
+        _check_po_references(db, payload)
         seq_val = next_sequence_number(db, "po", start_at=102)
         po_number = f"PO-{clock.today().year}-{seq_val:04d}"
         total = money_float(sum((D(i.quantity_ordered) * D(i.unit_cost) for i in payload.items), Decimal("0")))

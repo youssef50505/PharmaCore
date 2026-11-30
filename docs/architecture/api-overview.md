@@ -345,6 +345,8 @@
 | `po_item_not_found` | No such purchase order item (404). |
 | `po_receive_exceeds_remaining` | Received quantity is more than what is still on order (400). |
 | `po_already_cancelled` | The order is already cancelled (400). |
+| `supplier_inactive` | The supplier is inactive and cannot receive new orders (400). |
+| `medicine_inactive` | The medicine is inactive and cannot be ordered (400). |
 | `po_has_payments` | The order has payments, return the goods instead (409). |
 | `po_stock_moved` | Received stock was already sold or moved (400). |
 | `po_wrong_supplier` | The order belongs to a different supplier (400). |

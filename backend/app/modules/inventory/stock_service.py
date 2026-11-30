@@ -159,18 +159,31 @@ def inventory_overview(branch_id: Optional[int], db: Session, current_user: User
     }
 
 
+def _pick_batch(db: Session, payload: StockAdjustmentIn, today: date) -> Optional[MedicineBatch]:
+    """The batch an adjustment without batch_id applies to: the first-to-expire batch that can take it.
+    Stock added goes onto a live batch; stock removed comes from a live batch with enough units first,
+    and only then from any batch (e.g. expired stock that is being written off)."""
+    base = db.query(MedicineBatch).filter(
+        MedicineBatch.medicine_id == payload.medicine_id, MedicineBatch.branch_id == payload.branch_id
+    )
+    order = (MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc())
+    live = base.filter(MedicineBatch.status == "active", MedicineBatch.expiry_date > today)
+    if payload.movement_type == "adjustment_in":
+        return live.order_by(*order).first() or base.order_by(*order).first()
+    return (
+        live.filter(MedicineBatch.quantity >= payload.quantity).order_by(*order).first()
+        or base.filter(MedicineBatch.quantity >= payload.quantity).order_by(*order).first()
+        or base.order_by(*order).first()
+    )
+
+
 def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User):
     today = clock.today()
     with WRITE_LOCK:
         if payload.batch_id:
             batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).first()
         else:
-            batch = (
-                db.query(MedicineBatch)
-                .filter(MedicineBatch.medicine_id == payload.medicine_id, MedicineBatch.branch_id == payload.branch_id)
-                .order_by(MedicineBatch.expiry_date.asc())
-                .first()
-            )
+            batch = _pick_batch(db, payload, today)
         if not batch:
             raise ApiError(404, "batch_not_found", "Matching batch not found in this branch.")
         require_own_branch(current_user, batch.branch_id)
@@ -245,6 +258,8 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
                 raise ApiError(404, "batch_not_found", f"Batch #{item.batch_id} not found.")
             if not in_own_branch(current_user, found[item.batch_id].branch_id):
                 raise ApiError(403, "branch_forbidden", "You can only count stock in your own branch.")
+            if found[item.batch_id].status in ("disposed", "returned") and item.physical_quantity > found[item.batch_id].quantity:
+                raise ApiError(400, "batch_not_active", "A disposed or returned batch cannot get stock back through a stocktake.")
         for item in items:
             batch = found[item.batch_id]
             diff = item.physical_quantity - batch.quantity
