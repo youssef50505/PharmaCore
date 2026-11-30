@@ -110,6 +110,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "po_wrong_supplier": "The order belongs to a different supplier (400).",
     "po_nothing_received": "Nothing was received on the order, so it cannot be paid (400).",
     "batch_expired": "The batch is already expired (400).",
+    "batch_unavailable": "The batch was disposed or returned to the supplier, so stock cannot go back into it (400).",
     "batch_dates_invalid": "Expiry date must be after manufacture date (400).",
     "batch_number_required": "Batch number is empty (400).",
     "batch_duplicate": "The batch number already exists for this medicine and branch (400).",
