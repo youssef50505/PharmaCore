@@ -21,7 +21,7 @@ from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
 from app.modules.pos.shift_read_model import (
     person_name as _name, shift_figures as _figures,
-    credit_down_payment, credit_return_cash_part, is_split, split_cash_in,
+    credit_down_payment, credit_return_cash_part, is_split, refund_cash_out, split_cash_in,
 )
 from app.core import clock
 
@@ -68,7 +68,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             rq = rq.filter(Sale.branch_id == branch_id)
         refunded = rq.all()
     refunds_total = sum((D(s.total_amount) for s in refunded), Decimal("0"))
-    refunds_cash = sum((D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s) for s in refunded if s.payment_method in ("cash", "credit")), Decimal("0"))
+    refunds_cash = sum((refund_cash_out(s) for s in refunded), Decimal("0"))
     # partial and stand-alone returns (return invoices) count on the day they were made
     retq = db.query(SaleReturn).filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
     if branch_id:
