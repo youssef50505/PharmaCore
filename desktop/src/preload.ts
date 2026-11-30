@@ -8,6 +8,7 @@ import {
   DesktopPrinterCalibration,
   DesktopScannerSample,
   DesktopScannerScanEvent,
+  DesktopUpdateState,
 } from './shared/types';
 
 /**
@@ -53,6 +54,17 @@ const bridge: DesktopBridge = {
   discoverLanServers: (port) => ipcRenderer.invoke(IPC_CHANNELS.DISCOVER_LAN_SERVERS, port),
   restartBackend: () => ipcRenderer.invoke(IPC_CHANNELS.RESTART_BACKEND),
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.CHECK_FOR_UPDATES),
+  getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_GET_STATE),
+  checkUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CHECK),
+  downloadUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_DOWNLOAD),
+  installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_INSTALL),
+  onUpdateState: (cb: (state: DesktopUpdateState) => void) => {
+    const listener = (_event: IpcRendererEvent, state: DesktopUpdateState) => cb(state);
+    ipcRenderer.on(IPC_CHANNELS.UPDATE_STATE_CHANGED, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.UPDATE_STATE_CHANGED, listener);
+    };
+  },
 
   getPrinterCalibration: () => ipcRenderer.invoke(IPC_CHANNELS.GET_PRINTER_CALIBRATION),
   savePrinterCalibration: (partial: Partial<DesktopPrinterCalibration>) =>

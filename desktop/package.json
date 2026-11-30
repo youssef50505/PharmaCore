@@ -30,5 +30,8 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/youssef50505/PharmaCore.git"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

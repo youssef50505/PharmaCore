@@ -44,6 +44,17 @@ export interface DesktopUpdateInfo {
   error?: string;
 }
 
+export interface DesktopUpdateState {
+  state: 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'downloaded' | 'error';
+  currentVersion: string;
+  version?: string;
+  /** Plain-text release notes (the release text itself is what the maintainers wrote, Arabic and English). */
+  notes?: string;
+  /** 0-100 while downloading. */
+  percent?: number;
+  error?: string;
+}
+
 export interface DesktopBackupEntry {
   name: string;
   sizeBytes: number;
@@ -126,6 +137,11 @@ export interface DesktopBridge {
   discoverLanServers: (port?: number) => Promise<DesktopLanServer[]>;
   restartBackend: () => Promise<{ ok: boolean; error?: string }>;
   checkForUpdates: () => Promise<DesktopUpdateInfo>;
+  getUpdateState: () => Promise<DesktopUpdateState>;
+  checkUpdate: () => Promise<DesktopUpdateState>;
+  downloadUpdate: () => Promise<DesktopUpdateState>;
+  installUpdate: () => Promise<{ ok: boolean; error?: string }>;
+  onUpdateState: (cb: (state: DesktopUpdateState) => void) => () => void;
   onStatusChange: (cb: (status: DesktopEngineStatus) => void) => () => void;
   onNavigate: (cb: (page: string) => void) => () => void;
   getPrinterCalibration: () => Promise<DesktopPrinterCalibration>;
