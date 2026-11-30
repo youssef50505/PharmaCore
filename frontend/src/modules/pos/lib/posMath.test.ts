@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MedicineItem } from '@/shared/types';
-import { computeTotals, lineGross, lineTabs, splitLineDiscount, unitPrice, unitsFor, maxQty, WALLET_FEE_PCT } from '@/modules/pos/lib/posMath';
+import { computeTotals, lineGross, lineTabs, lineCount, splitLineDiscount, unitPrice, unitsFor, maxQty, WALLET_FEE_PCT } from '@/modules/pos/lib/posMath';
 
 // 10 strips x 10 tablets, 100 EGP a box
 const med = { id: 5, selling_price: 100, strips_per_box: 10, tablets_per_strip: 10, available_quantity: 4, available_tablets: 405 } as unknown as MedicineItem;
@@ -68,6 +68,7 @@ describe('computeTotals', () => {
   });
 });
 
+const gridBase = { invoiceDiscount: 0, redeemPoints: 0, paymentMethod: 'cash', amountPaid: '', cap: 10 };
 describe('deterministic piaster-conservation grid', () => {
   const inputs: Array<[number, number, number, number]> = [];
   for (let b = 0; b <= 5; b++) {
@@ -92,7 +93,7 @@ describe('deterministic piaster-conservation grid', () => {
       const cart = [line({ boxes, strips, tabs, discount })];
       for (const invoiceDiscount of [0, 0.01, 2, 10, 99]) {
         for (const redeemPoints of [0, 1, 9]) {
-          const t = computeTotals(cart, { ...base, invoiceDiscount, redeemPoints });
+          const t = computeTotals(cart, { ...gridBase, invoiceDiscount, redeemPoints });
           expect(t.grossSubtotal).toBeGreaterThanOrEqual(0);
           expect(t.netLines).toBeGreaterThanOrEqual(0);
           expect(t.totalDue).toBeGreaterThanOrEqual(0);
