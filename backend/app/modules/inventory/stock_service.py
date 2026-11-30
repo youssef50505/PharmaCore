@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import List, Optional
 from fastapi import Response
-from sqlalchemy import and_, func, update
+from sqlalchemy import and_, func, or_, update
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.access import require_own_branch
@@ -13,6 +13,7 @@ from app.models import Expense, Medicine, MedicineBatch, StockMovement, Supplier
 from app.core.permissions import can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
+from app.shared.search import escape_like, normalize_query
 from app.shared.services import D, money_float, money_round
 from app.core.errors import ApiError
 
@@ -139,22 +140,68 @@ def recent_movements(db: Session, branch_id: Optional[int], limit: int = 50) -> 
     return q.limit(limit).all()
 
 
-def inventory_overview(branch_id: Optional[int], db: Session, current_user: User):
-    today = clock.today()
-    q = (
-        db.query(MedicineBatch)
-        .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
-        .order_by(MedicineBatch.expiry_date.asc())
-    )
+DEFAULT_BATCH_PAGE = 200
+
+
+def _batch_filters(q, today: date, branch_id: Optional[int], search: str, status: str):
+    """Branch, text and status filters for the batch list (status follows the row's own `status` field)."""
     if branch_id:
         q = q.filter(MedicineBatch.branch_id == branch_id)
-    batches = q.all()
-    active_batches = [b for b in batches if b.status == "active" and b.quantity > 0 and b.expiry_date > today]
+    term = normalize_query(search)
+    if term:
+        like = f"%{escape_like(term)}%"
+        q = q.join(Medicine, Medicine.id == MedicineBatch.medicine_id).filter(
+            or_(
+                Medicine.name_en.ilike(like, escape="\\"),
+                Medicine.name_ar.ilike(like, escape="\\"),
+                Medicine.barcode.ilike(like, escape="\\"),
+                MedicineBatch.batch_number.ilike(like, escape="\\"),
+            )
+        )
+    if status == "active":
+        q = q.filter(MedicineBatch.status == "active", MedicineBatch.expiry_date > today)
+    elif status == "expired":
+        q = q.filter(or_(MedicineBatch.status == "expired", and_(MedicineBatch.status == "active", MedicineBatch.expiry_date <= today)))
+    elif status not in ("", "all"):
+        q = q.filter(MedicineBatch.status == status)
+    return q
+
+
+def inventory_overview(
+    branch_id: Optional[int],
+    db: Session,
+    current_user: User,
+    batch_limit: int = DEFAULT_BATCH_PAGE,
+    batch_offset: int = 0,
+    batch_search: str = "",
+    batch_status: str = "all",
+):
+    """Valuation and reorder suggestions always cover every batch; only the `batches` list is paged."""
+    today = clock.today()
+    live = (
+        db.query(MedicineBatch)
+        .options(joinedload(MedicineBatch.medicine))
+        .filter(MedicineBatch.status == "active", MedicineBatch.quantity > 0, MedicineBatch.expiry_date > today)
+    )
+    if branch_id:
+        live = live.filter(MedicineBatch.branch_id == branch_id)
+    active_batches = live.all()
+
+    base = _batch_filters(db.query(MedicineBatch), today, branch_id, batch_search, batch_status)
+    total = base.order_by(None).count()
+    page = (
+        base.options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
+        .order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc())
+        .limit(batch_limit)
+        .offset(batch_offset)
+        .all()
+    )
 
     return {
         "valuation": stock_valuation(active_batches, current_user),
         "reorder_suggestions": reorder_suggestions(db, branch_id, today),
-        "batches": [overview_batch_row(b, today) for b in batches],
+        "batches": [overview_batch_row(b, today) for b in page],
+        "batches_total": total,
         "movements": [movement_row(mv) for mv in recent_movements(db, branch_id)],
     }
 

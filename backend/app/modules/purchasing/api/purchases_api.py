@@ -1,9 +1,10 @@
 """HTTP routes only: the logic lives in `app.modules.purchasing.purchases_service`."""
 
 from typing import Optional
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 from app.core.errors import ApiError
+from app.shared.pagination import MAX_LIMIT
 from app.core.database import get_db
 from app.models import (
     User,
@@ -47,11 +48,17 @@ def payables_aging(
 
 @router.get("/api/purchases")
 def list_purchase_orders(
+    response: Response,
     branch_id: Optional[int] = Query(default=None),
+    limit: int = Query(default=purchases_service.DEFAULT_PO_PAGE, ge=1, le=MAX_LIMIT),
+    offset: int = Query(default=0, ge=0),
+    status: str = Query(default="", max_length=80),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_page("suppliers")),
 ):
-    return purchases_service.list_purchase_orders(branch_id=branch_id, db=db, current_user=current_user)
+    return purchases_service.list_purchase_orders(
+        branch_id=branch_id, db=db, current_user=current_user, response=response, limit=limit, offset=offset, status=status,
+    )
 
 
 @router.post("/api/purchases")

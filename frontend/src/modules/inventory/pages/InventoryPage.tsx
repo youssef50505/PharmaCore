@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCircle, ClipboardList, Search } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
@@ -27,21 +27,52 @@ export const InventoryPage: React.FC = () => {
 
   const canEdit = user && ['admin', 'pharmacist', 'inventory_manager'].includes(user.role);
 
-  const load = async () => {
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [loadingMore, setLoadingMore] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(batchSearch.trim()), 300);
+    return () => clearTimeout(t);
+  }, [batchSearch]);
+
+  // The batch list comes one page at a time (search and status filter run on the server);
+  // valuation and reorder suggestions always cover every batch.
+  const load = async (append = false) => {
     const signal = nextSignal();
-    const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
+    const params = new URLSearchParams();
+    if (selectedBranchId) params.set('branch_id', String(selectedBranchId));
+    if (debouncedSearch) params.set('batch_search', debouncedSearch);
+    if (batchStatusFilter !== 'all') params.set('batch_status', batchStatusFilter);
+    if (append) params.set('batch_offset', String(data?.batches?.length || 0));
+    const qs = params.toString() ? `?${params.toString()}` : '';
     try {
       const res = await apiRequest(`/api/inventory/overview${qs}`, { signal });
-      if (!signal.aborted) setData(res);
+      if (signal.aborted) return;
+      if (append) {
+        setData((prev: any) => {
+          const seen = new Set((prev?.batches || []).map((b: any) => b.id));
+          return { ...res, batches: [...(prev?.batches || []), ...res.batches.filter((b: any) => !seen.has(b.id))] };
+        });
+      } else {
+        setData(res);
+      }
     } catch (err: any) {
       if (err?.name === 'AbortError' || signal.aborted) return;
       notify(err.message, 'error');
     }
   };
 
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      await load(true);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   useEffect(() => {
     load();
-  }, [selectedBranchId]);
+  }, [selectedBranchId, debouncedSearch, batchStatusFilter]);
 
   const handleAdjust = (e: React.FormEvent) => {
     e.preventDefault();
@@ -111,19 +142,8 @@ export const InventoryPage: React.FC = () => {
     };
     return map[s] || s;
   };
-  const filteredBatches = useMemo(() => {
-    const q = batchSearch.trim().toLowerCase();
-    return (data?.batches || []).filter((b: any) => {
-      if (batchStatusFilter !== 'all' && b.status !== batchStatusFilter) return false;
-      if (!q) return true;
-      return (
-        String(b.medicine_name_en || '').toLowerCase().includes(q) ||
-        String(b.medicine_name_ar || '').toLowerCase().includes(q) ||
-        String(b.batch_number || '').toLowerCase().includes(q) ||
-        String(b.barcode || '').toLowerCase().includes(q)
-      );
-    });
-  }, [data?.batches, batchSearch, batchStatusFilter]);
+  const filteredBatches: any[] = data?.batches || [];
+  const batchesTotal: number = data?.batches_total ?? filteredBatches.length;
 
   return (
     <div className="space-y-5">
@@ -272,6 +292,23 @@ export const InventoryPage: React.FC = () => {
             </tbody>
           </table>
           </div>
+          {batchesTotal > filteredBatches.length && (
+            <div className="p-3 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-600">
+              <span>
+                {lang === 'ar'
+                  ? `عرض ${formatNum(filteredBatches.length, lang)} من ${formatNum(batchesTotal, lang)} تشغيلة`
+                  : `Showing ${formatNum(filteredBatches.length, lang)} of ${formatNum(batchesTotal, lang)} batches`}
+              </span>
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={loadMore}
+                className="px-3 py-1.5 rounded-xl bg-teal-700 text-white font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {lang === 'ar' ? 'عرض المزيد' : 'Load more'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

@@ -92,8 +92,16 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
     if branch_id:
         q = q.filter(SaleReturn.branch_id == branch_id)
     agg: dict[tuple, dict] = {}
-    for ret in q.all():
-        sale = db.query(Sale).filter(Sale.id == ret.sale_id).first() if ret.sale_id else None
+    returns = q.all()
+    # three lookups for all the returns instead of one to three queries per return
+    sale_ids = {r.sale_id for r in returns if r.sale_id}
+    sales = {s.id: s for s in db.query(Sale).filter(Sale.id.in_(sale_ids)).all()} if sale_ids else {}
+    items_in = {ri.sale_item_id for r in returns for ri in r.items if ri.sale_item_id}
+    sale_items = {i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(items_in)).all()} if items_in else {}
+    meds_in = {ri.medicine_id for r in returns for ri in r.items if not ri.sale_item_id and ri.medicine_id}
+    meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(meds_in)).all()} if meds_in else {}
+    for ret in returns:
+        sale = sales.get(ret.sale_id) if ret.sale_id else None
         amount = D(str(ret.refund_amount))
         tax = ZERO
         if sale is not None and D(str(sale.total_amount)) > 0:
@@ -101,10 +109,10 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
         cost = ZERO
         for ri in ret.items:
             if ri.sale_item_id:
-                it = db.query(SaleItem).filter(SaleItem.id == ri.sale_item_id).first()
+                it = sale_items.get(ri.sale_item_id)
                 cost += D(str(it.unit_cost if it else 0)) * D(ri.quantity)
             else:
-                med = db.query(Medicine).filter(Medicine.id == ri.medicine_id).first()
+                med = meds.get(ri.medicine_id)
                 per_unit = D(str(med.purchase_price or 0)) if med else ZERO
                 if med and (ri.unit or "box") == "tablet":
                     per_unit = per_unit / D(max(1, (med.strips_per_box or 1) * (med.tablets_per_strip or 1)))
