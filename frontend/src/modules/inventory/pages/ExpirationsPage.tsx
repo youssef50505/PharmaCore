@@ -5,6 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { ExpiryDiscountsPanel } from '@/modules/inventory/pages/ExpiryDiscountsPanel';
+import { matchesSearch } from '@/shared/lib/searchText';
 
 export const ExpirationsPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify } = useApp();
@@ -53,14 +54,10 @@ export const ExpirationsPage: React.FC = () => {
   const c = data?.counts || {};
   const list = useMemo(() => {
     const raw = data?.buckets?.[bucket] || [];
-    const q = search.trim().toLowerCase();
-    if (!q) return raw;
-    return raw.filter(
-      (b: any) =>
-        String(b.medicine_name_en || '').toLowerCase().includes(q) ||
-        String(b.medicine_name_ar || '').toLowerCase().includes(q) ||
-        String(b.batch_number || '').toLowerCase().includes(q)
-    );
+    if (!search.trim()) return raw;
+    // Arabic spellings fold here too (alef forms, taa marbuta, yaa, tatweel, vowels, Arabic-Indic digits),
+    // the same folding the backend applies to its own search boxes
+    return raw.filter((b: any) => matchesSearch(`${b.medicine_name_en || ''} ${b.medicine_name_ar || ''} ${b.batch_number || ''}`, search));
   }, [data, bucket, search]);
 
   return (
