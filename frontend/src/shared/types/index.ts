@@ -183,6 +183,7 @@ export type PageId =
   | 'transfers'
   | 'stockledger'
   | 'recalls'
-  | 'delivery';
+  | 'delivery'
+  | 'insurance';
 
 

@@ -29,6 +29,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Bike,
+  HeartHandshake,
 } from 'lucide-react';
 import { AuthUser, PageId } from '@/shared/types';
 
@@ -81,6 +82,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'finance', icon: Wallet, labelKey: 'nav_finance' },
       { id: 'ledger', icon: BookOpen, labelKey: 'nav_ledger' },
+      { id: 'insurance', icon: HeartHandshake, labelKey: 'nav_insurance' },
       { id: 'reports', icon: BarChart3, labelKey: 'nav_reports' },
       { id: 'digest', icon: FileText, labelKey: 'nav_digest' },
       { id: 'notifications', icon: Bell, labelKey: 'nav_notifications' },
