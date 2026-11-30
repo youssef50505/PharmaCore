@@ -190,6 +190,7 @@ class SaleReturn(Base):
     refund_amount = Column(Money, default=0.0)
     company_part = Column(Money, nullable=False, default=0.0, server_default="0")  # of refund_amount, the insurer's share (not drawer cash)
     reason = Column(String(255), default="")
+    idempotency_key = Column(String(120), unique=True, nullable=True, index=True)  # a retried submit replays, never refunds twice
     created_at = Column(DateTime, default=local_now, index=True)
 
     sale = relationship("Sale")

@@ -1,7 +1,7 @@
 """Return invoices: HTTP routes only. The rules live in `app.modules.pos.returns_service`."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -18,19 +18,21 @@ router = APIRouter()
 def create_return(
     sale_id: int,
     payload: SaleReturnCreate,
+    idempotency_key_header: Optional[str] = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(RETURN_ROLES)),
 ):
-    return returns_service.create_return(db, current_user, sale_id, payload)
+    return returns_service.create_return(db, current_user, sale_id, payload, idempotency_key_header)
 
 
 @router.post("/api/returns")
 def create_return_invoice(
     payload: ReturnInvoiceCreate,
+    idempotency_key_header: Optional[str] = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(RETURN_ROLES)),
 ):
-    return returns_service.create_return_invoice(db, current_user, payload)
+    return returns_service.create_return_invoice(db, current_user, payload, idempotency_key_header)
 
 
 @router.get("/api/returns")
