@@ -8,6 +8,8 @@ never break when the server runs several uvicorn workers on PostgreSQL:
   idempotency   one Idempotency-Key sent by many terminals at once: one invoice, never a 5xx
   tablets       one-tablet sales (the loose-unit path): stock falls by exactly the number that succeeded
   invoices      every invoice number is unique and the sequence has no duplicates
+  soak          with --soak-minutes N: every terminal sells continuously for N minutes; no 5xx,
+                and the stock decrease equals the number of successful sales
 
 It needs a server with seeded demo data (PHARMACORE_DEMO_DATA=1) or any data that has an admin login
 and one medicine with stock. Run it against a scratch database, it sells real stock.
@@ -137,6 +139,8 @@ def main() -> int:
     ap.add_argument("--password", default="admin123")
     ap.add_argument("--branch-id", type=int, default=1)
     ap.add_argument("--terminals", type=int, default=12, help="concurrent POS terminals (threads)")
+    ap.add_argument("--soak-minutes", type=float, default=0,
+                    help="after the burst checks, keep all terminals selling for N minutes")
     ap.add_argument("--json", dest="json_path", default="", help="write the report to this file")
     args = ap.parse_args()
 
@@ -210,6 +214,41 @@ def main() -> int:
     # 4. invoices
     invoices = [i for i in invoices if i]
     check("invoices: all unique", len(invoices) == len(set(invoices)), f"{len(invoices)} invoices, {len(set(invoices))} unique")
+
+    # 5. optional soak: every terminal sells 1 box per request, nonstop, for --soak-minutes.
+    # The point is sustained concurrency, not stock pressure, so the medicine is given far more
+    # stock than any run can sell; the check is that nothing 5xx's and the ledger stays exact.
+    if args.soak_minutes > 0:
+        med4_id, _ = create_medicine(api, args.branch_id, run_id, "S", boxes=10_000_000)
+        stock0, _ = get_stock(api, med4_id, args.branch_id)
+        deadline = time.monotonic() + args.soak_minutes * 60
+
+        def soak_terminal(_):
+            sold, failed = 0, []
+            while time.monotonic() < deadline:
+                r = api.call("POST", "/api/sales", sale_body(args.branch_id, med4_id, 1, "box"))
+                if r[0] == 200:
+                    sold += 1
+                    invoices.append(r[1].get("invoice_number", ""))
+                else:
+                    failed.append(r[0])
+            return sold, failed
+
+        t0 = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=args.terminals) as pool:
+            per_terminal = list(pool.map(soak_terminal, range(args.terminals)))
+        elapsed = time.perf_counter() - t0
+        sold_total = sum(t[0] for t in per_terminal)
+        failures = [st for t in per_terminal for st in t[1]]
+        stock1, _ = get_stock(api, med4_id, args.branch_id)
+        check("soak: no failed requests", not failures,
+              f"{len(failures)} failures of {sold_total + len(failures)} sales {sorted(set(failures))}")
+        check("soak: stock decrease equals successful sales", stock0 - stock1 == sold_total,
+              f"stock {stock0} -> {stock1}, sales ok {sold_total}")
+        report["soak"] = {"minutes": args.soak_minutes, "terminals": args.terminals,
+                          "sales": sold_total, "sales_per_s": round(sold_total / elapsed, 1) if elapsed else None}
+        print(f"soak: {sold_total} sales in {elapsed:.0f}s by {args.terminals} terminals "
+              f"({report['soak']['sales_per_s']} sales/s)")
 
     lat = sorted(api.latencies)
     if lat:
