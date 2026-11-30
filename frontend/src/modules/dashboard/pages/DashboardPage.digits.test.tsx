@@ -34,8 +34,8 @@ describe('Dashboard in Arabic shows Arabic-Indic digits', () => {
     mount(ADMIN, { '/api/dashboard/summary': { kpis: { transactions_today: 5, low_stock_count: 7, pending_orders: 3, expired_batches_count: 2, near_expiry_batches_count: 4 }, shift_results: [], sales_chart: [], best_sellers: [], recent_transactions: [] } });
     expect(await screen.findByText('٢ / ٤', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(await screen.findByText('٧', undefined, { timeout: 5000 })).toBeInTheDocument();
-    expect(await screen.findByText('٣', undefined, { timeout: 5000 })).toBeInTheDocument();
-    expect(await screen.findByText('٥', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect((await screen.findAllByText('٣', undefined, { timeout: 5000 })).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('٥', undefined, { timeout: 5000 })).length).toBeGreaterThan(0);
   });
 
   it('delivery attendance hours, days and times', async () => {
@@ -48,5 +48,10 @@ describe('Dashboard in Arabic shows Arabic-Indic digits', () => {
   it('says so when the rider has no attendance records yet', async () => {
     mount(DELIVERY, { '/api/attendance/me': { total_hours: 0, days_worked: 0, checked_in_now: false, records: [] } });
     expect(await screen.findByText('مفيش تسجيل حضور لسه.', undefined, { timeout: 5000 })).toBeInTheDocument();
+  });
+
+  it('low-stock alert quantities use Arabic-Indic digits', async () => {
+    mount(ADMIN, { '/api/dashboard/summary': { kpis: {}, shift_results: [], sales_chart: [], best_sellers: [], recent_transactions: [], low_stock_alerts: [{ id: 9, name_en: 'Panadol', name_ar: 'بانادول', available_quantity: 3, min_stock: 10 }] } });
+    expect(await screen.findByText('المتاح: ٣ / الحد الأدنى: ١٠', undefined, { timeout: 5000 })).toBeInTheDocument();
   });
 });

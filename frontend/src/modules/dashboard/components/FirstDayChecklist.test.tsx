@@ -23,13 +23,18 @@ function setup(body: unknown, status = 200) {
 }
 
 describe('FirstDayChecklist', () => {
+  it('progress counter uses Arabic-Indic digits in Arabic', async () => {
+    setup({ steps: [step('a', true), step('b', false, 'employees'), step('c', false, null)], done: 1, total: 3, all_done: false });
+    expect(await screen.findByText('١ من ٣ خلصوا')).toBeInTheDocument();
+  });
+
   it('lists open steps with what to do and a Go button only when a page exists', async () => {
     setup({ steps: [step('a', true), step('b', false, 'employees'), step('c', false, null)], done: 1, total: 3, all_done: false });
     expect(await screen.findByTestId('first-day-b')).toHaveTextContent('اعمل-f');
     expect(screen.getByTestId('first-day-a')).toHaveAttribute('data-done', '1');
     expect(screen.getByTestId('first-day-a')).toHaveTextContent('تم-d');
     expect(screen.getAllByRole('button')).toHaveLength(1);
-    expect(screen.getByText('1 من 3 خلصوا')).toBeInTheDocument();
+    expect(screen.getByText('١ من ٣ خلصوا')).toBeInTheDocument();
   });
   it('collapses to one green line when everything is done', async () => {
     setup({ steps: [step('a', true)], done: 1, total: 1, all_done: true });

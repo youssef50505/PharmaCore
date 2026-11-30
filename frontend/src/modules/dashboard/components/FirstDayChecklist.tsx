@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Circle } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
+import { formatNum } from '@/shared/i18n/i18n';
 import { useApp } from '@/shared/state/AppContext';
 
 interface Step {
@@ -33,7 +34,7 @@ export const FirstDayChecklist: React.FC<{ refreshKey?: number }> = ({ refreshKe
     <section data-testid="first-day" className="bg-white rounded-2xl border border-amber-200 p-5">
       <div className="flex items-center justify-between mb-3">
         <h4 className="font-bold text-sm text-slate-900">{ar ? 'تجهيز أول يوم شغل' : 'First-day setup'}</h4>
-        <span className="text-xs font-bold text-amber-700">{ar ? `${data.done} من ${data.total} خلصوا` : `${data.done} of ${data.total} done`}</span>
+        <span className="text-xs font-bold text-amber-700">{ar ? `${formatNum(data.done, 'ar')} من ${formatNum(data.total, 'ar')} خلصوا` : `${data.done} of ${data.total} done`}</span>
       </div>
       <ol className="space-y-2.5">
         {data.steps.map((s) => (
