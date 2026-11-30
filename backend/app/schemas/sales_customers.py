@@ -1,6 +1,6 @@
 import re
 from datetime import date, datetime
-from typing import List, Optional
+from typing import Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
 
@@ -10,6 +10,15 @@ class SaleItemIn(_Base):
     quantity: int = Field(gt=0, le=100_000)
     discount_amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     unit: str = "box"  # box, strip or tablet
+
+
+class ControlledCaptureIn(_Base):
+    """Prescription details for one controlled medicine on the invoice, keyed by medicine_id in SaleCreate."""
+    prescription_no: str = Field(min_length=1, max_length=60)
+    patient_name: str = Field(min_length=1, max_length=140)
+    patient_national_id: str = Field(min_length=14, max_length=14, pattern=r"^\d{14}$")
+    prescriber_name: str = Field(min_length=1, max_length=140)
+    prescriber_license: str = Field(default="", max_length=60)
 
 
 class PaymentIn(_Base):
@@ -27,6 +36,8 @@ class SaleCreate(_Base):
     payment_method: str = "cash"
     amount_paid: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     payments: Optional[List[PaymentIn]] = None  # split tender; when set it replaces payment_method/amount_paid
+    # prescription capture for controlled medicines on this invoice, keyed by medicine_id; required for every controlled line
+    controlled_dispensing: Optional[Dict[int, ControlledCaptureIn]] = None
     redeem_loyalty_points: int = Field(default=0, ge=0)
     idempotency_key: Optional[str] = None
     notes: str = ""

@@ -11,6 +11,7 @@ from app.modules.platform import seed as seed_mod
 from app.core.database import WRITE_LOCK
 from app.models import (
     Branch,
+    ControlledDispensing,
     Customer,
     Driver,
     Medicine,
@@ -83,6 +84,12 @@ def serialize_sale(sale: Sale) -> dict:
         "order_type": sale.order_type or "pickup",
         "driver_id": sale.driver_id,
         "driver_name": sale.driver_name or "",
+        "controlled_dispensing": [
+            {"medicine_id": d.medicine_id, "prescription_no": d.prescription_no, "patient_name": d.patient_name,
+             "patient_national_id": d.patient_national_id, "prescriber_name": d.prescriber_name,
+             "prescriber_license": d.prescriber_license or ""}
+            for d in sale.controlled_dispensing
+        ],
         "customer_code": str(sale.customer_id) if sale.customer_id else "",
         "customer_name": sale.customer_name or (((sale.customer.name_en or sale.customer.name_ar) if sale.customer else "")),
         "customer_phone": sale.customer_phone or (sale.customer.phone if sale.customer else ""),
@@ -200,6 +207,19 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             have_chk = serialize_medicine(med_chk, payload.branch_id)["available_tablets"]
             if need_chk > have_chk:
                 raise ApiError(400, "stock_insufficient", f"{med_chk.name_en}: only {have_chk} tablets in stock for this invoice (boxes + strips + tablets together).")
+
+        # controlled medicines (narcotic/psychotropic) may not leave the till without the prescription they came with
+        capture = payload.controlled_dispensing or {}
+        controlled_meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(need_tablets), Medicine.controlled_class != "").all()}
+        missing = [(controlled_meds[mid].name_en or controlled_meds[mid].name_ar) for mid in controlled_meds if mid not in capture]
+        if missing:
+            raise ApiError(400, "controlled_prescription_required", "Prescription required for: " + ", ".join(missing))
+        sale_med_ids = {item.medicine_id for item in payload.items}
+        for mid in capture:
+            if mid not in sale_med_ids:
+                raise ApiError(400, "medicine_not_in_sale", "This medicine is not on that sale.")
+            if mid not in controlled_meds:
+                raise ApiError(400, "medicine_not_controlled", "This medicine is not marked as a controlled drug.")
         for item in payload.items:
             med = db.query(Medicine).filter(Medicine.id == item.medicine_id, Medicine.is_active == True).first()
             if not med:
@@ -353,6 +373,18 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 db.add(SalePayment(sale_id=sale.id, method=leg_method, amount=money_float(leg_amount)))
         else:
             db.add(SalePayment(sale_id=sale.id, method=payload.payment_method, amount=money_float(paid_dec)))
+
+        # the prescription capture rides the same transaction as the sale, so a blocked sale keeps no half-state
+        for mid, entry in capture.items():
+            db.add(ControlledDispensing(
+                sale_id=sale.id, medicine_id=mid, prescription_no=entry.prescription_no.strip(),
+                patient_name=entry.patient_name.strip(), patient_national_id=entry.patient_national_id,
+                prescriber_name=entry.prescriber_name.strip(), prescriber_license=entry.prescriber_license.strip(),
+                created_by=current_user.id,
+            ))
+            log_audit(db, "CONTROLLED_DISPENSED", "sale", str(sale.id),
+                      f"{controlled_meds[mid].name_en} ({controlled_meds[mid].controlled_class}) prescription {entry.prescription_no.strip()}",
+                      user=current_user, severity="warning")
 
         for med, item_in, allocs, item_disc, unit, line_gross in prepared_allocations:
             if unit != "box":
