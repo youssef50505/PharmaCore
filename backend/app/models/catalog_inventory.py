@@ -130,7 +130,7 @@ class MedicineBatch(Base):
     initial_quantity = Column(Integer, nullable=False, default=0)
     purchase_price = Column(Price, nullable=False, default=0.0)
     selling_price = Column(Price, nullable=True)  # Per-batch selling price preservation
-    status = Column(String(30), default="active")  # active, expired, disposed, returned
+    status = Column(String(30), default="active")  # active, expired, disposed, returned, recalled (quarantined, not sellable)
     created_at = Column(DateTime, default=local_now)
 
     medicine = relationship("Medicine", back_populates="batches")
@@ -160,6 +160,39 @@ class StockMovement(Base):
     batch = relationship("MedicineBatch")
     branch = relationship("Branch")
     user = relationship("User")
+
+
+class BatchRecall(Base):
+    """A supplier or authority recall of one lot of one medicine. Opening it quarantines the lot in every branch."""
+    __tablename__ = "batch_recalls"
+
+    id = Column(Integer, primary_key=True, index=True)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False, index=True)
+    batch_number = Column(String(80), nullable=False, index=True)
+    reason = Column(String(255), default="")
+    status = Column(String(20), default="open", nullable=False)  # open, closed
+    close_action = Column(String(20), default="")  # release, keep
+    created_by = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=local_now)
+    closed_by = Column(Integer, nullable=True)
+    closed_at = Column(DateTime, nullable=True)
+
+    medicine = relationship("Medicine")
+    items = relationship("BatchRecallItem", back_populates="recall", cascade="all, delete-orphan")
+
+
+class BatchRecallItem(Base):
+    """A batch quarantined by a recall, with the units it held at that moment."""
+    __tablename__ = "batch_recall_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    recall_id = Column(Integer, ForeignKey("batch_recalls.id", ondelete="CASCADE"), nullable=False, index=True)
+    batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=False)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
+    quantity = Column(Integer, nullable=False, default=0)
+
+    recall = relationship("BatchRecall", back_populates="items")
+    batch = relationship("MedicineBatch")
 
 
 class StockTransfer(Base):

@@ -399,7 +399,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 restore_tablets(batch, qty, tpb)
             else:
                 batch.quantity = (batch.quantity or 0) + qty
-            if batch.status != "active":
+            if batch.status not in ("active", "recalled"):  # a recalled lot stays quarantined, the returned units go back into it
                 batch.status = "active"
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=None, medicine_id=med.id, batch_id=batch.id, unit=unit,
                                   unit_price=money_float(price), quantity=qty, amount=money_float(money_round(price * qty))))

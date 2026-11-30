@@ -1,0 +1,123 @@
+"""Batch recalls: opening a recall quarantines every branch's stock of that lot (status 'recalled', units kept, so the
+normal 'active' filters stop selling, transferring and valuing it), lists where it is and who bought from it, and
+closing it either releases the units back to sale or keeps them quarantined for return to the supplier or disposal.
+Nothing is deleted and no quantity changes; returning or disposing uses the existing supplier return and expiry actions."""
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
+
+from app.core.errors import ApiError
+from app.core.database import WRITE_LOCK
+from app.core.permissions import has_role
+from app.core.security import in_own_branch, log_audit
+from app.models import BatchRecall, BatchRecallItem, Branch, Medicine, MedicineBatch, Sale, SaleItem, User
+from app.models.base import local_now
+
+
+def _norm(v: str) -> str:
+    return (v or "").strip().lower()
+
+
+def is_recalled(db: Session, medicine_id: int, batch_number: str) -> bool:
+    """True when an open recall covers this medicine and lot (used to refuse receiving it again)."""
+    return db.query(BatchRecall.id).filter(
+        BatchRecall.status == "open", BatchRecall.medicine_id == medicine_id,
+        func.lower(BatchRecall.batch_number) == _norm(batch_number),
+    ).first() is not None
+
+
+def _head(r: BatchRecall) -> dict:
+    return {
+        "id": r.id, "medicine_id": r.medicine_id,
+        "medicine_name_en": r.medicine.name_en if r.medicine else "", "medicine_name_ar": r.medicine.name_ar if r.medicine else "",
+        "batch_number": r.batch_number, "reason": r.reason, "status": r.status, "close_action": r.close_action or "",
+        "units_quarantined": sum(i.quantity for i in r.items),
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+        "closed_at": r.closed_at.isoformat() if r.closed_at else None,
+    }
+
+
+def create_recall(db: Session, current_user: User, payload) -> dict:
+    with WRITE_LOCK:
+        med = db.query(Medicine).filter(Medicine.id == payload.medicine_id).first()
+        if not med:
+            raise ApiError(404, "medicine_not_found", "Medicine not found.")
+        number = payload.batch_number.strip()
+        if not number:
+            raise ApiError(400, "batch_number_required", "Batch number cannot be empty.")
+        if is_recalled(db, med.id, number):
+            raise ApiError(400, "recall_already_open", "This lot already has an open recall.")
+        batches = db.query(MedicineBatch).filter(
+            MedicineBatch.medicine_id == med.id, func.lower(MedicineBatch.batch_number) == _norm(number),
+            MedicineBatch.status == "active",
+        ).with_for_update().all()
+        recall = BatchRecall(medicine_id=med.id, batch_number=number, reason=payload.reason.strip(), status="open", created_by=current_user.id)
+        db.add(recall)
+        db.flush()
+        for b in batches:
+            db.add(BatchRecallItem(recall_id=recall.id, batch_id=b.id, branch_id=b.branch_id, quantity=b.quantity))
+            b.status = "recalled"
+        log_audit(db, "BATCH_RECALL_OPENED", "recall", str(recall.id),
+                  f"{med.name_en} lot {number}: {len(batches)} batches, {sum(b.quantity for b in batches)} units quarantined", user=current_user)
+        db.commit()
+        db.refresh(recall)
+        return _head(recall)
+
+
+def list_recalls(db: Session, status: str, limit: int, offset: int) -> list:
+    q = db.query(BatchRecall).options(joinedload(BatchRecall.medicine), joinedload(BatchRecall.items))
+    if status in ("open", "closed"):
+        q = q.filter(BatchRecall.status == status)
+    rows = q.order_by(BatchRecall.created_at.desc(), BatchRecall.id.desc()).offset(offset).limit(limit).all()
+    return [_head(r) for r in rows]
+
+
+def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
+    r = db.query(BatchRecall).options(joinedload(BatchRecall.medicine), joinedload(BatchRecall.items).joinedload(BatchRecallItem.batch)).filter(BatchRecall.id == recall_id).first()
+    if not r:
+        raise ApiError(404, "recall_not_found", "Recall not found.")
+    branches = {b.id: b for b in db.query(Branch).filter(Branch.id.in_({i.branch_id for i in r.items} or {0})).all()}
+    out = _head(r)
+    out["batches"] = [
+        {"batch_id": i.batch_id, "branch_id": i.branch_id,
+         "branch_name_en": branches[i.branch_id].name_en if i.branch_id in branches else "",
+         "branch_name_ar": branches[i.branch_id].name_ar if i.branch_id in branches else "",
+         "quantity_at_recall": i.quantity, "quantity_now": i.batch.quantity if i.batch else 0,
+         "batch_status": i.batch.status if i.batch else ""}
+        for i in r.items if in_own_branch(current_user, i.branch_id)
+    ]
+    sold = (
+        db.query(SaleItem, Sale).join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(SaleItem.medicine_id == r.medicine_id, func.lower(SaleItem.batch_number) == _norm(r.batch_number))
+        .order_by(Sale.created_at.desc(), Sale.id.desc()).limit(500).all()
+    )
+    sold = [(it, s) for it, s in sold if in_own_branch(current_user, s.branch_id)]
+    show_contact = has_role(current_user, "admin", "pharmacist")  # customer contact details stay with the pharmacy staff
+    out["sold_from_lot"] = [
+        {"sale_id": s.id, "invoice_number": s.invoice_number, "branch_id": s.branch_id, "status": s.status,
+         "sold_at": s.created_at.isoformat() if s.created_at else None, "quantity": it.quantity, "unit": it.unit,
+         "customer_name": (s.customer_name or "") if show_contact else "", "customer_phone": (s.customer_phone or "") if show_contact else ""}
+        for it, s in sold
+    ]
+    return out
+
+
+def close_recall(db: Session, current_user: User, recall_id: int, action: str) -> dict:
+    with WRITE_LOCK:
+        r = db.query(BatchRecall).options(joinedload(BatchRecall.items), joinedload(BatchRecall.medicine)).filter(BatchRecall.id == recall_id).with_for_update(of=BatchRecall).first()
+        if not r:
+            raise ApiError(404, "recall_not_found", "Recall not found.")
+        if r.status != "open":
+            raise ApiError(400, "recall_already_closed", "This recall is already closed.")
+        released = 0
+        if action == "release":
+            for i in r.items:
+                b = db.query(MedicineBatch).filter(MedicineBatch.id == i.batch_id).with_for_update().first()
+                if b and b.status == "recalled":  # a batch already returned or disposed in the meantime is left as it is
+                    b.status = "active"
+                    released += b.quantity
+        r.status, r.close_action, r.closed_by, r.closed_at = "closed", action, current_user.id, local_now()
+        log_audit(db, "BATCH_RECALL_CLOSED", "recall", str(r.id), f"{action}, {released} units released", user=current_user)
+        db.commit()
+        out = _head(r)
+        out["units_released"] = released
+        return out
