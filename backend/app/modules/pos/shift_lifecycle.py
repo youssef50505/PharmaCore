@@ -273,6 +273,8 @@ def shift_summary(db: Session, current_user: User, shift_id: int):
     shift = db.query(Shift).filter(Shift.id == shift_id).first()
     if not shift:
         raise ApiError(404, "shift_not_found", "Shift not found.")
+    if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
+        raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
     if shift.status != "closed":
         raise ApiError(400, "shift_not_closed", "The shift is still open.")
     return close_slip(db, shift, shift_figures(db, shift), person_name(shift.closer), True)
@@ -318,13 +320,25 @@ def add_shift_correction(db: Session, current_user: User, shift_id: int, payload
     reason = payload.reason.strip()
     if len(reason) < 3:
         raise ApiError(400, "correction_reason_required", "A correction needs a reason (at least 3 characters).")
+    amount = money_float(D(payload.adjustment_amount))  # what is stored is what is checked: never a silent 0.00
+    if abs(amount) < 0.01:
+        raise ApiError(400, "amount_too_small", "A correction must change the drawer by at least 0.01.")
     with WRITE_LOCK:
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
             raise ApiError(404, "shift_not_found", "Shift not found.")
+        if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
+            raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
         if shift.status != "closed":
             raise ApiError(400, "shift_not_closed", "Corrections apply to closed shifts only. Close the shift first.")
-        amount = money_float(D(payload.adjustment_amount))
+        pg_serialize(db, f"shift-correction:{shift.id}")
+        dup = (db.query(ShiftCorrection)
+               .filter(ShiftCorrection.shift_id == shift.id, ShiftCorrection.created_by == current_user.id,
+                       ShiftCorrection.correction_type == kind, ShiftCorrection.reason == reason,
+                       ShiftCorrection.adjustment_amount == amount, ShiftCorrection.created_at >= window_start())
+               .first())
+        if dup:  # double-click or retry: report the correction the first request recorded, never double the books
+            return correction_out(dup)
         correction = ShiftCorrection(
             shift_id=shift.id,
             branch_id=shift.branch_id,
@@ -371,6 +385,8 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
             raise ApiError(404, "shift_not_found", "Shift not found.")
+        if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
+            raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
         pg_serialize(db, f"shift-open:{shift.branch_id}")  # same key as open_shift: a reopen races an open of the same branch
         if shift.status != "closed":
             raise ApiError(400, "shift_not_closed", "This shift is not closed.")
