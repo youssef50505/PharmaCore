@@ -5,31 +5,42 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
 
 
+MAX_QUANTITY = 1_000_000  # units on one line; far above any real order and well inside a 32-bit column
+
+
 class SupplierCreate(_Base):
-    name_en: str = Field(min_length=1)
-    name_ar: str = Field(min_length=1)
-    contact_person: str = ""
-    phone: str = ""
-    email: str = ""
-    address: str = ""
-    tax_id: str = ""
-    payment_terms: str = "Net 30"
+    # lengths match the columns, so a long value is a clean 422 and not a database error
+    name_en: str = Field(min_length=1, max_length=150)
+    name_ar: str = Field(min_length=1, max_length=150)
+    contact_person: str = Field(default="", max_length=120)
+    phone: str = Field(default="", max_length=40)
+    email: str = Field(default="", max_length=120)
+    address: str = Field(default="", max_length=255)
+    tax_id: str = Field(default="", max_length=60)
+    payment_terms: str = Field(default="Net 30", max_length=80)
+
+    _trim = field_validator("name_en", "name_ar", mode="after")(_strip_required)
 
 
 class SupplierUpdate(_Base):
-    name_en: Optional[str] = Field(default=None, min_length=1)
-    name_ar: Optional[str] = Field(default=None, min_length=1)
-    contact_person: Optional[str] = None
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    address: Optional[str] = None
-    tax_id: Optional[str] = None
-    payment_terms: Optional[str] = None
+    name_en: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    name_ar: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    contact_person: Optional[str] = Field(default=None, max_length=120)
+    phone: Optional[str] = Field(default=None, max_length=40)
+    email: Optional[str] = Field(default=None, max_length=120)
+    address: Optional[str] = Field(default=None, max_length=255)
+    tax_id: Optional[str] = Field(default=None, max_length=60)
+    payment_terms: Optional[str] = Field(default=None, max_length=80)
+
+    @field_validator("name_en", "name_ar", mode="after")
+    @classmethod
+    def _trim_names(cls, v):
+        return None if v is None else _strip_required(cls, v)
 
 
 class PurchaseOrderItemIn(_Base):
     medicine_id: int
-    quantity_ordered: int = Field(gt=0)
+    quantity_ordered: int = Field(gt=0, le=MAX_QUANTITY)
     unit_cost: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
 
 
@@ -37,14 +48,14 @@ class PurchaseOrderCreate(_Base):
     supplier_id: int
     branch_id: int
     expected_date: Optional[date] = None
-    notes: str = ""
-    items: List[PurchaseOrderItemIn]
+    notes: str = Field(default="", max_length=2000)
+    items: List[PurchaseOrderItemIn] = Field(max_length=500)
 
 
 class ReceivePOItemIn(_Base):
     item_id: int
-    quantity_received: int = Field(gt=0)
-    batch_number: str = Field(min_length=1)
+    quantity_received: int = Field(gt=0, le=MAX_QUANTITY)
+    batch_number: str = Field(min_length=1, max_length=80)
     manufacture_date: Optional[date] = None
     expiry_date: date
     batch_selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
@@ -58,8 +69,8 @@ class ReceivePORequest(_Base):
 
 class SupplierReturnIn(_Base):
     batch_id: int
-    quantity: int = Field(gt=0)
-    reason: str = Field(min_length=1)
+    quantity: int = Field(gt=0, le=MAX_QUANTITY)
+    reason: str = Field(min_length=1, max_length=255)
 
 
 class SupplierPaymentIn(_Base):
