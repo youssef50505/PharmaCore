@@ -131,10 +131,25 @@ def _sale_by_idempotency_key(db: Session, idem_key: str) -> Optional[Sale]:
     )
 
 
+def _cart_of_request(payload: SaleCreate) -> tuple:
+    return (tuple(sorted((i.medicine_id, (i.unit or "box").lower(), i.quantity) for i in payload.items)),
+            payload.customer_id, (payload.order_type or "pickup").lower())
+
+
+def _cart_of_sale(sale: Sale) -> tuple:
+    return (tuple(sorted((i.medicine_id, (i.unit or "box").lower(), i.quantity) for i in sale.items)),
+            sale.customer_id, (sale.order_type or "pickup").lower())
+
+
 def _replay_sale(existing: Sale, payload: SaleCreate, current_user: User) -> dict:
-    """A retry gets the saved sale back, but only the person and branch that made it: a key reused by someone else is an error, not their invoice."""
+    """A retry gets the saved sale back, but only for the same person, branch and cart.
+
+    A key reused by someone else, or with a different cart, is an error rather than a silent replay: the cashier
+    would otherwise ring up a new basket and be handed the old invoice, and the new items would leave unpaid."""
     if existing.cashier_id != current_user.id or existing.branch_id != payload.branch_id:
         raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different request.")
+    if _cart_of_sale(existing) != _cart_of_request(payload):
+        raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different cart.")
     return serialize_sale(existing)
 
 

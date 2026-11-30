@@ -62,6 +62,19 @@ class SaleIdempotencyOwnerTests(unittest.TestCase):
         self.assertEqual((other.status_code, other.json().get("code")), (422, "idempotency_key_reused"), other.text)
         self.assertEqual(self.count(), n)
 
+    def test_same_key_with_another_cart_is_refused_not_replayed(self):
+        first = self.sale("admin", "key-cart-1")
+        self.assertEqual(first.status_code, 200, first.text)
+        n = self.count()
+        other_cart = self.c.post("/api/sales", headers={**self.h["admin"], "Idempotency-Key": "key-cart-1"},
+                                 json={"branch_id": 1, "items": [{"medicine_id": self.med_id, "quantity": 2}],
+                                       "payment_method": "cash", "amount_paid": 100000})
+        self.assertEqual((other_cart.status_code, other_cart.json().get("code")), (422, "idempotency_key_reused"), other_cart.text)
+        self.assertEqual(self.count(), n)  # the second cart never became a sale
+        # the exact same cart still replays
+        again = self.sale("admin", "key-cart-1")
+        self.assertEqual((again.status_code, again.json()["id"]), (200, first.json()["id"]))
+
     def test_losing_a_key_race_replays_the_saved_sale(self):
         first = self.sale("admin", "key-race-1")
         self.assertEqual(first.status_code, 200, first.text)
