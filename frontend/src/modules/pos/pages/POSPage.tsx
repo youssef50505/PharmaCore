@@ -617,10 +617,9 @@ export const POSPage: React.FC = () => {
       notify(L('علّق أو أفرغ الفاتورة الحالية أولاً', 'Hold or clear the current invoice first'), 'error');
       return;
     }
-    // refresh stock info from the latest medicine list
+    // refresh stock info from the latest medicine list; a line that is now short stays so the cashier sees it
     const fresh = h.cart
-          .map((l: any) => ({ lid: l.lid || newLid(), medicine: medicines.find((m) => m.id === l.medicine.id) || l.medicine, boxes: l.boxes ?? l.quantity ?? 1, strips: l.strips || 0, tabs: l.tabs || 0, discount: l.discount || 0 }))
-      .filter((l: CartLine) => !overStock(l));
+          .map((l: any) => ({ lid: l.lid || newLid(), medicine: medicines.find((m) => m.id === l.medicine.id) || l.medicine, boxes: l.boxes ?? l.quantity ?? 1, strips: l.strips || 0, tabs: l.tabs || 0, discount: l.discount || 0 }));
     setNotes(h.notes || '');
     setCart(fresh);
     setCustomerId(h.customerId);
