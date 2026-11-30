@@ -44,6 +44,7 @@ from app.shared.services import (
 )
 from app.core.errors import ApiError
 from app.modules.eptts import service as eptts_service
+from app.modules.pos import returns_service
 
 
 SALE_PAYMENT_METHODS = ("cash", "card", "instapay", "wallet", "credit")
@@ -513,6 +514,8 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
         owner = db.query(Sale.branch_id).filter(Sale.id == sale_id).first()
         if owner and not in_own_branch(current_user, owner[0]):
             raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's invoice is not visible to staff
+        if owner:
+            returns_service.require_open_shift(db, owner[0])
         if db.query(SaleReturn.id).filter(SaleReturn.sale_id == sale_id).first():
             raise ApiError(400, "sale_has_returns", "This invoice already has returns. Use a return for the rest.")
         # Atomic compare-and-swap prevents concurrent double-refund stock inflation!

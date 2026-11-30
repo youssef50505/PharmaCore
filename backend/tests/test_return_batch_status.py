@@ -78,3 +78,26 @@ class ReturnBatchStatusTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReturnNeedsOpenShiftTests(unittest.TestCase):
+    def test_refund_and_returns_need_an_open_shift(self):
+        # reuses the module's database: close the open shift, then every money-back route says shift_required
+        ReturnBatchStatusTests.setUpClass()
+        try:
+            c, h = ReturnBatchStatusTests.c, ReturnBatchStatusTests.h
+            med = ReturnBatchStatusTests.med_id
+            sale = c.post("/api/sales", headers=h, json={"branch_id": 1, "items": [{"medicine_id": med, "quantity": 2}],
+                                                         "payment_method": "cash", "amount_paid": 100000}).json()
+            shift = c.get("/api/shifts/current?branch_id=1", headers=h).json()["shift"]
+            closed = c.post(f"/api/shifts/{shift['id']}/close", headers=h, json={"counted_cash": 0, "difference_reason": "test close"})
+            self.assertEqual(closed.status_code, 200, closed.text)
+            item_id = sale["items"][0]["id"]
+            for r in (
+                c.post(f"/api/sales/{sale['id']}/refund", headers=h),
+                c.post(f"/api/sales/{sale['id']}/returns", headers=h, json={"items": [{"sale_item_id": item_id, "quantity": 1}]}),
+                c.post("/api/returns", headers=h, json={"items": [{"medicine_id": med, "quantity": 1}]}),
+            ):
+                self.assertEqual((r.status_code, r.json().get("code")), (409, "shift_required"), r.text)
+        finally:
+            engine.dispose()
