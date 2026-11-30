@@ -1,7 +1,7 @@
 """SQLite trigger guards for the same value rules 0023 added as CHECK constraints on PostgreSQL.
 
-Revision ID: 0028_sqlite_value_triggers
-Revises: 0027_payroll_payments
+Revision ID: 0030_sqlite_value_triggers
+Revises: 0029_controlled_register
 Create Date: 2026-11-30
 
 SQLite cannot add a CHECK constraint without rebuilding the table, so existing desktop files get BEFORE INSERT/UPDATE
@@ -10,7 +10,7 @@ CHECKs; the triggers are harmless extra guards there.
 
 Safety: nothing is deleted or changed. Before adding anything, the revision counts the rows that break each rule.
 If there are any, it stops, changes nothing and lists them, so the owner can fix them (Settings > Data integrity) and
-run the upgrade again. Take a backup first. Rollback: `alembic downgrade 0027_payroll_payments`.
+run the upgrade again. Take a backup first. Rollback: `alembic downgrade 0029_controlled_register`.
 """
 import re
 
@@ -19,8 +19,8 @@ import sqlalchemy as sa
 
 from app.core import db_constraints as dc
 
-revision = "0028_sqlite_value_triggers"
-down_revision = "0027_payroll_payments"
+revision = "0030_sqlite_value_triggers"
+down_revision = "0029_controlled_register"
 branch_labels = None
 depends_on = None
 
@@ -43,7 +43,7 @@ def upgrade() -> None:
                 problems.append(f"{table}: {n} row(s) break '{cond}' (ids {ids})")
     if problems:
         raise RuntimeError(
-            "Migration 0028 stopped and changed nothing. Existing data breaks a rule the new database guard enforces:\n  - "
+            "Migration 0030 stopped and changed nothing. Existing data breaks a rule the new database guard enforces:\n  - "
             + "\n  - ".join(problems) + "\nFix these rows (the integrity scan lists them), then run the upgrade again.")
     for table, checks in dc.VALUE_CHECKS.items():
         for name, cond in checks:
