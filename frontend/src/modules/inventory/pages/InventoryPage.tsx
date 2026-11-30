@@ -6,12 +6,13 @@ import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { StocktakeHistory } from '@/modules/inventory/components/StocktakeHistory';
+import { StockCountPanel } from '@/modules/inventory/components/StockCountPanel';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
 
 export const InventoryPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify, setPage } = useApp();
   const [data, setData] = useState<any>(null);
-  const [tab, setTab] = useState<'batches' | 'adjust' | 'stocktake' | 'reorder' | 'movements'>('batches');
+  const [tab, setTab] = useState<'batches' | 'adjust' | 'stocktake' | 'scancount' | 'reorder' | 'movements'>('batches');
   const [batchSearch, setBatchSearch] = useState('');
   const [batchStatusFilter, setBatchStatusFilter] = useState<'all' | 'active' | 'expired'>('all');
   const [shortageOpen, setShortageOpen] = useState(false);
@@ -182,6 +183,7 @@ export const InventoryPage: React.FC = () => {
           { id: 'reorder', labelEn: `Reorder Suggestions (${data?.reorder_suggestions?.length || 0})`, labelAr: `اقتراحات إعادة الطلب (${data?.reorder_suggestions?.length || 0})`, icon: AlertTriangle },
           { id: 'adjust', labelEn: 'Adjust / Damage / Return', labelAr: 'تسوية / تالف / مرتجع', icon: ArrowRightLeft },
           { id: 'stocktake', labelEn: 'Physical Stocktake', labelAr: 'الجرد الفعلي', icon: ClipboardCheck },
+          { id: 'scancount', labelEn: 'Scan Count', labelAr: 'جرد بالسكان', icon: Search },
           { id: 'movements', labelEn: 'Movement Ledger', labelAr: 'سجل الحركات', icon: History },
         ].map((item) => {
           const Icon = item.icon;
@@ -432,6 +434,8 @@ export const InventoryPage: React.FC = () => {
           )}
         </div>
       )}
+
+      {tab === 'scancount' && <StockCountPanel />}
 
       {tab === 'stocktake' && (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
