@@ -204,3 +204,41 @@ class ShortageRequest(Base):
     branch = relationship("Branch")
     medicine = relationship("Medicine")
     recorder = relationship("User", foreign_keys=[recorded_by])
+
+
+class StocktakeSession(Base):
+    """One applied stock count: who counted, where, when, and the total difference. Its lines keep what the system
+    said and what was counted, so the variance report does not depend on later stock changes."""
+    __tablename__ = "stocktake_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True, index=True)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    note = Column(String(255), default="")
+    lines_counted = Column(Integer, nullable=False, default=0)
+    lines_with_variance = Column(Integer, nullable=False, default=0)
+    variance_units = Column(Integer, nullable=False, default=0)   # net units (counted minus system)
+    variance_value = Column(Money, default=0.0)                    # net value at cost
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    branch = relationship("Branch")
+    user = relationship("User")
+    lines = relationship("StocktakeLine", back_populates="session", cascade="all, delete-orphan")
+
+
+class StocktakeLine(Base):
+    __tablename__ = "stocktake_lines"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(Integer, ForeignKey("stocktake_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=False, index=True)
+    medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False, index=True)
+    system_quantity = Column(Integer, nullable=False)
+    counted_quantity = Column(Integer, nullable=False)
+    variance = Column(Integer, nullable=False)
+    unit_cost = Column(Price, default=0.0)
+    reason = Column(String(255), default="")
+
+    session = relationship("StocktakeSession", back_populates="lines")
+    batch = relationship("MedicineBatch")
+    medicine = relationship("Medicine")

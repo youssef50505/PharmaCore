@@ -58,6 +58,27 @@ def apply_stocktake(
     return stock_service.apply_stocktake(items=items, db=db, current_user=current_user)
 
 
+@router.get("/api/inventory/stocktakes")
+def list_stocktakes(
+    response: Response,
+    branch_id: Optional[int] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=MAX_LIMIT),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+):
+    return stock_service.list_stocktakes(response=response, branch_id=branch_id, limit=limit, offset=offset, db=db, current_user=current_user)
+
+
+@router.get("/api/inventory/stocktakes/{session_id}")
+def get_stocktake(
+    session_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+):
+    return stock_service.get_stocktake(session_id=session_id, db=db, current_user=current_user)
+
+
 @router.get("/api/expirations")
 def list_expirations(
     response: Response,

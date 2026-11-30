@@ -5,6 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
+import { StocktakeHistory } from '@/modules/inventory/components/StocktakeHistory';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
 
 export const InventoryPage: React.FC = () => {
@@ -14,6 +15,7 @@ export const InventoryPage: React.FC = () => {
   const [batchSearch, setBatchSearch] = useState('');
   const [batchStatusFilter, setBatchStatusFilter] = useState<'all' | 'active' | 'expired'>('all');
   const [shortageOpen, setShortageOpen] = useState(false);
+  const [historyKey, setHistoryKey] = useState(0);
   const [counts, setCounts] = useState<Record<number, string>>({});
   const [adjForm, setAdjForm] = useState({
     batch_id: '',
@@ -123,6 +125,7 @@ export const InventoryPage: React.FC = () => {
       });
       notify(lang === 'ar' ? `تم اعتماد الجرد (تم تعديل ${formatNum(res.adjusted_count, lang)} تشغيلة)` : `Stocktake applied (${res.adjusted_count} batches adjusted)`);
       setCounts({});
+      setHistoryKey((k) => k + 1);
       load();
     } catch (err: any) {
       notify(err.message, 'error');
@@ -493,6 +496,7 @@ export const InventoryPage: React.FC = () => {
               </button>
             </div>
           )}
+          <StocktakeHistory refreshKey={historyKey} branchId={selectedBranchId} />
         </div>
       )}
 
