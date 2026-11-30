@@ -28,7 +28,7 @@ from app.core.permissions import can_see_expected_cash, has_role
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import D, money_float, money_round, restore_tablets, tablets_per_box
-from app.modules.pos.shift_read_model import cash_out_threshold
+from app.modules.pos.shift_read_model import cash_out_threshold, credit_debt_part
 
 # admin, shift manager (counts as pharmacist), pharmacist and assistant (counts as cashier)
 RETURN_ROLES = ["admin", "pharmacist", "cashier"]
@@ -189,7 +189,10 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                 lost_points = int((D(sale.loyalty_points_earned or 0) * share).to_integral_value())
                 cust.loyalty_points = max(0, cust.loyalty_points - lost_points)
                 if sale.payment_method == "credit":
-                    cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - refund_total))
+                    # the unpaid debt is cancelled first; what the customer had paid up front goes back as cash
+                    prior = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id, SaleReturn.id != ret.id).all()), Decimal("0"))
+                    debt_part = credit_debt_part(sale, refund_total, prior)
+                    cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - debt_part))
 
         # everything given back: the invoice counts as refunded
         db.flush()
