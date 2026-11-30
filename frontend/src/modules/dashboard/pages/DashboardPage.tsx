@@ -479,8 +479,8 @@ export const DashboardPage: React.FC = () => {
         <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-slate-900">{t('lowStockAlerts')}</h3>
-            <button onClick={() => setPage('expirations')} className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer">
-              {t('nav_expirations')}
+            <button onClick={() => setPage('inventory')} className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer">
+              {t('nav_inventory')}
             </button>
           </div>
           <div className="space-y-2.5">
