@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import and_, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core import clock
 from app.core.errors import ApiError
@@ -120,11 +120,31 @@ def credit_return_cash_part(db: Session, ret: SaleReturn) -> Decimal:
     return D(ret.refund_amount) - credit_debt_part(sale, D(ret.refund_amount), prior)
 
 
+def credit_return_cash_parts(db: Session, returns: list) -> dict:
+    """`credit_return_cash_part` for many returns at once: two queries however many returns there are."""
+    credit = [r for r in returns if r.refund_method == "credit" and r.sale_id is not None]
+    if not credit:
+        return {}
+    sale_ids = {r.sale_id for r in credit}
+    sales = {s.id: s for s in db.query(Sale).filter(Sale.id.in_(sale_ids)).all()}
+    by_sale: dict[int, list] = {}
+    for r in db.query(SaleReturn.id, SaleReturn.sale_id, SaleReturn.refund_amount).filter(SaleReturn.sale_id.in_(sale_ids)).all():
+        by_sale.setdefault(r.sale_id, []).append(r)
+    out = {}
+    for r in credit:
+        sale = sales.get(r.sale_id)
+        if sale is None:
+            continue
+        prior = sum((D(x.refund_amount) for x in by_sale.get(r.sale_id, []) if x.id < r.id), Decimal("0"))
+        out[r.id] = D(r.refund_amount) - credit_debt_part(sale, D(r.refund_amount), prior)
+    return out
+
+
 def shift_figures(db: Session, shift: Shift) -> dict:
     start, opening = drawer_segment(db, shift)
     start, end = shift_window(shift, start)
     sales = (
-        db.query(Sale)
+        db.query(Sale).options(selectinload(Sale.payments))
         .filter(drawer_condition(Sale, shift, start, end), Sale.status.in_(("completed", "refunded")))
         .all()
     )
@@ -158,7 +178,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     refund_ids = [int(r[0]) for r in refund_rows if str(r[0]).isdigit()]
     refunds_cash = Decimal("0")
     if refund_ids:
-        refunded = db.query(Sale).filter(
+        refunded = db.query(Sale).options(selectinload(Sale.payments)).filter(
             Sale.id.in_(refund_ids), Sale.branch_id == shift.branch_id,
             # a whole-invoice refund comes out of the drawer that handed the money back, which can be a different
             # drawer than the one that made the sale. Rows refunded before registers existed keep the old rule.
@@ -171,7 +191,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     returns = db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end)).all()
     returns_total = sum((D(r.refund_amount) for r in returns), Decimal("0"))
     refunds_cash += sum((D(r.refund_amount) - D(r.company_part or 0) for r in returns if r.refund_method == "cash"), Decimal("0"))
-    refunds_cash += sum((credit_return_cash_part(db, r) for r in returns), Decimal("0"))
+    refunds_cash += sum(credit_return_cash_parts(db, returns).values(), Decimal("0"))
     # the sales total of this shift is net of returns on its own invoices that are still open
     shift_sale_ids = {s.id for s in sales if s.status == "completed"}
     for r in returns:
@@ -230,8 +250,8 @@ def figures_by_person(db: Session, shift: Shift) -> list:
             r["session_ids"].add(sid)
         return r
 
-    for sl in db.query(Sale).filter(drawer_condition(Sale, shift, start, end),
-                                    Sale.status.in_(("completed", "refunded"))).all():
+    for sl in db.query(Sale).options(selectinload(Sale.payments)).filter(
+            drawer_condition(Sale, shift, start, end), Sale.status.in_(("completed", "refunded"))).all():
         if sl.cash_at_door:  # collected by the driver: it shows up when he remits it, below
             continue
         if is_split(sl):
@@ -242,10 +262,13 @@ def figures_by_person(db: Session, shift: Shift) -> list:
             down = credit_down_payment(sl)
             if down > 0:
                 row(sl.cashier_id, sl.session_id)["cash_sales"] += down
-    for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.created_at >= start, AuditLog.created_at <= end).all():
-        if not str(a.entity_id).isdigit() or a.user_id is None:
-            continue
-        sl = db.query(Sale).filter(Sale.id == int(a.entity_id), Sale.branch_id == shift.branch_id).first()
+    refund_logs = [a for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.created_at >= start,
+                                                        AuditLog.created_at <= end).all()
+                   if str(a.entity_id).isdigit() and a.user_id is not None]
+    refunded = {s.id: s for s in db.query(Sale).options(selectinload(Sale.payments)).filter(
+        Sale.id.in_({int(a.entity_id) for a in refund_logs}), Sale.branch_id == shift.branch_id).all()} if refund_logs else {}
+    for a in refund_logs:
+        sl = refunded.get(int(a.entity_id))
         # the refund is this drawer's only when this drawer paid it (older rows: when the sale was made here)
         if sl and ((sl.refund_shift_id is not None and sl.refund_shift_id != shift.id)
                    or (sl.refund_shift_id is None and sl.shift_id is not None and sl.shift_id != shift.id)):
@@ -259,9 +282,11 @@ def figures_by_person(db: Session, shift: Shift) -> list:
     for rt in db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "cash",
                                           SaleReturn.created_at >= start, SaleReturn.created_at <= end).all():
         row(rt.user_id, None)["cash_refunds"] += D(rt.refund_amount) - D(rt.company_part or 0)
-    for rt in db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "credit",
-                                          SaleReturn.created_at >= start, SaleReturn.created_at <= end).all():
-        part = credit_return_cash_part(db, rt)
+    credit_rets = db.query(SaleReturn).filter(SaleReturn.branch_id == shift.branch_id, SaleReturn.refund_method == "credit",
+                                              SaleReturn.created_at >= start, SaleReturn.created_at <= end).all()
+    parts = credit_return_cash_parts(db, credit_rets)
+    for rt in credit_rets:
+        part = parts.get(rt.id, Decimal("0"))
         if part > 0:
             row(rt.user_id, None)["cash_refunds"] += part
     for rm in db.query(DeliveryRemittance).filter(drawer_condition(DeliveryRemittance, shift, start, end)).all():
@@ -296,17 +321,48 @@ def handover_out(h: ShiftHandover, owner: bool) -> dict:
     return d
 
 
+def _cash_out_row(e: Expense) -> dict:
+    return {"id": e.id, "at": e.created_at.isoformat() if e.created_at else None, "category": e.category,
+            "description": e.description, "amount": e.amount, "reference_no": e.reference_no or "",
+            "by": person_name(e.recorder), "by_id": e.recorded_by}
+
+
 def cash_outs(db: Session, shift: Shift) -> list:
     end = shift.closed_at or clock.now()
     rows = (
-        db.query(Expense)
+        db.query(Expense).options(joinedload(Expense.recorder))
         .filter(drawer_condition(Expense, shift, shift.opened_at, end), Expense.payment_method == "cash",
                 Expense.category != "supplier_payment")
         .order_by(Expense.id).all()
     )
-    return [{"id": e.id, "at": e.created_at.isoformat() if e.created_at else None, "category": e.category,
-             "description": e.description, "amount": e.amount, "reference_no": e.reference_no or "",
-             "by": person_name(e.recorder), "by_id": e.recorded_by} for e in rows]
+    return [_cash_out_row(e) for e in rows]
+
+
+def prefetch_shift_lists(db: Session, shifts: list) -> dict:
+    """Handovers and cash-outs of many shifts in two queries (a history list must not cost two per row).
+
+    Returns {shift_id: {"handovers": [...], "cash_outs": [...]}}, the same rows `shift_handovers` and `cash_outs`
+    give one shift at a time (same drawer_condition, applied here in memory)."""
+    out = {s.id: {"handovers": [], "cash_outs": []} for s in shifts}
+    if not shifts:
+        return out
+    for h in (db.query(ShiftHandover).options(joinedload(ShiftHandover.from_user), joinedload(ShiftHandover.to_user))
+              .filter(ShiftHandover.shift_id.in_(list(out))).order_by(ShiftHandover.id).all()):
+        out[h.shift_id]["handovers"].append(h)
+    now = clock.now()
+    lo = min(s.opened_at for s in shifts)
+    exps = (db.query(Expense).options(joinedload(Expense.recorder))
+            .filter(Expense.branch_id.in_({s.branch_id for s in shifts}), Expense.payment_method == "cash",
+                    Expense.category != "supplier_payment", Expense.created_at >= lo).order_by(Expense.id).all())
+    for s in shifts:
+        end = s.closed_at or now
+        for e in exps:
+            ts = e.created_at
+            if e.branch_id != s.branch_id or ts is None:
+                continue
+            if (e.shift_id == s.id and s.opened_at <= ts <= end) or (e.shift_id is None and s.opened_at <= ts <= end):
+                out[s.id]["cash_outs"].append(_cash_out_row(e))
+    return out
 
 
 def cash_out_threshold(db: Session) -> Decimal:
@@ -354,7 +410,7 @@ def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: boo
     return slip
 
 
-def shift_out(db: Session, shift: Shift, user: User, with_figures: bool = True) -> dict:
+def shift_out(db: Session, shift: Shift, user: User, with_figures: bool = True, pre: Optional[dict] = None) -> dict:
     owner = can_see_expected_cash(user)
     data = {
         "id": shift.id,
@@ -376,7 +432,7 @@ def shift_out(db: Session, shift: Shift, user: User, with_figures: bool = True) 
             for m in shift.members
         ],
         "locked": shift.status == "closed",
-        "handovers": [handover_out(h, owner) for h in shift_handovers(db, shift)],
+        "handovers": [handover_out(h, owner) for h in (pre["handovers"] if pre is not None else shift_handovers(db, shift))],
         "can_reopen": owner and shift.status == "closed",
     }
     if can_see_shift_figures(user) and with_figures:
@@ -388,7 +444,7 @@ def shift_out(db: Session, shift: Shift, user: User, with_figures: bool = True) 
     if owner and with_figures:
         data["by_person"] = figures_by_person(db, shift)
     if (can_close_shift(user) and with_figures) or owner:
-        data["cash_outs"] = cash_outs(db, shift)
+        data["cash_outs"] = pre["cash_outs"] if pre is not None else cash_outs(db, shift)
     if with_figures and shift.status == "open":
         data["cash_out_requests"] = cash_out_requests_out(db, shift, user)
         data["cash_out_threshold"] = money_float(cash_out_threshold(db))
