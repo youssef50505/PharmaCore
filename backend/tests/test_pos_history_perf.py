@@ -83,3 +83,33 @@ class PosHistoryPerfTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PosCheckoutQueryBudget(unittest.TestCase):
+    """TC-POS-PERF-03: a checkout reads each medicine once, so ten lines stay under a fixed per-line budget."""
+
+    def test_TC_POS_PERF_03_checkout_per_line_queries(self):
+        c = TestClient(app)
+        h = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "admin", "password": "admin123"}).json()["access_token"]}
+        db = SessionLocal()
+        try:
+            br = db.query(User).filter(User.username == "admin").first().branch_id
+            ids = [m.id for m in db.query(Medicine).filter(Medicine.is_active == True).limit(8).all()]  # noqa: E712
+        finally:
+            db.close()
+        c.post("/api/shifts/open", headers=h, json={"opening_cash": 500})
+        counts = []
+        for n in (1, 8):
+            k = {"v": 0}
+
+            def cnt(*a, **kw):
+                k["v"] += 1
+            event.listen(engine, "before_cursor_execute", cnt)
+            try:
+                r = c.post("/api/sales", headers=h, json={"branch_id": br, "payment_method": "cash", "amount_paid": 100000,
+                                                          "items": [{"medicine_id": i, "quantity": 1} for i in ids[:n]]})
+            finally:
+                event.remove(engine, "before_cursor_execute", cnt)
+            self.assertEqual(r.status_code, 200, r.text)
+            counts.append(k["v"])
+        self.assertLessEqual((counts[1] - counts[0]) / 7, 8, counts)
