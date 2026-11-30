@@ -41,8 +41,8 @@ class SaleCreate(_Base):
     # bill part of the invoice to the customer's insurer/company; the customer pays the rest through payment_method/payments
     insurance_policy_id: Optional[int] = None
     redeem_loyalty_points: int = Field(default=0, ge=0)
-    idempotency_key: Optional[str] = None
-    notes: str = ""
+    idempotency_key: Optional[str] = Field(default=None, max_length=120)  # the column is 120 wide
+    notes: str = Field(default="", max_length=255)  # the column is 255 wide: longer text is refused, never a database error
     customer_name: str = ""
     customer_phone: str = ""
     customer_address: str = ""
@@ -122,7 +122,7 @@ class ReturnInvoiceLine(_Base):
     unit: str = "box"  # box or tablet
     unit_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # empty = current price
     batch_id: Optional[int] = None  # put it back in this batch
-    batch_number: Optional[str] = None  # or open a new batch with these two
+    batch_number: Optional[str] = Field(default=None, max_length=80)  # or open a new batch with these two (the column is 80 wide)
     expiry_date: Optional[date] = None
 
 

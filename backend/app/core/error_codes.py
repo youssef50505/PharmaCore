@@ -46,6 +46,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "internal_error": "Unhandled server error (500). The traceback stays in the server log.",
     "idempotency_key_invalid": "Idempotency-Key header is malformed (422).",
     "idempotency_key_reused": "Idempotency-Key reused with a different request body (422).",
+    "idempotency_key_too_long": "The Idempotency-Key is longer than 120 characters (422).",
     "idempotency_request_in_progress": "Another request with the same Idempotency-Key is still running (409).",
     "active_user_mismatch": "The screen belongs to a different signed-in user than the session header (409).",
     "page_forbidden": "The role has no access to this menu page (403).",
