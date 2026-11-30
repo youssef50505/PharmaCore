@@ -155,6 +155,9 @@ export const DashboardPage: React.FC = () => {
                     <td className="px-4 py-3 text-end font-bold">{formatHoursMin(r.hours, lang)}</td>
                   </tr>
                 ))}
+                {!(h.records || []).length && (
+                  <tr><td colSpan={4} className="px-4 py-6 text-center text-xs text-slate-400">{t('noAttendanceYet')}</td></tr>
+                )}
               </tbody>
             </table>
           </div>

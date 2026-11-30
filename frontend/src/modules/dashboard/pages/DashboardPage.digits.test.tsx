@@ -44,4 +44,9 @@ describe('Dashboard in Arabic shows Arabic-Indic digits', () => {
     expect(screen.getByText('١٢')).toBeInTheDocument();
     expect(screen.getByText('٨س ٠٠د')).toBeInTheDocument();
   });
+
+  it('says so when the rider has no attendance records yet', async () => {
+    mount(DELIVERY, { '/api/attendance/me': { total_hours: 0, days_worked: 0, checked_in_now: false, records: [] } });
+    expect(await screen.findByText('مفيش تسجيل حضور لسه.', undefined, { timeout: 5000 })).toBeInTheDocument();
+  });
 });
