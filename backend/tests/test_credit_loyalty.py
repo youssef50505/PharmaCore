@@ -49,6 +49,34 @@ class CreditLoyaltyTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
 
+    def points(self):
+        db = SessionLocal()
+        try:
+            return int(db.query(Customer).filter(Customer.id == self.cust_id).first().loyalty_points or 0)
+        finally:
+            db.close()
+
+    def test_paying_the_debt_earns_the_points_the_sale_did_not(self):
+        unpaid = self.sale("credit", 0)
+        self.assertEqual(unpaid["loyalty_points_earned"], 0)
+        before = self.points()
+        amount = 100
+        paid = self.c.post(f"/api/customers/{self.cust_id}/payments", headers=self.h,
+                           json={"branch_id": 1, "amount": amount, "method": "cash"})
+        self.assertEqual(200, paid.status_code, paid.text)
+        self.assertEqual(amount // 20, paid.json()["loyalty_points_earned"])
+        self.assertEqual(before + amount // 20, paid.json()["loyalty_points"])
+        self.assertEqual(before + amount // 20, self.points())
+        # the same key replays the payment without paying the points twice
+        again = self.c.post(f"/api/customers/{self.cust_id}/payments", headers=self.h,
+                            json={"branch_id": 1, "amount": amount, "method": "cash", "idempotency_key": "pay-1"})
+        self.assertEqual(200, again.status_code, again.text)
+        replay = self.c.post(f"/api/customers/{self.cust_id}/payments", headers=self.h,
+                             json={"branch_id": 1, "amount": amount, "method": "cash", "idempotency_key": "pay-1"})
+        self.assertEqual(200, replay.status_code, replay.text)
+        self.assertEqual(again.json()["id"], replay.json()["id"])
+        self.assertEqual(again.json()["loyalty_points"], self.points())
+
     def test_credit_sale_earns_points_on_the_paid_part_only(self):
         unpaid = self.sale("credit", 0)
         self.assertGreaterEqual(unpaid["total_amount"], 20)
