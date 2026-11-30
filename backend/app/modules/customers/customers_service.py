@@ -106,6 +106,8 @@ def _clean_phone(value: Optional[str]) -> str:
 
 
 def create_customer(db: Session, current_user: User, payload: CustomerCreate):
+    if not has_role(current_user, "admin", "pharmacist", "cashier"):
+        raise ApiError(403, "customer_create_forbidden", "Your role cannot add customers.")
     data = payload.model_dump()
     data["name_en"] = _clean_name(data["name_en"])
     data["phone"] = _clean_phone(data["phone"])
