@@ -77,6 +77,7 @@ export const ShiftsPage: React.FC = () => {
   }, [user?.permissions?.view_staff, user?.permissions?.close_shift]);
 
   const busyRef = useRef(false);
+  const onHand = useRef(false);
   const act = async (fn: () => Promise<any>, okIn: string | ((r: any) => string), extra?: (r: any) => string) => {
     // ref guard: a second activation in the same tick (double-click, Enter key) must not fire twice
     if (busyRef.current) return;
@@ -100,8 +101,8 @@ export const ShiftsPage: React.FC = () => {
       await load();
     } catch (e: any) {
       if (String(e.message).startsWith('reason_required')) {
-        setNeedReason(true);
-        setHandNeedReason(true);
+        setNeedReason(!onHand.current);
+        setHandNeedReason(onHand.current);
         notify(ar ? 'الدرج مش مطابق. اكتب السبب.' : 'The drawer does not match. Write the reason.', 'error');
       } else notify(e.message, 'error');
     } finally {
@@ -276,7 +277,7 @@ export const ShiftsPage: React.FC = () => {
             </>
           )}
 
-          {shift.can_close && (shift.members || []).some((m: any) => m.is_responsible && m.id === user?.id || isOwner) && (
+          {shift.can_close && (isOwner || isResponsible(shift, user!.id)) && (
             <div className="border-t border-slate-100 pt-4 space-y-3" data-testid="handover-panel">
               <div className="font-bold text-sm flex items-center gap-1.5"><Repeat className="w-4 h-4 text-teal-700" />{ar ? 'تسليم الدرج لزميل' : 'Hand the drawer to a colleague'}</div>
               <p className="text-xs text-slate-500">{isOwner ? (ar ? 'المتوقع ظاهر لك كمالك.' : 'You see the expected amount as the owner.') : (ar ? 'عدّ الكاش اللي في الدرج واكتبه من غير ما تعرف المتوقع. الشيفت يفضل مفتوح.' : 'Count the cash in the drawer without seeing the expected amount. The shift stays open.')}</p>
@@ -294,7 +295,7 @@ export const ShiftsPage: React.FC = () => {
                 </label>
                 <button
                   disabled={busy || handCounted === '' || !handTo}
-                  onClick={() => act(() => apiRequest(`/api/shifts/${shift.id}/handover`, { method: 'POST', body: JSON.stringify({ to_user_id: Number(handTo), counted_cash: Number(handCounted), difference_reason: handReason }) }), ar ? 'تم تسليم الدرج' : 'Drawer handed over')}
+                  onClick={() => { onHand.current = true; return act(() => apiRequest(`/api/shifts/${shift.id}/handover`, { method: 'POST', body: JSON.stringify({ to_user_id: Number(handTo), counted_cash: Number(handCounted), difference_reason: handReason }) }), ar ? 'تم تسليم الدرج' : 'Drawer handed over'); }}
                   className="px-5 py-2.5 max-lg:min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {ar ? 'تسليم الدرج' : 'Hand over'}
@@ -397,7 +398,7 @@ export const ShiftsPage: React.FC = () => {
                 </label>
                 <button
                   disabled={busy || counted === ''}
-                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: Number(counted), notes, difference_reason: reason }) }); setSlip(r.slip || null); return r; }, ar ? 'تم قفل الشفت' : 'Shift closed', (r) => r?.sessions_ended?.length ? (ar ? `انتهت جلسات: ${r.sessions_ended.map((n: any) => n.ar || n.en).join('، ')}` : `Sessions ended: ${r.sessions_ended.map((n: any) => n.en || n.ar).join(', ')}`) : '')}
+                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && (onHand.current = false, act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: Number(counted), notes, difference_reason: reason }) }); setSlip(r.slip || null); return r; }, ar ? 'تم قفل الشفت' : 'Shift closed', (r) => r?.sessions_ended?.length ? (ar ? `انتهت جلسات: ${r.sessions_ended.map((n: any) => n.ar || n.en).join('، ')}` : `Sessions ended: ${r.sessions_ended.map((n: any) => n.en || n.ar).join(', ')}`) : ''))}
                   className="px-5 py-2.5 max-lg:min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {ar ? 'قفل الشفت' : 'Close shift'}
