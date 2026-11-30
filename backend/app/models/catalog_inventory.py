@@ -195,6 +195,38 @@ class BatchRecallItem(Base):
     batch = relationship("MedicineBatch")
 
 
+class StockCount(Base):
+    """An open count of one branch's shelves, filled by scanning (for example from a phone). Nothing changes in stock
+    until it is applied; applying turns it into a normal stocktake session."""
+    __tablename__ = "stock_counts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    note = Column(String(255), default="")
+    status = Column(String(20), default="open", nullable=False)  # open, applied, cancelled
+    created_at = Column(DateTime, default=local_now)
+    applied_at = Column(DateTime, nullable=True)
+    stocktake_session_id = Column(Integer, nullable=True)  # plain int: no second link to the stocktake tables needed
+
+    branch = relationship("Branch")
+    lines = relationship("StockCountLine", back_populates="count", cascade="all, delete-orphan")
+
+
+class StockCountLine(Base):
+    __tablename__ = "stock_count_lines"
+    __table_args__ = (UniqueConstraint("count_id", "batch_id", name="uq_stock_count_line_batch"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    count_id = Column(Integer, ForeignKey("stock_counts.id", ondelete="CASCADE"), nullable=False, index=True)
+    batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=False)
+    counted_quantity = Column(Integer, nullable=False, default=0)
+    system_snapshot = Column(Integer, nullable=False, default=0)  # system quantity at the latest scan of this line
+
+    count = relationship("StockCount", back_populates="lines")
+    batch = relationship("MedicineBatch")
+
+
 class StockTransfer(Base):
     __tablename__ = "stock_transfers"
 
