@@ -78,6 +78,7 @@ class ExpenseCreate(_Base):
     description: str = Field(min_length=1, max_length=255)
     amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
     payment_method: str = Field(default="cash", max_length=40)
+    shift_id: Optional[int] = None  # the drawer the cash came out of; left out, the open drawer of the branch is used
     expense_date: Optional[date] = None
     reference_no: str = Field(default="", max_length=80)
 

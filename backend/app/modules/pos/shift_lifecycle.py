@@ -121,6 +121,15 @@ def create_register(db: Session, current_user: User, payload) -> dict:
             "open_shift_id": None}
 
 
+def open_drawer_or_none(db: Session, branch_id: int, current_user: User):
+    """The drawer that clearly owns this money, or None. Used to tag rows that are allowed without a drawer
+    (an expense paid from the office, a card payment): a tag is a bonus, never a new refusal."""
+    try:
+        return open_shift_for(db, branch_id, current_user)
+    except ApiError:
+        return None
+
+
 def closed_view(db, shift, current_user, ended, fig=None):
     fig = fig or shift_figures(db, shift)
     out = shift_out(db, shift, current_user)

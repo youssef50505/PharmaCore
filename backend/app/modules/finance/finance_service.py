@@ -5,6 +5,7 @@ from typing import Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.modules.pos.shift_lifecycle import open_drawer_or_none
 from app.modules.finance.period_close import assert_expense_day_open
 from app.modules.pos.shift_read_model import cash_out_threshold as _cash_out_threshold
 from app.core import clock
@@ -19,6 +20,7 @@ from app.models import (
     Customer,
     Expense,
     PurchaseOrder,
+    Shift,
     Supplier,
     SupplierPayment,
     User,
@@ -222,8 +224,18 @@ def create_expense(db: Session, current_user: User, payload: ExpenseCreate) -> d
         if dup:
             return {"id": dup.id, "amount": dup.amount}
         _enforce_cash_threshold(db, payload, current_user)
+        drawer = None
+        if payload.payment_method == "cash":
+            if payload.shift_id:
+                drawer = db.query(Shift).filter(Shift.id == payload.shift_id, Shift.branch_id == payload.branch_id,
+                                                Shift.status == "open").first()
+                if drawer is None:
+                    raise ApiError(400, "shift_not_open", "That drawer has no open shift in this branch.")
+            else:
+                drawer = open_drawer_or_none(db, payload.branch_id, current_user)
         exp = Expense(
             branch_id=payload.branch_id,
+            shift_id=drawer.id if drawer else None,
             category=payload.category,
             description=payload.description.strip(),
             amount=money_float(D(payload.amount)),
