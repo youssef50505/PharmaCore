@@ -619,8 +619,7 @@ export const POSPage: React.FC = () => {
     }
     // refresh stock info from the latest medicine list
     const fresh = h.cart
-          .map((l: any) => ({ lid: l.lid || newLid(), medicine: medicines.find((m) => m.id === l.medicine.id) || l.medicine, boxes: l.boxes ?? l.quantity ?? 1, strips: l.strips || 0, tabs: l.tabs || 0, discount: l.discount || 0 }))
-      .filter((l: CartLine) => !overStock(l));
+          .map((l: any) => ({ lid: l.lid || newLid(), medicine: medicines.find((m) => m.id === l.medicine.id) || l.medicine, boxes: l.boxes ?? l.quantity ?? 1, strips: l.strips || 0, tabs: l.tabs || 0, discount: l.discount || 0 }));
     setNotes(h.notes || '');
     setCart(fresh);
     setCustomerId(h.customerId);
