@@ -213,6 +213,10 @@ EXACT: dict[str, str] = {
     "This policy or its company is not active.": "الوثيقة دي أو شركتها موقوفة.",
     "This policy is outside its validity dates.": "الوثيقة دي خارج فترة صلاحيتها.",
     "An insured sale needs a registered customer.": "البيع بالتأمين محتاج عميل مسجل.",
+    "Your role cannot see customer insurance policies.": "دورك مش مسموح له يشوف وثائق تأمين العملاء.",
+    "Your role cannot see insurance companies.": "دورك مش مسموح له يشوف شركات التأمين.",
+    "The amount must be at least 0.01.": "المبلغ لازم يكون 0.01 على الأقل.",
+    "Method must be bank, cash or cheque.": "طريقة الدفع لازم تكون تحويل بنكي أو كاش أو شيك.",
 }
 
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
