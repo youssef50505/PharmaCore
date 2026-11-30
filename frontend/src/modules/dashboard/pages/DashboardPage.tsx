@@ -169,7 +169,7 @@ export const DashboardPage: React.FC = () => {
               <span className="text-xs font-semibold text-slate-500">{t('myTransactionsToday')}</span>
               <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-sky-50 text-sky-700"><Receipt className="w-4 h-4" /></div>
             </div>
-            <div className="text-2xl font-extrabold text-slate-900">{formatNum(kpis.transactions_today, lang)}</div>
+            <div className="text-2xl font-extrabold text-slate-900">{formatNum(Math.max(0, kpis.transactions_today), lang)}</div>
           </button>
         </div>
 
@@ -269,7 +269,7 @@ export const DashboardPage: React.FC = () => {
         }]),
     {
       label: t('transactionsToday'),
-      value: formatNum(kpis.transactions_today, lang),
+      value: formatNum(Math.max(0, kpis.transactions_today), lang),
       icon: Receipt,
       accent: 'bg-sky-50 text-sky-700',
       onClick: () => setPage('pos'),
