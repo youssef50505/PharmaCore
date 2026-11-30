@@ -32,7 +32,7 @@ SETTING_ASSISTANT_PURCHASES = "assistant_can_purchase"
 # Pages each role may open (the frontend menu is built from this list).
 ROLE_PAGES = {
     "admin": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers", "finance",
-              "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes", "branches", "security", "settings", "digest"],
+              "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes", "branches", "security", "settings", "digest", "ledger"],
     # The pharmacist absorbs the shift manager and inventory manager: pages are the union of the
     # three old lists (that union adds "employees" to the old pharmacist list).
     "pharmacist": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers",
@@ -67,7 +67,7 @@ def has_role(user_or_role, *allowed: str) -> bool:
 
 def can_see_profit(user_or_role) -> bool:
     """Only the owner sees pharmacy profit, cost and stock value (unless overridden per user)."""
-    return _apply(user_or_role, "see_profit", role_of(user_or_role) == "admin")
+    return _apply(user_or_role, "see_profit", is_owner(user_or_role))
 
 
 def can_see_cost(user_or_role) -> bool:
@@ -96,7 +96,7 @@ def can_see_shift_figures(user_or_role) -> bool:
 
 def can_see_expected_cash(user_or_role) -> bool:
     """The owner sees the expected drawer amount before closing. Others count the drawer blind."""
-    return _apply(user_or_role, "see_expected_cash", role_of(user_or_role) == "admin")
+    return _apply(user_or_role, "see_expected_cash", is_owner(user_or_role))
 
 
 def can_purchase(user_or_role, settings: Optional[dict] = None) -> bool:
@@ -124,10 +124,10 @@ def permissions_for(user_or_role, settings: Optional[dict] = None) -> dict:
         "close_shift": can_close_shift(user_or_role),
         "manage_drawer": can_manage_drawer(user_or_role),
         "see_expected_cash": can_see_expected_cash(user_or_role),
-        "manage_staff": _apply(user_or_role, "manage_staff", role == "admin"),
+        "manage_staff": _apply(user_or_role, "manage_staff", role in OWNER_ROLES),
         "view_staff": _apply(user_or_role, "view_staff", has_role(user_or_role, "admin", "shift_manager")),
         "purchases": can_purchase(user_or_role, settings),
-        "finance": _apply(user_or_role, "finance", role == "admin"),
+        "finance": _apply(user_or_role, "finance", role in OWNER_ROLES),
     }
     # A granted capability opens its menu page too (unless that page was explicitly denied).
     for cap, page in CAP_IMPLIED_PAGE.items():

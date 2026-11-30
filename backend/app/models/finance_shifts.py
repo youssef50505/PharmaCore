@@ -172,3 +172,16 @@ class OpeningBalance(Base):
     note = Column(String(255), default="")
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=local_now)
+
+
+class AccountingPeriodClose(Base):
+    """A finished month the owner closed. While a row exists, expenses dated in that month cannot be added, changed or
+    deleted. `summary` keeps the month's figures as they were when it was closed (JSON). Reopening deletes the row and is
+    audited with a reason."""
+    __tablename__ = "accounting_period_closes"
+
+    month = Column(String(7), primary_key=True)  # "2026-11"
+    closed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    closed_at = Column(DateTime, default=local_now)
+    note = Column(String(255), default="")
+    summary = Column(Text, default="")

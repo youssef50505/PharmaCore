@@ -21,7 +21,7 @@ from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
 from app.modules.pos.shift_read_model import (
     person_name as _name, shift_figures as _figures,
-    credit_down_payment, credit_return_cash_part,
+    credit_down_payment, credit_return_cash_part, is_split, split_cash_in,
 )
 from app.core import clock
 
@@ -44,7 +44,18 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     sales = sq.all()
     by_method: dict[str, Decimal] = {}
     for s in sales:
-        by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
+        if is_split(s):
+            # each tender leg on its own rail; the wallet fee stays out, as for single-tender wallet sales
+            fee_left = D(s.wallet_fee or 0)
+            for p in s.payments:
+                amt = D(p.amount)
+                if p.method == "wallet" and fee_left > 0:
+                    take = min(amt, fee_left)
+                    amt -= take
+                    fee_left -= take
+                by_method[p.method] = by_method.get(p.method, Decimal("0")) + amt
+        else:
+            by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
     gross = sum(by_method.values(), Decimal("0"))
 
     # returns are counted on the day the money went back, which may differ from the invoice day
@@ -67,6 +78,8 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     refunds_cash += sum((D(r.refund_amount) for r in returns_rows if r.refund_method == "cash"), Decimal("0"))
     refunds_cash += sum((credit_return_cash_part(db, r) for r in returns_rows), Decimal("0"))
     cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
+    # by_method cash legs of split sales include the change that went back out of the drawer; take the net instead
+    cash_sales += sum((split_cash_in(s) - sum((D(p.amount) for p in s.payments if p.method == "cash"), Decimal("0")) for s in sales if is_split(s)), Decimal("0"))
 
     eq = db.query(Expense).filter(Expense.created_at >= lo, Expense.created_at < hi, Expense.category != "supplier_payment")
     if branch_id:
@@ -113,11 +126,22 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             open_count += 1
         rows.append(row)
 
+    # Coverage includes shifts opened before midnight. Keep the drawer-count
+    # rows above on their opening day so a multi-day shift is not counted twice.
+    coverage_q = db.query(Shift).filter(
+        Shift.opened_at < hi,
+        or_(Shift.closed_at.is_(None), Shift.closed_at >= lo),
+    )
+    if branch_id:
+        coverage_q = coverage_q.filter(Shift.branch_id == branch_id)
+    covering_shifts = coverage_q.all()
+
     # cash that the system recorded on this day but outside every shift window never reached a drawer count
     def in_shift(ts: Optional[datetime], bid: int) -> bool:
-        return any(sh.branch_id == bid and ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max) for sh in shifts)
+        return any(sh.branch_id == bid and ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max) for sh in covering_shifts)
 
-    cash_sales_out = sum((D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s) for s in sales if s.payment_method in ("cash", "credit") and not in_shift(s.created_at, s.branch_id)), Decimal("0"))
+    cash_sales_out = sum(((split_cash_in(s) if is_split(s) else D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s))
+                          for s in sales if (is_split(s) or s.payment_method in ("cash", "credit")) and not in_shift(s.created_at, s.branch_id)), Decimal("0"))
     cash_exp_out = sum((D(e.amount) for e in expenses if e.payment_method == "cash" and not in_shift(e.created_at, e.branch_id)), Decimal("0"))
 
     net_cash_recorded = cash_sales - refunds_cash - expenses_cash - supplier_cash

@@ -185,6 +185,10 @@
 | `GET /api/ledger/opening-balances` | الأرصدة الافتتاحية المعمول بها (`recorded=false` لو لم تُدخل) | admin |
 | `PUT /api/ledger/opening-balances` | المالك يدخل ما كان عند الصيدلية يوم البداية: `as_of, cash, bank, inventory, payables, note`. كل حفظ نسخة جديدة والقديمة تبقى | admin |
 | `GET /api/ledger/balance-sheet?as_of=` | الميزانية في يوم (الافتراضي اليوم) للمحل كله: أصول، التزامات (الموردين وضريبة القيمة المضافة)، حقوق ملكية (افتتاحي + ربح منذ البداية)، `balanced` | admin |
+| `GET /api/ledger/cash-flow?date_from=&date_to=&branch_id=` | حركة الخزنة والبنك في الفترة: سطر لكل مصدر (مبيعات، مرتجعات، دفعات موردين، مصروفات، افتتاحي)، الرصيد الافتتاحي والختامي (`opening_known=false` مع فلتر فرع) | admin |
+| `GET /api/ledger/periods` | الشهور المقفولة محاسبيًا (الأحدث أول) مع أرقام الشهر وقت القفل | admin |
+| `POST /api/ledger/periods/{month}/close` | قفل شهر انتهى (`YYYY-MM`): المصروفات المؤرخة فيه تتجمد (409 `period_closed`). 409 `month_not_finished` قبل ما الشهر يخلص، و409 `period_already_closed` | admin |
+| `POST /api/ledger/periods/{month}/reopen` | فتح شهر مقفول، السبب مطلوب (400 `period_reopen_reason_required`)، 404 `period_not_closed`، ويتسجل في سجل المراجعة | admin |
 | `GET /api/kpi/owner` | مؤشرات المالك | admin |
 | `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة. التعديل بيقبل `If-Match` ويرجع 412 لو الفرع اتغيّر من حد تاني (`docs/concurrency-lost-updates.md`) | admin |
 
@@ -199,6 +203,8 @@
 | `GET /api/admin/data-integrity` | فحص سلامة البيانات (قراءة فقط): يرجّع أعداد وأمثلة IDs للصفوف المشبوهة | admin |
 | `GET /api/admin/export/full` | تصدير كل البيانات ZIP (CSV + manifest)، الاستيراد بسكريبت `import_export_zip.py` | admin |
 | `GET /api/payroll/locks` | الشهور المقفولة (شهر، وقت القفل، مين قفله، ملاحظة) | admin |
+| `GET /api/payroll/run?month=` | صافي مرتب كل موظف من اللقطة المثبتة وقت القفل وهل اتدفع. 409 `payroll_month_not_locked` لو الشهر مش مقفول | admin |
+| `POST /api/payroll/run` | دفع مرتبات شهر مقفول: `month, payment_method`. مصروف `salaries` لكل موظف مؤرخ آخر يوم في الشهر (الربح والخسارة والدفتر بيشوفوه). بيتكرر بأمان (اللي اتدفع بيتخطى). 409 `period_closed` لو الشهر مقفول في الدفاتر | admin |
 | `POST /api/payroll/lock` | قفل شهر رواتب خلص: 409 `month_not_finished` للشهر الحالي أو اللي جاي، و409 `payroll_month_locked` لو مقفول قبله | admin |
 | `POST /api/payroll/unlock` | فتح شهر مقفول بسبب مكتوب إجباري (422 `reason_required`، و404 `not_locked`) | admin |
 
@@ -471,6 +477,11 @@
 | `attendance_day_mismatch` | Times must belong to the record's day (400). |
 | `attendance_report_forbidden` | The user may not use the attendance report or payroll action (403). |
 | `payroll_month_locked` | The payroll month is locked (409). |
+| `payroll_month_not_locked` | The payroll run needs a locked payroll month (409). |
+| `period_closed` | The accounting month is closed; expenses dated in it cannot change (409). |
+| `period_already_closed` | The month is already closed (409). |
+| `period_not_closed` | The month is not closed (404). |
+| `period_reopen_reason_required` | A reason is required to reopen a closed month (400). |
 | `month_not_finished` | The month is not over yet (409). |
 | `not_locked` | The payroll month is not locked (404). |
 | `employee_not_found` | No such employee (404). |

@@ -9,7 +9,7 @@ from app.modules.auth import session_hooks
 from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK, get_db
 from app.models import Notification, User
-from app.core.permissions import is_owner, permissions_for
+from app.core.permissions import OWNER_ROLES, is_owner, permissions_for
 from app.core.security import (
     LOGIN_FREE_TRIES,
     failed_login_count,
@@ -63,7 +63,7 @@ def _pin_required(db: Session) -> bool:
 def _needs_credential(db: Session, target: User) -> bool:
     """session_pin_required=true: always. false: a tap is enough only for staff with no PIN set who
     are not the owner or a shift manager (they handle the drawer). Anyone with a PIN must type it."""
-    if _pin_required(db) or bool(target.pin_hash) or target.role == "admin":
+    if _pin_required(db) or bool(target.pin_hash) or is_owner(target):
         return True
     perms = permissions_for(target, get_settings_dict(db))
     return any(perms.get(c) for c in SENSITIVE_CAPS)
@@ -126,8 +126,8 @@ def reset_pin(user_id: int, request: Request, db: Session = Depends(get_db), cur
 def switch_roster(db: Session = Depends(get_db), current_user: User = Depends(get_current_user_even_if_locked)):
     """People who can be picked on the switch screen: active users of my branch (owner sees all). No secrets."""
     q = db.query(User).filter(User.is_active == True)  # noqa: E712
-    if current_user.role != "admin" and current_user.branch_id:
-        q = q.filter((User.branch_id == current_user.branch_id) | (User.role == "admin"))
+    if not is_owner(current_user) and current_user.branch_id:
+        q = q.filter((User.branch_id == current_user.branch_id) | (User.role.in_(OWNER_ROLES)))
     return [
         {"id": u.id, "full_name_en": u.full_name_en, "full_name_ar": u.full_name_ar, "role": u.role, "has_pin": bool(u.pin_hash), "needs_credential": _needs_credential(db, u), "pin_only": _pin_required(db) and bool(u.pin_hash)}
         for u in q.order_by(User.full_name_en).all()

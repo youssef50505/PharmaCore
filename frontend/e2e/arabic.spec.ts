@@ -77,3 +77,14 @@ test('payroll export buttons download Arabic files', async ({ page }) => {
   ]);
   expect(pdf.suggestedFilename()).toMatch(/payslips?-\d{4}-\d{2}\.pdf/);
 });
+
+test('owner ledger shows a balanced trial balance in Arabic', async ({ page }) => {
+  await loginAr(page, 'admin', 'admin123');
+  await navAr(page, 'دفتر الأستاذ').click();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.getByRole('heading', { name: 'دفتر الأستاذ' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('tab', { name: 'ميزان المراجعة' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText(/متزن|مفيش قيود في الفترة دي/).first()).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('tab', { name: 'دليل الحسابات' }).click();
+  await expect(page.getByText('الخزنة').first()).toBeVisible();
+});

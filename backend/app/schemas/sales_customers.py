@@ -12,6 +12,12 @@ class SaleItemIn(_Base):
     unit: str = "box"  # box, strip or tablet
 
 
+class PaymentIn(_Base):
+    """One tender leg of a split payment, e.g. 60 cash + 40 card."""
+    method: str
+    amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
+
+
 class SaleCreate(_Base):
     branch_id: int
     customer_id: Optional[int] = None
@@ -20,6 +26,7 @@ class SaleCreate(_Base):
     tax_rate: float = Field(default=0.0, ge=0, le=100)
     payment_method: str = "cash"
     amount_paid: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    payments: Optional[List[PaymentIn]] = None  # split tender; when set it replaces payment_method/amount_paid
     redeem_loyalty_points: int = Field(default=0, ge=0)
     idempotency_key: Optional[str] = None
     notes: str = ""

@@ -1,0 +1,80 @@
+"""Closing a finished month freezes its expenses, keeps its figures, and reopening needs a reason."""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import timedelta
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_close_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'rx.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core import clock  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import AuditLog, Branch  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+
+
+class PeriodCloseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            cls.branch = db.query(Branch).order_by(Branch.id).first().id
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        tok = lambda u, p: {"Authorization": "Bearer " + cls.c.post("/api/auth/login", json={"username": u, "password": p}).json()["access_token"]}
+        cls.h, cls.cashier = tok("admin", "admin123"), tok("cashier", "cash123")
+        last_month_day = clock.today().replace(day=1) - timedelta(days=1)
+        cls.month = last_month_day.strftime("%Y-%m")
+        cls.old_day = last_month_day.replace(day=10).isoformat()
+
+    def exp(self, day, amount=50):
+        return self.c.post("/api/finance/expenses", headers=self.h, json={
+            "branch_id": self.branch, "category": "rent", "description": f"r{amount}{day}", "amount": amount,
+            "payment_method": "bank_transfer", "expense_date": day})
+
+    def test_close_freezes_expenses_and_reopen_needs_a_reason(self):
+        e = self.exp(self.old_day)
+        self.assertEqual(e.status_code, 200, e.text)
+        eid = e.json()["id"]
+        r = self.c.post(f"/api/ledger/periods/{self.month}/close", headers=self.h, json={"note": "done"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["summary"]["net_income"], -50.0)
+        self.assertEqual(self.c.post(f"/api/ledger/periods/{self.month}/close", headers=self.h, json={}).status_code, 409)
+        # frozen: add, edit (old or new date), delete
+        self.assertEqual(self.exp(self.old_day, 60).status_code, 409)
+        listed = self.c.get(f"/api/finance/expenses?date_from={self.old_day}&date_to={self.old_day}", headers=self.h).json()
+        self.assertIn(eid, [x["id"] for x in (listed if isinstance(listed, list) else listed.get("items", listed.get("expenses", [])))])
+        self.assertEqual(self.c.delete(f"/api/finance/expenses/{eid}", headers=self.h).status_code, 409)
+        self.assertEqual(self.exp(clock.today().isoformat(), 70).status_code, 200)  # the current month stays open
+        self.assertEqual(self.c.get("/api/ledger/periods", headers=self.h).json()[0]["month"], self.month)
+        # reopen
+        self.assertEqual(self.c.post(f"/api/ledger/periods/{self.month}/reopen", headers=self.h, json={"reason": " "}).status_code, 400)
+        self.assertEqual(self.c.post(f"/api/ledger/periods/{self.month}/reopen", headers=self.h, json={"reason": "typo"}).status_code, 200)
+        self.assertEqual(self.c.post(f"/api/ledger/periods/{self.month}/reopen", headers=self.h, json={"reason": "again"}).status_code, 404)
+        self.assertEqual(self.exp(self.old_day, 61).status_code, 200)
+        db = SessionLocal()
+        try:
+            actions = {a.action for a in db.query(AuditLog).all()}
+        finally:
+            db.close()
+        self.assertTrue({"PERIOD_CLOSED", "PERIOD_REOPENED"} <= actions)
+
+    def test_current_month_cannot_be_closed_and_only_the_owner_closes(self):
+        cur = clock.today().strftime("%Y-%m")
+        self.assertEqual(self.c.post(f"/api/ledger/periods/{cur}/close", headers=self.h, json={}).status_code, 409)
+        self.assertEqual(self.c.post(f"/api/ledger/periods/{self.month}/close", headers=self.cashier, json={}).status_code, 403)
+        self.assertEqual(self.c.post("/api/ledger/periods/2026-13/close", headers=self.h, json={}).status_code, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

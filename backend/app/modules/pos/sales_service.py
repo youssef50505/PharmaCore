@@ -18,6 +18,7 @@ from app.models import (
     Notification,
     Sale,
     SaleItem,
+    SalePayment,
     Shift,
     SaleReturn,
     StockMovement,
@@ -73,6 +74,7 @@ def serialize_sale(sale: Sale) -> dict:
         "amount_paid": sale.amount_paid,
         "change_amount": sale.change_amount,
         "payment_method": sale.payment_method,
+        "payments": [{"method": p.method, "amount": money_float(D(p.amount))} for p in sale.payments],
         "wallet_fee": sale.wallet_fee or 0.0,
         "status": sale.status,
         "loyalty_points_earned": sale.loyalty_points_earned,
@@ -127,6 +129,13 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         raise ApiError(400, "sale_cart_empty", "Cart cannot be empty.")
     if payload.payment_method not in SALE_PAYMENT_METHODS:
         raise ApiError(400, "payment_method_invalid", "Payment method must be cash, card, instapay, wallet or credit.")
+    split_legs = None
+    if payload.payments:
+        for leg in payload.payments:
+            if leg.method not in ("cash", "card", "instapay", "wallet"):
+                # credit debt stays a standalone payment method so partial-credit rules keep working
+                raise ApiError(400, "payment_method_invalid", "Split payment methods must be cash, card, instapay or wallet.")
+        split_legs = [(leg.method, money_round(D(leg.amount))) for leg in payload.payments]
     if payload.payment_method == "credit" and not payload.customer_id:
         # an unpaid credit sale is booked as the customer's debt; with no customer the money is simply lost
         raise ApiError(400, "credit_needs_customer", "A credit sale needs a registered customer.")
@@ -257,11 +266,16 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         taxable = max(Decimal("0"), net_subtotal - total_invoice_discount)
         tax_amount = money_round(taxable * (D(payload.tax_rate) / Decimal("100")))
         total_amount = money_round(taxable + tax_amount)
-        paid_dec = money_round(D(payload.amount_paid))
+        if split_legs is not None:
+            paid_dec = money_round(sum((amt for _, amt in split_legs), Decimal("0")))
+            wallet_present = any(m == "wallet" for m, _ in split_legs)
+        else:
+            paid_dec = money_round(D(payload.amount_paid))
+            wallet_present = payload.payment_method == "wallet"
 
         # Vodafone/Orange Cash: the customer pays a fee on top (default 1%, setting wallet_fee_pct), shown as its own line.
         wallet_fee = Decimal("0")
-        if payload.payment_method == "wallet":
+        if wallet_present:
             try:
                 fee_pct = Decimal(str(settings.get("wallet_fee_pct", "1") or "0"))
             except Exception:
@@ -269,8 +283,12 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             wallet_fee = money_round(total_amount * fee_pct / Decimal("100"))
         amount_due = total_amount + wallet_fee
 
-        if payload.payment_method != "credit" and paid_dec < amount_due:
+        # split tenders must cover the bill in full; only a standalone credit sale may be paid in part
+        if (split_legs is not None or payload.payment_method != "credit") and paid_dec < amount_due:
             raise ApiError(400, "payment_insufficient", "Amount paid is less than total amount.")
+
+        # the legacy payment_method stays meaningful for old reports: the largest leg of a split
+        eff_method = payload.payment_method if split_legs is None else max(split_legs, key=lambda leg: leg[1])[0]
 
         change_amount = max(Decimal("0"), money_round(paid_dec - amount_due))
 
@@ -303,10 +321,10 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             total_cost=0.0,
             amount_paid=money_float(paid_dec),
             change_amount=money_float(change_amount),
-            payment_method=payload.payment_method,
+            payment_method=eff_method,
             status="completed",
             # one point per 20 EGP actually paid: a credit sale earns on what was paid so far, not on the debt
-            loyalty_points_earned=int((min(paid_dec, total_amount) if payload.payment_method == "credit" else total_amount) // Decimal("20")) if customer else 0,
+            loyalty_points_earned=int((min(paid_dec, total_amount) if eff_method == "credit" else total_amount) // Decimal("20")) if customer else 0,
             loyalty_points_redeemed=payload.redeem_loyalty_points if customer else 0,
             notes=payload.notes,
             customer_name=((customer.name_en or customer.name_ar) if customer else payload.customer_name.strip())[:140],
@@ -328,6 +346,13 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             if saved is None:
                 raise
             return _replay_sale(saved, payload, current_user)
+
+        # one payment row per tender leg; a single-tender sale still writes its one row so reads are uniform
+        if split_legs is not None:
+            for leg_method, leg_amount in split_legs:
+                db.add(SalePayment(sale_id=sale.id, method=leg_method, amount=money_float(leg_amount)))
+        else:
+            db.add(SalePayment(sale_id=sale.id, method=payload.payment_method, amount=money_float(paid_dec)))
 
         for med, item_in, allocs, item_disc, unit, line_gross in prepared_allocations:
             if unit != "box":
