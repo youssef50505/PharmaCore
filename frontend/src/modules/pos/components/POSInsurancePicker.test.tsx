@@ -84,7 +84,7 @@ describe('POSInsurancePicker policy validity follows the device calendar day', (
     expect(screen.queryByRole('option', { name: /STARTS-TOMORROW/ })).toBeNull();
   });
 
-  it('on a terminal left on UTC it follows the UTC day, which is the documented remaining condition', async () => {
+  it('documents a remaining limitation: on a terminal left on UTC the picker follows the UTC day, not the pharmacy day', async () => {
     // localIsoDate reads the device clock, not PHARMACORE_TZ (see its docstring and the desktop guide),
     // so this test pins the known divergence instead of claiming unconditional Cairo alignment.
     await renderAt('UTC');
