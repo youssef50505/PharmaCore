@@ -14,7 +14,6 @@ export interface DesktopPrinterInfo {
   name: string;
   displayName: string;
   isDefault: boolean;
-  status?: number;
 }
 
 export interface DesktopEngineStatus {

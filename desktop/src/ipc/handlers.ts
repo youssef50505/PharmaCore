@@ -119,7 +119,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   handle(IPC_CHANNELS.GET_STATUS, () => sidecar.getStatus());
 
   handle(IPC_CHANNELS.LIST_PRINTERS, async () => {
-    return listPrinters(windowManager.window?.webContents);
+    return listPrinters(windowManager.window?.webContents, configStore.loadConfig().printerName);
   });
 
   handle(

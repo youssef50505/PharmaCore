@@ -38,6 +38,7 @@ from app.models.sales_pos import (
 from app.models.finance_shifts import (
     CashOutRequest,
     Expense,
+    OpeningBalance,
     Shift,
     ShiftCorrection,
     ShiftHandover,
@@ -100,6 +101,7 @@ __all__ = [
     "SaleReturn",
     "SaleReturnItem",
     "Expense",
+    "OpeningBalance",
     "Shift",
     "ShiftCorrection",
     "ShiftMember",

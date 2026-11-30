@@ -56,16 +56,21 @@ export function receiptPrintableWidthMm(paperWidthMm: 80 | 58 = 80, margins?: Pa
   return Math.max(20, width - normalized.leftMm - normalized.rightMm);
 }
 
-export async function listPrinters(webContents: WebContents | null | undefined): Promise<DesktopPrinterInfo[]> {
+export async function listPrinters(
+  webContents: WebContents | null | undefined,
+  configuredPrinterName = ''
+): Promise<DesktopPrinterInfo[]> {
   if (!webContents || webContents.isDestroyed()) {
     return [];
   }
+  // Chromium no longer reports which printer is the system default (Electron removed PrinterInfo.isDefault
+  // and PrinterInfo.status), so the star marks the printer this app is configured to print to.
+  const configured = configuredPrinterName.trim().toLowerCase();
   const printers = await webContents.getPrintersAsync();
   return printers.map((p) => ({
     name: p.name,
     displayName: p.displayName || p.name,
-    isDefault: Boolean(p.isDefault),
-    status: typeof p.status === 'number' ? p.status : undefined,
+    isDefault: configured !== '' && p.name.trim().toLowerCase() === configured,
   }));
 }
 
