@@ -1,0 +1,71 @@
+import React from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AppProvider } from '@/shared/state/AppContext';
+import { PayrollRunPage } from '@/modules/hr/pages/PayrollRunPage';
+import { json } from '@/test/helpers';
+
+const user = { id: 1, username: 'admin', full_name_en: 'A', full_name_ar: 'أ', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: { pages: ['payroll'] } };
+const RUN = { month: '2026-10', total_net: 3000, total_paid: 1000, unpaid_count: 1, unpaid_total: 2000,
+  employees: [
+    { user_id: 2, name_en: 'Sara', name_ar: 'سارة', net_pay: 1000, paid: true, paid_amount: 1000, paid_at: '2026-11-01T10:00:00' },
+    { user_id: 3, name_en: 'Omar', name_ar: 'عمر', net_pay: 2000, paid: false, paid_amount: null, paid_at: null },
+  ] };
+
+function setup(getRes: () => Response, post?: () => Response) {
+  const calls: { url: string; init?: any }[] = [];
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+    calls.push({ url, init });
+    if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+    if (url.includes('/api/payroll/run')) return Promise.resolve(init?.method === 'POST' && post ? post() : getRes());
+    return Promise.resolve(json(200, []));
+  }));
+  render(<AppProvider><PayrollRunPage /></AppProvider>);
+  return calls;
+}
+
+describe('PayrollRunPage', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'en');
+  });
+
+  it('lists employees with paid status and totals', async () => {
+    setup(() => json(200, RUN));
+    expect(await screen.findByText('Omar')).toBeInTheDocument();
+    expect(screen.getByText('Paid')).toBeInTheDocument();
+    expect(screen.getByText('Unpaid')).toBeInTheDocument();
+  });
+
+  it('explains a month that is not locked yet', async () => {
+    setup(() => json(409, { detail: { code: 'payroll_month_not_locked', message: 'x' } }));
+    expect(await screen.findByText(/not locked yet/)).toBeInTheDocument();
+  });
+
+  it('does not pay when the owner cancels the confirmation', async () => {
+    const calls = setup(() => json(200, RUN));
+    await screen.findByText('Omar');
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Pay unpaid employees' }));
+    expect(calls.some((c) => c.init?.method === 'POST')).toBe(false);
+  });
+
+  it('pays once after confirmation with the chosen method', async () => {
+    const calls = setup(() => json(200, RUN), () => json(200, { ...RUN, paid_now: 1, total_paid_now: 2000, unpaid_count: 0, unpaid_total: 0, total_paid: 3000 }));
+    await screen.findByText('Omar');
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await userEvent.selectOptions(screen.getByLabelText('Pay by'), 'cash');
+    await userEvent.click(screen.getByRole('button', { name: 'Pay unpaid employees' }));
+    const posts = calls.filter((c) => c.init?.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0].init.body)).toEqual({ month: expect.stringMatching(/^\d{4}-\d{2}$/), payment_method: 'cash' });
+    expect(screen.getByRole('button', { name: 'Pay unpaid employees' })).toBeDisabled();
+  });
+
+  it('shows an empty state with no employees', async () => {
+    setup(() => json(200, { ...RUN, employees: [], total_net: 0, total_paid: 0, unpaid_count: 0, unpaid_total: 0 }));
+    expect(await screen.findByText(/No employees/)).toBeInTheDocument();
+  });
+});

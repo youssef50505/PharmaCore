@@ -174,6 +174,7 @@ export type PageId =
   | 'security'
   | 'settings'
   | 'digest'
-  | 'ledger';
+  | 'ledger'
+  | 'payroll';
 
 

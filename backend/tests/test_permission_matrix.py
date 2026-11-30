@@ -15,7 +15,7 @@ EXPECTED = {
     "admin": {
         "pages": ["dashboard", "pos", "medicines", "inventory", "expirations", "suppliers", "customers", "finance",
                   "employees", "shifts", "hours", "advances", "rota", "reports", "notifications", "barcodes",
-                  "branches", "security", "settings", "digest", "ledger"],
+                  "branches", "security", "settings", "digest", "ledger", "payroll"],
         "see_profit": True, "close_shift": True, "manage_drawer": True, "see_expected_cash": True,
         "manage_staff": True, "view_staff": True, "purchases": True, "finance": True,
     },
