@@ -1,0 +1,76 @@
+"""Close a finished accounting month. A closed month's expenses are frozen (409 `period_closed`) and its figures are
+kept as they were. Only whole months that are over can be closed (409 `month_not_finished`). Reopen needs a reason and
+is audited. Sales cannot be back-dated and supplier payments are dated when paid, so expenses are the records the owner
+or staff can still place in an old month. Cash-outs and stock write-offs are dated today, which is never a closed month."""
+import json
+from datetime import date, datetime, timedelta
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from app.core import clock
+from app.core.errors import ApiError
+from app.core.security import log_audit
+from app.models import AccountingPeriodClose, User
+from app.modules.finance import ledger
+from app.modules.finance.accounting import sale_effects, totals
+from app.shared.services import money_float
+
+
+def month_bounds(month: str) -> tuple[date, date]:
+    """(first day of the month, first day of the next month)."""
+    try:
+        if len(month) != 7 or month[4] != "-":
+            raise ValueError
+        y, m = int(month[:4]), int(month[5:7])
+        return date(y, m, 1), date(y + (m == 12), m % 12 + 1, 1)
+    except ValueError:
+        raise ApiError(400, "month_invalid", "Invalid month.")
+
+
+def assert_expense_day_open(db: Session, day: Optional[date]) -> None:
+    if day and db.query(AccountingPeriodClose.month).filter(AccountingPeriodClose.month == f"{day.year:04d}-{day.month:02d}").first():
+        raise ApiError(409, "period_closed", "This accounting month is closed. Reopen it (with a reason) before changing it.")
+
+
+def _summary(db: Session, first: date, next_first: date) -> dict:
+    last = next_first - timedelta(days=1)
+    tb = ledger.trial_balance(ledger.journal(db, first, last))
+    t = totals(sale_effects(db, datetime.combine(first, datetime.min.time()), datetime.combine(next_first, datetime.min.time())))
+    return {"revenue": money_float(t["revenue"]), "tax_net": money_float(t["tax"]), "cogs": money_float(t["cogs"]),
+            "net_income": tb["net_income"], "total_debit": tb["total_debit"], "total_credit": tb["total_credit"]}
+
+
+def _out(r: AccountingPeriodClose) -> dict:
+    return {"month": r.month, "closed_at": r.closed_at.isoformat() if r.closed_at else None, "closed_by": r.closed_by,
+            "note": r.note or "", "summary": json.loads(r.summary) if r.summary else {}}
+
+
+def list_closes(db: Session) -> list[dict]:
+    return [_out(r) for r in db.query(AccountingPeriodClose).order_by(AccountingPeriodClose.month.desc()).all()]
+
+
+def close_month(db: Session, user: User, month: str, note: str) -> dict:
+    first, next_first = month_bounds(month)
+    if next_first > clock.today():  # the month is over once the 1st of the next month has come
+        raise ApiError(409, "month_not_finished", "month_not_finished")
+    if db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == month).first():
+        raise ApiError(409, "period_already_closed", "This month is already closed.")
+    row = AccountingPeriodClose(month=month, closed_by=user.id, note=(note or "")[:255], summary=json.dumps(_summary(db, first, next_first)))
+    db.add(row)
+    log_audit(db, "PERIOD_CLOSED", "accounting_period", month, f"closed {month}", user=user)
+    db.commit()
+    return _out(row)
+
+
+def reopen_month(db: Session, user: User, month: str, reason: str) -> dict:
+    month_bounds(month)
+    if not (reason or "").strip():
+        raise ApiError(400, "period_reopen_reason_required", "Give a reason for reopening the month.")
+    row = db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == month).first()
+    if not row:
+        raise ApiError(404, "period_not_closed", "This month is not closed.")
+    db.delete(row)
+    log_audit(db, "PERIOD_REOPENED", "accounting_period", month, f"reopened {month}: {reason.strip()[:200]}", user=user, severity="warning")
+    db.commit()
+    return {"month": month, "reopened": True}

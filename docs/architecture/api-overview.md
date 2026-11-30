@@ -185,6 +185,9 @@
 | `GET /api/ledger/opening-balances` | الأرصدة الافتتاحية المعمول بها (`recorded=false` لو لم تُدخل) | admin |
 | `PUT /api/ledger/opening-balances` | المالك يدخل ما كان عند الصيدلية يوم البداية: `as_of, cash, bank, inventory, payables, note`. كل حفظ نسخة جديدة والقديمة تبقى | admin |
 | `GET /api/ledger/balance-sheet?as_of=` | الميزانية في يوم (الافتراضي اليوم) للمحل كله: أصول، التزامات (الموردين وضريبة القيمة المضافة)، حقوق ملكية (افتتاحي + ربح منذ البداية)، `balanced` | admin |
+| `GET /api/ledger/periods` | الشهور المقفولة محاسبيًا (الأحدث أول) مع أرقام الشهر وقت القفل | admin |
+| `POST /api/ledger/periods/{month}/close` | قفل شهر انتهى (`YYYY-MM`): المصروفات المؤرخة فيه تتجمد (409 `period_closed`). 409 `month_not_finished` قبل ما الشهر يخلص، و409 `period_already_closed` | admin |
+| `POST /api/ledger/periods/{month}/reopen` | فتح شهر مقفول، السبب مطلوب (400 `period_reopen_reason_required`)، 404 `period_not_closed`، ويتسجل في سجل المراجعة | admin |
 | `GET /api/kpi/owner` | مؤشرات المالك | admin |
 | `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة. التعديل بيقبل `If-Match` ويرجع 412 لو الفرع اتغيّر من حد تاني (`docs/concurrency-lost-updates.md`) | admin |
 
@@ -469,6 +472,10 @@
 | `attendance_day_mismatch` | Times must belong to the record's day (400). |
 | `attendance_report_forbidden` | The user may not use the attendance report or payroll action (403). |
 | `payroll_month_locked` | The payroll month is locked (409). |
+| `period_closed` | The accounting month is closed; expenses dated in it cannot change (409). |
+| `period_already_closed` | The month is already closed (409). |
+| `period_not_closed` | The month is not closed (404). |
+| `period_reopen_reason_required` | A reason is required to reopen a closed month (400). |
 | `month_not_finished` | The month is not over yet (409). |
 | `not_locked` | The payroll month is not locked (404). |
 | `employee_not_found` | No such employee (404). |
