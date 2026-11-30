@@ -115,6 +115,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "batch_number_required": "Batch number is empty (400).",
     "batch_duplicate": "The batch number already exists for this medicine and branch (400).",
     "batch_not_found": "No such batch (404).",
+    "stocktake_not_found": "No such stocktake (404).",
     "batch_mismatch": "The batch does not belong to that medicine and branch (400).",
     "batch_not_active": "The batch is expired, disposed or returned (400).",
     "batch_empty": "The batch has no stock (400).",
