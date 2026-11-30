@@ -443,7 +443,7 @@ export const InventoryPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {(data?.batches || []).slice(0, 25).map((b: any) => {
+                {(data?.batches || []).map((b: any) => {
                   const valStr = counts[b.id] ?? '';
                   const diff = valStr === '' ? 0 : Number(valStr) - b.quantity;
                   return (
@@ -472,6 +472,23 @@ export const InventoryPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {batchesTotal > filteredBatches.length && (
+            <div className="p-3 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-600">
+              <span>
+                {lang === 'ar'
+                  ? `عرض ${formatNum(filteredBatches.length, lang)} من ${formatNum(batchesTotal, lang)} تشغيلة`
+                  : `Showing ${formatNum(filteredBatches.length, lang)} of ${formatNum(batchesTotal, lang)} batches`}
+              </span>
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={loadMore}
+                className="px-3 py-1.5 rounded-xl bg-teal-700 text-white font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {lang === 'ar' ? 'عرض المزيد' : 'Load more'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
