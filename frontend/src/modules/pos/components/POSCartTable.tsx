@@ -39,7 +39,7 @@ export const POSCartTable: React.FC<Props> = ({
   const { lang, t, pick, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   return (
-    <div className="overflow-x-auto min-h-[180px] max-h-[36vh] xl:max-h-[42vh] overflow-y-auto">
+    <div className="overflow-x-auto min-h-[96px] [@media(min-height:900px)]:min-h-[180px] max-h-[36vh] xl:max-h-[42vh] overflow-y-auto">
       <table className="w-full text-xs min-w-[820px]">
         <thead className="bg-slate-100 text-slate-600 sticky top-0 z-10">
           <tr>
