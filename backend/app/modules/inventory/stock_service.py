@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import List, Optional
 from fastapi import Response
-from sqlalchemy import and_, func, or_, update
+from sqlalchemy import and_, case, func, or_, update
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.access import require_own_branch
@@ -26,19 +26,27 @@ def batch_sell_price(b: MedicineBatch):
 
 
 def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: User) -> dict:
-    """Same numbers as `stock_valuation`, aggregated in SQL: the overview used to load every live batch
-    into Python (45k ORM objects, ~1 s at 50k batches) only to sum four numbers."""
+    """Stock-on-hand totals, aggregated in SQL: the overview used to load every live batch
+    into Python (45k ORM objects, ~1 s at 50k batches) only to sum four numbers.
+    A batch's stock is its whole boxes PLUS the loose tablets of an opened one (same rule as
+    _expiry_cost and available_tablets): loose tablets are a share of a box, price pro-rata."""
     # A deleted medicine (is_active False) keeps its batches and history, but is not counted as stock on hand.
-    conditions = [MedicineBatch.status == "active", MedicineBatch.quantity > 0, MedicineBatch.expiry_date > today, Medicine.is_active == True]  # noqa: E712
+    conditions = [MedicineBatch.status == "active", MedicineBatch.expiry_date > today, Medicine.is_active == True]  # noqa: E712
+    # an opened box leaves loose tablets with quantity 0: they are still stock on hand and still worth money
+    conditions.append(or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
     if branch_id:
         conditions.append(MedicineBatch.branch_id == branch_id)
-    units, batches, cost, retail = (
+    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
+        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+    loose_boxes = MedicineBatch.loose_units * 1.0 / tpb
+    units, loose_share, batches, cost, retail = (
         db.query(
             func.coalesce(func.sum(MedicineBatch.quantity), 0),
+            func.coalesce(func.sum(loose_boxes), 0),
             func.count(MedicineBatch.id),
-            func.coalesce(func.sum(MedicineBatch.quantity * MedicineBatch.purchase_price), 0),
+            func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * MedicineBatch.purchase_price), 0),
             # the batch's own selling price, else the medicine's default (same rule as batch_sell_price)
-            func.coalesce(func.sum(MedicineBatch.quantity * func.coalesce(MedicineBatch.selling_price, Medicine.selling_price, 0)), 0),
+            func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * func.coalesce(MedicineBatch.selling_price, Medicine.selling_price, 0)), 0),
         )
         .select_from(MedicineBatch)
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
@@ -46,28 +54,15 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
         .one()
     )
     valuation = {
-        "total_active_units": int(units or 0),
+        # round before flooring: the per-row float division can sit one ulp under a whole box
+        # (7 + 3 loose of 10 sums to 0.9999999999999999) and int() would drop the unit
+        "total_active_units": int(D(units or 0) + D(round(float(loose_share or 0), 6))),
         "total_batches": int(batches or 0),
         "retail_value": money_float(D(retail or 0)),
     }
     if can_see_profit(user):
         valuation["cost_value"] = money_float(D(cost or 0))
         valuation["potential_profit"] = money_float(D(valuation["retail_value"]) - D(valuation["cost_value"]))
-    return valuation
-
-
-def stock_valuation(active_batches: list, user: User) -> dict:
-    """Units and retail value for everyone; cost value and profit only for who may see profit (as on the dashboard)."""
-    cost_value = money_float(sum((D(b.quantity) * D(b.purchase_price) for b in active_batches), Decimal("0")))
-    retail_value = money_float(sum((D(b.quantity) * D(batch_sell_price(b)) for b in active_batches), Decimal("0")))
-    valuation = {
-        "total_active_units": sum(b.quantity for b in active_batches),
-        "total_batches": len(active_batches),
-        "retail_value": retail_value,
-    }
-    if can_see_profit(user):
-        valuation["cost_value"] = cost_value
-        valuation["potential_profit"] = money_float(D(retail_value) - D(cost_value))
     return valuation
 
 
@@ -112,14 +107,23 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
     # One pass over the live batches, grouped per medicine, joined to the catalog. The old shape
     # (LEFT JOIN + GROUP BY + HAVING) let SQLite drive the join from the batches side when a branch was
     # selected: 35 s for one branch at 50k batches, versus ~20 ms here.
+    # Loose tablets count as their share of a box (same rule as available_tablets): without them a
+    # medicine whose stock sits in opened boxes looks understocked and gets ordered while the shelf is full.
+    # The comparison stays in whole TABLETS on both sides (no division, no float): the sum is exact and
+    # a boundary like 2.5 boxes vs a minimum of 2 boxes (25 > 20 tablets) can never flip.
+    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
+        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
     avail_q = (
-        db.query(MedicineBatch.medicine_id.label("medicine_id"), func.sum(MedicineBatch.quantity).label("available"))
-        .filter(MedicineBatch.status == "active", MedicineBatch.expiry_date > today)
+        db.query(MedicineBatch.medicine_id.label("medicine_id"),
+                 func.sum(MedicineBatch.quantity * tpb + MedicineBatch.loose_units).label("available_tablets"))
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .filter(MedicineBatch.status == "active", MedicineBatch.expiry_date > today,
+                or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
     )
     if branch_id:
         avail_q = avail_q.filter(MedicineBatch.branch_id == branch_id)
     avail = avail_q.group_by(MedicineBatch.medicine_id).subquery()
-    avail_expr = func.coalesce(avail.c.available, 0)
+    avail_expr = func.coalesce(avail.c.available_tablets, 0)
     rows = (
         db.query(
             Medicine.id,
@@ -128,11 +132,13 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
             Medicine.barcode,
             Medicine.min_stock,
             Medicine.purchase_price,
-            avail_expr.label("available"),
+            Medicine.strips_per_box,
+            Medicine.tablets_per_strip,
+            avail_expr.label("available_tablets"),
         )
         .outerjoin(avail, avail.c.medicine_id == Medicine.id)
         .filter(Medicine.is_active == True)  # noqa: E712
-        .filter(avail_expr <= Medicine.min_stock)
+        .filter(avail_expr <= Medicine.min_stock * tpb)
         .order_by(Medicine.id.asc())
         .all()
     )
@@ -141,7 +147,8 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
     from app.modules.purchasing.supplier_prices_service import best_quotes
     quotes = best_quotes(db, [r.id for r in rows], with_medicine=False)  # cheapest supplier quote per medicine, when a price list exists
     for r in rows:
-        available = int(r.available or 0)
+        r_tpb = max(1, r.strips_per_box or 1) * max(1, r.tablets_per_strip or 1)
+        available = int(r.available_tablets or 0) // r_tpb  # box-equivalents, whole boxes down
         per_day = daily.get(r.id, Decimal("0"))
         # the old rule (twice the minimum) stays as the floor; recent sales can only raise it
         by_sales = math.ceil(per_day * COVER_DAYS) - available
