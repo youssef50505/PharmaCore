@@ -320,6 +320,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         from app.modules.hr.statutory import statutory_deductions
         from app.shared.services import D, money_float
         ded = month_deductions(db, [e["user_id"] for e in out], f"{y:04d}-{m:02d}")
+        insured_by_id = {u.id: u.insured_salary for u in users}  # per-employee insurance base (issue 241 phase 2)
         for e in out:
             d = ded[e["user_id"]]
             e["advance_deduction"] = float(d["deduction"])
@@ -327,7 +328,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             e["advance_lines"] = d["lines"]
             if "total_pay" in e:
                 gross = D(str(e["total_pay"])) + D(str(e.get("bonus_amount", 0)))
-                st = statutory_deductions(stat, gross)
+                st = statutory_deductions(stat, gross, insured_by_id.get(e["user_id"]))
                 e["insurance_employee"] = money_float(st["insurance_employee"])
                 e["insurance_employer"] = money_float(st["insurance_employer"])  # shown for visibility, not deducted
                 e["income_tax"] = money_float(st["income_tax"])
