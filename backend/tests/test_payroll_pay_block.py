@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import SystemSetting  # noqa: E402
-from app.modules.hr.attendance_report_service import PAYROLL_DIVISOR_KEY, pay_block  # noqa: E402
+from app.modules.hr.attendance_report_service import PAYROLL_DIVISOR_KEY, build_report, pay_block, pay_settings  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -93,6 +93,30 @@ class PayBlockTests(unittest.TestCase):
         # the pay lines are computed from the unrounded rate; hourly_rate is the display rounding
         self.assertEqual(b["regular_pay"], round(3333.33 / 208 * 77.7, 2))
         self.assertEqual(b["overtime_pay"], round(3333.33 / 208 * 1.37 * 45.75, 2))
+
+    def test_passed_settings_match_self_read_settings(self):
+        self.set_divisor(200)
+        e = emp(salary=5200.0, schedule="14:00-22:00", limit=100)
+        self.assertEqual(pay_block(self.db, e, 110.0), pay_block(self.db, e, 110.0, pay_settings(self.db)))
+
+    def test_report_reads_pay_settings_once(self):
+        """build_report used to read two SystemSetting rows per employee; now one query for the whole report."""
+        from sqlalchemy import event
+        from app.models import User
+
+        admin = self.db.query(User).filter(User.username == "admin").first()
+        hits: list[str] = []
+
+        def _count(conn, cursor, statement, parameters, context, executemany):
+            if "system_settings" in statement.lower():
+                hits.append(statement)
+
+        event.listen(engine, "before_cursor_execute", _count)
+        try:
+            build_report(self.db, admin, None, None, 10)
+        finally:
+            event.remove(engine, "before_cursor_execute", _count)
+        self.assertLessEqual(len(hits), 1, f"expected one settings read for the whole report, got {len(hits)}")
 
 
 if __name__ == "__main__":

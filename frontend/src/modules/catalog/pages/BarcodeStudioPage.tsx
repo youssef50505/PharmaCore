@@ -6,8 +6,18 @@ import { ScanBarcode, Printer, ShoppingCart, Search } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
+import { hasValidGs1CheckDigit } from '@/shared/lib/barcodeCheck';
+import { digitsToAscii, parseCount } from '@/shared/lib/countInput';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
+
+const ARABIC_INDIC = '٠١٢٣٤٥٦٧٨٩';
+const EXT_ARABIC_INDIC = '۰۱۲۳۴۵۶۷۸۹';
+const toWesternDigits = (value: string) =>
+  (value || '').replace(/[٠-٩۰-۹]/g, (ch) => {
+    const i = ARABIC_INDIC.indexOf(ch);
+    return String(i >= 0 ? i : EXT_ARABIC_INDIC.indexOf(ch));
+  });
 
 export const BarcodeStudioPage: React.FC = () => {
   const { lang, pick, money, notify, setPage, setPosQuickBarcode } = useApp();
@@ -16,8 +26,12 @@ export const BarcodeStudioPage: React.FC = () => {
   const [searchedTerm, setSearchedTerm] = useState('');
   const [scanInput, setScanInput] = useState('');
   const [selected, setSelected] = useState<MedicineItem | null>(null);
-  const [labelCopies, setLabelCopies] = useState(6);
+  const [copiesRaw, setCopiesRaw] = useState('6');
+  // Typed with any keyboard: parseCount understands Arabic-Indic digits; an empty or invalid field keeps the sheet at one label.
+  const copiesParsed = parseCount(copiesRaw);
+  const labelCopies = 'value' in copiesParsed ? Math.max(1, Math.min(24, copiesParsed.value)) : 1;
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [barcodeError, setBarcodeError] = useState(false);
   const barcodeSvgRef = useRef<SVGSVGElement>(null);
 
   // The picker searches the server (debounced, bounded page) instead of preloading the whole
@@ -43,7 +57,8 @@ export const BarcodeStudioPage: React.FC = () => {
     if (!selected) return;
     if (barcodeSvgRef.current) {
       try {
-        JsBarcode(barcodeSvgRef.current, selected.barcode, {
+        // CODE-128 encodes ASCII only: a code saved with Arabic-Indic digits is drawn in Western digits.
+        JsBarcode(barcodeSvgRef.current, toWesternDigits(selected.barcode), {
           format: 'CODE128',
           width: 1.5,
           height: 52,
@@ -51,7 +66,9 @@ export const BarcodeStudioPage: React.FC = () => {
           fontSize: 12,
           margin: 4,
         });
+        setBarcodeError(false);
       } catch {
+        setBarcodeError(true);
         // invalid barcode format: clear the old drawing so the previous medicine's barcode is not shown for this one
         barcodeSvgRef.current.replaceChildren();
       }
@@ -69,12 +86,13 @@ export const BarcodeStudioPage: React.FC = () => {
 
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!scanInput.trim()) return;
+    const code = digitsToAscii(scanInput.trim());
+    if (!code) return;
     try {
       // A 2D pack scan is a GS1 string; the catalogue is keyed by the plain GTIN/EAN-13.
-      const raw = scanInput.trim();
-      const g = parseGs1Barcode(raw);
-      const candidates = Array.from(new Set([g.ean13, g.gtin, raw].filter(Boolean)));
+      // `code` is ascii-folded first, so Arabic-Indic digits work for GS1 and plain barcodes alike.
+      const g = parseGs1Barcode(code);
+      const candidates = Array.from(new Set([g.ean13, g.gtin, code].filter(Boolean)));
       let med: MedicineItem | null = null;
       let lastErr: unknown = null;
       for (const code of candidates) {
@@ -158,7 +176,14 @@ export const BarcodeStudioPage: React.FC = () => {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="text-lg font-extrabold text-slate-900">{pick(selected.name_en, selected.name_ar)}</h3>
-                <p className="text-xs text-slate-500">{selected.active_ingredient} • {selected.strength} • {selected.dosage_form}</p>
+                <p className="text-xs text-slate-500" data-testid="medicine-subtitle">
+                  {[selected.active_ingredient, selected.strength, selected.dosage_form].filter(Boolean).map((part, i) => (
+                    <React.Fragment key={i}>
+                      {i > 0 && ' • '}
+                      <bdi>{part}</bdi>
+                    </React.Fragment>
+                  ))}
+                </p>
               </div>
               <button
                 onClick={() => {
@@ -176,6 +201,18 @@ export const BarcodeStudioPage: React.FC = () => {
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200 min-w-0 overflow-hidden">
                 <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'باركود CODE-128' : 'CODE-128 BARCODE'}</div>
                 <svg ref={barcodeSvgRef} className="max-w-full h-auto" />
+                {barcodeError && (
+                  <p role="alert" className="text-[11px] font-semibold text-rose-600 text-center">
+                    {lang === 'ar'
+                      ? 'تعذر رسم الباركود: الكود فيه رموز غير مدعومة (CODE-128 يقبل أرقامًا وحروفًا إنجليزية فقط). صحّح الباركود من شاشة الأدوية.'
+                      : 'Could not draw the barcode: the code has characters CODE-128 cannot encode. Fix the barcode in Medicines.'}
+                  </p>
+                )}
+                {hasValidGs1CheckDigit(selected.barcode) === false && (
+                  <p role="alert" className="text-xs font-bold text-amber-700 text-center">
+                    {lang === 'ar' ? 'رقم التحقق (آخر خانة) في هذا الباركود غير صحيح. راجع الكود قبل الطباعة.' : 'The check digit (last digit) of this barcode is wrong. Verify the code before printing labels.'}
+                  </p>
+                )}
               </div>
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200 min-w-0 overflow-hidden">
                 <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'رمز QR الداخلي' : 'INTERNAL QR CODE'}</div>
@@ -206,11 +243,10 @@ export const BarcodeStudioPage: React.FC = () => {
               <div className="flex items-center gap-2 shrink-0">
                 <input
                   aria-label={lang === 'ar' ? 'عدد الملصقات' : 'Label copies'}
-                  type="number"
-                  min={1}
-                  max={24}
-                  value={labelCopies}
-                  onChange={(e) => setLabelCopies(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
+                  type="text"
+                  inputMode="numeric"
+                  value={copiesRaw}
+                  onChange={(e) => setCopiesRaw(e.target.value)}
                   className="w-16 px-2 py-1.5 rounded-lg border border-slate-200 text-xs text-center"
                 />
                 <button

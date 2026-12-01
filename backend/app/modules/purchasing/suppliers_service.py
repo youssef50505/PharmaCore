@@ -187,7 +187,7 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
     with WRITE_LOCK:
         # row locks (not only the process-local WRITE_LOCK): two workers returning the same lot, or a return racing a
         # receipt/payment on the same supplier, must not both pass the quantity check or lose a balance update
-        sup = db.query(Supplier).filter(Supplier.id == supplier_id).with_for_update().first()
+        sup = db.query(Supplier).filter(Supplier.id == supplier_id).with_for_update().populate_existing().first()
         if not sup:
             raise ApiError(404, "supplier_not_found", "Supplier not found.")
         batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).with_for_update().first()
@@ -390,7 +390,7 @@ def supplier_price_history(supplier_id: int, medicine_id: Optional[int], db: Ses
 
 def record_supplier_payment(payload: SupplierPaymentIn, db: Session, current_user: User):
     with WRITE_LOCK:
-        sup = db.query(Supplier).filter(Supplier.id == payload.supplier_id).with_for_update().first()
+        sup = db.query(Supplier).filter(Supplier.id == payload.supplier_id).with_for_update().populate_existing().first()
         if not sup:
             raise ApiError(404, "supplier_not_found", "Supplier not found.")
         amt = money_round(D(payload.amount))

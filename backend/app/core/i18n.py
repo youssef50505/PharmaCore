@@ -33,7 +33,7 @@ _AR_DAY_NAMES = {
 # PO and batch status words that appear inside purchasing error details.
 _AR_STATUS_NAMES = {
     "pending": "معلق", "ordered": "مطلوب", "partial": "استلام جزئي", "received": "مستلم", "cancelled": "ملغي",
-    "active": "نشطة", "recalled": "مسحوبة", "disposed": "متلفة", "returned": "مرتجعة", "expired": "منتهية", "depleted": "منتهية الكمية",
+    "active": "نشطة", "open": "مفتوح", "awaiting_approval": "مستني الموافقة", "applied": "اتطبق", "recalled": "مسحوبة", "disposed": "متلفة", "returned": "مرتجعة", "expired": "منتهية", "depleted": "منتهية الكمية",
 }
 
 # Exact-match catalog: English detail -> Arabic detail.
@@ -291,6 +291,31 @@ EXACT: dict[str, str] = {
     "This month is not over yet. Close it after its last day.": "الشهر ده لسه ما خلصش. اقفله بعد آخر يوم فيه.",
     "month_not_finished": "الشهر ده لسه ما خلصش.",
     "Your account is not linked to a branch.": "حسابك مش مربوط بفرع.",
+    # inventory: stock adjustments, stocktake, stock counts, shortages
+    "Matching batch not found in this branch.": "مفيش تشغيلة مطابقة في الفرع ده.",
+    "This batch does not belong to that medicine and branch.": "التشغيلة دي مش تابعة للدواء والفرع المختارين.",
+    "Unsupported movement_type.": "نوع الحركة مش مدعوم.",
+    "Enter a count for at least one batch.": "اكتب كمية لتشغيلة واحدة على الأقل.",
+    "The same batch appears twice in the count with different quantities.": "نفس التشغيلة موجودة مرتين في الجرد بكميات مختلفة.",
+    "You can only count stock in your own branch.": "تقدر تجرد مخزون فرعك بس.",
+    "A disposed or returned batch cannot get stock back through a stocktake.": "التشغيلة المتلفة أو المرتجعة مينفعش ترجّعلها مخزون بالجرد.",
+    "Batch already has zero stock.": "التشغيلة دي رصيدها صفر بالفعل.",
+    "Batch stock changed while handling it; refresh and retry.": "رصيد التشغيلة اتغيّر وانت بتتعامل معاها. حدّث الصفحة وجرّب تاني.",
+    "Stocktake not found.": "الجرد ده مش موجود.",
+    "Choose the branch to count.": "اختار الفرع اللي هتجرده.",
+    "Stock count not found.": "الجرد ده مش موجود.",
+    "This branch has no batch of this medicine to count.": "الفرع ده مفيهوش تشغيلة من الدواء ده عشان تتجرد.",
+    "This batch is not in the count.": "التشغيلة دي مش في الجرد.",
+    "Scan at least one item before applying the count.": "اعمل سكان لصنف واحد على الأقل قبل اعتماد الجرد.",
+    "Choose a branch.": "اختار الفرع.",
+    "Item name is required.": "لازم تكتب اسم الصنف.",
+    "Shortage request not found.": "طلب النواقص ده مش موجود.",
+    "Invalid shortage status filter.": "فلتر حالة النواقص مش صحيح.",
+    "Invalid shortage status.": "حالة النواقص مش صحيحة.",
+    # catalog import and clinical
+    "Unknown import kind. Use catalog or price-list.": "نوع الاستيراد مش معروف. استخدم كتالوج أو قائمة أسعار.",
+    "Import run not found.": "عملية الاستيراد دي مش موجودة.",
+    "User is not assigned to a branch.": "المستخدم ده مش مربوط بفرع.",
 }
 
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
@@ -349,6 +374,15 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Payment exceeds supplier balance due \(([\d.]+) EGP\)\.$"), "الدفعة أكبر من الرصيد المستحق للمورد ({0} جنيه)."),
     (re.compile(r"^Cannot pay against purchase order (\S+): nothing was received on it \(status '(\w+)'\)\.$"), "مينفعش تدفع على أمر الشراء {0}: لسه ما اتستلمش منه حاجة (الحالة '{st1}')."),
     (re.compile(r"^Payment exceeds what is still owed on (\S+) \(([\d.]+) EGP\)\. Pay on account without a PO for the rest\.$"), "الدفعة أكبر من المتبقي على {0} ({1} جنيه). ادفع الباقي على الحساب من غير أمر شراء."),
+    (re.compile(r"^Cannot deduct (\d+); batch only has (\d+)\.$"), "مينفعش تخصم {0}؛ التشغيلة فيها {1} بس."),
+    (re.compile(r"^Batch #(\d+) not found\.$"), "التشغيلة رقم {0} مش موجودة."),
+    (re.compile(r"^This count differs by ([\d.]+) \(over the owner's limit\)\. Send it as a stock count for the owner to approve\.$"), "فرق الجرد ده {0} (أعلى من حد المالك). ابعته كجرد مخزون عشان المالك يوافق عليه."),
+    (re.compile(r"^Stock count #(\d+) is (\w+)\.$"), "الجرد رقم {0} حالته {st1}."),
+    (re.compile(r"^Stock count #(\d+) is no longer waiting to be applied\.$"), "الجرد رقم {0} مبقاش مستني الاعتماد."),
+    (re.compile(r"^Stock count #(\d+) is not waiting for approval\.$"), "الجرد رقم {0} مش مستني موافقة."),
+    (re.compile(r"^The file is larger than (\d+) MB\.$"), "الملف أكبر من {0} ميجابايت."),
+    (re.compile(r"^Barcode in CSV row (\d+) has spaces or non-ASCII characters\.$"), "الباركود في السطر {0} من الملف فيه مسافات أو حروف مش إنجليزية."),
+    (re.compile(r"^Value out of range in CSV row (\d+) \(stock above (\d+), barcode over 80 or name over 160 characters\)\.$"), "قيمة برا الحد المسموح في السطر {0} من الملف (المخزون أكبر من {1}، أو الباركود أطول من 80 حرف، أو الاسم أطول من 160 حرف)."),
 ]
 
 

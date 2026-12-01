@@ -21,6 +21,19 @@ describe('split payment helpers', () => {
     expect(legsPayload(legs)).toEqual([{ method: 'cash', amount: 60.1 }, { method: 'card', amount: 39.9 }]);
     expect(largestLegMethod(legs)).toBe('cash');
   });
+
+  it('reads Arabic-Indic digits and the Arabic decimal separator in a leg', () => {
+    const legs = [{ method: 'cash' as const, amount: '٦٠٫٥' }, { method: 'card' as const, amount: '40' }];
+    expect(legsTotal(legs)).toBe(100.5);
+    expect(legsPayload(legs)).toEqual([{ method: 'cash', amount: 60.5 }, { method: 'card', amount: 40 }]);
+  });
+
+  it('rounds each leg to the piaster like the server, so the sent sum matches the shown sum', () => {
+    const legs = [{ method: 'cash' as const, amount: '10.555' }, { method: 'card' as const, amount: '10.555' }];
+    const payload = legsPayload(legs);
+    expect(payload).toEqual([{ method: 'cash', amount: 10.56 }, { method: 'card', amount: 10.56 }]);
+    expect(payload.reduce((a, l) => a + l.amount, 0)).toBeCloseTo(legsTotal(legs), 2);
+  });
 });
 
 describe('POSTotalsPanel split payment', () => {

@@ -534,18 +534,20 @@ export const POSPage: React.FC = () => {
   const splitOn = legs.length >= 2;
   const cap = DISCOUNT_CAP[user?.role || 'assistant'] ?? 10;
   const selectedCustomer = customers.find((c) => c.id === Number(customerId));
+  const taxRatePct = Number(shop.tax_rate) || 0;
+  const walletFeePct = Number(shop.wallet_fee_pct) || 1;
   const totalsInput = {
-    invoiceDiscount, redeemPoints, cap,
+    invoiceDiscount, redeemPoints, cap, taxRatePct, walletFeePct,
     paymentMethod: splitOn && legs.some((l) => l.method === 'wallet') ? 'wallet' : paymentMethod,
     amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
   };
   const policyTotal = computeTotals(cart, totalsInput).totalDue;
   const insuranceShare = policy ? estimateShare(policyTotal, policy) : 0;
   const {
-    grossSubtotal, lineDiscounts, loyaltyDiscount, discountPct, overCap, overSubtotal,
+    grossSubtotal, lineDiscounts, loyaltyDiscount, discountPct, overCap, overSubtotal, taxAmount,
     hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
   } = computeTotals(cart, {
-    invoiceDiscount, redeemPoints, cap, insuranceShare,
+    invoiceDiscount, redeemPoints, cap, insuranceShare, taxRatePct, walletFeePct,
     paymentMethod: splitOn && legs.some((l) => l.method === 'wallet') ? 'wallet' : paymentMethod, // the wallet fee applies when any leg is wallet
     amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
   });
@@ -994,6 +996,9 @@ export const POSPage: React.FC = () => {
             lineDiscounts={lineDiscounts}
             loyaltyDiscount={loyaltyDiscount}
             walletFee={walletFee}
+            taxAmount={taxAmount}
+            taxRatePct={taxRatePct}
+            walletFeePct={walletFeePct}
             blocked={blocked}
             submitting={submitting}
             onComplete={handleCompleteSale}

@@ -230,7 +230,7 @@ export const ReportsPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {[7, 30, 90].map((n) => (
             <button key={n} onClick={() => setLastDays(n)} className="px-2.5 py-1.5 min-h-10 rounded-lg border border-slate-200 hover:bg-slate-50 font-bold cursor-pointer">
-              {lang === 'ar' ? `آخر ${n} يوم` : `Last ${n} days`}
+              {lang === 'ar' ? `آخر ${formatNum(n, lang)} يوم` : `Last ${n} days`}
             </button>
           ))}
           <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={anFrom} onChange={(e) => setAnFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />

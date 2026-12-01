@@ -4,7 +4,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 from fastapi import Response
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.database import WRITE_LOCK
@@ -447,7 +447,9 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
             po.received_date = today
 
         credit_used = Decimal("0")
-        sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().first()
+        # populate_existing: the row lock alone does not refresh a cached object - the balance must be
+        # the one read under the lock, or a payment/return on another worker is silently overwritten
+        sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().populate_existing().first()
         if sup:
             sup.balance_due = money_float(D(sup.balance_due) + received_total_value)
             credit_used = use_credit_for_balance(db, sup)
@@ -490,8 +492,16 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
         for b in linked_batches:
             reversed_val += money_round(D(b.quantity) * D(b.purchase_price))
             qty = b.quantity
-            b.quantity = 0
-            b.status = "returned"
+            # clear exactly the stock read above: without this guard a sale committed on another worker
+            # between the check and this write is silently wiped by the absolute zero
+            res = db.execute(
+                update(MedicineBatch)
+                .where(MedicineBatch.id == b.id, MedicineBatch.quantity == qty, MedicineBatch.loose_units == (b.loose_units or 0))
+                .values(quantity=0, loose_units=0, status="returned")
+            )
+            if res.rowcount != 1:
+                db.rollback()
+                raise ApiError(409, "batch_changed", "Batch stock changed while handling it; refresh and retry.")
             if qty > 0:
                 db.add(
                     StockMovement(
@@ -508,7 +518,7 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
                     )
                 )
         if reversed_val > Decimal("0"):
-            sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().first()
+            sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().populate_existing().first()
             if sup:
                 new_bal = D(sup.balance_due) - reversed_val
                 if new_bal < Decimal("0"):

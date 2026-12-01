@@ -20,7 +20,7 @@ from app.models import Branch, Medicine, MedicineBatch, MedicineImage, StockMove
 from app.core.permissions import can_see_cost
 from app.schemas import MAX_MONEY
 from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, MedicineCreate, MedicineUpdate
-from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_digits, normalize_query
+from app.shared.search import escape_like, fold_match, normalize_digits, normalize_query, strip_invisible
 from app.core.security import log_audit
 from app.shared.services import (
     D,
@@ -62,13 +62,12 @@ def list_medicines(
     term = normalize_query(search)
     if term:
         like = f"%{escape_like(term)}%"
-        like_ar = f"%{escape_like(fold_arabic(term))}%"  # Arabic spellings are compared folded (أ/ا, ة/ه, ى/ي, vowels)
         q = q.filter(
             or_(
                 Medicine.name_en.ilike(like, escape="\\"),
-                fold_arabic_column(Medicine.name_ar).ilike(like_ar, escape="\\"),
+                fold_match(Medicine.name_ar, term),
                 Medicine.brand_name.ilike(like, escape="\\"),
-                fold_arabic_column(Medicine.brand_name).ilike(like_ar, escape="\\"),
+                fold_match(Medicine.brand_name, term),
                 Medicine.active_ingredient.ilike(like, escape="\\"),
                 Medicine.barcode.ilike(like, escape="\\"),
             )
@@ -98,8 +97,10 @@ def list_medicines(
             func.coalesce(sellable.c.qty, 0) <= Medicine.min_stock
         )
     ordered = q.order_by(Medicine.name_en.asc(), Medicine.id.asc())
-    total = q.order_by(None).count()
     rows = ordered.options(load_batches).limit(limit).offset(offset).all()
+    # a short first page already IS the whole result set: the total is its length and the
+    # second full scan for COUNT(*) can be skipped (search filters make that scan expensive)
+    total = len(rows) if offset == 0 and len(rows) < limit else q.order_by(None).count()
     return _for_viewer(current_user, [serialize_medicine(m, branch_id) for m in rows]), total
 
 
@@ -334,7 +335,7 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
 
         if existing:
             existing.name_en = name_en
-            existing.name_ar = _unsanitize_csv_cell((row.get("name_ar") or existing.name_ar).strip())
+            existing.name_ar = strip_invisible(_unsanitize_csv_cell((row.get("name_ar") or existing.name_ar).strip()))
             existing.active_ingredient = _unsanitize_csv_cell((row.get("active_ingredient") or existing.active_ingredient).strip())
             changes = [
                 f"{field}: {getattr(existing, field)} -> {new}"
@@ -359,8 +360,8 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
                 Medicine(
                     barcode=barcode,
                     name_en=name_en,
-                    name_ar=_unsanitize_csv_cell((row.get("name_ar") or name_en).strip()),
-                    brand_name=(row.get("brand_name") or "").strip(),
+                    name_ar=strip_invisible(_unsanitize_csv_cell((row.get("name_ar") or name_en).strip())),
+                    brand_name=strip_invisible((row.get("brand_name") or "").strip()),
                     active_ingredient=(row.get("active_ingredient") or "").strip(),
                     category=(row.get("category") or "General").strip(),
                     manufacturer=(row.get("manufacturer") or "").strip(),
@@ -450,8 +451,8 @@ def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCr
 
     med = Medicine(
         name_en=payload.name_en.strip(),
-        name_ar=payload.name_ar.strip(),
-        brand_name=payload.brand_name.strip(),
+        name_ar=strip_invisible(payload.name_ar).strip(),
+        brand_name=strip_invisible(payload.brand_name).strip(),
         active_ingredient=payload.active_ingredient.strip(),
         barcode=barcode,
         category=payload.category.strip(),
@@ -529,6 +530,9 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
             update_data["barcode"] = normalize_digits(update_data["barcode"]).strip()
             if _barcode_taken(db, update_data["barcode"], exclude_id=medicine_id):
                 raise ApiError(400, "medicine_barcode_taken", "Another medicine already uses this barcode.")
+        for key in ("name_ar", "brand_name"):
+            if isinstance(update_data.get(key), str):
+                update_data[key] = strip_invisible(update_data[key]).strip()
         price_changes = [
             f"{field}: {getattr(med, field, None)} -> {update_data[field]}"
             for field in ("selling_price", "purchase_price")
