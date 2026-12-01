@@ -4,6 +4,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 from fastapi import Response
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.database import WRITE_LOCK
@@ -61,6 +62,14 @@ def compute_payables_aging(db: Session) -> list:
             .order_by(PurchaseOrder.order_date.asc())
             .all()
         )
+        # a partly received PO has no received_date yet: its payment term runs from the first receipt, not from the order date
+        first_receipt = {
+            po_id: first_at
+            for po_id, first_at in db.query(MedicineBatch.purchase_order_id, func.min(MedicineBatch.created_at))
+            .filter(MedicineBatch.purchase_order_id.in_([p.id for p in pos] or [0]))
+            .group_by(MedicineBatch.purchase_order_id)
+            .all()
+        }
         buckets = {k: Decimal("0") for k in BUCKET_KEYS}
         overdue_pos = []
         max_overdue = 0
@@ -77,7 +86,8 @@ def compute_payables_aging(db: Session) -> list:
             owed = owed_by_po[p.id]
             if owed <= Decimal("0"):
                 continue
-            base = p.received_date or p.order_date or today
+            first_at = first_receipt.get(p.id)
+            base = p.received_date or (first_at.date() if first_at else None) or p.order_date or today
             due = base + timedelta(days=days)
             od = (today - due).days
             if od <= 0:
