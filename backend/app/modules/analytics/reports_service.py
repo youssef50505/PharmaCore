@@ -8,12 +8,13 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.modules.finance.accounting import cashier_effects, pct_change, sale_effects, totals as acct_totals
-from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement, SystemSetting, User
+from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement, User
 from app.core.permissions import can_see_profit, effective_roles, permissions_for
 from app.modules.analytics.report_export import (
     ExportRequest,
     build_sheet,
     excel_title,
+    near_expiry_days,
     finish_sheet,
     report_period,
 )
@@ -461,11 +462,7 @@ def expiry_by_branch(db: Session, current_user: User):
     if not effective_roles(current_user) & {"admin", "inventory_manager"}:
         raise ApiError(403, "report_forbidden", "Permission denied.")
     today = clock.today()
-    row = db.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
-    try:
-        near_days = max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
-    except (TypeError, ValueError):
-        near_days = 60
+    near_days = near_expiry_days(db)
     zero = lambda: {"expired_value": Decimal("0"), "near_value": Decimal("0"), "expired_batches": 0, "near_batches": 0}  # noqa: E731
     per: dict[int, dict] = {}
     batches = (

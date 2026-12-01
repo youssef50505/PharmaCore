@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
 from app.modules.platform.alerts import visible_notifications
-from app.models import Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, Supplier, User
+from app.models import Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, Supplier, SystemSetting, User
 from app.core.permissions import can_see_profit
 from app.shared.services import D, money_float
 
@@ -30,6 +30,16 @@ def report_period(days: int, date_from: Optional[date], date_to: Optional[date])
     if (end - start).days > 730:
         raise ApiError(400, "date_range_too_long", "Period too long (max 2 years)")
     return start, end
+
+
+def near_expiry_days(db: Session) -> int:
+    """The owner's near_expiry_days setting (60 when unset or unreadable). One reading for the expiry-by-branch
+    screen and the expired export, so both list the same batches."""
+    row = db.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
+    try:
+        return max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
+    except (TypeError, ValueError, OverflowError):
+        return 60
 
 
 def day_bounds(start: date, end: date) -> tuple[datetime, datetime]:
@@ -327,7 +337,7 @@ def _low_stock_sheet(req: ExportRequest) -> Sheet:
 
 def _expired_sheet(req: ExportRequest) -> Sheet:
     query = req.db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch)).filter(
-        MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= req.today + timedelta(days=60)
+        MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= req.today + timedelta(days=near_expiry_days(req.db))
     )
     if req.branch_id:
         query = query.filter(MedicineBatch.branch_id == req.branch_id)
