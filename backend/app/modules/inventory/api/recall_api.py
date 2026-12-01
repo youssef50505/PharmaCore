@@ -27,6 +27,12 @@ def list_recalls(status: str = Query(default="", pattern="^(|open|closed)$"), li
     return rows
 
 
+@router.get("/api/recalls/lookup")
+def recall_lookup(barcode: str = Query(min_length=1, max_length=80), batch_number: str = Query(min_length=1, max_length=80),
+                  db: Session = Depends(get_db), current_user: User = Depends(require_page_roles("recalls", _ROLES))):
+    return svc.recall_lookup(db, current_user, barcode, batch_number)
+
+
 @router.get("/api/recalls/{recall_id}")
 def recall_detail(recall_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_page_roles("recalls", _ROLES))):
     return svc.recall_detail(db, current_user, recall_id)
