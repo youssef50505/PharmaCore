@@ -98,6 +98,7 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
                   type="text"
                   inputMode="numeric"
                   dir="ltr"
+                  aria-label={`${L('كمية المرتجع', 'Return quantity')}: ${pick(it.medicine_name_en, it.medicine_name_ar)}`}
                   disabled={left === 0}
                   value={returnQty[it.id] || 0}
                   onChange={(e) => {

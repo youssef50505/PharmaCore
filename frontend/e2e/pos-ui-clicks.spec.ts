@@ -179,7 +179,7 @@ test.describe('POS UI clicks', () => {
     await expect(page.locator('table tbody tr').first()).toBeVisible();
     await page.screenshot(shot('pos-ui-history-admin-en'));
     await page.getByTitle('Authorized Return').first().click();
-    await expect(page.locator('input[type=number][max]').first()).toBeVisible();
+    await expect(page.getByRole('dialog', { name: /Return items/ }).locator('input[inputmode=numeric]').first()).toBeVisible();
     await page.screenshot(shot('pos-ui-return-modal-en'));
     await expect(page.getByRole('dialog', { name: /Return items/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
