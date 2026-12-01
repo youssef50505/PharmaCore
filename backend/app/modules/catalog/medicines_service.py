@@ -98,8 +98,10 @@ def list_medicines(
             func.coalesce(sellable.c.qty, 0) <= Medicine.min_stock
         )
     ordered = q.order_by(Medicine.name_en.asc(), Medicine.id.asc())
-    total = q.order_by(None).count()
     rows = ordered.options(load_batches).limit(limit).offset(offset).all()
+    # a short first page already IS the whole result set: the total is its length and the
+    # second full scan for COUNT(*) can be skipped (search filters make that scan expensive)
+    total = len(rows) if offset == 0 and len(rows) < limit else q.order_by(None).count()
     return _for_viewer(current_user, [serialize_medicine(m, branch_id) for m in rows]), total
 
 
