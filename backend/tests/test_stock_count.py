@@ -121,6 +121,31 @@ class StockCountTests(_Base):
         self.assertEqual(self.call("admin", "POST", f"/api/inventory/counts/{cid}/apply").status_code, 200)
         self.assertEqual(self.qty(b), 5)  # 8 counted minus the 3 sold afterwards
 
+    def test_a_sale_committed_while_applying_is_kept_not_overwritten(self):
+        # another worker's POS sale lands after the count read its batches, before the stocktake locks them:
+        # the locked read must be what the drift rule starts from, or the sale is silently overwritten
+        from unittest import mock
+
+        from app.modules.inventory import stock_service
+
+        med, (b,), br = self.med("SCR", [("L1", 10)])
+        cid = self.open(br)
+        self.scan(cid, "SCR", quantity=8, mode="set")
+        real = stock_service.apply_stocktake
+
+        def sell_during_apply(items, db, current_user):
+            db2 = SessionLocal()
+            try:
+                db2.query(MedicineBatch).filter(MedicineBatch.id == b).update({"quantity": 7})  # three units sold
+                db2.commit()
+            finally:
+                db2.close()
+            return real(items=items, db=db, current_user=current_user)
+
+        with mock.patch.object(stock_service, "apply_stocktake", sell_during_apply):
+            self.assertEqual(self.call("admin", "POST", f"/api/inventory/counts/{cid}/apply").status_code, 200)
+        self.assertEqual(self.qty(b), 5)  # 8 counted minus the 3 sold while applying
+
     def test_apply_twice_and_scan_after_apply_are_refused(self):
         med, (b,), br = self.med("SC5", [("L1", 4)])
         cid = self.open(br)
