@@ -40,7 +40,9 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    "branch_service.py", "finance_service.py", "shift_lifecycle.py", "cash_out.py", "shift_read_model.py", "attendance_service.py", "reports_service.py",
                    "advance_service.py", "rota_service.py", "session_hours_router.py",
                    # customers and patients: list, debt account, insurance policies, drivers
-                   "customers_service.py", "account_service.py", "customers_api.py"]
+                   "customers_service.py", "account_service.py", "customers_api.py",
+                   # stock transfers that travel: ship / receive / cancel
+                   "transit_service.py"]
 
 
 def _has_arabic(s: str) -> bool:
@@ -107,6 +109,19 @@ class ErrorI18nTests(unittest.TestCase):
         self.assertEqual(r.status_code, 400, r.text)
         self.assertIn("62", r.json()["detail"])
         self.assertTrue(_has_arabic(r.json()["detail"]), r.json())
+
+    def test_transfer_details_translated(self):
+        self.assertEqual(translate_detail("Transfer not found."), "التحويل غير موجود.")
+        self.assertEqual(translate_detail("Source and destination branch must be different."), "فرع المصدر وفرع الوجهة لازم يكونوا مختلفين.")
+        self.assertEqual(translate_detail("Cannot transfer from or to an inactive branch."), "مينفعش التحويل من أو لفرع موقوف.")
+        self.assertEqual(translate_detail("Permission denied. This belongs to another branch."), "مش مسموح. ده تابع لفرع تاني.")
+        out = translate_detail("This transfer is 'completed', not in transit.")
+        self.assertTrue(_has_arabic(out), out)
+        self.assertIn("completed", out)
+        out = translate_detail("Insufficient non-expired stock (requested 10, available 4). Expired batches are blocked.")
+        self.assertTrue(_has_arabic(out), out)
+        self.assertIn("10", out)
+        self.assertIn("4", out)
 
     def test_machine_codes_pass_through(self):
         for code in ("session_locked", "active_user_mismatch", "attendance_managed_by_sessions"):
