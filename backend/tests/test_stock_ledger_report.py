@@ -317,6 +317,31 @@ class StockLedgerReportTests(_Base):
         self.assertEqual(names("%25"), set())  # "%" is not match-everything
         self.assertEqual(names("SLW"), {"SLW1x", "SLW_y"})
 
+    def test_an_unknown_branch_is_a_400_with_the_stable_code(self):
+        r = self.call("admin", "GET", "/api/inventory/stock-ledger?branch_id=424242")
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "branch_invalid", r.text)
+
+    def test_the_response_shape_is_stable(self):
+        mid = self.build("SLShape")
+        res = self.call("admin", "GET", f"/api/inventory/stock-ledger?medicine_id={mid}").json()
+        self.assertTrue({"date_from", "date_to", "branch_id", "total", "rows", "totals"} <= set(res), res)
+        kinds = ["received", "sold", "customer_returned", "supplier_returned", "counted", "adjusted",
+                 "disposed", "transferred_in", "transferred_out", "other"]
+        row = res["rows"][0]
+        self.assertTrue({"medicine_id", "medicine_name_en", "medicine_name_ar", "barcode", "opening",
+                         "closing", "on_hand_now", "difference", *kinds} <= set(row), row)
+        self.assertTrue({"opening", "closing", *kinds} <= set(res["totals"]), res["totals"])
+
+    def test_search_text_over_the_max_length_is_rejected(self):
+        r = self.call("admin", "GET", "/api/inventory/stock-ledger?q=" + "x" * 101)
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertEqual(r.json()["code"], "validation_error", r.text)
+
+    def test_the_role_gate_also_excludes_assistants(self):
+        self.assertEqual(self.call("pharmacist", "GET", "/api/inventory/stock-ledger").status_code, 200)
+        self.assertEqual(self.call("assistant", "GET", "/api/inventory/stock-ledger").status_code, 403)
+
     def test_inverted_date_range_is_rejected(self):
         r = self.call("admin", "GET", "/api/inventory/stock-ledger?date_from=2026-02-10&date_to=2026-02-01")
         self.assertEqual(r.status_code, 400, r.text)

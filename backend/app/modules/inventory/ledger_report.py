@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core import clock
 from app.core.errors import ApiError
 from app.core.security import in_own_branch
-from app.models import Medicine, MedicineBatch, StockMovement, User
+from app.models import Branch, Medicine, MedicineBatch, StockMovement, User
 from app.shared.search import escape_like
 
 KINDS = {
@@ -39,6 +39,8 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
     hi = datetime.combine(date_to + timedelta(days=1), time.min)
     if not in_own_branch(current_user, None) and current_user.branch_id is not None:
         branch_id = current_user.branch_id  # staff only see their own branch
+    if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
+        raise ApiError(400, "branch_invalid", "Branch not found.")
 
     qty = StockMovement.quantity_change
     in_window = (StockMovement.created_at >= lo) & (StockMovement.created_at < hi)
