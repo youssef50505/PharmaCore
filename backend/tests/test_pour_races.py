@@ -126,3 +126,67 @@ class PourRaceTests(_Base):
         sibling = [b for b in rows if b.id != rb_id][0]
         self.assertEqual(target_id, sibling.id)
         self.assertEqual(sibling.status, "active")
+
+    def test_concurrent_po_receives_of_one_lot_get_the_duplicate_answer(self):
+        """Two POs receiving the same lot at one branch at once: the loser gets batch_duplicate, not a 500."""
+        from app.models import PurchaseOrder, PurchaseOrderItem, Supplier, User
+        from app.modules.purchasing import purchases_service
+        from app.schemas import ReceivePORequest
+
+        mid = self.make_med("PO-RACE")
+        expiry = clock.today() + timedelta(days=300)
+        db = SessionLocal()
+        sup = Supplier(name_en="Sup", name_ar="مورد")
+        db.add(sup)
+        db.flush()
+        po_ids = []
+        for n in ("PO-RA", "PO-RB"):
+            po = PurchaseOrder(po_number=n, supplier_id=sup.id, branch_id=self.branch_id, status="pending",
+                               approval_status="approved")
+            db.add(po)
+            db.flush()
+            db.add(PurchaseOrderItem(purchase_order_id=po.id, medicine_id=mid, quantity_ordered=10,
+                                     quantity_received=0, unit_cost=100))
+            db.flush()
+            po_ids.append(po.id)
+        db.commit()
+        db.close()
+
+        def payload_for(po_id):
+            d = SessionLocal()
+            item = d.query(PurchaseOrderItem).filter(PurchaseOrderItem.purchase_order_id == po_id).one()
+            item_id = item.id
+            d.close()
+            return ReceivePORequest(items=[{"item_id": item_id, "quantity_received": 4,
+                                            "batch_number": "LOT-1", "expiry_date": expiry}])
+
+        loser = SessionLocal()
+        loser_user = loser.query(User).filter(User.username == "admin").first()
+        real_flush = loser.flush
+
+        def winner_wins(*a, **k):
+            if not any(isinstance(o, MedicineBatch) for o in loser.new):
+                return real_flush(*a, **k)  # an earlier flush, before the batch insert
+            # the batch insert flush: a concurrent receive of the same lot on another PO commits first
+            w = SessionLocal()
+            w_user = w.query(User).filter(User.username == "admin").first()
+            purchases_service.receive_purchase_order(po_ids[1], payload_for(po_ids[1]), w, w_user)
+            w.close()
+            raise _unique_violation("uq_batch_active_number")
+
+        from app.core.errors import ApiError
+        try:
+            with mock.patch.object(loser, "flush", side_effect=winner_wins):
+                with self.assertRaises(ApiError) as ctx:
+                    purchases_service.receive_purchase_order(po_ids[0], payload_for(po_ids[0]), loser, loser_user)
+            self.assertEqual(ctx.exception.status_code, 400)
+            self.assertEqual(ctx.exception.code, "batch_duplicate")
+            loser.rollback()
+        finally:
+            loser.close()
+        db = SessionLocal()
+        rows = db.query(MedicineBatch).filter(
+            MedicineBatch.medicine_id == mid, MedicineBatch.batch_number == "LOT-1").all()
+        self.assertEqual(len(rows), 1)  # only the winner's batch exists
+        self.assertEqual(rows[0].quantity, 4)
+        db.close()
