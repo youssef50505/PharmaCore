@@ -93,6 +93,7 @@ def apply_import(
     allow_large_price_changes: bool = Form(False),
     max_price_change_pct: int = Form(50, ge=1, le=1000),
     add_stock_to_existing: bool = Form(False),
+    confirm_duplicate: bool = Form(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(_CATALOG_ROLES)),
 ):
@@ -102,7 +103,7 @@ def apply_import(
     try:
         return service.apply(db, data, file.filename or "", kind,
                              _options(overwrite, generate_missing_barcodes, allow_large_price_changes, max_price_change_pct, add_stock_to_existing),
-                             current_user, expected_sha256, source_label)
+                             current_user, expected_sha256, source_label, confirm_duplicate)
     except FileProblem as e:
         raise _file_error(e)
     except service.ApplyRefused as e:

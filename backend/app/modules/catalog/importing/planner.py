@@ -67,6 +67,7 @@ class Plan:
     kind: str
     items: list = field(default_factory=list)
     new_id_counter: int = 0
+    already_applied: Optional[dict] = None   # set when this exact file was applied before and the plan adds opening stock
 
     def counts(self) -> dict:
         c: dict[str, int] = {}

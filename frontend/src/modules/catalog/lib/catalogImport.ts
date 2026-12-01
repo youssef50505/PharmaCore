@@ -61,6 +61,7 @@ export interface ImportReport {
   columns_used: string[];
   columns_ignored: string[];
   options: Record<string, unknown>;
+  already_applied?: { run_id: number; applied_at: string | null; username: string } | null;
   counts: Partial<Record<PlanAction, number>>;
   warnings: number;
   stats: Record<string, number>;
@@ -145,10 +146,10 @@ export function clampPct(v: number): number {
 export const previewImport = (kind: ImportKind, file: File, options: ImportOptionsState, signal?: AbortSignal) =>
   apiRequest<ImportReport>(`/api/catalog/import/${kind}/preview`, { method: 'POST', body: buildImportForm(file, options), signal });
 
-export const applyImport = (kind: ImportKind, file: File, options: ImportOptionsState, expectedSha256: string, sourceLabel: string) =>
+export const applyImport = (kind: ImportKind, file: File, options: ImportOptionsState, expectedSha256: string, sourceLabel: string, confirmDuplicate = false) =>
   apiRequest<ImportReport>(`/api/catalog/import/${kind}/apply`, {
     method: 'POST',
-    body: buildImportForm(file, options, { expected_sha256: expectedSha256, source_label: sourceLabel.trim().slice(0, 160) }),
+    body: buildImportForm(file, options, { expected_sha256: expectedSha256, source_label: sourceLabel.trim().slice(0, 160), ...(confirmDuplicate ? { confirm_duplicate: 'true' } : {}) }),
   });
 
 export const fetchRuns = (kind?: ImportKind, signal?: AbortSignal) =>
@@ -232,6 +233,7 @@ export const ISSUE_LABEL: Record<string, Pair> = {
   stock_not_added: { en: 'Medicine exists: quantity not added', ar: 'الدوا موجود: الكمية متضافتش' },
   stock_cost_zero: { en: 'Stock added but purchase price is 0', ar: 'المخزون اتضاف بس سعر الشراء صفر' },
   expiry_in_past: { en: 'Expiry date already passed', ar: 'تاريخ الصلاحية عدّى' },
+  file_already_applied: { en: 'This exact file was already applied', ar: 'نفس الملف ده اتنفّذ قبل كده' },
   old_price_mismatch: { en: 'Old price does not match ours', ar: 'السعر القديم مش زي اللي عندنا' },
 };
 

@@ -251,4 +251,23 @@ describe('CatalogImportPage', () => {
     await u.click(screen.getByRole('button', { name: 'معاينة' }));
     expect(await screen.findByTestId('import-preview')).toHaveTextContent('كمية من غير تاريخ صلاحية');
   });
+
+  it('a file that was already applied needs an explicit tick before Apply, and sends confirm_duplicate', async () => {
+    const dup = { ...REPORT, already_applied: { run_id: 7, applied_at: '2026-12-01T12:00:00', username: 'admin' } };
+    const calls = setup('admin', { preview: () => json(200, dup) });
+    const u = userEvent.setup();
+    render(<AppProvider><CatalogImportPage /></AppProvider>);
+    await pick(csv());
+    await u.click(screen.getByRole('button', { name: 'Preview' }));
+    await screen.findByTestId('import-preview');
+    await u.click(screen.getByRole('button', { name: /Apply import/ }));
+    expect(await screen.findByTestId('duplicate-file-warning')).toHaveTextContent('already applied');
+    const apply = within(await screen.findByRole('dialog')).getByRole('button', { name: 'Apply now' });
+    expect(apply).toBeDisabled();
+    await u.click(within(screen.getByTestId('duplicate-file-warning')).getByRole('checkbox'));
+    expect(apply).toBeEnabled();
+    await u.click(apply);
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/apply'))).toBe(true));
+    expect(calls.find((c) => c.url.includes('/apply'))!.body!.get('confirm_duplicate')).toBe('true');
+  });
 });
