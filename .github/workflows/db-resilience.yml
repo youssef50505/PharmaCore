@@ -36,9 +36,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  SOAK_MINUTES: ${{ github.event_name == 'pull_request' && '6' || inputs.soak_minutes || '30' }}
-  TERMINALS: ${{ github.event_name == 'pull_request' && '15' || inputs.terminals || '15' }}
-  RESTARTS: ${{ github.event_name == 'pull_request' && '15' || inputs.restarts || '3' }}
+  SOAK_MINUTES: ${{ github.event_name == 'pull_request' && '8' || inputs.soak_minutes || '30' }}
+  TERMINALS: ${{ github.event_name == 'pull_request' && '30' || inputs.terminals || '15' }}
+  RESTARTS: ${{ github.event_name == 'pull_request' && '60' || inputs.restarts || '3' }}
 
 jobs:
   restart-and-late-start:
