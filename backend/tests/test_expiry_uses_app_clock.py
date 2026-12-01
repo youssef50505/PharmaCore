@@ -1,4 +1,4 @@
-"""Expiry checks use the pharmacy's clock (app.core.clock.today), not the server's date.today().
+"""Expiry checks use the pharmacy's clock (app.core.clock.today), not the server's clock.today().
 On a UTC server the two differ for two hours after Cairo midnight."""
 import os
 import sys

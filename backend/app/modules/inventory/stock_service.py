@@ -353,7 +353,15 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
         seen.setdefault(i.batch_id, i)
     items = list(seen.values())
     with WRITE_LOCK:
-        found = {b.id: b for b in db.query(MedicineBatch).filter(MedicineBatch.id.in_({i.batch_id for i in items})).all()}
+        # FOR UPDATE on PostgreSQL: without it a sale committed between this read and the write below is
+        # overwritten by the counted number (SQLite serialises writers through WRITE_LOCK already)
+        found = {
+            b.id: b
+            for b in db.query(MedicineBatch)
+            .filter(MedicineBatch.id.in_({i.batch_id for i in items}))
+            .with_for_update()
+            .all()
+        }
         for item in items:  # check everything first so a bad row does not leave a half-applied count
             if item.batch_id not in found:
                 raise ApiError(404, "batch_not_found", f"Batch #{item.batch_id} not found.")

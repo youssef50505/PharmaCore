@@ -69,6 +69,20 @@ class PeriodCloseTests(unittest.TestCase):
             db.close()
         self.assertTrue({"PERIOD_CLOSED", "PERIOD_REOPENED"} <= actions)
 
+    def test_concurrent_closes_race_to_one_winner_and_one_409(self):
+        """Two closes of the same month at the same moment: one wins, the other gets period_already_closed -
+        never a 500 from the month primary key."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        day = clock.today().replace(day=1) - timedelta(days=1)
+        month = day.strftime("%Y-%m")
+        # make sure the month is open (another test may have closed and reopened it)
+        self.c.post(f"/api/ledger/periods/{month}/reopen", headers=self.h, json={"reason": "reset for the race"})
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            codes = sorted(ex.map(lambda _: self.c.post(f"/api/ledger/periods/{month}/close", headers=self.h, json={}).status_code, range(2)))
+        self.assertEqual(codes, [200, 409], codes)
+        self.c.post(f"/api/ledger/periods/{month}/reopen", headers=self.h, json={"reason": "leave it open"})
+
     def test_current_month_cannot_be_closed_and_only_the_owner_closes(self):
         cur = clock.today().strftime("%Y-%m")
         self.assertEqual(self.c.post(f"/api/ledger/periods/{cur}/close", headers=self.h, json={}).status_code, 409)
