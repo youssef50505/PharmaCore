@@ -18,6 +18,7 @@ from app.models import ClaimSettlement, ClaimSettlementAllocation, Customer, Cus
 from app.shared.services import D, money_float, money_round
 
 KINDS = ("insurer", "company")
+SETTLEMENT_METHODS = ("bank", "cash", "cheque")  # what the page offers; the ledger books cash to 1000 and the rest to 1010
 
 
 def _require_owner(user: User) -> None:
@@ -258,12 +259,17 @@ def settle(db: Session, company_id: int, payload, user: User) -> dict:
         if not company:
             raise ApiError(404, "insurance_company_not_found", "Insurance company not found.")
         amount = money_round(D(payload.amount))
+        if amount <= 0:
+            raise ApiError(400, "settlement_amount_invalid", "The amount must be at least 0.01.")
+        method = payload.method.strip() or "bank"
+        if method not in SETTLEMENT_METHODS:
+            raise ApiError(400, "settlement_method_invalid", "Method must be bank, cash or cheque.")
         open_claims = [c for c in db.query(SaleClaim).filter(SaleClaim.company_id == company_id).order_by(SaleClaim.id).with_for_update().all()
                        if claim_outstanding(c) > 0]
         owed = sum((claim_outstanding(c) for c in open_claims), Decimal("0"))
         if amount > owed:
             raise ApiError(400, "settlement_exceeds_outstanding", f"The company owes {money_float(owed):.2f}; cannot settle more.")
-        s = ClaimSettlement(company_id=company_id, amount=money_float(amount), method=payload.method.strip() or "bank",
+        s = ClaimSettlement(company_id=company_id, amount=money_float(amount), method=method,
                             reference=payload.reference.strip(), note=payload.note.strip(), user_id=user.id)
         db.add(s)
         db.flush()
