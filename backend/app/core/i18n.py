@@ -48,6 +48,10 @@ EXACT: dict[str, str] = {
     "Expiry date must be after manufacture date.": "تاريخ الانتهاء لازم يكون بعد تاريخ الإنتاج.",
     "Supplier not found.": "المورد غير موجود.",
     "This medicine is inactive. Reactivate it before adding a batch.": "الدواء ده موقوف. شغّله الأول قبل ما تضيف تشغيلة.",
+    "No medicine has this barcode.": "مفيش دواء بالباركود ده.",
+    "Batch number cannot be empty.": "رقم التشغيلة مطلوب.",
+    "Cannot add stock onto an expired, disposed, or returned batch.": "مينفعش تضيف مخزون على تشغيلة منتهية أو متلفة أو مرتجعة.",
+    "Batch not found.": "التشغيلة مش موجودة.",
     "Concurrent stock change detected: insufficient non-expired batch quantity.":
         "المخزون اتغيّر في نفس اللحظة والكمية الصالحة ما بقتش كفاية. جرب تاني.",
     "Another request changed this at the same time (duplicate or already used). Refresh and try again.":
