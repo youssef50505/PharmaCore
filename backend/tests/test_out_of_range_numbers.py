@@ -40,8 +40,8 @@ class OutOfRangeTests(unittest.TestCase):
                     f"/api/shifts?branch_id={HUGE}", f"/api/delivery/queue?branch_id={HUGE}"):
             r = self.c.get(url, headers=self.h)
             self.assertLess(r.status_code, 500, (url, r.text))
-            if r.status_code == 400:
-                self.assertEqual(r.json()["code"], "value_out_of_range")
+            if r.status_code == 400:  # value_out_of_range, or the endpoint's own check (branch_invalid) when it ran first
+                self.assertIn(r.json()["code"], ("value_out_of_range", "branch_invalid"))
 
     def test_handler_answers_400_with_arabic(self):
         import asyncio
