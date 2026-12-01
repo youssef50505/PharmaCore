@@ -21,6 +21,7 @@ import {
 } from '@/modules/catalog/lib/catalogImport';
 import { ImportItemsTable } from '@/modules/catalog/components/ImportItemsTable';
 import { ImportRunsPanel } from '@/modules/catalog/components/ImportRunsPanel';
+import { digitsToAscii } from '@/shared/lib/countInput';
 
 type Tab = 'import' | 'runs';
 
@@ -313,11 +314,15 @@ export const CatalogImportPage: React.FC<{ onBack?: () => void }> = ({ onBack })
               <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-white">
                 <span className="text-xs font-bold text-slate-800">{pick('Large change limit (%)', 'حد التغيير الكبير (٪)')}</span>
                 <input
-                  type="number"
-                  min={1}
-                  max={1000}
+                  type="text"
+                  inputMode="numeric"
+                  dir="ltr"
                   value={options.max_price_change_pct}
-                  onChange={(e) => setOpt('max_price_change_pct', Number(e.target.value))}
+                  onChange={(e) => {
+                    // text so an Arabic keyboard works (٥٠)
+                    const raw = digitsToAscii(e.target.value).replace(/[^0-9]/g, '');
+                    if (raw !== '') setOpt('max_price_change_pct', Number(raw));
+                  }}
                   className="w-20 px-2 py-1.5 rounded-lg border border-slate-200 text-sm text-center"
                   aria-label={pick('Large change limit (%)', 'حد التغيير الكبير (٪)')}
                 />
