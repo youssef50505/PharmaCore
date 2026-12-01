@@ -237,7 +237,8 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
         _check_po_references(db, payload)
         seq_val = next_sequence_number(db, "po", start_at=102)
         po_number = f"PO-{clock.today().year}-{seq_val:04d}"
-        total = money_float(sum((D(i.quantity_ordered) * D(i.unit_cost) for i in payload.items), Decimal("0")))
+        # price the order at the same 2-decimal cost that is stored on each line and owed on receipt
+        total = money_float(sum((D(i.quantity_ordered) * money_round(D(i.unit_cost)) for i in payload.items), Decimal("0")))
         needs = approval_needed(db, total, current_user)
 
         po = PurchaseOrder(
