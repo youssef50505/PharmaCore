@@ -209,4 +209,25 @@ describe('LedgerPage', () => {
     expect(screen.queryByText('delivery_remittances')).toBeNull();
     expect(screen.queryByText('opening')).toBeNull();
   });
+
+  it('does not call the server with an empty date and asks for one', async () => {
+    const calls = setup();
+    await screen.findByText('Cash');
+    const n = calls.length;
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '' } });
+    expect(await screen.findByText('Pick a date to load this view.')).toBeInTheDocument();
+    expect(calls.length).toBe(n);
+  });
+
+  it('drops the save message when the user moves to another tab', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Opening balances' }));
+    const cash = await screen.findByLabelText('Cash in drawer and safe');
+    fireEvent.submit(cash.closest('form')!);
+    expect(await screen.findByText(/Opening balances saved/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Journal' }));
+    await screen.findByText(/Sales \(cash\) x3/);
+    expect(screen.queryByText(/Opening balances saved/)).toBeNull();
+  });
 });
