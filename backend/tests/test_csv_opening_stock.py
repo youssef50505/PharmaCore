@@ -174,6 +174,28 @@ class OpeningStockTests(unittest.TestCase):
         self.new("apply", HD + f"OS-OLDX,Old,قديم,5,8,10,{past},\n", expected_sha256=rep["file_sha256"])
         self.assertEqual(self.stock("OS-OLDX")["batches"][0][3], "expired")
 
+    def test_same_file_twice_is_warned_and_refused_until_confirmed(self):
+        text = HD + f"OS-DUP,Twice,مرتين,5,8,50,{FUT},D1\n"
+        first = self.new_apply(text)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(self.stock("OS-DUP")["batches"], [(50, FUT, "D1", "active")])
+        rep = self.new("preview", text, add_stock_to_existing="true").json()
+        self.assertEqual(rep["already_applied"]["run_id"], first.json()["run_id"])
+        self.assertIn("file_already_applied", [i["code"] for it in rep["items"] for i in it["issues"]])
+        refused = self.new("apply", text, expected_sha256=rep["file_sha256"], add_stock_to_existing="true")
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertEqual(refused.json()["detail"]["code"], "duplicate_file")
+        self.assertEqual(self.stock("OS-DUP")["batches"], [(50, FUT, "D1", "active")], "nothing was added by the refused apply")
+        ok = self.new("apply", text, expected_sha256=rep["file_sha256"], add_stock_to_existing="true", confirm_duplicate="true")
+        self.assertEqual(ok.status_code, 200, ok.text)
+        self.assertEqual(self.stock("OS-DUP")["batches"], [(100, FUT, "D1", "active")], "confirmed: same lot adds up")
+
+    def test_a_file_without_stock_can_be_applied_twice_without_confirmation(self):
+        text = "barcode,name_en,name_ar,official_price\nOS-NS,NoStock,بدون,10\n"
+        self.assertEqual(self.new_apply(text).status_code, 200)
+        rep = self.new("preview", text).json()
+        self.assertIsNone(rep["already_applied"])
+
     def test_template_has_the_stock_columns(self):
         r = self.c.get("/api/catalog/import/template/catalog", headers=self.h)
         head = r.content.decode("utf-8-sig").splitlines()[0].split(",")

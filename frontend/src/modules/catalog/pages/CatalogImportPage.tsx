@@ -46,6 +46,7 @@ export const CatalogImportPage: React.FC<{ onBack?: () => void }> = ({ onBack })
   const [busy, setBusy] = useState<'preview' | 'apply' | null>(null);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const [confirmDup, setConfirmDup] = useState(false);
   const [done, setDone] = useState<ImportReport | null>(null);
   const [runsKey, setRunsKey] = useState(0);
   const [dragOver, setDragOver] = useState(false);
@@ -127,8 +128,9 @@ export const CatalogImportPage: React.FC<{ onBack?: () => void }> = ({ onBack })
       if (!ctx || !report) return;
       setBusy('apply');
       try {
-        const res = await applyImport(ctx.kind, ctx.file, ctx.options, report.file_sha256, label);
+        const res = await applyImport(ctx.kind, ctx.file, ctx.options, report.file_sha256, label, confirmDup);
         setDone(res);
+        setConfirmDup(false);
         setReport(null);
         setCtx(null);
         setFile(null);
@@ -391,7 +393,7 @@ export const CatalogImportPage: React.FC<{ onBack?: () => void }> = ({ onBack })
                 <button
                   type="button"
                   disabled={sum.writes === 0 || busy !== null}
-                  onClick={() => setConfirming(true)}
+                  onClick={() => { setConfirmDup(false); setConfirming(true); }}
                   className="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {pick('Apply import...', 'نفّذ الاستيراد...')}
@@ -423,6 +425,17 @@ export const CatalogImportPage: React.FC<{ onBack?: () => void }> = ({ onBack })
                 {ctx.options.allow_large_price_changes && pick('Large price changes will be applied.', 'تغييرات الأسعار الكبيرة هتتنفّذ.')}
               </p>
             )}
+            {report?.already_applied && (
+              <label className="flex items-start gap-2 text-xs text-rose-900 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2" data-testid="duplicate-file-warning">
+                <input type="checkbox" checked={confirmDup} onChange={(e) => setConfirmDup(e.target.checked)} className="mt-0.5" />
+                <span>
+                  {pick(
+                    `This exact file was already applied (run #${num(report.already_applied.run_id)}). Applying it again adds its opening stock a second time. Tick to confirm that is what you want.`,
+                    `نفس الملف ده اتنفّذ قبل كده (عملية رقم ${num(report.already_applied.run_id)}). تنفيذه تاني هيضيف الكميات مرة تانية. علّم هنا لو ده مقصود.`,
+                  )}
+                </span>
+              </label>
+            )}
             <p className="text-xs text-slate-500">
               {pick(
                 'It is saved all at once and every price change is recorded. Take a backup first if this is real data (Security and Backup).',
@@ -433,7 +446,7 @@ export const CatalogImportPage: React.FC<{ onBack?: () => void }> = ({ onBack })
               <button type="button" onClick={() => setConfirming(false)} disabled={busy !== null} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold cursor-pointer">
                 {pick('Cancel', 'إلغاء')}
               </button>
-              <button type="button" onClick={runApply} disabled={busy !== null} className="px-5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50">
+              <button type="button" onClick={runApply} disabled={busy !== null || (!!report?.already_applied && !confirmDup)} className="px-5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50">
                 {busy === 'apply' ? pick('Applying...', 'جاري التنفيذ...') : pick('Apply now', 'نفّذ دلوقتي')}
               </button>
             </div>
