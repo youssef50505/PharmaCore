@@ -49,6 +49,22 @@ describe('ProfitLoss', () => {
     expect(document.body.textContent).not.toMatch(/\(2 فاتورة\)|عن 2026/);
   });
 
+  it('labels purchase, backup and damage-loss expenses in Arabic instead of showing the raw keys', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(user('admin')));
+      if (url.includes('/api/reports/profit-loss')) return Promise.resolve(json({
+        ...PNL,
+        expenses: [{ category: 'damage_loss', amount: 12.5 }, { category: 'purchase', amount: 40 }, { category: 'backup', amount: 10 }],
+      }));
+      return Promise.resolve(json([]));
+    }));
+    render(<AppProvider><ProfitLoss /></AppProvider>);
+    expect(await screen.findByText('التالف والفاقد')).toBeInTheDocument();
+    expect(screen.getByText('مشتريات')).toBeInTheDocument();
+    expect(screen.getByText('نسخ احتياطي')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/damage_loss|purchase|backup/);
+  });
+
   it('never calls the endpoint for a non-owner', async () => {
     const urls = setup('pharmacist');
     await new Promise((r) => setTimeout(r, 50));
