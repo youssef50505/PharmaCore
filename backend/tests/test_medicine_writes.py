@@ -49,6 +49,57 @@ class MedicineWrites(unittest.TestCase):
         body.update(kw)
         return self.c.post("/api/medicines/batches", headers=self.h, json=body)
 
+    def post_med(self, **over):
+        body = {"name_en": "MW New", "name_ar": "جديد", "barcode": "MWBC1",
+                "purchase_price": 10, "selling_price": 12}
+        body.update(over)
+        return self.c.post("/api/medicines", headers=self.h, json=body)
+
+    def test_negative_and_huge_prices_refused(self):
+        for field in ("purchase_price", "selling_price"):
+            r = self.post_med(**{field: -1})
+            self.assertEqual(r.status_code, 422, f"create {field} negative")
+            self.assertEqual(r.json()["code"], "validation_error")
+            r = self.put(**{field: -5})
+            self.assertEqual(r.status_code, 422, f"update {field} negative")
+            r = self.post_med(**{field: 100_000_001})
+            self.assertEqual(r.status_code, 422, f"create {field} above MAX_MONEY")
+            r = self.put(**{field: 100_000_001})
+            self.assertEqual(r.status_code, 422, f"update {field} above MAX_MONEY")
+
+    def test_duplicate_barcode_refused_in_english_and_arabic(self):
+        r = self.post_med(barcode="MWDUP1")
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.post_med(name_en="MW New 2", barcode="MWDUP1")
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "medicine_barcode_taken")
+        self.assertEqual(r.json()["detail"], "A medicine with this barcode already exists.")
+        r = self.c.post("/api/medicines", headers={**self.h, "Accept-Language": "ar"},
+                        json={"name_en": "MW New 3", "name_ar": "جديد", "barcode": "MWDUP1",
+                              "purchase_price": 1, "selling_price": 2})
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "medicine_barcode_taken")
+        self.assertEqual(r.json()["detail"], "في دواء بنفس الباركود موجود بالفعل.")
+
+    def test_selling_below_cost_warns_but_saves(self):
+        # below cost: saved, with a machine-readable warning the page turns into a toast
+        r = self.post_med(barcode="MWLOW1", purchase_price=10, selling_price=8)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["warning"], "selling_below_cost")
+        mid = r.json()["id"]
+        # at cost, above cost, and zero cost: no warning
+        for bc, pp, sp in (("MWLOW2", 10, 10), ("MWLOW3", 10, 12), ("MWLOW4", 0, 5)):
+            r = self.post_med(barcode=bc, purchase_price=pp, selling_price=sp)
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertNotIn("warning", r.json(), bc)
+        # update crossing the line warns; coming back above clears it
+        r = self.c.put(f"/api/medicines/{mid}", headers=self.h, json={"selling_price": 9})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["warning"], "selling_below_cost")
+        r = self.c.put(f"/api/medicines/{mid}", headers=self.h, json={"selling_price": 15})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn("warning", r.json())
+
     def test_blank_name_or_barcode_refused_on_update(self):
         for field in ("name_en", "name_ar", "barcode"):
             self.assertEqual(self.put(**{field: "   "}).status_code, 422, field)

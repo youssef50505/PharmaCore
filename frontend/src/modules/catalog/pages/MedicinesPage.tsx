@@ -221,7 +221,7 @@ export const MedicinesPage: React.FC = () => {
       let savedId: number | null = null;
       if (editing) {
         savedId = editing.id;
-        await apiRequest(`/api/medicines/${editing.id}`, {
+        const upd = await apiRequest<any>(`/api/medicines/${editing.id}`, {
           method: 'PUT',
           body: JSON.stringify({
             name_en: form.name_en,
@@ -245,6 +245,9 @@ export const MedicinesPage: React.FC = () => {
           }),
         });
         notify(lang === 'ar' ? 'تم تحديث بيانات الدواء' : 'Medicine updated successfully');
+        if (upd?.warning === 'selling_below_cost') {
+          notify(pick('Warning: the selling price is below the purchase cost.', 'تنبيه: سعر البيع أقل من تكلفة الشراء.'), 'info');
+        }
       } else {
         const created = await apiRequest<MedicineItem>('/api/medicines', {
           method: 'POST',
@@ -262,6 +265,9 @@ export const MedicinesPage: React.FC = () => {
         });
         savedId = created.id;
         notify(lang === 'ar' ? 'تمت إضافة الدواء والتشغيلة بنجاح' : 'Medicine & initial batch created');
+        if ((created as any)?.warning === 'selling_below_cost') {
+          notify(pick('Warning: the selling price is below the purchase cost.', 'تنبيه: سعر البيع أقل من تكلفة الشراء.'), 'info');
+        }
       }
       // Photo is optional: a failed upload never blocks the medicine itself.
       if (photoData && savedId) {

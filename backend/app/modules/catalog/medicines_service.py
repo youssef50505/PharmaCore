@@ -443,6 +443,14 @@ def _barcode_taken(db: Session, barcode: str, exclude_id: Optional[int] = None) 
 MEDICINES_WRITE_LOCK_KEY = 0x4D454449  # "MEDI": serializes medicine and batch creation across workers
 
 
+def _with_price_warning(med: Medicine, out: dict) -> dict:
+    """A selling price below the purchase cost is legal (clearance) but almost always a typo:
+    tell the caller with a machine-readable warning key; nothing is refused."""
+    if D(med.purchase_price) > 0 and D(med.selling_price) < D(med.purchase_price):
+        out["warning"] = "selling_below_cost"
+    return out
+
+
 def create_medicine(db: Session, current_user: User, payload: MedicineCreate) -> dict:
     with advisory_write_lock(db, MEDICINES_WRITE_LOCK_KEY):
         return _create_medicine_locked(db, current_user, payload)
@@ -524,7 +532,7 @@ def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCr
         db.rollback()
         raise ApiError(400, "medicine_barcode_taken", "A medicine with this barcode already exists.") from exc
     db.refresh(med)
-    return serialize_medicine(med)
+    return _with_price_warning(med, serialize_medicine(med))
 
 
 def update_medicine(db: Session, current_user: User, medicine_id: int, payload: MedicineUpdate, if_match: Optional[str]) -> dict:
@@ -564,7 +572,7 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         log_audit(db, "MEDICINE_UPDATED", "medicine", str(med.id), f"Updated fields: {', '.join(update_data.keys())}", user=current_user)
         db.commit()
         db.refresh(med)
-    return serialize_medicine(med)
+    return _with_price_warning(med, serialize_medicine(med))
 
 
 def deactivate_medicine(db: Session, current_user: User, medicine_id: int, if_match: Optional[str]) -> dict:
