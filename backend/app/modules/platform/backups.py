@@ -16,6 +16,7 @@ import base64
 import logging
 import hashlib
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -57,6 +58,24 @@ def _encryption_key() -> Optional[bytes]:
         pass
     dk = hashlib.pbkdf2_hmac("sha256", raw.encode(), _KEY_SALT, 200_000, dklen=32)
     return base64.urlsafe_b64encode(dk)
+
+
+_BACKUP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\Z")
+
+
+def resolve_backup_path(base, name: str) -> Path:
+    """The one place a client-supplied backup filename becomes a path.
+
+    The name must be a plain file name (letters, digits, dot, dash, underscore; no separators, no leading dot or dash)
+    ending in a known backup suffix, and the resolved path (symlinks followed) must still sit inside the backup
+    folder. Raises ValueError for anything else, so a caller answers 404 and never touches the filesystem."""
+    if not isinstance(name, str) or not _BACKUP_NAME.match(name) or backup_kind(name) is None:
+        raise ValueError("invalid backup name")
+    root = os.path.realpath(str(base))
+    full = os.path.realpath(os.path.join(root, name))
+    if not full.startswith(root + os.sep):
+        raise ValueError("backup path escapes the backup folder")
+    return Path(full)
 
 
 def backup_kind(name: str) -> Optional[str]:
@@ -204,8 +223,9 @@ def pg_dump_to(dest: Path) -> None:
 def pg_restore_from(source: Path) -> None:
     """Replace the live PostgreSQL database with a snapshot. Drops existing objects first."""
     url, env = _pg_conn()
+    src = os.path.abspath(str(source))  # absolute, so it can never be read as an option
     _run_pg_restore(["pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges",
-                     "--dbname", url, str(source)], timeout=900, env=env)
+                     "--dbname", url, "--", src], timeout=900, env=env)
 
 
 def _backup_dir() -> Path:

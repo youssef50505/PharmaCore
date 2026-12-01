@@ -20,6 +20,7 @@ from app.modules.platform.backups import (
     pg_dump_to,
     pg_restore_from,
     pg_tools_available,
+    resolve_backup_path,
 )
 from app.core.errors import ApiError
 from app.core.database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
@@ -27,6 +28,17 @@ from app.models import User
 from app.core.security import log_audit, require_roles
 
 router = APIRouter()
+
+
+def _backup_file_or_404(filename: str) -> Path:
+    """A client-supplied file name resolved inside the backup folder, or a plain 404 (never a path error)."""
+    try:
+        path = resolve_backup_path(BACKUP_DIR, filename)
+    except ValueError:
+        raise ApiError(404, "backup_not_found", "Backup file not found.")
+    if not path.is_file():
+        raise ApiError(404, "backup_not_found", "Backup file not found.")
+    return path
 
 
 @router.get("/api/security/backups")
@@ -66,10 +78,8 @@ def download_backup(
     filename: str,
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    safe_name = Path(filename).name
-    target = BACKUP_DIR / safe_name
-    if not target.exists() or backup_kind(safe_name) is None:
-        raise ApiError(404, "backup_not_found", "Backup file not found.")
+    target = _backup_file_or_404(filename)
+    safe_name = target.name
     try:
         real, is_temp = materialize_backup(target)
     except ValueError as exc:
@@ -99,10 +109,8 @@ def restore_dry_run(
     current_user: User = Depends(require_roles(["admin"])),
 ):
     """Inspect a snapshot the way a restore would, without touching the live database."""
-    safe_name = Path(filename).name
-    source = BACKUP_DIR / safe_name
-    if not source.exists() or backup_kind(safe_name) is None:
-        raise ApiError(404, "backup_not_found", "Backup file not found.")
+    source = _backup_file_or_404(filename)
+    safe_name = source.name
     try:
         report = inspect_backup(source)
     except ValueError as exc:
@@ -123,16 +131,14 @@ def restore_backup(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    safe_name = Path(filename).name
+    source = _backup_file_or_404(filename)
+    safe_name = source.name
     if not payload or payload.confirm != safe_name:
         raise ApiError(
             409, "confirmation_required",
             f"confirmation_required: restoring replaces the whole database. Send {{\"confirm\": \"{safe_name}\"}} to proceed.",
         )
-    source = BACKUP_DIR / safe_name
     kind = backup_kind(safe_name)
-    if not source.exists() or kind is None:
-        raise ApiError(404, "backup_not_found", "Backup file not found.")
 
     # Deep-check the file before overwriting the live database (header, integrity, core tables)
     try:
