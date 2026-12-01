@@ -61,6 +61,9 @@ export const BarcodeStudioPage: React.FC = () => {
     if (!scanInput.trim()) return;
     try {
       const med = await apiRequest<MedicineItem>(`/api/medicines/barcode/${encodeURIComponent(scanInput.trim())}`);
+      // a medicine the dropdown does not list (inactive, or loaded after the list) must still be selectable,
+      // otherwise the select shows the first medicine while the labels below print another one
+      setMedicines((prev) => (prev.some((m) => m.id === med.id) ? prev : [...prev, med]));
       setSelected(med);
       notify(lang === 'ar' ? `تم العثور على: ${pick(med.name_en, med.name_ar)}` : `Matched: ${med.name_en}`);
     } catch (err: any) {
