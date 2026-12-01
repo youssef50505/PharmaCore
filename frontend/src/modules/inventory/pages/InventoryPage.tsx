@@ -22,7 +22,7 @@ export const InventoryPage: React.FC = () => {
   const [adjForm, setAdjForm] = useState({
     batch_id: '',
     movement_type: 'adjustment_in',
-    quantity: 5,
+    quantity: '5',
     reason: '',
   });
 
@@ -85,6 +85,11 @@ export const InventoryPage: React.FC = () => {
       notify(pick('Please select a batch', 'اختار تشغيلة الأول'), 'error');
       return;
     }
+    const pq = parseCount(adjForm.quantity, 1_000_000);
+    if (!('value' in pq) || pq.value < 1) {
+      notify('error' in pq ? countErrorText(pq.error, pick, 1_000_000) : pick('Type the quantity.', 'اكتب الكمية.'), 'error');
+      return;
+    }
     return guard(async () => {
     try {
       await apiRequest('/api/inventory/adjust', {
@@ -94,12 +99,12 @@ export const InventoryPage: React.FC = () => {
           batch_id: batch.id,
           branch_id: batch.branch_id,
           movement_type: adjForm.movement_type,
-          quantity: Number(adjForm.quantity),
+          quantity: pq.value,
           reason: adjForm.reason || adjForm.movement_type,
         }),
       });
       notify(lang === 'ar' ? 'تم تحديث رصيد المخزون بنجاح' : 'Inventory adjusted successfully');
-      setAdjForm({ ...adjForm, quantity: 5, reason: '' });
+      setAdjForm({ ...adjForm, quantity: '5', reason: '' });
       load();
     } catch (err: any) {
       notify(err.message, 'error');
@@ -291,12 +296,12 @@ export const InventoryPage: React.FC = () => {
                   <td className="px-4 py-3 text-xs text-slate-600">{pick(b.branch_name_en, b.branch_name_ar)}</td>
                   <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{b.batch_number}</td>
                   <td className="px-4 py-3 text-xs whitespace-nowrap">
-                    <span dir="ltr">{b.expiry_date}</span>{' '}
+                    <span dir="ltr">{formatDate(b.expiry_date, lang)}</span>{' '}
                     <span className="text-slate-400">
-                      ({lang === 'ar' ? `${b.days_left} يوم` : `${b.days_left}d`})
+                      ({lang === 'ar' ? `${formatNum(b.days_left, lang)} يوم` : `${b.days_left}d`})
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-center font-bold tabular-nums">{b.quantity}</td>
+                  <td className="px-4 py-3 text-center font-bold tabular-nums">{formatNum(b.quantity, lang)}</td>
                   <td className="px-4 py-3 text-end text-xs font-semibold whitespace-nowrap tabular-nums">{money(b.quantity * b.purchase_price)}</td>
                   <td className="px-4 py-3 text-center">
                     <span
@@ -402,17 +407,17 @@ export const InventoryPage: React.FC = () => {
           ) : (
             <form onSubmit={handleAdjust} className="space-y-4 text-sm">
               <div>
-                <label className="text-xs font-semibold text-slate-600">Select Medicine Batch *</label>
+                <label className="text-xs font-semibold text-slate-600">{pick('Select Medicine Batch', 'اختار تشغيلة الدواء')} *</label>
                 <select
                   required
                   value={adjForm.batch_id}
                   onChange={(e) => setAdjForm({ ...adjForm, batch_id: e.target.value })}
                   className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 bg-white"
                 >
-                  <option value="">-- Choose Batch --</option>
+                  <option value="">{pick('-- Choose Batch --', '-- اختار التشغيلة --')}</option>
                   {(data?.batches || []).map((b: any) => (
                     <option key={b.id} value={b.id}>
-                      {pick(b.medicine_name_en, b.medicine_name_ar)} | {b.batch_number} ({pick(b.branch_name_en, b.branch_name_ar)}) — Qty: {b.quantity}
+                      {pick(b.medicine_name_en, b.medicine_name_ar)} | {b.batch_number} ({pick(b.branch_name_en, b.branch_name_ar)}) — {pick('Qty', 'الكمية')}: {formatNum(b.quantity, lang)}
                     </option>
                   ))}
                 </select>
@@ -434,17 +439,18 @@ export const InventoryPage: React.FC = () => {
                 <div>
                   <label className="text-xs font-semibold text-slate-600">{pick('Quantity', 'الكمية')}</label>
                   <input
-                    type="number"
-                    min={1}
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
                     required
                     value={adjForm.quantity}
-                    onChange={(e) => setAdjForm({ ...adjForm, quantity: Number(e.target.value) })}
+                    onChange={(e) => setAdjForm({ ...adjForm, quantity: e.target.value })}
                     className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200"
                   />
                 </div>
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600">Reason / Notes *</label>
+                <label className="text-xs font-semibold text-slate-600">{pick('Reason / Notes', 'السبب / ملاحظات')} *</label>
                 <input
                   required
                   value={adjForm.reason}

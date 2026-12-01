@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, ClipboardList, MessageCircle, PackageCheck, Plus, Search, X } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
+import { parseCount, countErrorText } from '@/shared/lib/countInput';
 import { useApp } from '@/shared/state/AppContext';
 import { DialogBox } from '@/shared/ui/DialogBox';
 
@@ -62,7 +63,7 @@ export const ShortageModal: React.FC<ShortageModalProps> = ({
   const [justFulfilledId, setJustFulfilledId] = useState<number | null>(null);
 
   const [itemName, setItemName] = useState(initialItemName);
-  const [requestedQty, setRequestedQty] = useState(1);
+  const [requestedQty, setRequestedQty] = useState('1');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [notes, setNotes] = useState('');
@@ -96,6 +97,11 @@ export const ShortageModal: React.FC<ShortageModalProps> = ({
       notify(ar ? 'اكتب اسم الصنف المطلوب' : 'Enter the requested item name', 'error');
       return;
     }
+    const pq = parseCount(requestedQty, 100_000);
+    if (!('value' in pq) || pq.value < 1) {
+      notify('error' in pq ? countErrorText(pq.error, (en, arT) => (ar ? arT : en), 100_000) : (ar ? 'اكتب الكمية المطلوبة' : 'Type the requested quantity'), 'error');
+      return;
+    }
     setSubmitting(true);
     try {
       await apiRequest<ShortageItem>('/api/shortages', {
@@ -106,13 +112,13 @@ export const ShortageModal: React.FC<ShortageModalProps> = ({
           branch_id: effectiveBranchId,
           customer_name: customerName.trim(),
           customer_phone: customerPhone.trim(),
-          requested_qty: Math.max(1, Number(requestedQty) || 1),
+          requested_qty: pq.value,
           notes: notes.trim(),
         }),
       });
       notify(ar ? 'تم تسجيل الناقص بنجاح' : 'Shortage logged');
       setItemName('');
-      setRequestedQty(1);
+      setRequestedQty('1');
       setCustomerName('');
       setCustomerPhone('');
       setNotes('');
@@ -211,11 +217,11 @@ export const ShortageModal: React.FC<ShortageModalProps> = ({
               className={`${inputCls} sm:col-span-3`}
             />
             <input
-              type="number"
-              min={1}
-              max={100000}
+              type="text"
+              inputMode="numeric"
+              dir="ltr"
               value={requestedQty}
-              onChange={(e) => setRequestedQty(Math.max(1, Number(e.target.value) || 1))}
+              onChange={(e) => setRequestedQty(e.target.value)}
               placeholder={ar ? 'الكمية' : 'Qty'}
               aria-label={ar ? 'الكمية المطلوبة' : 'Requested quantity'}
               className={inputCls}
