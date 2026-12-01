@@ -95,3 +95,45 @@ describe('DeliveryPage cash collected at the door', () => {
     expect(screen.queryByRole('button', { name: 'Collect delivery cash' })).toBeNull();
   });
 });
+
+describe('DeliveryPage i18n and RTL', () => {
+  beforeEach(() => { localStorage.clear(); localStorage.setItem('pharmacore_token', 'tok'); localStorage.setItem('pharmacore_lang', 'ar'); });
+
+  it('renders Arabic labels and keeps the invoice number and total left-to-right', async () => {
+    setup('admin', ORDER('assigned'));
+    const inv = await screen.findByText('INV-9');
+    expect(inv.tagName).toBe('BDI');
+    expect(inv).toHaveAttribute('dir', 'ltr');
+    expect(screen.getByRole('heading', { name: 'طلبات التوصيل' })).toBeInTheDocument();
+    expect(screen.getByText('اتسند')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'بدء التوصيل' })).toBeInTheDocument();
+    expect(screen.getByText('كاش', { exact: false })).toBeInTheDocument();
+    const total = document.querySelector('article span.tabular-nums bdi');
+    expect(total).toHaveAttribute('dir', 'ltr');
+  });
+
+  it('shows a known payment method in Arabic and an unknown one as is', async () => {
+    setup('admin', { ...ORDER('assigned'), payment_method: 'instapay' });
+    expect(await screen.findByText(/إنستاباي/)).toBeInTheDocument();
+  });
+
+  it('does not say cash is held for a delivered order with nothing owed', async () => {
+    setup('admin', ORDER('delivered'));
+    await screen.findByText('INV-9');
+    expect(screen.getByText('اتسلّم')).toBeInTheDocument();
+    expect(screen.queryByText(/والكاش لسه معاه/)).toBeNull();
+  });
+
+  it('says a server refusal from its code in the screen language, not the fixed server sentence', async () => {
+    const order = ORDER('assigned');
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, mk('delivery')));
+      if (init?.method === 'POST') return Promise.resolve(json(409, { detail: 'نص من السيرفر', code: 'delivery_state_invalid' }));
+      return Promise.resolve(json(200, url.includes('/api/delivery/queue') ? [order] : []));
+    }));
+    render(<AppProvider><DeliveryPage /></AppProvider>);
+    await userEvent.click(await screen.findByRole('button', { name: 'بدء التوصيل' }));
+    expect(await screen.findByText('الخطوة دي مش مسموحة في حالة الطلب الحالية.')).toBeInTheDocument();
+    expect(screen.queryByText('نص من السيرفر')).toBeNull();
+  });
+});
