@@ -20,6 +20,8 @@ Period close (`/api/ledger/periods`, migration 0026): the owner can close a fini
 Payroll run (`/api/payroll/run`, migration 0027): pays a locked payroll month from the frozen snapshot (net pay = pay + bonus - advance installments). Each employee gets one `salaries` expense dated the month's last day, so the P&L stops estimating that payroll and the ledger books it to 6100. One payment per employee and month; repeating the run pays only who is unpaid. Refused (409) if the month is closed in the books. Insurance and income tax deductions are not in the run: they need owner-set rates (issue filed). Tested in test_payroll_run.
 Cash flow (`/api/ledger/cash-flow`): the movement of cash 1000 and bank 1010 per kind of record, from the opening balances; the closing figure equals the balance sheet's cash and bank on the last day. Tested in test_ledger_opening_balance_sheet.
 
+Payables aging (`/api/purchases/payables-aging`): a supplier's balance due is bucketed by due date (receipt date + payment terms). Money paid on account (no PO) settles the oldest open PO first, so what is still owed sits on the newest POs; a payment linked to a PO clears only that PO. Balance not allocatable to a received or partial PO (goods not received yet) is current, never overdue. Tested in test_payables_aging_fifo, test_purchases (test_16) and test_purchases_hunt (test_05).
+
 Reconciliation (`/api/ledger/reconciliation`): ledger payables (2000) against the sum of supplier balances due. A difference is shown, not hidden; it points at a record the ledger does not see.
 
 The shift manager's own dashboard is net of refunds made inside his shifts today (accounting.sale_effects per shift window), tested in test_my_shift_dashboard_net.

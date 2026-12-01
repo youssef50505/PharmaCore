@@ -1,3 +1,4 @@
+import { DELIVERY_ERRORS } from './deliveryErrors';
 const API_BASE = '';
 
 export function getStoredToken(): string | null {
@@ -186,6 +187,7 @@ export async function apiRequest<T = any>(
     if (code === 'delivery_no_cash_due') msg = say('فلوس الطلب ده اتاخدت على الكاشير، مفيش حاجة تتسلّم.', 'This order was paid at the register; there is nothing to hand over.');
     if (code === 'delivery_cash_not_remitted') msg = say('السائق لسه شايل كاش الطلب ده. استلم الكاش منه الأول.', 'The driver still holds this order\'s cash. Collect it from him first.');
     if (code === 'collect_at_door_needs_cash') msg = say('الدفع عند التسليم كاش بس، من غير تقسيم دفع.', 'Pay on delivery is cash only, with no split payment.');
+    if (DELIVERY_ERRORS[code]) msg = say(...DELIVERY_ERRORS[code]);
     if (code === 'register_required') {
       msg = say('الفرع فيه أكتر من درج. اختار الدرج اللي هتفتح عليه الشفت.', 'This branch has more than one drawer. Choose the drawer for this shift.');
     }
