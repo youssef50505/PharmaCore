@@ -11,7 +11,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy import func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from app.modules.analytics.report_export import pct_of
@@ -241,11 +241,22 @@ def product_movement(
         if show_cost:
             r["cost"] += D(row[4] or 0)
 
-    bq = db.query(MedicineBatch.medicine_id, func.sum(MedicineBatch.quantity), func.sum(MedicineBatch.quantity * MedicineBatch.purchase_price)).filter(
-        MedicineBatch.quantity > 0, MedicineBatch.status == "active", MedicineBatch.expiry_date > clock.today())
+    # stock is whole boxes PLUS loose tablets (the serialize_medicine rule): a medicine holding only the
+    # loose tablets of opened boxes is still slow-moving stock, and its value includes the loose share
+    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
+        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+    loose_boxes = MedicineBatch.loose_units * 1.0 / tpb
+    bq = db.query(MedicineBatch.medicine_id,
+                  func.coalesce(func.sum(MedicineBatch.quantity), 0),
+                  func.coalesce(func.sum(loose_boxes), 0.0),
+                  func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * MedicineBatch.purchase_price), 0)).join(
+        Medicine, Medicine.id == MedicineBatch.medicine_id).filter(
+        or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0), MedicineBatch.status == "active", MedicineBatch.expiry_date > clock.today())
     if branch_id:
         bq = bq.filter(MedicineBatch.branch_id == branch_id)
-    stock = {mid: (int(q or 0), D(v or 0)) for mid, q, v in bq.group_by(MedicineBatch.medicine_id).all()}
+    # round the float share before flooring: 7 + 3 loose of 10 can sum one ulp under a whole box
+    stock = {mid: (int(D(q or 0) + D(round(float(ls or 0), 6))), D(v or 0))
+             for mid, q, ls, v in bq.group_by(MedicineBatch.medicine_id).all()}
 
     # Active filter without a giant IN list: SQLite refuses more than 32,766 bound values, and a 100k
     # catalogue used to crash this report. Inactive medicines are few, so read those ids instead.
