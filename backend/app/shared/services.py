@@ -47,7 +47,8 @@ def money_round(val: Decimal) -> Decimal:
 
 
 def money_float(val: Decimal) -> float:
-    return float(money_round(val))
+    f = float(money_round(val))
+    return 0.0 if f == 0 else f  # a sub-mill rounding must not surface as -0.0 (a refund that exactly cancels a sale)
 
 
 _PLAIN_NUMBER = re.compile(r"^[+-]?\d+(\.\d+)?$")
