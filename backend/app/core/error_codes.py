@@ -251,6 +251,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "sale_not_found": "No such sale (404).",
     "sale_has_returns": "The invoice already has returns, use a return for the rest (400).",
     "sale_not_completed": "Only completed sales can be refunded (400).",
+    "return_not_found": "No such return (404).",
     "return_item_not_on_invoice": "The item does not belong to the invoice being returned (400).",
     "return_quantity_exceeds": "The quantity is more than what is left to return (400).",
     "return_quantity_exceeds_sales": "A no-invoice return cannot exceed the unreturned quantity previously sold by this branch (409).",
