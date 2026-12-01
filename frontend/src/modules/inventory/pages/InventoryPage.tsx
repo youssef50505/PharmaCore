@@ -64,6 +64,8 @@ export const InventoryPage: React.FC = () => {
       }
     } catch (err: any) {
       if (err?.name === 'AbortError' || signal.aborted) return;
+      // Keep the old rows from sitting under a filter they no longer match.
+      if (!append) setData((prev: any) => (prev ? { ...prev, batches: [], batches_total: 0 } : prev));
       notify(err.message, 'error');
     }
   };
