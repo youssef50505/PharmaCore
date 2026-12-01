@@ -3,6 +3,7 @@
 Usage: DATABASE_URL=... python scripts/perf_bench.py [--setup] [runs]
 --setup creates the schema and the demo seed first. The bulk data comes from scripts/perf_seed.sql.
 """
+import os
 import sys
 import time
 from pathlib import Path
@@ -15,6 +16,9 @@ from app.main import app  # noqa: E402
 
 if "--setup" in sys.argv:
     from app.modules.platform.seed import seed_database
+    # The demo seed is opt-in since the first-run wizard shipped; --setup rebuilds the schema anyway,
+    # and the admin login below comes from that seed.
+    os.environ["PHARMACORE_DEMO_DATA"] = "1"
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()

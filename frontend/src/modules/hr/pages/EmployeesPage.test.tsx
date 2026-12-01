@@ -198,4 +198,93 @@ describe('EmployeesPage staff management', () => {
     await waitFor(() => expect(screen.getByText('Cash')).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: 'Clear PIN cashier' })).not.toBeInTheDocument();
   });
+
+  it('accepts Arabic-Indic digits in the overtime limit input', async () => {
+    const calls: any[] = [];
+    const user = {
+      id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin',
+      branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '',
+      permissions: { pages: ['employees'], manage_staff: true, view_staff: true },
+    };
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (init?.method === 'PUT') calls.push({ url, body: JSON.parse(init.body) });
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, staff));
+      if (url.includes('/api/branches')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    render(<AppProvider><EmployeesPage /></AppProvider>);
+    const input = await screen.findByLabelText('حد الساعات قبل الإضافي cashier');
+    fireEvent.change(input, { target: { value: '١٦٠' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(calls.some((c) => c.body.overtime_limit_hours === 160)).toBe(true));
+  });
+});
+
+describe('EmployeesPage attendance Arabic date', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('shows the attendance work date localized, not raw ISO', async () => {
+    const user = {
+      id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin',
+      branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '',
+      permissions: { pages: ['employees'], manage_staff: true, view_staff: true },
+    };
+    const row = { id: 1, user_id: 1, user_name_en: 'Mona', user_name_ar: 'منى', role: 'cashier', branch_name_en: 'Main', work_date: '2026-11-27', check_in: '2026-11-27T09:00:00', check_out: '2026-11-27T17:00:00', hours: 8, open: false, shift_name: 'Morning', status: 'present' };
+    const attRes = new Response(JSON.stringify([row]), { status: 200, headers: { 'content-type': 'application/json', 'X-Total-Count': '1' } });
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/branches')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+      if (url.includes('/api/attendance')) return Promise.resolve(attRes.clone());
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    render(<AppProvider><EmployeesPage /></AppProvider>);
+    await screen.findByText('منى');
+    const txt = (document.body.textContent || '').replace(/[\u061C\u200E\u200F\u2066-\u2069]/g, '');
+    expect(txt).toContain('٢٧/١١/٢٠٢٦');
+    expect(txt).not.toContain('2026-11-27');
+  });
+});
+
+describe('EmployeesPage attendance paging', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('shows the X-Total-Count total and loads the next page on demand', async () => {
+    const user = {
+      id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin',
+      branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '',
+      permissions: { pages: ['employees'], manage_staff: true, view_staff: true },
+    };
+    const row = (id: number, name: string) => ({
+      id, user_id: id, user_name_en: name, user_name_ar: name, role: 'cashier', branch_name_en: 'Main',
+      work_date: '2026-11-27', check_in: '2026-11-27T09:00:00', check_out: '2026-11-27T17:00:00',
+      hours: 8, open: false, shift_name: 'Morning', status: 'present',
+    });
+    const attRes = (rows: any[]) => new Response(JSON.stringify(rows), { status: 200, headers: { 'content-type': 'application/json', 'X-Total-Count': '3' } });
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, staff));
+      if (url.includes('/api/branches')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+      if (url.includes('/api/attendance')) return Promise.resolve(url.includes('offset=2') ? attRes([row(3, 'Third')]) : attRes([row(1, 'First'), row(2, 'Second')]));
+      return Promise.resolve(json(200, []));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'en');
+    render(<AppProvider><EmployeesPage /></AppProvider>);
+    await waitFor(() => expect(screen.getByText('Showing 2 of 3')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(screen.getByText('Showing 3 of 3')).toBeInTheDocument());
+    expect(screen.getByText(/Third/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/api/attendance?offset=2'))).toBe(true);
+  });
 });

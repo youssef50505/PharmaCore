@@ -5,7 +5,23 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatNum, formatPct } from '@/shared/i18n/i18n';
 import { formatMonthKey } from '@/shared/i18n/dateFormat';
 
-const EXP_AR: Record<string, string> = { salaries: 'المرتبات', rent: 'الإيجار', utilities: 'المرافق', marketing: 'التسويق', maintenance: 'الصيانة', other: 'أخرى' };
+// Every category an expense can carry: the picker's set, plus damage_loss which stock damage and expired-batch
+// disposals book automatically. Without a label here the P&L showed the raw key ("damage_loss") in both languages.
+const EXP_LABEL: Record<string, [string, string]> = {
+  salaries: ['Salaries', 'المرتبات'],
+  rent: ['Rent', 'الإيجار'],
+  utilities: ['Utilities', 'المرافق'],
+  marketing: ['Marketing', 'التسويق'],
+  maintenance: ['Maintenance', 'الصيانة'],
+  purchase: ['Purchases', 'مشتريات'],
+  backup: ['Backup', 'نسخ احتياطي'],
+  damage_loss: ['Damage & loss', 'التالف والفاقد'],
+  other: ['Other', 'أخرى'],
+};
+const expLabel = (category: string, ar: boolean) => {
+  const l = EXP_LABEL[category];
+  return l ? l[ar ? 1 : 0] : category;
+};
 
 const thisMonth = () => {
   const d = new Date();
@@ -80,7 +96,7 @@ export const ProfitLoss: React.FC = () => {
             {line(`${ar ? 'الإيرادات' : 'Revenue'} (${formatNum(d.invoices, lang)} ${ar ? 'فاتورة' : 'invoices'})`, d.revenue, { bold: true, tone: 'text-teal-700', cmp: change(p.revenue_change_pct) })}
             {line(ar ? 'تكلفة البضاعة المباعة' : 'Cost of goods sold', d.cogs, { indent: true })}
             {line(`${ar ? 'إجمالي الربح' : 'Gross profit'} (${formatPct(d.gross_margin_pct, lang)})`, d.gross_profit, { bold: true, cmp: change(p.gross_profit_change_pct) })}
-            {d.expenses.map((e: any) => <React.Fragment key={e.category}>{line(ar ? EXP_AR[e.category] || e.category : e.category, e.amount, { indent: true })}</React.Fragment>)}
+            {d.expenses.map((e: any) => <React.Fragment key={e.category}>{line(expLabel(e.category, ar), e.amount, { indent: true })}</React.Fragment>)}
             {line(ar ? 'إجمالي المصروفات التشغيلية' : 'Total operating expenses', d.total_expenses, { bold: true, tone: 'text-amber-700' })}
             {d.info.payroll_estimated && line(ar ? 'مرتبات تقديرية (لم تسجل كمصروف) محسومة' : 'Estimated payroll (not recorded yet), deducted', d.info.payroll_estimate_deducted, { indent: true, tone: 'text-amber-700' })}
             {line(`${ar ? 'صافي الربح' : 'Net profit'} (${formatPct(d.net_margin_pct, lang)})`, d.net_profit, { bold: true, tone: d.net_profit >= 0 ? 'text-emerald-700' : 'text-rose-700', cmp: change(p.net_profit_change_pct) })}

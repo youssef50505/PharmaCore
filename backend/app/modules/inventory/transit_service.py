@@ -1,7 +1,7 @@
 """Stock transfers that travel: the source branch ships (stock leaves its shelves at once), the destination confirms
 receipt (stock lands on its shelves), or the source cancels and the units go back. The older one-step transfer in
 `branch_service.create_stock_transfer` is unchanged."""
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
@@ -40,7 +40,9 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
         .first()
     )
     if dest:
-        dest.quantity += qty
+        # add in SQL, not on the object: a stale read here (another worker's sale or receipt committed between
+        # this transaction's read and its write) would otherwise overwrite that stock with an absolute number
+        db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(quantity=MedicineBatch.quantity + qty))
     else:
         dest = MedicineBatch(
             medicine_id=medicine_id, branch_id=branch_id, supplier_id=line.supplier_id, batch_number=line.batch_number,
@@ -52,7 +54,7 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
     if recall:
         item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall.id, BatchRecallItem.batch_id == dest.id).first()
         if item:
-            item.quantity += qty
+            db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(quantity=BatchRecallItem.quantity + qty))
         else:
             db.add(BatchRecallItem(recall_id=recall.id, batch_id=dest.id, branch_id=branch_id, quantity=qty))
     return dest
