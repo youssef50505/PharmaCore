@@ -16,7 +16,11 @@ import { fileURLToPath } from 'node:url';
 // exhausted (ts-prune clean, every chunk a live page, cross-chunk literal dedup measured a net LOSS).
 const ENTRY_MAX_KB = 110;
 const CHUNK_MAX_KB = 130;
-const TOTAL_MAX_KB = 455;
+// Total raised 455 -> 465 KB on 2026-12-01 (platform decision, reported to the owner): 452.3 KB reached
+// with the page-13..17 batches and ~10 frontend PRs still in flight; entry (110) and chunk (130) caps are
+// unchanged so load-time protection does not move. Paired with a slimming pass (font subsetting first);
+// if it lands >10 KB the total cap ratchets back down.
+const TOTAL_MAX_KB = 465;
 
 const assets = join(dirname(fileURLToPath(import.meta.url)), '..', 'frontend', 'dist', 'assets');
 const files = readdirSync(assets).filter((f) => f.endsWith('.js'));
