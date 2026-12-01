@@ -34,7 +34,7 @@ import {
   DesktopUpdateState,
   getDesktopBridge,
 } from '@/shared/lib/desktop';
-import { DesktopUpdateCard } from './DesktopUpdateCard';
+import { DesktopUpdateCard, updateErrorText } from './DesktopUpdateCard';
 
 const STATUS_STYLES: Record<DesktopEngineStatus['state'], { badge: string; ar: string; en: string }> = {
   running: {
@@ -412,7 +412,7 @@ export const DesktopControlPanel: React.FC = () => {
         // The installed app checks the release feed itself and can download the update in place.
         const next = await bridge.checkUpdate();
         setUpdateState(next);
-        if (next.state === 'error') notify(next.error || L('تعذر التحقق من التحديثات', 'Update check failed'), 'error');
+        if (next.state === 'error') notify(updateErrorText(next.errorCode, lang) + (next.error ? ` (${next.error})` : ''), 'error');
         else if (next.state === 'available') notify(L(`يتوفر تحديث جديد: v${next.version}`, `Update available: v${next.version}`), 'info');
         else notify(L('تطبيق الديسكتوب محدّث لأحدث إصدار', 'Desktop app is up to date'));
         return;

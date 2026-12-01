@@ -89,6 +89,8 @@ export interface DesktopUpdateInfo {
 }
 
 /** In-app update: check, download with progress, restart to install. */
+export type UpdateErrorCode = 'dev-mode' | 'offline' | 'feed' | 'unknown';
+
 export interface DesktopUpdateState {
   state: 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'downloaded' | 'error';
   currentVersion: string;
@@ -98,6 +100,8 @@ export interface DesktopUpdateState {
   /** 0-100 while downloading. */
   percent?: number;
   error?: string;
+  /** Machine-readable cause so the UI can show a friendly localized message. */
+  errorCode?: UpdateErrorCode;
 }
 
 export interface DesktopBackupEntry {
