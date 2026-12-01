@@ -421,9 +421,11 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
 
         all_fully_received = all(it.quantity_received >= it.quantity_ordered for it in po.items)
         po.status = "received" if all_fully_received else "partial"
-        # the receipt date is when goods last arrived, partial receipts included: payables aging dates the
-        # due day from it and the ledger books "goods received" on it (a partial PO fell back to its order date)
-        po.received_date = today
+        # the first receipt day wins: payables aging runs the payment terms from the first delivery (a later partial
+        # must not push an older debt out of overdue) and the ledger books "goods received" on it. A partial PO
+        # used to keep no receipt date and fell back to its order date.
+        if po.received_date is None:
+            po.received_date = today
 
         credit_used = Decimal("0")
         sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().first()

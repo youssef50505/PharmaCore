@@ -1,6 +1,7 @@
-"""A partial receipt stamps the PO's received_date (it was only set when the PO was fully received): payables
-aging dates the due day from the receipt, so goods that arrived today are not overdue because the order was
-placed long ago, and the ledger books "goods received" on the receipt day, not the order day.
+"""A partial receipt stamps the PO's received_date (it was only set when the PO was fully received) and the FIRST
+receipt wins: payables aging dates the due day from it, so goods that arrived today are not overdue because the
+order was placed long ago, a later partial receipt does not push an older debt out of overdue, and the ledger
+books "goods received" on the first receipt day, not the order day.
 Isolated temporary SQLite database."""
 import sys
 from datetime import date, timedelta
@@ -48,3 +49,32 @@ class PartialReceiptDateTests(_Base):
             db.close()
         self.assertEqual(len(on_receipt_day), 1)
         self.assertEqual(on_order_day, [])
+
+    def test_a_later_partial_receipt_keeps_the_first_receipt_date(self):
+        sid = self.mk_supplier()  # Net 30
+        po = self.mk_po(sid, qty=100, cost=10.0)
+        self.assertEqual(self.receive(po, 10, batch=f"FR1{sid}").status_code, 200)
+        first_day = clock.today() - timedelta(days=40)  # pretend that first delivery was 40 days ago
+        db = SessionLocal()
+        try:
+            db.query(PurchaseOrder).filter(PurchaseOrder.id == po).first().received_date = first_day
+            db.commit()
+        finally:
+            db.close()
+        self.assertEqual(self.receive(po, 20, batch=f"FR2{sid}").status_code, 200)  # second partial, today
+        listed = next(p for p in self.call("admin", "GET", "/api/purchases").json() if p["id"] == po)
+        self.assertEqual(listed["received_date"], first_day.isoformat())
+        e = next(x for x in self.call("admin", "GET", "/api/purchases/payables-aging").json()["suppliers"] if x["supplier_id"] == sid)
+        self.assertEqual(e["balance_due"], 300.0)
+        self.assertEqual(e["buckets"]["1-30"], 300.0)  # due 10 days ago, whole received value: the later partial does not reset it
+        self.assertEqual(e["buckets"]["current"], 0.0)
+        db = SessionLocal()
+        try:
+            memo = f"Goods received {listed['po_number']}"
+            on_first_day = [x for x in journal(db, first_day, first_day) if x["memo"] == memo]
+            today = clock.today()
+            on_second_day = [x for x in journal(db, today, today) if x["memo"] == memo]
+        finally:
+            db.close()
+        self.assertEqual(len(on_first_day), 1)
+        self.assertEqual(on_second_day, [])
