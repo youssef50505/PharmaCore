@@ -634,17 +634,20 @@ export const POSPage: React.FC = () => {
     if (searchOpen) { if (e.key === 'Escape') closeSearch(); return; }
     const tag = (e.target as HTMLElement)?.tagName;
     const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
-    // "/" or just starting to type jumps to the search box when nothing else is focused
-    if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '/' || (e.key.length === 1 && e.key !== ' '))) {
+    // match the physical key, not the character the layout types: on an Arabic
+    // keyboard Alt+N delivers key "ى" and the "/" key delivers "ظ"/"؟"
+    const isSlash = e.key === '/' || e.code === 'Slash';
+    const altLetter = (code: string, letter: string) => e.altKey && (e.code === code || e.key === letter || e.key === letter.toUpperCase());
+    if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && (isSlash || (e.key.length === 1 && e.key !== ' '))) {
       e.preventDefault();
-      openSearch(e.key === '/' ? '' : e.key);
+      openSearch(isSlash ? '' : e.key);
       return;
     }
-    if (e.altKey && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); newTab(); return; }
-    if (e.altKey && (e.key === 'w' || e.key === 'W')) { e.preventDefault(); closeTab(activeTab); return; }
+    if (altLetter('KeyN', 'n')) { e.preventDefault(); newTab(); return; }
+    if (altLetter('KeyW', 'w')) { e.preventDefault(); closeTab(activeTab); return; }
     if (e.altKey && /^Digit[1-9]$/.test(e.code)) { e.preventDefault(); const t = liveTabs[Number(e.code.slice(5)) - 1]; if (t) switchTab(t.id); return; }
-    if (e.altKey && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); setOrderType((o) => (o === 'delivery' ? 'pickup' : 'delivery')); return; }
-    if (e.altKey && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); custRef.current?.focus(); return; }
+    if (altLetter('KeyD', 'd')) { e.preventDefault(); setOrderType((o) => (o === 'delivery' ? 'pickup' : 'delivery')); return; }
+    if (altLetter('KeyC', 'c')) { e.preventDefault(); custRef.current?.focus(); return; }
     if (e.key === 'Insert' || (e.shiftKey && e.key === 'Enter')) { e.preventDefault(); insertBelow(); }
     else if (e.key === 'F2') { e.preventDefault(); openSearch(); }
     else if (e.key === 'F4') { e.preventDefault(); paidRef.current?.focus(); paidRef.current?.select(); }
