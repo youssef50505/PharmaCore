@@ -150,7 +150,9 @@ html:not(.dark) main .bg-white.rounded-2xl {
 /* Print styling for receipts, slips and barcode labels: keep only the print area,
    in normal flow so long content paginates instead of clipping to one page. */
 @media print {
-  body *:not(:has(.print-area)):not(.print-area):not(.print-area *) {
+  /* only pages WITH a designated print area are reduced to it; a page without one prints normally
+     (without the guard the rule below blanks every element in the document) */
+  body:has(.print-area) *:not(:has(.print-area)):not(.print-area):not(.print-area *) {
     display: none !important;
   }
   .print-area,
