@@ -78,13 +78,15 @@ class DiskFullApiTests(unittest.TestCase):
         self._limit_pages(None)
 
     def test_full_disk_answers_507_reads_survive_and_recovery_works(self):
-        with engine.connect() as c:
+        # a one-process run shares one database across modules: drop leftover free pages so the limit really bites
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as c:
+            c.execute(text("VACUUM"))
             pages = c.execute(text("PRAGMA page_count")).scalar()
         self._limit_pages(pages)  # no room to grow by even one page
         # a write that needs a new page fails the way a full disk does: plain 507, no stack trace, no half record
         statuses = []
-        for i in range(400):
-            body = dict(CUSTOMER, phone=f"0109{i:07d}", name_en=f"Disk Full Test {i} " + "x" * 100)
+        for i in range(1500):
+            body = dict(CUSTOMER, phone=f"0109{i:07d}", name_en=f"Disk Full Test {i}", notes="x" * 6000)
             r = self.client.post("/api/customers", json=body, headers=self.headers)
             statuses.append(r.status_code)
             if r.status_code != 200 and r.status_code != 201:
