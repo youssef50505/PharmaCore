@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="190" height="64" viewBox="0 0 190 64" role="img" aria-label="Vite 8"><title>Vite 8</title>
+<defs><linearGradient id="c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c084fc"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs>
+<rect x="1" y="1" width="188" height="62" rx="14" fill="#08202b" stroke="#c084fc" stroke-opacity=".6"/>
+<rect x="10" y="10" width="44" height="44" rx="11" fill="url(#c)"><animate attributeName="opacity" values="1;.8;1" dur="3s" repeatCount="indefinite"/></rect>
+<g transform="translate(18 18) scale(1.17)" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7Z"/></g>
+<text x="64" y="30" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#ecfeff">Vite 8</text>
+<text x="64" y="48" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#99f6e4">Build and dev server</text></svg>

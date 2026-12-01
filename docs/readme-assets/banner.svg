@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-label="PharmaCore banner">
+<title>PharmaCore</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#06202b"/><stop offset=".6" stop-color="#07131f"/><stop offset="1" stop-color="#0b2f33"/></linearGradient>
+<linearGradient id="tx" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#5eead4"/></linearGradient>
+<linearGradient id="sweep" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#14b8a6" stop-opacity="0"/><stop offset=".5" stop-color="#5eead4" stop-opacity=".9"/><stop offset="1" stop-color="#14b8a6" stop-opacity="0"/></linearGradient>
+<radialGradient id="glow" cx=".78" cy=".5" r=".5"><stop offset="0" stop-color="#14b8a6" stop-opacity=".45"/><stop offset="1" stop-color="#14b8a6" stop-opacity="0"/></radialGradient>
+<filter id="sh" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="14" stdDeviation="12" flood-color="#000" flood-opacity=".5"/></filter>
+</defs>
+<rect width="1200" height="420" rx="18" fill="url(#bg)"/>
+<rect width="1200" height="420" rx="18" fill="url(#glow)"/>
+<g stroke="#5eead4" stroke-opacity=".07" stroke-width="1"><line x1="0" y1="0" x2="0" y2="420"/><line x1="60" y1="0" x2="60" y2="420"/><line x1="120" y1="0" x2="120" y2="420"/><line x1="180" y1="0" x2="180" y2="420"/><line x1="240" y1="0" x2="240" y2="420"/><line x1="300" y1="0" x2="300" y2="420"/><line x1="360" y1="0" x2="360" y2="420"/><line x1="420" y1="0" x2="420" y2="420"/><line x1="480" y1="0" x2="480" y2="420"/><line x1="540" y1="0" x2="540" y2="420"/><line x1="600" y1="0" x2="600" y2="420"/><line x1="660" y1="0" x2="660" y2="420"/><line x1="720" y1="0" x2="720" y2="420"/><line x1="780" y1="0" x2="780" y2="420"/><line x1="840" y1="0" x2="840" y2="420"/><line x1="900" y1="0" x2="900" y2="420"/><line x1="960" y1="0" x2="960" y2="420"/><line x1="1020" y1="0" x2="1020" y2="420"/><line x1="1080" y1="0" x2="1080" y2="420"/><line x1="1140" y1="0" x2="1140" y2="420"/><line x1="1200" y1="0" x2="1200" y2="420"/><line x1="0" y1="0" x2="1200" y2="0"/><line x1="0" y1="60" x2="1200" y2="60"/><line x1="0" y1="120" x2="1200" y2="120"/><line x1="0" y1="180" x2="1200" y2="180"/><line x1="0" y1="240" x2="1200" y2="240"/><line x1="0" y1="300" x2="1200" y2="300"/><line x1="0" y1="360" x2="1200" y2="360"/><line x1="0" y1="420" x2="1200" y2="420"/>
+<animateTransform attributeName="transform" type="translate" values="0 0;60 60" dur="9s" repeatCount="indefinite"/></g>
+<g filter="url(#sh)"><g>
+  <animateTransform attributeName="transform" type="translate" values="0 0;0 -14;0 0" dur="5s" begin="0s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" keyTimes="0;.5;1"/>
+  <polygon points="930,108 1009.672,154.0 930,200 850.328,154.0" fill="#5eead4"/>
+  <polygon points="850.328,154.0 930,200 930,292 850.328,246.0" fill="#0d9488"/>
+  <polygon points="1009.672,154.0 930,200 930,292 1009.672,246.0" fill="#0f766e"/>
+  <polyline points="850.328,154.0 930,200 1009.672,154.0" fill="none" stroke="#ffffff" stroke-opacity=".35" stroke-width="1.5"/>
+  <line x1="930" y1="200" x2="930" y2="292" stroke="#ffffff" stroke-opacity=".25" stroke-width="1.5"/>
+</g><g>
+  <animateTransform attributeName="transform" type="translate" values="0 0;0 -14;0 0" dur="4s" begin="1.2s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" keyTimes="0;.5;1"/>
+  <polygon points="1065,76 1103.104,98.0 1065,120 1026.896,98.0" fill="#67e8f9"/>
+  <polygon points="1026.896,98.0 1065,120 1065,164 1026.896,142.0" fill="#0891b2"/>
+  <polygon points="1103.104,98.0 1065,120 1065,164 1103.104,142.0" fill="#155e75"/>
+  <polyline points="1026.896,98.0 1065,120 1103.104,98.0" fill="none" stroke="#ffffff" stroke-opacity=".35" stroke-width="1.5"/>
+  <line x1="1065" y1="120" x2="1065" y2="164" stroke="#ffffff" stroke-opacity=".25" stroke-width="1.5"/>
+</g><g>
+  <animateTransform attributeName="transform" type="translate" values="0 0;0 -14;0 0" dur="4.6s" begin="0.6s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" keyTimes="0;.5;1"/>
+  <polygon points="805,61 834.444,78.0 805,95 775.556,78.0" fill="#99f6e4"/>
+  <polygon points="775.556,78.0 805,95 805,129 775.556,112.0" fill="#14b8a6"/>
+  <polygon points="834.444,78.0 805,95 805,129 834.444,112.0" fill="#0f766e"/>
+  <polyline points="775.556,78.0 805,95 834.444,78.0" fill="none" stroke="#ffffff" stroke-opacity=".35" stroke-width="1.5"/>
+  <line x1="805" y1="95" x2="805" y2="129" stroke="#ffffff" stroke-opacity=".25" stroke-width="1.5"/>
+</g><g>
+  <animateTransform attributeName="transform" type="translate" values="0 0;0 -14;0 0" dur="5.5s" begin="2s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" keyTimes="0;.5;1"/>
+  <polygon points="1090,249 1121.176,267.0 1090,285 1058.824,267.0" fill="#5eead4"/>
+  <polygon points="1058.824,267.0 1090,285 1090,321 1058.824,303.0" fill="#0e7490"/>
+  <polygon points="1121.176,267.0 1090,285 1090,321 1121.176,303.0" fill="#134e4a"/>
+  <polyline points="1058.824,267.0 1090,285 1121.176,267.0" fill="none" stroke="#ffffff" stroke-opacity=".35" stroke-width="1.5"/>
+  <line x1="1090" y1="285" x2="1090" y2="321" stroke="#ffffff" stroke-opacity=".25" stroke-width="1.5"/>
+</g></g>
+<g transform="translate(930 168)" stroke="#fff" stroke-width="9" stroke-linecap="round" opacity=".95"><line x1="0" y1="-16" x2="0" y2="16"/><line x1="-16" y1="0" x2="16" y2="0"/>
+<animate attributeName="opacity" values=".95;.55;.95" dur="3s" repeatCount="indefinite"/></g>
+<text x="64" y="190" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="92" font-weight="800" fill="url(#tx)" letter-spacing="-2">PharmaCore</text>
+<rect x="64" y="212" width="360" height="5" rx="2.5" fill="#14b8a6"/>
+<rect x="64" y="212" width="140" height="5" rx="2.5" fill="url(#sweep)"><animate attributeName="x" values="64;284;64" dur="3.2s" repeatCount="indefinite"/></rect>
+<text x="64" y="268" font-family="Segoe UI, Tahoma, Arial, sans-serif" font-size="30" fill="#ccfbf1">Pharmacy ERP for the Egyptian market</text>
+<text x="64" y="312" font-family="Segoe UI, Tahoma, Arial, sans-serif" font-size="28" fill="#99f6e4">نظام إدارة الصيدلية المتكامل</text>
+<g font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#e6fffb">
+<rect x="64" y="342" width="118" height="34" rx="17" fill="#ffffff" fill-opacity=".1" stroke="#5eead4" stroke-opacity=".5"/><text x="123" y="364" text-anchor="middle">Arabic RTL</text>
+<rect x="194" y="342" width="118" height="34" rx="17" fill="#ffffff" fill-opacity=".1" stroke="#5eead4" stroke-opacity=".5"/><text x="253" y="364" text-anchor="middle">English LTR</text>
+<rect x="324" y="342" width="72" height="34" rx="17" fill="#ffffff" fill-opacity=".1" stroke="#5eead4" stroke-opacity=".5"/><text x="360" y="364" text-anchor="middle">EGP</text>
+<rect x="408" y="342" width="150" height="34" rx="17" fill="#ffffff" fill-opacity=".1" stroke="#5eead4" stroke-opacity=".5"/><text x="483" y="364" text-anchor="middle">Desktop and Web</text></g>
+</svg>
