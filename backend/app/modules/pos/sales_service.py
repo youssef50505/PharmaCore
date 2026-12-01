@@ -698,23 +698,14 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
             .first()
         )
         for it in sale.items:
-            if it.batch_id and (it.unit or "box") == "tablet":
-                # locked + repopulated: restore_tablets computes absolute quantity/loose_units from this read,
-                # so a concurrent sale or receipt committed since the snapshot must not be overwritten
-                rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).with_for_update().populate_existing().first()
-                rm = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
-                if rb and rm:
-                    restore_tablets(rb, it.quantity, tablets_per_box(rm))
-            elif it.batch_id:
-                db.execute(
-                    update(MedicineBatch)
-                    .where(MedicineBatch.id == it.batch_id)
-                    .values(quantity=MedicineBatch.quantity + it.quantity)
-                )
+            # the batch the item was sold from may have been disposed or sent back to the supplier since:
+            # restock through the same guarded pour the partial-return flow uses, so the goods land in a
+            # live sibling of the lot instead of resurrecting stock inside a dead batch row
+            receiving_batch_id = returns_service._put_sale_item_back(db, it, it.quantity) if it.batch_id else None
             db.add(
                 StockMovement(
                     medicine_id=it.medicine_id,
-                    batch_id=it.batch_id,
+                    batch_id=receiving_batch_id or it.batch_id,
                     branch_id=sale.branch_id,
                     movement_type="refund",
                     quantity_change=it.quantity,
