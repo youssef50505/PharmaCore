@@ -52,9 +52,13 @@ class PurchaseHuntTests(unittest.TestCase):
         return self.c.request(method, path, json=body, headers=self.h[role])
 
     def mk_supplier(self, role="admin"):
-        self.n += 1
+        # class-level counter plus the module/class name: `self.n += 1` would shadow the counter on the
+        # instance and every test would reuse "Test Supplier 1", and a shared shard database spans files,
+        # so the name must be unique across the whole shard (the duplicate-name guard refuses repeats)
+        type(self).n += 1
+        tag = f"{type(self).__module__}.{type(self).__name__}.{type(self).n}"
         r = self.call(role, "POST", "/api/suppliers",
-                      {"name_en": f"Test Supplier {self.n}", "name_ar": f"مورد {self.n}"})
+                      {"name_en": f"Test Supplier {tag}", "name_ar": f"مورد {tag}"})
         assert r.status_code == 200, r.text
         return r.json()["id"]
 

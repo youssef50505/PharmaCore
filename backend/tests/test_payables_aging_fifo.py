@@ -48,8 +48,11 @@ class PayablesAgingFifoTests(unittest.TestCase):
         return self.c.request(method, path, json=body, headers=self.h)
 
     def mk_supplier(self):
-        self.n += 1
-        r = self.call("POST", "/api/suppliers", {"name_en": f"Aging Supplier {self.n}", "name_ar": f"مورد {self.n}"})
+        # class-level counter: `self.n += 1` would shadow it on the instance and every test would reuse
+        # "Aging Supplier 1" (the duplicate-name guard refuses that)
+        type(self).n += 1
+        r = self.call("POST", "/api/suppliers", {"name_en": f"Aging Supplier {type(self).__name__} {type(self).n}",
+                                                 "name_ar": f"مورد {type(self).__name__} {type(self).n}"})
         assert r.status_code == 200, r.text
         return r.json()["id"]  # seeded default payment terms: Net 30
 

@@ -97,7 +97,23 @@ def list_suppliers(include_inactive: bool, db: Session, current_user: User):
     return out
 
 
+def _name_pair_taken(db: Session, name_en: str, name_ar: str, exclude_id: Optional[int] = None) -> bool:
+    """A supplier with the same English AND Arabic name (trimmed, case-insensitive) already exists.
+    Names are compared without case, same rule as the cash-drawer names: 'Al-Nil' and 'AL-NIL' read as
+    the same supplier in every picker, and a twin splits the payable ledger across two ids."""
+    q = db.query(Supplier.id).filter(
+        func.lower(func.trim(Supplier.name_en)) == name_en.strip().lower(),
+        func.lower(func.trim(Supplier.name_ar)) == name_ar.strip().lower(),
+    )
+    if exclude_id is not None:
+        q = q.filter(Supplier.id != exclude_id)
+    return q.first() is not None
+
+
 def create_supplier(payload: SupplierCreate, db: Session, current_user: User):
+    if _name_pair_taken(db, payload.name_en, payload.name_ar):
+        raise ApiError(409, "supplier_name_taken",
+                       "A supplier with the same name (English and Arabic) already exists. / مورد بنفس الاسم موجود بالفعل.")
     sup = Supplier(**payload.model_dump())
     db.add(sup)
     db.flush()
@@ -115,6 +131,11 @@ def update_supplier(supplier_id: int, payload: SupplierUpdate, db: Session, curr
         if not if_match_ok(if_match, supplier_etag(sup)):
             raise ApiError(412, "supplier_changed_elsewhere", PRECONDITION_DETAIL)
         changes = payload.model_dump(exclude_unset=True)
+        if "name_en" in changes or "name_ar" in changes:
+            if _name_pair_taken(db, changes.get("name_en", sup.name_en), changes.get("name_ar", sup.name_ar),
+                                exclude_id=sup.id):
+                raise ApiError(409, "supplier_name_taken",
+                               "A supplier with the same name (English and Arabic) already exists. / مورد بنفس الاسم موجود بالفعل.")
         for k, v in changes.items():
             setattr(sup, k, v)
         if changes:

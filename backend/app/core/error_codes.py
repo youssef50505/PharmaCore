@@ -132,6 +132,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "batch_recalled": "The lot is under an open recall and cannot be received (400).",
     "po_already_cancelled": "The order is already cancelled (400).",
     "supplier_inactive": "The supplier is inactive and cannot receive new orders (400).",
+    "supplier_name_taken": "A supplier with the same English and Arabic name already exists (409).",
     "medicine_inactive": "The medicine is inactive and cannot be ordered (400).",
     "po_has_payments": "The order has payments, return the goods instead (409).",
     "po_stock_moved": "Received stock was already sold or moved (400).",
