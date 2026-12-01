@@ -62,11 +62,17 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
         on_hand = {mid: int(n) for mid, n in bq.group_by(MedicineBatch.medicine_id).all()}
 
     ids = set(rows) | set(on_hand)
-    meds_q = db.query(Medicine).filter(Medicine.id.in_(ids)) if ids else None
-    if meds_q is not None and q.strip():
-        like = f"%{q.strip().lower()}%"
-        meds_q = meds_q.filter(func.lower(Medicine.name_en).like(like) | func.lower(Medicine.name_ar).like(like) | func.lower(Medicine.barcode).like(like))
-    meds = meds_q.order_by(Medicine.name_en.asc(), Medicine.id.asc()).all() if meds_q is not None else []
+    meds = []
+    if ids:
+        # Name columns only (no ORM objects). A short id list goes in as IN (...); a long one is never bound as
+        # parameters (SQLite caps them, 50k medicines would fail) and is matched in Python while one ordered scan runs.
+        meds_q = db.query(Medicine.id, Medicine.name_en, Medicine.name_ar, Medicine.barcode)
+        if len(ids) <= 500:
+            meds_q = meds_q.filter(Medicine.id.in_(ids))
+        if q.strip():
+            like = f"%{q.strip().lower()}%"
+            meds_q = meds_q.filter(func.lower(Medicine.name_en).like(like) | func.lower(Medicine.name_ar).like(like) | func.lower(Medicine.barcode).like(like))
+        meds = [m for m in meds_q.order_by(Medicine.name_en.asc(), Medicine.id.asc()).all() if m.id in ids]
 
     out = []
     for m in meds:
