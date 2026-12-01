@@ -9,10 +9,11 @@ Language selection: the app sends its UI language in `X-UI-Lang` / `Accept-Langu
 passes through untouched, so machine codes the frontend pattern-matches
 ('session_locked', 'active_user_mismatch', 'reason_required: ...', ...) keep working.
 
-Scope: owner-owned routers only (shifts, advances, leaves, rota, and the owner
-sections of admin: employees/branches/expenses/security/attendance). Teammate-owned
-routers (medicines, stock, POS/sales, customers) are intentionally not covered here;
-their strings simply never match the catalog.
+Scope: owner-owned routers (shifts, advances, leaves, rota, and the owner
+sections of admin: employees/branches/expenses/security/attendance) plus the customers
+module (customer list, debt account, insurance policies, drivers). The rest of the
+teammate-owned routers (medicines, stock, POS/sales) are not covered here yet; their
+strings simply never match the catalog.
 """
 import re
 
@@ -187,6 +188,41 @@ EXACT: dict[str, str] = {
     "Wrong PIN or password.": "الـ PIN أو كلمة المرور غلط.",
     "You are already signed in as this user.": "إنت داخل بالفعل بنفس المستخدم ده.",
     "PIN or password required.": "لازم تكتب الـ PIN أو كلمة المرور.",
+    # customers, patients, debt accounts, insurance policies and drivers (the customers module)
+    "Customer not found.": "العميل مش موجود.",
+    "Customer name cannot be empty.": "اسم العميل مينفعش يكون فاضي.",
+    "Phone must be 4 to 40 characters: digits, spaces, + - ( ).": "رقم التليفون لازم يكون من 4 لـ 40 خانة: أرقام ومسافات و + - ( ).",
+    "A customer with this phone number already exists.": "في عميل بنفس رقم التليفون ده مسجل بالفعل.",
+    "Your role cannot add customers.": "دورك مش مسموح له يضيف عملاء.",
+    "Your role cannot see the customers list.": "دورك مش مسموح له يشوف قائمة العملاء.",
+    "Your role cannot edit customers.": "دورك مش مسموح له يعدّل بيانات العملاء.",
+    "Customer address cannot be empty.": "عنوان العميل مينفعش يكون فاضي.",
+    "Only administrators, pharmacists or cashiers can refresh drivers.": "بس الأدمن أو الدكتور الصيدلي أو الكاشير يقدروا يحدّثوا السائقين.",
+    "The 'from' date is after the 'to' date.": "تاريخ 'من' بعد تاريخ 'إلى'.",
+    "Payment amount must be at least 0.01.": "مبلغ الدفعة لازم يكون 0.01 على الأقل.",
+    "Only administrators or pharmacists can modify customer debt balances.": "بس المالك أو الصيدلي يقدر يعدل مديونية العميل.",
+    "Your role cannot see customer purchase history.": "دورك مش مسموح له يشوف سجل مشتريات العملاء.",
+    "Your role cannot work with customer accounts.": "دورك مش مسموح له يشتغل على حسابات العملاء.",
+    "Payment method must be cash, card, instapay or wallet.": "طريقة الدفع لازم تكون كاش أو كارت أو إنستا باي أو محفظة.",
+    "The user may only take payments in their own branch.": "المستخدم يقدر يستلم دفعات في فرعه بس.",
+    "This idempotency key was used for a different payment.": "مفتاح التكرار ده اتستخدم في دفعة تانية.",
+    "Only administrators or pharmacists can manage drivers.": "بس المالك أو الصيدلي يقدر يدير السائقين.",
+    "Driver not found.": "السائق مش موجود.",
+    # insurance and company accounts (owner only)
+    "Only the owner can manage insurance accounts.": "المالك بس هو اللي يقدر يدير حسابات التأمين.",
+    "Kind must be insurer or company.": "النوع لازم يكون شركة تأمين أو شركة متعاقدة.",
+    "A company with this name already exists.": "في شركة بنفس الاسم ده موجودة بالفعل.",
+    "Insurance company not found.": "شركة التأمين مش موجودة.",
+    "valid_to is before valid_from.": "تاريخ الانتهاء قبل تاريخ البداية.",
+    "Policy not found.": "الوثيقة مش موجودة.",
+    "Policy not found for this customer.": "الوثيقة دي مش تابعة للعميل ده.",
+    "This policy or its company is not active.": "الوثيقة دي أو شركتها موقوفة.",
+    "This policy is outside its validity dates.": "الوثيقة دي خارج فترة صلاحيتها.",
+    "An insured sale needs a registered customer.": "البيع بالتأمين محتاج عميل مسجل.",
+    "Your role cannot see customer insurance policies.": "دورك مش مسموح له يشوف وثائق تأمين العملاء.",
+    "Your role cannot see insurance companies.": "دورك مش مسموح له يشوف شركات التأمين.",
+    "The amount must be at least 0.01.": "المبلغ لازم يكون 0.01 على الأقل.",
+    "Method must be bank, cash or cheque.": "طريقة الدفع لازم تكون تحويل بنكي أو كاش أو شيك.",
 }
 
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
@@ -215,6 +251,11 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^(.+): This medicine is not sold by strip\.$"), "{0}: الدواء ده ما بيتباعش بالشريط."),
     (re.compile(r"^(.+): Unknown unit\.$"), "{0}: وحدة البيع غير معروفة."),
     (re.compile(r"^Medicine #(\d+) not found\.$"), "الدواء رقم {0} مش موجود."),
+    # customers: a payment bigger than the debt, a bad date range, a bad list limit
+    (re.compile(r"^The customer owes ([\d.]+); cannot take more\.$"), "العميل عليه {0}؛ مش ممكن تستلم أكتر من كده."),
+    (re.compile(r"^The company owes ([\d.]+); cannot settle more\.$"), "الشركة عليها {0}؛ مش ممكن تسجل دفعة أكبر من كده."),
+    (re.compile(r"^(from|to) must be YYYY-MM-DD\.$"), "{0} لازم يكون بالصيغة YYYY-MM-DD."),
+    (re.compile(r"^limit must be between 1 and (\d+)\.$"), "الحد لازم يكون بين 1 و{0}."),
 ]
 
 

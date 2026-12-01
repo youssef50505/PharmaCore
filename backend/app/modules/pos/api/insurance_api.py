@@ -16,7 +16,7 @@ router = APIRouter()
 
 @router.get("/api/insurance/companies")
 def list_companies(include_inactive: bool = False, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return insurance_service.list_companies(db, include_inactive)
+    return insurance_service.list_companies(db, include_inactive, current_user)
 
 
 @router.post("/api/insurance/companies")
@@ -42,7 +42,7 @@ def settle_company(company_id: int, payload: ClaimSettlementIn, db: Session = De
 
 @router.get("/api/customers/{customer_id}/policies")
 def customer_policies(customer_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return insurance_service.list_policies(db, customer_id)
+    return insurance_service.list_policies(db, customer_id, current_user)
 
 
 @router.post("/api/customers/{customer_id}/policies")

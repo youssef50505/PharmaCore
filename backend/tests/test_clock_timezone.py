@@ -9,6 +9,8 @@ import pytest
 
 from app.core import clock
 
+REAL_CLOCK = True  # conftest: do not freeze the business clock for the clock's own contract tests
+
 
 def _cairo_now():
     return datetime.now(ZoneInfo("Africa/Cairo")).replace(tzinfo=None)
