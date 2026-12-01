@@ -185,6 +185,7 @@ SQLITE_ONLY_MODULES = {
     "test_backup_temp_files": "inspects a SQLite snapshot file",
     "test_restore_drill_sqlite": "SQLite restore runbook",
     "test_safe_upgrade": "builds and backs up a SQLite database",
+    "test_disk_full": "fills a SQLite file with PRAGMA max_page_count",
 }
 
 
