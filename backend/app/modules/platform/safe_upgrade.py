@@ -48,6 +48,11 @@ def run(check_only: bool = False, out=print) -> int:
     if state["state"] == "up_to_date":
         out("Already up to date. Nothing to do.")
         return 0
+    if state["state"] == "newer_database":
+        # "Can't locate revision" is the wording the desktop shell matches to show its "database is newer" screen
+        out(f"STOP: Can't locate revision {state['current']}: this database is newer than this version of the app (newest it knows: {state['head']}). "
+            "It was migrated by a newer version. Nothing was changed and no backup was taken. Install the newer version again, or restore a backup taken before that update.")
+        return 1
     if check_only:
         what = "will be stamped at the baseline, then upgraded" if state["state"] == "not_tracked" and existing else "will be upgraded"
         out(f"Not up to date: the database {what} to {state['head']}. Run without --check to apply it (a backup is taken first).")

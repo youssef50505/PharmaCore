@@ -103,6 +103,24 @@ class SafeUpgradeTests(unittest.TestCase):
         self.assertFalse(self.has_index())
         self.assertIn("Not up to date", " ".join(lines))
 
+    def test_a_database_from_a_newer_version_is_refused_with_a_plain_message(self):
+        self.legacy_db()
+        with engine.begin() as c:
+            c.execute(text("CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) NOT NULL)"))
+            c.execute(text("DELETE FROM alembic_version"))
+            c.execute(text("INSERT INTO alembic_version VALUES ('9999_from_the_future')"))
+        from app.modules.platform.system_status import migration_state
+        self.assertEqual(migration_state()["state"], "newer_database")
+        lines, out = messages()
+        self.assertEqual(su.run(out=out), 1)
+        self.assertEqual(backups(), [])  # refused before anything was touched
+        text_out = " ".join(lines)
+        self.assertIn("newer version", text_out)
+        self.assertIn("Can't locate revision", text_out)  # the desktop shell keys its "database is newer" screen on this
+        self.assertIn("Nothing was changed", text_out)
+        with engine.connect() as c:
+            self.assertEqual(c.execute(text("SELECT version_num FROM alembic_version")).scalar(), "9999_from_the_future")
+
     def test_upgrade_takes_a_backup_first_then_applies(self):
         self.legacy_db(stamp="0003_payroll_month_locks")
         lines, out = messages()

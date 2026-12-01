@@ -9,7 +9,7 @@ export interface SystemStatus {
   database: { engine: string; size_mb: number | null };
   last_backup: { filename: string | null; created_at: string | null; age_hours: number | null; count: number };
   errors: { server_errors_24h: number; failed_logins_24h: number };
-  migrations: { state: 'up_to_date' | 'pending' | 'not_tracked'; current: string | null; head: string | null; pending: string[] };
+  migrations: { state: 'up_to_date' | 'pending' | 'not_tracked' | 'newer_database'; current: string | null; head: string | null; pending: string[] };
   log_format: string;
 }
 
@@ -117,13 +117,17 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
         ? (ar ? 'محدّثة' : 'Up to date')
         : mig.state === 'pending'
           ? (ar ? `${formatNum(mig.pending.length, lang)} تحديث مستني` : `${formatNum(mig.pending.length, lang)} pending`)
-          : (ar ? 'غير متتبّعة' : 'Not tracked'),
+          : mig.state === 'newer_database'
+            ? (ar ? 'أحدث من النسخة دي' : 'Newer than this app')
+            : (ar ? 'غير متتبّعة' : 'Not tracked'),
       note: mig.state === 'pending'
         ? (ar ? 'شغّل alembic upgrade head بعد نسخة احتياطية' : 'Run alembic upgrade head after a backup')
-        : mig.state === 'not_tracked'
+        : mig.state === 'newer_database'
+          ? (ar ? 'القاعدة اتحدّثت بنسخة أحدث. ثبّت النسخة الأحدث تاني أو استرجع نسخة احتياطية قبل التحديث' : 'The database was migrated by a newer version. Install that version again or restore a backup from before the update')
+          : mig.state === 'not_tracked'
           ? (ar ? 'القاعدة اتعملت من التطبيق مباشرة' : 'Database was created by the app itself')
           : (mig.current ?? ''),
-      tone: mig.state === 'pending' ? 'warn' : mig.state === 'up_to_date' ? 'ok' : 'neutral',
+      tone: mig.state === 'pending' || mig.state === 'newer_database' ? 'warn' : mig.state === 'up_to_date' ? 'ok' : 'neutral',
     },
     {
       key: 'logs',
