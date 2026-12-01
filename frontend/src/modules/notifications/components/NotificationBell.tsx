@@ -51,7 +51,7 @@ export const NotificationBell: React.FC = () => {
         <Bell className="w-4 h-4" />
         {unreadNotifications > 0 && (
           <span className="absolute -top-1 -end-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
-            {unreadNotifications > 9 ? '9+' : unreadNotifications}
+            {localizeDigits(unreadNotifications > 9 ? '9+' : String(unreadNotifications), lang)}
           </span>
         )}
       </button>
