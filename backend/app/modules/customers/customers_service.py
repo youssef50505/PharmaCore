@@ -226,8 +226,8 @@ def _sync_delivery_staff(db: Session) -> None:
 
 def sync_drivers(db: Session, current_user: User) -> list:
     """Explicit refresh of the driver rows from the delivery staff. Kept off the GET so a read never writes."""
-    if not has_role(current_user, "admin", "pharmacist"):
-        raise ApiError(403, "driver_forbidden", "Only administrators or pharmacists can manage drivers.")
+    if not has_role(current_user, "admin", "pharmacist", "cashier"):  # the POS screen refreshes drivers on load, so the cashier needs it; delivery staff do not
+        raise ApiError(403, "driver_forbidden", "Only administrators, pharmacists or cashiers can refresh drivers.")
     _sync_delivery_staff(db)
     return list_drivers(db)
 

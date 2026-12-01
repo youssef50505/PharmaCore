@@ -84,6 +84,8 @@ class CustomerInputTests(unittest.TestCase):
         r = self.c.post("/api/drivers/sync", headers=self.h["delivery"])
         self.assertEqual((r.status_code, r.json().get("code")), (403, "driver_forbidden"), r.text)
         self.assertEqual(self.c.post("/api/drivers/sync", headers=self.h["admin"]).status_code, 200)
+        # the POS screen calls it on load, so the cashier keeps access
+        self.assertEqual(self.c.post("/api/drivers/sync", headers=self.h["cashier"]).status_code, 200)
 
     def test_delivery_cannot_create_customers_but_the_assistant_can(self):
         body = {"name_en": "By Role", "phone": "01055550009", "address": "Cairo"}
