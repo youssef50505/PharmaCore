@@ -55,6 +55,7 @@ def export_controlled_register(
     entries = controlled_service.register_export_rows(db, current_user, medicine_id, branch_id, date_from, date_to, missing_only)
     log_audit(db, "CONTROLLED_REGISTER_EXPORTED", "controlled_register", "",
               f"{current_user.username} exported the controlled register: {len(entries)} rows", user=current_user, request=request)
+    db.commit()
     headers = (["التاريخ", "الدواء", "الجدول", "الحركة", "الكمية", "الرصيد بعد الحركة", "رقم الروشتة", "اسم المريض",
                 "الرقم القومي للمريض", "اسم الطبيب", "رخصة الطبيب", "الفرع", "السبب", "بدون بيانات روشتة"]
                if ar else
