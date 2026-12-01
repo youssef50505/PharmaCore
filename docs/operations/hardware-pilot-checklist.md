@@ -24,13 +24,13 @@ Run this checklist on **every** new counter before the pharmacy goes live on it,
 | :--- | :--- | :--- | :--- |
 | 1.1 | Driver installed and printer visible | Windows Settings → Bluetooth & devices → Printers & scanners | ☐ |
 | 1.2 | Windows test page prints | Printer properties → Print Test Page | ☐ |
-| 1.3 | Printer selected in Desktop Settings | Settings → Desktop → Receipt Printer | ☐ |
+| 1.3 | Printer selected in Desktop Settings | Settings → Desktop → **Thermal Receipt Printer** | ☐ |
 | 1.4 | Paper width matches the roll physically loaded | 80mm roll → `80mm`; 58mm roll → `58mm` | ☐ |
 | 1.5 | Test receipt prints with no Windows dialog | Settings → Desktop → **Print Test Receipt** | ☐ |
 | 1.6 | Arabic renders right-to-left, letters joined, no boxes | Inspect the test receipt | ☐ |
 | 1.7 | Latin text, digits and `EGP` amounts align in their columns | Inspect the test receipt | ☐ |
 | 1.8 | **Calibration slip** prints | Settings → Desktop → **Print calibration slip** | ☐ |
-| 1.9 | Measure the left and right blank bands with a ruler, enter them as margins, print again | Calibration panel → gutters → **Save calibration** | ☐ |
+| 1.9 | Measure the left and right blank bands with a ruler, enter them as margins, print again | Calibration panel → gutters → **Save Desktop Settings** | ☐ |
 | 1.10 | Printed width now matches the roll: no clipped right column, no wasted 10mm band | Compare slip 1 and slip 2 | ☐ |
 | 1.11 | The 20mm reference square on the slip measures 20mm | Ruler on the printed square | ☐ |
 | 1.12 | Auto-cutter cuts cleanly between receipts (not mid-line) | Print two receipts back to back | ☐ |
