@@ -150,8 +150,10 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
         r_tpb = max(1, r.strips_per_box or 1) * max(1, r.tablets_per_strip or 1)
         available = int(r.available_tablets or 0) // r_tpb  # box-equivalents, whole boxes down
         per_day = daily.get(r.id, Decimal("0"))
-        # the old rule (twice the minimum) stays as the floor; recent sales can only raise it
-        by_sales = math.ceil(per_day * COVER_DAYS) - available
+        # the shelf must last until the order ARRIVES (supplier lead days on the cheapest quote), then
+        # through the cover window; the old rules (twice the minimum, at least 10) stay as the floor
+        lead = int((quotes.get(r.id) or {}).get("lead_days") or 0)
+        by_sales = math.ceil(per_day * (COVER_DAYS + lead)) - available
         suggested_qty = max(r.min_stock * 2 - available, 10, by_sales)
         suggestions.append(
             {
@@ -164,6 +166,7 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
                 "avg_daily_sales": float(round(per_day, 2)),
                 "days_of_cover": round(available / float(per_day), 1) if per_day > 0 else None,
                 "suggested_order_qty": suggested_qty,
+                "cover_target_days": COVER_DAYS + lead,  # the window the suggestion covers (cover + lead time)
                 "estimated_cost": money_float(D(suggested_qty) * D(r.purchase_price)),
                 **_best_fields(quotes.get(r.id), suggested_qty),
             }

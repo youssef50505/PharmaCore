@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_purchases_hunt as _hunt  # noqa: E402
 from test_purchases_hunt import SessionLocal, Medicine, MedicineBatch, clock  # noqa: E402
-from app.models import Sale, SaleItem, User  # noqa: E402
+from app.models import Sale, SaleItem, Supplier, User  # noqa: E402
 
 _Base = _hunt.PurchaseHuntTests
 _INHERITED = {n: None for n in dir(_Base) if n.startswith("test_")}
@@ -51,6 +51,28 @@ class ReorderVelocityTests(_Base):
         self.assertEqual(s["avg_daily_sales"], 3.0)
         self.assertEqual(s["days_of_cover"], 0.7)
         self.assertEqual(s["suggested_order_qty"], 88)  # 3 x 30 days - 2 in stock; the old rule gives 10
+
+    def test_supplier_lead_time_extends_the_cover_window(self):
+        mid = self.make("VEL-LEAD", stock=2, min_stock=5, sold_boxes=30)  # 1 box a day
+        db = SessionLocal()
+        try:
+            sup = Supplier(name_en="LeadS", name_ar="مورد", is_active=True)
+            db.add(sup)
+            db.commit()
+            sup_id = sup.id
+        finally:
+            db.close()
+        r = self.call("admin", "PUT", f"/api/suppliers/{sup_id}/prices",
+                      {"prices": [{"medicine_id": mid, "unit_price": 9, "lead_days": 7, "min_order_qty": 1}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        s = self.suggestion(mid)
+        # the shelf must last the 7 lead days too: 1 x (30 + 7) - 2 in stock = 35, not 28
+        self.assertEqual((s["best_lead_days"], s["cover_target_days"], s["suggested_order_qty"]), (7, 37, 35))
+
+    def test_no_quote_keeps_the_plain_cover_window(self):
+        mid = self.make("VEL-NOLEAD", stock=2, min_stock=5, sold_boxes=30)  # 1 box a day, no price list
+        s = self.suggestion(mid)
+        self.assertEqual((s["cover_target_days"], s["suggested_order_qty"]), (30, 28))
 
     def test_no_sales_keeps_the_old_rule(self):
         mid = self.make("VEL-NONE", stock=1, min_stock=20)
