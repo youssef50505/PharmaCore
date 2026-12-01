@@ -126,8 +126,9 @@ def list_attendance(limit: int, offset: int, db: Session, current_user: User):
             q = q.filter(Attendance.branch_id == current_user.branch_id)
         else:
             q = q.filter(Attendance.user_id == current_user.id)  # everyone else sees only his own hours
+    total = q.count()  # the scoped full count; the page can be smaller than this
     rows = q.order_by(Attendance.work_date.desc(), Attendance.id.desc()).offset(offset).limit(limit).all()
-    return [attendance_row(a) for a in rows]
+    return [attendance_row(a) for a in rows], total
 
 
 def my_attendance(month: Optional[str], db: Session, current_user: User):

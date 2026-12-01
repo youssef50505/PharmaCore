@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDateTime, formatHoursMin } from '@/shared/i18n/dateFormat';
+import { formatDate, formatDateTime, formatHoursMin } from '@/shared/i18n/dateFormat';
+import { formatNum } from '@/shared/i18n/i18n';
 
 interface DayRow { user_id: number; name_ar: string; name_en: string; role: string; work_date: string; session_hours: number; manual_hours: number; overlap_hours: number; hours: number; has_overlap: boolean; sessions: number; open: boolean }
 interface ReviewRow { id: number; user_id: number; name_ar: string; name_en: string; role: string; started_at: string; counted_end: string | null; counted_hours: number }
@@ -47,7 +48,7 @@ export const SessionHoursPanel: React.FC<{ month: string }> = ({ month }) => {
       {review.length > 0 && (
         <section className="bg-amber-50 border border-amber-200 rounded-2xl" aria-label={ar ? 'جلسات نسي أصحابها الخروج' : 'Forgotten logouts'}>
           <div className="p-4 flex items-center gap-2 font-bold text-sm text-amber-800">
-            <AlertTriangle className="w-4 h-4" />{ar ? `${review.length} جلسة نسي صاحبها يسجل خروج` : `${review.length} forgotten logout(s) to fix`}
+            <AlertTriangle className="w-4 h-4" />{ar ? `${formatNum(review.length, 'ar')} جلسة نسي صاحبها يسجل خروج` : `${review.length} forgotten logout(s) to fix`}
           </div>
           <ul className="divide-y divide-amber-100">
             {review.map((r) => (
@@ -94,9 +95,9 @@ export const SessionHoursPanel: React.FC<{ month: string }> = ({ month }) => {
           <tbody className="divide-y divide-slate-100">
             {days.map((d) => (
               <tr key={`${d.user_id}-${d.work_date}`}>
-                <td className="px-4 py-2 font-semibold">{d.work_date}</td>
+                <td className="px-4 py-2 font-semibold">{formatDate(d.work_date, ar ? 'ar' : 'en')}</td>
                 <td className="px-4 py-2">{name(d)} <span className="text-slate-400">• {t(`role_${d.role}`)}</span></td>
-                <td className="px-4 py-2 text-end">{d.sessions} ({formatHoursMin(d.session_hours, ar ? 'ar' : 'en')})</td>
+                <td className="px-4 py-2 text-end">{formatNum(d.sessions, ar ? 'ar' : 'en')} ({formatHoursMin(d.session_hours, ar ? 'ar' : 'en')})</td>
                 <td className="px-4 py-2 text-end">
                   {d.manual_hours ? formatHoursMin(d.manual_hours, ar ? 'ar' : 'en') : '-'}
                   {d.has_overlap && <span className="text-amber-700" title={ar ? 'الحضور اليدوي متداخل مع الجلسات ومتحسبش مرتين' : 'Manual time overlaps sessions and is not counted twice'}> ⚠ {ar ? 'تداخل' : 'overlap'}</span>}
