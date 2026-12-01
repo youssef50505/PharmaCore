@@ -45,3 +45,15 @@ class PurchasingInputBoundsTests(_Base):
         self.assertEqual(self.call("admin", "POST", f"/api/purchases/{po['id']}/receive", recv).status_code, 422)
         ret = self.call("admin", "POST", f"/api/suppliers/{sid}/returns", {"batch_id": 1, "quantity": 10**12, "reason": "x"})
         self.assertEqual(ret.status_code, 422, ret.text[:150])
+
+    def test_po_total_matches_the_stored_line_costs(self):
+        """A unit cost with more than 2 decimals is stored rounded; the order total must be built from the stored cost."""
+        sid = self.supplier(name_en="Rounding Co").json()["id"]
+        r = self.call("admin", "POST", "/api/purchases", {"supplier_id": sid, "branch_id": self.branch_id, "items": [
+            {"medicine_id": self.med_id, "quantity_ordered": 3, "unit_cost": 0.333},
+            {"medicine_id": self.med_id, "quantity_ordered": 5, "unit_cost": 0.004}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        po = [p for p in self.call("admin", "GET", "/api/purchases?limit=50").json() if p["id"] == r.json()["id"]][0]
+        stored = sum(round(i["quantity_ordered"] * i["unit_cost"], 2) for i in po["items"])
+        self.assertEqual(po["total_amount"], round(stored, 2))
+        self.assertEqual(po["total_amount"], 0.99)
