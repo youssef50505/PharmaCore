@@ -55,6 +55,8 @@ def record_dispensing(payload, db: Session, current_user: User) -> dict:
 def register(db: Session, current_user: User, medicine_id: Optional[int], branch_id: Optional[int],
              date_from: Optional[date], date_to: Optional[date], limit: int, offset: int) -> dict:
     """Entries oldest first with the balance after each one (per medicine and branch, from the start of history)."""
+    if date_from and date_to and date_from > date_to:
+        raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
     meds = db.query(Medicine).filter(Medicine.controlled_class != "")
     if medicine_id:
         meds = meds.filter(Medicine.id == medicine_id)
@@ -74,7 +76,8 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
     ).label("balance_after")
     inner = q.with_entities(StockMovement.id.label("mid"), StockMovement.created_at.label("cat"), running).subquery()
     lo = datetime.combine(date_from, time.min) if date_from else None
-    hi = datetime.combine(date_to + timedelta(days=1), time.min) if date_to else None
+    # date.max + 1 day overflows (500); the last representable day has no upper bound to apply
+    hi = datetime.combine(date_to + timedelta(days=1), time.min) if date_to and date_to < date.max else None
     flt = []
     if lo is not None:
         flt.append(inner.c.cat >= lo)
