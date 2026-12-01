@@ -9,6 +9,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.core import clock
+from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.security import log_audit
 from app.models import AccountingPeriodClose, User
@@ -51,16 +52,17 @@ def list_closes(db: Session) -> list[dict]:
 
 
 def close_month(db: Session, user: User, month: str, note: str) -> dict:
-    first, next_first = month_bounds(month)
-    if next_first > clock.today():  # the month is over once the 1st of the next month has come
-        raise ApiError(409, "month_not_finished", "month_not_finished")
-    if db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == month).first():
-        raise ApiError(409, "period_already_closed", "This month is already closed.")
-    row = AccountingPeriodClose(month=month, closed_by=user.id, note=(note or "")[:255], summary=json.dumps(_summary(db, first, next_first)))
-    db.add(row)
-    log_audit(db, "PERIOD_CLOSED", "accounting_period", month, f"closed {month}", user=user)
-    db.commit()
-    return _out(row)
+    with WRITE_LOCK:  # one close at a time: the loser of a race gets period_already_closed, never a 500
+        first, next_first = month_bounds(month)
+        if next_first > clock.today():  # the month is over once the 1st of the next month has come
+            raise ApiError(409, "month_not_finished", "month_not_finished")
+        if db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == month).first():
+            raise ApiError(409, "period_already_closed", "This month is already closed.")
+        row = AccountingPeriodClose(month=month, closed_by=user.id, note=(note or "")[:255], summary=json.dumps(_summary(db, first, next_first)))
+        db.add(row)
+        log_audit(db, "PERIOD_CLOSED", "accounting_period", month, f"closed {month}", user=user)
+        db.commit()
+        return _out(row)
 
 
 def reopen_month(db: Session, user: User, month: str, reason: str) -> dict:

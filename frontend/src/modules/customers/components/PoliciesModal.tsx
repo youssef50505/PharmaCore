@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { formatDate, formatPct } from '@/shared/i18n/i18n';
 
 export interface Policy { id: number; customer_id: number; company_id: number; company_name_en: string; company_name_ar: string; member_no: string; coverage_pct: number | null; per_invoice_limit: number | null; valid_from: string | null; valid_to: string | null; is_active: boolean }
 interface Company { id: number; name_en: string; name_ar: string; default_coverage_pct: number; is_active: boolean }
@@ -11,7 +12,7 @@ const EMPTY = { company_id: '', member_no: '', coverage_pct: '', per_invoice_lim
 
 /** A customer's insurance policies. Everyone can read them; only the owner can add or change one. */
 export const PoliciesModal: React.FC<{ customer: { id: number; name_en?: string; name_ar?: string }; onClose: () => void }> = ({ customer, onClose }) => {
-  const { user, pick, money, notify } = useApp();
+  const { user, pick, money, notify, lang } = useApp();
   const guard = useSubmitGuard();
   const owner = !!user && ['admin', 'owner'].includes(user.role);
   const [policies, setPolicies] = useState<Policy[] | null>(null);
@@ -73,9 +74,9 @@ export const PoliciesModal: React.FC<{ customer: { id: number; name_en?: string;
               <tr key={p.id} className={p.is_active ? '' : 'opacity-60'}>
                 <td className="px-2 py-2 text-xs font-medium">{pick(p.company_name_en, p.company_name_ar || p.company_name_en)}</td>
                 <td className={td}>{p.member_no}</td>
-                <td className={td}>{p.coverage_pct == null ? pick('Company default', 'نسبة الشركة') : <bdi dir="ltr">{p.coverage_pct}%</bdi>}</td>
+                <td className={td}>{p.coverage_pct == null ? pick('Company default', 'نسبة الشركة') : <bdi dir="ltr">{formatPct(p.coverage_pct, lang)}</bdi>}</td>
                 <td className={td}>{p.per_invoice_limit == null ? '' : `${pick('Limit', 'الحد')} ${money(p.per_invoice_limit)}`}</td>
-                <td className={`${td} whitespace-nowrap`}>{p.valid_from || ''}{p.valid_to ? ` → ${p.valid_to}` : ''}</td>
+                <td className={`${td} whitespace-nowrap`}>{p.valid_from ? formatDate(p.valid_from, lang) : ''}{p.valid_to ? ` → ${formatDate(p.valid_to, lang)}` : ''}</td>
                 {owner && (
                   <td className="px-2 py-2 flex gap-1">
                     <button type="button" onClick={() => { setEditId(p.id); setForm({ company_id: String(p.company_id), member_no: p.member_no, coverage_pct: p.coverage_pct == null ? '' : String(p.coverage_pct), per_invoice_limit: p.per_invoice_limit == null ? '' : String(p.per_invoice_limit), valid_from: p.valid_from || '', valid_to: p.valid_to || '' }); }} className="px-2 py-1 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Edit', 'تعديل')}</button>
@@ -91,7 +92,7 @@ export const PoliciesModal: React.FC<{ customer: { id: number; name_en?: string;
             <label className="text-xs text-slate-600">{pick('Company', 'الشركة')}
               <select value={form.company_id} onChange={(e) => setForm({ ...form, company_id: e.target.value })} className={inp}>
                 <option value="">{pick('Choose...', 'اختار...')}</option>
-                {companies.filter((c) => c.is_active || String(c.id) === form.company_id).map((c) => <option key={c.id} value={c.id}>{pick(c.name_en, c.name_ar || c.name_en)} ({c.default_coverage_pct}%)</option>)}
+                {companies.filter((c) => c.is_active || String(c.id) === form.company_id).map((c) => <option key={c.id} value={c.id}>{pick(c.name_en, c.name_ar || c.name_en)} ({formatPct(c.default_coverage_pct, lang)})</option>)}
               </select></label>
             <label className="text-xs text-slate-600">{pick('Member no', 'رقم العضوية')}<input value={form.member_no} onChange={(e) => setForm({ ...form, member_no: e.target.value })} className={inp} /></label>
             <label className="text-xs text-slate-600">{pick('Own coverage % (blank = company default)', 'نسبة خاصة % (فاضي = نسبة الشركة)')}<input type="number" min={0} max={100} value={form.coverage_pct} onChange={(e) => setForm({ ...form, coverage_pct: e.target.value })} className={inp} /></label>
