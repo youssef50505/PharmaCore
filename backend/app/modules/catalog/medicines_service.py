@@ -6,7 +6,7 @@ import math
 from datetime import timedelta
 from typing import Optional
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -78,13 +78,25 @@ def list_medicines(
         q = q.filter(Medicine.dosage_form == dosage_form)
 
     load_batches = selectinload(Medicine.batches).joinedload(MedicineBatch.branch)
-    ordered = q.order_by(Medicine.name_en.asc(), Medicine.id.asc())
     if low_stock_only:
-        items = [serialize_medicine(m, branch_id) for m in ordered.options(load_batches).all()]
-        items = [i for i in items if i["is_low_stock"]]
-        total = len(items)
-        return _for_viewer(current_user, items[offset:offset + limit]), total
-
+        # Same rule as serialize_medicine (sellable quantity <= min_stock), decided in SQL so that only
+        # the requested page is loaded and serialized instead of the whole catalogue.
+        today = clock.today()
+        sellable = db.query(
+            MedicineBatch.medicine_id.label("mid"),
+            func.coalesce(func.sum(MedicineBatch.quantity), 0).label("qty"),
+        ).filter(
+            MedicineBatch.status == "active",
+            MedicineBatch.quantity > 0,
+            MedicineBatch.expiry_date > today,
+        )
+        if branch_id:
+            sellable = sellable.filter(MedicineBatch.branch_id == branch_id)
+        sellable = sellable.group_by(MedicineBatch.medicine_id).subquery()
+        q = q.outerjoin(sellable, sellable.c.mid == Medicine.id).filter(
+            func.coalesce(sellable.c.qty, 0) <= Medicine.min_stock
+        )
+    ordered = q.order_by(Medicine.name_en.asc(), Medicine.id.asc())
     total = q.order_by(None).count()
     rows = ordered.options(load_batches).limit(limit).offset(offset).all()
     return _for_viewer(current_user, [serialize_medicine(m, branch_id) for m in rows]), total
@@ -156,7 +168,7 @@ def _csv_cost_columns(show_cost: bool, row: list) -> list:
 
 
 def export_medicines_csv(db: Session, current_user: User) -> bytes:
-    meds = db.query(Medicine).options(joinedload(Medicine.batches)).order_by(Medicine.id.asc()).all()
+    meds = db.query(Medicine).order_by(Medicine.id.asc()).all()  # batches are not exported: no join needed
     buf = io.StringIO()
     writer = csv.writer(buf)
     show_cost = can_see_cost(current_user)
