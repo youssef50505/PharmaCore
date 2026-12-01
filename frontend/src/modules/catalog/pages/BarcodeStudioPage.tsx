@@ -16,6 +16,7 @@ export const BarcodeStudioPage: React.FC = () => {
   const [selected, setSelected] = useState<MedicineItem | null>(null);
   const [labelCopies, setLabelCopies] = useState(6);
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [loaded, setLoaded] = useState(false);
   const barcodeSvgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
@@ -23,6 +24,7 @@ export const BarcodeStudioPage: React.FC = () => {
     fetchAllMedicines<MedicineItem>('', { signal: ctl.signal })
       .then((list) => {
         setMedicines(list);
+        setLoaded(true);
         if (list.length > 0) setSelected(list[0]);
       })
       .catch((e: any) => { if (e?.name !== 'AbortError') notify(e?.message || 'Could not load medicines', 'error'); });
@@ -113,6 +115,12 @@ export const BarcodeStudioPage: React.FC = () => {
           ))}
         </select>
       </form>
+
+      {loaded && medicines.length === 0 && !selected && (
+        <div role="status" className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-500">
+          {lang === 'ar' ? 'لا توجد أدوية بعد. أضف دواء من صفحة الأدوية ليظهر باركوده هنا.' : 'No medicines yet. Add a medicine on the Medicines page to see its barcode here.'}
+        </div>
+      )}
 
       {selected && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
