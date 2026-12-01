@@ -226,7 +226,7 @@ def restart_drill(a) -> None:
                         if st == 200:
                             mix["returns"] += 1
                     step = "customer"
-                    st2, body2 = t.call("POST", "/api/customers", {"name_en": f"Drill {run_id}-{i}-{n}", "phone": f"0100{i:03d}{n:05d}"[:11], "address": "drill street"})
+                    st2, body2 = t.call("POST", "/api/customers", {"name_en": f"Drill {run_id}-{i}-{n}", "phone": f"01{i:02d}{n % 10_000_000:07d}", "address": "drill street"})
                     if st2 in (200, 201):
                         mix["customers"] += 1
                     st = st2 if st2 >= 500 else st
