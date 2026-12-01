@@ -233,6 +233,17 @@ class CreditPaidThenReturnedTests(unittest.TestCase):
         debt, _ = self.customer()
         self.assertAlmostEqual(30.0 - first_debt, debt, places=2)
 
+    def test_return_receipt_pdf_downloads(self):
+        sale = self.credit_sale()
+        total = float(sale["total_amount"])
+        self.pay(total - 10)
+        ret = self.return_all(sale)
+        r = self.c.get(f"/api/returns/{ret['id']}/receipt/pdf", headers=self.h)
+        self.assertEqual(200, r.status_code, r.text)
+        self.assertTrue(r.content.startswith(b"%PDF"))
+        r = self.c.get("/api/returns/999999/receipt/pdf", headers=self.h)
+        self.assertEqual(404, r.status_code)
+
     def door_sale(self):
         r = self.c.post("/api/sales", headers=self.h, json={"branch_id": 1, "payment_method": "cash", "amount_paid": 0,
                                                             "order_type": "delivery", "driver_id": self.driver_id,

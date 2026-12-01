@@ -505,6 +505,43 @@ def _sale_receipt_rows(sale) -> List[List[str]]:
     return rows
 
 
+def _return_receipt_rows(ret) -> List[List[str]]:
+    """The return receipt's table rows (the PDF builder and the tests share them)."""
+    rows = [
+        [
+            i.medicine.name_en if i.medicine else "",
+            i.unit or "box",
+            str(i.quantity),
+            f"{i.unit_price:.2f}",
+            f"{i.amount:.2f}",
+        ]
+        for i in ret.items
+    ]
+    rows.append(["", "", "", "Refund total", f"{ret.refund_amount:.2f} EGP"])
+    if getattr(ret, "company_part", None) and D(ret.company_part) > 0:
+        rows.append(["", "", "", "Insurer share", f"{D(ret.company_part):.2f}"])
+    if getattr(ret, "debt_part", None) is not None:
+        # paid-then-returned: the customer gets back what he actually paid; only the still-unpaid remainder
+        # cancelled debt, and the receipt shows both (NULL on older rows: their split is not known)
+        cancelled = D(ret.debt_part)
+        rows.append(["", "", "", "Refunded in cash", f"{D(ret.refund_amount) - D(ret.company_part or 0) - cancelled:.2f}"])
+        if cancelled > 0:
+            rows.append(["", "", "", "Debt cancelled", f"{cancelled:.2f}"])
+    return rows
+
+
+def build_return_receipt_pdf(ret, settings: dict[str, str]) -> bytes:
+    pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
+    headers = ["Medicine", "Unit", "Qty", "Price (EGP)", "Amount (EGP)"]
+    rows = _return_receipt_rows(ret)
+    invoice = ret.sale.invoice_number if ret.sale else ""
+    subtitle = (
+        f"Return: RET-{ret.id:05d} | Invoice: {invoice} | Date: {ret.created_at.strftime('%Y-%m-%d %H:%M')} | "
+        f"Refund: {(ret.refund_method or 'cash').upper()}"
+    )
+    return build_pdf_report(f"{pharmacy_name} — Return Receipt", subtitle, headers, rows)
+
+
 def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
     pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
     headers = ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"]

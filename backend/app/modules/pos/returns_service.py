@@ -619,6 +619,23 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         return _serialize_return(ret)
 
 
+def download_return_receipt_pdf(return_id: int, db: Session, current_user: User):
+    ret = (db.query(SaleReturn).options(joinedload(SaleReturn.sale), joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
+           .filter(SaleReturn.id == return_id).first())
+    if not ret:
+        raise ApiError(404, "return_not_found", "Return not found.")
+    if not in_own_branch(current_user, ret.branch_id):
+        raise ApiError(404, "return_not_found", "Return not found.")  # another branch's receipt is not visible to staff
+    from fastapi import Response
+    from app.shared.services import build_return_receipt_pdf, get_settings_dict
+    pdf_bytes = build_return_receipt_pdf(ret, get_settings_dict(db))
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=RET-{ret.id:05d}.pdf"},
+    )
+
+
 def list_returns(db: Session, current_user: User, sale_id: Optional[int], limit: int) -> list:
     q = db.query(SaleReturn).options(joinedload(SaleReturn.sale), joinedload(SaleReturn.user), joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
     if sale_id:

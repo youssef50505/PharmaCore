@@ -66,6 +66,7 @@ EXACT: dict[str, str] = {
     "This recall is already closed.": "السحب ده مقفول بالفعل.",
     # controlled-drug register and dispensing (controlled_service.py)
     "Sale not found.": "عملية البيع مش موجودة.",
+    "Return not found.": "المرتجع مش موجود.",
     "This medicine is not marked as a controlled drug.": "الدواء ده مش مسجل كمادة خاضعة للرقابة.",
     "This medicine is not on that sale.": "الدواء ده مش موجود في عملية البيع دي.",
     "The prescription details for this sale and medicine are already recorded.":

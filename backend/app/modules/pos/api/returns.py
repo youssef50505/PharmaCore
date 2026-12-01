@@ -35,6 +35,15 @@ def create_return_invoice(
     return returns_service.create_return_invoice(db, current_user, payload, idempotency_key_header)
 
 
+@router.get("/api/returns/{return_id}/receipt/pdf")
+def download_return_receipt_pdf(
+    return_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(RETURN_ROLES)),
+):
+    return returns_service.download_return_receipt_pdf(return_id=return_id, db=db, current_user=current_user)
+
+
 @router.get("/api/returns")
 def list_returns(
     sale_id: Optional[int] = Query(default=None),
