@@ -20,6 +20,7 @@ import { MedicineItem } from '@/shared/types';
 import { MedImage, shrinkImage } from '@/shared/ui/MedImage';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { localIsoDate } from '@/shared/i18n/localDate';
+import { countErrorText, parseCount, parseMoney } from '@/shared/lib/countInput';
 import { CatalogImportPage } from '@/modules/catalog/pages/CatalogImportPage';
 import { PriceHistoryList } from '@/modules/catalog/components/PriceHistoryList';
 import { ScanBox } from '../components/ScanBox';
@@ -64,15 +65,15 @@ export const MedicinesPage: React.FC = () => {
     dosage_form: 'Tablet',
     strength: '',
     package_size: '',
-    strips_per_box: 1,
-    tablets_per_strip: 1,
-    purchase_price: 0,
-    selling_price: 0,
-    min_stock: 15,
+    strips_per_box: '1',
+    tablets_per_strip: '1',
+    purchase_price: '0',
+    selling_price: '0',
+    min_stock: '15',
     storage_requirements: 'Room temp (<25°C)',
     requires_prescription: false,
     controlled_class: '',
-    initial_quantity: 20,
+    initial_quantity: '20',
     batch_number: '',
     expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
   });
@@ -81,8 +82,8 @@ export const MedicinesPage: React.FC = () => {
     branch_id: selectedBranchId || branches[0]?.id || 1,
     batch_number: '',
     expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
-    quantity: 30,
-    purchase_price: 0,
+    quantity: '30',
+    purchase_price: '0',
   });
 
   // Paged list: the first page loads on every filter change, "load more" appends the next one.
@@ -155,15 +156,15 @@ export const MedicinesPage: React.FC = () => {
       dosage_form: 'Tablet',
       strength: '',
       package_size: '',
-    strips_per_box: 1,
-    tablets_per_strip: 1,
-      purchase_price: 50,
-      selling_price: 70,
-      min_stock: 15,
+    strips_per_box: '1',
+    tablets_per_strip: '1',
+      purchase_price: '50',
+      selling_price: '70',
+      min_stock: '15',
       storage_requirements: 'Room temp (<25°C)',
       requires_prescription: false,
       controlled_class: '',
-      initial_quantity: 25,
+      initial_quantity: '25',
       batch_number: `B${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`,
       expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
     });
@@ -184,15 +185,15 @@ export const MedicinesPage: React.FC = () => {
       dosage_form: m.dosage_form,
       strength: m.strength,
       package_size: m.package_size,
-      strips_per_box: m.strips_per_box || 1,
-      tablets_per_strip: m.tablets_per_strip || 1,
-      purchase_price: m.purchase_price,
-      selling_price: m.selling_price,
-      min_stock: m.min_stock,
+      strips_per_box: String(m.strips_per_box || 1),
+      tablets_per_strip: String(m.tablets_per_strip || 1),
+      purchase_price: String(m.purchase_price),
+      selling_price: String(m.selling_price),
+      min_stock: String(m.min_stock),
       storage_requirements: m.storage_requirements,
       requires_prescription: m.requires_prescription,
       controlled_class: m.controlled_class || '',
-      initial_quantity: 0,
+      initial_quantity: '0',
       batch_number: '',
       expiry_date: '',
     });
@@ -201,6 +202,20 @@ export const MedicinesPage: React.FC = () => {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    // the fields are plain text so an Arabic keyboard works; parse what was typed here
+    const spb = parseCount(form.strips_per_box);
+    const tps = parseCount(form.tablets_per_strip);
+    const mst = parseCount(form.min_stock);
+    const qty0 = parseCount(form.initial_quantity);
+    const pp = parseMoney(form.purchase_price);
+    const sp = parseMoney(form.selling_price);
+    const countBad = [spb, tps, mst, qty0].find((r) => 'error' in r);
+    if (countBad && 'error' in countBad) { notify(countErrorText(countBad.error, pick), 'error'); return; }
+    if (pp === null || sp === null) { notify(pick('Type the price in digits, like 12.50.', 'اكتب السعر بالأرقام، زي 12.50.'), 'error'); return; }
+    const stripsPerBox = (('value' in spb ? spb.value : 0)) || 1;
+    const tabletsPerStrip = (('value' in tps ? tps.value : 0)) || 1;
+    const minStock = 'value' in mst ? mst.value : 0;
+    const initialQty = 'value' in qty0 ? qty0.value : 0;
     return guard(async () => {
     try {
       let savedId: number | null = null;
@@ -219,11 +234,11 @@ export const MedicinesPage: React.FC = () => {
             dosage_form: form.dosage_form,
             strength: form.strength,
             package_size: form.package_size,
-            strips_per_box: Number(form.strips_per_box) || 1,
-            tablets_per_strip: Number(form.tablets_per_strip) || 1,
-            purchase_price: Number(form.purchase_price),
-            selling_price: Number(form.selling_price),
-            min_stock: Number(form.min_stock),
+            strips_per_box: stripsPerBox,
+            tablets_per_strip: tabletsPerStrip,
+            purchase_price: pp,
+            selling_price: sp,
+            min_stock: minStock,
             storage_requirements: form.storage_requirements,
             requires_prescription: form.requires_prescription,
             controlled_class: form.controlled_class,
@@ -235,11 +250,11 @@ export const MedicinesPage: React.FC = () => {
           method: 'POST',
           body: JSON.stringify({
             ...form,
-            strips_per_box: Number(form.strips_per_box) || 1,
-            tablets_per_strip: Number(form.tablets_per_strip) || 1,
-            purchase_price: Number(form.purchase_price),
-            selling_price: Number(form.selling_price),
-            min_stock: Number(form.min_stock),
+            strips_per_box: stripsPerBox,
+            tablets_per_strip: tabletsPerStrip,
+            purchase_price: pp,
+            selling_price: sp,
+            min_stock: minStock,
             initial_quantity: Number(form.initial_quantity),
             branch_id: selectedBranchId || branches[0]?.id || 1,
             expiry_date: form.expiry_date || null,
@@ -267,6 +282,12 @@ export const MedicinesPage: React.FC = () => {
   const handleAddBatch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!batchMed) return;
+    const bq = parseCount(batchForm.quantity);
+    const bp = parseMoney(batchForm.purchase_price);
+    if ('error' in bq) { notify(countErrorText(bq.error, pick), 'error'); return; }
+    if ('value' in bq && bq.value < 1) { notify(pick('The quantity must be at least 1.', 'الكمية لازم تكون 1 على الأقل.'), 'error'); return; }
+    if (bp === null) { notify(pick('Type the price in digits, like 12.50.', 'اكتب السعر بالأرقام، زي 12.50.'), 'error'); return; }
+    const batchQty = 'value' in bq ? bq.value : 0;
     return guard(async () => {
     try {
       await apiRequest('/api/medicines/batches', {
@@ -276,8 +297,8 @@ export const MedicinesPage: React.FC = () => {
           branch_id: Number(batchForm.branch_id),
           batch_number: batchForm.batch_number,
           expiry_date: batchForm.expiry_date,
-          quantity: Number(batchForm.quantity),
-          purchase_price: Number(batchForm.purchase_price),
+          quantity: batchQty,
+          purchase_price: bp,
         }),
       });
       notify(lang === 'ar' ? 'تمت إضافة التشغيلة الجديدة' : 'New batch added to inventory');
@@ -509,8 +530,8 @@ export const MedicinesPage: React.FC = () => {
                                 branch_id: selectedBranchId || branches[0]?.id || 1,
                                 batch_number: `B${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`,
                                 expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
-                                quantity: 30,
-                                purchase_price: m.purchase_price,
+                                quantity: '30',
+                                purchase_price: String(m.purchase_price),
                               });
                             }}
                             title={pick('Add Batch', 'إضافة تشغيلة')}
@@ -724,23 +745,23 @@ export const MedicinesPage: React.FC = () => {
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'عدد الأشرطة في العلبة' : 'Strips per box'}</label>
-                <input type="number" min={1} value={form.strips_per_box} onChange={(e) => setForm({ ...form, strips_per_box: num(e) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <input type="text" inputMode="numeric" dir="ltr" value={form.strips_per_box} onChange={(e) => setForm({ ...form, strips_per_box: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'عدد الأقراص في الشريط (أو في العلبة لو شريط واحد)' : 'Tablets per strip (per box if 1 strip)'}</label>
-                <input type="number" min={1} value={form.tablets_per_strip} onChange={(e) => setForm({ ...form, tablets_per_strip: num(e) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <input type="text" inputMode="numeric" dir="ltr" value={form.tablets_per_strip} onChange={(e) => setForm({ ...form, tablets_per_strip: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Purchase Price (EGP) *', 'سعر الشراء (ج.م) *')}</label>
-                <input type="number" step="0.01" required value={form.purchase_price} onChange={(e) => setForm({ ...form, purchase_price: num(e) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <input type="text" inputMode="decimal" dir="ltr" required value={form.purchase_price} onChange={(e) => setForm({ ...form, purchase_price: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Selling Price (EGP) *', 'سعر البيع (ج.م) *')}</label>
-                <input type="number" step="0.01" required value={form.selling_price} onChange={(e) => setForm({ ...form, selling_price: num(e) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <input type="text" inputMode="decimal" dir="ltr" required value={form.selling_price} onChange={(e) => setForm({ ...form, selling_price: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Min Stock Threshold', 'حد المخزون الأدنى')}</label>
-                <input type="number" value={form.min_stock} onChange={(e) => setForm({ ...form, min_stock: num(e) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <input type="text" inputMode="numeric" dir="ltr" value={form.min_stock} onChange={(e) => setForm({ ...form, min_stock: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Storage Requirements', 'ظروف التخزين')}</label>
@@ -769,7 +790,7 @@ export const MedicinesPage: React.FC = () => {
                   </div>
                   <div>
                     <label className="text-xs font-semibold text-slate-600">{pick('Opening Qty', 'الكمية الافتتاحية')}</label>
-                    <input type="number" min={0} value={form.initial_quantity} onChange={(e) => setForm({ ...form, initial_quantity: num(e) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                    <input type="text" inputMode="numeric" dir="ltr" value={form.initial_quantity} onChange={(e) => setForm({ ...form, initial_quantity: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
                   </div>
                   <div>
                     <label className="text-xs font-semibold text-slate-600">{pick('Batch Number', 'رقم التشغيلة')}</label>
@@ -819,11 +840,11 @@ export const MedicinesPage: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-600">{pick('Quantity *', 'الكمية *')}</label>
-                  <input required type="number" min={1} value={batchForm.quantity} onChange={(e) => setBatchForm({ ...batchForm, quantity: num(e) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                  <input required type="text" inputMode="numeric" dir="ltr" value={batchForm.quantity} onChange={(e) => setBatchForm({ ...batchForm, quantity: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-600">{pick('Unit Cost (EGP)', 'سعر الوحدة (ج.م)')}</label>
-                  <input required type="number" step="0.01" value={batchForm.purchase_price} onChange={(e) => setBatchForm({ ...batchForm, purchase_price: num(e) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                  <input required type="text" inputMode="decimal" dir="ltr" value={batchForm.purchase_price} onChange={(e) => setBatchForm({ ...batchForm, purchase_price: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
                 </div>
               </div>
               <div className="flex justify-end gap-2 pt-3">

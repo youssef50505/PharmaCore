@@ -45,7 +45,11 @@ describe('MedicinesPage writes', () => {
     await user.click(screen.getAllByRole('button', { name: /إضافة|جديد/ })[0]);
     const form = document.querySelector('form') as HTMLFormElement;
     const req = Array.from(form.querySelectorAll('input[required]')) as HTMLInputElement[];
-    req.forEach((i) => { if (i.type === 'text' || !i.type) fireEvent.change(i, { target: { value: 'x' } }); });
+    req.forEach((i) => {
+      // numeric fields parse at submit: give them real digits, names any text
+      if (i.inputMode === 'decimal' || i.inputMode === 'numeric') fireEvent.change(i, { target: { value: '1' } });
+      else if (i.type === 'text' || !i.type) fireEvent.change(i, { target: { value: 'x' } });
+    });
     fireEvent.submit(form);
     fireEvent.submit(form);
     await new Promise((r) => setTimeout(r, 120));
