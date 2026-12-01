@@ -289,7 +289,15 @@ def check_export_access(report_type: str, user: User) -> None:
         raise ApiError(403, "report_forbidden", "Permission denied.")
 
 
+def check_branch(db: Session, branch_id: Optional[int]) -> None:
+    """An unknown branch id is a 400, not an empty report that looks like a quiet branch. 0 and negative ids are
+    unknown too (they used to fall through `if branch_id:` and silently report every branch)."""
+    if branch_id is not None and not db.query(Branch.id).filter(Branch.id == branch_id).first():
+        raise ApiError(400, "branch_invalid", "Branch not found.")
+
+
 def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date], user_id: Optional[int], db: Session, current_user: User):
+    check_branch(db, branch_id)
     start, end = report_period(30, date_from, date_to)
     q = db.query(Sale).filter(
         Sale.created_at >= datetime.combine(start, datetime.min.time()),
@@ -382,6 +390,7 @@ def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], d
 
 
 def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date], all_time: bool, db: Session, current_user: User):
+    check_branch(db, branch_id)
     has_period = date_from is not None or date_to is not None or not all_time
     d_start = d_end = period_start = period_end = None
     if has_period:
@@ -517,6 +526,7 @@ def expiry_by_branch(db: Session, current_user: User):
 
 def export_report(report_type: str, fmt: str, branch_id: Optional[int], month: Optional[str], date_from: Optional[date], date_to: Optional[date], lang: str, db: Session, current_user: User, _guard: None):
     check_export_access(report_type, current_user)
+    check_branch(db, branch_id)
     ar = lang == "ar"
     req = ExportRequest(db=db, user=current_user, ar=ar, branch_id=branch_id, month=month, date_from=date_from, date_to=date_to)
     title, subtitle, sheet = finish_sheet(build_sheet(report_type, req), report_type, ar)
