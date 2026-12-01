@@ -2,7 +2,7 @@
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Request
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -51,18 +51,20 @@ def create_expense(
 def update_expense(
     expense_id: int,
     payload: ExpenseCreate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("finance")),
     if_match: Optional[str] = Header(default=None),
 ):
-    return svc.update_expense(db, current_user, expense_id, payload, if_match)
+    return svc.update_expense(db, current_user, expense_id, payload, if_match, request)
 
 
 @router.delete("/api/finance/expenses/{expense_id}")
 def delete_expense(
     expense_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("finance")),
     if_match: Optional[str] = Header(default=None),
 ):
-    return svc.delete_expense(db, current_user, expense_id, if_match)
+    return svc.delete_expense(db, current_user, expense_id, if_match, request)
