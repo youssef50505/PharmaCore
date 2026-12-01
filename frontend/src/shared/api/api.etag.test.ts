@@ -74,6 +74,7 @@ describe('If-Match from the version the screen last loaded', () => {
     ['medicines', '/api/medicines'],
     ['suppliers', '/api/suppliers'],
     ['customers', '/api/customers'],
+    ['insurance companies', '/api/insurance/companies'],
   ])('learns %s tags from the list and sends them on PUT', async (_n, base) => {
     stub({ [`GET ${base}`]: () => json(200, [{ id: 3, etag: '"t3"' }]) });
     await apiRequest(base);

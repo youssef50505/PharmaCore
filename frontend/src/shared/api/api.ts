@@ -31,6 +31,7 @@ const ETAG_SOURCES: { list: RegExp; rows: (d: any) => any; item: (id: number | s
   { list: /^\/api\/medicines$/, rows: (d) => d, item: (id) => `/api/medicines/${id}` },
   { list: /^\/api\/suppliers$/, rows: (d) => d, item: (id) => `/api/suppliers/${id}` },
   { list: /^\/api\/customers$/, rows: (d) => d, item: (id) => `/api/customers/${id}` },
+  { list: /^\/api\/insurance\/companies$/, rows: (d) => d, item: (id) => `/api/insurance/companies/${id}` },
   { list: /^\/api\/finance\/summary$/, rows: (d) => d?.expenses, item: (id) => `/api/finance/expenses/${id}` },
 ];
 function rememberEtags(path: string, data: any) {
