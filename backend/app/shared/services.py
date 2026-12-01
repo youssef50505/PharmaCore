@@ -470,9 +470,8 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
     return buf.getvalue()
 
 
-def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
-    pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
-    headers = ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"]
+def _sale_receipt_rows(sale) -> List[List[str]]:
+    """The receipt's table rows (the PDF builder and the tests share them)."""
     rows = [
         [
             it.medicine_name_en,
@@ -496,7 +495,20 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
         rows.append(["", "", "", "Customer paid / Change", f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
     else:
         rows.append(["", "", "", "Paid / Change", f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
+    if sale.status == "refunded" and getattr(sale, "refund_debt_cancelled", None) is not None:
+        # a paid-then-refunded customer gets his money back; only the still-unpaid remainder cancelled debt,
+        # and the receipt shows both (NULL on older rows: their split is not known)
+        cancelled = D(sale.refund_debt_cancelled)
+        rows.append(["", "", "", "Refunded in cash", f"{D(sale.total_amount) - cancelled:.2f}"])
+        if cancelled > 0:
+            rows.append(["", "", "", "Debt cancelled", f"{cancelled:.2f}"])
+    return rows
 
+
+def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
+    pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
+    headers = ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"]
+    rows = _sale_receipt_rows(sale)
     subtitle = (
         f"Invoice: {sale.invoice_number} | Date: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
         f"Payment: {sale.payment_method.upper()} | Status: {sale.status.upper()}"
