@@ -33,9 +33,9 @@ describe('POSReturnModal (POS-UI-09)', () => {
   it('clamps the return quantity to what is left and shows the refund share', async () => {
     setup();
     const user = userEvent.setup();
-    const q = screen.getByRole('spinbutton');
+    const q = screen.getByDisplayValue('0'); // text input now: an Arabic keyboard types ٣, a number box drops it
     await user.clear(q);
     await user.type(q, '9');
-    expect(q).toHaveValue(2);
+    expect(q).toHaveValue('2');
   });
 });
