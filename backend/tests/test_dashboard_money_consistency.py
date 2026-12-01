@@ -10,6 +10,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_dashmoney_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'rx.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import Branch, Sale, SaleReturn, Shift, User  # noqa: E402
 from app.modules.analytics.dashboard_service import dashboard_data, my_sales_dashboard, shift_results  # noqa: E402
@@ -24,7 +26,7 @@ class DashboardMoneyConsistencyTests(unittest.TestCase):
         seed_database(self.db)
         self.u = self.db.query(User).filter(User.username == "admin").first()
         self.br = self.db.query(Branch).order_by(Branch.id).first()
-        day = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        day = clock.now().replace(hour=0, minute=0, second=0, microsecond=0)
         old = day - timedelta(days=30)
         # park the seeded history a month back so only this test's rows are today
         self.db.query(Sale).update({"created_at": old})
