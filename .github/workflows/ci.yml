@@ -178,7 +178,12 @@ jobs:
         env:
           PHARMACORE_E2E_NO_SANDBOX: "1"
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgbm1 libasound2t64 libgtk-3-0t64 libnss3
+          for attempt in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgbm1 libasound2t64 libgtk-3-0t64 libnss3; then break; fi
+            echo "apt attempt $attempt failed; retrying in 20s"
+            sleep 20
+          done
+          sudo apt-get install -y -qq xvfb libgbm1 libasound2t64 libgtk-3-0t64 libnss3
           xvfb-run -a node e2e/resilience.spec.mjs
       - name: Full 20-screen Electron e2e (xvfb)
         working-directory: desktop
@@ -204,8 +209,18 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
-      - run: npx playwright install --with-deps chromium
+      # apt flakes on the Ubuntu archive ("Could not wait for server fd") take this step down;
+      # retry like the compose build does.
+      - name: Install Playwright browsers (retry on apt flakes)
         working-directory: frontend
+        run: |
+          for attempt in 1 2 3; do
+            if npx playwright install --with-deps chromium; then exit 0; fi
+            echo "playwright install attempt $attempt failed; retrying in 20s"
+            sleep 20
+          done
+          echo "playwright install failed after 3 attempts"
+          exit 1
       # The visual baselines are the pages as seeded. Run the screenshots first, on a fresh demo
       # database, so the specs that sell, refund and correct things cannot change what they show.
       - name: Visual screenshots (fresh demo database)
