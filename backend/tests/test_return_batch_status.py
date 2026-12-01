@@ -10,6 +10,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_retbatch_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'retbatch.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
@@ -30,7 +32,7 @@ class ReturnBatchStatusTests(unittest.TestCase):
             db.query(Shift).delete()
             med = db.query(Medicine).filter(Medicine.requires_prescription == False).first()  # noqa: E712
             cls.med_id = med.id
-            far = date.today() + timedelta(days=300)
+            far = clock.today() + timedelta(days=300)
             cls.batches = {}
             for status in ("disposed", "returned", "active"):
                 b = MedicineBatch(medicine_id=med.id, branch_id=1, batch_number=f"RB-{status}", quantity=0,
