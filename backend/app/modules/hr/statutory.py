@@ -77,10 +77,12 @@ def progressive_tax(taxable: Decimal, brackets: list[tuple[Optional[Decimal], De
     return money_round(tax)
 
 
-def statutory_deductions(s: dict, gross: Decimal) -> dict:
+def statutory_deductions(s: dict, gross: Decimal, insured_salary=None) -> dict:
     """One employee's month: insurance on the banded base, income tax on gross - exempt - employee insurance.
-    The employer share is reported for visibility; it is not deducted from the employee."""
-    base = insurance_base(gross, s)
+    The employer share is reported for visibility; it is not deducted from the employee.
+    When the employee has an insured salary set, insurance is charged on it (still banded) instead of the
+    real gross; an explicit 0 means no insurance for this employee. Income tax always uses the real gross."""
+    base = insurance_base(D(str(insured_salary)) if insured_salary is not None else gross, s)
     ins_emp = money_round(base * s["ins_employee_pct"] / HUNDRED)
     ins_er = money_round(base * s["ins_employer_pct"] / HUNDRED)
     taxable = max(ZERO, gross - s["tax_exempt"] - ins_emp)

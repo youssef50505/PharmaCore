@@ -43,7 +43,7 @@ class StatutoryTests(unittest.TestCase):
         finally:
             db.close()
         cls.c = TestClient(app)
-        cls.h = login_headers(cls.c, {"admin": ("admin", "admin123")})
+        cls.h = login_headers(cls.c, {"admin": ("admin", "admin123"), "shift": ("shift", "shift123")})
 
     @classmethod
     def tearDownClass(cls):
@@ -136,6 +136,68 @@ class StatutoryTests(unittest.TestCase):
         self.assertEqual(head[10:14], ("Advance deduction", "Insurance", "Income tax", "Net pay"))
         self.assertEqual(rows[1][10:14], (200.0, 385.0, 41.5, 2873.5))
         self.assertEqual(rows[-1][13], 2873.5)  # total row net
+
+    def test_insured_salary_math(self):
+        s = {"ins_employee_pct": D("11"), "ins_employer_pct": D("12"), "ins_floor": D("0"), "ins_ceiling": D("0"),
+             "tax_exempt": D("0"), "tax_brackets": [(None, D("10"))]}
+        d = statutory_deductions(s, D("9000"), D("3000"))  # insured on 3000, taxed on the real 9000
+        self.assertEqual(d["insurance_base"], D("3000"))
+        self.assertEqual(d["insurance_employee"], D("330.00"))
+        self.assertEqual(d["insurance_employer"], D("360.00"))
+        self.assertEqual(d["taxable_income"], D("8670.00"))  # 9000 - 330
+        banded = statutory_deductions({**s, "ins_ceiling": D("2000")}, D("9000"), D("3000"))
+        self.assertEqual(banded["insurance_base"], D("2000"))  # the band still applies to the insured salary
+        out = statutory_deductions(s, D("9000"), D("0"))  # explicit 0: no insurance, tax on the full gross
+        self.assertEqual((out["insurance_base"], out["insurance_employee"]), (D("0"), D("0")))
+        self.assertEqual(out["taxable_income"], D("9000"))
+        gross = statutory_deductions(s, D("9000"))  # unset: the real gross, exactly like phase 1
+        self.assertEqual(gross["insurance_base"], D("9000"))
+
+    def test_insured_salary_api_is_owner_only_and_feeds_the_report(self):
+        self.c.put("/api/settings", json={"settings": RATES}, headers=self.h["admin"])
+        # a shift manager cannot set it, on create or on update
+        r = self.c.put(f"/api/users/{self.cashier}", json={"insured_salary": 3000}, headers=self.h["shift"])
+        self.assertEqual(r.status_code, 403, r.text)
+        r = self.c.post("/api/users", json={"username": "tempins", "password": "tempins123", "full_name_en": "T", "full_name_ar": "ت",
+                                            "insured_salary": 3000}, headers=self.h["shift"])
+        self.assertEqual(r.status_code, 403, r.text)
+        # the owner sets it; it shows in the staff list for the owner only
+        r = self.c.put(f"/api/users/{self.cashier}", json={"insured_salary": 3000}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.addCleanup(lambda: self.c.put(f"/api/users/{self.cashier}", json={"insured_salary": None}, headers=self.h["admin"]))
+        rows = self.c.get("/api/users", headers=self.h["admin"]).json()
+        self.assertEqual(next(x for x in rows if x["id"] == self.cashier)["insured_salary"], 3000.0)
+        r = self.c.get("/api/attendance/report?month=2025-08", headers=self.h["admin"])
+        row = next(e for e in r.json()["employees"] if e["user_id"] == self.cashier)
+        self.assertEqual(row["insurance_employee"], 330.0)  # 11% of the insured 3000, not of the real gross
+        self.assertEqual(row["insurance_employer"], 360.0)
+        gross = row["total_pay"] + row["bonus_amount"]
+        tax = round(max(0.0, gross - 330.0 - 1000) * 0.10, 2)  # real gross - employee insurance - 1000 at 0%
+        self.assertEqual(row["income_tax"], tax)  # income tax still on the real gross, not the insured salary
+        # clearing it (explicit null) falls back to the real gross
+        r = self.c.put(f"/api/users/{self.cashier}", json={"insured_salary": None}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.c.get("/api/attendance/report?month=2025-08", headers=self.h["admin"])
+        row = next(e for e in r.json()["employees"] if e["user_id"] == self.cashier)
+        self.assertEqual(row["insurance_employee"], round(gross * 0.11, 2))
+
+    def test_run_status_surfaces_the_employer_share_without_booking_an_expense(self):
+        db = SessionLocal()
+        try:
+            admin = db.query(User).filter(User.username == "admin").first()
+            snap = [{"user_id": admin.id, "name_en": "A", "name_ar": "أ", "total_pay": 3000, "bonus_amount": 0,
+                     "advance_deduction": 0, "insurance_employee": 330, "insurance_employer": 360, "income_tax": 167,
+                     "branch_id": admin.branch_id}]
+            with mock.patch.object(payroll_run, "locked_snapshot", return_value=snap):
+                out = payroll_run.run_status(db, "2026-02")
+            self.assertEqual(out["insurance_employer_total"], 360.0)
+            snap2 = [{"user_id": admin.id, "name_en": "A", "name_ar": "أ", "total_pay": 1000, "bonus_amount": 0,
+                      "advance_deduction": 0, "branch_id": admin.branch_id}]  # frozen before statutory fields
+            with mock.patch.object(payroll_run, "locked_snapshot", return_value=snap2):
+                out2 = payroll_run.run_status(db, "2026-02")
+            self.assertEqual(out2["insurance_employer_total"], 0.0)
+        finally:
+            db.close()
 
 
 if __name__ == "__main__":

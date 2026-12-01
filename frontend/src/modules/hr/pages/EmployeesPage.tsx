@@ -500,6 +500,20 @@ export const EmployeesPage: React.FC = () => {
                               }}
                               className="w-20 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
                             />
+                            <input
+                              type="text" inputMode="decimal"
+                              aria-label={`${ar ? 'المرتب التأميني' : 'Insured salary'} ${u.username}`}
+                              defaultValue={u.insured_salary ?? ''}
+                              placeholder={ar ? 'التأميني' : 'Insured'}
+                              title={ar ? 'المرتب الذي تُحسب عليه التأمينات (فاضي = المرتب الفعلي، صفر = بلا تأمينات)' : 'Salary social insurance is charged on (empty = actual salary, 0 = no insurance)'}
+                              onBlur={(e) => {
+                                const raw = digitsToAscii(e.target.value.trim());
+                                if (raw !== '' && !/^\d+(\.\d+)?$/.test(raw)) { e.target.value = String(u.insured_salary ?? ''); notify(countErrorText('invalid', pick), 'error'); return; }
+                                const v = raw === '' ? null : Number(raw);
+                                if (v !== (u.insured_salary ?? null)) update(u, { insured_salary: v }, ar ? 'تم تحديث المرتب التأميني' : 'Insured salary updated');
+                              }}
+                              className="w-20 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
+                            />
                           </div>
                         </td>
                       )}

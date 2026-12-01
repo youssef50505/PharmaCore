@@ -25,14 +25,16 @@ from app.shared.services import D, money_float
 router = APIRouter()
 
 
-EMPLOYMENT_FIELDS = ("hire_date", "termination_date", "contract_type", "contract_end_date", "contract_notes")
+EMPLOYMENT_FIELDS = ("hire_date", "termination_date", "contract_type", "contract_end_date", "contract_notes", "insured_salary")
 
 
 def employment_view(u: User, viewer: User) -> dict:
     """Hire/termination dates and contract terms are owner-only; everyone else gets empty values."""
     if not is_owner(viewer):
-        return {"hire_date": None, "termination_date": None, "contract_type": "", "contract_end_date": None, "contract_notes": ""}
+        return {"hire_date": None, "termination_date": None, "contract_type": "", "contract_end_date": None, "contract_notes": "",
+                "insured_salary": None}
     return {
+        "insured_salary": money_float(D(u.insured_salary)) if u.insured_salary is not None else None,
         "hire_date": u.hire_date.isoformat() if u.hire_date else None,
         "termination_date": u.termination_date.isoformat() if u.termination_date else None,
         "contract_type": u.contract_type or "",
@@ -119,6 +121,8 @@ def create_user(
             raise ApiError(403, "branch_forbidden", "تقدر تنشئ موظفين في فرعك فقط.")
         if payload.salary:
             raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد المرتب.")
+        if payload.insured_salary is not None:
+            raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد المرتب.")
         if payload.role in ("admin", "owner"):
             raise ApiError(403, "owner_only", "فقط المالك يقدر ينشئ حساب مالك.")
         if branch_id is not None and branch_id != current_user.branch_id:
@@ -137,6 +141,7 @@ def create_user(
         role=payload.role,
         branch_id=branch_id,
         salary=money_float(D(payload.salary)),
+        insured_salary=money_float(D(payload.insured_salary)) if payload.insured_salary is not None else None,
         shift_schedule=payload.shift_schedule,
         weekly_off=payload.weekly_off,
     )
@@ -172,7 +177,7 @@ def salary_history(
 
 _USER_EDITABLE = ("full_name_en", "full_name_ar", "email", "phone", "role", "branch_id", "salary", "shift_schedule", "weekly_off",
                   "overtime_limit_hours", "overtime_multiplier", "is_active", "hire_date", "termination_date", "contract_type",
-                  "contract_end_date", "contract_notes")
+                  "contract_end_date", "contract_notes", "insured_salary")
 
 
 def user_etag(u: User) -> str:

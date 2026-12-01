@@ -59,6 +59,9 @@ class User(Base):
     role = Column(String(30), nullable=False, default="pharmacist")
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True)
     salary = Column(Money, default=0.0)
+    # Payroll (owner-only): the monthly salary social insurance is charged on when it differs from the
+    # real salary. NULL = insurance on the real gross; an explicit 0 = no insurance for this employee.
+    insured_salary = Column(Money, nullable=True)
     shift_schedule = Column(String(120), default="Morning (09:00 - 17:00)")
     # Weekly day off per employee (day name, e.g. "Friday"; comma-separated names allowed). Default Friday.
     weekly_off = Column(String(120), default="Friday")
