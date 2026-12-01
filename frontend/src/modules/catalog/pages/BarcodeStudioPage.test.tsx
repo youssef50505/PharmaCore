@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { BarcodeStudioPage } from '@/modules/catalog/pages/BarcodeStudioPage';
@@ -13,20 +13,55 @@ function setup(medsStatus = 200, med: Record<string, unknown> = MED, list: unkno
   localStorage.clear();
   localStorage.setItem('pharmacore_token', 'tok');
   localStorage.setItem('pharmacore_lang', 'ar');
-  vi.stubGlobal('fetch', vi.fn((url: string) => {
+  const fetchMock = vi.fn((url: string) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
     if (url.includes('/api/medicines/barcode/')) return Promise.resolve(url.endsWith('/6221234567890') ? json(200, med) : json(404, { detail: 'No medicine found matching this barcode.' }));
     if (url.includes('/api/medicines')) return Promise.resolve(json(medsStatus, medsStatus === 200 ? list : { detail: 'Medicines are unavailable' }));
     return Promise.resolve(json(200, []));
-  }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
   render(<AppProvider><BarcodeStudioPage /></AppProvider>);
+  return fetchMock;
+}
+
+// The picker searches the server (debounced); pick the بنادول result to select a medicine.
+async function searchAndPick(user: ReturnType<typeof userEvent.setup>) {
+  const picker = await screen.findByPlaceholderText(/ابحث بالاسم أو الكود/);
+  await user.type(picker, 'pan');
+  const result = await screen.findByRole('button', { name: /بنادول/ });
+  await user.click(result);
 }
 
 describe('BarcodeStudioPage', () => {
   beforeEach(() => vi.unstubAllGlobals());
 
+  it('does not load the medicine catalogue on mount', async () => {
+    const fetchMock = setup();
+    // Mount settles (auth/me resolves); the page must not touch the medicines list endpoint by itself.
+    await screen.findByPlaceholderText(/ابحث بالاسم أو الكود/);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled(), { timeout: 1000 });
+    expect(fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/api/medicines'))).toEqual([]);
+  });
+
+  it('searches the server with a bounded page as you type', async () => {
+    const fetchMock = setup();
+    const user = userEvent.setup();
+    await searchAndPick(user);
+    const listCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/api/medicines?'));
+    expect(listCalls.length).toBeGreaterThan(0);
+    for (const url of listCalls) {
+      const params = new URL(url, 'http://x').searchParams;
+      expect(params.get('search')).toBe('pan');
+      expect(Number(params.get('limit'))).toBeLessThanOrEqual(100);
+    }
+    // The picked medicine drives the barcode card.
+    expect(await screen.findByText('١٢')).toBeInTheDocument();
+  });
+
   it('shows the quantity and expiry in Arabic digits', async () => {
     setup();
+    const user = userEvent.setup();
+    await searchAndPick(user);
     expect(await screen.findByText('١٢')).toBeInTheDocument();
     expect(screen.getAllByText(/٢٠٢٧/).length).toBeGreaterThan(0);
   });
@@ -34,18 +69,24 @@ describe('BarcodeStudioPage', () => {
   it('keeps the label sheet valid when the copies field is cleared', async () => {
     setup();
     const user = userEvent.setup();
+    await searchAndPick(user);
     const copies = await screen.findByLabelText('عدد الملصقات');
     await user.clear(copies);
     expect(document.querySelectorAll('.print-area > div')).toHaveLength(1);
   });
 
-  it('tells the user when the medicine list fails to load', async () => {
+  it('tells the user when the medicine search fails', async () => {
     setup(500);
+    const user = userEvent.setup();
+    const picker = await screen.findByPlaceholderText(/ابحث بالاسم أو الكود/);
+    await user.type(picker, 'pan');
     expect(await screen.findByText(/Medicines are unavailable/)).toBeInTheDocument();
   });
 
   it('writes the label expiry in Arabic digits in the Arabic UI', async () => {
     setup();
+    const user = userEvent.setup();
+    await searchAndPick(user);
     await screen.findByLabelText('عدد الملصقات');
     const labels = Array.from(document.querySelectorAll('.print-area > div'));
     expect(labels.length).toBeGreaterThan(0);
@@ -58,13 +99,47 @@ describe('BarcodeStudioPage', () => {
   it('finds the medicine when a 2D GS1 pack code is scanned', async () => {
     setup(200, { ...MED, id: 4, name_en: 'Scanned', name_ar: 'ممسوح' });
     const user = userEvent.setup();
+    await searchAndPick(user);
     await screen.findByLabelText('عدد الملصقات');
     await user.type(screen.getByPlaceholderText(/امسح/), '(01)06221234567890(17)270331(10)B1{Enter}');
     expect(await screen.findByRole('heading', { name: 'ممسوح' })).toBeInTheDocument();
   });
 
-  it('shows an empty state when the catalogue has no medicines', async () => {
+  it('guides the user when a search matches no medicines', async () => {
     setup(200, MED, []);
-    expect(await screen.findByText(/لا توجد أدوية/)).toBeInTheDocument();
+    const user = userEvent.setup();
+    const picker = await screen.findByPlaceholderText(/ابحث بالاسم أو الكود/);
+    await user.type(picker, 'pan');
+    expect(await screen.findByText(/لا توجد نتائج مطابقة/)).toBeInTheDocument();
+  });
+
+  it('never shows an English-only error in the Arabic UI when the search fails', async () => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/medicines')) return Promise.reject(new Error());
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><BarcodeStudioPage /></AppProvider>);
+    const user = userEvent.setup();
+    const picker = await screen.findByPlaceholderText(/ابحث بالاسم أو الكود/);
+    await user.type(picker, 'pan');
+    // network-down path: the shared client already speaks Arabic; the page's own last-resort fallback does too
+    expect(await screen.findByText(/مشكلة في الاتصال بالسيرفر|تعذر البحث عن الأدوية/)).toBeInTheDocument();
+    expect(screen.queryByText(/Could not search medicines/)).not.toBeInTheDocument();
+  });
+
+  it('does not look anything up when Enter is pressed in the picker with an empty scan field', async () => {
+    const fetchMock = setup();
+    const user = userEvent.setup();
+    const picker = await screen.findByPlaceholderText(/ابحث بالاسم أو الكود/);
+    await user.type(picker, 'pan');
+    await screen.findByRole('button', { name: /بنادول/ });
+    await user.type(picker, '{Enter}');
+    const lookupCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/api/medicines/barcode/'));
+    expect(lookupCalls).toEqual([]);
+    expect(screen.queryByText(/No medicine found/)).not.toBeInTheDocument();
   });
 });
