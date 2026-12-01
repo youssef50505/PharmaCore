@@ -244,6 +244,22 @@ class CreditPaidThenReturnedTests(unittest.TestCase):
         r = self.c.get("/api/returns/999999/receipt/pdf", headers=self.h)
         self.assertEqual(404, r.status_code)
 
+    def test_no_invoice_return_receipt_pdf_downloads(self):
+        # a stand-alone return (no invoice link) has a receipt too: empty invoice number, no split rows
+        self.credit_sale()  # branch sales bound the no-invoice allowance
+        with SessionLocal() as db:
+            from app.models import MedicineBatch
+            bid = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == self.med_id,
+                                                 MedicineBatch.branch_id == 1, MedicineBatch.status == "active").first().id
+        r = self.c.post("/api/returns", headers=self.h,
+                        json={"items": [{"medicine_id": self.med_id, "quantity": 1, "batch_id": bid}],
+                              "refund_method": "cash", "reason": "customer came back without the invoice"})
+        self.assertEqual(200, r.status_code, r.text)
+        self.assertIsNone(r.json()["sale_id"])
+        r = self.c.get(f"/api/returns/{r.json()['id']}/receipt/pdf", headers=self.h)
+        self.assertEqual(200, r.status_code, r.text)
+        self.assertTrue(r.content.startswith(b"%PDF"))
+
     def door_sale(self):
         r = self.c.post("/api/sales", headers=self.h, json={"branch_id": 1, "payment_method": "cash", "amount_paid": 0,
                                                             "order_type": "delivery", "driver_id": self.driver_id,
