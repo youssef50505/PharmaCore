@@ -78,6 +78,14 @@ async def lifespan(app: FastAPI):
         for p_ in problems:
             logger.error("CONFIG ERROR: %s", p_)
         raise RuntimeError("Refusing to start (PHARMACORE_STRICT_CONFIG=1): " + " | ".join(problems))
+    if not IS_SQLITE:
+        from anyio import to_thread
+        from app.core.database import engine_options, worker_thread_budget
+
+        o = engine_options(False)
+        limiter = to_thread.current_default_thread_limiter()
+        limiter.total_tokens = min(int(limiter.total_tokens), worker_thread_budget(o["pool_size"], o["max_overflow"]))
+        logger.info("request threads capped at %d (pool %d + %d overflow) so the pool cannot deadlock", limiter.total_tokens, o["pool_size"], o["max_overflow"])
     await run_in_threadpool(wait_for_database, engine)  # PostgreSQL still booting: wait, do not exit
     with bootstrap_lock(engine):  # N uvicorn workers boot at once: take turns (LAN multi-POS server)
         Base.metadata.create_all(bind=engine)
