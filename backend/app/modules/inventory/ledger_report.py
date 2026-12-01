@@ -93,5 +93,6 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
     return {
         "date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
         "total": len(out), "rows": out[offset:offset + limit],
-        "totals": {k: sum(e[k] for e in out) for k in ["opening"] + list(KINDS) + ["other", "closing"]},
+        "totals": {k: sum(e[k] for e in out) for k in ["opening"] + list(KINDS) + ["other", "closing"]}
+                   | ({"on_hand_now": sum(e.get("on_hand_now", 0) for e in out)} if date_to >= today else {}),
     }
