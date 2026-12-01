@@ -186,3 +186,18 @@ class PurchaseHuntTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_07_partial_po_due_date_runs_from_the_first_receipt(self):
+        """Ordered 60 days ago, first goods received today: Net 30 means it is not overdue yet."""
+        sid = self.mk_supplier()  # Net 30
+        po_id = self.mk_po(sid, qty=100, cost=10.0)
+        self.receive(po_id, 10, batch="HAG7")
+        db = SessionLocal()
+        try:
+            p = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+            p.order_date = clock.today() - timedelta(days=60)
+            db.commit()
+        finally:
+            db.close()
+        e = next(x for x in self.call("admin", "GET", "/api/purchases/payables-aging").json()["suppliers"] if x["supplier_id"] == sid)
+        self.assertEqual((e["balance_due"], e["overdue_total"], e["buckets"]["current"]), (100.0, 0.0, 100.0))
