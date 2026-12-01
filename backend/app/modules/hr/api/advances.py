@@ -86,6 +86,12 @@ def create_advance(payload: AdvanceCreate, request: Request, db: Session = Depen
         raise ApiError(422, "advance_installments_too_many", "Too many installments for this amount (each must be at least 0.01).")
     with WRITE_LOCK:
         pg_serialize(db, f"advance:{current_user.id}:{emp.id}")
+        # installments land in payroll months; a locked month's pay must not move (payroll-month-lock rule 4)
+        first = f"{payload.advance_date.year:04d}-{payload.advance_date.month:02d}"
+        periods = [first]
+        for _ in range(payload.installments - 1):
+            periods.append(_next_period(periods[-1]))
+        assert_months_open(db, periods)
         # A double-click or a retry within a few seconds returns the advance the first request made.
         dup = (db.query(EmployeeAdvance)
                .filter(EmployeeAdvance.user_id == emp.id, EmployeeAdvance.amount == money_float(total), EmployeeAdvance.advance_date == payload.advance_date,
