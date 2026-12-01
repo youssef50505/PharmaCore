@@ -3,6 +3,7 @@ import { Users } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum } from '@/shared/i18n/i18n';
+import { formatHoursMin, formatTime } from '@/shared/i18n/dateFormat';
 
 interface OnNowItem {
   user_id: number;
@@ -16,9 +17,6 @@ interface OnNowItem {
 }
 interface OnNowData { mode: boolean; count: number; on_now: OnNowItem[]; server_time: string }
 
-const fmtTime = (v: string, ar: boolean) => new Date(v).toLocaleTimeString(ar ? 'ar-EG' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
-const toAr = (s: string) => s.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
-const fmtMin = (m: number, ar: boolean) => { const v = `${Math.floor(m / 60)}${ar ? 'س' : 'h'} ${String(m % 60).padStart(2, '0')}${ar ? 'د' : 'm'}`; return ar ? toAr(v) : v; };
 
 /** Live "who is working now" list for the owner / shift manager. Refreshes every 30 seconds. */
 export const OnNowPanel: React.FC = () => {
@@ -60,12 +58,12 @@ export const OnNowPanel: React.FC = () => {
                 <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${p.idle_minutes != null && p.idle_minutes >= 5 ? 'bg-amber-400' : 'bg-emerald-500'}`} aria-hidden />
                 <div className="min-w-0">
                   <div className="font-semibold truncate">{ar ? p.name_ar || p.name_en : p.name_en}</div>
-                  <div className="text-[11px] text-slate-500">{t(`role_${p.role}`)} • {ar ? 'من' : 'since'} {fmtTime(p.started_at, ar)}</div>
+                  <div className="text-[11px] text-slate-500">{t(`role_${p.role}`)} • {ar ? 'من' : 'since'} {formatTime(p.started_at, lang)}</div>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 {p.source === 'manual' && <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px]">{ar ? 'حضور يدوي' : 'manual check-in'}</span>}
-                <span className="font-bold tabular-nums">{fmtMin(p.minutes_so_far, ar)}</span>
+                <span className="font-bold tabular-nums">{formatHoursMin(p.minutes_so_far / 60, lang)}</span>
               </div>
             </li>
           ))}

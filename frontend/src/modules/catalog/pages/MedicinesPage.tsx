@@ -603,7 +603,7 @@ export const MedicinesPage: React.FC = () => {
           <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-sm text-slate-600" data-testid="medicines-pager">
             <span>
               {lang === 'ar'
-                ? `عرض ${medicines.length.toLocaleString('ar-EG')} من ${Math.max(total, medicines.length).toLocaleString('ar-EG')}`
+                ? `عرض ${formatNum(medicines.length, lang)} من ${formatNum(Math.max(total, medicines.length), lang)}`
                 : `Showing ${medicines.length} of ${Math.max(total, medicines.length)}`}
             </span>
             {medicines.length < total && (
