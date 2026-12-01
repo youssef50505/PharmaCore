@@ -470,6 +470,10 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
     The page query selects only the columns the page shows (no ORM entities, no per-row lazy
     loads). `counts` always describe the whole filtered set, not just the requested page."""
     today = clock.today()
+    # Cost follows the same rule as medicines and supplier quotes: roles that sell without
+    # seeing costs (assistant, cashier, delivery) get the batch list without its money, even
+    # when the owner granted them this page. The see_profit grant still wins.
+    show_cost = can_see_cost(current_user)
     # an opened box leaves loose tablets with quantity 0: they still expire, so they stay on the page
     flt = [or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0)]
     if branch_id:
@@ -538,22 +542,22 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
             "expiry_date": expiry.isoformat(),
             "days_left": days_left,
             "quantity": qty,
-            "cost_value": money_float(_expiry_cost(qty, loose, tpb, price)),
             "status": "expired" if (days_left <= 0 and status == "active") else status,
         }
+        if show_cost:
+            rec["cost_value"] = money_float(_expiry_cost(qty, loose, tpb, price))
         buckets[_expiry_bucket_key(expiry, status, today)].append(rec)
 
-    return {
-        "counts": {
-            "expired": counts["expired"],
-            "critical_30": counts["critical_30"],
-            "warning_90": counts["warning_90"],
-            "safe": counts["safe"],
-            "expired_value": money_float(expired_value),
-            "near_expiry_value": money_float(near_expiry_value),
-        },
-        "buckets": buckets,
+    result_counts = {
+        "expired": counts["expired"],
+        "critical_30": counts["critical_30"],
+        "warning_90": counts["warning_90"],
+        "safe": counts["safe"],
     }
+    if show_cost:
+        result_counts["expired_value"] = money_float(expired_value)
+        result_counts["near_expiry_value"] = money_float(near_expiry_value)
+    return {"counts": result_counts, "buckets": buckets}
 
 
 def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, current_user: User):
