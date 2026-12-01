@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
-import { formatNum } from '@/shared/i18n/i18n';
+import { formatNum, formatPct } from '@/shared/i18n/i18n';
 import { useApp } from '@/shared/state/AppContext';
 
 interface Row {
@@ -57,7 +57,7 @@ export const ExpiryDiscountsPanel: React.FC = () => {
                   <td className={td}>{formatNum(r.avg_daily_sales, lang, 2)}</td>
                   <td className={`${td} font-bold text-amber-700`}>{formatNum(r.units_at_risk, lang)}</td>
                   <td className={td}>{money(r.selling_price)}</td>
-                  <td className={`${td} font-bold`}><bdi dir="ltr">{r.suggested_discount_pct}%</bdi></td>
+                  <td className={`${td} font-bold`}><bdi dir="ltr">{formatPct(r.suggested_discount_pct, lang)}</bdi></td>
                   <td className={`${td} font-bold text-emerald-700`}>{money(r.suggested_price)}</td>
                 </tr>
               ))}
