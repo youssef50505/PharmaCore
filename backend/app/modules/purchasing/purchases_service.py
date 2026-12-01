@@ -49,6 +49,14 @@ def po_received_value(po, items=None) -> Decimal:
     return sum((money_round(D(i.quantity_received) * D(i.unit_cost)) for i in items), Decimal("0"))
 
 
+def po_owed_value(po, items=None) -> Decimal:
+    """What the pharmacy owes on a PO whose goods have been received: the received value PLUS the
+    supplier invoice's VAT (issue 242: unit costs are net of tax, and the tax lands in full on the
+    first receipt - every caller only handles received/partial POs, so the first receipt has happened)."""
+    tax = D(po.tax_amount) if po.tax_amount else Decimal("0")
+    return po_received_value(po, items) + tax
+
+
 def compute_payables_aging(db: Session) -> list:
     """Per-supplier payable buckets by due date (receipt date + payment terms).
     On-account payments are allocated to the oldest open POs first (FIFO)."""
@@ -91,7 +99,7 @@ def compute_payables_aging(db: Session) -> list:
         owed_by_po = {}
         remaining = bal
         for p in sorted(pos, key=lambda x: (x.order_date or today, x.id), reverse=True):
-            po_outstanding = max(po_received_value(p) - D(p.paid_amount), Decimal("0"))
+            po_outstanding = max(po_owed_value(p) - D(p.paid_amount), Decimal("0"))
             owed = min(po_outstanding, remaining) if remaining > Decimal("0") else Decimal("0")
             owed_by_po[p.id] = owed
             remaining -= owed
@@ -200,6 +208,7 @@ def list_purchase_orders(
             "approval_status": po.approval_status or "approved",
             "total_amount": po.total_amount,
             "paid_amount": po.paid_amount,
+            "tax_amount": money_float(D(po.tax_amount)) if po.tax_amount is not None else None,
             "order_date": po.order_date.isoformat() if po.order_date else None,
             "expected_date": po.expected_date.isoformat() if po.expected_date else None,
             "received_date": po.received_date.isoformat() if po.received_date else None,
@@ -252,6 +261,9 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
         po_number = f"PO-{clock.today().year}-{seq_val:04d}"
         # price the order at the same 2-decimal cost that is stored on each line and owed on receipt
         total = money_float(sum((D(i.quantity_ordered) * money_round(D(i.unit_cost)) for i in payload.items), Decimal("0")))
+        tax = money_round(D(payload.tax_amount)) if payload.tax_amount is not None else None
+        if tax is not None and tax > D(total):
+            raise ApiError(400, "po_tax_exceeds_total", "الضريبة لا يمكن أن تكون أكبر من إجمالي أمر الشراء. (Tax cannot exceed the order total.)")
         needs = approval_needed(db, total, current_user)
 
         po = PurchaseOrder(
@@ -262,6 +274,7 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
             approval_status=needs,
             total_amount=total,
             paid_amount=0.0,
+            tax_amount=money_float(tax) if tax is not None else None,
             order_date=clock.today(),
             expected_date=payload.expected_date or (clock.today() + timedelta(days=3)),
             notes=payload.notes,
@@ -474,7 +487,8 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         # the first receipt day wins: payables aging runs the payment terms from the first delivery (a later partial
         # must not push an older debt out of overdue) and the ledger books "goods received" on it. A partial PO
         # used to keep no receipt date and fell back to its order date.
-        if po.received_date is None:
+        first_receipt = po.received_date is None
+        if first_receipt:
             po.received_date = today
 
         credit_used = Decimal("0")
@@ -482,7 +496,10 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         # the one read under the lock, or a payment/return on another worker is silently overwritten
         sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().populate_existing().first()
         if sup:
-            sup.balance_due = money_float(D(sup.balance_due) + received_total_value)
+            # the supplier is owed the goods PLUS the invoice's VAT; the tax lands with the first receipt,
+            # the same day the ledger books it (issue 242)
+            tax_due = D(po.tax_amount) if first_receipt and po.tax_amount else Decimal("0")
+            sup.balance_due = money_float(D(sup.balance_due) + received_total_value + tax_due)
             credit_used = use_credit_for_balance(db, sup)
 
         log_audit(

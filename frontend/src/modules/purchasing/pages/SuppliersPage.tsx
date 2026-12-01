@@ -50,6 +50,7 @@ export const SuppliersPage: React.FC = () => {
     supplier_id: '',
     branch_id: (selectedBranchId || branches[0]?.id || 1) as number,
     notes: '',
+    tax_amount: '',
     items: [{ medicine_id: '', quantity_ordered: '20', unit_cost: '50' }],
   };
   const [poForm, setPoForm] = useState(blankPoForm);
@@ -230,12 +231,16 @@ export const SuppliersPage: React.FC = () => {
           if (c === null || c < 0) { notify(pick('Type the unit cost.', 'اكتب التكلفة.'), 'error'); return; }
           cleanItems.push({ medicine_id: Number(i.medicine_id), quantity_ordered: q.value, unit_cost: c });
         }
+        const taxRaw = poForm.tax_amount.trim();
+        const tax = taxRaw === '' ? null : parseMoney(taxRaw);
+        if (taxRaw !== '' && (tax === null || tax < 0)) { notify(pick('Type the invoice VAT.', 'اكتب ضريبة الفاتورة.'), 'error'); return; }
         await apiRequest('/api/purchases', {
           method: 'POST',
           body: JSON.stringify({
             supplier_id: Number(poForm.supplier_id),
             branch_id: Number(poForm.branch_id),
             notes: poForm.notes,
+            ...(tax !== null ? { tax_amount: tax } : {}),  // input VAT from the supplier invoice; unit costs are net of it
             items: cleanItems,
           }),
         });
@@ -503,6 +508,9 @@ export const SuppliersPage: React.FC = () => {
                   <div className="text-end">
                     <div className="text-sm whitespace-nowrap font-extrabold text-slate-900">{money(po.total_amount)}</div>
                     <div className="text-[11px] whitespace-nowrap text-slate-400">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(po.paid_amount)}</div>
+                    {po.tax_amount != null && (
+                      <div className="text-[11px] whitespace-nowrap text-slate-400">{lang === 'ar' ? 'ضريبة' : 'VAT'}: {money(po.tax_amount)}</div>
+                    )}
                   </div>
                   {po.approval_status === 'awaiting_approval' && po.status !== 'cancelled' && user?.role === 'admin' && (
                     <button
@@ -793,6 +801,8 @@ export const SuppliersPage: React.FC = () => {
                   {lang === 'ar' ? '+ إضافة صنف آخر' : '+ Add another item'}
                 </button>
               </div>
+              <input aria-label={lang === 'ar' ? 'ضريبة الفاتورة' : 'Invoice VAT'} placeholder={lang === 'ar' ? 'ضريبة القيمة المضافة على الفاتورة (اختياري، الأسعار بدونها)' : 'Invoice VAT (optional; prices are net of it)'}
+                type="text" inputMode="decimal" value={poForm.tax_amount} onChange={(e) => setPoForm({ ...poForm, tax_amount: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <input aria-label={lang === 'ar' ? 'ملاحظات الأمر' : 'Order Notes'} placeholder={lang === 'ar' ? 'ملاحظات الأمر' : 'Order Notes'} value={poForm.notes} onChange={(e) => setPoForm({ ...poForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setPoModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>

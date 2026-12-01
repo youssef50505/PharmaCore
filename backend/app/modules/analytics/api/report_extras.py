@@ -20,7 +20,7 @@ from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
-from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, User
+from app.models import Branch, Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, User
 from app.core.permissions import can_see_profit, effective_roles
 from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float
@@ -134,8 +134,10 @@ def vat_report(
     current_user: User = Depends(get_current_user),
 ):
     """Output VAT of a month for the tax return: taxable sales (net of tax), tax collected, tax given back on refunds
-    (on the refund day, accounting.py) and the net tax due, with one row per day. Input VAT on purchases is not recorded
-    by the system, so `input_vat_recorded` is false and the net is output VAT only."""
+    (on the refund day, accounting.py) and the net tax due, with one row per day. Input VAT is the owner-entered tax on
+    purchase orders received in the month (issue 242): `input_vat_recorded` says whether any was entered, `input_vat`
+    is the total (booked like the ledger - capped at each order's received value) and `net_vat_payable` nets it against
+    the output. `net_tax_due` stays the output-only figure it always was, so existing consumers are unchanged."""
     _owner(current_user)
     check_branch(db, branch_id)
     first, last, label = _month_bounds(month)
@@ -152,13 +154,24 @@ def vat_report(
         days.append({"date": d.isoformat(), "taxable_sales": money_float(dt["sales_total"] - dt["sales_tax"]),
                      "tax_collected": money_float(dt["sales_tax"]), "tax_refunded": money_float(dt["refund_tax"]),
                      "net_tax": money_float(dt["tax"])})
+    # input VAT: same source and day rule as the ledger's "Goods received" entry (finance/ledger.py)
+    input_vat = Decimal("0")
+    pq = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(("received", "partial")))
+    if branch_id:
+        pq = pq.filter(PurchaseOrder.branch_id == branch_id)
+    for po in pq.all():
+        day = po.received_date or po.order_date
+        if day and first <= day <= last and po.tax_amount:
+            input_vat += D(po.tax_amount)
+    days_total = money_float(input_vat)
     return {
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
         "taxable_sales": money_float(t["sales_total"] - t["sales_tax"]),
         "refunded_sales": money_float(t["refund_total"] - t["refund_tax"]),
         "net_taxable_sales": money_float(t["revenue"]),
         "tax_collected": money_float(t["sales_tax"]), "tax_refunded": money_float(t["refund_tax"]),
-        "net_tax_due": money_float(t["tax"]), "input_vat_recorded": False, "days": days,
+        "net_tax_due": money_float(t["tax"]), "input_vat_recorded": input_vat > 0, "input_vat": days_total,
+        "net_vat_payable": money_float(t["tax"] - input_vat), "days": days,
     }
 
 
