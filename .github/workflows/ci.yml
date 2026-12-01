@@ -77,12 +77,21 @@ jobs:
         run: |
           pip install ruff==0.17.6
           ruff check .
-      # One process for the whole suite. tests/conftest.py binds one throwaway database, resets the backup
-      # folder, the login throttle and the export limiter before every module, so files do not leak into each other.
-      # This also saves ~200 interpreter and app start-ups compared with the old one-process-per-file loop.
-      - name: Backend tests (one pytest process, isolated per module by tests/conftest.py)
+      # Two pytest processes in parallel on the same runner, each on its own throwaway database
+      # (tests/conftest.py isolates per module, so interleaved halves of the suite do not interfere).
+      # One job per Python version keeps the required check names stable; the in-runner split roughly
+      # halves the wall time at zero extra runner minutes.
+      - name: Backend tests (two parallel half-suites, isolated per module by tests/conftest.py)
         working-directory: backend
-        run: python -m pytest tests -q --durations=10
+        run: |
+          set -e
+          ls tests/test_*.py | sort | awk 'NR%2==1' > /tmp/shard_a.txt
+          ls tests/test_*.py | sort | awk 'NR%2==0' > /tmp/shard_b.txt
+          python -m pytest $(cat /tmp/shard_a.txt) -q --durations=10 > /tmp/shard_a.log 2>&1 & pa=$!
+          python -m pytest $(cat /tmp/shard_b.txt) -q --durations=10 > /tmp/shard_b.log 2>&1 & pb=$!
+          rc=0; wait $pa || rc=1; wait $pb || rc=1
+          cat /tmp/shard_a.log; cat /tmp/shard_b.log
+          exit $rc
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -209,6 +218,12 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
+      # The browser binary (~180 MB) survives across runs; only a cache miss pays the download.
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
       # apt flakes on the Ubuntu archive ("Could not wait for server fd") take this step down;
       # retry like the compose build does.
       - name: Install Playwright browsers (retry on apt flakes)
@@ -266,13 +281,23 @@ jobs:
             backend/requirements-dev.txt
       # This job runs pytest, so it needs the test dependencies too (pytest is not in requirements.txt).
       - run: pip install -r backend/requirements-dev.txt
-      - name: Create scratch database for the test suite
-        run: PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -c "CREATE DATABASE pharmacore_suite"
-      - name: Full backend suite on PostgreSQL (PHARMACORE_TEST_PG)
+      - name: Create scratch databases for the test suite (one per parallel shard)
+        run: PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -c "CREATE DATABASE pharmacore_suite_a" -c "CREATE DATABASE pharmacore_suite_b"
+      # Same suite, two processes in parallel against two scratch databases: the wall time of this job
+      # (the slowest in CI) roughly halves while the coverage stays the whole suite on PostgreSQL.
+      - name: Full backend suite on PostgreSQL (two parallel shards, PHARMACORE_TEST_PG)
         working-directory: backend
-        env:
-          PHARMACORE_TEST_PG: postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite
-        run: python -m pytest tests -q
+        run: |
+          set -e
+          ls tests/test_*.py | sort | awk 'NR%2==1' > /tmp/pg_shard_a.txt
+          ls tests/test_*.py | sort | awk 'NR%2==0' > /tmp/pg_shard_b.txt
+          PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_a \
+            python -m pytest $(cat /tmp/pg_shard_a.txt) -q > /tmp/pg_shard_a.log 2>&1 & pa=$!
+          PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_b \
+            python -m pytest $(cat /tmp/pg_shard_b.txt) -q > /tmp/pg_shard_b.log 2>&1 & pb=$!
+          rc=0; wait $pa || rc=1; wait $pb || rc=1
+          cat /tmp/pg_shard_a.log; cat /tmp/pg_shard_b.log
+          exit $rc
       - name: Alembic upgrade head on PostgreSQL (fresh database, then a populated one with a bad row)
         working-directory: backend
         env:
