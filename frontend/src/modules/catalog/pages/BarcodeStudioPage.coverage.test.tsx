@@ -40,6 +40,14 @@ function setup() {
 const lookupCalls = () => fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/api/medicines/barcode/'));
 const labels = () => document.querySelectorAll('.print-area > div');
 
+// The picker searches the server (debounced); pick a result to select a medicine.
+async function searchAndPick(user: ReturnType<typeof userEvent.setup>, term: string, name: RegExp) {
+  const picker = await screen.findByPlaceholderText(/Search by name or code/);
+  await user.type(picker, term);
+  const result = await screen.findByRole('button', { name });
+  await user.click(result);
+}
+
 describe('BarcodeStudioPage coverage', () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
@@ -48,14 +56,18 @@ describe('BarcodeStudioPage coverage', () => {
 
   it('encodes the QR payload with id, barcode, name, price, nearest batch and expiry', async () => {
     setup();
+    const user = userEvent.setup();
+    await searchAndPick(user, 'pan', /Panadol/);
     await waitFor(() => expect(qrPayloads.length).toBeGreaterThan(0));
-    expect(JSON.parse(qrPayloads[0])).toEqual({
+    expect(JSON.parse(qrPayloads[qrPayloads.length - 1])).toEqual({
       id: 3, barcode: '6221234567890', name: 'Panadol', price_egp: 25, batch: 'B1', exp: '2027-03-15',
     });
   });
 
   it('clamps the label copies between 1 and 24', async () => {
     setup();
+    const user = userEvent.setup();
+    await searchAndPick(user, 'pan', /Panadol/);
     const copies = await screen.findByLabelText('Label copies');
     fireEvent.change(copies, { target: { value: '99' } });
     expect(labels()).toHaveLength(24);
@@ -67,6 +79,8 @@ describe('BarcodeStudioPage coverage', () => {
 
   it('prints every label barcode in an LTR-isolated box with Western digits', async () => {
     setup();
+    const user = userEvent.setup();
+    await searchAndPick(user, 'pan', /Panadol/);
     await screen.findByLabelText('Label copies');
     const boxes = document.querySelectorAll('.print-area [dir="ltr"]');
     expect(boxes.length).toBe(labels().length);
@@ -95,6 +109,8 @@ describe('BarcodeStudioPage coverage', () => {
   it('shows the server message and keeps the current medicine when the barcode is unknown', async () => {
     setup();
     const user = userEvent.setup();
+    await searchAndPick(user, 'pan', /Panadol/);
+    await screen.findByRole('heading', { name: 'Panadol' });
     await user.type(await screen.findByPlaceholderText(/Scan or enter barcode/), '000{Enter}');
     expect(await screen.findByText(/No medicine found matching this barcode/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Panadol' })).toBeInTheDocument();
@@ -107,11 +123,10 @@ describe('BarcodeStudioPage coverage', () => {
     expect(lookupCalls()).toHaveLength(0);
   });
 
-  it('switches the studio to the medicine picked in the dropdown', async () => {
+  it('switches the studio to the medicine picked from the search results', async () => {
     setup();
     const user = userEvent.setup();
-    const select = await screen.findByLabelText('Select medicine');
-    await user.selectOptions(select, '4');
+    await searchAndPick(user, 'aug', /Augmentin/);
     expect(await screen.findByRole('heading', { name: 'Augmentin' })).toBeInTheDocument();
     await waitFor(() => expect(JSON.parse(qrPayloads[qrPayloads.length - 1]).barcode).toBe('6229990000011'));
   });

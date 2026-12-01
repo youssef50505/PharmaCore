@@ -3,7 +3,7 @@ import { printPage } from '@/shared/lib/print';
 import JsBarcode from 'jsbarcode/src/JsBarcode.js';
 import QRCode from 'qrcode';
 import { ScanBarcode, Printer, ShoppingCart, Search } from 'lucide-react';
-import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
+import { apiRequest } from '@/shared/api/api';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
 import { useApp } from '@/shared/state/AppContext';
@@ -11,25 +11,33 @@ import { MedicineItem } from '@/shared/types';
 
 export const BarcodeStudioPage: React.FC = () => {
   const { lang, pick, money, notify, setPage, setPosQuickBarcode } = useApp();
-  const [medicines, setMedicines] = useState<MedicineItem[]>([]);
+  const [pickerQuery, setPickerQuery] = useState('');
+  const [pickerResults, setPickerResults] = useState<MedicineItem[]>([]);
+  const [searchedTerm, setSearchedTerm] = useState('');
   const [scanInput, setScanInput] = useState('');
   const [selected, setSelected] = useState<MedicineItem | null>(null);
   const [labelCopies, setLabelCopies] = useState(6);
   const [qrDataUrl, setQrDataUrl] = useState('');
-  const [loaded, setLoaded] = useState(false);
   const barcodeSvgRef = useRef<SVGSVGElement>(null);
 
+  // The picker searches the server (debounced, bounded page) instead of preloading the whole
+  // catalogue: a 1200-medicine pharmacy used to pay 3 paged requests and 1200 <option> nodes on mount.
   useEffect(() => {
+    const term = pickerQuery.trim();
+    if (!term) {
+      setPickerResults([]);
+      setSearchedTerm('');
+      return;
+    }
     const ctl = new AbortController();
-    fetchAllMedicines<MedicineItem>('', { signal: ctl.signal })
-      .then((list) => {
-        setMedicines(list);
-        setLoaded(true);
-        if (list.length > 0) setSelected(list[0]);
-      })
-      .catch((e: any) => { if (e?.name !== 'AbortError') notify(e?.message || 'Could not load medicines', 'error'); });
-    return () => ctl.abort();
-  }, []);
+    const timer = setTimeout(() => {
+      const qs = new URLSearchParams({ search: term, limit: '20' });
+      apiRequest<MedicineItem[]>(`/api/medicines?${qs.toString()}`, { signal: ctl.signal })
+        .then((list) => { setPickerResults(Array.isArray(list) ? list : []); setSearchedTerm(term); })
+        .catch((e: any) => { if (e?.name !== 'AbortError') notify(e?.message || 'Could not search medicines', 'error'); });
+    }, 300);
+    return () => { clearTimeout(timer); ctl.abort(); };
+  }, [pickerQuery]);
 
   useEffect(() => {
     if (!selected) return;
@@ -102,23 +110,44 @@ export const BarcodeStudioPage: React.FC = () => {
           <Search className="w-4 h-4" />
           {lang === 'ar' ? 'بحث بالباركود' : 'Lookup Barcode'}
         </button>
-        <select
-          aria-label={lang === 'ar' ? 'اختر الدواء' : 'Select medicine'}
-          value={selected?.id ?? ''}
-          onChange={(e) => setSelected(medicines.find((m) => m.id === Number(e.target.value)) || null)}
-          className="px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-        >
-          {medicines.map((m) => (
-            <option key={m.id} value={m.id}>
-              {pick(m.name_en, m.name_ar)} ({m.barcode})
-            </option>
-          ))}
-        </select>
+        <div className="relative flex-1 min-w-[240px]">
+          <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            value={pickerQuery}
+            onChange={(e) => setPickerQuery(e.target.value)}
+            placeholder={lang === 'ar' ? 'ابحث بالاسم أو الكود لاختيار دواء...' : 'Search by name or code to pick a medicine...'}
+            className="w-full ps-10 pe-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold outline-none focus:border-teal-600"
+          />
+          {(pickerResults.length > 0 || (searchedTerm && searchedTerm === pickerQuery.trim())) && (
+            <ul className="absolute z-20 inset-x-0 top-full mt-1 max-h-64 overflow-auto rounded-xl border border-slate-200 bg-white shadow-lg divide-y divide-slate-100">
+              {pickerResults.map((m) => (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    onClick={() => { setSelected(m); setPickerQuery(''); setPickerResults([]); setSearchedTerm(''); }}
+                    className="w-full text-start px-3 py-2 text-xs font-semibold hover:bg-teal-50 cursor-pointer"
+                  >
+                    {pick(m.name_en, m.name_ar)} (<span dir="ltr" className="font-mono">{m.barcode}</span>)
+                  </button>
+                </li>
+              ))}
+              {pickerResults.length === 0 && (
+                <li role="status" className="px-3 py-2 text-xs text-slate-500">
+                  {lang === 'ar'
+                    ? 'لا توجد نتائج مطابقة. يمكنك إضافة الدواء من صفحة الأدوية.'
+                    : 'No matching medicines. You can add the medicine on the Medicines page.'}
+                </li>
+              )}
+            </ul>
+          )}
+        </div>
       </form>
 
-      {loaded && medicines.length === 0 && !selected && (
-        <div role="status" className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-500">
-          {lang === 'ar' ? 'لا توجد أدوية بعد. أضف دواء من صفحة الأدوية ليظهر باركوده هنا.' : 'No medicines yet. Add a medicine on the Medicines page to see its barcode here.'}
+      {!selected && (
+        <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+          {lang === 'ar'
+            ? 'امسح باركود أو ابحث عن دواء بالاسم لعرض الباركود وتجهيز الملصقات.'
+            : 'Scan a barcode or search for a medicine by name to preview its barcode and prepare labels.'}
         </div>
       )}
 
