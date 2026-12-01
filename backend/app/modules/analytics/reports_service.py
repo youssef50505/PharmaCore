@@ -15,6 +15,7 @@ from app.modules.analytics.report_export import (
     build_sheet,
     excel_title,
     finish_sheet,
+    pct_of,
     report_period,
 )
 from app.core.security import in_own_branch
@@ -458,12 +459,12 @@ def branch_comparison(date_from: Optional[date], date_to: Optional[date], db: Se
         }
         if show_profit:
             row["total_profit"] = money_float(c["profit"])
-            row["margin_pct"] = float((c["profit"] / c["sales"] * D(100)).quantize(Decimal("0.1"))) if c["sales"] else 0.0
+            row["margin_pct"] = float(pct_of(c["profit"], c["sales"]))
             row["profit_change_pct"] = pct_change(c["profit"], p["profit"])
         rows.append(row)
     total_sales = sum((D(r["total_sales"]) for r in rows), Decimal("0"))
     for r in rows:
-        r["share_pct"] = float((D(r["total_sales"]) / total_sales * D(100)).quantize(Decimal("0.1"))) if total_sales else 0.0
+        r["share_pct"] = float(pct_of(D(r["total_sales"]), total_sales))
     rows.sort(key=lambda r: r["total_sales"], reverse=True)
     return {
         "period": {"date_from": d_start.isoformat(), "date_to": d_end.isoformat(), "days": days},

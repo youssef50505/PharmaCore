@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.modules.analytics.report_export import pct_of
 from app.core.monthcheck import check_year_month
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
@@ -97,7 +98,7 @@ def profit_loss(
     payroll_monthly, payroll_unrecorded = cur["payroll_monthly"], cur["payroll_unrecorded"]
 
     def margin(profit: Decimal, revenue: Decimal) -> float:
-        return float((profit / revenue * Decimal("100")).quantize(Decimal("0.1"))) if revenue else 0.0
+        return float(pct_of(profit, revenue))
 
     return {
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
