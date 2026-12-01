@@ -28,7 +28,7 @@ class CustomerInputTests(unittest.TestCase):
             db.close()
         cls.c = TestClient(app)
         cls.h = {}
-        for role, (u, p) in {"admin": ("admin", "admin123"), "assistant": ("assistant", "assist123"), "delivery": ("delivery", "deliver123")}.items():
+        for role, (u, p) in {"admin": ("admin", "admin123"), "assistant": ("assistant", "assist123"), "delivery": ("delivery", "deliver123"), "cashier": ("cashier", "cash123")}.items():
             r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
             cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
