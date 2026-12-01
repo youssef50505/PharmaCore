@@ -21,7 +21,9 @@ from app.shared.services import D, money_float, money_round
 
 
 def _net(e: dict) -> float:
-    return money_float(money_round(D(str(e.get("total_pay", 0))) + D(str(e.get("bonus_amount", 0))) - D(str(e.get("advance_deduction", 0)))))
+    # statutory fields are absent in snapshots frozen before they existed: .get(..., 0) keeps those months unchanged
+    return money_float(money_round(D(str(e.get("total_pay", 0))) + D(str(e.get("bonus_amount", 0))) - D(str(e.get("advance_deduction", 0)))
+                                   - D(str(e.get("insurance_employee", 0))) - D(str(e.get("income_tax", 0)))))
 
 
 def _rows(db: Session, month: str) -> list[dict]:
