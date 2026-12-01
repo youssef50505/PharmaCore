@@ -1,7 +1,7 @@
 """Covering index for the stock ledger report: stock_movements(branch_id, medicine_id, created_at, movement_type, quantity_change).
 
 Revision ID: 0048_stock_ledger_covering_index
-Revises: 0046_transfers_in_transit_index
+Revises: 0047_delivery_queue_index
 Create Date: 2026-12-01
 
 The ledger sums quantity_change per medicine over a branch's whole movement history (opening needs everything
@@ -14,7 +14,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0048_stock_ledger_covering_index"
-down_revision = "0046_transfers_in_transit_index"
+down_revision = "0047_delivery_queue_index"
 branch_labels = None
 depends_on = None
 
