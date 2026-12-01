@@ -26,10 +26,11 @@ from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
+from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY
 
 router = APIRouter()
 
-EXPENSE_AR = {"salaries": "المرتبات", "rent": "الإيجار", "utilities": "المرافق", "marketing": "التسويق", "maintenance": "الصيانة", "other": "أخرى"}
+EXPENSE_AR = AR_EXPENSE_CATEGORY
 
 
 def _month_bounds(month: Optional[str]) -> tuple[date, date, str]:

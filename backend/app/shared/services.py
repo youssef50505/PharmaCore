@@ -544,7 +544,8 @@ def build_excel_report(
         for i, x in enumerate(r):
             if isinstance(x, str):
                 num = _as_number(x) if i not in text_cols else x
-                x = num if not isinstance(num, str) else sanitize_csv_cell(x)
+                # a lone '-' is the 'nothing here' placeholder; it is not a formula, and quoting it showed a stray apostrophe in Excel
+                x = num if not isinstance(num, str) else (x if x.strip() == "-" else sanitize_csv_cell(x))
             out.append(x)
         ws.append(out)
     for i in money_cols:

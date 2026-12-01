@@ -3,6 +3,7 @@
 Each builder turns a request into a `Sheet` (headers, rows, column kinds). `finish_sheet` adds the
 Arabic headers, the empty-report row and the title; the router only checks access and renders the file.
 """
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -85,6 +86,38 @@ _AR_VALUES = {
     "received": "تم الاستلام", "cancelled": "ملغاة", "No records found": "لا توجد بيانات",
 }
 
+# Free-text-ish values that the system itself writes in English; translated in the Arabic exports, anything else passes through.
+AR_EXPENSE_CATEGORY = {"salaries": "المرتبات", "rent": "الإيجار", "utilities": "المرافق", "marketing": "التسويق", "maintenance": "الصيانة", "other": "أخرى",
+                       "purchase": "المشتريات", "backup": "النسخ الاحتياطي"}
+_AR_DAYS = {"monday": "الاثنين", "tuesday": "الثلاثاء", "wednesday": "الأربعاء", "thursday": "الخميس", "friday": "الجمعة", "saturday": "السبت", "sunday": "الأحد"}
+_AR_SHIFT_NAMES = {"full day": "يوم كامل", "morning": "صباحي", "evening": "مسائي", "night": "ليلي", "afternoon": "ظهر"}
+
+
+def ar_weekdays(text: str) -> str:
+    """'Friday,Saturday' -> 'الجمعة، السبت'. Unknown words stay as typed."""
+    parts = [p.strip() for p in (text or "").split(",") if p.strip()]
+    return "، ".join(_AR_DAYS.get(p.lower(), p) for p in parts)
+
+
+def ar_payment_terms(terms: str) -> str:
+    """'Net 30' -> 'صافي 30 يوم', 'Cash on Delivery' -> 'عند الاستلام'. Other text is the pharmacy's own wording and stays."""
+    t = (terms or "").strip()
+    m = re.fullmatch(r"net\s*(\d+)(\s*days?)?", t, re.IGNORECASE)
+    if m:
+        return f"صافي {m.group(1)} يوم"
+    if t.lower() in ("cash on delivery", "cod", "cash"):
+        return "عند الاستلام"
+    return terms or ""
+
+
+def ar_shift_schedule(text: str) -> str:
+    """'Morning (09:00 - 17:00)' -> 'صباحي (09:00 - 17:00)'. The time range is untouched."""
+    m = re.match(r"^\s*([A-Za-z ]+?)\s*(\(.*\))?\s*$", text or "")
+    if m and m.group(1).strip().lower() in _AR_SHIFT_NAMES:
+        return _AR_SHIFT_NAMES[m.group(1).strip().lower()] + (f" {m.group(2)}" if m.group(2) else "")
+    return text or ""
+
+
 @dataclass
 class Sheet:
     headers: list[str]
@@ -114,6 +147,9 @@ class ExportRequest:
 
     def value(self, x) -> str:
         return _AR_VALUES.get(x, x) if self.ar else x
+
+    def expense_category(self, cat: str) -> str:
+        return AR_EXPENSE_CATEGORY.get(cat, cat) if self.ar else cat
 
     def pick(self, en: str, ar: str) -> str:
         return ar if self.ar else en
@@ -180,8 +216,8 @@ def _attendance_sheet(req: ExportRequest) -> Sheet:
     rows = [
         [
             (e["name_ar"] or e["name_en"]) if req.ar else e["name_en"],
-            e["schedule"] if e["schedule_known"] else req.pick("not set", "غير محدد"),
-            e["weekly_off"],
+            (ar_shift_schedule(e["schedule"]) if req.ar else e["schedule"]) if e["schedule_known"] else req.pick("not set", "غير محدد"),
+            ar_weekdays(e["weekly_off"]) if req.ar else e["weekly_off"],
             str(e["days_worked"]),
             f"{e['hours']:.2f}",
             str(e["late_minutes"]),
@@ -271,7 +307,7 @@ def _payables_aging_sheet(req: ExportRequest) -> Sheet:
     aging = _payables_aging(req.db)
     buckets = ("current", "1-30", "31-60", "61-90", "90+")
     rows = [
-        [(a["name_ar"] or a["name_en"]) if req.ar else a["name_en"], a["payment_terms"]]
+        [(a["name_ar"] or a["name_en"]) if req.ar else a["name_en"], (ar_payment_terms(a["payment_terms"]) if req.ar else a["payment_terms"])]
         + [f"{a['buckets'][k]:.2f}" for k in buckets] + [f"{a['balance_due']:.2f}"]
         for a in aging
     ]
@@ -406,7 +442,7 @@ def _financial_sheet(req: ExportRequest) -> Sheet:
         query = query.filter(Expense.expense_date >= start, Expense.expense_date <= end)
         period = req.range_title(start, end)
     rows = [
-        [e.expense_date.isoformat(), req.name(e.branch), e.category, e.description, req.value(e.payment_method), f"{e.amount:.2f}"]
+        [e.expense_date.isoformat(), req.name(e.branch), req.expense_category(e.category), e.description, req.value(e.payment_method), f"{e.amount:.2f}"]
         for e in query.order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
     ]
     return Sheet(["Date", "Branch", "Category", "Description", "Method", "Amount (EGP)"], rows, money_cols=[5], text_cols=[0], period=period)
@@ -452,7 +488,7 @@ def _purchases_sheet(req: ExportRequest) -> Sheet:
 
 
 def _suppliers_sheet(req: ExportRequest) -> Sheet:
-    rows = [[req.name(s), s.contact_person, s.phone, s.payment_terms, f"{s.balance_due:.2f}"] for s in req.db.query(Supplier).all()]
+    rows = [[req.name(s), s.contact_person, s.phone, ar_payment_terms(s.payment_terms) if req.ar else s.payment_terms, f"{s.balance_due:.2f}"] for s in req.db.query(Supplier).all()]
     return Sheet(["Supplier", "Contact", "Phone", "Payment Terms", "Balance Due (EGP)"], rows, money_cols=[4], text_cols=[2])
 
 
