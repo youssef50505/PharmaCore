@@ -45,3 +45,17 @@ class PurchasingInputBoundsTests(_Base):
         self.assertEqual(self.call("admin", "POST", f"/api/purchases/{po['id']}/receive", recv).status_code, 422)
         ret = self.call("admin", "POST", f"/api/suppliers/{sid}/returns", {"batch_id": 1, "quantity": 10**12, "reason": "x"})
         self.assertEqual(ret.status_code, 422, ret.text[:150])
+
+    def test_supplier_phone_and_null_updates_are_refused(self):
+        for bad in ("abc!!", "12 ab"):
+            self.assertEqual(self.supplier(phone=bad).status_code, 422, bad)
+        ok = self.supplier(name_en="Phone Co", phone="+20 (100) ١٢٣-4567")
+        self.assertEqual(ok.status_code, 200, ok.text)
+        sid = ok.json()["id"]
+        for field in ("name_en", "name_ar", "phone", "payment_terms", "email"):
+            r = self.call("admin", "PUT", f"/api/suppliers/{sid}", {field: None})
+            self.assertEqual(r.status_code, 422, (field, r.status_code, r.text[:120]))
+        self.assertEqual(self.call("admin", "PUT", f"/api/suppliers/{sid}", {"phone": "zzz"}).status_code, 422)
+        keep = self.call("admin", "PUT", f"/api/suppliers/{sid}", {"contact_person": "Ali"})
+        self.assertEqual(keep.status_code, 200, keep.text)
+        self.assertEqual(keep.json()["phone"], "+20 (100) ١٢٣-4567")
