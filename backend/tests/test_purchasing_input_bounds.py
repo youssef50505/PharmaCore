@@ -77,6 +77,11 @@ class PurchasingInputBoundsTests(_Base):
         self.assertEqual(rec.status_code, 200, rec.text)
         self.assertEqual(rec.json()["received_value"], po["total_amount"])
 
+    def test_supplier_payment_text_is_bounded(self):
+        sid = self.supplier(name_en="Pay Bounds").json()["id"]
+        for kw in ({"payment_method": "x" * 41}, {"reference_no": "r" * 81}, {"notes": "n" * 256}):
+            r = self.call("admin", "POST", "/api/suppliers/payments", {"supplier_id": sid, "amount": 1, **kw})
+            self.assertEqual(r.status_code, 422, (kw, r.status_code, r.text[:120]))
     def test_default_selling_price_updates_even_when_cost_is_unchanged(self):
         """Before: the batch got the new price but the medicine default only moved when the cost also changed."""
         from app.core.database import SessionLocal
