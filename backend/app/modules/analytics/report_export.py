@@ -21,8 +21,18 @@ from app.shared.services import D, money_float
 SALES_EXPORT_CAP = 5000
 
 
+DATE_RANGE_YEARS = (2000, 2100)  # the same bounds as month pickers (core.monthcheck); beyond them date arithmetic overflows
+
+
+def _check_years(*days: Optional[date]) -> None:
+    lo, hi = DATE_RANGE_YEARS
+    if any(d is not None and not lo <= d.year <= hi for d in days):
+        raise ApiError(400, "date_range_invalid", "Date out of range (years 2000 to 2100)")
+
+
 def report_period(days: int, date_from: Optional[date], date_to: Optional[date]) -> tuple[date, date]:
     """Inclusive date range for a report; defaults to the last `days` days ending today."""
+    _check_years(date_from, date_to)
     end = date_to or clock.today()
     start = date_from or (end - timedelta(days=days - 1))
     if start > end:
@@ -119,6 +129,7 @@ class ExportRequest:
 
 def _open_range(date_from: Optional[date], date_to: Optional[date]) -> tuple[date, date]:
     """Range where either end may be missing (no start = since ever, no end = today); no length cap."""
+    _check_years(date_from, date_to)
     start, end = date_from or date.min, date_to or clock.today()
     if start > end:
         raise ApiError(400, "date_range_invalid", "date_from must be before date_to")

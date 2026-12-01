@@ -205,6 +205,7 @@ EXACT: dict[str, str] = {
     "only an invalid receipt can be re-issued": "الإيصال المرفوض بس هو اللي يتعاد إصداره.",
     "re-issue of return receipts is not supported yet": "إعادة إصدار إيصالات المرتجع مش مدعومة لسه.",
     "Period too long (max 2 years)": "الفترة طويلة جدًا (الحد الأقصى سنتين).",
+    "Date out of range (years 2000 to 2100)": "التاريخ خارج النطاق المسموح (من سنة 2000 إلى 2100).",
     "date_from must be before date_to": "date_from لازم يكون قبل date_to",
     "Backup file not found.": "ملف النسخة الاحتياطية غير موجود.",
     "SQLite database file not found.": "ملف قاعدة بيانات SQLite غير موجود.",
