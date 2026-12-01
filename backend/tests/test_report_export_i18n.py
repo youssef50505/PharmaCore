@@ -72,6 +72,18 @@ class ExportI18nTests(unittest.TestCase):
             self.assertNotIn(v, {"rent", "salaries", "utilities", "maintenance", "marketing", "other"})
         self.assertIn("الإيجار", ar)
 
+    def test_low_stock_category_arabic_for_fixed_list_only(self):
+        from app.modules.analytics.report_export import AR_MEDICINE_CATEGORY
+        self.assertEqual(AR_MEDICINE_CATEGORY["Diabetes"], "السكري")
+        self.assertEqual(len(AR_MEDICINE_CATEGORY), 13)
+        ar = [r[2] for r in self.rows("low_stock", "ar")[1:]]
+        en = [r[2] for r in self.rows("low_stock", "en")[1:]]
+        self.assertTrue(ar and en)
+        self.assertEqual(len(ar), len(en))
+        for a, e in zip(ar, en):
+            self.assertEqual(a, AR_MEDICINE_CATEGORY.get(e, e))
+        self.assertTrue(any(a != e for a, e in zip(ar, en)), "demo low-stock rows hold a known category")
+
     def test_suppliers_and_aging_payment_terms(self):
         for rt, col in (("suppliers", 3), ("payables_aging", 1)):
             ar = [r[col] for r in self.rows(rt, "ar")[1:]]
