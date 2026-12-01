@@ -4,7 +4,7 @@ Owner of this document: release pipeline. Workflow: `.github/workflows/desktop-r
 
 ## Cut a release
 
-Releases are AUTOMATIC: every time CI finishes green on `main`, the `Auto Release` workflow bumps the patch version in all version files (`desktop/package.json` + lock, `frontend/package.json` + lock, `backend/app/main.py`), commits it as `chore(release): vX.Y.Z [skip ci]`, tags `vX.Y.Z`, and dispatches the desktop release workflow below. It skips itself when main moved meanwhile or the newest tag already covers the commit, so quiet periods produce no empty releases. To pause it: set the repository variable `AUTO_RELEASE_PAUSED` to `true` (or disable the workflow in Actions). A manual tag push (`v*` or `vX.Y.Z-rcN`) still works exactly as before for a hand-cut release.
+Releases are automatic once a version bump merges. The `Auto Release` workflow does NOT bump versions itself. A normal gated PR changes the version in all version files (`desktop/package.json` + lock, `frontend/package.json` + lock, `backend/app/main.py`) and merges to `main`. When CI on that main commit finishes green and the version in `desktop/package.json` has no tag yet, the workflow tags `vX.Y.Z` and dispatches the desktop release workflow below. It skips itself when main moved meanwhile, when the newest tag already covers the commit, or when the version already has a tag, so merging fixes without a version bump publishes nothing. `backend/tests/test_version_consistency.py` checks the files agree. To pause it: set the repository variable `AUTO_RELEASE_PAUSED` to `true` (or disable the workflow in Actions). A manual tag push (`v*` or `vX.Y.Z-rcN`) still works exactly as before for a hand-cut release.
 
 The manual flow, for the record:
 
@@ -33,7 +33,7 @@ It shows "update available" with the installer link; the user downloads and runs
 
 Limits to know:
 
-- **Nothing is published yet.** The repository is public, so GitHub serves release files to anonymous users, but as of writing the release workflow has published no GitHub Release (the tags `v2.0.0`, `v2.0.0-rc3` and `v2.0.0-rc2` exist without assets), so `releases/latest/download/latest.yml` answers 404. The first run of the desktop release workflow that publishes its assets fixes this.
+- **Releases are published.** GitHub Releases carry `latest.yml`, the installer and its blockmap (v2.0.1 and v2.0.2 at the time of writing), so `releases/latest/download/latest.yml` is served.
 - **`releases/latest` skips pre-releases.** While only `-rc` releases exist, the default feed has nothing to offer. This resolves itself at the first final release.
 - If the repository is ever made private again, the default feed stops working: GitHub does not serve release files of a private repository to anonymous users. Either keep it public or publish the release assets to a public repository and change the feed URL in `desktop/electron-builder.config.cjs` and `desktop/src/updater/autoUpdater.ts` (a test fails if the two differ).
 - The in-app installer needs an installed app: a development run (`npm start`) refuses to check, because there is no installed package to replace.
