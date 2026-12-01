@@ -74,7 +74,7 @@ describe('Expirations page in Arabic shows no hardcoded English', () => {
     await screen.findByText('بنادول');
     fireEvent.click(screen.getByRole('button', { name: /مرتجع للمورد/ }));
     const msg = confirmSpy.mock.calls[0][0] as string;
-    expect(msg).toContain('تأكيد إرجاع التشغيلة للمورد');
+    expect(msg).toContain('تأكيد إرجاع التشغيلة دي للمورد');
     expect(msg).not.toMatch(/[A-Za-z]{4,}/);
   });
 
@@ -82,7 +82,7 @@ describe('Expirations page in Arabic shows no hardcoded English', () => {
     render(<AppProvider><ExpirationsPage /></AppProvider>);
     await screen.findByText('بنادول');
     fireEvent.click(screen.getByRole('button', { name: /إعدام/ }));
-    await waitFor(() => expect(screen.getByText('تم تسجيل إعدام التشغيلة')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('تم إعدام التشغيلة')).toBeInTheDocument());
     expect(screen.queryByText('Batch marked disposed')).not.toBeInTheDocument();
   });
 

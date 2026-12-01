@@ -219,7 +219,8 @@ describe('POS search normalization, open-shift banner, and i18n polish', () => {
       vi.fn((url: string) => {
         if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
         if (url.includes('/api/expirations')) {
-          return Promise.resolve(json(200, { counts: {}, buckets: { expired: [], critical_30: [], warning_90: [], safe: [] } }));
+          // an admin always receives the cost-value counts; only cost-blind roles get them omitted
+          return Promise.resolve(json(200, { counts: { expired_value: 0, near_expiry_value: 0 }, buckets: { expired: [], critical_30: [], warning_90: [], safe: [] } }));
         }
         return Promise.resolve(json(200, []));
       })
