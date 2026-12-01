@@ -44,7 +44,7 @@ def run_status(db: Session, month: str) -> dict:
                      "paid_at": p.paid_at.isoformat() if p and p.paid_at else None})
     due = [x for x in emps if not x["paid"] and x["net_pay"] > 0]
     # unpaid employees with nothing to pay (installments >= pay + bonus): never hidden, so the month is not read as finished.
-    # Listing them pays nothing and picks no way to carry the excess; that is the owner's decision (issue 447).
+    # Listing them pays nothing; when the month is settled their unrecovered installments move to the end of the schedule (issue 447).
     no_pay = [{"user_id": x["user_id"], "name_en": x["name_en"], "name_ar": x["name_ar"], "net_pay": x["net_pay"]}
               for x in emps if not x["paid"] and x["net_pay"] <= 0]
     return {"month": month, "employees": emps, "total_net": money_float(sum((D(str(x["net_pay"])) for x in emps), D(0))),
