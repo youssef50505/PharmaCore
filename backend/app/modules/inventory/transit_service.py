@@ -9,7 +9,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import log_audit
-from app.models import Branch, MedicineBatch, StockMovement, StockTransfer, StockTransferLine, User
+from app.models import Branch, Medicine, MedicineBatch, StockMovement, StockTransfer, StockTransferLine, User
 from app.models.base import local_now
 from app.schemas import StockTransferCreate
 from app.shared.services import allocate_fefo_batches, atomic_deduct_batch, next_sequence_number
@@ -83,6 +83,8 @@ def ship(db: Session, current_user: User, payload: StockTransferCreate) -> dict:
             raise ApiError(404, "branch_not_found", "Branch not found.")
         if not br.is_active:
             raise ApiError(400, "transfer_branch_inactive", "Cannot transfer from or to an inactive branch.")
+    if not db.query(Medicine).filter(Medicine.id == payload.medicine_id).first():
+        raise ApiError(404, "medicine_not_found", "Medicine not found.")
     with WRITE_LOCK:
         try:
             allocs = allocate_fefo_batches(db, payload.medicine_id, payload.from_branch_id, payload.quantity)
