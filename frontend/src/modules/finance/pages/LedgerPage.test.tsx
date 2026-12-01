@@ -2,7 +2,7 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { AppProvider } from '@/shared/state/AppContext';
+import { AppProvider, useApp } from '@/shared/state/AppContext';
 import { LedgerPage } from '@/modules/finance/pages/LedgerPage';
 import { json } from '@/test/helpers';
 
@@ -25,7 +25,7 @@ const BS = { as_of: '2026-11-30', opening_balances_recorded: false, opening_as_o
   equity: { opening_equity: 0, profit_since_opening: 400, total: 400 }, balanced: true };
 let PERIODS: any[] = [{ month: '2026-10', closed_at: '2026-11-02T10:00:00', note: 'ok', summary: { revenue: 9000, net_income: 1200 } }];
 
-function setup(tb: any = TB, journal: any = JOURNAL) {
+function setup(tb: any = TB, journal: any = JOURNAL, extra: React.ReactNode = null) {
   const calls: string[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     calls.push(url);
@@ -40,7 +40,7 @@ function setup(tb: any = TB, journal: any = JOURNAL) {
     if (url.includes('/api/ledger/accounts')) return Promise.resolve(json(200, ACCOUNTS));
     return Promise.resolve(json(200, []));
   }));
-  render(<AppProvider><LedgerPage /></AppProvider>);
+  render(<AppProvider>{extra}<LedgerPage /></AppProvider>);
   return calls;
 }
 
@@ -229,5 +229,48 @@ describe('LedgerPage', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Journal' }));
     await screen.findByText(/Sales \(cash\) x3/);
     expect(screen.queryByText(/Opening balances saved/)).toBeNull();
+  });
+
+  it('says the balance sheet is shop-wide when a branch is selected, and only then', async () => {
+    const Pick: React.FC = () => { const { setSelectedBranchId } = useApp(); return <button type="button" onClick={() => setSelectedBranchId(2)}>pick-branch</button>; };
+    setup(TB, JOURNAL, <Pick />);
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Balance sheet' }));
+    await screen.findByText('Total equity');
+    expect(screen.queryByRole('note')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'pick-branch' }));
+    expect(await screen.findByRole('note')).toHaveTextContent(/whole shop/);
+  });
+
+  it('confirms a reopened month', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Month close' }));
+    await screen.findByText('2026-10');
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue('posted in error');
+    await userEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+    expect(await screen.findByText('Month 2026-10 reopened.')).toBeInTheDocument();
+    prompt.mockRestore();
+  });
+
+  it('confirms a closed month', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Month close' }));
+    await screen.findByText('2026-10');
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue('');
+    await userEvent.click(screen.getByRole('button', { name: /^Close \d{4}-\d{2}$/ }));
+    expect(await screen.findByText(/^Month \d{4}-\d{2} closed\.$/)).toBeInTheDocument();
+    prompt.mockRestore();
+  });
+
+  it('end-aligns the debit and credit columns of a journal entry', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Journal' }));
+    const row = (await screen.findByText(/1000 Cash/)).closest('tr')!;
+    const cells = Array.from(row.querySelectorAll('td'));
+    expect(cells[1].className).toContain('text-end');
+    expect(cells[2].className).toContain('text-end');
   });
 });
