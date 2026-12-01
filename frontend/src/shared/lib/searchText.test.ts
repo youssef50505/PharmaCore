@@ -35,4 +35,12 @@ describe('matchesSearch', () => {
   it('digits typed in Arabic find ASCII numbers', () => {
     expect(matchesSearch('Invoice 1061', '١٠٦١')).toBe(true);
   });
+  it('the ڤ spelling matches ف both ways', () => {
+    expect(matchesSearch('ڤولتارين 50 مجم', 'فولتارين')).toBe(true);
+    expect(matchesSearch('فولتارين', 'ڤولتارين')).toBe(true);
+  });
+  it('direction marks and zero-width characters in the query or the text are ignored', () => {
+    expect(matchesSearch('فيتامين ج', 'فيتامين \u200fج')).toBe(true);
+    expect(matchesSearch('فيتامين\u200e ج', 'فيتامين ج\u200b')).toBe(true);
+  });
 });

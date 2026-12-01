@@ -23,6 +23,7 @@ owner_only = require_roles(["admin"])
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 WEEK_MINUTES = 7 * 1440
 MAX_WEEK_HOURS = 60
+_AR_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")  # Arabic warning text carries Arabic-Indic digits, like the rest of the AR catalog
 TIME_RE = r"^([01]\d|2[0-3]):[0-5]\d$"
 
 
@@ -75,7 +76,8 @@ def _warnings(db: Session, entries: list[RotaEntry], week_start: date) -> dict[i
                 break
     for e in entries:
         if hours[e.user_id] > MAX_WEEK_HOURS:
-            out[e.id].append({"code": "week_hours", "message_ar": f"إجمالي ساعات الأسبوع {hours[e.user_id]:.0f} ساعة (أكثر من {MAX_WEEK_HOURS})",
+            out[e.id].append({"code": "week_hours",
+                              "message_ar": f"إجمالي ساعات الأسبوع {hours[e.user_id]:.0f} ساعة (أكثر من {MAX_WEEK_HOURS})".translate(_AR_DIGITS),
                               "message_en": f"Weekly total is {hours[e.user_id]:.0f} h (over {MAX_WEEK_HOURS})"})
     return out
 

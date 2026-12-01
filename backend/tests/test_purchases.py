@@ -15,7 +15,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, Notification, PurchaseOrder, Supplier, SupplierPayment  # noqa: E402
+from app.core.errors import ApiError  # noqa: E402
+from app.models import Medicine, MedicineBatch, Notification, PurchaseOrder, Supplier, SupplierPayment, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from app.core import clock
 
@@ -124,6 +125,45 @@ class PurchaseTests(unittest.TestCase):
         self.assertEqual(self.receive(po_id, 5, batch="   ").status_code, 400)                      # blank batch
         self.assertEqual(self.po(po_id)["status"], "pending")              # nothing received
         self.assertEqual(self.supplier(sid)["balance_due"], 0.0)
+
+    def test_06_cancel_racing_a_sale_keeps_the_sold_stock(self):
+        # a sale committed on another worker while the cancel was reading its batches must not be wiped by the
+        # absolute zeroing: the cancel refuses (stock moved, or a lost race) and the remaining stock stays
+        from app.modules.purchasing import purchases_service
+        from app.shared.services import atomic_deduct_batch
+
+        sid = self.mk_supplier()
+        po_id = self.mk_po(sid, qty=5, cost=10.0)
+        self.assertEqual(self.receive(po_id, 5, batch="BRACE").status_code, 200)
+        db = SessionLocal()
+        try:
+            bid = db.query(MedicineBatch).filter(MedicineBatch.purchase_order_id == po_id).one().id
+        finally:
+            db.close()
+
+        s1 = SessionLocal()
+        try:
+            # hold the object: the identity map is weak, so an unreferenced read is garbage-collected and the
+            # cancel silently sees the fresh row, hiding the race this test pins
+            s1._stale_batch = s1.get(MedicineBatch, bid)  # the cancel transaction's early read: 5 boxes
+            s2 = SessionLocal()
+            try:
+                atomic_deduct_batch(s2, bid, 2)  # a POS sale commits on another worker: 5 -> 3
+                s2.commit()
+            finally:
+                s2.close()
+            admin = s1.query(User).filter(User.username == "admin").first()
+            with self.assertRaises(ApiError) as ctx:
+                purchases_service.cancel_purchase_order(po_id, s1, admin)
+            self.assertIn(ctx.exception.status_code, (400, 409))  # moved stock or a lost race: refused, never wiped
+        finally:
+            s1.close()
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.get(MedicineBatch, bid).quantity, 3)  # the sale is kept
+        finally:
+            db.close()
+        self.assertEqual(self.po(po_id)["status"], "received")  # not cancelled
 
     def test_05_cancel_pending_then_received_po_reverses(self):
         sid = self.mk_supplier()

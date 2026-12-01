@@ -14,7 +14,7 @@ from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem,
 from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
-from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query
+from app.shared.search import escape_like, fold_match, normalize_query
 from app.shared.services import D, money_float, money_round, next_sequence_number, tablets_per_box
 from app.core.errors import ApiError
 from app.modules.inventory import stocktake_approval
@@ -75,16 +75,24 @@ COVER_DAYS = 30     # an order should cover about this many days of sales
 
 
 def _daily_sales(db: Session, branch_id: Optional[int], today: date) -> dict:
-    """Boxes sold per day for each medicine over the last VELOCITY_DAYS (completed invoices, whole boxes only)."""
+    """Boxes sold per day for each medicine over the last VELOCITY_DAYS (completed invoices).
+    Strips and tablets are stored as tablet lines (quantity in tablets), so they count as that share of a box:
+    a pharmacy that sells most of a medicine by the strip no longer looks like it sells nothing."""
     since = clock.now() - timedelta(days=VELOCITY_DAYS)
     q = (
-        db.query(SaleItem.medicine_id, func.coalesce(func.sum(SaleItem.quantity), 0))
+        db.query(SaleItem.medicine_id, SaleItem.unit, func.coalesce(func.sum(SaleItem.quantity), 0),
+                 Medicine.strips_per_box, Medicine.tablets_per_strip)
         .join(Sale, Sale.id == SaleItem.sale_id)
-        .filter(Sale.status == "completed", Sale.created_at >= since, SaleItem.unit == "box")
+        .outerjoin(Medicine, Medicine.id == SaleItem.medicine_id)
+        .filter(Sale.status == "completed", Sale.created_at >= since, SaleItem.unit.in_(("box", "tablet")))
     )
     if branch_id:
         q = q.filter(Sale.branch_id == branch_id)
-    return {mid: D(total) / D(VELOCITY_DAYS) for mid, total in q.group_by(SaleItem.medicine_id).all()}
+    boxes: dict = {}
+    for mid, unit, total, spb, tps in q.group_by(SaleItem.medicine_id, SaleItem.unit, Medicine.strips_per_box, Medicine.tablets_per_strip).all():
+        per_box = D(total) if unit == "box" else D(total) / D(max(1, spb or 1) * max(1, tps or 1))
+        boxes[mid] = boxes.get(mid, Decimal("0")) + per_box
+    return {mid: total / D(VELOCITY_DAYS) for mid, total in boxes.items()}
 
 
 def _best_fields(q: Optional[dict], qty: int) -> dict:
@@ -216,11 +224,10 @@ def _batch_filters(q, today: date, branch_id: Optional[int], search: str, status
     term = normalize_query(search)
     if term:
         like = f"%{escape_like(term)}%"
-        like_ar = f"%{escape_like(fold_arabic(term))}%"
         q = q.join(Medicine, Medicine.id == MedicineBatch.medicine_id).filter(
             or_(
                 Medicine.name_en.ilike(like, escape="\\"),
-                fold_arabic_column(Medicine.name_ar).ilike(like_ar, escape="\\"),
+                fold_match(Medicine.name_ar, term),
                 Medicine.barcode.ilike(like, escape="\\"),
                 MedicineBatch.batch_number.ilike(like, escape="\\"),
             )
@@ -588,7 +595,8 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
 
         sup = None
         if action == "return_supplier" and batch.supplier_id:
-            sup = db.query(Supplier).filter(Supplier.id == batch.supplier_id).first()
+            # same lock + fresh read as the other balance writers: an unlocked cached balance races them
+            sup = db.query(Supplier).filter(Supplier.id == batch.supplier_id).with_for_update().populate_existing().first()
 
         db.add(
             StockMovement(

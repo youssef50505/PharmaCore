@@ -298,7 +298,7 @@ Upgrading PharmaCore to a newer release never risks corrupting an existing pharm
 
 | Symptom | Likely Cause | Fix |
 | :--- | :--- | :--- |
-| **"Local engine did not respond within 30s"** | Port `18420` occupied by another app, antivirus quarantined `pharmacore-engine.exe`, or dev `.venv` missing. | Check `%APPDATA%\PharmaCore ERP\logs\backend.log`; add install directory to Windows Defender exclusion if flagged; change `localPort` in `desktop-config.json` if `18420` is busy. |
+| **"Local engine did not respond within 60s"** | Port `18420` occupied by another app, antivirus quarantined `pharmacore-engine.exe`, or dev `.venv` missing. | Check `%APPDATA%\PharmaCore ERP\logs\backend.log`; add install directory to Windows Defender exclusion if flagged; change `localPort` in `desktop-config.json` if `18420` is busy. |
 | **LAN POS terminal shows `502 Backend unreachable`** | Server PC IP changed via DHCP, server stopped, or Windows Firewall blocking TCP `8000`. | Assign static DHCP IP to server PC; open TCP `8000` on Private firewall profile; re-run **Test Connection** in Desktop Settings. |
 | **Thermal receipt prints tiny / clipped margins** | Wrong paper width (`80mm` vs `58mm`) or Windows driver default paper size set to A4. | Set Windows Printing Preferences paper size to `80mm × Receipt` (or `58mm`), match width in Desktop Settings, and run **Test Print**. |
 | **Cash drawer does not open on cash sale** | Drawer key locked, cable in Ethernet port instead of printer DK port, or printer needs Pin 5 instead of Pin 2. | Verify RJ11 cable is in printer DK port and key is in Auto position; test via **Test Cash Drawer**; check printer manual for 24V power adapter and pin 2/5 assignment. |

@@ -15,6 +15,8 @@ export function normalizeSearch(input: unknown): string {
     .normalize('NFKC')
     .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '') // diacritics (tashkeel, dagger alef)
     .replace(/\u0640/g, '') // tatweel
+    .replace(/[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '') // direction marks and zero-width characters pasted in
+    .replace(/ڤ/g, 'ف') // ڤولتارين is typed as فولتارين
     .replace(/[أإآٱ]/g, 'ا')
     .replace(/[يى]/g, 'ي')
     .replace(/ة/g, 'ه')
