@@ -32,19 +32,34 @@ class OutOfRangeTests(unittest.TestCase):
         t = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"}).json()["access_token"]
         cls.h = {"Authorization": "Bearer " + t}
 
-    def test_huge_numbers_are_400(self):
+    def test_huge_numbers_never_500(self):
+        # SQLite refuses the number (400); PostgreSQL may compare it as numeric and answer an empty 200. Never a 500.
         for url in (f"/api/finance/summary?branch_id={HUGE}", f"/api/finance/expenses?branch_id={HUGE}",
                     f"/api/reports/profit-loss?branch_id={HUGE}", f"/api/reports/vat?branch_id={HUGE}",
                     f"/api/purchases?offset={HUGE}", f"/api/leaves?user_id={HUGE}", f"/api/advances?offset={HUGE}",
                     f"/api/shifts?branch_id={HUGE}", f"/api/delivery/queue?branch_id={HUGE}"):
             r = self.c.get(url, headers=self.h)
-            self.assertEqual(r.status_code, 400, (url, r.text))
-            self.assertEqual(r.json()["code"], "value_out_of_range")
+            self.assertLess(r.status_code, 500, (url, r.text))
+            if r.status_code == 400:
+                self.assertEqual(r.json()["code"], "value_out_of_range")
 
-    def test_arabic_message(self):
-        r = self.c.get(f"/api/finance/summary?branch_id={HUGE}", headers={**self.h, "Accept-Language": "ar"})
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("رقم", r.json()["detail"])
+    def test_handler_answers_400_with_arabic(self):
+        import asyncio
+        import json
+
+        from starlette.requests import Request
+
+        from app.core.errors import out_of_range_exception_handler
+
+        def call(lang):
+            scope = {"type": "http", "method": "GET", "path": "/x", "query_string": b"",
+                     "headers": [(b"accept-language", lang.encode())]}
+            return asyncio.run(out_of_range_exception_handler(Request(scope), OverflowError("too big")))
+
+        en, ar = call("en"), call("ar")
+        self.assertEqual(en.status_code, 400)
+        self.assertEqual(json.loads(en.body)["code"], "value_out_of_range")
+        self.assertIn("رقم", json.loads(ar.body)["detail"])
 
 
 if __name__ == "__main__":
