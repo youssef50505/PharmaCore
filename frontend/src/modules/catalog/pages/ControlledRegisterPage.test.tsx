@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import * as api from '@/shared/api/api';
 import { ControlledRegisterPage } from '@/modules/catalog/pages/ControlledRegisterPage';
+import { formatNum } from '@/shared/i18n/i18n';
 import { json } from '@/test/helpers';
 
 const user = { id: 1, username: 'admin', full_name_en: 'A', full_name_ar: 'أ', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: { pages: ['controlled'] } };
@@ -37,8 +38,8 @@ describe('ControlledRegisterPage', () => {
   it('lists movements with balance, prescription details and flags a sale with none', async () => {
     setup(() => json(200, { total: 3, entries: ENTRIES }));
     expect(await screen.findByText('RX-77')).toBeInTheDocument();
-    expect(screen.getByText(/Mona \(29001011234567\)/)).toBeInTheDocument();
-    expect(screen.getByText(/Dr Adel #123/)).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === 'TD' && el.textContent === 'Mona (29001011234567)')).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === 'TD' && el.textContent === 'Dr Adel #123')).toBeInTheDocument();
     expect(screen.getByText('Missing')).toBeInTheDocument();
     expect(screen.getByText(/1 sale entries on this page/)).toBeInTheDocument();
   });
@@ -131,5 +132,15 @@ describe('ControlledRegisterPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
     await screen.findByText(/101-200 \/ 250/);
     expect(calls.some((c) => c.includes('offset=100'))).toBe(true);
+  });
+
+  it('localizes dates, quantities, balances and counts in the Arabic UI', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup(() => json(200, { total: 3, entries: ENTRIES }));
+    expect(await screen.findByText('RX-77')).toBeInTheDocument();
+    expect(screen.getByText(formatNum(9, 'ar'))).toBeInTheDocument();
+    expect(screen.getByText(`+${formatNum(10, 'ar')}`)).toBeInTheDocument();
+    expect(screen.getByText(formatNum(10, 'ar'), { selector: 'bdi.font-bold, .font-bold bdi' })).toBeInTheDocument();
+    expect(screen.queryByText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)).not.toBeInTheDocument();
   });
 });
