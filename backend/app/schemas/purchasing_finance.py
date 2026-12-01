@@ -77,9 +77,10 @@ class SupplierPaymentIn(_Base):
     supplier_id: int
     purchase_order_id: Optional[int] = None
     amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
-    payment_method: str = "bank_transfer"
-    reference_no: str = ""
-    notes: str = ""
+    # lengths match the supplier_payments columns, so a long value is a clean 422 and not a database error
+    payment_method: str = Field(default="bank_transfer", min_length=1, max_length=40)
+    reference_no: str = Field(default="", max_length=80)
+    notes: str = Field(default="", max_length=255)
     branch_id: Optional[int] = None  # which branch's drawer a cash payment comes out of; default: the payer's branch
 
 
