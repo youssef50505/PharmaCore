@@ -325,9 +325,15 @@ def _low_stock_sheet(req: ExportRequest) -> Sheet:
     return Sheet(headers, rows, money_cols=[5], text_cols=[0])
 
 
+def _near_days(db: Session) -> int:
+    """The owner's near_expiry_days setting (default 60): the same window as the expiry-by-branch report, the alerts and the dashboard."""
+    from app.modules.analytics.dashboard_service import _near_days as owner_setting
+    return owner_setting(db)
+
+
 def _expired_sheet(req: ExportRequest) -> Sheet:
     query = req.db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch)).filter(
-        MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= req.today + timedelta(days=60)
+        MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= req.today + timedelta(days=_near_days(req.db))
     )
     if req.branch_id:
         query = query.filter(MedicineBatch.branch_id == req.branch_id)
