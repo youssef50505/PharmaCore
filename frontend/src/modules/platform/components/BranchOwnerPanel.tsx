@@ -5,6 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { BranchItem } from '@/shared/types';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { formatNum } from '@/shared/i18n/i18n';
+import { digitsToAscii } from '@/shared/lib/countInput';
 
 interface Overview {
   sales_today: { total: number; invoices: number };
@@ -118,7 +119,7 @@ export const BranchOwnerPanel: React.FC<{ branch: BranchItem; onClose: () => voi
           <input maxLength={120} aria-label={ar ? 'اسم الفرع (إنجليزي)' : 'Branch Name (EN)'} required value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
           <input maxLength={120} aria-label={ar ? 'اسم الفرع (عربي)' : 'Branch Name (AR)'} required value={form.name_ar} onChange={(e) => setForm({ ...form, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
           <input maxLength={255} aria-label={ar ? 'العنوان' : 'Address'} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-          <input maxLength={40} inputMode="tel" aria-label={ar ? 'التليفون' : 'Phone'} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+          <input maxLength={40} inputMode="tel" dir="ltr" aria-label={ar ? 'التليفون' : 'Phone'} value={form.phone} onChange={(e) => setForm({ ...form, phone: digitsToAscii(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
           <input maxLength={120} aria-label={ar ? 'مدير الفرع' : 'Branch Manager'} value={form.manager_name} onChange={(e) => setForm({ ...form, manager_name: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 sm:col-span-2" />
           <div className="sm:col-span-2 flex justify-between pt-1">
             {!branch.is_main ? (

@@ -346,11 +346,11 @@ export const SettingsPage: React.FC = () => {
           </div>
           <div>
             <label htmlFor="set-field-3" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'الخط الساخن / التليفون' : 'Hotline / Phone'}</label>
-            <input id="set-field-3" value={settings.phone || ''} onChange={(e) => setField('phone', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <input id="set-field-3" inputMode="tel" dir="ltr" value={settings.phone || ''} onChange={(e) => setField('phone', digitsToAscii(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
             <label htmlFor="set-field-4" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رقم التسجيل الضريبي' : 'Tax Registration ID'}</label>
-            <input id="set-field-4" value={settings.tax_number || ''} onChange={(e) => setField('tax_number', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+            <input id="set-field-4" dir="ltr" value={settings.tax_number || ''} onChange={(e) => setField('tax_number', digitsToAscii(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
           </div>
           <div>
             <label htmlFor="set-field-5" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'فترة التحذير قبل انتهاء الصلاحية (أيام)' : 'Near-Expiry Warning Window (Days)'}</label>

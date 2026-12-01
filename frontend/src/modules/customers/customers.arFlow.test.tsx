@@ -69,4 +69,16 @@ describe('CustomersPage Arabic flows', () => {
     expect(writes[0].url).toContain('/api/customers');
     expect(await screen.findByText('تم إضافة العميل')).toBeInTheDocument();
   });
+
+  it('saves a phone typed in Arabic-Indic digits as ASCII, so lookups keep matching', async () => {
+    mount();
+    await screen.findByText('Mona');
+    await userEvent.click(screen.getByRole('button', { name: /عميل جديد/ }));
+    fireEvent.change(await screen.findByPlaceholderText('اسم العميل (بالعربي) *'), { target: { value: 'سارة' } });
+    fireEvent.change(screen.getByPlaceholderText('رقم الموبايل *'), { target: { value: '٠١١١١١١١١١١' } });
+    fireEvent.change(screen.getByPlaceholderText('العنوان بالتفصيل (الشارع، المنطقة، المدينة) *'), { target: { value: 'شارع 5 الهرم' } });
+    await userEvent.click(screen.getByRole('button', { name: 'حفظ العميل' }));
+    await waitFor(() => expect(writes.length).toBe(1));
+    expect(writes[0].body.phone).toBe('01111111111');
+  });
 });
