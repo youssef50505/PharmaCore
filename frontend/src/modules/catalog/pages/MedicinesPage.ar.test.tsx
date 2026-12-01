@@ -9,6 +9,15 @@ import { json } from '@/test/helpers';
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
 const MED = { id: 5, name_en: 'Panadol', name_ar: 'بنادول', brand_name: '', barcode: '1', category: 'General', total_stock: 10, min_stock: 2, purchase_price: 1, selling_price: 2, margin_percent: 50, is_active: true, available_quantity: 5, expired_quantity: 0, is_low_stock: false, batches: [], active_ingredient: '', storage_requirements: '', manufacturer: '' };
 
+const HISTORY = [
+  { id: 1, movement_type: 'adjustment_in', quantity_change: 12, reason: 'x', user_name: 'Owner', created_at: '2026-12-01T10:00:00' },
+  { id: 2, movement_type: 'sale', quantity_change: -3, reason: 'y', user_name: 'Owner', created_at: '2026-12-01T11:00:00' },
+];
+const MED_WITH_BATCHES = { ...MED, batches: [
+  { id: 1, batch_number: 'B1', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', expiry_date: '2027-03-15', days_left: 45, quantity: 12, initial_quantity: 12, purchase_price: 1, selling_price: 2, status: 'active' },
+  { id: 2, batch_number: 'B2', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', expiry_date: '2026-11-20', days_left: -11, quantity: 4, initial_quantity: 4, purchase_price: 1, selling_price: 2, status: 'expired' },
+] };
+
 describe('MedicinesPage (Arabic)', () => {
   let writes: { url: string; method: string }[];
   beforeEach(() => {
@@ -21,8 +30,8 @@ describe('MedicinesPage (Arabic)', () => {
       const method = (o?.method || 'GET').toUpperCase();
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
       if (method !== 'GET') { writes.push({ url, method }); return Promise.resolve(json(200, { id: 9 })); }
-      if (url.includes('/api/medicines/') && url.includes('/history')) return Promise.resolve(json(200, []));
-      if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
+      if (url.includes('/api/medicines/') && url.includes('/history')) return Promise.resolve(json(200, HISTORY));
+      if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED_WITH_BATCHES]));
       return Promise.resolve(json(200, []));
     }));
   });
@@ -68,5 +77,22 @@ describe('MedicinesPage (Arabic)', () => {
     expect(await screen.findByText('التشغيلات الحالية (FEFO)')).toBeInTheDocument();
     expect(screen.getByText('سجل الحركات')).toBeInTheDocument();
     expect(screen.getByText(/سعر البيع/)).toBeInTheDocument();
+  });
+
+  it('shows batch expiry, remaining days, quantities and movements in Arabic words and digits', async () => {
+    render(<AppProvider><MedicinesPage /></AppProvider>);
+    await screen.findByText('بنادول');
+    await userEvent.click(screen.getByTitle('السجل والتشغيلات'));
+    await screen.findByText('سجل الحركات');
+    expect(await screen.findByText('زيادة مخزون')).toBeInTheDocument();
+    expect(screen.getByText('بيع')).toBeInTheDocument();
+    expect(screen.getByText('+١٢')).toBeInTheDocument();
+    expect(screen.getByText(/^\W*٣$/)).toBeInTheDocument();
+    const dialog = document.querySelector('.fixed.inset-0') as HTMLElement;
+    expect(dialog.textContent).toContain('باقي ٤٥ يوم');
+    expect(dialog.textContent).toContain('منذ ١١ يوم');
+    expect(dialog.textContent).toContain('الكمية: ١٢');
+    expect(dialog.textContent).toContain('الصلاحية:');
+    expect(dialog.textContent).not.toMatch(/Exp:|Qty:|adjustment_in|\dd\)/);
   });
 });
