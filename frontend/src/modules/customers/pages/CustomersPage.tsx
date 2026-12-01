@@ -9,6 +9,7 @@ import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { CustomerAccountModal } from '@/modules/customers/components/CustomerAccountModal';
 import { PoliciesModal } from '@/modules/customers/components/PoliciesModal';
 import { RefillRadarPanel } from '@/modules/customers/components/RefillRadarPanel';
+import { digitsToAscii } from '@/shared/lib/countInput';
 
 export const CustomersPage: React.FC = () => {
   const { user, lang, pick, money, notify } = useApp();
@@ -209,7 +210,7 @@ export const CustomersPage: React.FC = () => {
             </div>
             <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <input required dir="auto" placeholder={pick('Customer name (Arabic or English) *', 'اسم العميل (بالعربي) *')} value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input required placeholder={pick('Phone Number *', 'رقم الموبايل *')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required inputMode="tel" dir="ltr" placeholder={pick('Phone Number *', 'رقم الموبايل *')} value={form.phone} onChange={(e) => setForm({ ...form, phone: digitsToAscii(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required dir="auto" placeholder={pick('Full address (street, area, city) *', 'العنوان بالتفصيل (الشارع، المنطقة، المدينة) *')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="sm:col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
               <input placeholder={pick('Email', 'البريد الإلكتروني')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder={pick('Allergies (e.g. Penicillin)', 'الحساسية (مثال: بنسلين)')} value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />

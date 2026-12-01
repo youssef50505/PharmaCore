@@ -10,6 +10,7 @@ import { Skeleton } from '@/shared/ui/Skeleton';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { BranchOwnerPanel } from '@/modules/platform/components/BranchOwnerPanel';
 import { BranchDeleteDialog } from '@/modules/platform/components/BranchDeleteDialog';
+import { digitsToAscii } from '@/shared/lib/countInput';
 
 const EMPTY_BRANCH_FORM = { name_en: '', name_ar: '', code: '', address: '', phone: '', manager_name: '' };
 const EMPTY_TRANSFER_FORM = { from_branch_id: 0, to_branch_id: 0, medicine_id: '', quantity: '5', notes: '' };
@@ -255,7 +256,7 @@ export const BranchesPage: React.FC = () => {
               <input maxLength={120} required placeholder={lang === 'ar' ? 'اسم الفرع (عربي)' : 'Branch Name (AR)'} value={branchForm.name_ar} onChange={(e) => setBranchForm({ ...branchForm, name_ar: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <input maxLength={30} required placeholder={lang === 'ar' ? 'الكود (مثال: BR-ALEX-04)' : 'Code (e.g. BR-ALEX-04)'} value={branchForm.code} onChange={(e) => setBranchForm({ ...branchForm, code: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
               <input maxLength={255} placeholder={lang === 'ar' ? 'العنوان' : 'Address'} value={branchForm.address} onChange={(e) => setBranchForm({ ...branchForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-              <input maxLength={40} inputMode="tel" placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={branchForm.phone} onChange={(e) => setBranchForm({ ...branchForm, phone: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={40} inputMode="tel" dir="ltr" placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={branchForm.phone} onChange={(e) => setBranchForm({ ...branchForm, phone: digitsToAscii(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <input maxLength={120} placeholder={lang === 'ar' ? 'مدير الفرع' : 'Branch Manager'} value={branchForm.manager_name} onChange={(e) => setBranchForm({ ...branchForm, manager_name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setBranchModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>

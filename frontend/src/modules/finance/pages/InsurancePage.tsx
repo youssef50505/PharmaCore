@@ -6,6 +6,7 @@ import { parseMoney } from '@/shared/lib/countInput';
 import { formatDate } from '@/shared/i18n/i18n';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { digitsToAscii } from '@/shared/lib/countInput';
 
 interface Company { id: number; name_en: string; name_ar: string; kind: 'insurer' | 'company'; phone: string; contact_person: string; default_coverage_pct: number; notes: string; is_active: boolean }
 interface Line { claim_id: number; sale_id: number; invoice_number: string; date: string | null; customer: string; member_no: string; invoice_total: number; coverage_pct: number; company_share: number; reversed: number; settled: number; outstanding: number }
@@ -120,7 +121,7 @@ export const InsurancePage: React.FC = () => {
             <option value="insurer">{kind('insurer')}</option><option value="company">{kind('company')}</option>
           </select></label>
         <label className="text-xs text-slate-600">{pick('Default coverage %', 'نسبة التغطية %')}<input type="text" inputMode="decimal" value={form.default_coverage_pct} onChange={(e) => setForm({ ...form, default_coverage_pct: e.target.value })} className={inp} /></label>
-        <label className="text-xs text-slate-600">{pick('Phone', 'التليفون')}<input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className={inp} dir="ltr" /></label>
+        <label className="text-xs text-slate-600">{pick('Phone', 'التليفون')}<input inputMode="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: digitsToAscii(e.target.value) })} className={inp} dir="ltr" /></label>
         <label className="text-xs text-slate-600">{pick('Contact person', 'المسؤول')}<input value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} className={inp} /></label>
         <label className="text-xs text-slate-600 md:col-span-1">{pick('Notes', 'ملاحظات')}<input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={inp} /></label>
         <div className="flex gap-2">

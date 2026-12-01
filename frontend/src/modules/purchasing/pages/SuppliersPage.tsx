@@ -9,6 +9,7 @@ import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
+import { digitsToAscii } from '@/shared/lib/countInput';
 
 const PAY_METHOD_LABEL: Record<string, [string, string]> = {
   bank_transfer: ['Bank Transfer', 'تحويل بنكي'],
@@ -701,7 +702,7 @@ export const SuppliersPage: React.FC = () => {
               <input aria-label={lang === 'ar' ? 'الاسم بالإنجليزية' : 'English Name'} required placeholder={lang === 'ar' ? 'الاسم بالإنجليزية *' : 'English Name *'} value={supForm.name_en} onChange={(e) => setSupForm({ ...supForm, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input aria-label={lang === 'ar' ? 'الاسم بالعربية' : 'Arabic Name'} required placeholder={lang === 'ar' ? 'الاسم بالعربية *' : 'Arabic Name *'} value={supForm.name_ar} onChange={(e) => setSupForm({ ...supForm, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input aria-label={lang === 'ar' ? 'جهة الاتصال' : 'Contact Person'} placeholder={lang === 'ar' ? 'جهة الاتصال' : 'Contact Person'} value={supForm.contact_person} onChange={(e) => setSupForm({ ...supForm, contact_person: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input aria-label={lang === 'ar' ? 'التليفون' : 'Phone'} placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={supForm.phone} onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input inputMode="tel" dir="ltr" aria-label={lang === 'ar' ? 'التليفون' : 'Phone'} placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={supForm.phone} onChange={(e) => setSupForm({ ...supForm, phone: digitsToAscii(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input aria-label={lang === 'ar' ? 'البريد الإلكتروني' : 'Email'} placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'Email'} value={supForm.email} onChange={(e) => setSupForm({ ...supForm, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input aria-label={lang === 'ar' ? 'شروط الدفع (مثال: صافي 30 يوم)' : 'Payment Terms (e.g. Net 30)'} placeholder={lang === 'ar' ? 'شروط الدفع (مثال: صافي 30 يوم)' : 'Payment Terms (e.g. Net 30)'} value={supForm.payment_terms} onChange={(e) => setSupForm({ ...supForm, payment_terms: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input aria-label={lang === 'ar' ? 'العنوان' : 'Address'} placeholder={lang === 'ar' ? 'العنوان' : 'Address'} value={supForm.address} onChange={(e) => setSupForm({ ...supForm, address: e.target.value })} className="col-span-2 px-3 py-2 rounded-xl border border-slate-200" />
