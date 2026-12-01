@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DesktopUpdateState } from '../src/shared/types';
-import { releaseNotesToText, UpdateInstaller, type UpdaterLike } from '../src/updater/installer';
+import { classifyUpdateError, releaseNotesToText, UpdateInstaller, type UpdaterLike } from '../src/updater/installer';
 
 const FEED = 'https://example.test/releases/latest/download';
 
@@ -114,6 +114,7 @@ describe('UpdateInstaller', () => {
     const state = await installer.check();
     expect(state.state).toBe('error');
     expect(state.error).toBe('offline');
+    expect(state.errorCode).toBe('offline');
   });
 
   it('downloads only after an update is available and reports progress', async () => {
@@ -177,6 +178,26 @@ describe('UpdateInstaller', () => {
     const state = installer.getState();
     state.state = 'downloaded';
     expect(installer.getState().state).toBe('idle');
+  });
+});
+
+describe('classifyUpdateError', () => {
+  it('classifies the development-run guard', () => {
+    expect(classifyUpdateError('Updates can be installed from the installed app only (this is a development run).')).toBe('dev-mode');
+  });
+
+  it('classifies network failures', () => {
+    expect(classifyUpdateError('Error: net::ERR_INTERNET_DISCONNECTED')).toBe('offline');
+    expect(classifyUpdateError('getaddrinfo ENOTFOUND github.com')).toBe('offline');
+    expect(classifyUpdateError('request ETIMEDOUT')).toBe('offline');
+  });
+
+  it('classifies feed problems', () => {
+    expect(classifyUpdateError('Cannot find latest.yml in the latest release artifacts: 404 Not Found')).toBe('feed');
+  });
+
+  it('falls back to unknown', () => {
+    expect(classifyUpdateError('something odd happened')).toBe('unknown');
   });
 });
 

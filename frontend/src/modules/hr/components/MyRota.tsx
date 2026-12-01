@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { formatHM } from '@/shared/i18n/dateFormat';
 
 export interface RotaWarning { code: string; message_ar: string; message_en: string }
 export interface RotaSlot {
@@ -35,7 +36,7 @@ export const MyRota: React.FC = () => {
             <div key={d} className={`rounded-xl border px-3 py-2 text-xs ${d === today ? 'border-teal-600 bg-teal-50' : 'border-slate-200'}`}>
               <div className="font-bold">{ar ? DAY_AR[d] : DAY_EN[d]}{d === today ? (ar ? ' (النهارده)' : ' (today)') : ''}</div>
               {day.length === 0 ? <div className="text-slate-400 mt-1">{ar ? 'إجازة' : 'Off'}</div> : day.map((s) => (
-                <div key={s.id} className="mt-1" dir="ltr">{s.start_time} - {s.end_time}{s.overnight ? ' ☾' : ''}</div>
+                <div key={s.id} className="mt-1" dir="ltr">{formatHM(s.start_time, lang)} - {formatHM(s.end_time, lang)}{s.overnight ? ' ☾' : ''}</div>
               ))}
             </div>
           );

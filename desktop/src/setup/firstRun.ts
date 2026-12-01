@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteJson } from '../config/store';
+import type { SetupDraft } from '../shared/types';
 
 /**
  * Decides whether the first-run setup wizard runs, and remembers that it finished.
@@ -18,6 +19,31 @@ export interface SetupStateFile {
   /** Why the wizard is considered done. */
   reason?: 'wizard' | 'existing-install' | 'skipped';
   mode?: 'local' | 'lan';
+  /** Non-secret wizard account fields, kept so closing the wizard mid-way does not lose them. Passwords are never stored. */
+  draft?: SetupDraft;
+}
+
+const DRAFT_KEYS: ReadonlyArray<keyof SetupDraft> = [
+  'pharmacyNameAr',
+  'pharmacyNameEn',
+  'branchNameAr',
+  'branchNameEn',
+  'ownerUsername',
+  'ownerFullNameAr',
+  'ownerFullNameEn',
+];
+
+/** Keep only the whitelisted non-secret fields, trimmed and length-capped; anything else (passwords, junk) is dropped. */
+export function sanitizeSetupDraft(raw: unknown): SetupDraft | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: SetupDraft = {};
+  for (const key of DRAFT_KEYS) {
+    const value = (raw as Record<string, unknown>)[key];
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim().slice(0, 200);
+    if (trimmed) out[key] = trimmed;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export interface WizardDecisionInput {
@@ -61,6 +87,7 @@ export class SetupStateStore {
         completedAt: typeof raw.completedAt === 'string' ? raw.completedAt : undefined,
         reason: raw.reason,
         mode: raw.mode === 'lan' ? 'lan' : raw.mode === 'local' ? 'local' : undefined,
+        draft: sanitizeSetupDraft(raw.draft),
       };
     } catch {
       return null;
@@ -73,6 +100,17 @@ export class SetupStateStore {
   }
 
   markDone(reason: NonNullable<SetupStateFile['reason']>, mode?: 'local' | 'lan', now: Date = new Date()): void {
+    // A fresh write without the draft: finishing the wizard clears it.
     atomicWriteJson(this.file, { version: 1, completed: true, completedAt: now.toISOString(), reason, mode } satisfies SetupStateFile);
+  }
+
+  /** Save the wizard's non-secret fields as the person types, so a closed wizard re-opens with them filled in. */
+  saveDraft(raw: unknown): void {
+    const current = this.load() ?? { version: 1 as const, completed: false };
+    const draft = sanitizeSetupDraft(raw);
+    const next: SetupStateFile = { ...current };
+    if (draft) next.draft = draft;
+    else delete next.draft;
+    atomicWriteJson(this.file, next);
   }
 }

@@ -17,6 +17,7 @@ from app.modules.catalog.importing.matching import MedSnap
 from app.modules.catalog.importing.planner import Plan, plan_catalog, plan_price_list
 from app.modules.catalog.importing.readers import FileProblem, Table, read_table
 from app.modules.catalog.importing.schema import ImportOptions
+from app.modules.catalog.importing.validation import Issue
 from app.modules.catalog.importing.validation import validate_table
 
 KINDS = ("catalog", "price_list")
@@ -52,13 +53,30 @@ def load_snapshots(db: Session) -> list[MedSnap]:
     return out
 
 
+def previous_run(db: Session, kind: str, file_sha256: str) -> Optional[CatalogImportRun]:
+    """The run that already applied this exact file, if any (newest first)."""
+    return (db.query(CatalogImportRun).filter(CatalogImportRun.kind == kind, CatalogImportRun.file_sha256 == file_sha256)
+            .order_by(CatalogImportRun.id.desc()).first())
+
+
 def build_plan(db: Session, table: Table, kind: str, options: ImportOptions, today: Optional[dt.date] = None) -> Plan:
     if kind not in KINDS:
         raise ValueError("unknown kind")
     rows = validate_table(table.rows, kind, options)
     existing = load_snapshots(db)
     if kind == "catalog":
-        return plan_catalog(rows, existing, options)
+        plan = plan_catalog(rows, existing, options)
+        prev = previous_run(db, kind, table.sha256) if any(it.lots for it in plan.items) else None
+        if prev:
+            # opening stock adds a new batch every time: applying the same file twice would double the stock
+            when = prev.created_at.strftime("%Y-%m-%d %H:%M") if prev.created_at else ""
+            plan.already_applied = {"run_id": prev.id, "applied_at": prev.created_at.isoformat() if prev.created_at else None,
+                                    "username": prev.username or ""}
+            for it in plan.items:
+                if it.lots:
+                    it.issues.append(Issue("file_already_applied", "quantity",
+                                           f"This exact file was already applied in run #{prev.id} ({when}). Applying it again adds the stock a second time.", "warning"))
+        return plan
     return plan_price_list(rows, existing, options, today or clock.today())
 
 
@@ -76,6 +94,7 @@ def _report(table: Table, plan: Plan, kind: str, options: ImportOptions, run_id:
         "columns_used": table.columns,
         "columns_ignored": table.ignored_headers,
         "options": dataclasses.asdict(options),
+        "already_applied": plan.already_applied,
         "counts": plan.counts(),
         "warnings": warnings,
         "stats": stats or {},
@@ -94,7 +113,7 @@ def analyze(db: Session, data: bytes, filename: str, kind: str, options: ImportO
 
 
 def apply(db: Session, data: bytes, filename: str, kind: str, options: ImportOptions, user,
-          expected_sha256: str, source_label: str = "") -> dict:
+          expected_sha256: str, source_label: str = "", confirm_duplicate: bool = False) -> dict:
     """Write the plan. `expected_sha256` is the file hash from the preview: a different file is refused,
     so what the owner reviewed is exactly what is applied. One transaction: all rows or none."""
     table = read_table(data, filename, options.max_rows)
@@ -102,6 +121,10 @@ def apply(db: Session, data: bytes, filename: str, kind: str, options: ImportOpt
         raise ApplyRefused("file_changed", "This is not the file that was previewed. Preview it again, then apply.")
     with WRITE_LOCK:
         plan = build_plan(db, table, kind, options)
+        if plan.already_applied and not confirm_duplicate:
+            raise ApplyRefused("duplicate_file",
+                               f"This exact file was already applied in run #{plan.already_applied['run_id']}. Applying it again adds its opening stock a second time. "
+                               "Confirm if that is really what you want. / نفس الملف ده اتنفّذ قبل كده، وتنفيذه تاني هيضيف الكميات مرة تانية. أكّد لو ده مقصود.")
         writes = [it for it in plan.items if it.action in ("create", "update")]
         if not writes:
             raise ApplyRefused("nothing_to_apply", "Nothing to apply: every row is unchanged, held or has a problem.")
@@ -123,8 +146,8 @@ def apply(db: Session, data: bytes, filename: str, kind: str, options: ImportOpt
             action = "CATALOG_IMPORTED" if kind == "catalog" else "PRICE_LIST_APPLIED"
             log_audit(db, action, "catalog_import_run", str(run.id),
                       f"{filename}: {stats['created']} created, {stats['updated']} updated, {stats['official_prices']} official prices, "
-                      f"{stats['selling_prices']} selling prices, {run.skipped_count} skipped. sha256 {table.sha256[:12]}",
-                      user=user, severity="warning" if stats["selling_prices"] or stats["batches_capped"] else "info")
+                      f"{stats['selling_prices']} selling prices, {stats['opening_units']} opening units in {stats['opening_batches']} batches, {run.skipped_count} skipped. sha256 {table.sha256[:12]}",
+                      user=user, severity="warning" if stats["selling_prices"] or stats["batches_capped"] or stats["opening_units"] else "info")
             db.commit()
         except IntegrityError:
             db.rollback()

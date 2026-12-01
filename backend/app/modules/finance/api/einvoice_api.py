@@ -5,7 +5,7 @@ import json
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
@@ -19,7 +19,7 @@ from app.modules.finance.einvoice_serialization import to_wire_json
 from app.modules.finance.einvoice_validation import validate_receipt
 from app.models import Sale, SaleItem, User
 from app.core.permissions import is_owner
-from app.core.security import in_own_branch, require_roles
+from app.core.security import in_own_branch, log_denied, require_roles
 from app.shared.services import get_settings_dict
 
 router = APIRouter()
@@ -72,8 +72,10 @@ def get_einvoice_status(
     }
 
 
-def _owner_only(current_user: User) -> None:
+def _owner_only(current_user: User, request: Request) -> None:
     if not is_owner(current_user.role):
+        # Owner-only money operations: the refusal is audited like every other permission deny.
+        log_denied(current_user, request, "owner")
         raise ApiError(403, "owner_only", "Only the owner can do this.")
 
 
@@ -108,11 +110,12 @@ def list_queue(
 @router.post("/api/einvoice/queue/{outbox_id}/reissue")
 def reissue_receipt(
     outbox_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(EINVOICE_ROLES)),
 ):
     """Re-issue an invalid receipt after the cause was fixed. The old row is kept as superseded."""
-    _owner_only(current_user)
+    _owner_only(current_user, request)
     try:
         row = reissue(db, outbox_id)
     except ReceiptBuildError as exc:
@@ -124,17 +127,19 @@ def reissue_receipt(
 
 @router.post("/api/einvoice/run-now")
 def run_now(
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(EINVOICE_ROLES)),
 ):
     """Run one queue cycle right away (the background worker does the same on a timer)."""
-    _owner_only(current_user)
+    _owner_only(current_user, request)
     return run_once(db)
 
 
 @router.get("/api/einvoice/sales/{sale_id}/payload")
 def get_sale_einvoice_payload(
     sale_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(EINVOICE_ROLES)),
 ):
@@ -152,6 +157,7 @@ def get_sale_einvoice_payload(
     if not sale:
         raise ApiError(404, "sale_not_found", "Sale not found.")
     if not in_own_branch(current_user, sale.branch_id):
+        log_denied(current_user, request, "own branch")
         raise ApiError(403, "branch_forbidden", "You can only work in your own branch.")
 
     settings = get_settings_dict(db)

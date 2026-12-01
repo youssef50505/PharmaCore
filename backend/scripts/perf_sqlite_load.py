@@ -33,6 +33,10 @@ ap.add_argument("--keep", action="store_true")
 args = ap.parse_args()
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_load_"))
+# The demo seed is opt-in since the first-run wizard shipped; this scratch database wants it (branches,
+# the admin login for the endpoint pass, the POS cashiers). Without it seeding is a no-op and the bulk
+# insert dies on the empty branches list.
+os.environ["PHARMACORE_DEMO_DATA"] = "1"
 os.environ["PHARMACORE_DATA_DIR"] = str(TMP)
 os.environ["PHARMACORE_BACKUP_DIR"] = str(TMP / "backups")
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'load.db').as_posix()}"

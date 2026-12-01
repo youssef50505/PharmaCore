@@ -15,8 +15,10 @@ from app.modules.analytics.report_export import (
     build_sheet,
     excel_title,
     finish_sheet,
+    pct_of,
     report_period,
 )
+from app.core.monthcheck import check_year_month
 from app.core.security import in_own_branch
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float
 from app.core.errors import ApiError
@@ -79,8 +81,12 @@ def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
     )
     if scope.branch_id:
         rq = rq.filter(SaleReturn.branch_id == scope.branch_id)
-    meds = {m.id: m for m in db.query(Medicine).all()} if rq.count() else {}
-    for mid, unit, qty, amount, unit_cost, en, ar in rq.all():
+    ret_rows = rq.all()
+    ret_ids = sorted({r[0] for r in ret_rows if r[0] is not None})
+    meds: dict = {}
+    for i in range(0, len(ret_ids), 500):  # only the refunded medicines, not the whole catalog
+        meds.update({m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(ret_ids[i:i + 500])).all()})
+    for mid, unit, qty, amount, unit_cost, en, ar in ret_rows:
         med = meds.get(mid)
         if unit_cost is None:  # not tied to an invoice line: the medicine's purchase price
             per = D(med.purchase_price or 0) if med else Decimal("0")
@@ -187,9 +193,14 @@ def employee_performance(db: Session, scope: _Scope) -> list[dict]:
 
 def category_breakdown(db: Session, scope: _Scope) -> list[dict]:
     """Revenue, units (tablets when the medicine splits) and profit per category, net of refunds."""
-    cat = {m.id: (m.category, max(1, m.strips_per_box or 1) * max(1, m.tablets_per_strip or 1)) for m in db.query(Medicine).all()}
+    totals = _medicine_totals(db, scope)
+    cat: dict = {}
+    ids = sorted(i for i in totals if i is not None)
+    for i in range(0, len(ids), 500):  # only medicines sold in the window
+        for m in db.query(Medicine.id, Medicine.category, Medicine.strips_per_box, Medicine.tablets_per_strip).filter(Medicine.id.in_(ids[i:i + 500])):
+            cat[m.id] = (m.category, max(1, m.strips_per_box or 1) * max(1, m.tablets_per_strip or 1))
     out: dict = {}
-    for mid, t in _medicine_totals(db, scope).items():
+    for mid, t in totals.items():
         if mid not in cat:
             continue
         category, per_box = cat[mid]
@@ -258,6 +269,10 @@ def without_profit(result: dict) -> None:
 ANALYTICS_DEFAULT_DAYS = 90
 
 
+_PAGE = "reports"
+_REPORTS_PAGE_EXPORTS = {"sales", "inventory", "low_stock", "financial", "suppliers", "purchases", "daily_profit", "payables_aging"}
+
+
 def check_export_access(report_type: str, user: User) -> None:
     if report_type == "notifications":
         pass  # the log is scoped per user (role, branch, muted types) by visible_notifications
@@ -267,6 +282,12 @@ def check_export_access(report_type: str, user: User) -> None:
             raise ApiError(403, "permission_required", "Permission denied. Required permission: view_staff")
     elif not effective_roles(user) & {"admin", "pharmacist", "inventory_manager"}:
         raise ApiError(403, "report_forbidden", "Permission denied.")
+    # Exports that belong to the Reports page follow that page; the ones launched from another page
+    # (financial from Finance, notifications from Notifications, expired from Expirations) keep their own.
+    pages = permissions_for(user)["pages"]
+    if report_type in _REPORTS_PAGE_EXPORTS and "reports" not in pages and not (
+            report_type == "financial" and "finance" in pages):
+        raise ApiError(403, "page_forbidden", f"Permission denied. No access to the {_PAGE} page.")
     # A page the owner took away stays taken away in exports too: the expired report is the
     # Expirations page's own data (its button lives there), so denying page:expirations must
     # deny this export as well - the role gate alone left it open (same class as the page-deny
@@ -279,7 +300,15 @@ def check_export_access(report_type: str, user: User) -> None:
         raise ApiError(403, "report_forbidden", "Permission denied.")
 
 
+def check_branch(db: Session, branch_id: Optional[int]) -> None:
+    """An unknown branch id is a 400, not an empty report that looks like a quiet branch. 0 and negative ids are
+    unknown too (they used to fall through `if branch_id:` and silently report every branch)."""
+    if branch_id is not None and not db.query(Branch.id).filter(Branch.id == branch_id).first():
+        raise ApiError(400, "branch_invalid", "Branch not found.")
+
+
 def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date], user_id: Optional[int], db: Session, current_user: User):
+    check_branch(db, branch_id)
     start, end = report_period(30, date_from, date_to)
     q = db.query(Sale).filter(
         Sale.created_at >= datetime.combine(start, datetime.min.time()),
@@ -372,6 +401,7 @@ def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], d
 
 
 def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date], all_time: bool, db: Session, current_user: User):
+    check_branch(db, branch_id)
     has_period = date_from is not None or date_to is not None or not all_time
     d_start = d_end = period_start = period_end = None
     if has_period:
@@ -439,12 +469,12 @@ def branch_comparison(date_from: Optional[date], date_to: Optional[date], db: Se
         }
         if show_profit:
             row["total_profit"] = money_float(c["profit"])
-            row["margin_pct"] = float((c["profit"] / c["sales"] * D(100)).quantize(Decimal("0.1"))) if c["sales"] else 0.0
+            row["margin_pct"] = float(pct_of(c["profit"], c["sales"]))
             row["profit_change_pct"] = pct_change(c["profit"], p["profit"])
         rows.append(row)
     total_sales = sum((D(r["total_sales"]) for r in rows), Decimal("0"))
     for r in rows:
-        r["share_pct"] = float((D(r["total_sales"]) / total_sales * D(100)).quantize(Decimal("0.1"))) if total_sales else 0.0
+        r["share_pct"] = float(pct_of(D(r["total_sales"]), total_sales))
     rows.sort(key=lambda r: r["total_sales"], reverse=True)
     return {
         "period": {"date_from": d_start.isoformat(), "date_to": d_end.isoformat(), "days": days},
@@ -507,6 +537,9 @@ def expiry_by_branch(db: Session, current_user: User):
 
 def export_report(report_type: str, fmt: str, branch_id: Optional[int], month: Optional[str], date_from: Optional[date], date_to: Optional[date], lang: str, db: Session, current_user: User, _guard: None):
     check_export_access(report_type, current_user)
+    if month:  # only the attendance sheet reads it, but a bad month must never fall back to another period
+        check_year_month(int(month[:4]), int(month[5:]))
+    check_branch(db, branch_id)
     ar = lang == "ar"
     req = ExportRequest(db=db, user=current_user, ar=ar, branch_id=branch_id, month=month, date_from=date_from, date_to=date_to)
     title, subtitle, sheet = finish_sheet(build_sheet(report_type, req), report_type, ar)

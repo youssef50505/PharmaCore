@@ -149,7 +149,7 @@ def skip_installment(advance_id: int, payload: SkipIn, request: Request, db: Ses
         adv = _load(db, advance_id)
         if adv.status != "active":
             raise ApiError(409, "advance_not_active", "Advance is not active.")
-        assert_months_open(db, [payload.period])
+        assert_months_open(db, [payload.period, _next_period(max(i.period for i in adv.schedule))])  # the appended month too
         inst = next((i for i in adv.schedule if i.period == payload.period and i.status in ("due", "skipped")), None)
         if not inst:
             raise ApiError(404, "advance_installment_not_found", "No installment in that month.")

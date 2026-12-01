@@ -35,6 +35,7 @@ export const IPC_CHANNELS = {
   SETUP_PICK_FOLDER: 'pharmacore:setup-pick-folder',
   SETUP_CHECK_FOLDER: 'pharmacore:setup-check-folder',
   SETUP_COMPLETE: 'pharmacore:setup-complete',
+  SETUP_SAVE_DRAFT: 'pharmacore:setup-save-draft',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];

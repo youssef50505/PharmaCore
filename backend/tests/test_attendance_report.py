@@ -46,6 +46,34 @@ class AttendanceReportTests(unittest.TestCase):
         self.assertIsNone(parse_schedule("Flexible"))
         self.assertIsNone(parse_schedule("(25:00 - 17:00)"))
 
+    def test_list_total_count_header(self):
+        """GET /api/attendance keeps its plain-array body; X-Total-Count carries the full scoped count."""
+        today = clock.today()
+        db = SessionLocal()
+        try:
+            db.query(Attendance).delete()
+            u = db.query(User).filter(User.username == "cashier").first()
+            for i in range(3):
+                d = today - timedelta(days=i + 1)
+                db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d,
+                                  check_in=datetime.combine(d, time(9, 0)), check_out=datetime.combine(d, time(17, 0))))
+            a = db.query(User).filter(User.username == "admin").first()
+            d = today - timedelta(days=1)
+            db.add(Attendance(user_id=a.id, branch_id=a.branch_id or u.branch_id, work_date=d,
+                              check_in=datetime.combine(d, time(9, 0)), check_out=datetime.combine(d, time(17, 0))))
+            db.commit()
+        finally:
+            db.close()
+        r = self.c.get("/api/attendance", headers=self.h["cashier"])
+        self.assertEqual(r.status_code, 200)
+        self.assertIsInstance(r.json(), list)  # body shape unchanged
+        self.assertEqual(r.headers["X-Total-Count"], "3")  # the cashier's scoped count, not the page size
+        r2 = self.c.get("/api/attendance?limit=2&offset=2", headers=self.h["cashier"])
+        self.assertEqual(r2.headers["X-Total-Count"], "3")
+        self.assertEqual(len(r2.json()), 1)
+        r3 = self.c.get("/api/attendance", headers=self.h["admin"])
+        self.assertEqual(r3.headers["X-Total-Count"], "4")  # the owner sees everyone
+
     def test_late_early_absent_and_access(self):
         today = clock.today()
         # a fixed past month so the result does not depend on the day the test runs

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Users } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { formatNum } from '@/shared/i18n/i18n';
 
 interface OnNowItem {
   user_id: number;
@@ -45,7 +46,7 @@ export const OnNowPanel: React.FC = () => {
         <div className="font-bold text-sm flex items-center gap-2">
           <Users className="w-4 h-4 text-teal-700" />
           {ar ? 'مين شغال دلوقتي' : 'Who is on now'}
-          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs">{data.count}</span>
+          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs">{formatNum(data.count, ar ? 'ar' : 'en')}</span>
         </div>
         <div className="text-[11px] text-slate-500">{data.mode ? (ar ? 'الحضور من تسجيل الدخول' : 'Attendance from logins') : (ar ? 'الحضور اليدوي' : 'Manual attendance')}</div>
       </div>

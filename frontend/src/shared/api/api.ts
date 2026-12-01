@@ -31,6 +31,7 @@ const ETAG_SOURCES: { list: RegExp; rows: (d: any) => any; item: (id: number | s
   { list: /^\/api\/medicines$/, rows: (d) => d, item: (id) => `/api/medicines/${id}` },
   { list: /^\/api\/suppliers$/, rows: (d) => d, item: (id) => `/api/suppliers/${id}` },
   { list: /^\/api\/customers$/, rows: (d) => d, item: (id) => `/api/customers/${id}` },
+  { list: /^\/api\/insurance\/companies$/, rows: (d) => d, item: (id) => `/api/insurance/companies/${id}` },
   { list: /^\/api\/finance\/summary$/, rows: (d) => d?.expenses, item: (id) => `/api/finance/expenses/${id}` },
 ];
 function rememberEtags(path: string, data: any) {
@@ -186,6 +187,7 @@ export async function apiRequest<T = any>(
     }
     if (code === 'delivery_not_delivered') msg = say('السائق بيسلّم الكاش بعد ما الطلب يتعلّم متسلّم.', 'The driver hands the cash over after the order is marked delivered.');
     if (code === 'delivery_no_cash_due') msg = say('فلوس الطلب ده اتاخدت على الكاشير، مفيش حاجة تتسلّم.', 'This order was paid at the register; there is nothing to hand over.');
+    if (code === 'delivery_shortfall_needs_customer') msg = say('السائق خد أقل من الفاتورة والطلب ملوش عميل يتسجل عليه الفرق. أضف عميل للطلب أو حصّل المبلغ كامل.', 'The driver took less than the bill and this order has no customer to carry the difference. Add a customer or take the full amount.');
     if (code === 'delivery_cash_not_remitted') msg = say('السائق لسه شايل كاش الطلب ده. استلم الكاش منه الأول.', 'The driver still holds this order\'s cash. Collect it from him first.');
     if (code === 'collect_at_door_needs_cash') msg = say('الدفع عند التسليم كاش بس، من غير تقسيم دفع.', 'Pay on delivery is cash only, with no split payment.');
     if (DELIVERY_ERRORS[code]) msg = say(...DELIVERY_ERRORS[code]);

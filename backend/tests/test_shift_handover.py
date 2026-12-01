@@ -63,7 +63,7 @@ class HandoverTests(unittest.TestCase):
         # 495 counted vs 500 expected: reason needed, and the message does not reveal the figure
         r = self.call("shift_manager", "POST", f"/api/shifts/{sid}/handover", {"to_user_id": self.ids["pharmacist"], "counted_cash": 495})
         self.assertEqual(r.status_code, 409)
-        self.assertNotIn("500", r.text)
+        self.assertNotIn("500", r.json()["detail"])  # the detail only: the random request_id can contain "500"
         r = self.call("shift_manager", "POST", f"/api/shifts/{sid}/handover", {"to_user_id": self.ids["pharmacist"], "counted_cash": 495, "difference_reason": "Coins"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertNotIn("expected_cash", r.text)

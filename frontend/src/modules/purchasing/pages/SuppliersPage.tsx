@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { formatNum } from '@/shared/i18n/i18n';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { countErrorText, parseCount, parseMoney } from '@/shared/lib/countInput';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
@@ -36,16 +37,16 @@ export const SuppliersPage: React.FC = () => {
   const [editSupplierId, setEditSupplierId] = useState<number | null>(null);
   const [statement, setStatement] = useState<any>(null);
   const [aging, setAging] = useState<any>(null);
-  const [returnForm, setReturnForm] = useState({ batch_id: '', quantity: 1, reason: '' });
+  const [returnForm, setReturnForm] = useState({ batch_id: '', quantity: '1', reason: '' });
   const canManage = ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || '');
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
-  const [payForm, setPayForm] = useState({ amount: 1000, payment_method: 'bank_transfer', reference_no: '', notes: '' });
+  const [payForm, setPayForm] = useState({ amount: '1000', payment_method: 'bank_transfer', reference_no: '', notes: '' });
   const blankPoForm = {
     supplier_id: '',
     branch_id: (selectedBranchId || branches[0]?.id || 1) as number,
     notes: '',
-    items: [{ medicine_id: '', quantity_ordered: 20, unit_cost: 50 }],
+    items: [{ medicine_id: '', quantity_ordered: '20', unit_cost: '50' }],
   };
   const [poForm, setPoForm] = useState(blankPoForm);
   const [receiveLines, setReceiveLines] = useState<any[]>([]);
@@ -154,7 +155,7 @@ export const SuppliersPage: React.FC = () => {
           ])
         : [[], []];
       setStatement({ ...st, price_history: prices.slice(0, 12), credit_notes: notes, batches });
-      setReturnForm({ batch_id: '', quantity: 1, reason: '' });
+      setReturnForm({ batch_id: '', quantity: '1', reason: '' });
     } catch (err: any) { notify(err.message, 'error'); }
   };
 
@@ -162,9 +163,11 @@ export const SuppliersPage: React.FC = () => {
     e.preventDefault();
     return guard(async () => {
       try {
+        const q = parseCount(returnForm.quantity);
+        if (!('value' in q) || q.value < 1) { notify('error' in q ? countErrorText(q.error, pick) : pick('Type the quantity.', 'اكتب الكمية.'), 'error'); return; }
         const r: any = await apiRequest(`/api/suppliers/${statement.supplier_id}/returns`, {
           method: 'POST',
-          body: JSON.stringify({ batch_id: Number(returnForm.batch_id), quantity: Number(returnForm.quantity), reason: returnForm.reason }),
+          body: JSON.stringify({ batch_id: Number(returnForm.batch_id), quantity: q.value, reason: returnForm.reason }),
         });
         notify(lang === 'ar' ? `إشعار دائن ${r.credit_number}: ${money(r.amount)}` : `${r.credit_number}: ${money(r.amount)}`);
         await openStatement({ id: statement.supplier_id });
@@ -175,7 +178,7 @@ export const SuppliersPage: React.FC = () => {
 
   const handleCancelPO = async (po: any) => {
     if (!window.confirm(lang === 'ar'
-      ? `إلغاء أمر الشراء ${po.po_number}؟ سيتم إرجاع التشغيلات المستلمة التي لم تُستخدم.`
+      ? `إلغاء أمر الشراء \u2066${po.po_number}\u2069؟ سيتم إرجاع التشغيلات المستلمة التي لم تُستخدم.`
       : `Cancel purchase order ${po.po_number}? Untouched received batches will be returned.`)) return;
     try {
       await apiRequest(`/api/purchases/${po.id}/cancel`, { method: 'POST' });
@@ -187,7 +190,7 @@ export const SuppliersPage: React.FC = () => {
   const handleApprovePO = async (po: any) => {
     try {
       await apiRequest(`/api/purchases/${po.id}/approve`, { method: 'POST' });
-      notify(lang === 'ar' ? `تمت الموافقة على ${po.po_number}` : `${po.po_number} approved`);
+      notify(lang === 'ar' ? `تمت الموافقة على \u2066${po.po_number}\u2069` : `${po.po_number} approved`);
       load();
     } catch (err: any) { notify(err.message, 'error'); }
   };
@@ -196,9 +199,11 @@ export const SuppliersPage: React.FC = () => {
     e.preventDefault();
     return guard(async () => {
       try {
+        const amt = parseMoney(payForm.amount);
+        if (amt === null || amt <= 0) { notify(pick('Type the amount.', 'اكتب المبلغ.'), 'error'); return; }
         await apiRequest('/api/suppliers/payments', {
           method: 'POST',
-          body: JSON.stringify({ supplier_id: paySupplier.id, ...payForm, amount: Number(payForm.amount) }),
+          body: JSON.stringify({ supplier_id: paySupplier.id, ...payForm, amount: amt }),
         });
         notify(lang === 'ar' ? 'تم تسجيل دفعة المورد' : 'Supplier payment recorded');
         setPaySupplier(null);
@@ -213,13 +218,14 @@ export const SuppliersPage: React.FC = () => {
     e.preventDefault();
     return guard(async () => {
       try {
-        const cleanItems = poForm.items
-          .filter((i) => i.medicine_id)
-          .map((i) => ({
-            medicine_id: Number(i.medicine_id),
-            quantity_ordered: Number(i.quantity_ordered),
-            unit_cost: Number(i.unit_cost),
-          }));
+        const cleanItems: { medicine_id: number; quantity_ordered: number; unit_cost: number }[] = [];
+        for (const i of poForm.items.filter((x) => x.medicine_id)) {
+          const q = parseCount(String(i.quantity_ordered));
+          if (!('value' in q) || q.value < 1) { notify('error' in q ? countErrorText(q.error, pick) : pick('Type the quantity.', 'اكتب الكمية.'), 'error'); return; }
+          const c = parseMoney(String(i.unit_cost));
+          if (c === null || c < 0) { notify(pick('Type the unit cost.', 'اكتب التكلفة.'), 'error'); return; }
+          cleanItems.push({ medicine_id: Number(i.medicine_id), quantity_ordered: q.value, unit_cost: c });
+        }
         await apiRequest('/api/purchases', {
           method: 'POST',
           body: JSON.stringify({
@@ -258,7 +264,7 @@ export const SuppliersPage: React.FC = () => {
           medicine_id: it.medicine_id,
           barcode: String(it.barcode || med?.barcode || '').trim(),
           name: pick(it.medicine_name_en, it.medicine_name_ar),
-          quantity_received: remainingOf(it),
+          quantity_received: String(remainingOf(it)),
           batch_number: `B${new Date().getFullYear()}-${it.medicine_id}${Math.floor(10 + Math.random() * 89)}`,
           // left empty on purpose: the date printed on the pack must be typed or scanned via GS1, never guessed
           expiry_date: '',
@@ -282,8 +288,8 @@ export const SuppliersPage: React.FC = () => {
       setReceiveScanFeedback({
         kind: 'error',
         text: lang === 'ar'
-          ? `تحذير: العبوة منتهية الصلاحية (${parsed.expiryDate}) — تم حظر التعبئة التلقائية.`
-          : `Blocked: scanned pack is expired (${parsed.expiryDate}) — cannot receive expired stock.`,
+          ? `تحذير: العبوة منتهية الصلاحية (\u2066${formatDate(parsed.expiryDate, lang)}\u2069) — تم حظر التعبئة التلقائية.`
+          : `Blocked: scanned pack is expired (${formatDate(parsed.expiryDate, lang)}) — cannot receive expired stock.`,
       });
       setReceiveScan('');
       return;
@@ -316,7 +322,7 @@ export const SuppliersPage: React.FC = () => {
     setReceiveScanFeedback({
       kind: 'ok',
       text: lang === 'ar'
-        ? `تم تطبيق GS1 على ${matchedName}${parsed.batchNumber ? ` • تشغيلة ${parsed.batchNumber}` : ''}${parsed.expiryDate ? ` • صلاحية ${parsed.expiryDate}` : ''}`
+        ? `تم تطبيق GS1 على ${matchedName}${parsed.batchNumber ? ` • تشغيلة \u2066${parsed.batchNumber}\u2069` : ''}${parsed.expiryDate ? ` • صلاحية \u2066${formatDate(parsed.expiryDate, lang)}\u2069` : ''}`
         : `GS1 applied to ${matchedName}${parsed.batchNumber ? ` • batch ${parsed.batchNumber}` : ''}${parsed.expiryDate ? ` • exp ${parsed.expiryDate}` : ''}`,
     });
     setReceiveScan('');
@@ -326,16 +332,15 @@ export const SuppliersPage: React.FC = () => {
     e.preventDefault();
     return guard(async () => {
       try {
+        const items: { item_id: number; quantity_received: number; batch_number: string; expiry_date: string }[] = [];
+        for (const l of receiveLines) {
+          const q = parseCount(String(l.quantity_received));
+          if (!('value' in q) || q.value < 1) { notify('error' in q ? countErrorText(q.error, pick) : pick('Type the quantity received.', 'اكتب الكمية المستلمة.'), 'error'); return; }
+          items.push({ item_id: l.item_id, quantity_received: q.value, batch_number: l.batch_number, expiry_date: l.expiry_date });
+        }
         await apiRequest(`/api/purchases/${receivePO.id}/receive`, {
           method: 'POST',
-          body: JSON.stringify({
-            items: receiveLines.map((l) => ({
-              item_id: l.item_id,
-              quantity_received: Number(l.quantity_received),
-              batch_number: l.batch_number,
-              expiry_date: l.expiry_date,
-            })),
-          }),
+          body: JSON.stringify({ items }),
         });
         notify(lang === 'ar' ? 'تم استلام أمر الشراء وإنشاء تشغيلات المخزون!' : 'Purchase order received & stock batches created!');
         setReceivePO(null);
@@ -346,6 +351,12 @@ export const SuppliersPage: React.FC = () => {
     });
   };
 
+  const bucketLabel = (k: string) => {
+    if (k === 'current') return pick('Current', 'غير مستحق');
+    if (k === '90+') return `${formatNum(90, lang)}+`;
+    const [a, b] = k.split('-').map(Number);
+    return `${formatNum(a, lang)}-${formatNum(b, lang)}`;
+  };
   const totalPayables = suppliers.reduce((sum, s) => sum + Number(s.balance_due || 0), 0);
   const pendingOrdersCount = openOrders.length;
   const pendingOrdersValue = openOrders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
@@ -458,7 +469,7 @@ export const SuppliersPage: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-teal-700">{po.po_number}</span>
+                    <bdi dir="ltr" className="font-mono font-bold text-teal-700">{po.po_number}</bdi>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
                         po.status === 'received' ? 'bg-emerald-100 text-emerald-800' : po.status === 'cancelled' ? 'bg-slate-200 text-slate-500' : 'bg-amber-100 text-amber-800'
@@ -471,7 +482,7 @@ export const SuppliersPage: React.FC = () => {
                     )}
                   </div>
                   <div className="text-xs text-slate-600 mt-1">
-                    {pick(po.supplier_name_en, po.supplier_name_ar)} • {pick(po.branch_name_en, po.branch_name_ar || po.branch_name_en)} • {po.order_date}
+                    {pick(po.supplier_name_en, po.supplier_name_ar)} • {pick(po.branch_name_en, po.branch_name_ar || po.branch_name_en)} • {formatDate(po.order_date, lang)}
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
@@ -567,14 +578,14 @@ export const SuppliersPage: React.FC = () => {
               </div>
               <div className="flex flex-wrap gap-2 mt-3 text-[11px] font-bold">
                 {[
-                  ['current', lang === 'ar' ? 'غير مستحق' : 'Current', 'bg-emerald-50 text-emerald-700'],
-                  ['1-30', '1-30', 'bg-amber-50 text-amber-700'],
-                  ['31-60', '31-60', 'bg-orange-50 text-orange-700'],
-                  ['61-90', '61-90', 'bg-rose-50 text-rose-700'],
-                  ['90+', '90+', 'bg-rose-100 text-rose-800'],
-                ].map(([k, label, cls]: any) => (
+                  ['current', 'bg-emerald-50 text-emerald-700'],
+                  ['1-30', 'bg-amber-50 text-amber-700'],
+                  ['31-60', 'bg-orange-50 text-orange-700'],
+                  ['61-90', 'bg-rose-50 text-rose-700'],
+                  ['90+', 'bg-rose-100 text-rose-800'],
+                ].map(([k, cls]: any) => (
                   <span key={k} className={`px-2.5 py-1.5 rounded-lg ${cls}`}>
-                    {label}: {money(e.buckets[k] || 0)}
+                    <bdi dir="ltr">{bucketLabel(k)}</bdi>: {money(e.buckets[k] || 0)}
                   </span>
                 ))}
               </div>
@@ -664,7 +675,7 @@ export const SuppliersPage: React.FC = () => {
                   <button
                     onClick={() => {
                       setPaySupplier(s);
-                      setPayForm({ amount: s.balance_due, payment_method: 'bank_transfer', reference_no: '', notes: '' });
+                      setPayForm({ amount: String(s.balance_due), payment_method: 'bank_transfer', reference_no: '', notes: '' });
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer"
                   >
@@ -730,7 +741,7 @@ export const SuppliersPage: React.FC = () => {
                       onChange={(e) => {
                         const med = medicines.find((m) => m.id === Number(e.target.value));
                         const next = [...poForm.items];
-                        next[idx] = { ...next[idx], medicine_id: e.target.value, unit_cost: med ? med.purchase_price : next[idx].unit_cost };
+                        next[idx] = { ...next[idx], medicine_id: e.target.value, unit_cost: med ? String(med.purchase_price) : next[idx].unit_cost };
                         setPoForm({ ...poForm, items: next });
                       }}
                       className="col-span-6 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
@@ -739,27 +750,27 @@ export const SuppliersPage: React.FC = () => {
                       {medicines.map((m) => <option key={m.id} value={m.id}>{pick(m.name_en, m.name_ar)}</option>)}
                     </select>
                     <input aria-label={lang === 'ar' ? 'الكمية' : 'Quantity'}
-                      type="number"
-                      min={1}
+                      type="text"
+                      inputMode="numeric"
                       value={item.quantity_ordered}
-                      onChange={(e) => updatePoItem(idx, { quantity_ordered: Number(e.target.value) })}
+                      onChange={(e) => updatePoItem(idx, { quantity_ordered: e.target.value })}
                       placeholder={lang === 'ar' ? 'الكمية' : 'Qty'}
                       className="col-span-3 px-2.5 py-2 rounded-xl border border-slate-200 text-xs"
                     />
                     <input aria-label={lang === 'ar' ? 'التكلفة' : 'Unit cost'}
-                      type="number"
-                      step="0.01"
+                      type="text"
+                      inputMode="decimal"
                       value={item.unit_cost}
-                      onChange={(e) => updatePoItem(idx, { unit_cost: Number(e.target.value) })}
+                      onChange={(e) => updatePoItem(idx, { unit_cost: e.target.value })}
                       placeholder={lang === 'ar' ? 'التكلفة' : 'Cost'}
                       className="col-span-3 px-2.5 py-2 rounded-xl border border-slate-200 text-xs"
                     />
-                    <QuoteHint medicineId={String(item.medicine_id)} onUse={(price) => updatePoItem(idx, { unit_cost: price })} />
+                    <QuoteHint medicineId={String(item.medicine_id)} onUse={(price) => updatePoItem(idx, { unit_cost: String(price) })} />
                   </div>
                 ))}
                 <button
                   type="button"
-                  onClick={() => setPoForm({ ...poForm, items: [...poForm.items, { medicine_id: '', quantity_ordered: 15, unit_cost: 40 }] })}
+                  onClick={() => setPoForm({ ...poForm, items: [...poForm.items, { medicine_id: '', quantity_ordered: '15', unit_cost: '40' }] })}
                   className="text-xs font-bold text-teal-700 hover:underline cursor-pointer"
                 >
                   {lang === 'ar' ? '+ إضافة صنف آخر' : '+ Add another item'}
@@ -825,14 +836,16 @@ export const SuppliersPage: React.FC = () => {
                 <div key={l.item_id} className="grid grid-cols-12 gap-2 items-center p-3 rounded-xl bg-slate-50">
                   <div className="col-span-4 font-bold">{l.name}</div>
                   <input aria-label={lang === 'ar' ? 'الكمية المستلمة' : 'Quantity received'}
-                    type="number"
-                    min={1}
+                    type="text"
+                    inputMode="numeric"
                     value={l.quantity_received}
-                    onChange={(e) => updateReceiveLine(idx, { quantity_received: Number(e.target.value) })}
+                    onChange={(e) => updateReceiveLine(idx, { quantity_received: e.target.value })}
                     className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white"
                   />
                   <input aria-label={lang === 'ar' ? 'رقم التشغيلة' : 'Batch number'}
                     required
+                    onInvalid={(e) => e.currentTarget.setCustomValidity(pick('Type the batch number.', 'اكتب رقم التشغيلة.'))}
+                    onInput={(e) => e.currentTarget.setCustomValidity('')}
                     value={l.batch_number}
                     onChange={(e) => updateReceiveLine(idx, { batch_number: e.target.value })}
                     placeholder={lang === 'ar' ? 'رقم التشغيلة' : 'Batch #'}
@@ -841,6 +854,8 @@ export const SuppliersPage: React.FC = () => {
                   <input aria-label={lang === 'ar' ? 'تاريخ الانتهاء' : 'Expiry date'}
                     type="date"
                     required
+                    onInvalid={(e) => e.currentTarget.setCustomValidity(pick('Type the expiry date printed on the pack.', 'اكتب تاريخ الصلاحية المكتوب على العبوة.'))}
+                    onInput={(e) => e.currentTarget.setCustomValidity('')}
                     value={l.expiry_date}
                     onChange={(e) => updateReceiveLine(idx, { expiry_date: e.target.value })}
                     className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -867,7 +882,7 @@ export const SuppliersPage: React.FC = () => {
             <form onSubmit={handlePaySupplier} className="space-y-3 text-sm">
               <div>
                 <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'المبلغ (ج.م)' : 'Amount (EGP)'}</label>
-                <input aria-label={lang === 'ar' ? 'المبلغ' : 'Amount'} type="number" step="0.01" required value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: Number(e.target.value) })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <input aria-label={lang === 'ar' ? 'المبلغ' : 'Amount'} type="text" inputMode="decimal" required value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'طريقة الدفع' : 'Payment Method'}</label>
@@ -920,7 +935,7 @@ export const SuppliersPage: React.FC = () => {
               {statement.purchase_orders.map((p: any) => (
                 <div key={p.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
                   <span className="font-mono font-bold text-teal-700">{p.po_number}</span>
-                  <span className="text-slate-500">{p.order_date}</span>
+                  <span className="text-slate-500">{formatDate(p.order_date, lang)}</span>
                   <span className="uppercase font-bold text-[11px]">{lang === 'ar' ? (PO_STATUS_AR[p.status] || p.status) : p.status}</span>
                   <span className="font-bold">{money(p.total_amount)}</span>
                   <span className="text-slate-500">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(p.paid_amount)}</span>
@@ -934,7 +949,7 @@ export const SuppliersPage: React.FC = () => {
             <div className="space-y-1.5">
               {statement.payments.map((p: any) => (
                 <div key={p.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
-                  <span className="text-slate-500">{p.paid_at ? p.paid_at.slice(0, 10) : ''}</span>
+                  <span className="text-slate-500">{p.paid_at ? formatDate(p.paid_at, lang) : ''}</span>
                   <span>{PAY_METHOD_LABEL[p.payment_method] ? PAY_METHOD_LABEL[p.payment_method][lang === 'ar' ? 1 : 0] : p.payment_method}</span>
                   <span className="font-mono">{p.reference_no}</span>
                   <span className="font-bold text-emerald-700">{money(p.amount)}</span>
@@ -957,7 +972,7 @@ export const SuppliersPage: React.FC = () => {
                         </option>
                       ))}
                     </select>
-                    <input aria-label={lang === 'ar' ? 'الكمية' : 'Quantity'} type="number" min={1} required value={returnForm.quantity} onChange={(e) => setReturnForm({ ...returnForm, quantity: Number(e.target.value) })} className="col-span-4 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200" />
+                    <input aria-label={lang === 'ar' ? 'الكمية' : 'Quantity'} type="text" inputMode="numeric" required value={returnForm.quantity} onChange={(e) => setReturnForm({ ...returnForm, quantity: e.target.value })} className="col-span-4 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200" />
                     <input aria-label={lang === 'ar' ? 'السبب' : 'Reason'} required placeholder={lang === 'ar' ? 'السبب' : 'Reason'} value={returnForm.reason} onChange={(e) => setReturnForm({ ...returnForm, reason: e.target.value })} className="col-span-8 sm:col-span-3 px-2.5 py-2 rounded-xl border border-slate-200" />
                     <button type="submit" className="col-span-12 sm:col-span-2 px-3 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer">{lang === 'ar' ? 'مرتجع' : 'Return'}</button>
                   </form>
@@ -986,7 +1001,7 @@ export const SuppliersPage: React.FC = () => {
                     <div key={i} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
                       <span className="font-semibold">{pick(h.medicine_name_en, h.medicine_name_ar)}</span>
                       <span className="font-mono text-teal-700">{h.po_number}</span>
-                      <span className="text-slate-500">{h.order_date}</span>
+                      <span className="text-slate-500">{formatDate(h.order_date, lang)}</span>
                       <span className="font-bold">{money(h.unit_cost)}</span>
                     </div>
                   ))}

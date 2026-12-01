@@ -377,6 +377,38 @@ def _escape(text: str) -> str:
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def wrap_logical(text: str, max_width: float, font: str, size: float) -> list[str]:
+    """Break text into lines on spaces in READING order, measuring each candidate line as it will be drawn.
+    Breaking has to happen before the Arabic text is put in visual order: wrapping the already reversed string
+    puts the first words of a cell on the last line ("الفرع" under "الرئيسي - مدينة نصر")."""
+    words = str(text).split(" ")
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        cand = f"{cur} {w}" if cur else w
+        if cur and pdfmetrics.stringWidth(shape_ar(cand), font, size) > max_width:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = cand
+    lines.append(cur)
+    return lines
+
+
+class RtlParagraph(Paragraph):
+    """Paragraph for Arabic text: lines are chosen in reading order, then each line is shaped and ordered on its own."""
+
+    def __init__(self, text, style, esc=lambda t: t):
+        self._logical, self._esc = str(text), esc
+        super().__init__(esc(shape_ar(self._logical)), style)
+
+    def wrap(self, availWidth, availHeight):
+        st = self.style
+        lines = wrap_logical(self._logical, availWidth - st.leftIndent - st.rightIndent, st.fontName, st.fontSize)
+        Paragraph.__init__(self, "<br/>".join(self._esc(shape_ar(ln)) for ln in lines), st)
+        return Paragraph.wrap(self, availWidth, availHeight)
+
+
 def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en") -> bytes:
     use_font = _register_fonts()
     rtl = lang == "ar" and use_font
@@ -395,13 +427,18 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
     def fmt(x) -> str:
         return _escape(shape_ar(x) if rtl else x)
 
+    def para(x, style):
+        if rtl and re.search(r"[\u0600-\u06FF]", str(x)):
+            return RtlParagraph(x, style, _escape)
+        return Paragraph(fmt(x), style)
+
     elements = [
-        Paragraph(f"<b>{fmt(title)}</b>" if not use_font else fmt(title), title_style),
-        Paragraph(fmt(subtitle), sub_style),
+        Paragraph(f"<b>{fmt(title)}</b>", title_style) if (not use_font and not rtl) else para(title, title_style),
+        para(subtitle, sub_style),
         Spacer(1, 14),
     ]
-    head = [Paragraph(fmt(h), head_style) for h in headers]
-    body = [[Paragraph(fmt(c), cell_style) for c in r] for r in rows]
+    head = [para(h, head_style) for h in headers]
+    body = [[para(c, cell_style) for c in r] for r in rows]
     if rtl:
         head.reverse()
         for r in body:
@@ -507,7 +544,8 @@ def build_excel_report(
         for i, x in enumerate(r):
             if isinstance(x, str):
                 num = _as_number(x) if i not in text_cols else x
-                x = num if not isinstance(num, str) else sanitize_csv_cell(x)
+                # a lone '-' is the 'nothing here' placeholder; it is not a formula, and quoting it showed a stray apostrophe in Excel
+                x = num if not isinstance(num, str) else (x if x.strip() == "-" else sanitize_csv_cell(x))
             out.append(x)
         ws.append(out)
     for i in money_cols:

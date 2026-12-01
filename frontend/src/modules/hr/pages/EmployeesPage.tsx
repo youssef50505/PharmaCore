@@ -1,4 +1,5 @@
 import { formatNum } from '@/shared/i18n/i18n';
+import { digitsToAscii, parseMoney, countErrorText } from '@/shared/lib/countInput';
 import React, { useEffect, useState } from 'react';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { LoadError } from '@/shared/ui/LoadError';
@@ -6,7 +7,7 @@ import { SkeletonList } from '@/shared/ui/Skeleton';
 import { Plus, Clock, X, ShieldCheck, Stethoscope, Pill, Bike, KeyRound, Hash, CalendarOff, Trash2, Pencil, IdCard } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatHoursMin, formatTime } from '@/shared/i18n/dateFormat';
+import { formatDate, formatHoursMin, formatTime } from '@/shared/i18n/dateFormat';
 import { localIsoDate } from '@/shared/i18n/localDate';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 
@@ -51,7 +52,10 @@ const ROLE_ORDER = ['admin', 'pharmacist', 'assistant', 'delivery'];
 
 // Permission keys the owner can allow or deny per employee (same keys as the backend).
 const CAP_KEYS = ['see_profit', 'close_shift', 'see_expected_cash', 'manage_staff', 'view_staff', 'purchases', 'finance'];
-const PAGE_KEYS = ['dashboard', 'pos', 'medicines', 'inventory', 'expirations', 'suppliers', 'customers', 'finance', 'employees', 'shifts', 'hours', 'reports', 'notifications', 'barcodes', 'branches', 'security', 'settings'];
+// Same page set as the backend's ALL_PAGES (sorted): every page must be offerable here,
+// otherwise the owner cannot deny a sensitive page (controlled drugs, payroll, ledger, ...)
+// for one employee even though the API accepts and enforces the override.
+const PAGE_KEYS = ['advances', 'barcodes', 'branches', 'controlled', 'customers', 'dashboard', 'delivery', 'digest', 'employees', 'expirations', 'finance', 'hours', 'insurance', 'inventory', 'ledger', 'medicines', 'notifications', 'payroll', 'pos', 'recalls', 'reports', 'rota', 'security', 'settings', 'shifts', 'stockledger', 'suppliers', 'transfers'];
 
 export const EmployeesPage: React.FC = () => {
   const { user, lang, t, pick, money, branches, notify } = useApp();
@@ -70,6 +74,8 @@ export const EmployeesPage: React.FC = () => {
   });
   const [users, setUsers] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
+  const [attTotal, setAttTotal] = useState(0);
+  const [attLoadingMore, setAttLoadingMore] = useState(false);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [modalOpen, setModalOpen] = useState(false);
   const [permUser, setPermUser] = useState<any>(null);
@@ -84,20 +90,40 @@ export const EmployeesPage: React.FC = () => {
     phone: '',
     role: 'pharmacist',
     branch_id: branches[0]?.id || 1,
-    salary: 10000,
+    salary: '10000',
     shift_schedule: 'Morning (09:00 - 17:00)',
     weekly_off: 'Friday',
   });
 
   const load = async () => {
+    const attMeta: { total?: number } = {};
     const [u, att, st] = await Promise.all([
       apiRequest<any[]>('/api/users'),
-      apiRequest<any[]>('/api/attendance'),
+      apiRequest<any[]>('/api/attendance', {}, attMeta),
       apiRequest<Record<string, string>>('/api/settings'),
     ]);
     setUsers(u);
     setAttendance(att);
+    setAttTotal(attMeta.total ?? att.length);
     setSettings(st);
+  };
+
+  // the list endpoint pages at 60 rows; the header says how many exist in total
+  const loadMoreAtt = async () => {
+    setAttLoadingMore(true);
+    try {
+      const meta: { total?: number } = {};
+      const data = await apiRequest<any[]>(`/api/attendance?offset=${attendance.length}`, {}, meta);
+      setAttendance((prev) => {
+        const seen = new Set(prev.map((a) => a.id));
+        return [...prev, ...data.filter((a) => !seen.has(a.id))];
+      });
+      if (meta.total != null) setAttTotal(meta.total);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setAttLoadingMore(false);
+    }
   };
 
   const [err, setErr] = useState('');
@@ -112,10 +138,12 @@ export const EmployeesPage: React.FC = () => {
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
+      const salary = parseMoney(String(form.salary));
+      if (salary == null || salary < 0) { notify(countErrorText('invalid', pick), 'error'); return; }
       try {
         await apiRequest('/api/users', {
           method: 'POST',
-          body: JSON.stringify({ ...form, branch_id: Number(form.branch_id), salary: Number(form.salary) }),
+          body: JSON.stringify({ ...form, branch_id: Number(form.branch_id), salary }),
         });
         notify(ar ? 'تم إنشاء حساب الموظف' : 'Employee account created');
         setModalOpen(false);
@@ -154,8 +182,10 @@ export const EmployeesPage: React.FC = () => {
   const saveSalary = () => {
     return guard(async () => {
       if (!empUser || salaryForm.salary === '') return;
+      const newSalary = parseMoney(salaryForm.salary);
+      if (newSalary == null || newSalary < 0) { notify(countErrorText('invalid', pick), 'error'); return; }
       try {
-        await apiRequest(`/api/users/${empUser.id}`, { method: 'PUT', body: JSON.stringify({ salary: Number(salaryForm.salary), salary_reason: salaryForm.reason }) });
+        await apiRequest(`/api/users/${empUser.id}`, { method: 'PUT', body: JSON.stringify({ salary: newSalary, salary_reason: salaryForm.reason }) });
         notify(ar ? 'تم تسجيل تغيير المرتب' : 'Salary change recorded');
         setSalaryForm({ salary: '', reason: '' });
         loadSalaryHist(empUser.id);
@@ -197,12 +227,12 @@ export const EmployeesPage: React.FC = () => {
   const [leaveUser, setLeaveUser] = useState<any>(null);
   const [leaves, setLeaves] = useState<any[]>([]);
   const today = localIsoDate();
-  const [leaveForm, setLeaveForm] = useState({ date_from: today, date_to: today, kind: 'vacation', hours: 2, note: '' });
+  const [leaveForm, setLeaveForm] = useState({ date_from: today, date_to: today, kind: 'vacation', hours: '2', note: '' });
 
   const openLeaveModal = async (u: any) => {
     setLeaveUser(u);
     setLeaves([]);
-    setLeaveForm({ date_from: today, date_to: today, kind: 'vacation', hours: 2, note: '' });
+    setLeaveForm({ date_from: today, date_to: today, kind: 'vacation', hours: '2', note: '' });
     try {
       setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${u.id}`));
     } catch (err: any) {
@@ -216,7 +246,11 @@ export const EmployeesPage: React.FC = () => {
       if (!leaveUser) return;
       try {
         const body: any = { ...leaveForm, user_id: leaveUser.id };
-        if (body.kind !== 'permission') delete body.hours;
+        if (body.kind === 'permission') {
+          const hours = parseMoney(String(body.hours));
+          if (hours == null || hours < 0.5 || hours > 16) { notify(countErrorText('invalid', pick), 'error'); return; }
+          body.hours = hours;
+        } else delete body.hours;
         await apiRequest('/api/leaves', { method: 'POST', body: JSON.stringify(body) });
         notify(ar ? 'تم تسجيل الإجازة' : 'Leave saved');
         setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${leaveUser.id}`));
@@ -410,7 +444,7 @@ export const EmployeesPage: React.FC = () => {
                     <tr key={u.id} className="hover:bg-slate-50 max-lg:flex max-lg:flex-col max-lg:gap-2 max-lg:p-3">
                       <td className="px-3 py-2.5 max-lg:block max-lg:p-0">
                         <div className="font-bold text-slate-900 whitespace-nowrap">{pick(u.full_name_en, u.full_name_ar)}</div>
-                        <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap">@{u.username} • {u.phone}</div>
+                        <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap"><bdi dir="ltr">@{u.username}</bdi> • <bdi dir="ltr">{u.phone}</bdi></div>
                       </td>
                       <td className="px-3 py-2.5 max-lg:block max-lg:p-0">
                         {roleSelect(u)}
@@ -439,25 +473,29 @@ export const EmployeesPage: React.FC = () => {
                           <div className="whitespace-nowrap tabular-nums">{money(u.salary)}</div>
                           <div className="flex flex-wrap items-center justify-end gap-1 mt-1 font-normal max-lg:justify-start">
                             <input
-                              type="number" min={0} step={1}
+                              type="text" inputMode="numeric"
                               aria-label={`${ar ? 'حد الساعات قبل الإضافي' : 'Overtime limit'} ${u.username}`}
                               defaultValue={u.overtime_limit_hours ?? ''}
                               placeholder={ar ? 'حد الإضافي' : 'OT limit'}
                               title={ar ? 'حد الساعات الشهري قبل احتساب الإضافي' : 'Monthly hours before overtime counts'}
                               onBlur={(e) => {
-                                const v = e.target.value === '' ? null : Number(e.target.value);
+                                const raw = digitsToAscii(e.target.value.trim());
+                                if (raw !== '' && !/^\d+$/.test(raw)) { e.target.value = String(u.overtime_limit_hours ?? ''); notify(countErrorText('invalid', pick), 'error'); return; }
+                                const v = raw === '' ? null : Number(raw);
                                 if (v !== (u.overtime_limit_hours ?? null)) update(u, { overtime_limit_hours: v }, ar ? 'تم تحديث حد الإضافي' : 'Overtime limit updated');
                               }}
                               className="w-20 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
                             />
                             <input
-                              type="number" min={0} step={0.05}
+                              type="text" inputMode="decimal"
                               aria-label={`${ar ? 'مضاعف الإضافي' : 'Overtime multiplier'} ${u.username}`}
                               defaultValue={u.overtime_multiplier ?? ''}
                               placeholder={ar ? 'المضاعف' : 'OT mult'}
                               title={ar ? 'مضاعف ساعة الإضافي (فاضي = الافتراضي نهاري/ليلي)' : 'Overtime multiplier (empty = day/night default)'}
                               onBlur={(e) => {
-                                const v = e.target.value === '' ? null : Number(e.target.value);
+                                const raw = digitsToAscii(e.target.value.trim());
+                                if (raw !== '' && !/^\d+(\.\d+)?$/.test(raw)) { e.target.value = String(u.overtime_multiplier ?? ''); notify(countErrorText('invalid', pick), 'error'); return; }
+                                const v = raw === '' ? null : Number(raw);
                                 if (v !== (u.overtime_multiplier ?? null)) update(u, { overtime_multiplier: v }, ar ? 'تم تحديث مضاعف الإضافي' : 'Overtime multiplier updated');
                               }}
                               className="w-20 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
@@ -566,7 +604,7 @@ export const EmployeesPage: React.FC = () => {
             {attendance.map((a) => (
               <tr key={a.id}>
                 <td className="px-4 py-2.5 font-semibold">{pick(a.user_name_en, a.user_name_ar)} <span className="text-slate-400 font-normal">{t(`role_${a.role}`)}</span></td>
-                <td className="px-4 py-2.5 whitespace-nowrap">{a.work_date}</td>
+                <td className="px-4 py-2.5 whitespace-nowrap">{formatDate(a.work_date, ar ? 'ar' : 'en')}</td>
                 <td className="px-4 py-2.5 font-mono whitespace-nowrap">{formatTime(a.check_in, lang)}</td>
                 <td className="px-4 py-2.5 font-mono whitespace-nowrap">{a.open ? (ar ? 'شغال الآن' : 'Working now') : formatTime(a.check_out, lang)}</td>
                 <td className="px-4 py-2.5 text-end font-bold whitespace-nowrap">{formatHoursMin(a.hours, lang)}</td>
@@ -581,6 +619,16 @@ export const EmployeesPage: React.FC = () => {
             ))}
           </tbody>
         </table>
+        {attendance.length > 0 && (
+          <div className="flex items-center justify-between gap-3 px-4 py-3 border-t border-slate-100 text-xs text-slate-500">
+            <span>{ar ? `عرض ${formatNum(attendance.length, lang)} من ${formatNum(Math.max(attTotal, attendance.length), lang)}` : `Showing ${attendance.length} of ${Math.max(attTotal, attendance.length)}`}</span>
+            {attendance.length < attTotal && (
+              <button type="button" onClick={loadMoreAtt} disabled={attLoadingMore} className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer">
+                {attLoadingMore ? (ar ? 'جاري التحميل...' : 'Loading...') : (ar ? 'عرض المزيد' : 'Load more')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {editAtt && (
@@ -590,7 +638,7 @@ export const EmployeesPage: React.FC = () => {
               <h3 id="emp-dlg-1" className="font-bold">{ar ? 'تصحيح حضور' : 'Correct attendance'} — {pick(editAtt.user_name_en, editAtt.user_name_ar)}</h3>
               <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setEditAtt(null)}><X className="w-5 h-5" /></button>
             </div>
-            <p className="text-[11px] text-slate-500 mb-3">{editAtt.work_date} • {ar ? 'كل تصحيح بيتسجل في سجل المراجعة' : 'Every correction is written to the audit log'}</p>
+            <p className="text-[11px] text-slate-500 mb-3">{formatDate(editAtt.work_date, ar ? 'ar' : 'en')} • {ar ? 'كل تصحيح بيتسجل في سجل المراجعة' : 'Every correction is written to the audit log'}</p>
             <form onSubmit={saveAttEdit} className="space-y-3 text-sm">
               <label className="block text-xs font-bold text-slate-600">{ar ? 'حضور' : 'Check-in'}
                 <input type="datetime-local" required value={attForm.check_in} onChange={(e) => setAttForm({ ...attForm, check_in: e.target.value })} className="mt-1 w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
@@ -640,7 +688,7 @@ export const EmployeesPage: React.FC = () => {
             <div className="mt-5 pt-4 border-t border-slate-100">
               <h4 className="font-bold text-sm mb-2">{ar ? 'تاريخ المرتب (للمالك فقط)' : 'Salary history (owner only)'}</h4>
               <div className="grid grid-cols-[1fr_1fr_auto] gap-2 mb-3 text-sm">
-                <input max={100000000} inputMode="decimal" type="number" min={0} step={50} aria-label={ar ? 'المرتب الجديد' : 'New salary'} placeholder={ar ? 'المرتب الجديد' : 'New salary'} value={salaryForm.salary} onChange={(e) => setSalaryForm({ ...salaryForm, salary: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
+                <input max={100000000} inputMode="decimal" type="text" aria-label={ar ? 'المرتب الجديد' : 'New salary'} placeholder={ar ? 'المرتب الجديد' : 'New salary'} value={salaryForm.salary} onChange={(e) => setSalaryForm({ ...salaryForm, salary: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
                 <input maxLength={255} aria-label={ar ? 'السبب' : 'Reason'} placeholder={ar ? 'السبب' : 'Reason'} value={salaryForm.reason} onChange={(e) => setSalaryForm({ ...salaryForm, reason: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
                 <button type="button" onClick={saveSalary} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل' : 'Record'}</button>
               </div>
@@ -673,13 +721,13 @@ export const EmployeesPage: React.FC = () => {
             <p className="text-[11px] text-slate-500 mb-3">{ar ? 'يوم الإجازة المعتمد مش بيتحسب غياب في التقرير' : 'An approved leave day is not counted as absence in the report'}</p>
             <form onSubmit={addLeave} className="grid grid-cols-2 gap-2 text-sm mb-4">
               <input type="date" required aria-label={ar ? 'من يوم' : 'From date'} value={leaveForm.date_from} onChange={(e) => setLeaveForm({ ...leaveForm, date_from: e.target.value })} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
-              <input type="date" required aria-label={ar ? 'إلى يوم' : 'To date'} value={leaveForm.date_to} onChange={(e) => setLeaveForm({ ...leaveForm, date_to: e.target.value })} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
+              <input type="date" required min={leaveForm.date_from} aria-label={ar ? 'إلى يوم' : 'To date'} value={leaveForm.date_to} onChange={(e) => setLeaveForm({ ...leaveForm, date_to: e.target.value })} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
               <select aria-label={ar ? 'نوع الإجازة' : 'Leave type'} value={leaveForm.kind} onChange={(e) => setLeaveForm({ ...leaveForm, kind: e.target.value, date_to: e.target.value === 'permission' ? leaveForm.date_from : leaveForm.date_to })} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 bg-white">
                 {LEAVE_KINDS.map((k) => <option key={k.id} value={k.id}>{ar ? k.ar : k.en}</option>)}
               </select>
               {leaveForm.kind === 'permission' ? (
                 <div className="flex items-center gap-1.5">
-                  <input type="number" min={0.5} max={16} step={0.5} required aria-label={ar ? 'عدد الساعات' : 'Hours'} value={leaveForm.hours} onChange={(e) => setLeaveForm({ ...leaveForm, hours: Number(e.target.value) })} className="w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
+                  <input type="text" inputMode="decimal" required aria-label={ar ? 'عدد الساعات' : 'Hours'} value={leaveForm.hours} onChange={(e) => setLeaveForm({ ...leaveForm, hours: e.target.value })} className="w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
                   <span className="text-[11px] text-slate-500 shrink-0">{ar ? 'ساعة' : 'hrs'}</span>
                 </div>
               ) : (
@@ -691,10 +739,10 @@ export const EmployeesPage: React.FC = () => {
               {leaves.map((l) => (
                 <div key={l.id} className="flex items-center justify-between py-2 text-xs">
                   <div>
-                    <span className="font-bold">{l.date_from}{l.date_to !== l.date_from ? ` → ${l.date_to}` : ''}</span>
-                    <span className="text-slate-500"> ({l.days} {ar ? 'يوم' : 'd'})</span>
-                    <span className="ms-2 px-1.5 py-0.5 rounded bg-slate-100 font-semibold">{ar ? LEAVE_KINDS.find((k) => k.id === l.kind)?.ar : l.kind}</span>
-                    {l.kind === 'permission' && l.hours && <span className="ms-1 text-slate-500">({l.hours}{ar ? ' ساعة' : 'h'})</span>}
+                    <span className="font-bold">{formatDate(l.date_from, ar ? 'ar' : 'en')}{l.date_to !== l.date_from ? ` → ${formatDate(l.date_to, ar ? 'ar' : 'en')}` : ''}</span>
+                    <span className="text-slate-500"> ({formatNum(l.days, ar ? 'ar' : 'en', 2)} {ar ? 'يوم' : 'd'})</span>
+                    <span className="ms-2 px-1.5 py-0.5 rounded bg-slate-100 font-semibold">{(() => { const k = LEAVE_KINDS.find((x) => x.id === l.kind); return k ? (ar ? k.ar : k.en) : l.kind; })()}</span>
+                    {l.kind === 'permission' && l.hours && <span className="ms-1 text-slate-500">({formatNum(l.hours, ar ? 'ar' : 'en', 2)}{ar ? ' ساعة' : 'h'})</span>}
                     {l.note && <div className="text-slate-400 mt-0.5">{l.note}</div>}
                   </div>
                   <button onClick={() => removeLeave(l.id)} title={ar ? 'مسح' : 'Remove'} className="max-lg:min-h-[44px] max-lg:min-w-[44px] p-1.5 min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
@@ -745,8 +793,8 @@ export const EmployeesPage: React.FC = () => {
               <button type="button" aria-label={ar ? 'إغلاق' : 'Close'} onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-              <input maxLength={60} required aria-label={ar ? 'اسم المستخدم' : 'Username'} placeholder={ar ? 'اسم المستخدم *' : 'Username *'} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
-              <input required type="password" aria-label={ar ? 'كلمة المرور' : 'Password'} placeholder={ar ? 'كلمة المرور *' : 'Password *'} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={60} required aria-label={ar ? 'اسم المستخدم' : 'Username'} placeholder={ar ? 'اسم المستخدم *' : 'Username *'} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
+              <input required type="password" aria-label={ar ? 'كلمة المرور' : 'Password'} placeholder={ar ? 'كلمة المرور *' : 'Password *'} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <input maxLength={120} required aria-label={ar ? 'الاسم بالكامل (EN)' : 'Full Name (EN)'} placeholder={ar ? 'الاسم بالكامل (EN) *' : 'Full Name (EN) *'} value={form.full_name_en} onChange={(e) => setForm({ ...form, full_name_en: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <input maxLength={120} required aria-label="الاسم بالكامل (AR)" placeholder="الاسم بالكامل (AR) *" value={form.full_name_ar} onChange={(e) => setForm({ ...form, full_name_ar: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <div className="col-span-2">
@@ -758,8 +806,8 @@ export const EmployeesPage: React.FC = () => {
               <select value={form.branch_id} onChange={(e) => setForm({ ...form, branch_id: Number(e.target.value) })} aria-label={ar ? 'الفرع' : 'Branch'} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 bg-white">
                 {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
-              <input max={100000000} inputMode="decimal" type="number" aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: Number(e.target.value) })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
-              <input maxLength={40} inputMode="tel" aria-label={ar ? 'التليفون' : 'Phone'} placeholder={ar ? 'التليفون' : 'Phone'} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
+              <input max={100000000} inputMode="decimal" type="text" aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)': 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={40} inputMode="tel" aria-label={ar ? 'التليفون' : 'Phone'} placeholder={ar ? 'التليفون' : 'Phone'} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <input maxLength={120} aria-label={ar ? 'مواعيد الشفت' : 'Shift Schedule'} placeholder={ar ? 'مواعيد الشفت' : 'Shift Schedule'} value={form.shift_schedule} onChange={(e) => setForm({ ...form, shift_schedule: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <select value={form.weekly_off} onChange={(e) => setForm({ ...form, weekly_off: e.target.value })} title={ar ? 'الإجازة الأسبوعية' : 'Weekly day off'} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 {WEEK_DAYS.map((d) => <option key={d.en} value={d.en}>{ar ? `الإجازة: ${d.ar}` : `Day off: ${d.en}`}</option>)}

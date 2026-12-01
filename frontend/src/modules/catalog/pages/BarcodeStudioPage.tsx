@@ -3,36 +3,62 @@ import { printPage } from '@/shared/lib/print';
 import JsBarcode from 'jsbarcode/src/JsBarcode.js';
 import QRCode from 'qrcode';
 import { ScanBarcode, Printer, ShoppingCart, Search } from 'lucide-react';
-import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
+import { apiRequest } from '@/shared/api/api';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
+import { hasValidGs1CheckDigit } from '@/shared/lib/barcodeCheck';
+import { digitsToAscii, parseCount } from '@/shared/lib/countInput';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 
+const ARABIC_INDIC = '٠١٢٣٤٥٦٧٨٩';
+const EXT_ARABIC_INDIC = '۰۱۲۳۴۵۶۷۸۹';
+const toWesternDigits = (value: string) =>
+  (value || '').replace(/[٠-٩۰-۹]/g, (ch) => {
+    const i = ARABIC_INDIC.indexOf(ch);
+    return String(i >= 0 ? i : EXT_ARABIC_INDIC.indexOf(ch));
+  });
+
 export const BarcodeStudioPage: React.FC = () => {
   const { lang, pick, money, notify, setPage, setPosQuickBarcode } = useApp();
-  const [medicines, setMedicines] = useState<MedicineItem[]>([]);
+  const [pickerQuery, setPickerQuery] = useState('');
+  const [pickerResults, setPickerResults] = useState<MedicineItem[]>([]);
+  const [searchedTerm, setSearchedTerm] = useState('');
   const [scanInput, setScanInput] = useState('');
   const [selected, setSelected] = useState<MedicineItem | null>(null);
-  const [labelCopies, setLabelCopies] = useState(6);
+  const [copiesRaw, setCopiesRaw] = useState('6');
+  // Typed with any keyboard: parseCount understands Arabic-Indic digits; an empty or invalid field keeps the sheet at one label.
+  const copiesParsed = parseCount(copiesRaw);
+  const labelCopies = 'value' in copiesParsed ? Math.max(1, Math.min(24, copiesParsed.value)) : 1;
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [barcodeError, setBarcodeError] = useState(false);
   const barcodeSvgRef = useRef<SVGSVGElement>(null);
 
+  // The picker searches the server (debounced, bounded page) instead of preloading the whole
+  // catalogue: a 1200-medicine pharmacy used to pay 3 paged requests and 1200 <option> nodes on mount.
   useEffect(() => {
+    const term = pickerQuery.trim();
+    if (!term) {
+      setPickerResults([]);
+      setSearchedTerm('');
+      return;
+    }
     const ctl = new AbortController();
-    fetchAllMedicines<MedicineItem>('', { signal: ctl.signal })
-      .then((list) => {
-        setMedicines(list);
-        if (list.length > 0) setSelected(list[0]);
-      })
-      .catch((e: any) => { if (e?.name !== 'AbortError') notify(e?.message || 'Could not load medicines', 'error'); });
-    return () => ctl.abort();
-  }, []);
+    const timer = setTimeout(() => {
+      const qs = new URLSearchParams({ search: term, limit: '20' });
+      apiRequest<MedicineItem[]>(`/api/medicines?${qs.toString()}`, { signal: ctl.signal })
+        .then((list) => { setPickerResults(Array.isArray(list) ? list : []); setSearchedTerm(term); })
+        .catch((e: any) => { if (e?.name !== 'AbortError') notify(e?.message || (lang === 'ar' ? 'تعذر البحث عن الأدوية' : 'Could not search medicines'), 'error'); });
+    }, 300);
+    return () => { clearTimeout(timer); ctl.abort(); };
+  }, [pickerQuery]);
 
   useEffect(() => {
     if (!selected) return;
     if (barcodeSvgRef.current) {
       try {
-        JsBarcode(barcodeSvgRef.current, selected.barcode, {
+        // CODE-128 encodes ASCII only: a code saved with Arabic-Indic digits is drawn in Western digits.
+        JsBarcode(barcodeSvgRef.current, toWesternDigits(selected.barcode), {
           format: 'CODE128',
           width: 1.5,
           height: 52,
@@ -40,7 +66,9 @@ export const BarcodeStudioPage: React.FC = () => {
           fontSize: 12,
           margin: 4,
         });
+        setBarcodeError(false);
       } catch {
+        setBarcodeError(true);
         // invalid barcode format: clear the old drawing so the previous medicine's barcode is not shown for this one
         barcodeSvgRef.current.replaceChildren();
       }
@@ -58,9 +86,24 @@ export const BarcodeStudioPage: React.FC = () => {
 
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!scanInput.trim()) return;
+    const code = digitsToAscii(scanInput.trim());
+    if (!code) return;
     try {
-      const med = await apiRequest<MedicineItem>(`/api/medicines/barcode/${encodeURIComponent(scanInput.trim())}`);
+      // A 2D pack scan is a GS1 string; the catalogue is keyed by the plain GTIN/EAN-13.
+      // `code` is ascii-folded first, so Arabic-Indic digits work for GS1 and plain barcodes alike.
+      const g = parseGs1Barcode(code);
+      const candidates = Array.from(new Set([g.ean13, g.gtin, code].filter(Boolean)));
+      let med: MedicineItem | null = null;
+      let lastErr: unknown = null;
+      for (const code of candidates) {
+        try {
+          med = await apiRequest<MedicineItem>(`/api/medicines/barcode/${encodeURIComponent(code)}`);
+          break;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      if (!med) throw lastErr;
       setSelected(med);
       notify(lang === 'ar' ? `تم العثور على: ${pick(med.name_en, med.name_ar)}` : `Matched: ${med.name_en}`);
     } catch (err: any) {
@@ -85,19 +128,46 @@ export const BarcodeStudioPage: React.FC = () => {
           <Search className="w-4 h-4" />
           {lang === 'ar' ? 'بحث بالباركود' : 'Lookup Barcode'}
         </button>
-        <select
-          aria-label={lang === 'ar' ? 'اختر الدواء' : 'Select medicine'}
-          value={selected?.id ?? ''}
-          onChange={(e) => setSelected(medicines.find((m) => m.id === Number(e.target.value)) || null)}
-          className="px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-        >
-          {medicines.map((m) => (
-            <option key={m.id} value={m.id}>
-              {pick(m.name_en, m.name_ar)} ({m.barcode})
-            </option>
-          ))}
-        </select>
+        <div className="relative flex-1 min-w-[240px]">
+          <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            value={pickerQuery}
+            onChange={(e) => setPickerQuery(e.target.value)}
+            placeholder={lang === 'ar' ? 'ابحث بالاسم أو الكود لاختيار دواء...' : 'Search by name or code to pick a medicine...'}
+            className="w-full ps-10 pe-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold outline-none focus:border-teal-600"
+          />
+          {(pickerResults.length > 0 || (searchedTerm && searchedTerm === pickerQuery.trim())) && (
+            <ul className="absolute z-20 inset-x-0 top-full mt-1 max-h-64 overflow-auto rounded-xl border border-slate-200 bg-white shadow-lg divide-y divide-slate-100">
+              {pickerResults.map((m) => (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    onClick={() => { setSelected(m); setPickerQuery(''); setPickerResults([]); setSearchedTerm(''); }}
+                    className="w-full text-start px-3 py-2 text-xs font-semibold hover:bg-teal-50 cursor-pointer"
+                  >
+                    {pick(m.name_en, m.name_ar)} (<span dir="ltr" className="font-mono">{m.barcode}</span>)
+                  </button>
+                </li>
+              ))}
+              {pickerResults.length === 0 && (
+                <li role="status" className="px-3 py-2 text-xs text-slate-500">
+                  {lang === 'ar'
+                    ? 'لا توجد نتائج مطابقة. يمكنك إضافة الدواء من صفحة الأدوية.'
+                    : 'No matching medicines. You can add the medicine on the Medicines page.'}
+                </li>
+              )}
+            </ul>
+          )}
+        </div>
       </form>
+
+      {!selected && (
+        <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+          {lang === 'ar'
+            ? 'امسح باركود أو ابحث عن دواء بالاسم لعرض الباركود وتجهيز الملصقات.'
+            : 'Scan a barcode or search for a medicine by name to preview its barcode and prepare labels.'}
+        </div>
+      )}
 
       {selected && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
@@ -106,7 +176,14 @@ export const BarcodeStudioPage: React.FC = () => {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="text-lg font-extrabold text-slate-900">{pick(selected.name_en, selected.name_ar)}</h3>
-                <p className="text-xs text-slate-500">{selected.active_ingredient} • {selected.strength} • {selected.dosage_form}</p>
+                <p className="text-xs text-slate-500" data-testid="medicine-subtitle">
+                  {[selected.active_ingredient, selected.strength, selected.dosage_form].filter(Boolean).map((part, i) => (
+                    <React.Fragment key={i}>
+                      {i > 0 && ' • '}
+                      <bdi>{part}</bdi>
+                    </React.Fragment>
+                  ))}
+                </p>
               </div>
               <button
                 onClick={() => {
@@ -124,6 +201,18 @@ export const BarcodeStudioPage: React.FC = () => {
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200 min-w-0 overflow-hidden">
                 <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'باركود CODE-128' : 'CODE-128 BARCODE'}</div>
                 <svg ref={barcodeSvgRef} className="max-w-full h-auto" />
+                {barcodeError && (
+                  <p role="alert" className="text-[11px] font-semibold text-rose-600 text-center">
+                    {lang === 'ar'
+                      ? 'تعذر رسم الباركود: الكود فيه رموز غير مدعومة (CODE-128 يقبل أرقامًا وحروفًا إنجليزية فقط). صحّح الباركود من شاشة الأدوية.'
+                      : 'Could not draw the barcode: the code has characters CODE-128 cannot encode. Fix the barcode in Medicines.'}
+                  </p>
+                )}
+                {hasValidGs1CheckDigit(selected.barcode) === false && (
+                  <p role="alert" className="text-xs font-bold text-amber-700 text-center">
+                    {lang === 'ar' ? 'رقم التحقق (آخر خانة) في هذا الباركود غير صحيح. راجع الكود قبل الطباعة.' : 'The check digit (last digit) of this barcode is wrong. Verify the code before printing labels.'}
+                  </p>
+                )}
               </div>
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200 min-w-0 overflow-hidden">
                 <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'رمز QR الداخلي' : 'INTERNAL QR CODE'}</div>
@@ -154,11 +243,10 @@ export const BarcodeStudioPage: React.FC = () => {
               <div className="flex items-center gap-2 shrink-0">
                 <input
                   aria-label={lang === 'ar' ? 'عدد الملصقات' : 'Label copies'}
-                  type="number"
-                  min={1}
-                  max={24}
-                  value={labelCopies}
-                  onChange={(e) => setLabelCopies(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
+                  type="text"
+                  inputMode="numeric"
+                  value={copiesRaw}
+                  onChange={(e) => setCopiesRaw(e.target.value)}
                   className="w-16 px-2 py-1.5 rounded-lg border border-slate-200 text-xs text-center"
                 />
                 <button

@@ -110,7 +110,9 @@ class SharedDeviceSecurityTests(unittest.TestCase):
         u = user_by_name("cashier")
         self.assertTrue(u.pin_hash, "pin_hash must be stored")
         self.assertNotEqual(u.pin_hash, "1357", "PIN must never be stored in plain text")
-        self.assertNotIn("1357", u.pin_hash)
+        # Assert on the PIN handling, not the hash text: a random salt can legitimately contain "1357".
+        self.assertTrue(sec.pin_matches("1357", u.pin_hash), "stored hash must verify the PIN that was set")
+        self.assertFalse(sec.pin_matches("1358", u.pin_hash), "stored hash must reject a wrong PIN")
         self.assertGreaterEqual(len(u.pin_hash), 32, "PIN hash should be a real KDF output")
         self.assertIsNotNone(u.pin_set_at)
 

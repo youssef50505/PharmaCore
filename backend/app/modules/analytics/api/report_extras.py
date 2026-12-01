@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.modules.analytics.report_export import pct_of
 from app.core.monthcheck import check_year_month
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
@@ -24,10 +25,12 @@ from app.core.permissions import can_see_profit, effective_roles
 from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float
 from app.core import clock
+from app.modules.analytics.reports_service import check_branch
+from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY
 
 router = APIRouter()
 
-EXPENSE_AR = {"salaries": "المرتبات", "rent": "الإيجار", "utilities": "المرافق", "marketing": "التسويق", "maintenance": "الصيانة", "other": "أخرى"}
+EXPENSE_AR = AR_EXPENSE_CATEGORY
 
 
 def _month_bounds(month: Optional[str]) -> tuple[date, date, str]:
@@ -87,8 +90,7 @@ def profit_loss(
     current_user: User = Depends(get_current_user),
 ):
     _owner(current_user)
-    if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
-        raise ApiError(400, "branch_invalid", "Branch not found.")
+    check_branch(db, branch_id)
     first, last, label = _month_bounds(month)
     cur = _pnl_numbers(db, first, last, branch_id)
     pfirst = (first - timedelta(days=1)).replace(day=1)
@@ -97,7 +99,7 @@ def profit_loss(
     payroll_monthly, payroll_unrecorded = cur["payroll_monthly"], cur["payroll_unrecorded"]
 
     def margin(profit: Decimal, revenue: Decimal) -> float:
-        return float((profit / revenue * Decimal("100")).quantize(Decimal("0.1"))) if revenue else 0.0
+        return float(pct_of(profit, revenue))
 
     return {
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
@@ -135,8 +137,7 @@ def vat_report(
     (on the refund day, accounting.py) and the net tax due, with one row per day. Input VAT on purchases is not recorded
     by the system, so `input_vat_recorded` is false and the net is output VAT only."""
     _owner(current_user)
-    if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
-        raise ApiError(400, "branch_invalid", "Branch not found.")
+    check_branch(db, branch_id)
     first, last, label = _month_bounds(month)
     lo = datetime.combine(first, datetime.min.time())
     hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
@@ -212,8 +213,7 @@ def product_movement(
     """Best sellers in the last N days, and slow movers: stocked products that did not sell in that window."""
     if not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
         raise ApiError(403, "report_forbidden", "Permission denied.")
-    if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
-        raise ApiError(400, "branch_invalid", "Branch not found.")
+    check_branch(db, branch_id)
     show_cost = can_see_profit(current_user)
     since = datetime.combine(clock.today() - timedelta(days=days - 1), datetime.min.time())
 

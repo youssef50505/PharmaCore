@@ -225,7 +225,7 @@ async function navigateSidebar(page, pageId) {
   const meta = PAGE_BY_ID[pageId];
   assert.ok(meta, `Unknown sidebar page id: ${pageId}`);
   const nav = page.locator('aside nav');
-  const labelPattern = new RegExp(`^(${escapeRegex(meta.ar)}|${escapeRegex(meta.en)})(\\s*\\d+)?$`);
+  const labelPattern = new RegExp(`^(${escapeRegex(meta.ar)}|${escapeRegex(meta.en)})(\\s*[0-9\\u0660-\\u0669]+)?$`);
   const btn = nav.locator('button').filter({ hasText: labelPattern }).first();
   await btn.waitFor({ state: 'visible', timeout: 10000 });
   await btn.scrollIntoViewIfNeeded();

@@ -46,6 +46,20 @@ describe('Supplier prices', () => {
     await waitFor(() => expect(calls.some((c) => c.init?.method === 'DELETE')).toBe(true));
   });
 
+  it('accepts Arabic-Indic digits in the price, days and minimum fields', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const calls = stub();
+    render(<AppProvider><SupplierPricesPanel suppliers={SUPS} medicines={MEDS} /></AppProvider>);
+    await screen.findByText('بنادول', { selector: 'td' });
+    await userEvent.selectOptions(screen.getByLabelText('الدواء'), '5');
+    fireEvent.change(screen.getByLabelText('سعر الوحدة'), { target: { value: '٢٢٫٥' } });
+    fireEvent.change(screen.getByLabelText('أيام التوصيل'), { target: { value: '٣' } });
+    fireEvent.change(screen.getByLabelText('أقل كمية'), { target: { value: '٢' } });
+    fireEvent.submit(screen.getByRole('button', { name: 'حفظ السعر' }).closest('form')!);
+    await waitFor(() => expect(calls.some((c) => c.init?.method === 'PUT')).toBe(true));
+    expect(JSON.parse(String(calls.find((c) => c.init?.method === 'PUT')!.init!.body))).toEqual({ prices: [{ medicine_id: 5, unit_price: 22.5, lead_days: 3, min_order_qty: 2 }] });
+  });
+
   it('shows quotes under a PO line and passes the chosen price back', async () => {
     stub();
     const onUse = vi.fn();

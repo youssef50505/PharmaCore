@@ -106,8 +106,8 @@ describe('StockLedgerPage', () => {
     expect(await screen.findByText('بنادول')).toBeInTheDocument();
     expect(screen.getByText('كارت الصنف')).toBeInTheDocument();
     expect(screen.getByText('مستلم')).toBeInTheDocument();
-    expect(screen.getByText('+20')).toBeInTheDocument();  // signed quantities stay LTR inside <bdi>
-    expect(screen.getAllByText('-8').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('+٢٠').length).toBeGreaterThan(0);  // signed quantities stay LTR inside <bdi>, digits localized
+    expect(screen.getAllByText(/^\u061c?-٨$/).length).toBeGreaterThan(0);
   });
 
   it('sends the search text and refuses a reversed date range', async () => {
@@ -117,5 +117,41 @@ describe('StockLedgerPage', () => {
     await waitFor(() => expect(urls.some((u) => u.includes('q=pana'))).toBe(true));
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2999-01-01' } });
     expect(await screen.findByRole('alert')).toHaveTextContent('start date is after');
+  });
+
+  it('never claims the period is empty while pages remain (stale offset)', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(res(200, user));
+      if (url.includes('/api/inventory/stock-ledger')) return Promise.resolve(res(200, { date_from: '2026-11-01', date_to: '2026-11-30', total: 60, rows: [], totals: { opening: 10, closing: 22 } }));
+      return Promise.resolve(res(200, []));
+    }));
+    render(<AppProvider><StockLedgerPage /></AppProvider>);
+    await screen.findByText('60 medicines');
+    expect(screen.queryByText('No stock movements in this period.')).not.toBeInTheDocument();
+  });
+
+  it('renders totals, mismatch flag and pagination in Arabic', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup([row]);
+    expect(await screen.findByText('بنادول')).toBeInTheDocument();
+    expect(screen.getByText('الإجمالي')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'مش مطابق للكارت' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'التالي' })).toBeInTheDocument();
+  });
+
+  it('formats quantities with Arabic-Indic digits and isolates signs in Arabic', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup([row]);
+    expect(await screen.findByText('بنادول')).toBeInTheDocument();
+    expect(screen.getAllByText('+٢٠').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^\u061c?-٨$/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('٢٢').length).toBeGreaterThan(0);
+    for (const el of screen.getAllByText(/^\u061c?-٨$/)) expect(el.tagName).toBe('BDI');
+    expect(screen.getByText('١ دواء')).toBeInTheDocument();
+  });
+
+  it('uses Western digits and singular count in English', async () => {
+    setup([row]);
+    expect(await screen.findByText('1 medicine')).toBeInTheDocument();
   });
 });

@@ -6,6 +6,7 @@ import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { ExpiryDiscountsPanel } from '@/modules/inventory/pages/ExpiryDiscountsPanel';
 import { matchesSearch } from '@/shared/lib/searchText';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
 
 export const ExpirationsPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify } = useApp();
@@ -37,13 +38,13 @@ export const ExpirationsPage: React.FC = () => {
   const handleAction = (batchId: number, action: 'dispose' | 'return_supplier') => {
     const msg =
       action === 'dispose'
-        ? 'Confirm disposing this batch? Quantity will be set to 0 and logged as loss.'
-        : 'Confirm returning this batch to supplier? Supplier balance will be credited.';
+        ? pick('Confirm disposing this batch? Quantity will be set to 0 and logged as loss.', 'تأكيد إعدام التشغيلة دي؟ الكمية هتبقى صفر وهتتسجل كخسارة.')
+        : pick('Confirm returning this batch to supplier? Supplier balance will be credited.', 'تأكيد إرجاع التشغيلة دي للمورد؟ رصيد المورد هيتزود.');
     if (!confirm(msg)) return;
     return guard(async () => {
       try {
         await apiRequest(`/api/expirations/${batchId}/action?action=${action}`, { method: 'POST' });
-        notify(action === 'dispose' ? 'Batch marked disposed' : 'Batch returned to supplier');
+        notify(action === 'dispose' ? pick('Batch marked disposed', 'تم إعدام التشغيلة') : pick('Batch returned to supplier', 'تم إرجاع التشغيلة للمورد'));
         load();
       } catch (err: any) {
         notify(err.message, 'error');
@@ -52,6 +53,9 @@ export const ExpirationsPage: React.FC = () => {
   };
 
   const c = data?.counts || {};
+  // the backend omits cost money for roles that sell without seeing costs (assistant/cashier/delivery),
+  // even when the owner granted them this page - hide the value column and value chips then
+  const showCost = data ? c.expired_value !== undefined : true;
   const list = useMemo(() => {
     const raw = data?.buckets?.[bucket] || [];
     if (!search.trim()) return raw;
@@ -74,8 +78,8 @@ export const ExpirationsPage: React.FC = () => {
             <span>{lang === 'ar' ? 'منتهي الصلاحية (محظور)' : 'Expired (Blocked at POS)'}</span>
             <CalendarX2 className="w-4 h-4" />
           </div>
-          <div className="text-2xl font-extrabold text-rose-700 mt-1">{c.expired || 0}</div>
-          <div className="text-[11px] text-rose-600/80">{lang === 'ar' ? 'القيمة:' : 'Value:'} {money(c.expired_value)}</div>
+          <div className="text-2xl font-extrabold text-rose-700 mt-1">{formatNum(c.expired || 0, lang)}</div>
+          {showCost && <div className="text-[11px] text-rose-600/80">{lang === 'ar' ? 'القيمة:' : 'Value:'} {money(c.expired_value)}</div>}
         </button>
 
         <button
@@ -88,7 +92,7 @@ export const ExpirationsPage: React.FC = () => {
             <span>{lang === 'ar' ? 'حرج (خلال 30 يوم)' : 'Critical (≤ 30 Days)'}</span>
             <AlertTriangle className="w-4 h-4" />
           </div>
-          <div className="text-2xl font-extrabold text-amber-800 mt-1">{c.critical_30 || 0}</div>
+          <div className="text-2xl font-extrabold text-amber-800 mt-1">{formatNum(c.critical_30 || 0, lang)}</div>
           <div className="text-[11px] text-amber-700/80">{lang === 'ar' ? 'أولوية صرف FEFO' : 'Dispense first (FEFO)'}</div>
         </button>
 
@@ -99,8 +103,8 @@ export const ExpirationsPage: React.FC = () => {
           }`}
         >
           <div className="text-xs font-bold text-slate-600">{lang === 'ar' ? 'قرب الانتهاء (31–90 يوم)' : 'Warning (31–90 Days)'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{c.warning_90 || 0}</div>
-          <div className="text-[11px] text-slate-500">{lang === 'ar' ? 'قيمة قريب الانتهاء:' : 'At-risk value:'} {money(c.near_expiry_value)}</div>
+          <div className="text-2xl font-extrabold text-slate-900 mt-1">{formatNum(c.warning_90 || 0, lang)}</div>
+          {showCost && <div className="text-[11px] text-slate-500">{lang === 'ar' ? 'قيمة قريب الانتهاء:' : 'At-risk value:'} {money(c.near_expiry_value)}</div>}
         </button>
 
         <button
@@ -113,7 +117,7 @@ export const ExpirationsPage: React.FC = () => {
             <span>{lang === 'ar' ? 'آمن (> 90 يوم)' : 'Safe (> 90 Days)'}</span>
             <CheckCircle2 className="w-4 h-4" />
           </div>
-          <div className="text-2xl font-extrabold text-emerald-700 mt-1">{c.safe || 0}</div>
+          <div className="text-2xl font-extrabold text-emerald-700 mt-1">{formatNum(c.safe || 0, lang)}</div>
           <div className="text-[11px] text-emerald-600/80">{lang === 'ar' ? 'صلاحية ممتازة' : 'Healthy shelf life'}</div>
         </button>
       </div>
@@ -131,7 +135,7 @@ export const ExpirationsPage: React.FC = () => {
           />
         </div>
         <button
-          onClick={() => apiDownload('/api/reports/export?report_type=expired&fmt=pdf', 'expiration_report.pdf')}
+          onClick={() => apiDownload(`/api/reports/export?report_type=expired&fmt=pdf${selectedBranchId ? `&branch_id=${selectedBranchId}` : ''}`, 'expiration_report.pdf')}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
         >
           <FileDown className="w-4 h-4 shrink-0" />
@@ -149,7 +153,7 @@ export const ExpirationsPage: React.FC = () => {
               <th className="px-2.5 xl:px-4 py-3 text-start whitespace-nowrap">{lang === 'ar' ? 'رقم التشغيلة' : 'Batch #'}</th>
               <th className="px-2.5 xl:px-4 py-3 text-start whitespace-nowrap">{lang === 'ar' ? 'تاريخ الصلاحية' : 'Expiry Date'}</th>
               <th className="px-2.5 xl:px-4 py-3 text-center whitespace-nowrap">{lang === 'ar' ? 'الكمية' : 'Qty'}</th>
-              <th className="px-2.5 xl:px-4 py-3 text-end whitespace-nowrap">{lang === 'ar' ? 'قيمة التكلفة' : 'Cost Value'}</th>
+              {showCost && <th className="px-2.5 xl:px-4 py-3 text-end whitespace-nowrap">{lang === 'ar' ? 'قيمة التكلفة' : 'Cost Value'}</th>}
               {canAct && <th className="px-2.5 xl:px-4 py-3 text-end whitespace-nowrap">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>}
             </tr>
           </thead>
@@ -161,18 +165,18 @@ export const ExpirationsPage: React.FC = () => {
                 <td className="px-2.5 xl:px-4 py-3 font-mono text-xs whitespace-nowrap">{b.batch_number}</td>
                 <td className="px-2.5 xl:px-4 py-3 text-xs whitespace-nowrap">
                   <span className={`font-bold ${b.days_left <= 0 ? 'text-rose-600' : b.days_left <= 30 ? 'text-amber-700' : 'text-slate-700'}`}>
-                    <span dir="ltr">{b.expiry_date}</span>{' '}
+                    <span dir="ltr">{formatDate(b.expiry_date, lang)}</span>{' '}
                     ({b.days_left <= 0
                       ? lang === 'ar'
-                        ? `منذ ${Math.abs(b.days_left)} يوم`
+                        ? `منذ ${formatNum(Math.abs(b.days_left), lang)} يوم`
                         : `${Math.abs(b.days_left)}d ago`
                       : lang === 'ar'
-                        ? `باقي ${b.days_left} يوم`
+                        ? `باقي ${formatNum(b.days_left, lang)} يوم`
                         : `${b.days_left}d left`})
                   </span>
                 </td>
-                <td className="px-2.5 xl:px-4 py-3 text-center font-bold tabular-nums">{b.quantity}</td>
-                <td className="px-2.5 xl:px-4 py-3 text-end font-semibold whitespace-nowrap tabular-nums">{money(b.cost_value)}</td>
+                <td className="px-2.5 xl:px-4 py-3 text-center font-bold tabular-nums">{formatNum(b.quantity, lang)}</td>
+                {showCost && <td className="px-2.5 xl:px-4 py-3 text-end font-semibold whitespace-nowrap tabular-nums">{money(b.cost_value)}</td>}
                 {canAct && (
                   <td className="px-2.5 xl:px-4 py-3 text-end">
                     <div className="inline-flex gap-1">
@@ -197,7 +201,7 @@ export const ExpirationsPage: React.FC = () => {
             ))}
             {list.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-400">
+                <td colSpan={showCost ? 7 : 6} className="px-4 py-10 text-center text-xs text-slate-400">
                   {lang === 'ar' ? 'لا توجد تشغيلات في هذه الفئة' : 'No batches in this expiration bucket.'}
                 </td>
               </tr>

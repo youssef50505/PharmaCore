@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
+import { formatNum, formatPct } from '@/shared/i18n/i18n';
 import { useApp } from '@/shared/state/AppContext';
 
 interface Row {
@@ -9,7 +10,7 @@ interface Row {
 
 /** Batches that will not sell out before they expire, with the discount the API suggests. Read only. */
 export const ExpiryDiscountsPanel: React.FC = () => {
-  const { pick, money, selectedBranchId } = useApp();
+  const { pick, money, selectedBranchId, lang } = useApp();
   const [days, setDays] = useState(90);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -32,7 +33,7 @@ export const ExpiryDiscountsPanel: React.FC = () => {
         <h2 className="text-sm font-extrabold text-slate-800">{pick('Suggested expiry discounts', 'خصومات مقترحة لقرب الانتهاء')}</h2>
         <label className="text-xs text-slate-600 flex items-center gap-2">{pick('Look ahead', 'المدى')}
           <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs">
-            {[30, 60, 90, 180].map((d) => <option key={d} value={d}>{d} {pick('days', 'يوم')}</option>)}
+            {[30, 60, 90, 180].map((d) => <option key={d} value={d}>{formatNum(d, lang)} {pick('days', 'يوم')}</option>)}
           </select>
         </label>
       </div>
@@ -51,12 +52,12 @@ export const ExpiryDiscountsPanel: React.FC = () => {
                 <tr key={r.batch_id}>
                   <td className="px-3 py-2.5 text-xs font-medium">{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
                   <td className={`${td} font-mono`}>{r.batch_number}</td>
-                  <td className={td}>{r.days_left}</td>
-                  <td className={td}>{r.quantity}</td>
-                  <td className={td}>{r.avg_daily_sales}</td>
-                  <td className={`${td} font-bold text-amber-700`}>{r.units_at_risk}</td>
+                  <td className={td}>{formatNum(r.days_left, lang)}</td>
+                  <td className={td}>{formatNum(r.quantity, lang)}</td>
+                  <td className={td}>{formatNum(r.avg_daily_sales, lang, 2)}</td>
+                  <td className={`${td} font-bold text-amber-700`}>{formatNum(r.units_at_risk, lang)}</td>
                   <td className={td}>{money(r.selling_price)}</td>
-                  <td className={`${td} font-bold`}><bdi dir="ltr">{r.suggested_discount_pct}%</bdi></td>
+                  <td className={`${td} font-bold`}><bdi dir="ltr">{formatPct(r.suggested_discount_pct, lang)}</bdi></td>
                   <td className={`${td} font-bold text-emerald-700`}>{money(r.suggested_price)}</td>
                 </tr>
               ))}

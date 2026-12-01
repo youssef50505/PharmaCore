@@ -16,6 +16,7 @@ class Candidate:
     issues: list = field(default_factory=list)
     columns_present: frozenset = frozenset()
     conflict: str = ""   # non-empty: the rows disagree, this text says how
+    lots: list = field(default_factory=list)   # opening-stock lots (quantity, expiry, batch): one per file row, never merged
 
     def label(self) -> str:
         d = self.data
@@ -74,6 +75,9 @@ def merge_rows(rows: list[CleanRow]) -> list[Candidate]:
         clash = []
         for m in members:
             for f, val in m.data.items():
+                if f == "lot":
+                    cand.lots.append(val)
+                    continue
                 if f not in cand.data:
                     cand.data[f] = val
                 elif not _same(f, cand.data[f], val):

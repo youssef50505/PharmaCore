@@ -66,6 +66,8 @@ export interface DesktopEngineStatus {
   lastError?: string;
   /** Set together with `state: 'error'` when the cause is understood. */
   failure?: DesktopEngineFailure;
+  /** Which part of a start is in progress: pre-start database upgrade, or the engine itself. */
+  phase?: 'upgrade' | 'engine';
   version: string;
   isPackaged: boolean;
 }
@@ -87,6 +89,8 @@ export interface DesktopUpdateInfo {
 }
 
 /** In-app update: check, download with progress, restart to install. */
+export type UpdateErrorCode = 'dev-mode' | 'offline' | 'feed' | 'unknown';
+
 export interface DesktopUpdateState {
   state: 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'downloaded' | 'error';
   currentVersion: string;
@@ -96,6 +100,8 @@ export interface DesktopUpdateState {
   /** 0-100 while downloading. */
   percent?: number;
   error?: string;
+  /** Machine-readable cause so the UI can show a friendly localized message. */
+  errorCode?: UpdateErrorCode;
 }
 
 export interface DesktopBackupEntry {
@@ -245,6 +251,16 @@ export interface SetupAdminInput {
   ownerPassword: string;
 }
 
+export interface SetupDraft {
+  pharmacyNameAr?: string;
+  pharmacyNameEn?: string;
+  branchNameAr?: string;
+  branchNameEn?: string;
+  ownerUsername?: string;
+  ownerFullNameAr?: string;
+  ownerFullNameEn?: string;
+}
+
 export interface SetupCompleteInput {
   mode: 'local' | 'lan';
   lanServerUrl: string;
@@ -276,6 +292,8 @@ export interface SetupState {
   version: string;
   /** A database with data already exists in this PC's app data folder (reinstall): no new owner account is needed. */
   hasExistingData: boolean;
+  /** Non-secret account fields saved from an earlier, unfinished wizard session. Passwords are never saved. */
+  draft?: SetupDraft;
 }
 
 export type SetupStep = 'config' | 'engine' | 'account' | 'backup' | 'finish';
@@ -294,6 +312,7 @@ export interface DesktopSetupBridge {
   pickFolder: () => Promise<{ ok: boolean; path?: string; cancelled?: boolean; error?: string }>;
   checkFolder: (folder: string) => Promise<{ ok: boolean; error?: string; freeBytes?: number }>;
   complete: (input: SetupCompleteInput) => Promise<SetupCompleteResult>;
+  saveDraft: (draft: SetupDraft) => Promise<{ ok: boolean }>;
 }
 
 export interface WindowBounds {

@@ -31,7 +31,7 @@ from app.models import (
 from app.core.permissions import can_see_expected_cash
 from app.modules.analytics.report_export import report_period
 from app.schemas import ExpenseCreate
-from app.core.security import in_own_branch, log_audit
+from app.core.security import in_own_branch, log_audit, log_denied
 from app.shared.services import D, money_float, money_round
 
 EXPENSE_CATEGORIES = {"rent", "utilities", "salaries", "maintenance", "marketing", "other", "purchase", "backup"}
@@ -209,7 +209,7 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
     if not br:
         raise ApiError(404, "branch_not_found", "Branch not found")
     if not br.is_active and payload.branch_id != keep_branch_id:
-        raise ApiError(400, "branch_inactive", "هذا الفرع موقوف. مينفعش تتسجل عليه مصروفات جديدة. (Branch is deactivated.)")
+        raise ApiError(400, "branch_inactive", "This branch is deactivated and takes no new expenses.")
     if payload.expense_date and payload.expense_date > clock.today() + timedelta(days=1):
         raise ApiError(400, "expense_date_future", "Expense date is in the future")
 
@@ -235,7 +235,7 @@ def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exc
     if already + money_round(D(payload.amount)) > limit:
         raise ApiError(
             403, "expense_cash_over_limit",
-            f"المصروف النقدي أعلى من حد الموافقة ({limit:.2f} جنيه). سجّله كطلب سحب من الدرج ليوافق عليه المالك. (Cash above the approval limit: send it as a shift cash-out request.)",
+            f"Cash expense is above the approval limit ({limit:.2f} EGP). Send it as a shift cash-out request for the owner to approve.",
         )
 
 
@@ -289,24 +289,38 @@ def expense_etag(e: Expense) -> str:
     return make_etag(e, _EXPENSE_EDITABLE)
 
 
-def update_expense(db: Session, current_user: User, expense_id: int, payload: ExpenseCreate, if_match: Optional[str]) -> dict:
+def update_expense(db: Session, current_user: User, expense_id: int, payload: ExpenseCreate, if_match: Optional[str],
+                   request=None) -> dict:
     with WRITE_LOCK:
-        return _update_expense_locked(expense_id, payload, db, current_user, if_match)
+        return _update_expense_locked(expense_id, payload, db, current_user, if_match, request)
 
 
 def _assert_drawer_open(db: Session, exp: Expense, new_method: Optional[str] = None) -> None:
     """A cash expense of a closed shift is frozen: the shift's expected cash and variance were stored at close, and the
-    drawer path (cash-out void) refuses the same change with shift_closed."""
-    if exp.shift_id is None or (exp.payment_method != "cash" and new_method != "cash"):
+    drawer path (cash-out void) refuses the same change with shift_closed. An untagged row is part of a closed
+    drawer's figures just the same (shift_read_model.drawer_condition counts shift_id NULL rows by branch and
+    window), so a row recorded inside a closed shift's window freezes the moment cash is involved."""
+    if exp.payment_method != "cash" and new_method != "cash":
         return
-    shift = db.query(Shift).filter(Shift.id == exp.shift_id).first()
-    if shift is not None and shift.status != "open":
+    if exp.shift_id is not None:
+        shift = db.query(Shift).filter(Shift.id == exp.shift_id).first()
+        if shift is not None and shift.status != "open":
+            raise ApiError(409, "expense_shift_closed", "This cash expense belongs to a closed shift and cannot be changed.")
+        return
+    closed = (db.query(Shift).filter(Shift.branch_id == exp.branch_id, Shift.status != "open",
+                                     Shift.closed_at.isnot(None), Shift.opened_at <= exp.created_at,
+                                     Shift.closed_at >= exp.created_at).first())
+    if closed is not None:
         raise ApiError(409, "expense_shift_closed", "This cash expense belongs to a closed shift and cannot be changed.")
 
 
-def _update_expense_locked(expense_id, payload, db, current_user, if_match):
+def _update_expense_locked(expense_id, payload, db, current_user, if_match, request=None):
     exp = db.query(Expense).filter(Expense.id == expense_id).with_for_update().first()
-    if not exp or exp.category == "supplier_payment" or not in_own_branch(current_user, exp.branch_id):
+    if not exp or exp.category == "supplier_payment":
+        raise ApiError(404, "expense_not_found", "Expense not found")
+    if not in_own_branch(current_user, exp.branch_id):
+        # A money write refused on branch grounds leaves an audit row; the answer stays a plain 404.
+        log_denied(current_user, request, "own branch")
         raise ApiError(404, "expense_not_found", "Expense not found")
     if not if_match_ok(if_match, expense_etag(exp)):
         raise ApiError(412, "expense_changed_elsewhere", PRECONDITION_DETAIL)
@@ -330,14 +344,18 @@ def _update_expense_locked(expense_id, payload, db, current_user, if_match):
     return {"id": exp.id, "amount": exp.amount, "etag": expense_etag(exp)}
 
 
-def delete_expense(db: Session, current_user: User, expense_id: int, if_match: Optional[str]) -> dict:
+def delete_expense(db: Session, current_user: User, expense_id: int, if_match: Optional[str], request=None) -> dict:
     with WRITE_LOCK:
-        return _delete_expense_locked(expense_id, db, current_user, if_match)
+        return _delete_expense_locked(expense_id, db, current_user, if_match, request)
 
 
-def _delete_expense_locked(expense_id, db, current_user, if_match):
+def _delete_expense_locked(expense_id, db, current_user, if_match, request=None):
     exp = db.query(Expense).filter(Expense.id == expense_id).with_for_update().first()
-    if not exp or exp.category == "supplier_payment" or not in_own_branch(current_user, exp.branch_id):
+    if not exp or exp.category == "supplier_payment":
+        raise ApiError(404, "expense_not_found", "Expense not found")
+    if not in_own_branch(current_user, exp.branch_id):
+        # Same rule as update: the cross-branch deny is audited, the response stays a plain 404.
+        log_denied(current_user, request, "own branch")
         raise ApiError(404, "expense_not_found", "Expense not found")
     if not if_match_ok(if_match, expense_etag(exp)):
         raise ApiError(412, "expense_changed_elsewhere", PRECONDITION_DETAIL)

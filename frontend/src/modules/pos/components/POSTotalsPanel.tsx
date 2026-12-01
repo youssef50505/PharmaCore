@@ -3,7 +3,6 @@ import { parseMoney } from '@/shared/lib/countInput';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum, formatPct } from '@/shared/i18n/i18n';
-import { WALLET_FEE_PCT } from '@/modules/pos/lib/posMath';
 import { POSSplitPayments, type PayLeg } from '@/modules/pos/components/POSSplitPayments';
 
 export type Pay = 'cash' | 'card' | 'instapay' | 'wallet';
@@ -31,6 +30,11 @@ interface Props {
   paidRef: React.RefObject<HTMLInputElement | null>;
   hasCart: boolean;
   amountDue: number;
+  /** shop tax on the discounted net (setting tax_rate); 0 hides the row */
+  taxAmount?: number;
+  taxRatePct?: number;
+  /** wallet fee % from settings (wallet_fee_pct) for the fee row label */
+  walletFeePct?: number;
   changeDue: number;
   underpaid: boolean;
   diff: number;
@@ -48,7 +52,7 @@ interface Props {
 
 /** Discount, payment method and totals panels plus the Complete Sale button (F9). Pure view: all state lives in POSPage. */
 export const POSTotalsPanel: React.FC<Props> = ({
-  cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
+  cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
 }) => {
   const numOr = (raw: string): number | null => (raw.trim() === '' ? 0 : parseMoney(raw));
 
@@ -174,8 +178,11 @@ export const POSTotalsPanel: React.FC<Props> = ({
         <div className="flex justify-between text-slate-600"><span>{L('الإجمالي', 'Gross total')}</span><span>{money(grossSubtotal)}</span></div>
         <div className="flex justify-between text-slate-600"><span>{L('الضريبة', 'Tax')} ({formatPct(0, lang)})</span><span>{money(0)}</span></div>
         <div className="flex justify-between text-emerald-700 font-semibold"><span>{t('discount')}</span><span>-{money(lineDiscounts + invoiceDiscount + loyaltyDiscount)}</span></div>
+        {taxAmount > 0 && (
+          <div data-testid="pos-tax-row" className="flex justify-between text-slate-600 font-semibold"><span>{L(`الضريبة (${formatPct(taxRatePct, lang)})`, `Tax (${formatPct(taxRatePct, lang)})`)}</span><span>+{money(taxAmount)}</span></div>
+        )}
         {walletFee > 0 && (
-          <div className="flex justify-between text-amber-700 font-semibold"><span>{L(`رسوم المحفظة (${formatPct(WALLET_FEE_PCT, lang)})`, `Wallet fee (${formatPct(WALLET_FEE_PCT, lang)})`)}</span><span>+{money(walletFee)}</span></div>
+          <div className="flex justify-between text-amber-700 font-semibold"><span>{L(`رسوم المحفظة (${formatPct(walletFeePct, lang)})`, `Wallet fee (${formatPct(walletFeePct, lang)})`)}</span><span>+{money(walletFee)}</span></div>
         )}
         <div className="flex justify-between text-base font-extrabold text-slate-900 pt-1.5 border-t border-slate-200">
           <span>{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</span><span className="text-teal-700">{money(amountDue)}</span>

@@ -64,7 +64,7 @@ export function hasExistingData(configStore: ConfigStore): boolean {
   }
 }
 
-export function buildSetupState(deps: Pick<WizardDeps, 'configStore' | 'appVersion' | 'isPackaged'>): SetupState {
+export function buildSetupState(deps: Pick<WizardDeps, 'configStore' | 'appVersion' | 'isPackaged'> & { stateStore?: SetupStateStore }): SetupState {
   const cfg = deps.configStore.loadConfig();
   const dirs = deps.configStore.getUserDataDirs();
   return {
@@ -82,6 +82,7 @@ export function buildSetupState(deps: Pick<WizardDeps, 'configStore' | 'appVersi
     isPackaged: deps.isPackaged,
     version: deps.appVersion,
     hasExistingData: hasExistingData(deps.configStore),
+    draft: deps.stateStore?.load()?.draft,
   };
 }
 
@@ -123,7 +124,9 @@ export function createSetupRunner(deps: WizardDeps): (input: SetupCompleteInput)
       deps.stateStore.markStarted();
 
       try {
-        await deps.sidecar.start(next);
+        // First-ever engine start: the frozen exe unpacks, antivirus scans it, and the schema is
+        // built - 30 s is not always enough. Give the first start two minutes before failing.
+        await deps.sidecar.start(next, { healthAttempts: 240 });
       } catch (err: unknown) {
         deps.log?.warn(`Setup: engine did not start: ${err instanceof Error ? err.message : String(err)}`);
         return {

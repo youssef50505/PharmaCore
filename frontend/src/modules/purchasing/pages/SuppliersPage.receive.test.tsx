@@ -71,6 +71,6 @@ describe('SuppliersPage receiving a purchase order', () => {
     await user.click(await screen.findByRole('button', { name: /receive/i }));
     const qty = await screen.findAllByLabelText('Quantity received');
     expect(qty).toHaveLength(1);
-    expect(qty[0]).toHaveValue(6);
+    expect(qty[0]).toHaveValue('6');
   });
 });

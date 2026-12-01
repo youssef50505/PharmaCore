@@ -217,4 +217,57 @@ describe('CatalogImportPage', () => {
     expect(panel).toHaveTextContent('محتاج انتباه');
     expect(screen.queryByText('Preview')).toBeNull();
   });
+
+  it('opening stock: shows the column hint, sends add_stock_to_existing, shows units and the missing-expiry row', async () => {
+    const stockReport = {
+      ...REPORT,
+      items: [
+        { action: 'error', lines: [3], label: 'No expiry', issues: [{ code: 'missing_expiry', field: 'expiry_date', message: 'quantity needs an expiry date', level: 'error' }] },
+        { action: 'create', lines: [2], label: 'Cetamol', issues: [], opening_stock: { units: 60, lots: 1 } },
+      ],
+      items_total: 2,
+    };
+    const calls = setup('admin', { preview: () => json(200, stockReport) });
+    const u = userEvent.setup();
+    render(<AppProvider><CatalogImportPage /></AppProvider>);
+    expect(await screen.findByTestId('opening-stock-hint')).toHaveTextContent(/quantity, expiry_date/);
+    await u.click(screen.getByLabelText(/Add stock to medicines that already exist/i));
+    await pick(csv());
+    await u.click(screen.getByRole('button', { name: 'Preview' }));
+    const panel = await screen.findByTestId('import-preview');
+    expect(calls[0].body!.get('add_stock_to_existing')).toBe('true');
+    expect(panel).toHaveTextContent('Quantity without an expiry date');
+    await u.click(within(panel).getByRole('button', { name: /All rows/ }));
+    expect(screen.getByTestId('opening-stock-line')).toHaveTextContent('Opening stock: 60 units in 1 batch(es)');
+  });
+
+  it('opening stock in Arabic: hint and row messages are translated', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup('admin', { preview: () => json(200, { ...REPORT, items: [{ action: 'error', lines: [3], label: 'x', issues: [{ code: 'missing_expiry', field: 'expiry_date', message: 'm', level: 'error' }] }], items_total: 1 }) });
+    const u = userEvent.setup();
+    render(<AppProvider><CatalogImportPage onBack={() => {}} /></AppProvider>);
+    expect(await screen.findByTestId('opening-stock-hint')).toHaveTextContent('رصيد أول المدة');
+    await pick(csv());
+    await u.click(screen.getByRole('button', { name: 'معاينة' }));
+    expect(await screen.findByTestId('import-preview')).toHaveTextContent('كمية من غير تاريخ صلاحية');
+  });
+
+  it('a file that was already applied needs an explicit tick before Apply, and sends confirm_duplicate', async () => {
+    const dup = { ...REPORT, already_applied: { run_id: 7, applied_at: '2026-12-01T12:00:00', username: 'admin' } };
+    const calls = setup('admin', { preview: () => json(200, dup) });
+    const u = userEvent.setup();
+    render(<AppProvider><CatalogImportPage /></AppProvider>);
+    await pick(csv());
+    await u.click(screen.getByRole('button', { name: 'Preview' }));
+    await screen.findByTestId('import-preview');
+    await u.click(screen.getByRole('button', { name: /Apply import/ }));
+    expect(await screen.findByTestId('duplicate-file-warning')).toHaveTextContent('already applied');
+    const apply = within(await screen.findByRole('dialog')).getByRole('button', { name: 'Apply now' });
+    expect(apply).toBeDisabled();
+    await u.click(within(screen.getByTestId('duplicate-file-warning')).getByRole('checkbox'));
+    expect(apply).toBeEnabled();
+    await u.click(apply);
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/apply'))).toBe(true));
+    expect(calls.find((c) => c.url.includes('/apply'))!.body!.get('confirm_duplicate')).toBe('true');
+  });
 });

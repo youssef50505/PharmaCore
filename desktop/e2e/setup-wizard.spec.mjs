@@ -41,7 +41,13 @@ async function wizardFlow() {
     await page.click('#next'); // mode: local
     await page.fill('#ph-ar', 'صيدلية الاختبار'); await page.fill('#ph-en', 'Test Pharmacy');
     await page.fill('#ow-ar', 'المالك'); await page.fill('#ow-en', 'Owner');
-    await page.fill('#ow-user', 'wizowner'); await page.fill('#ow-pass', 'Wizard#Pass123');
+    await page.fill('#ow-user', 'مالك 1'); await page.fill('#ow-pass', 'Wizard#Pass123');
+    await page.click('#next');
+    step('wizard: invalid username blocked at the account step, localized message');
+    assert.equal(await page.isVisible('#ow-user'), true, 'must stay on the account step');
+    assert.match((await page.textContent('#msg')) || '', /اسم المستخدم/, 'must show the Arabic allowed-characters message');
+    await page.screenshot({ path: path.join(root, 'wizard-username-validation.png') });
+    await page.fill('#ow-user', 'wizowner');
     await page.click('#next');
     await page.fill('#bk-dir', backupDir);
     await page.click('#next'); // printer

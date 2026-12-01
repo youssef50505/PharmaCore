@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { AppProvider } from '@/shared/state/AppContext';
-import { POSControlledCapture, controlledMeds, rxComplete, rxPayload, EMPTY_RX, type RxCapture } from '@/modules/pos/components/POSControlledCapture';
+import { POSControlledCapture, controlledMeds, nationalIdInput, rxComplete, rxPayload, EMPTY_RX, type RxCapture } from '@/modules/pos/components/POSControlledCapture';
 import type { CartLine } from '@/modules/pos/components/POSCartTable';
 
 const med = (id: number, controlled_class = '') => ({ id, name_en: `Med${id}`, name_ar: `دواء${id}`, controlled_class } as any);
@@ -18,6 +18,12 @@ describe('controlled capture helpers', () => {
     expect(rxComplete({ ...full, patient_national_id: '123' })).toBe(false);
     expect(rxComplete({ ...full, prescriber_name: ' ' })).toBe(false);
     expect(rxComplete(undefined)).toBe(false);
+  });
+  it('turns Arabic-Indic and Persian digits into ASCII and drops the rest', () => {
+    expect(nationalIdInput('٢٩٥٠١٠١١٢٣٤٥٦٧')).toBe('29501011234567');
+    expect(nationalIdInput('۲۹۵۰۱۰۱۱۲۳۴۵۶۷')).toBe('29501011234567');
+    expect(nationalIdInput('12ab٣')).toBe('123');
+    expect(nationalIdInput('')).toBe('');
   });
   it('builds the payload only for controlled lines, trimmed', () => {
     const p = rxPayload([line(1), line(2, 'narcotic')], { 1: full, 2: full });
@@ -43,5 +49,11 @@ describe('POSControlledCapture', () => {
     fireEvent.change(screen.getByLabelText('Med7: Patient national ID'), { target: { value: '12ab3' } });
     expect(screen.getByRole('alert')).toHaveTextContent('14 digits');
     expect(JSON.parse(screen.getByTestId('state').textContent!)[7]).toMatchObject({ patient_national_id: '123', patient_name: EMPTY_RX.patient_name });
+  });
+  it('accepts a national id typed with Arabic-Indic digits', () => {
+    render(<AppProvider><Host cart={[line(7, 'narcotic')]} /></AppProvider>);
+    fireEvent.change(screen.getByLabelText('Med7: Patient national ID'), { target: { value: '٢٩٥٠١٠١١٢٣٤٥٦٧' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId('state').textContent!)[7]).toMatchObject({ patient_national_id: '29501011234567' });
   });
 });

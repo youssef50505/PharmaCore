@@ -91,6 +91,7 @@ def export_medicines_csv(
 @router.post("/api/medicines/import/csv")
 async def import_medicines_csv(
     file: UploadFile = File(...),
+    add_stock_to_existing: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(_MANAGE_ROLES)),
 ):
@@ -103,7 +104,7 @@ async def import_medicines_csv(
         size += len(chunk)
         medicines_service.ensure_csv_import_size(size)
         chunks.append(chunk)
-    return medicines_service.import_medicines_csv(db, current_user, b"".join(chunks))
+    return medicines_service.import_medicines_csv(db, current_user, b"".join(chunks), add_stock_to_existing)
 
 
 @router.post("/api/medicines")

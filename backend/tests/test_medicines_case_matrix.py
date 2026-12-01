@@ -234,6 +234,33 @@ class MedicinesMatrix(unittest.TestCase):
         r = self.c.get("/api/medicines", headers=self.h["admin"], params={"category": "NoSuchCat", "dosage_form": "NoSuchForm"})
         self.assertEqual((r.status_code, r.json(), r.headers["x-total-count"]), (200, [], "0"))
 
+    def test_med_32b_short_first_page_skips_the_count_query(self):
+        """A short first page IS the whole result: the header is its length and no COUNT(*) runs.
+        A full first page still pays one COUNT, so the header stays exact."""
+        from sqlalchemy import event
+        counts = []
+
+        def _count(conn, cursor, statement, parameters, context, executemany):
+            if "count(" in statement.lower():
+                counts.append(statement)
+
+        event.listen(engine, "before_cursor_execute", _count)
+        try:
+            r = self.c.get("/api/medicines", headers=self.h["admin"], params={"search": "no-such-medicine-xyz"})
+        finally:
+            event.remove(engine, "before_cursor_execute", _count)
+        self.assertEqual((r.status_code, r.json(), r.headers["x-total-count"]), (200, [], "0"))
+        self.assertEqual(counts, [])  # empty first page: total known without the second scan
+
+        event.listen(engine, "before_cursor_execute", _count)
+        try:
+            r2 = self.c.get("/api/medicines", headers=self.h["admin"], params={"limit": 1})
+        finally:
+            event.remove(engine, "before_cursor_execute", _count)
+        self.assertEqual(len(r2.json()), 1)
+        self.assertGreater(int(r2.headers["x-total-count"]), 1)  # full page: the count ran and stays exact
+        self.assertEqual(len(counts), 1)
+
     def test_med_33_pagination_bounds(self):
         g = lambda **p: self.c.get("/api/medicines", headers=self.h["admin"], params=p)  # noqa: E731
         self.assertEqual(g(limit=0).status_code, 422)

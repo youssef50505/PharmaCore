@@ -11,6 +11,7 @@ from app.core.database import WRITE_LOCK, get_db
 from app.models import Branch, SalaryHistory, Sale, User
 from app.core.permissions import (
     OVERRIDE_KEYS,
+    OWNER_ROLES,
     PAGE_PREFIX,
     is_owner,
     parse_override_list,
@@ -114,6 +115,8 @@ def create_user(
     # A non-owner manager creates staff inside his own branch only.
     branch_id = payload.branch_id
     if not is_owner(current_user):
+        if current_user.branch_id is None:
+            raise ApiError(403, "branch_forbidden", "تقدر تنشئ موظفين في فرعك فقط.")
         if payload.salary:
             raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد المرتب.")
         if payload.role in ("admin", "owner"):
@@ -135,6 +138,7 @@ def create_user(
         branch_id=branch_id,
         salary=money_float(D(payload.salary)),
         shift_schedule=payload.shift_schedule,
+        weekly_off=payload.weekly_off,
     )
     db.add(u)
     db.flush()
@@ -202,16 +206,16 @@ def _check_user_edit_allowed(db: Session, u: User, data: dict, current_user: Use
     if not is_owner(current_user):
         # A non-owner manager edits only his own branch's staff: never an owner account,
         # never a promotion to owner, never a move to another branch.
-        if u.branch_id != current_user.branch_id:
+        if current_user.branch_id is None or u.branch_id != current_user.branch_id:
             raise ApiError(403, "branch_forbidden", "تقدر تعدل موظفي فرعك فقط.")
         if u.role in ("admin", "owner") or data.get("role") in ("admin", "owner"):
             raise ApiError(403, "owner_only", "فقط المالك يقدر يعدل أو يعين حساب مالك.")
         if data.get("branch_id") is not None and data["branch_id"] != current_user.branch_id:
             raise ApiError(403, "branch_forbidden", "تقدر تنقل الموظف داخل فرعك فقط.")
     # Never leave the pharmacy without an active owner, and never let admins lock themselves out.
-    removes_admin = u.role == "admin" and (data.get("role", "admin") != "admin" or data.get("is_active") is False)
+    removes_admin = is_owner(u) and (not is_owner(data.get("role", u.role)) or data.get("is_active") is False)
     if removes_admin:
-        other_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != u.id).count()
+        other_admins = db.query(User).filter(User.role.in_(list(OWNER_ROLES)), User.is_active == True, User.id != u.id).count()
         if other_admins == 0:
             raise ApiError(400, "last_admin_required", "At least one active admin is required.")
     if u.id == current_user.id and (data.get("role", u.role) != u.role or data.get("is_active") is False):

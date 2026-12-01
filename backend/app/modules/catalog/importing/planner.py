@@ -35,6 +35,7 @@ class PlanItem:
     issues: list = field(default_factory=list)
     reason: str = ""
     held_price: str = ""              # a price change that waits for the owner's confirmation
+    lots: list = field(default_factory=list)        # opening stock to write: [{quantity, expiry_date, batch_number}]
 
     def as_dict(self) -> dict:
         d = {"action": self.action, "lines": self.lines, "label": self.label, "issues": [i.as_dict() for i in self.issues]}
@@ -44,6 +45,8 @@ class PlanItem:
             d["reason"] = self.reason
         if self.held_price:
             d["held_price"] = self.held_price
+        if self.lots:
+            d["opening_stock"] = {"units": sum(l["quantity"] for l in self.lots), "lots": len(self.lots)}
         if self.via:
             d["matched_by"] = self.via
         if self.changes:
@@ -64,6 +67,7 @@ class Plan:
     kind: str
     items: list = field(default_factory=list)
     new_id_counter: int = 0
+    already_applied: Optional[dict] = None   # set when this exact file was applied before and the plan adds opening stock
 
     def counts(self) -> dict:
         c: dict[str, int] = {}
@@ -137,6 +141,18 @@ def _price_for_update(m: MedSnap, d: dict, options: ImportOptions, item: PlanIte
     item.price = ch
 
 
+def _merge_lots(lots: list) -> list:
+    """Rows of one product with the same batch number and expiry are one lot: quantities add up."""
+    out: dict = {}
+    for l in lots:
+        k = (l["batch_number"].lower(), l["expiry_date"]) if l["batch_number"] else ("", l["expiry_date"])
+        if k in out and l["batch_number"]:
+            out[k] = {**out[k], "quantity": out[k]["quantity"] + l["quantity"]}
+        else:
+            out[(k, len(out))] = dict(l)
+    return list(out.values())
+
+
 def plan_catalog(rows: list[CleanRow], existing: list[MedSnap], options: ImportOptions) -> Plan:
     index = MedicineIndex(existing)
     plan = Plan("catalog")
@@ -159,7 +175,13 @@ def plan_catalog(rows: list[CleanRow], existing: list[MedSnap], options: ImportO
             item = PlanItem("update", cand.lines, cand.label(), medicine_id=m.id, via=match.via, issues=list(cand.issues))
             item.changes = _master_changes(m, d, options)
             _price_for_update(m, d, options, item)
-            if item.action == "update" and not item.changes and not item.price:
+            if cand.lots:
+                if options.add_stock_to_existing:
+                    item.lots = _merge_lots(cand.lots)
+                else:
+                    item.issues.append(Issue("stock_not_added", "quantity",
+                                             "This medicine already exists: its quantity was NOT added. Tick 'add stock to existing medicines' to add it as a new batch.", "warning"))
+            if item.action == "update" and not item.changes and not item.price and not item.lots:
                 item.action, item.reason = ("held", item.held_price) if item.held_price else ("unchanged", "")
             plan.items.append(item)
             continue
@@ -199,6 +221,11 @@ def plan_catalog(rows: list[CleanRow], existing: list[MedSnap], options: ImportO
         rec.setdefault("purchase_price", ZERO)
         rec.setdefault("min_stock", 15)
         item.data = rec
+        if cand.lots:
+            item.lots = _merge_lots(cand.lots)
+            if not rec["purchase_price"]:
+                item.issues.append(Issue("stock_cost_zero", "purchase_price",
+                                         "Opening stock is added but purchase_price is 0: the stock will be valued at 0 in reports. Add purchase_price to value it.", "warning"))
         if official is not None:
             item.price = PriceChange(None, official, ZERO, selling, None, "set")
         plan.items.append(item)

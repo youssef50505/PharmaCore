@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { CalendarDays, AlertTriangle, Trash2 } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { formatHM } from '@/shared/i18n/dateFormat';
+import { formatNum } from '@/shared/i18n/i18n';
 import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { DAY_AR, DAY_EN, RotaSlot, WEEK_ORDER } from '@/modules/hr/components/MyRota';
 
@@ -57,7 +59,7 @@ export const RotaPage: React.FC = () => {
   const call = async (path: string, body: object, ok: string) => {
     try {
       const r: any = await apiRequest(path, { method: 'POST', body: JSON.stringify(body) });
-      notify(typeof r?.removed === 'number' && r.removed > 0 ? `${ok} (${r.removed})` : ok, 'success');
+      notify(typeof r?.removed === 'number' && r.removed > 0 ? `${ok} (${formatNum(r.removed, lang)})` : ok, 'success');
       await load();
     } catch (e: any) {
       notify(/overlap/i.test(e.message) ? (ar ? 'النسخ هيتعارض مع مواعيد موجودة. استخدم الاستبدال.' : e.message) : e.message, 'error');
@@ -139,7 +141,7 @@ export const RotaPage: React.FC = () => {
                       {slots.filter((s) => s.user_id === e.user_id && s.weekday === d).map((s) => (
                         <div key={s.id} data-testid="rota-slot" title={s.warnings.map((w) => (ar ? w.message_ar : w.message_en)).join(' / ')}
                           className={`flex items-center gap-1 rounded-lg px-2 py-1 mb-1 ${s.warnings.length ? 'bg-amber-100 text-amber-900' : 'bg-teal-50 text-teal-900'}`}>
-                          <span dir="ltr">{s.start_time}-{s.end_time}{s.overnight ? ' ☾' : ''}</span>
+                          <span dir="ltr">{formatHM(s.start_time, lang)}-{formatHM(s.end_time, lang)}{s.overnight ? ' ☾' : ''}</span>
                           {s.warnings.length > 0 && <AlertTriangle className="w-3 h-3" />}
                           <button aria-label={ar ? 'مسح' : 'Delete'} onClick={() => remove(s)} className="ms-auto cursor-pointer"><Trash2 className="w-3 h-3" /></button>
                         </div>

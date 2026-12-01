@@ -48,6 +48,7 @@ const bridge: DesktopBridge = {
     pickFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SETUP_PICK_FOLDER),
     checkFolder: (folder: string) => ipcRenderer.invoke(IPC_CHANNELS.SETUP_CHECK_FOLDER, folder),
     complete: (input) => ipcRenderer.invoke(IPC_CHANNELS.SETUP_COMPLETE, input),
+    saveDraft: (draft) => ipcRenderer.invoke(IPC_CHANNELS.SETUP_SAVE_DRAFT, draft),
   },
 
   checkConnection: (serverUrl) => ipcRenderer.invoke(IPC_CHANNELS.CHECK_CONNECTION, serverUrl),

@@ -1,7 +1,7 @@
 <!doctype html>
 <html dir="rtl" lang="ar">
 <head>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rEP/iUo/N8mIVrUgGxl4O8E0xKxzGch1UQ/+/Ss2mvE='; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zAVEntCWwR2frfdmc5Rd1FZxWKIIlD9bV/VP+BelOCc='; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PharmaCore ERP</title>
@@ -124,6 +124,20 @@
     (function () {
       var bridge = window.pharmacoreDesktop;
       var $ = function (id) { return document.getElementById(id); };
+      // Resume support: non-secret account fields are saved while typing and re-filled if the wizard re-opens. The password is NEVER saved.
+      var DRAFT_FIELDS = { 'ph-ar': 'pharmacyNameAr', 'ph-en': 'pharmacyNameEn', 'br-ar': 'branchNameAr', 'br-en': 'branchNameEn', 'ow-user': 'ownerUsername', 'ow-ar': 'ownerFullNameAr', 'ow-en': 'ownerFullNameEn' };
+      var draftTimer = null;
+      function saveDraft() {
+        if (!bridge) return;
+        var draft = {};
+        Object.keys(DRAFT_FIELDS).forEach(function (id) { draft[DRAFT_FIELDS[id]] = $(id).value; });
+        bridge.setup.saveDraft(draft).catch(function () {});
+      }
+      function saveDraftSoon() { if (draftTimer) clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 400); }
+      function prefillDraft(draft) {
+        if (!draft) return;
+        Object.keys(DRAFT_FIELDS).forEach(function (id) { var v = draft[DRAFT_FIELDS[id]]; if (typeof v === 'string' && v && !$(id).value) $(id).value = v; });
+      }
       var step = 0, last = 4, state = null, busy = false;
       var NAMES = { config: 0, engine: 4, account: 1, backup: 2, finish: 4 };
       function msg(text, cls) { var m = $('msg'); m.textContent = text || ''; m.className = 'msg' + (cls ? ' ' + cls : ''); }
@@ -148,6 +162,7 @@
         if (step === 1 && !skipAccount()) {
           var need = ['ph-ar', 'ph-en', 'br-ar', 'br-en', 'ow-ar', 'ow-en', 'ow-user', 'ow-pass'];
           for (var i = 0; i < need.length; i++) if (!$(need[i]).value.trim()) { msg('أكمل كل الحقول / Fill in every field', 'bad'); return false; }
+          if (!/^[a-zA-Z0-9_.-]+$/.test($('ow-user').value.trim())) { msg('اسم المستخدم: حروف إنجليزية وأرقام و . - _ فقط / Username: letters, digits, dot, dash and underscore only', 'bad'); return false; }
           if ($('ow-pass').value.length < 8) { msg('كلمة المرور قصيرة / Password too short (8+)', 'bad'); return false; }
         }
         return true;
@@ -166,17 +181,42 @@
         }
         return input;
       }
+      var IPC_ERROR_AR = {
+        'username may use letters, digits, dot, dash and underscore only': 'اسم المستخدم: حروف إنجليزية وأرقام و . - _ فقط',
+        'username is required': 'اسم المستخدم مطلوب',
+        'password must be at least 8 characters': 'كلمة المرور: 8 أحرف على الأقل',
+        'password must not be the username': 'كلمة المرور يجب ألا تطابق اسم المستخدم',
+        'pharmacy name is required': 'اسم الصيدلية مطلوب',
+        'branch name is required': 'اسم الفرع مطلوب',
+        'owner name is required': 'اسم المالك مطلوب'
+      };
+      function friendlyError(e) {
+        var raw = String(e && e.message || e);
+        var slow = raw.match(/did not respond on .+?\. Check logs at (.+)$/);
+        if (slow) return 'المحرك احتاج وقتًا أطول من المعتاد لأول تشغيل. اضغط "ابدأ التشغيل" للمحاولة مرة أخرى؛ إن تكرر، افتح السجل: ' + slow[1] + ' / The engine took too long on its first start. Press Finish to retry; if it repeats, see the log: ' + slow[1];
+        var m = raw.match(/InvalidIpcArgument: (.+)$/);
+        if (!m) return raw;
+        var detail = m[1];
+        var ar = IPC_ERROR_AR[detail];
+        return ar ? ar + ' / ' + detail : 'تحقق من البيانات المدخلة / Check the entered data: ' + detail;
+      }
       function finish() {
         setBusy(true); msg('جارٍ التجهيز، قد يستغرق دقيقة… / Setting up, this can take a minute…');
         bridge.setup.complete(gather()).then(function (r) {
           if (r && r.ok) { msg('تم / Done', 'ok'); return; }
           setBusy(false);
-          msg((r && r.error) || 'فشل الإعداد / Setup failed', 'bad');
+          msg(friendlyError((r && r.error) || 'فشل الإعداد / Setup failed'), 'bad');
           if (r && r.step && NAMES[r.step] !== undefined && r.step !== 'engine') show(NAMES[r.step]);
-        }).catch(function (e) { setBusy(false); msg(String(e && e.message || e), 'bad'); });
+        }).catch(function (e) { setBusy(false); msg(friendlyError(e), 'bad'); });
       }
       $('next').addEventListener('click', function () { if (busy || !validate()) return; if (step === last) finish(); else show(nextStep()); });
       $('back').addEventListener('click', function () { if (!busy) show(prevStep()); });
+      $('ow-user').addEventListener('input', function () {
+        var v = $('ow-user').value.trim();
+        if (v && !/^[a-zA-Z0-9_.-]+$/.test(v)) msg('اسم المستخدم: حروف إنجليزية وأرقام و . - _ فقط / Username: letters, digits, dot, dash and underscore only', 'bad');
+        else msg('');
+      });
+      Object.keys(DRAFT_FIELDS).forEach(function (id) { $(id).addEventListener('input', saveDraftSoon); });
       Array.prototype.forEach.call(document.querySelectorAll('input[name=mode]'), function (r) {
         r.addEventListener('change', function () { $('lan-box').hidden = mode() !== 'lan'; });
       });
@@ -218,6 +258,7 @@
         $('pr-width').value = String(state.paperWidthMm); $('pr-drawer').checked = state.autoOpenCashDrawer;
         if (state.mode === 'lan') { document.querySelector('input[name=mode][value=lan]').checked = true; $('lan-box').hidden = false; $('lan-url').value = state.lanServerUrl; }
         $('acct-skip').hidden = !state.hasExistingData; $('acct-form').hidden = state.hasExistingData;
+        prefillDraft(state.draft);
         var sel = $('pr-name'); var d = document.createElement('option'); d.value = ''; d.textContent = 'الطابعة الافتراضية / System default'; sel.appendChild(d);
         res[1].forEach(function (p) { var o = document.createElement('option'); o.value = p.name; o.textContent = p.displayName + (p.isDefault ? ' *' : ''); if (p.name === state.printerName) o.selected = true; sel.appendChild(o); });
         show(0);

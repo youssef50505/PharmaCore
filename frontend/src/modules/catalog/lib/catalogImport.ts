@@ -12,6 +12,7 @@ export interface ImportOptionsState {
   generate_missing_barcodes: boolean;
   allow_large_price_changes: boolean;
   max_price_change_pct: number;
+  add_stock_to_existing: boolean;
 }
 
 export const DEFAULT_OPTIONS: ImportOptionsState = {
@@ -19,6 +20,7 @@ export const DEFAULT_OPTIONS: ImportOptionsState = {
   generate_missing_barcodes: false,
   allow_large_price_changes: false,
   max_price_change_pct: 50,
+  add_stock_to_existing: false,
 };
 
 export interface ImportIssue {
@@ -46,6 +48,7 @@ export interface ImportItem {
   reason?: string;
   held_price?: string;
   matched_by?: string;
+  opening_stock?: { units: number; lots: number };
   changes?: Record<string, [unknown, unknown]>;
   price?: ImportPriceChange;
 }
@@ -58,6 +61,7 @@ export interface ImportReport {
   columns_used: string[];
   columns_ignored: string[];
   options: Record<string, unknown>;
+  already_applied?: { run_id: number; applied_at: string | null; username: string } | null;
   counts: Partial<Record<PlanAction, number>>;
   warnings: number;
   stats: Record<string, number>;
@@ -127,6 +131,7 @@ export function buildImportForm(file: File, options: ImportOptionsState, extra: 
   fd.append('generate_missing_barcodes', String(options.generate_missing_barcodes));
   fd.append('allow_large_price_changes', String(options.allow_large_price_changes));
   fd.append('max_price_change_pct', String(clampPct(options.max_price_change_pct)));
+  fd.append('add_stock_to_existing', String(options.add_stock_to_existing));
   for (const [k, v] of Object.entries(extra)) fd.append(k, v);
   return fd;
 }
@@ -141,10 +146,10 @@ export function clampPct(v: number): number {
 export const previewImport = (kind: ImportKind, file: File, options: ImportOptionsState, signal?: AbortSignal) =>
   apiRequest<ImportReport>(`/api/catalog/import/${kind}/preview`, { method: 'POST', body: buildImportForm(file, options), signal });
 
-export const applyImport = (kind: ImportKind, file: File, options: ImportOptionsState, expectedSha256: string, sourceLabel: string) =>
+export const applyImport = (kind: ImportKind, file: File, options: ImportOptionsState, expectedSha256: string, sourceLabel: string, confirmDuplicate = false) =>
   apiRequest<ImportReport>(`/api/catalog/import/${kind}/apply`, {
     method: 'POST',
-    body: buildImportForm(file, options, { expected_sha256: expectedSha256, source_label: sourceLabel.trim().slice(0, 160) }),
+    body: buildImportForm(file, options, { expected_sha256: expectedSha256, source_label: sourceLabel.trim().slice(0, 160), ...(confirmDuplicate ? { confirm_duplicate: 'true' } : {}) }),
   });
 
 export const fetchRuns = (kind?: ImportKind, signal?: AbortSignal) =>
@@ -223,6 +228,12 @@ export const ISSUE_LABEL: Record<string, Pair> = {
   missing_barcode: { en: 'No barcode, row skipped', ar: 'مفيش باركود، الصف اتخطّى' },
   name_copied: { en: 'One name missing, the other is used', ar: 'اسم ناقص، اتستخدم الاسم التاني' },
   no_price: { en: 'No price, selling price is 0', ar: 'مفيش سعر، سعر البيع صفر' },
+  missing_expiry: { en: 'Quantity without an expiry date, row skipped', ar: 'كمية من غير تاريخ صلاحية، الصف اتخطّى' },
+  stock_ignored: { en: 'No quantity, expiry and batch ignored', ar: 'مفيش كمية، الصلاحية والتشغيلة اتتجاهلوا' },
+  stock_not_added: { en: 'Medicine exists: quantity not added', ar: 'الدوا موجود: الكمية متضافتش' },
+  stock_cost_zero: { en: 'Stock added but purchase price is 0', ar: 'المخزون اتضاف بس سعر الشراء صفر' },
+  expiry_in_past: { en: 'Expiry date already passed', ar: 'تاريخ الصلاحية عدّى' },
+  file_already_applied: { en: 'This exact file was already applied', ar: 'نفس الملف ده اتنفّذ قبل كده' },
   old_price_mismatch: { en: 'Old price does not match ours', ar: 'السعر القديم مش زي اللي عندنا' },
 };
 

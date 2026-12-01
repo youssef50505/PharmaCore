@@ -3,9 +3,10 @@
 Each builder turns a request into a `Sheet` (headers, rows, column kinds). `finish_sheet` adds the
 Arabic headers, the empty-report row and the title; the router only checks access and renders the file.
 """
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Callable, Optional
 
 from app.core.errors import ApiError
@@ -16,13 +17,26 @@ from app.core import clock
 from app.modules.platform.alerts import visible_notifications
 from app.models import Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, Supplier, User
 from app.core.permissions import can_see_profit
+from app.modules.finance.accounting import sale_effects, totals as acct_totals
 from app.shared.services import D, money_float
 
 SALES_EXPORT_CAP = 5000
 
 
+REPORT_MIN_YEAR, REPORT_MAX_YEAR = 2000, 2100  # same year bounds as ?month= (app.core.monthcheck)
+
+
+def check_report_dates(*dates: Optional[date]) -> None:
+    """A date typed into a report must be a year the reports can compute. 0001-01-01 and 9999-12-31 reached
+    `end + 1 day` / `end - N days` arithmetic and answered 500 instead of a clear 400."""
+    for d in dates:
+        if d is not None and not REPORT_MIN_YEAR <= d.year <= REPORT_MAX_YEAR:
+            raise ApiError(400, "date_range_invalid", f"Dates must be between {REPORT_MIN_YEAR} and {REPORT_MAX_YEAR}")
+
+
 def report_period(days: int, date_from: Optional[date], date_to: Optional[date]) -> tuple[date, date]:
     """Inclusive date range for a report; defaults to the last `days` days ending today."""
+    check_report_dates(date_from, date_to)
     end = date_to or clock.today()
     start = date_from or (end - timedelta(days=days - 1))
     if start > end:
@@ -73,6 +87,43 @@ _AR_VALUES = {
     "received": "تم الاستلام", "cancelled": "ملغاة", "No records found": "لا توجد بيانات",
 }
 
+# Free-text-ish values that the system itself writes in English; translated in the Arabic exports, anything else passes through.
+AR_EXPENSE_CATEGORY = {"salaries": "المرتبات", "rent": "الإيجار", "utilities": "المرافق", "marketing": "التسويق", "maintenance": "الصيانة", "other": "أخرى",
+                       "purchase": "المشتريات", "backup": "النسخ الاحتياطي"}
+# The fixed medicine category list of the medicines page (frontend MedicinesPage CATEGORIES); other values pass through.
+AR_MEDICINE_CATEGORY = {"Analgesics": "مسكنات", "Antibiotics": "مضادات حيوية", "Cardiovascular": "القلب والأوعية", "Diabetes": "السكري",
+                        "Gastrointestinal": "الجهاز الهضمي", "Respiratory": "الجهاز التنفسي", "Anticoagulants": "مضادات التجلط",
+                        "Cold & Flu": "البرد والإنفلونزا", "Vitamins": "فيتامينات", "Topical": "موضعي", "Allergy": "حساسية",
+                        "First Aid": "إسعافات أولية", "General": "عام"}
+_AR_DAYS = {"monday": "الاثنين", "tuesday": "الثلاثاء", "wednesday": "الأربعاء", "thursday": "الخميس", "friday": "الجمعة", "saturday": "السبت", "sunday": "الأحد"}
+_AR_SHIFT_NAMES = {"full day": "يوم كامل", "morning": "صباحي", "evening": "مسائي", "night": "ليلي", "afternoon": "ظهر"}
+
+
+def ar_weekdays(text: str) -> str:
+    """'Friday,Saturday' -> 'الجمعة، السبت'. Unknown words stay as typed."""
+    parts = [p.strip() for p in (text or "").split(",") if p.strip()]
+    return "، ".join(_AR_DAYS.get(p.lower(), p) for p in parts)
+
+
+def ar_payment_terms(terms: str) -> str:
+    """'Net 30' -> 'صافي 30 يوم', 'Cash on Delivery' -> 'عند الاستلام'. Other text is the pharmacy's own wording and stays."""
+    t = (terms or "").strip()
+    m = re.fullmatch(r"net\s*(\d+)(\s*days?)?", t, re.IGNORECASE)
+    if m:
+        return f"صافي {m.group(1)} يوم"
+    if t.lower() in ("cash on delivery", "cod", "cash"):
+        return "عند الاستلام"
+    return terms or ""
+
+
+def ar_shift_schedule(text: str) -> str:
+    """'Morning (09:00 - 17:00)' -> 'صباحي (09:00 - 17:00)'. The time range is untouched."""
+    m = re.match(r"^\s*([A-Za-z ]+?)\s*(\(.*\))?\s*$", text or "")
+    if m and m.group(1).strip().lower() in _AR_SHIFT_NAMES:
+        return _AR_SHIFT_NAMES[m.group(1).strip().lower()] + (f" {m.group(2)}" if m.group(2) else "")
+    return text or ""
+
+
 @dataclass
 class Sheet:
     headers: list[str]
@@ -103,6 +154,12 @@ class ExportRequest:
     def value(self, x) -> str:
         return _AR_VALUES.get(x, x) if self.ar else x
 
+    def expense_category(self, cat: str) -> str:
+        return AR_EXPENSE_CATEGORY.get(cat, cat) if self.ar else cat
+
+    def medicine_category(self, cat: str) -> str:
+        return AR_MEDICINE_CATEGORY.get(cat, cat) if self.ar else cat
+
     def pick(self, en: str, ar: str) -> str:
         return ar if self.ar else en
 
@@ -116,9 +173,17 @@ class ExportRequest:
         return self.pick(f"Showing the latest {SALES_EXPORT_CAP} of {n} {unit_en}; the total covers all of them",
                          f"معروض آخر {SALES_EXPORT_CAP} من {n} {unit_ar}، والإجمالي يشمل الكل")
 
+    def cut_note(self, shown: int, n: int, unit_en: str, unit_ar: str) -> str:
+        """A list cut at `shown` rows says so (an export must never drop rows silently)."""
+        return self.pick(f"Showing the latest {shown} of {n} {unit_en}", f"معروض آخر {shown} من {n} {unit_ar}")
+
+
+NOTIFICATIONS_EXPORT_CAP = 1000
+
 
 def _open_range(date_from: Optional[date], date_to: Optional[date]) -> tuple[date, date]:
     """Range where either end may be missing (no start = since ever, no end = today); no length cap."""
+    check_report_dates(date_from, date_to)
     start, end = date_from or date.min, date_to or clock.today()
     if start > end:
         raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
@@ -133,8 +198,13 @@ def _sum(values) -> Decimal:
     return sum(values, Decimal("0"))
 
 
-def _pct(part: Decimal, whole: Decimal) -> Decimal:
-    return (part / whole * D(100)).quantize(Decimal("0.1")) if whole else Decimal("0.0")
+def pct_of(part: Decimal, whole: Decimal) -> Decimal:
+    """part as a percent of whole, one decimal, rounded half up like money (the default quantize rounds half to even,
+    so 12.25 % showed as 12.2 while 12.35 % showed as 12.4). 0.0 when whole is zero."""
+    return (D(part) / D(whole) * D(100)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if whole else Decimal("0.0")
+
+
+_pct = pct_of
 
 
 def _rota_cells(e: dict) -> list[str]:
@@ -155,8 +225,8 @@ def _attendance_sheet(req: ExportRequest) -> Sheet:
     rows = [
         [
             (e["name_ar"] or e["name_en"]) if req.ar else e["name_en"],
-            e["schedule"] if e["schedule_known"] else req.pick("not set", "غير محدد"),
-            e["weekly_off"],
+            (ar_shift_schedule(e["schedule"]) if req.ar else e["schedule"]) if e["schedule_known"] else req.pick("not set", "غير محدد"),
+            ar_weekdays(e["weekly_off"]) if req.ar else e["weekly_off"],
             str(e["days_worked"]),
             f"{e['hours']:.2f}",
             str(e["late_minutes"]),
@@ -207,8 +277,11 @@ def _notifications_sheet(req: ExportRequest) -> Sheet:
             (n.message_ar or n.message_en) if req.ar else n.message_en,
             req.pick("Yes" if n.is_read else "No", "نعم" if n.is_read else "لا"),
         ]
-        for n in query.limit(1000).all()
+        for n in query.limit(NOTIFICATIONS_EXPORT_CAP).all()
     ]
+    total = query.order_by(None).count()
+    if total > NOTIFICATIONS_EXPORT_CAP:
+        rows.append([req.cut_note(NOTIFICATIONS_EXPORT_CAP, total, "notifications", "إشعار")] + [""] * 5)
     return Sheet(["Date", "Type", "Severity", "Title", "Message", "Read"], rows, text_cols=[0, 1, 2, 3, 4, 5],
                  period=req.range_title(start, end))
 
@@ -216,17 +289,20 @@ def _notifications_sheet(req: ExportRequest) -> Sheet:
 def _daily_profit_sheet(req: ExportRequest) -> Sheet:
     start, end = report_period(30, req.date_from, req.date_to)
     lo, hi = day_bounds(start, end)
-    query = req.db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi)
-    if req.branch_id:
-        query = query.filter(Sale.branch_id == req.branch_id)
+    # Same ledger rows as the analytics daily series and the finance page (accounting.sale_effects): a refund
+    # counts negative on the day it was made and takes its tax and cost back; the sale keeps its sale day.
     per_day: dict[date, dict] = {
         start + timedelta(days=i): {"sales": Decimal("0"), "profit": Decimal("0"), "n": 0} for i in range((end - start).days + 1)
     }
-    for s in query.all():
-        day = per_day[s.created_at.date()]
-        day["sales"] += D(s.total_amount)
-        day["profit"] += D(s.total_amount) - D(s.tax_amount) - D(s.total_cost)
-        day["n"] += 1
+    by_day: dict[date, list] = {}
+    for r in sale_effects(req.db, lo, hi, req.branch_id or None, by_day=True):
+        by_day.setdefault(r["day"], []).append(r)
+    for d, day_rows in by_day.items():
+        t = acct_totals(day_rows)
+        if d in per_day:
+            per_day[d]["sales"] = t["sales_total"] - t["refund_total"]
+            per_day[d]["profit"] = t["revenue"] - t["cogs"]
+            per_day[d]["n"] = t["invoices"] - sum(r["count"] for r in day_rows if r["sign"] < 0 and r.get("whole"))
     rows = [[d.isoformat(), str(v["n"]), _money(v["sales"]), _money(v["profit"]), f"{_pct(v['profit'], v['sales'])}"]
             for d, v in per_day.items()]
     tot_s = _sum(v["sales"] for v in per_day.values())
@@ -241,7 +317,7 @@ def _payables_aging_sheet(req: ExportRequest) -> Sheet:
     aging = _payables_aging(req.db)
     buckets = ("current", "1-30", "31-60", "61-90", "90+")
     rows = [
-        [(a["name_ar"] or a["name_en"]) if req.ar else a["name_en"], a["payment_terms"]]
+        [(a["name_ar"] or a["name_en"]) if req.ar else a["name_en"], (ar_payment_terms(a["payment_terms"]) if req.ar else a["payment_terms"])]
         + [f"{a['buckets'][k]:.2f}" for k in buckets] + [f"{a['balance_due']:.2f}"]
         for a in aging
     ]
@@ -310,24 +386,46 @@ def _inventory_sheet(req: ExportRequest) -> Sheet:
 
 
 def _low_stock_sheet(req: ExportRequest) -> Sheet:
-    meds = req.db.query(Medicine).options(joinedload(Medicine.batches)).filter(Medicine.is_active == True).all()  # noqa: E712
+    # Sellable quantity per medicine decided in SQL (same rule as serialize_medicine and the medicines list:
+    # active, unexpired batches with units left), so the export no longer loads every medicine and batch row.
+    sellable = req.db.query(
+        MedicineBatch.medicine_id.label("mid"),
+        func.coalesce(func.sum(MedicineBatch.quantity), 0).label("qty"),
+    ).filter(
+        MedicineBatch.status == "active",
+        MedicineBatch.quantity > 0,
+        MedicineBatch.expiry_date > req.today,
+    )
+    if req.branch_id:
+        sellable = sellable.filter(MedicineBatch.branch_id == req.branch_id)
+    sellable = sellable.group_by(MedicineBatch.medicine_id).subquery()
+    meds = (
+        req.db.query(Medicine, func.coalesce(sellable.c.qty, 0))
+        .outerjoin(sellable, sellable.c.mid == Medicine.id)
+        .filter(Medicine.is_active == True)  # noqa: E712
+        .filter(func.coalesce(sellable.c.qty, 0) <= Medicine.min_stock)
+        .order_by(Medicine.name_en.asc(), Medicine.id.asc())
+        .all()
+    )
     headers = ["Barcode", "Medicine", "Category", "Available Qty", "Min Stock", "Purchase Price"]
-    rows = []
-    for m in meds:
-        available = sum(
-            b.quantity for b in m.batches
-            if (not req.branch_id or b.branch_id == req.branch_id) and b.status == "active" and b.expiry_date > req.today
-        )
-        if available <= m.min_stock:
-            rows.append([m.barcode, req.name(m), m.category, str(available), str(m.min_stock), f"{m.purchase_price:.2f}"])
+    rows = [
+        [m.barcode, req.name(m), req.medicine_category(m.category), str(available), str(m.min_stock), f"{m.purchase_price:.2f}"]
+        for m, available in meds
+    ]
     if not can_see_profit(req.user):
         return Sheet(headers[:5], [r[:5] for r in rows], text_cols=[0])
     return Sheet(headers, rows, money_cols=[5], text_cols=[0])
 
 
+def _near_days(db: Session) -> int:
+    """The owner's near_expiry_days setting (default 60): the same window as the expiry-by-branch report, the alerts and the dashboard."""
+    from app.modules.analytics.dashboard_service import _near_days as owner_setting
+    return owner_setting(db)
+
+
 def _expired_sheet(req: ExportRequest) -> Sheet:
     query = req.db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch)).filter(
-        MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= req.today + timedelta(days=60)
+        MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= req.today + timedelta(days=_near_days(req.db))
     )
     if req.branch_id:
         query = query.filter(MedicineBatch.branch_id == req.branch_id)
@@ -354,7 +452,7 @@ def _financial_sheet(req: ExportRequest) -> Sheet:
         query = query.filter(Expense.expense_date >= start, Expense.expense_date <= end)
         period = req.range_title(start, end)
     rows = [
-        [e.expense_date.isoformat(), req.name(e.branch), e.category, e.description, req.value(e.payment_method), f"{e.amount:.2f}"]
+        [e.expense_date.isoformat(), req.name(e.branch), req.expense_category(e.category), e.description, req.value(e.payment_method), f"{e.amount:.2f}"]
         for e in query.order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
     ]
     return Sheet(["Date", "Branch", "Category", "Description", "Method", "Amount (EGP)"], rows, money_cols=[5], text_cols=[0], period=period)
@@ -400,7 +498,7 @@ def _purchases_sheet(req: ExportRequest) -> Sheet:
 
 
 def _suppliers_sheet(req: ExportRequest) -> Sheet:
-    rows = [[req.name(s), s.contact_person, s.phone, s.payment_terms, f"{s.balance_due:.2f}"] for s in req.db.query(Supplier).all()]
+    rows = [[req.name(s), s.contact_person, s.phone, ar_payment_terms(s.payment_terms) if req.ar else s.payment_terms, f"{s.balance_due:.2f}"] for s in req.db.query(Supplier).all()]
     return Sheet(["Supplier", "Contact", "Phone", "Payment Terms", "Balance Due (EGP)"], rows, money_cols=[4], text_cols=[2])
 
 

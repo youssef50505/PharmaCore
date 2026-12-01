@@ -3,7 +3,7 @@ import { FileDown, FileSpreadsheet } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line } from 'recharts';
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDayMonth, formatNum, formatPct } from '@/shared/i18n/i18n';
+import { formatDate, formatDayMonth, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { ProfitLoss } from '@/modules/finance/components/ProfitLoss';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
@@ -21,6 +21,13 @@ const REPORT_EXPORTS = [
   { id: 'daily_profit', en: 'Daily Sales & Profit (period)', ar: 'المبيعات والربح يوم بيوم (للفترة)' },
   { id: 'payables_aging', en: 'Supplier Payables Aging', ar: 'أعمار مستحقات الموردين' },
 ];
+
+// Medicine categories are free text in the catalogue; the built-in ones get an Arabic label, anything else shows as typed.
+export const CATEGORY_AR: Record<string, string> = {
+  Analgesics: 'مسكنات', Antibiotics: 'مضادات حيوية', Cardiovascular: 'القلب والأوعية', Diabetes: 'السكري',
+  Gastrointestinal: 'الجهاز الهضمي', Respiratory: 'الجهاز التنفسي', Anticoagulants: 'مضادات التجلط', 'Cold & Flu': 'البرد والإنفلونزا',
+  Vitamins: 'فيتامينات', Topical: 'موضعي', Allergy: 'الحساسية', 'First Aid': 'إسعافات أولية', General: 'عام',
+};
 
 // Plain HTML legend: recharts' own Legend costs ~3 KB gzip for what two coloured dots do.
 function ChartLegend({ items }: { items: { label: string; color: string }[] }) {
@@ -55,6 +62,9 @@ export const ReportsPage: React.FC = () => {
   const [empFrom, setEmpFrom] = useState(monthStart);
   const [empTo, setEmpTo] = useState(today);
   const [empData, setEmpData] = useState<any>(null);
+  const anRangeBad = !anFrom || !anTo || anFrom > anTo;
+  const empRangeBad = !empFrom || !empTo || empFrom > empTo;
+  const rangeMsg = lang === 'ar' ? 'تاريخ البداية لازم يكون قبل تاريخ النهاية' : 'The start date must be on or before the end date';
   const [branchCmp, setBranchCmp] = useState<any>(null);
   const [expiryBr, setExpiryBr] = useState<any>(null);
   const isOwner = user?.role === 'admin';
@@ -123,7 +133,7 @@ export const ReportsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!canViewStaff) return;
+    if (!canViewStaff || empRangeBad) return;
     const qs = new URLSearchParams({ date_from: empFrom, date_to: empTo });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
     const ctl = new AbortController();
@@ -131,14 +141,15 @@ export const ReportsPage: React.FC = () => {
       .then(setEmpData)
       .catch((e) => { if (e?.name !== 'AbortError') notify(e.message, 'error'); });
     return () => ctl.abort();
-  }, [canViewStaff, empFrom, empTo, selectedBranchId]);
+  }, [canViewStaff, empRangeBad, empFrom, empTo, selectedBranchId]);
 
   const [attMonth, setAttMonth] = useState(() => localIsoMonth());
   const dl = async (type: string, fmt: 'pdf' | 'xlsx') => {
     try {
       const qs = new URLSearchParams({ report_type: type, fmt, lang });
       if (type === 'attendance') qs.set('month', attMonth);
-      if (type === 'daily_profit' || type === 'sales' || type === 'purchases') {
+      if (type === 'daily_profit' || type === 'sales' || type === 'purchases' || type === 'financial') {
+        if (anRangeBad) { notify(rangeMsg, 'error'); return; }
         qs.set('date_from', anFrom);
         qs.set('date_to', anTo);
       }
@@ -150,6 +161,7 @@ export const ReportsPage: React.FC = () => {
   };
 
   const sum = data?.summary || {};
+  const catData = (data?.category_breakdown || []).map((c: any) => ({ ...c, label: lang === 'ar' ? CATEGORY_AR[c.category] || c.category : c.category }));
 
   return (
     <div className="space-y-6">
@@ -211,20 +223,21 @@ export const ReportsPage: React.FC = () => {
           <h3 className="font-bold text-slate-900 text-sm">{lang === 'ar' ? 'تحليلات المبيعات' : 'Sales Analytics'}</h3>
           {data?.previous_period && (
             <p className="text-[11px] text-slate-500">
-              {lang === 'ar' ? 'المقارنة مع الفترة السابقة:' : 'Compared with:'} {data.previous_period.date_from} → {data.previous_period.date_to}
+              {lang === 'ar' ? 'المقارنة مع الفترة السابقة:' : 'Compared with:'} <bdi>{formatDate(data.previous_period.date_from, lang)} → {formatDate(data.previous_period.date_to, lang)}</bdi>
             </p>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {[7, 30, 90].map((n) => (
             <button key={n} onClick={() => setLastDays(n)} className="px-2.5 py-1.5 min-h-10 rounded-lg border border-slate-200 hover:bg-slate-50 font-bold cursor-pointer">
-              {lang === 'ar' ? `آخر ${n} يوم` : `Last ${n} days`}
+              {lang === 'ar' ? `آخر ${formatNum(n, lang)} يوم` : `Last ${n} days`}
             </button>
           ))}
           <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={anFrom} onChange={(e) => setAnFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
           <span className="text-slate-400">→</span>
           <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={anTo} onChange={(e) => setAnTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
         </div>
+        {anRangeBad && <p role="alert" data-testid="an-range-error" className="basis-full text-xs font-bold text-rose-700">{rangeMsg}</p>}
       </div>
 
       {/* Summary KPIs */}
@@ -243,7 +256,7 @@ export const ReportsPage: React.FC = () => {
         )}
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{lang === 'ar' ? 'الفواتير المكتملة' : 'Completed Invoices'}</div>
-          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{Math.max(0, sum.total_transactions || 0)}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{formatNum(Math.max(0, sum.total_transactions || 0), lang)}</div>
           {delta('total_transactions')}
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
@@ -261,8 +274,8 @@ export const ReportsPage: React.FC = () => {
             <LineChart data={data?.daily || []}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(v: string) => formatDayMonth(v, lang)} />
-              <YAxis tick={{ fontSize: 11 }} />
-              <Tooltip />
+              <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => formatNum(v, lang)} />
+              <Tooltip formatter={(v: any) => formatNum(Number(v), lang, 2)} labelFormatter={(l: any) => formatDate(String(l), lang)} />
               <Line type="monotone" dataKey="sales" name={lang === 'ar' ? 'المبيعات' : 'Sales'} stroke="#0d9488" strokeWidth={2} dot={false} />
               {sum.total_profit !== undefined && (
                 <Line type="monotone" dataKey="profit" name={lang === 'ar' ? 'الربح' : 'Profit'} stroke="#4f46e5" strokeWidth={2} dot={false} />
@@ -322,7 +335,7 @@ export const ReportsPage: React.FC = () => {
                   <td></td>
                   {branchCmp.totals.total_profit !== undefined && <td className="px-4 py-3 text-end text-indigo-700">{money(branchCmp.totals.total_profit)}</td>}
                   {branchCmp.totals.total_profit !== undefined && <td></td>}
-                  <td className="px-4 py-3 text-end">{Math.max(0, branchCmp.totals.invoices)}</td>
+                  <td className="px-4 py-3 text-end">{formatNum(Math.max(0, branchCmp.totals.invoices), lang)}</td>
                   <td></td>
                   <td></td>
                 </tr>
@@ -337,7 +350,7 @@ export const ReportsPage: React.FC = () => {
           <div className="p-5 border-b border-slate-100">
             <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'قيمة الصلاحية المعرضة للخسارة حسب الفرع' : 'Expiry Value at Risk by Branch'}</h3>
             <p className="text-xs text-slate-500">
-              {lang === 'ar' ? `بسعر التكلفة: المنتهي وما ينتهي خلال ${expiryBr.near_expiry_days} يوم` : `At cost: expired stock and stock expiring within ${expiryBr.near_expiry_days} days`}
+              {lang === 'ar' ? `بسعر التكلفة: المنتهي وما ينتهي خلال ${formatNum(expiryBr.near_expiry_days, lang)} يوم` : `At cost: expired stock and stock expiring within ${expiryBr.near_expiry_days} days`}
             </p>
           </div>
           <div className="overflow-x-auto">
@@ -354,8 +367,8 @@ export const ReportsPage: React.FC = () => {
                 {expiryBr.branches.map((b: any) => (
                   <tr key={b.branch_id}>
                     <td className="px-4 py-3 font-bold text-slate-800">{lang === 'ar' ? b.name_ar || b.name_en : b.name_en}</td>
-                    <td className="px-4 py-3 text-end text-rose-700">{money(b.expired_value)} <span className="text-slate-500 text-xs">({b.expired_batches})</span></td>
-                    <td className="px-4 py-3 text-end text-amber-700">{money(b.near_value)} <span className="text-slate-500 text-xs">({b.near_batches})</span></td>
+                    <td className="px-4 py-3 text-end text-rose-700">{money(b.expired_value)} <span className="text-slate-500 text-xs">({formatNum(b.expired_batches, lang)})</span></td>
+                    <td className="px-4 py-3 text-end text-amber-700">{money(b.near_value)} <span className="text-slate-500 text-xs">({formatNum(b.near_batches, lang)})</span></td>
                     <td className="px-4 py-3 text-end font-bold">{money(b.total_at_risk)}</td>
                   </tr>
                 ))}
@@ -381,11 +394,11 @@ export const ReportsPage: React.FC = () => {
         <h3 className="font-bold text-slate-900 mb-4">{lang === 'ar' ? 'الإيراد والربح حسب التصنيف الدوائي' : 'Revenue and Profit by Medicine Category (EGP)'}</h3>
         <div className="h-64" dir="ltr">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data?.category_breakdown || []}>
+            <BarChart data={catData}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-              <XAxis dataKey="category" tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} />
-              <Tooltip />
+              <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => formatNum(v, lang)} />
+              <Tooltip formatter={(v: any) => formatNum(Number(v), lang, 2)} />
               <Bar dataKey="revenue" name={lang === 'ar' ? 'الإيراد' : 'Revenue'} fill="#0d9488" radius={[8, 8, 0, 0]} />
               {sum.total_profit !== undefined && <Bar dataKey="profit" name={lang === 'ar' ? 'الربح' : 'Profit'} fill="#4f46e5" radius={[8, 8, 0, 0]} />}
             </BarChart>
@@ -409,6 +422,7 @@ export const ReportsPage: React.FC = () => {
               <span className="text-slate-400">→</span>
               <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={empTo} onChange={(e) => setEmpTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
             </div>
+            {empRangeBad && <p role="alert" data-testid="emp-range-error" className="basis-full text-xs font-bold text-rose-700">{rangeMsg}</p>}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -429,11 +443,11 @@ export const ReportsPage: React.FC = () => {
                       <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
                       <div className="text-[11px] text-slate-500 uppercase">{t(`role_${e.role}`)}</div>
                     </td>
-                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{e.transactions}</td>
+                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{formatNum(e.transactions, lang)}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-slate-600 whitespace-nowrap">{money(e.avg_ticket)}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-amber-700 whitespace-nowrap">{money(e.discounts)}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-rose-700">
-                      {e.refunds_count} ({money(e.refunds_total)})
+                      {formatNum(e.refunds_count, lang)} ({money(e.refunds_total)})
                     </td>
                     <td className="px-4 py-3 text-end font-bold text-teal-700 whitespace-nowrap">{money(e.total)}</td>
                   </tr>
@@ -446,10 +460,10 @@ export const ReportsPage: React.FC = () => {
                 <tfoot className="bg-slate-50 text-xs font-bold">
                   <tr>
                     <td className="px-4 py-3">{lang === 'ar' ? 'الإجمالي' : 'Total'}</td>
-                    <td className="px-4 py-3 text-end">{empData.totals.transactions}</td>
+                    <td className="px-4 py-3 text-end">{formatNum(empData.totals.transactions, lang)}</td>
                     <td className="px-4 py-3 text-end"></td>
                     <td className="px-4 py-3 text-end text-amber-700">{money(empData.totals.discounts)}</td>
-                    <td className="px-4 py-3 text-end text-rose-700">{empData.totals.refunds_count} ({money(empData.totals.refunds_total)})</td>
+                    <td className="px-4 py-3 text-end text-rose-700">{formatNum(empData.totals.refunds_count, lang)} ({money(empData.totals.refunds_total)})</td>
                     <td className="px-4 py-3 text-end text-teal-700">{money(empData.totals.total)}</td>
                   </tr>
                 </tfoot>
@@ -468,7 +482,7 @@ export const ReportsPage: React.FC = () => {
               <div key={m.medicine_id} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(m.name_en, m.name_ar)}</div>
-                  <div className="text-slate-500">{m.units_sold} {m.unit === 'tablet' ? (lang === 'ar' ? 'قرص' : 'tablets') : (lang === 'ar' ? 'علبة' : 'boxes')} • {lang === 'ar' ? 'الإيراد:' : 'Rev:'} {money(m.revenue)}</div>
+                  <div className="text-slate-500">{formatNum(m.units_sold, lang)} {m.unit === 'tablet' ? (lang === 'ar' ? 'قرص' : 'tablets') : (lang === 'ar' ? 'علبة' : 'boxes')} • {lang === 'ar' ? 'الإيراد:' : 'Rev:'} {money(m.revenue)}</div>
                 </div>
                 <div className="font-extrabold text-emerald-700">{money(m.profit)}</div>
               </div>
@@ -483,7 +497,7 @@ export const ReportsPage: React.FC = () => {
               <div key={idx} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                  <div className="text-slate-500 uppercase">{t(`role_${e.role}`)} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
+                  <div className="text-slate-500 uppercase">{t(`role_${e.role}`)} • {formatNum(e.transactions, lang)} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
                 </div>
                 <div className="font-extrabold text-teal-700">{money(e.revenue)}</div>
               </div>

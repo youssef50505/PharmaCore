@@ -17,6 +17,15 @@ export function formatDate(v: string | number | Date | null | undefined, lang: L
   return withTime ? `${day} ${formatTime(d, lang)}` : day;
 }
 
+/** Clock times stored as bare "HH:MM" strings (rota slots). Same locales as formatTime; unparseable input passes through. */
+export function formatHM(v: string, lang: Lang = 'en'): string {
+  const m = /^(\d{1,2}):(\d{2})/.exec(v || '');
+  if (!m) return v || '-';
+  const d = new Date();
+  d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+  return formatTime(d, lang);
+}
+
 export function formatTime(v: string | number | Date | null | undefined, lang: Lang = 'en'): string {
   const d = toDate(v);
   return d ? d.toLocaleTimeString(loc(lang), { hour: '2-digit', minute: '2-digit' }) : '-';
@@ -30,8 +39,20 @@ export function formatDateTime(v: string | number | Date | null | undefined, lan
     : `${formatDate(d, lang)} ${formatTime(d, lang)}`;
 }
 
+/** A bare YYYY-MM month shown as "November 2026" / "نوفمبر ٢٠٢٦". Anything not YYYY-MM comes back as-is. */
+export function formatMonth(v: string | null | undefined, lang: Lang = 'en'): string {
+  if (!v || !/^\d{4}-\d{2}$/.test(v)) return v || '-';
+  return new Date(`${v}-01T00:00:00`).toLocaleDateString(loc(lang), { year: 'numeric', month: 'long' });
+}
+
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const toArabicDigits = (s: string) => s.replace(/\d/g, (d) => ARABIC_DIGITS[Number(d)]);
+
+/** A report month key ("2026-11") in the UI digit style: Arabic-Indic digits in the Arabic UI. */
+export function formatMonthKey(month: string, lang: Lang = 'en'): string {
+  // isolated left-to-right so the year stays before the month inside RTL text
+  return lang === 'ar' ? `\u2066${toArabicDigits(month)}\u2069` : month;
+}
 
 /** Worked time as "7h 05m" / "٧س ٠٥د". Rounds to whole minutes first, so 1.9999 hours is "2h 00m", never "1h 60m". */
 export function formatHoursMin(hours: number | null | undefined, lang: Lang = 'en'): string {

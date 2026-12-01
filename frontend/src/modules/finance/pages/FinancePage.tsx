@@ -2,12 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { matchesSearch } from '@/shared/lib/searchText';
 import { csvCell } from '@/shared/lib/csvCell';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { parseMoney } from '@/shared/lib/countInput';
 import { Plus, FileDown } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
-import { formatPct } from '@/shared/i18n/i18n';
+import { formatDate, formatPct } from '@/shared/i18n/i18n';
 import { DailyClosing } from '@/modules/shifts/components/DailyClosing';
 import { LoadError } from '@/shared/ui/LoadError';
 import { EInvoicePanel } from '@/modules/finance/components/EInvoicePanel';
@@ -26,7 +27,7 @@ export const FinancePage: React.FC = () => {
     branch_id: 0, // 0 = not chosen: the default is worked out from the live branch list (see expBranchId)
     category: 'utilities',
     description: '',
-    amount: 500,
+    amount: '500',
     payment_method: 'cash',
   });
 
@@ -38,8 +39,15 @@ export const FinancePage: React.FC = () => {
   const retry = () => { setErr(''); setTick((t) => t + 1); };
   const load = async () => {
     const qs = new URLSearchParams({ days: String(days) });
-    if (dFrom && dTo) { qs.set('date_from', dFrom); qs.set('date_to', dTo); }
+    // a lone From or To date counts too (the server fills the other end), but From after To is refused here
+    if (dFrom) qs.set('date_from', dFrom);
+    if (dTo) qs.set('date_to', dTo);
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+    if (dFrom && dTo && dFrom > dTo) {
+      setLoading(false);
+      notify(lang === 'ar' ? 'تاريخ البداية بعد تاريخ النهاية. صحّح التواريخ.' : 'The start date is after the end date. Fix the dates.', 'error');
+      return;
+    }
     const signal = nextSignal();
     try {
       setLoading(true);
@@ -63,7 +71,8 @@ export const FinancePage: React.FC = () => {
     if ((data?.expenses_count ?? 0) > source.length) {
       try {
         const qs = new URLSearchParams({ days: String(days) });
-        if (dFrom && dTo) { qs.set('date_from', dFrom); qs.set('date_to', dTo); }
+        if (dFrom) qs.set('date_from', dFrom);
+        if (dTo) qs.set('date_to', dTo);
         if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
         source = (await apiRequest(`/api/finance/expenses?${qs.toString()}`)).expenses || source;
       } catch (e: any) {
@@ -100,7 +109,13 @@ export const FinancePage: React.FC = () => {
     // the PDF covers the same period as the summary on screen (the server defaults to everything otherwise)
     const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     if (dFrom && dTo) { qs.set('date_from', dFrom); qs.set('date_to', dTo); }
-    else { const end = new Date(); const start = new Date(); start.setDate(end.getDate() - (days - 1)); qs.set('date_from', ymd(start)); qs.set('date_to', ymd(end)); }
+    else {
+      // same fill-in as the server's summary: a missing To is today, a missing From is `days` back from To
+      const end = dTo ? new Date(`${dTo}T12:00:00`) : new Date();
+      const start = dFrom ? new Date(`${dFrom}T12:00:00`) : new Date(end);
+      if (!dFrom) start.setDate(end.getDate() - (days - 1));
+      qs.set('date_from', ymd(start)); qs.set('date_to', ymd(end));
+    }
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
     try {
       await apiDownload(`/api/reports/export?${qs.toString()}`, 'financial_report.pdf');
@@ -118,7 +133,8 @@ export const FinancePage: React.FC = () => {
       notify(tr('Write a description for the expense.', 'اكتب وصف للمصروف.'), 'error');
       return;
     }
-    if (!Number.isFinite(expForm.amount) || Math.round(expForm.amount * 100) < 1) {
+    const amount = parseMoney(expForm.amount);
+    if (amount == null || !Number.isFinite(amount) || Math.round(amount * 100) < 1) {
       notify(tr('Enter an amount of 0.01 or more.', 'اكتب مبلغ صحيح (0.01 أو أكتر).'), 'error');
       return;
     }
@@ -127,10 +143,10 @@ export const FinancePage: React.FC = () => {
       try {
         await apiRequest('/api/finance/expenses', {
           method: 'POST',
-          body: JSON.stringify({ ...expForm, branch_id: expBranchId, amount: Number(expForm.amount) }),
+          body: JSON.stringify({ ...expForm, branch_id: expBranchId, amount }),
         });
         notify(tr('Expense recorded', 'تم تسجيل المصروف'));
-        setExpForm({ ...expForm, description: '', amount: 500 });
+        setExpForm({ ...expForm, description: '', amount: '500' });
         load();
       } catch (err: any) {
         notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
@@ -328,7 +344,7 @@ export const FinancePage: React.FC = () => {
             </select>
             <input maxLength={255} required aria-label={tr('Description', 'الوصف')} placeholder={tr('Description *', 'الوصف *')} value={expForm.description} onChange={(e) => setExpForm({ ...expForm, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
             <div className="grid grid-cols-2 gap-2">
-              <input max={100000000} inputMode="decimal" required aria-label={tr('Amount', 'المبلغ')} type="number" step="0.01" min={0.01} value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: Number(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={16} inputMode="decimal" required aria-label={tr('Amount', 'المبلغ')} type="text" value={expForm.amount} onChange={(e) => setExpForm({ ...expForm, amount: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <select aria-label={tr('Payment method', 'طريقة الدفع')} value={expForm.payment_method} onChange={(e) => setExpForm({ ...expForm, payment_method: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 <option value="cash">{tr('Cash', 'كاش')}</option>
                 <option value="bank_transfer">{tr('Bank Transfer', 'تحويل بنكي')}</option>
@@ -382,7 +398,7 @@ export const FinancePage: React.FC = () => {
             )}
             {shownExpenses.map((e: any) => (
               <tr key={e.id}>
-                <td className="px-4 py-2.5 text-xs text-slate-500 whitespace-nowrap">{e.expense_date}</td>
+                <td className="px-4 py-2.5 text-xs text-slate-500 whitespace-nowrap">{formatDate(e.expense_date, lang)}</td>
                 <td className="px-4 py-2.5 text-xs whitespace-nowrap">{ar ? (branches.find((b) => b.id === e.branch_id)?.name_ar || e.branch_name_en) : e.branch_name_en}</td>
                 <td className="px-4 py-2.5"><span className="px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-bold uppercase">{lab(catLabel, e.category)}</span></td>
                 <td className="px-4 py-2.5 text-xs font-medium">{e.description}</td>

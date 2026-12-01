@@ -17,6 +17,17 @@ from app.main import app  # noqa: E402
 from app.models import Branch, Expense, OpeningBalance, Sale, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
+import pytest  # noqa: E402
+
+# This file rebuilds the database in setUpClass (drop_all + create_all). That is safe in the
+# single-process suite, where it owns its sqlite file, but under pytest-xdist the engine binds
+# to the SHARED scratch database (conftest binds once), so the drop_all would wipe other files'
+# state in the same worker and their rows would leak into these totals. Skip there.
+pytestmark = pytest.mark.skipif(
+    os.environ.get("PYTEST_XDIST_WORKER") is not None,
+    reason="single-process only: setUpClass rebuilds the shared database",
+)
+
 
 class OpeningBalanceSheetTests(unittest.TestCase):
     @classmethod
@@ -100,7 +111,8 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         finally:
             db.close()
         r = self.c.get("/api/ledger/reconciliation?as_of=2019-03-31", headers=self.h).json()
-        self.assertEqual(r["payables"], {"ledger": 800.0, "suppliers": 800.0, "difference": 0.0, "matches": True})
+        self.assertEqual(r["payables"], {"ledger": 800.0, "suppliers": 800.0, "difference": 0.0, "matches": True,
+                                         "unapplied_supplier_credit": 0.0, "difference_without_unapplied_credit": 0.0})
         self.assertTrue(r["balance_sheet_balanced"])
         db = SessionLocal()
         try:

@@ -6,6 +6,7 @@ hot pharmacy endpoints stay fast and bounded without full-catalog scans.
 import os
 import sys
 import tempfile
+import statistics
 import time
 import unittest
 from datetime import timedelta
@@ -114,6 +115,16 @@ class PerfLatencyGateTests(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
+    def _median_ms(self, fn, runs: int = 3) -> float:
+        samples = []
+        for _ in range(runs):
+            t0 = time.perf_counter()
+            r = fn()
+            dt = (time.perf_counter() - t0) * 1000.0
+            self.assertEqual(r.status_code, 200, r.text)
+            samples.append(dt)
+        return statistics.median(samples)
+
     def _best_ms(self, fn, runs: int = 3) -> float:
         best = float("inf")
         for _ in range(runs):
@@ -140,19 +151,20 @@ class PerfLatencyGateTests(unittest.TestCase):
         )
         self.assertLess(dash_ms, 400.0, f"Dashboard summary regressed: {dash_ms:.1f}ms")
 
-        t0 = time.perf_counter()
-        sale = self.client.post(
-            "/api/sales",
-            json={
-                "branch_id": self.branch_id,
-                "items": [{"medicine_id": self.first_perf_med_id, "quantity": 1, "unit": "box"}],
-                "payment_method": "cash",
-                "amount_paid": 100.0,
-            },
-            headers=self.headers,
+        # Median of 3: a shared CI runner can spike one run (502ms over a 500ms budget cost a green
+        # run once), while a real regression slows at least 2 of the 3 runs and still fails.
+        checkout_ms = self._median_ms(
+            lambda: self.client.post(
+                "/api/sales",
+                json={
+                    "branch_id": self.branch_id,
+                    "items": [{"medicine_id": self.first_perf_med_id, "quantity": 1, "unit": "box"}],
+                    "payment_method": "cash",
+                    "amount_paid": 100.0,
+                },
+                headers=self.headers,
+            )
         )
-        checkout_ms = (time.perf_counter() - t0) * 1000.0
-        self.assertEqual(sale.status_code, 200, sale.text)
         self.assertLess(checkout_ms, 500.0, f"POS checkout regressed: {checkout_ms:.1f}ms")
 
 

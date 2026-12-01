@@ -3,7 +3,7 @@ import { formatNum } from '@/shared/i18n/i18n';
 import { Clock, LogIn, LogOut, Lock } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatHoursMin, formatTime } from '@/shared/i18n/dateFormat';
+import { formatDate, formatHoursMin, formatTime } from '@/shared/i18n/dateFormat';
 import { OnNowPanel } from '@/modules/hr/components/OnNowPanel';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
@@ -12,6 +12,7 @@ import { RotaCompare } from '@/modules/hr/components/RotaCompare';
 import { MyRota } from '@/modules/hr/components/MyRota';
 import { SessionHoursPanel } from '@/modules/hr/components/SessionHoursPanel';
 import { localIsoMonth } from '@/shared/i18n/localDate';
+import { parseMoney } from '@/shared/lib/countInput';
 
 interface HoursData {
   month: string;
@@ -107,7 +108,7 @@ export const HoursPage: React.FC = () => {
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{ar ? 'أيام العمل' : 'Days worked'}</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{data?.days_worked || 0}</div>
+          <div className="text-2xl font-extrabold text-slate-900 mt-1">{formatNum(data?.days_worked || 0, lang)}</div>
         </div>
       </div>
 
@@ -124,7 +125,7 @@ export const HoursPage: React.FC = () => {
           <tbody className="divide-y divide-slate-100 text-xs">
             {(data?.records || []).map((r) => (
               <tr key={r.id}>
-                <td className="px-4 py-2.5 font-semibold">{r.work_date}</td>
+                <td className="px-4 py-2.5 font-semibold">{formatDate(r.work_date, lang)}</td>
                 <td className="px-4 py-2.5 font-mono">{formatTime(r.check_in, lang)}</td>
                 <td className="px-4 py-2.5 font-mono">{r.open ? (ar ? 'شغال الآن' : 'Working now') : formatTime(r.check_out, lang)}</td>
                 <td className="px-4 py-2.5 text-end font-bold">{formatHoursMin(r.hours, lang)}</td>
@@ -142,7 +143,7 @@ export const HoursPage: React.FC = () => {
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <div className="p-4 border-b border-slate-100">
             <div className="font-bold text-sm">{ar ? 'تقرير الحضور: التأخير والغياب والإضافي' : 'Attendance report: lateness, absence and overtime'}</div>
-            <div className="text-[11px] text-slate-500">{ar ? `سماح ${report.grace_minutes} دقيقة، الإجازة الأسبوعية لكل موظف تحت اسمه` : `${report.grace_minutes} min grace, each employee's weekly day off shows under his name`}</div>
+            <div className="text-[11px] text-slate-500">{ar ? `سماح ${formatNum(report.grace_minutes, lang)} دقيقة، الإجازة الأسبوعية لكل موظف تحت اسمه` : `${report.grace_minutes} min grace, each employee's weekly day off shows under his name`}</div>
             {report.locked && (
               <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-900">
                 <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -174,28 +175,28 @@ export const HoursPage: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {report.employees.map((e: any) => (
-                <tr key={e.user_id} title={e.absent_days.join(', ')}>
+                <tr key={e.user_id} title={e.absent_days.map((d: string) => formatDate(d, lang)).join(', ')}>
                   <td className="px-4 py-2 font-semibold">
                     {ar ? e.name_ar : e.name_en}
                     <div className="text-[10px] font-normal text-slate-500">{ar ? `الإجازة: ${dayAr(e.weekly_off)}` : `Off: ${e.weekly_off}`}</div>
                   </td>
                   <td className="px-4 py-2 text-slate-500">{e.schedule_known ? scheduleLabel(e.schedule, ar) : (ar ? 'غير محدد' : 'not set')}</td>
                   <td className="px-4 py-2 text-end">
-                    {e.days_worked}
+                    {formatNum(e.days_worked, lang)}
                     {e.unclosed_days?.length > 0 && (
-                      <span className="text-amber-600" title={(ar ? 'أيام بدون تسجيل انصراف: ' : 'Days missing checkout: ') + e.unclosed_days.join(', ')}> ⚠{e.unclosed_days.length}</span>
+                      <span className="text-amber-600" title={(ar ? 'أيام بدون تسجيل انصراف: ' : 'Days missing checkout: ') + e.unclosed_days.join(', ')}> ⚠{formatNum(e.unclosed_days.length, lang)}</span>
                     )}
                   </td>
                   <td className="px-4 py-2 text-end">{formatHoursMin(e.hours, lang)}</td>
-                  <td className={`px-4 py-2 text-end ${e.late_count ? 'text-amber-700 font-bold' : ''}`}>{e.late_count ? `${e.late_count} (${e.late_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
-                  <td className={`px-4 py-2 text-end ${e.early_leave_count ? 'text-amber-700 font-bold' : ''}`}>{e.early_leave_count ? `${e.early_leave_count} (${e.early_leave_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
-                  <td className={`px-4 py-2 text-end ${e.overtime_count ? 'text-emerald-700 font-bold' : ''}`} title={(e.overtime_days || []).map((d: any) => `${d.date}: ${d.minutes}m`).join(', ')}>{e.schedule_known && e.overtime_count ? `${e.overtime_count} (${e.overtime_minutes}${ar ? 'د' : 'm'})` : '-'}</td>
-                  <td className={`px-4 py-2 text-end ${e.leave_count || e.permission_count ? 'text-sky-700 font-bold' : ''}`} title={[...(e.leave_days || []).map((d: any) => `${d.date}: ${d.kind}`), ...(e.permission_days || []).map((d: any) => `${d.date}: ${ar ? 'إذن' : 'permission'} ${d.hours}h`)].join(', ')}>
-                    {e.leave_count ? e.leave_count : ''}{e.leave_count && e.permission_count ? ' + ' : ''}{e.permission_count ? `${ar ? 'إذن' : 'perm'} ${e.permission_hours}${ar ? 'س' : 'h'}` : ''}{!e.leave_count && !e.permission_count ? '-' : ''}
+                  <td className={`px-4 py-2 text-end ${e.late_count ? 'text-amber-700 font-bold' : ''}`}>{e.late_count ? `${formatNum(e.late_count, lang)} (${formatNum(e.late_minutes, lang)}${ar ? 'د' : 'm'})` : '-'}</td>
+                  <td className={`px-4 py-2 text-end ${e.early_leave_count ? 'text-amber-700 font-bold' : ''}`}>{e.early_leave_count ? `${formatNum(e.early_leave_count, lang)} (${formatNum(e.early_leave_minutes, lang)}${ar ? 'د' : 'm'})` : '-'}</td>
+                  <td className={`px-4 py-2 text-end ${e.overtime_count ? 'text-emerald-700 font-bold' : ''}`} title={(e.overtime_days || []).map((d: any) => `${formatDate(d.date, lang)}: ${formatNum(d.minutes, lang)}${ar ? 'د' : 'm'}`).join(', ')}>{e.schedule_known && e.overtime_count ? `${formatNum(e.overtime_count, lang)} (${formatNum(e.overtime_minutes, lang)}${ar ? 'د' : 'm'})` : '-'}</td>
+                  <td className={`px-4 py-2 text-end ${e.leave_count || e.permission_count ? 'text-sky-700 font-bold' : ''}`} title={[...(e.leave_days || []).map((d: any) => `${formatDate(d.date, lang)}: ${d.kind}`), ...(e.permission_days || []).map((d: any) => `${formatDate(d.date, lang)}: ${ar ? 'إذن' : 'permission'} ${formatNum(d.hours, lang)}${ar ? 'س' : 'h'}`)].join(', ')}>
+                    {e.leave_count ? formatNum(e.leave_count, lang) : ''}{e.leave_count && e.permission_count ? ' + ' : ''}{e.permission_count ? `${ar ? 'إذن' : 'perm'} ${formatNum(e.permission_hours, lang)}${ar ? 'س' : 'h'}` : ''}{!e.leave_count && !e.permission_count ? '-' : ''}
                   </td>
-                  <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>{e.schedule_known ? e.absent_count : '-'}</td>
+                  <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>{e.schedule_known ? formatNum(e.absent_count, lang) : '-'}</td>
                   {e.total_pay !== undefined && (
-                    <td className="px-4 py-2 text-end font-semibold whitespace-nowrap" title={`${ar ? 'أساسي' : 'regular'}: ${e.regular_pay} + ${ar ? 'إضافي' : 'overtime'}: ${e.overtime_pay} (${e.overtime_paid_hours}${ar ? 'س' : 'h'} × ${e.overtime_multiplier})`}>
+                    <td className="px-4 py-2 text-end font-semibold whitespace-nowrap" title={`${ar ? 'أساسي' : 'regular'}: ${formatNum(e.regular_pay, lang)} + ${ar ? 'إضافي' : 'overtime'}: ${formatNum(e.overtime_pay, lang)} (${formatNum(e.overtime_paid_hours, lang)}${ar ? 'س' : 'h'} × ${formatNum(e.overtime_multiplier, lang)})`}>
                       {formatNum(e.total_pay, lang)}
                       {e.overtime_paid_hours > 0 && <div className="text-[10px] font-normal text-emerald-700">+{formatNum(e.overtime_pay, lang, 2)} {ar ? 'إضافي' : 'OT'}</div>}
                       {e.month_sales !== undefined && <div className="text-[10px] font-normal text-slate-500">{ar ? 'مبيعات الشهر' : 'Month sales'}: {formatNum(e.month_sales, lang)}</div>}
@@ -203,13 +204,19 @@ export const HoursPage: React.FC = () => {
                         <div className="text-[10px] font-normal text-violet-700 flex items-center justify-end gap-1">
                           <span>{ar ? 'بونص' : 'Bonus'}</span>
                           <input
-                            type="number" min={0} step={50}
+                            type="text" inputMode="decimal"
                             aria-label={`${ar ? 'بونص' : 'Bonus'} ${ar ? e.name_ar : e.name_en}`}
                             defaultValue={e.bonus_amount || ''}
                             placeholder="0"
                             title={e.bonus_note || (ar ? 'بونص اختياري في آخر الشهر' : 'Optional month-end bonus')}
                             onBlur={async (ev) => {
-                              const v = ev.target.value === '' ? 0 : Number(ev.target.value);
+                              if (ev.target.value.trim() === '' && !e.bonus_amount) return;
+                              const v = ev.target.value.trim() === '' ? 0 : parseMoney(ev.target.value);
+                              if (v === null || v < 0) {
+                                notify(ar ? 'اكتب مبلغ البونص بالأرقام.' : 'Type the bonus amount in digits.', 'error');
+                                ev.target.value = String(e.bonus_amount || '');
+                                return;
+                              }
                               if (v === (e.bonus_amount || 0)) return;
                               try {
                                 await apiRequest('/api/payroll/bonus', { method: 'PUT', body: JSON.stringify({ user_id: e.user_id, month, amount: v, note: e.bonus_note || '' }) });
@@ -225,7 +232,7 @@ export const HoursPage: React.FC = () => {
                     </td>
                   )}
                   {e.advance_deduction !== undefined && (
-                    <td className={`px-4 py-2 text-end whitespace-nowrap ${e.advance_deduction ? 'text-rose-700 font-semibold' : 'text-slate-500'}`} title={e.advance_outstanding ? `${ar ? 'المتبقي' : 'Outstanding'}: ${e.advance_outstanding}` : ''}>
+                    <td className={`px-4 py-2 text-end whitespace-nowrap ${e.advance_deduction ? 'text-rose-700 font-semibold' : 'text-slate-500'}`} title={e.advance_outstanding ? `${ar ? 'المتبقي' : 'Outstanding'}: ${formatNum(e.advance_outstanding, lang)}` : ''}>
                       {e.advance_deduction ? `-${formatNum(e.advance_deduction, lang)}` : '-'}
                       {e.advance_outstanding > 0 && <div className="text-[10px] font-normal text-slate-500">{ar ? 'متبقي' : 'left'} {formatNum(e.advance_outstanding, lang)}</div>}
                     </td>

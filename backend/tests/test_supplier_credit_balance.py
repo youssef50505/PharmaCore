@@ -92,3 +92,13 @@ class SupplierCreditBalanceTests(_Base):
         again = self.call("admin", "POST", f"/api/suppliers/{sid}/returns", body)
         self.assertEqual((again.status_code, again.json()["code"]), (400, "batch_quantity_insufficient"))
         self.assertEqual(self.call("admin", "GET", f"/api/suppliers/{sid}/returnable-batches").json()[0]["quantity"], 2)
+
+    def test_reconciliation_names_the_unapplied_credit(self):
+        before = self.call("admin", "GET", "/api/ledger/reconciliation").json()["payables"]
+        self.setup_credit("K9")
+        after = self.call("admin", "GET", "/api/ledger/reconciliation").json()["payables"]
+        # the credit note books its full amount against 2000, the supplier balance only what was applied: the difference
+        # moves by the unapplied 150 (shown as it is), and the figure beside it names that part and stays where it was
+        self.assertEqual(round(after["unapplied_supplier_credit"] - before["unapplied_supplier_credit"], 2), 150.0)
+        self.assertEqual(round(after["difference"] - before["difference"], 2), -150.0)
+        self.assertEqual(after["difference_without_unapplied_credit"], before["difference_without_unapplied_credit"])

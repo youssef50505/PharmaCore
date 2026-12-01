@@ -8,6 +8,12 @@ on:
   schedule:
     - cron: "0 6 * * 1"
 
+# One run per PR branch: a new push cancels the CodeQL run it supersedes (same
+# pattern as ci.yml). Main push and weekly runs always run to completion.
+concurrency:
+  group: codeql-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

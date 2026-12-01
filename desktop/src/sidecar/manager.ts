@@ -2,7 +2,7 @@ import { ChildProcess, SpawnOptions, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getActiveApiTarget } from '../config/store';
+import { atomicWriteJson, getActiveApiTarget } from '../config/store';
 import { RotatingFileLogger } from '../logging/logger';
 import { DesktopConfig, DesktopEngineStatus, HealthCheckResult, UserDataDirs } from '../shared/types';
 import { buildEngineFailure, TailBuffer } from './failure';
@@ -145,7 +145,11 @@ export class SidecarManager extends EventEmitter {
       sleepFn: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
       backoffMs: DEFAULT_BACKOFF_MS,
       maxRestarts: DEFAULT_MAX_RESTARTS,
-      healthPollAttempts: 60,
+      // A daily start on a slow pharmacy PC (spinning disk, antivirus scanning the onedir engine tree,
+      // schema check and seed in the engine's lifespan) can outlast 30 s even though nothing is wrong;
+      // the failure screen on a healthy-but-slow engine is how pharmacies lose a morning. A genuinely dead
+      // engine still fails fast: an early exit is reported as soon as it happens, not after the budget.
+      healthPollAttempts: 120,
       healthPollIntervalMs: 500,
       stopGraceMs: 3000,
       upgradeTimeoutMs: DEFAULT_UPGRADE_TIMEOUT_MS,
@@ -281,6 +285,32 @@ export class SidecarManager extends EventEmitter {
     };
   }
 
+  /** The first start of a NEW app version (right after an update) pays the one-time costs again:
+   * fresh exe unpack, antivirus scan of the new binary, post-migration cache warm-up. 30 s is not
+   * always enough, so that start gets the same wider budget the wizard's first start gets. */
+  private static readonly FIRST_START_ATTEMPTS = 240;
+
+  private engineVersionMarkerPath(): string {
+    return path.join(this.opts.dirs.userData, 'engine-version.json');
+  }
+
+  private readEngineVersionMarker(): string | null {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.engineVersionMarkerPath(), 'utf-8')) as { version?: unknown };
+      return typeof raw.version === 'string' ? raw.version : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private writeEngineVersionMarker(): void {
+    try {
+      atomicWriteJson(this.engineVersionMarkerPath(), { version: this.opts.appVersion });
+    } catch (err: unknown) {
+      this.opts.logger.warn(`could not save the engine version marker: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   private hasExistingDatabase(cfg: DesktopConfig): boolean {
     const sqliteFile = resolveSqliteFilePath(cfg.databaseUrl, this.opts.dirs.dataDir);
     if (sqliteFile !== null) {
@@ -385,7 +415,7 @@ export class SidecarManager extends EventEmitter {
     return { ok: false, code: result.code, error: msg };
   }
 
-  async start(cfg: DesktopConfig, options: { resetRestarts?: boolean } = {}): Promise<void> {
+  async start(cfg: DesktopConfig, options: { resetRestarts?: boolean; healthAttempts?: number } = {}): Promise<void> {
     const resetRestarts = options.resetRestarts ?? true;
     await this.stop({ silentStatus: true });
     const generation = ++this.generation;
@@ -416,9 +446,10 @@ export class SidecarManager extends EventEmitter {
       restarts,
       lastError: resetRestarts ? undefined : this.status.lastError,
       failure: undefined,
+      phase: 'engine',
     });
 
-    await this.launchLocalProcess(cfg, generation);
+    await this.launchLocalProcess(cfg, generation, options.healthAttempts);
   }
 
   /** True when a newer start() or a stop() replaced the run this launch belongs to. */
@@ -426,16 +457,16 @@ export class SidecarManager extends EventEmitter {
     return this.stopping || generation !== this.generation;
   }
 
-  private async launchLocalProcess(cfg: DesktopConfig, generation: number): Promise<void> {
+  private async launchLocalProcess(cfg: DesktopConfig, generation: number, healthAttempts?: number): Promise<void> {
     this.launching = true;
     try {
-      await this.launchLocalProcessInner(cfg, generation);
+      await this.launchLocalProcessInner(cfg, generation, healthAttempts);
     } finally {
       this.launching = false;
     }
   }
 
-  private async launchLocalProcessInner(cfg: DesktopConfig, generation: number): Promise<void> {
+  private async launchLocalProcessInner(cfg: DesktopConfig, generation: number, healthAttempts?: number): Promise<void> {
     this.output.clear();
     const spec = this.resolveLaunchSpec(cfg);
     const env = this.buildEnv(cfg);
@@ -452,6 +483,7 @@ export class SidecarManager extends EventEmitter {
       throw new PortInUseError(msg);
     }
 
+    if (this.hasExistingDatabase(cfg)) this.emitStatus({ phase: 'upgrade' });
     const upgrade = await this.runSafeUpgradeIfNeeded(cfg, spec, env);
     if (this.isSuperseded(generation)) return;
     if (upgrade.ran && !upgrade.ok) {
@@ -505,7 +537,11 @@ export class SidecarManager extends EventEmitter {
       this.handleProcessExit(proc, code, signal);
     });
 
-    for (let attempt = 0; attempt < this.opts.healthPollAttempts; attempt++) {
+    // First engine start on a real PC includes the frozen exe unpack, antivirus scanning and the
+    // initial schema build; the wizard passes a wider budget for it (healthAttempts).
+    const firstOfVersion = this.readEngineVersionMarker() !== this.opts.appVersion;
+    const maxAttempts = healthAttempts ?? (upgrade.ran || firstOfVersion ? SidecarManager.FIRST_START_ATTEMPTS : this.opts.healthPollAttempts);
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (this.isSuperseded(generation)) return;
       if (spawnError) {
         const msg = `Failed to start backend process: ${(spawnError as Error).message}`;
@@ -529,7 +565,9 @@ export class SidecarManager extends EventEmitter {
           pid: proc.pid,
           lastError: undefined,
           failure: undefined,
+          phase: undefined,
         });
+        this.writeEngineVersionMarker();
         this.armStableTimer(generation);
         this.armWatchdog(generation, localUrl, proc);
         return;
@@ -537,7 +575,8 @@ export class SidecarManager extends EventEmitter {
       await this.opts.sleepFn(this.opts.healthPollIntervalMs);
     }
 
-    const timeoutMsg = `FastAPI local engine did not respond on ${localUrl}/api/health. Check logs at ${this.opts.backendLogger.filePath}`;
+    const waitedSec = Math.round((maxAttempts * this.opts.healthPollIntervalMs) / 1000);
+    const timeoutMsg = `FastAPI local engine did not respond on ${localUrl}/api/health within ${waitedSec}s. Check logs at ${this.opts.backendLogger.filePath}`;
     this.opts.logger.error(timeoutMsg);
     this.failWith('start', timeoutMsg, { apiUrl: localUrl, pid: proc.pid });
     throw new Error(timeoutMsg);

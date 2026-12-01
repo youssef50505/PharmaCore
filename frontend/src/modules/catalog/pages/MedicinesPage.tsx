@@ -23,6 +23,7 @@ import { localIsoDate } from '@/shared/i18n/localDate';
 import { CatalogImportPage } from '@/modules/catalog/pages/CatalogImportPage';
 import { PriceHistoryList } from '@/modules/catalog/components/PriceHistoryList';
 import { ScanBox } from '../components/ScanBox';
+import { movementTypeLabel } from '@/modules/inventory/movementTypes';
 
 const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
 const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel', 'Cream', 'Drops', 'Solution', 'Suppository'];
@@ -319,11 +320,11 @@ export const MedicinesPage: React.FC = () => {
     fd.append('file', f);
     await guard(async () => {
     try {
-      const res = await apiRequest<{ created: number; updated: number }>('/api/medicines/import/csv', {
+      const res = await apiRequest<{ created: number; updated: number; stock_units?: number }>('/api/medicines/import/csv', {
         method: 'POST',
         body: fd,
       });
-      notify(lang === 'ar' ? `تم استيراد الملف: ${formatNum(res.created, lang)} جديد، ${formatNum(res.updated, lang)} محدّث` : `CSV Imported: ${res.created} created, ${res.updated} updated`);
+      notify(lang === 'ar' ? `تم استيراد الملف: ${formatNum(res.created, lang)} جديد، ${formatNum(res.updated, lang)} محدّث${res.stock_units ? `، ${formatNum(res.stock_units, lang)} وحدة رصيد افتتاحي` : ''}` : `CSV Imported: ${res.created} created, ${res.updated} updated${res.stock_units ? `, ${res.stock_units} units of opening stock` : ''}`);
       load();
     } catch (err: any) {
       notify(err.message, 'error');
@@ -385,6 +386,7 @@ export const MedicinesPage: React.FC = () => {
               <input ref={fileRef} type="file" accept=".csv" className="hidden" onChange={handleCsvImport} />
               <button
                 onClick={() => fileRef.current?.click()}
+                title={pick('Columns: barcode, name_en (required); name_ar, purchase_price, selling_price, quantity, expiry_date, batch_number (optional). A quantity needs an expiry date.', 'الأعمدة: barcode و name_en (مطلوبين)؛ name_ar و purchase_price و selling_price و quantity و expiry_date و batch_number (اختياري). الكمية لازم معاها تاريخ صلاحية.')}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 <Upload className="w-4 h-4 shrink-0" />
@@ -860,9 +862,11 @@ export const MedicinesPage: React.FC = () => {
                     </div>
                     <div className="flex items-center gap-3">
                       <span className={b.days_left <= 0 ? 'text-rose-600 font-bold' : b.days_left <= 60 ? 'text-amber-700 font-bold' : 'text-slate-600'}>
-                        Exp: {b.expiry_date} ({b.days_left}d)
+                        {lang === 'ar'
+                          ? <>الصلاحية: <span dir="ltr">{formatDate(b.expiry_date, lang)}</span> ({b.days_left <= 0 ? `منذ ${formatNum(Math.abs(b.days_left), lang)} يوم` : `باقي ${formatNum(b.days_left, lang)} يوم`})</>
+                          : <>Exp: {b.expiry_date} ({b.days_left}d)</>}
                       </span>
-                      <span className="font-bold px-2 py-0.5 rounded bg-white border border-slate-200">Qty: {b.quantity}</span>
+                      <span className="font-bold px-2 py-0.5 rounded bg-white border border-slate-200">{lang === 'ar' ? `الكمية: ${formatNum(b.quantity, lang)}` : `Qty: ${b.quantity}`}</span>
                     </div>
                   </div>
                 ))}
@@ -882,11 +886,11 @@ export const MedicinesPage: React.FC = () => {
                 {historyRows.map((mv) => (
                   <div key={mv.id} className="flex items-center justify-between p-2.5 rounded-xl border border-slate-100 text-xs">
                     <div>
-                      <span className="font-semibold uppercase text-slate-700">{mv.movement_type}</span> — {mv.reason}
+                      <span className="font-semibold uppercase text-slate-700">{lang === 'ar' ? movementTypeLabel(mv.movement_type, lang) : mv.movement_type}</span> — {mv.reason}
                       <div className="text-[11px] text-slate-400">{mv.user_name} • {formatDate(mv.created_at, lang, true)}</div>
                     </div>
                     <span className={`font-bold ${mv.quantity_change >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                      {mv.quantity_change > 0 ? `+${mv.quantity_change}` : mv.quantity_change}
+                      {lang === 'ar' ? (mv.quantity_change > 0 ? `+${formatNum(mv.quantity_change, lang)}` : formatNum(mv.quantity_change, lang)) : (mv.quantity_change > 0 ? `+${mv.quantity_change}` : mv.quantity_change)}
                     </span>
                   </div>
                 ))}

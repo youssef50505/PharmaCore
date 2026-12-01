@@ -63,6 +63,22 @@ describe('DesktopUpdateCard', () => {
     expect(props.onCheck).toHaveBeenCalledTimes(1);
   });
 
+  it('shows a friendly localized line for a known error code and keeps the raw detail', () => {
+    renderCard({ state: 'error', currentVersion: '2.0.0', errorCode: 'offline', error: 'net::ERR_INTERNET_DISCONNECTED' });
+    expect(screen.getByText(/No internet connection/i)).toBeInTheDocument();
+    expect(screen.getByText('net::ERR_INTERNET_DISCONNECTED')).toBeInTheDocument();
+  });
+
+  it('localizes the friendly line in Arabic', () => {
+    renderCard({ state: 'error', currentVersion: '2.0.0', errorCode: 'feed', error: '404' }, { lang: 'ar' });
+    expect(screen.getByText(/تعذر الوصول إلى خادم التحديثات/)).toBeInTheDocument();
+  });
+
+  it('falls back to a generic line when the code is unknown', () => {
+    renderCard({ state: 'error', currentVersion: '2.0.0', error: 'weird' });
+    expect(screen.getByText(/The update check failed/i)).toBeInTheDocument();
+  });
+
   it('says the app is current and offers another check', async () => {
     const user = userEvent.setup();
     const props = renderCard({ state: 'none', currentVersion: '2.0.0' });
