@@ -1,17 +1,24 @@
 name: Auto Release
 
-# After CI is green on main, cut the next patch release automatically so the Windows installer
-# and the auto-update feed always track the latest main - no manual tag step.
+# After CI is green on main, cut the release for any version that has no tag yet, so the
+# Windows installer and the auto-update feed always track the latest main - no manual tag step.
+#
+# How a release happens: a normal gated PR bumps the version files (desktop/package.json,
+# frontend/package.json, backend/app/main.py) and merges to main. When CI on that main commit
+# finishes green and the version in desktop/package.json has no tag yet, this workflow tags the
+# commit vX.Y.Z and dispatches the installer build. The version bump itself never pushes to
+# main from a bot: branch protection forbids it (GH006), and a normal PR is the reviewed path.
 #
 # Safety:
 #   * runs only when the CI workflow on main finished GREEN (workflow_run.conclusion == success)
 #   * skips when main has moved since that CI run (a newer CI will trigger the release instead)
 #   * skips when the newest tag already points at the current main (nothing changed)
+#   * skips when a tag for the version in desktop/package.json already exists
 #   * pause any time: set the repository variable AUTO_RELEASE_PAUSED=true, or disable this workflow
 #
-# The version-bump commit carries [skip ci], so it does not start CI again. The tag is pushed by
-# GITHUB_TOKEN, which does not fire workflows, so the desktop release build is started with an
-# explicit repository_dispatch instead (that event type is exempt from the no-trigger rule).
+# The tag is pushed by GITHUB_TOKEN, which does not fire workflows, so the desktop release build
+# is started with an explicit repository_dispatch instead (that event type is exempt from the
+# no-trigger rule). Tags are not branch-protected, so the push stays inside the rules.
 
 on:
   workflow_run:
@@ -27,8 +34,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  bump-and-release:
-    name: Bump patch version, tag, dispatch the installer build
+  tag-and-release:
+    name: Tag the untagged release version and dispatch the installer build
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       vars.AUTO_RELEASE_PAUSED != 'true'
@@ -62,33 +69,44 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Bump the patch version in every version file
-        id: bump
+      - name: Skip when the current version already has a tag
+        id: rel
         if: steps.stale.outputs.skip != 'true' && steps.dup.outputs.skip != 'true'
         run: |
           set -euo pipefail
-          old=$(jq -r .version desktop/package.json)
-          new=$(python3 -c "import sys; a,b,c = sys.argv[1].split('.'); print(f'{a}.{b}.{int(c)+1}')" "$old")
-          echo "bumping $old -> $new"
-          cd desktop && npm version "$new" --no-git-tag-version --allow-same-version && cd ..
-          cd frontend && npm version "$new" --no-git-tag-version --allow-same-version && cd ..
-          sed -i "s/^\\(\\s*version=\\)\"$old\"/\\1\"$new\"/" backend/app/main.py
-          grep -q "version=\"$new\"" backend/app/main.py
-          echo "new_version=$new" >> "$GITHUB_OUTPUT"
+          new=$(jq -r .version desktop/package.json)
+          if ! [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::desktop/package.json version '$new' is not X.Y.Z; not tagging"
+            exit 1
+          fi
+          for f in frontend/package.json; do
+            other=$(jq -r .version "$f")
+            if [ "$other" != "$new" ]; then
+              echo "::error::version files disagree: desktop/package.json is $new but $f is $other; not tagging"
+              exit 1
+            fi
+          done
+          grep -q "version=\"$new\"" backend/app/main.py || {
+            echo "::error::backend/app/main.py does not carry version=\"$new\"; not tagging"
+            exit 1
+          }
+          if git rev-parse -q --verify "refs/tags/v$new" >/dev/null; then
+            echo "tag v$new already exists; nothing to release"
+          else
+            echo "version $new has no tag yet; releasing"
+            echo "new_version=$new" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Commit the bump, tag it, push, dispatch the release build
-        if: steps.bump.outputs.new_version != ''
+      - name: Tag the release commit and dispatch the installer build
+        if: steps.rel.outputs.new_version != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          new="${{ steps.bump.outputs.new_version }}"
+          new="${{ steps.rel.outputs.new_version }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add desktop/package.json desktop/package-lock.json frontend/package.json frontend/package-lock.json backend/app/main.py
-          git commit -m "chore(release): v$new [skip ci]"
-          git tag "v$new"
-          git push origin main
+          git tag -a "v$new" -m "Release v$new"
           git push origin "v$new"
           gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=auto-release -F "client_payload[tag]=v$new"
-          echo "dispatched the desktop release build for v$new"
+          echo "tagged v$new and dispatched the desktop release build"
