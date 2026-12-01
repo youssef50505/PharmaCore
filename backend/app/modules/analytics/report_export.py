@@ -17,6 +17,7 @@ from app.core import clock
 from app.modules.platform.alerts import visible_notifications
 from app.models import Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, Supplier, User
 from app.core.permissions import can_see_profit
+from app.modules.finance.accounting import sale_effects, totals as acct_totals
 from app.shared.services import D, money_float
 
 SALES_EXPORT_CAP = 5000
@@ -280,19 +281,20 @@ def _notifications_sheet(req: ExportRequest) -> Sheet:
 def _daily_profit_sheet(req: ExportRequest) -> Sheet:
     start, end = report_period(30, req.date_from, req.date_to)
     lo, hi = day_bounds(start, end)
-    # columns only: a two-year range holds 100k+ invoices and whole Sale objects were the cost
-    query = req.db.query(Sale.created_at, Sale.total_amount, Sale.tax_amount, Sale.total_cost).filter(
-        Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi)
-    if req.branch_id:
-        query = query.filter(Sale.branch_id == req.branch_id)
+    # Same ledger rows as the analytics daily series and the finance page (accounting.sale_effects): a refund
+    # counts negative on the day it was made and takes its tax and cost back; the sale keeps its sale day.
     per_day: dict[date, dict] = {
         start + timedelta(days=i): {"sales": Decimal("0"), "profit": Decimal("0"), "n": 0} for i in range((end - start).days + 1)
     }
-    for s in query.all():
-        day = per_day[s.created_at.date()]
-        day["sales"] += D(s.total_amount)
-        day["profit"] += D(s.total_amount) - D(s.tax_amount) - D(s.total_cost)
-        day["n"] += 1
+    by_day: dict[date, list] = {}
+    for r in sale_effects(req.db, lo, hi, req.branch_id or None, by_day=True):
+        by_day.setdefault(r["day"], []).append(r)
+    for d, day_rows in by_day.items():
+        t = acct_totals(day_rows)
+        if d in per_day:
+            per_day[d]["sales"] = t["sales_total"] - t["refund_total"]
+            per_day[d]["profit"] = t["revenue"] - t["cogs"]
+            per_day[d]["n"] = t["invoices"] - sum(r["count"] for r in day_rows if r["sign"] < 0 and r.get("whole"))
     rows = [[d.isoformat(), str(v["n"]), _money(v["sales"]), _money(v["profit"]), f"{_pct(v['profit'], v['sales'])}"]
             for d, v in per_day.items()]
     tot_s = _sum(v["sales"] for v in per_day.values())
