@@ -12,6 +12,7 @@ from app.core import clock
 from app.core.errors import ApiError
 from app.core.security import in_own_branch
 from app.models import Medicine, MedicineBatch, StockMovement, User
+from app.shared.search import escape_like
 
 KINDS = {
     "received": ("purchase",),
@@ -73,8 +74,8 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
         if len(ids) <= 500:
             meds_q = meds_q.filter(Medicine.id.in_(ids))
         if q.strip():
-            like = f"%{q.strip().lower()}%"
-            meds_q = meds_q.filter(func.lower(Medicine.name_en).like(like) | func.lower(Medicine.name_ar).like(like) | func.lower(Medicine.barcode).like(like))
+            like = f"%{escape_like(q.strip().lower())}%"
+            meds_q = meds_q.filter(func.lower(Medicine.name_en).like(like, escape="\\") | func.lower(Medicine.name_ar).like(like, escape="\\") | func.lower(Medicine.barcode).like(like, escape="\\"))
         meds = [m for m in meds_q.order_by(Medicine.name_en.asc(), Medicine.id.asc()).all() if m.id in ids]
 
     out = []
