@@ -1,6 +1,6 @@
 import { na } from '@/shared/i18n/na';
 import React, { useEffect, useState } from 'react';
-import { Search, Plus, Award, Shield, Calendar, History, X, MapPin } from 'lucide-react';
+import { Search, Plus, Award, Shield, Calendar, History, Upload, X, MapPin } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
@@ -10,6 +10,8 @@ import { CustomerAccountModal } from '@/modules/customers/components/CustomerAcc
 import { PoliciesModal } from '@/modules/customers/components/PoliciesModal';
 import { RefillRadarPanel } from '@/modules/customers/components/RefillRadarPanel';
 import { digitsToAscii } from '@/shared/lib/countInput';
+import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
+import { canImportContacts } from '@/shared/lib/contactsImport';
 
 export const CustomersPage: React.FC = () => {
   const { user, lang, pick, money, notify } = useApp();
@@ -19,6 +21,7 @@ export const CustomersPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [historyCust, setHistoryCust] = useState<any>(null);
   const [purchases, setPurchases] = useState<any[]>([]);
   const guard = useSubmitGuard();
@@ -96,6 +99,16 @@ export const CustomersPage: React.FC = () => {
             className="w-full ps-10 pe-4 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:border-teal-600"
           />
         </div>
+        {canImportContacts(user?.role) && (
+          <button
+            onClick={() => setImportOpen(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+            data-testid="customers-import-open"
+          >
+            <Upload className="w-4 h-4" />
+            {lang === 'ar' ? 'استيراد' : 'Import'}
+          </button>
+        )}
         <button
           onClick={() => setModalOpen(true)}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
@@ -225,6 +238,9 @@ export const CustomersPage: React.FC = () => {
         </div>
       )}
 
+      {importOpen && (
+        <ContactsImportDialog kind="customers" onClose={() => setImportOpen(false)} onApplied={() => { setImportOpen(false); load(); }} />
+      )}
       {accountCust && <CustomerAccountModal customer={accountCust} onClose={() => setAccountCust(null)} onChanged={load} />}
       {policyCust && <PoliciesModal customer={policyCust} onClose={() => setPolicyCust(null)} />}
 
