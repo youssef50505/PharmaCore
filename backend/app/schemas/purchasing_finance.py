@@ -109,7 +109,7 @@ class ExpenseCreate(_Base):
 
 class SupplierPriceIn(_Base):
     medicine_id: int
-    unit_price: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
+    unit_price: float = Field(ge=0.005, le=MAX_MONEY, allow_inf_nan=False)  # below half a piastre it would store as 0.00, the "cheapest" quote
     lead_days: int = Field(default=0, ge=0, le=365)
     min_order_qty: int = Field(default=1, ge=1, le=1000000)
 
