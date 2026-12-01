@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK
-from app.models import Expense, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, StocktakeLine, StocktakeSession, Supplier, User
+from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, StocktakeLine, StocktakeSession, Supplier, User
 from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
@@ -218,6 +218,8 @@ def inventory_overview(
     batch_status: str = "all",
 ):
     """Valuation and reorder suggestions always cover every batch; only the `batches` list is paged."""
+    if branch_id is not None and db.query(Branch.id).filter(Branch.id == branch_id).first() is None:
+        raise ApiError(404, "branch_not_found", "Branch not found.")
     today = clock.today()
     live = (
         db.query(MedicineBatch)

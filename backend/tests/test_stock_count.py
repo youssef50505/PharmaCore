@@ -52,6 +52,16 @@ class StockCountTests(_Base):
     def scan(self, cid, barcode, **kw):
         return self.call("admin", "POST", f"/api/inventory/counts/{cid}/scan", {"barcode": barcode, **kw})
 
+    def test_open_count_with_a_branch_that_does_not_exist_is_a_404_not_a_409(self):
+        r = self.call("admin", "POST", "/api/inventory/counts", {"branch_id": 424242})
+        self.assertEqual(r.status_code, 404, r.text)
+        self.assertEqual(r.json()["code"], "branch_not_found")
+
+    def test_overview_with_a_branch_that_does_not_exist_is_a_404(self):
+        r = self.call("admin", "GET", "/api/inventory/overview?branch_id=424242")
+        self.assertEqual(r.status_code, 404, r.text)
+        self.assertEqual(r.json()["code"], "branch_not_found")
+
     def test_scans_add_up_and_stock_is_untouched_until_apply(self):
         med, (b,), br = self.med("SC1", [("L1", 10)])
         cid = self.open(br)
