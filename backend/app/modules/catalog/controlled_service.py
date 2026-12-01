@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
+from app.core.permissions import role_of
 from app.core.security import in_own_branch, log_audit
 from app.models import ControlledDispensing, Medicine, Sale, SaleItem, StockMovement, User
 
@@ -52,8 +53,15 @@ def record_dispensing(payload, db: Session, current_user: User) -> dict:
     return {"id": row.id, "sale_id": sale.id, "medicine_id": med.id}
 
 
+def _mask_national_id(value: Optional[str]) -> Optional[str]:
+    """Last four digits only: enough to tell two patients apart, not enough to identify one."""
+    if not value:
+        return value
+    return "*" * max(len(value) - 4, 0) + value[-4:]
+
+
 def register(db: Session, current_user: User, medicine_id: Optional[int], branch_id: Optional[int],
-             date_from: Optional[date], date_to: Optional[date], limit: int, offset: int) -> dict:
+             date_from: Optional[date], date_to: Optional[date], limit: int, offset: int, missing_only: bool = False) -> dict:
     """Entries oldest first with the balance after each one (per medicine and branch, from the start of history)."""
     if date_from and date_to and date_from > date_to:
         raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
@@ -66,7 +74,10 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
     q = db.query(StockMovement).filter(StockMovement.medicine_id.in_(meds))
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
-    if not in_own_branch(current_user, None) and current_user.branch_id is not None:
+    if not in_own_branch(current_user, None):
+        # everyone but the owner sees his own branch only; an account tied to no branch sees nothing (never every branch)
+        if current_user.branch_id is None:
+            return {"total": 0, "entries": []}
         q = q.filter(StockMovement.branch_id == current_user.branch_id)
     # The running balance is a window sum over the whole history of each (medicine, branch); the date filter, the
     # count and the page are applied on top of it in SQL so only one page of rows is ever loaded.
@@ -83,9 +94,18 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
         flt.append(inner.c.cat >= lo)
     if hi is not None:
         flt.append(inner.c.cat < hi)
-    total = db.query(func.count()).select_from(inner).filter(*flt).scalar() or 0
-    keys = (db.query(inner.c.mid, inner.c.balance_after).filter(*flt)
-            .order_by(inner.c.cat.asc(), inner.c.mid.asc()).offset(offset).limit(limit).all())
+    base = db.query(inner.c.mid, inner.c.balance_after).filter(*flt)
+    if missing_only:
+        # Sale rows that left stock with no dispensing recorded. Filtered OUTSIDE the windowed subquery: the
+        # running balance must accumulate over full history before any row is dropped.
+        disp_exists = db.query(ControlledDispensing.id).filter(
+            ControlledDispensing.sale_id == StockMovement.reference_id,
+            ControlledDispensing.medicine_id == StockMovement.medicine_id,
+        ).exists()
+        base = (base.join(StockMovement, StockMovement.id == inner.c.mid)
+                    .filter(StockMovement.reference_type == "SALE", StockMovement.quantity_change < 0, ~disp_exists))
+    total = base.count()
+    keys = (base.order_by(inner.c.cat.asc(), inner.c.mid.asc()).offset(offset).limit(limit).all())
     bal_by_id = {k: b for k, b in keys}
     mvs = {m.id: m for m in db.query(StockMovement).filter(StockMovement.id.in_(list(bal_by_id))).all()} if bal_by_id else {}
     page = [(mvs[k], int(bal_by_id[k])) for k, _ in keys if k in mvs]
@@ -94,6 +114,8 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
     if sale_ids:
         for d in db.query(ControlledDispensing).filter(ControlledDispensing.sale_id.in_(sale_ids)).all():
             disp[(d.sale_id, d.medicine_id)] = d
+    # the inventory manager counts stock and does not dispense: he sees the movements, not the patient's full national ID
+    mask_id = role_of(current_user) == "inventory_manager"
     out = []
     for mv, bal in page:
         med = meds[mv.medicine_id]
@@ -115,7 +137,7 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
             "reason": mv.reason,
             "prescription_no": d.prescription_no if d else None,
             "patient_name": d.patient_name if d else None,
-            "patient_national_id": d.patient_national_id if d else None,
+            "patient_national_id": (_mask_national_id(d.patient_national_id) if mask_id else d.patient_national_id) if d else None,
             "prescriber_name": d.prescriber_name if d else None,
             "prescriber_license": d.prescriber_license if d else None,
             "missing_prescription": bool(mv.reference_type == "SALE" and mv.quantity_change < 0 and d is None),
