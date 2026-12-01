@@ -29,3 +29,5 @@ Supplier payment methods are stored trimmed and lowercase (an empty one becomes 
 The shift manager's own dashboard is net of refunds made inside his shifts today (accounting.sale_effects per shift window), tested in test_my_shift_dashboard_net.
 
 Payment terms: the number in a supplier's payment terms is capped at 3650 days, so a typo cannot break the payables aging page. Tested in test_payment_terms_cap.
+
+Sales export (`/api/reports/export?report_type=sales`): `Total` stays the invoice's gross total. The added `Net of returns (EGP)` column is the invoice total minus every return recorded against it (any day), so its TOTAL row equals gross minus returns and reconciles with the P&L's net revenue once refunds fall in the same period. Visible to every role that can export sales (profit stays owner-only). Tested in test_sales_export_net.
