@@ -5,7 +5,7 @@ Arabic headers, the empty-report row and the title; the router only checks acces
 """
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Callable, Optional
 
 from app.core.errors import ApiError
@@ -133,8 +133,13 @@ def _sum(values) -> Decimal:
     return sum(values, Decimal("0"))
 
 
-def _pct(part: Decimal, whole: Decimal) -> Decimal:
-    return (part / whole * D(100)).quantize(Decimal("0.1")) if whole else Decimal("0.0")
+def pct_of(part: Decimal, whole: Decimal) -> Decimal:
+    """part as a percent of whole, one decimal, rounded half up like money (the default quantize rounds half to even,
+    so 12.25 % showed as 12.2 while 12.35 % showed as 12.4). 0.0 when whole is zero."""
+    return (D(part) / D(whole) * D(100)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if whole else Decimal("0.0")
+
+
+_pct = pct_of
 
 
 def _rota_cells(e: dict) -> list[str]:
