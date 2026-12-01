@@ -141,5 +141,58 @@ class InputVatTests(unittest.TestCase):
         self.assertIn("po_tax_exceeds_total", bad.text)
 
 
+    def test_payment_against_a_taxed_po_can_cover_the_tax_too(self):
+        # the PO owes value + tax after receipt: a payment against it must accept the full gross,
+        # not cap at the net received value and force the tax into a separate on-account payment
+        db = SessionLocal()
+        try:
+            admin = db.query(User).filter(User.username == "admin").first()
+            sup = db.get(Supplier, self.sup_id)
+            po = PurchaseOrder(po_number="IV-PO-PAY", supplier_id=sup.id, branch_id=self.branch_id,
+                               status="received", order_date=date(2019, 3, 1), received_date=date(2019, 3, 10),
+                               tax_amount=10, created_by=admin.id)
+            db.add(po); db.flush()
+            db.add(PurchaseOrderItem(purchase_order_id=po.id, medicine_id=self.med_id,
+                                     quantity_ordered=10, quantity_received=10, unit_cost=10))
+            sup.balance_due = 110.0
+            db.commit()
+            po_id = po.id
+        finally:
+            db.close()
+        r = self.c.post("/api/suppliers/payments", headers=self.h,
+                        json={"supplier_id": self.sup_id, "purchase_order_id": po_id,
+                              "amount": 110, "payment_method": "bank_transfer"})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.get(PurchaseOrder, po_id).paid_amount, 110.0)
+            self.assertEqual(db.get(Supplier, self.sup_id).balance_due, 0.0)
+        finally:
+            db.close()
+
+    def test_payables_aging_buckets_the_tax_with_its_po(self):
+        # the VAT is owed with the goods, so an overdue taxed PO ages the tax into the PO's bucket,
+        # not into "current" as unallocatable balance
+        from app.modules.purchasing.purchases_service import compute_payables_aging
+        db = SessionLocal()
+        try:
+            admin = db.query(User).filter(User.username == "admin").first()
+            sup = Supplier(name_en="IV Aging Sup", name_ar="مورد ضريبة", payment_terms="Net 30", balance_due=176.0)
+            db.add(sup); db.flush()
+            po = PurchaseOrder(po_number="IV-PO-AGING", supplier_id=sup.id, branch_id=self.branch_id,
+                               status="received", order_date=date(2019, 3, 1), received_date=date(2019, 3, 10),
+                               tax_amount=16, created_by=admin.id)
+            db.add(po); db.flush()
+            db.add(PurchaseOrderItem(purchase_order_id=po.id, medicine_id=self.med_id,
+                                     quantity_ordered=20, quantity_received=20, unit_cost=8))
+            db.commit()
+            sup_id = sup.id
+            entry = next(e for e in compute_payables_aging(db) if e["supplier_id"] == sup_id)
+            self.assertEqual(entry["buckets"]["90+"], 176.0)
+            self.assertEqual(entry["buckets"]["current"], 0.0)
+        finally:
+            db.close()
+
+
 if __name__ == "__main__":
     unittest.main()

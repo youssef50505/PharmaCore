@@ -49,6 +49,14 @@ def po_received_value(po, items=None) -> Decimal:
     return sum((money_round(D(i.quantity_received) * D(i.unit_cost)) for i in items), Decimal("0"))
 
 
+def po_owed_value(po, items=None) -> Decimal:
+    """What the pharmacy owes on a PO whose goods have been received: the received value PLUS the
+    supplier invoice's VAT (issue 242: unit costs are net of tax, and the tax lands in full on the
+    first receipt - every caller only handles received/partial POs, so the first receipt has happened)."""
+    tax = D(po.tax_amount) if po.tax_amount else Decimal("0")
+    return po_received_value(po, items) + tax
+
+
 def compute_payables_aging(db: Session) -> list:
     """Per-supplier payable buckets by due date (receipt date + payment terms).
     On-account payments are allocated to the oldest open POs first (FIFO)."""
@@ -91,7 +99,7 @@ def compute_payables_aging(db: Session) -> list:
         owed_by_po = {}
         remaining = bal
         for p in sorted(pos, key=lambda x: (x.order_date or today, x.id), reverse=True):
-            po_outstanding = max(po_received_value(p) - D(p.paid_amount), Decimal("0"))
+            po_outstanding = max(po_owed_value(p) - D(p.paid_amount), Decimal("0"))
             owed = min(po_outstanding, remaining) if remaining > Decimal("0") else Decimal("0")
             owed_by_po[p.id] = owed
             remaining -= owed

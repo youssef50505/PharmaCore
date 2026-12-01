@@ -25,7 +25,7 @@ from app.schemas import SupplierCreate, SupplierPaymentIn, SupplierReturnIn, Sup
 from app.core.security import log_audit
 from app.shared.services import D, money_float, money_round, next_sequence_number
 from app.modules.purchasing.supplier_credit import unapplied_credit
-from app.modules.purchasing.purchases_service import po_received_value as _po_received_value
+from app.modules.purchasing.purchases_service import po_owed_value as _po_owed_value
 from app.core.errors import ApiError
 
 
@@ -444,7 +444,7 @@ def record_supplier_payment(payload: SupplierPaymentIn, db: Session, current_use
                 .populate_existing()
                 .all()
             )
-            po_open = _po_received_value(po, po_items) - D(po.paid_amount)
+            po_open = _po_owed_value(po, po_items) - D(po.paid_amount)
             if amt > po_open:
                 raise ApiError(400, "payment_exceeds_po_balance", f"Payment exceeds what is still owed on {po.po_number} ({float(max(po_open, Decimal('0'))):.2f} EGP). Pay on account without a PO for the rest.")
 
