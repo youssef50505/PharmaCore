@@ -76,3 +76,9 @@ class PurchasingInputBoundsTests(_Base):
         rec = self.call("admin", "POST", f"/api/purchases/{po_id}/receive", {"items": [{"item_id": item_id, "quantity_received": 1000, "batch_number": "SUBC1", "expiry_date": exp}]})
         self.assertEqual(rec.status_code, 200, rec.text)
         self.assertEqual(rec.json()["received_value"], po["total_amount"])
+
+    def test_supplier_payment_text_is_bounded(self):
+        sid = self.supplier(name_en="Pay Bounds").json()["id"]
+        for kw in ({"payment_method": "x" * 41}, {"reference_no": "r" * 81}, {"notes": "n" * 256}):
+            r = self.call("admin", "POST", "/api/suppliers/payments", {"supplier_id": sid, "amount": 1, **kw})
+            self.assertEqual(r.status_code, 422, (kw, r.status_code, r.text[:120]))
