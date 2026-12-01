@@ -97,7 +97,8 @@ def _migrations_root() -> Path:
 def migration_state() -> dict:
     """Compare the revision stored in the database with the newest revision in backend/migrations.
 
-    not_tracked: the database was never stamped (created by the app itself), so nothing can be said to be pending."""
+    not_tracked: the database was never stamped (created by the app itself), so nothing can be said to be pending.
+    newer_database: its revision is unknown to this version of the app (migrated by a newer one); never upgraded."""
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
@@ -117,6 +118,14 @@ def migration_state() -> dict:
         return {"state": "not_tracked", "current": None, "head": head, "pending": []}
     if current == head:
         return {"state": "up_to_date", "current": current, "head": head, "pending": []}
+    known = True
+    try:
+        known = script.get_revision(current) is not None
+    except Exception:
+        known = False
+    if not known:
+        # the database was migrated by a newer version than this one (an installer rollback or an old copy of the app)
+        return {"state": "newer_database", "current": current, "head": head, "pending": []}
     pending = []
     try:
         pending = [r.revision for r in script.iterate_revisions(head, current) if r.revision != current]
