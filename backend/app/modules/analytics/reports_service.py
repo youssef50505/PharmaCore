@@ -267,6 +267,12 @@ def check_export_access(report_type: str, user: User) -> None:
             raise ApiError(403, "permission_required", "Permission denied. Required permission: view_staff")
     elif not effective_roles(user) & {"admin", "pharmacist", "inventory_manager"}:
         raise ApiError(403, "report_forbidden", "Permission denied.")
+    # A page the owner took away stays taken away in exports too: the expired report is the
+    # Expirations page's own data (its button lives there), so denying page:expirations must
+    # deny this export as well - the role gate alone left it open (same class as the page-deny
+    # fix in app.core.access.require_page_roles).
+    if report_type == "expired" and "expirations" not in permissions_for(user)["pages"]:
+        raise ApiError(403, "page_forbidden", "Permission denied. No access to the expirations page.")
     if report_type in ("financial", "daily_profit") and not can_see_profit(user):
         raise ApiError(403, "report_owner_only", "This report is for the owner only.")
     if report_type == "payables_aging" and not effective_roles(user) & {"admin"}:  # owner-only: supplier money
