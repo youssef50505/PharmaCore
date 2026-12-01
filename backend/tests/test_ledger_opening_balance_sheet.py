@@ -100,7 +100,8 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         finally:
             db.close()
         r = self.c.get("/api/ledger/reconciliation?as_of=2019-03-31", headers=self.h).json()
-        self.assertEqual(r["payables"], {"ledger": 800.0, "suppliers": 800.0, "difference": 0.0, "matches": True})
+        self.assertEqual(r["payables"], {"ledger": 800.0, "suppliers": 800.0, "difference": 0.0, "matches": True,
+                                         "unapplied_supplier_credit": 0.0, "difference_without_unapplied_credit": 0.0})
         self.assertTrue(r["balance_sheet_balanced"])
         db = SessionLocal()
         try:
