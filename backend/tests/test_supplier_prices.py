@@ -81,3 +81,11 @@ class SupplierPriceTests(_Base):
         self.assertEqual(self.call("cashier", "GET", f"/api/purchases/price-compare?medicine_id={med}").status_code, 403)
         self.call("admin", "POST", f"/api/suppliers/{sup}/deactivate")
         self.assertEqual(self.save(sup, med, 5).json()["code"], "supplier_inactive")
+
+    def test_price_below_half_a_piastre_is_refused(self):
+        sup, med = self.mk_supplier(), self.new_med("SP-TINY")
+        self.assertEqual(self.save(sup, med, 0.004).status_code, 422)
+        self.assertEqual(self.save(sup, med, 0.0).status_code, 422)
+        r = self.save(sup, med, 0.005)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.call("admin", "GET", f"/api/suppliers/{sup}/prices").json()[0]["unit_price"], 0.01)

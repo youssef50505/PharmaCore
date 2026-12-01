@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { apiRequest } from '@/shared/api/api';
+import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
@@ -40,11 +40,15 @@ export const ControlledRegisterPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [tick, setTick] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [exportErr, setExportErr] = useState(false);
   const rangeBad = !!dFrom && !!dTo && dFrom > dTo;
+  // the API refuses periods over 2 years (731 days); say so before the request goes out
+  const rangeLong = !!dFrom && !!dTo && !rangeBad && (new Date(dTo).getTime() - new Date(dFrom).getTime()) / 86400000 > 731;
 
   useEffect(() => { setOffset(0); }, [dFrom, dTo, selectedBranchId, onlyMissing]);
   useEffect(() => {
-    if (rangeBad) return;
+    if (rangeBad || rangeLong) return;
     const signal = nextSignal();
     const qs = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
     if (dFrom) qs.set('date_from', dFrom);
@@ -82,8 +86,23 @@ export const ControlledRegisterPage: React.FC = () => {
           <input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} />
           {pick('Only sales without a prescription record', 'المبيعات بدون بيانات روشتة فقط')}
         </label>
+        <button type="button" disabled={rangeBad || rangeLong || exporting} onClick={async () => {
+          const qs = new URLSearchParams({ lang });
+          if (dFrom) qs.set('date_from', dFrom);
+          if (dTo) qs.set('date_to', dTo);
+          if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+          if (onlyMissing) qs.set('missing_only', 'true');
+          setExporting(true); setExportErr(false);
+          try {
+            await apiDownload(`/api/controlled/register/export?${qs}`, 'pharmacore_controlled_register.csv');
+          } catch { setExportErr(true); } finally { setExporting(false); }
+        }} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700 cursor-pointer disabled:opacity-50">
+          {exporting ? pick('Downloading...', 'جاري التنزيل...') : pick('Export CSV', 'تصدير CSV')}
+        </button>
       </div>
       {rangeBad && <div role="alert" className="text-xs font-bold text-rose-700">{pick('The start date is after the end date.', 'تاريخ البداية بعد تاريخ النهاية.')}</div>}
+      {rangeLong && <div role="alert" className="text-xs font-bold text-rose-700">{pick('The period is too long: two years at most.', 'الفترة طويلة جدا: سنتين كحد أقصى.')}</div>}
+      {exportErr && <div role="alert" className="text-xs font-bold text-rose-700">{pick('Could not download the register. Try again.', 'ماقدرناش ننزل السجل. جرّب تاني.')}</div>}
       {missingHere > 0 && !onlyMissing && (
         <div role="status" className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
           {pick(`${missingHere} sale entries on this page have no prescription record.`, `${formatNum(missingHere, lang)} حركة بيع في الصفحة دي من غير بيانات روشتة.`)}
