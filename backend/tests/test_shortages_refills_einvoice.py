@@ -3,7 +3,8 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_sre_"))
@@ -92,6 +93,9 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
                 customer_name="Ali Ahmed",
                 customer_phone="01001112233",
                 eta_status="pending_config",
+                # real wall time, not the frozen suite clock: the ETA validator rejects an
+                # issued time in the future of real UTC, which a frozen-now default would be
+                created_at=datetime.now(ZoneInfo("Africa/Cairo")).replace(tzinfo=None),
             )
             db.add(s1)
             db.flush()
@@ -120,6 +124,7 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
                 payment_method="card",
                 status="completed",
                 eta_status="queued",
+                created_at=datetime.now(ZoneInfo("Africa/Cairo")).replace(tzinfo=None),  # see INV-TEST-0001
             )
             db.add(s2)
             db.commit()
