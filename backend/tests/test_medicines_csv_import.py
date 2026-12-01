@@ -82,9 +82,9 @@ class MedicinesCsvImportTests(unittest.TestCase):
     def test_valid_import_creates_then_updates_with_arabic(self):
         r = self.imp(HD + "AR1,Panadol,باراسيتامول,5,8\nAR2,Brufen,بروفين,6,9\n")
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json(), {"created": 2, "updated": 0, "reactivated": 0})
+        self.assertEqual(r.json(), {"created": 2, "updated": 0, "reactivated": 0, "stock_batches": 0, "stock_units": 0, "stock_skipped_existing": 0})
         r = self.imp(HD + "AR1,Panadol 2,باراسيتامول جديد,5,10\n")
-        self.assertEqual(r.json(), {"created": 0, "updated": 1, "reactivated": 0})
+        self.assertEqual(r.json(), {"created": 0, "updated": 1, "reactivated": 0, "stock_batches": 0, "stock_units": 0, "stock_skipped_existing": 0})
         db = SessionLocal()
         try:
             m = db.query(Medicine).filter(Medicine.barcode == "AR1").one()

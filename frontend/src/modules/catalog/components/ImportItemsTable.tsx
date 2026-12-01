@@ -122,6 +122,11 @@ export const ImportItemsTable: React.FC<{
                   {it.reason && <div className="text-xs text-slate-700">{it.reason}</div>}
                   {it.held_price && <div className="text-xs text-amber-800 font-semibold">{it.held_price}</div>}
                   {it.price && priceLine(it.price)}
+                  {it.opening_stock && (
+                    <div className="text-[11px] text-emerald-800 font-semibold" data-testid="opening-stock-line">
+                      {pick(`Opening stock: ${it.opening_stock.units} units in ${it.opening_stock.lots} batch(es)`, `رصيد افتتاحي: ${it.opening_stock.units} وحدة في ${it.opening_stock.lots} تشغيلة`)}
+                    </div>
+                  )}
                   {it.changes && Object.keys(it.changes).length > 0 && (
                     <ul className="text-[11px] text-slate-600 space-y-0.5">
                       {Object.entries(it.changes).map(([field, [from, to]]) => (

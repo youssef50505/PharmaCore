@@ -20,7 +20,7 @@ LOCAL_FIELDS = ("purchase_price", "selling_price", "min_stock")
 MAX_LENGTH = {
     "name_en": 160, "name_ar": 160, "brand_name": 120, "active_ingredient": 180, "barcode": 80,
     "category": 80, "manufacturer": 120, "dosage_form": 60, "strength": 60, "package_size": 80,
-    "storage_requirements": 160, "egs_code": 60, "gtin": 14,
+    "storage_requirements": 160, "egs_code": 60, "gtin": 14, "batch_number": 80,
 }
 
 # canonical field -> header spellings (compared after normalize_header).
@@ -56,8 +56,18 @@ HEADER_ALIASES: dict[str, tuple[str, ...]] = {
                        "سعر الشراء", "سعر التكلفة", "سعر الجملة"),
     "selling_price": ("selling price", "selling_price", "sale price", "سعر البيع"),
     "min_stock": ("min stock", "min_stock", "minimum stock", "reorder level", "الحد الادنى", "حد الطلب"),
+    # opening stock: one lot per row (catalog import only). A medicine without a batch cannot be sold.
+    "quantity": ("quantity", "qty", "opening quantity", "opening_quantity", "opening stock", "stock qty", "on hand",
+                 "الكمية", "الكمية الافتتاحية", "رصيد افتتاحي", "الرصيد الافتتاحي", "الرصيد"),
+    "expiry_date": ("expiry date", "expiry_date", "expiry", "expiration date", "expiration", "exp date", "exp", "exp.",
+                    "تاريخ الصلاحية", "الصلاحية", "تاريخ الانتهاء", "انتهاء الصلاحية"),
+    "batch_number": ("batch number", "batch_number", "batch", "batch no", "lot", "lot number", "lot no",
+                     "رقم التشغيلة", "التشغيلة", "رقم الباتش", "الباتش"),
     "effective_date": ("effective date", "effective_date", "valid from", "date", "تاريخ السريان", "تاريخ التطبيق", "التاريخ"),
 }
+
+# Opening-stock columns: read by the catalog import only. A price list ignores them.
+STOCK_FIELDS = ("quantity", "expiry_date", "batch_number")
 
 CATALOG_FIELDS = tuple(f for f in HEADER_ALIASES if f not in ("old_official_price", "effective_date"))
 PRICE_LIST_FIELDS = ("gtin", "barcode", "egs_code", "name_en", "name_ar", "strength", "dosage_form", "package_size",
@@ -71,4 +81,5 @@ class ImportOptions:
     generate_missing_barcodes: bool = False  # give rows without any barcode an in-store EAN-13
     allow_large_price_changes: bool = False  # apply price moves above max_price_change_pct
     max_price_change_pct: int = 50
+    add_stock_to_existing: bool = False      # opening-stock columns also add a new batch to medicines that already exist
     max_rows: int = 50_000

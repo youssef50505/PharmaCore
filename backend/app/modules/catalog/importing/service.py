@@ -123,8 +123,8 @@ def apply(db: Session, data: bytes, filename: str, kind: str, options: ImportOpt
             action = "CATALOG_IMPORTED" if kind == "catalog" else "PRICE_LIST_APPLIED"
             log_audit(db, action, "catalog_import_run", str(run.id),
                       f"{filename}: {stats['created']} created, {stats['updated']} updated, {stats['official_prices']} official prices, "
-                      f"{stats['selling_prices']} selling prices, {run.skipped_count} skipped. sha256 {table.sha256[:12]}",
-                      user=user, severity="warning" if stats["selling_prices"] or stats["batches_capped"] else "info")
+                      f"{stats['selling_prices']} selling prices, {stats['opening_units']} opening units in {stats['opening_batches']} batches, {run.skipped_count} skipped. sha256 {table.sha256[:12]}",
+                      user=user, severity="warning" if stats["selling_prices"] or stats["batches_capped"] or stats["opening_units"] else "info")
             db.commit()
         except IntegrityError:
             db.rollback()

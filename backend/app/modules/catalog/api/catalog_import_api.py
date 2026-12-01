@@ -20,7 +20,8 @@ _CATALOG_ROLES = ["admin", "pharmacist", "inventory_manager"]
 TEMPLATE_HEADERS = {
     "catalog": ["barcode", "gtin", "egs_code", "name_en", "name_ar", "brand_name", "active_ingredient", "category", "manufacturer",
                 "dosage_form", "strength", "package_size", "strips_per_box", "tablets_per_strip", "requires_prescription",
-                "official_price", "purchase_price", "selling_price", "min_stock"],
+                "official_price", "purchase_price", "selling_price", "min_stock",
+                "quantity", "expiry_date", "batch_number"],
     "price_list": ["gtin", "barcode", "egs_code", "name_en", "strength", "dosage_form", "package_size", "manufacturer",
                    "official_price", "old_official_price", "effective_date"],
 }
@@ -33,9 +34,11 @@ def _read_upload(file: UploadFile) -> bytes:
     return data
 
 
-def _options(overwrite: bool, generate_missing_barcodes: bool, allow_large_price_changes: bool, max_price_change_pct: int) -> ImportOptions:
+def _options(overwrite: bool, generate_missing_barcodes: bool, allow_large_price_changes: bool, max_price_change_pct: int,
+             add_stock_to_existing: bool = False) -> ImportOptions:
     return ImportOptions(overwrite=overwrite, generate_missing_barcodes=generate_missing_barcodes,
-                         allow_large_price_changes=allow_large_price_changes, max_price_change_pct=max_price_change_pct)
+                         allow_large_price_changes=allow_large_price_changes, max_price_change_pct=max_price_change_pct,
+                         add_stock_to_existing=add_stock_to_existing)
 
 
 def _kind(kind: str) -> str:
@@ -66,6 +69,7 @@ def preview_import(
     generate_missing_barcodes: bool = Form(False),
     allow_large_price_changes: bool = Form(False),
     max_price_change_pct: int = Form(50, ge=1, le=1000),
+    add_stock_to_existing: bool = Form(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(_CATALOG_ROLES)),
 ):
@@ -73,7 +77,7 @@ def preview_import(
     data = _read_upload(file)
     try:
         return service.analyze(db, data, file.filename or "", kind,
-                               _options(overwrite, generate_missing_barcodes, allow_large_price_changes, max_price_change_pct))
+                               _options(overwrite, generate_missing_barcodes, allow_large_price_changes, max_price_change_pct, add_stock_to_existing))
     except FileProblem as e:
         raise _file_error(e)
 
@@ -88,6 +92,7 @@ def apply_import(
     generate_missing_barcodes: bool = Form(False),
     allow_large_price_changes: bool = Form(False),
     max_price_change_pct: int = Form(50, ge=1, le=1000),
+    add_stock_to_existing: bool = Form(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(_CATALOG_ROLES)),
 ):
@@ -96,7 +101,7 @@ def apply_import(
     data = _read_upload(file)
     try:
         return service.apply(db, data, file.filename or "", kind,
-                             _options(overwrite, generate_missing_barcodes, allow_large_price_changes, max_price_change_pct),
+                             _options(overwrite, generate_missing_barcodes, allow_large_price_changes, max_price_change_pct, add_stock_to_existing),
                              current_user, expected_sha256, source_label)
     except FileProblem as e:
         raise _file_error(e)

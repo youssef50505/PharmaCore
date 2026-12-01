@@ -319,11 +319,11 @@ export const MedicinesPage: React.FC = () => {
     fd.append('file', f);
     await guard(async () => {
     try {
-      const res = await apiRequest<{ created: number; updated: number }>('/api/medicines/import/csv', {
+      const res = await apiRequest<{ created: number; updated: number; stock_units?: number }>('/api/medicines/import/csv', {
         method: 'POST',
         body: fd,
       });
-      notify(lang === 'ar' ? `تم استيراد الملف: ${formatNum(res.created, lang)} جديد، ${formatNum(res.updated, lang)} محدّث` : `CSV Imported: ${res.created} created, ${res.updated} updated`);
+      notify(lang === 'ar' ? `تم استيراد الملف: ${formatNum(res.created, lang)} جديد، ${formatNum(res.updated, lang)} محدّث${res.stock_units ? `، ${formatNum(res.stock_units, lang)} وحدة رصيد افتتاحي` : ''}` : `CSV Imported: ${res.created} created, ${res.updated} updated${res.stock_units ? `, ${res.stock_units} units of opening stock` : ''}`);
       load();
     } catch (err: any) {
       notify(err.message, 'error');
@@ -385,6 +385,7 @@ export const MedicinesPage: React.FC = () => {
               <input ref={fileRef} type="file" accept=".csv" className="hidden" onChange={handleCsvImport} />
               <button
                 onClick={() => fileRef.current?.click()}
+                title={pick('Columns: barcode, name_en (required); name_ar, purchase_price, selling_price, quantity, expiry_date, batch_number (optional). A quantity needs an expiry date.', 'الأعمدة: barcode و name_en (مطلوبين)؛ name_ar و purchase_price و selling_price و quantity و expiry_date و batch_number (اختياري). الكمية لازم معاها تاريخ صلاحية.')}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 <Upload className="w-4 h-4 shrink-0" />
