@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from sqlalchemy import func
 
-from app.modules.purchasing.supplier_credit import unapplied_credit
+from app.modules.purchasing.supplier_credit import unapplied_credit_total
 from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, OpeningBalance, PurchaseOrder, SupplierCreditNote, SupplierPayment
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.purchasing.purchases_service import po_received_value
@@ -254,7 +254,7 @@ def reconciliation(db: Session, as_of: date) -> dict:
     diff = ledger_ap - subsidiary
     # A credit note books its full amount against 2000; the part not yet used against what we owe stays on the note and
     # is not in a supplier's balance due, so it is the known reason for a negative difference (shown, never netted in).
-    unapplied = sum((unapplied_credit(db, s.id) for s in db.query(Supplier).all()), ZERO)
+    unapplied = unapplied_credit_total(db)
     ledger_ar = next((D(str(a["amount"])) for a in bs["assets"] if a["code"] == "1100"), ZERO)
     owed = sum((D(str(c.debt_balance or 0)) for c in db.query(Customer).all()), ZERO)
     ar_diff = ledger_ar - owed
