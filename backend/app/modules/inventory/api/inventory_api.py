@@ -16,7 +16,6 @@ from app.modules.inventory import expiry_discounts, ledger_report, stock_service
 
 from app.modules.inventory.stock_service import (  # noqa: F401  (names other modules and tests import from here)
     batch_sell_price as _batch_sell_price,
-    stock_valuation as _stock_valuation,
     reorder_suggestions as _reorder_suggestions,
     overview_batch_row as _overview_batch_row,
     movement_row as _movement_row,
