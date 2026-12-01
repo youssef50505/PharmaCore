@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { MedicineItem } from '@/shared/types';
@@ -14,7 +15,7 @@ interface Detail extends Recall {
 
 /** Lot recalls: stop selling a lot in every branch, see who bought it, then release or keep it quarantined. */
 export const RecallsPage: React.FC = () => {
-  const { pick, notify, refreshGlobal } = useApp();
+  const { pick, lang, notify, refreshGlobal } = useApp();
   const guard = useSubmitGuard();
   const [status, setStatus] = useState<'open' | 'closed'>('open');
   const [rows, setRows] = useState<Recall[]>([]);
@@ -39,10 +40,10 @@ export const RecallsPage: React.FC = () => {
     e.preventDefault();
     return guard(async () => {
       if (!form.medicine_id || !form.batch_number.trim()) { notify(pick('Choose the medicine and type the lot number.', 'اختار الدواء واكتب رقم التشغيلة.'), 'error'); return; }
-      if (!window.confirm(pick(`Recall lot ${form.batch_number.trim()}? It stops selling in every branch right away.`, `سحب التشغيلة ${form.batch_number.trim()}؟ هتتوقف عن البيع في كل الفروع فورا.`))) return;
+      if (!window.confirm(pick(`Recall lot ${form.batch_number.trim()}? It stops selling in every branch right away.`, `سحب التشغيلة \u2066${form.batch_number.trim()}\u2069؟ هتتوقف عن البيع في كل الفروع فورا.`))) return;
       try {
         const r = await apiRequest<Recall>('/api/recalls', { method: 'POST', body: JSON.stringify({ medicine_id: Number(form.medicine_id), batch_number: form.batch_number.trim(), reason: form.reason.trim() }) });
-        notify(pick(`Recall opened, ${r.units_quarantined} units quarantined`, `تم فتح السحب، ${r.units_quarantined} وحدة في الحجر`));
+        notify(pick(`Recall opened, ${formatNum(r.units_quarantined, lang)} units quarantined`, `تم فتح السحب، \u2066${formatNum(r.units_quarantined, lang)}\u2069 وحدة في الحجر`));
         setForm({ medicine_id: '', batch_number: '', reason: '' }); setStatus('open'); setTick((t) => t + 1); refreshGlobal();
       } catch (e2: any) { notify(e2.message, 'error'); }
     });
@@ -72,7 +73,9 @@ export const RecallsPage: React.FC = () => {
   const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
   const td = 'px-3 py-2.5 text-xs';
   const inp = 'block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
-  const day = (s: string | null) => (s ? s.slice(0, 16).replace('T', ' ') : '');
+  const day = (s: string | null) => formatDate(s, lang, true);
+  // sale-item units arrive as raw English codes ("box" default); label them in the UI language
+  const unitLabel = (u: string) => pick(({ box: 'box', strip: 'strip', tablet: 'tablet' } as Record<string, string>)[u] || u, ({ box: 'علبة', strip: 'شريط', tablet: 'قرص' } as Record<string, string>)[u] || u);
   const tab = (id: 'open' | 'closed', en: string, ar: string) => (
     <button type="button" role="tab" aria-selected={status === id} onClick={() => { setStatus(id); setDetail(null); }}
       className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${status === id ? 'bg-teal-700 text-white' : 'bg-white border border-slate-200 text-slate-600'}`}>{pick(en, ar)}</button>
@@ -106,8 +109,8 @@ export const RecallsPage: React.FC = () => {
               {rows.map((r) => (
                 <tr key={r.id}>
                   <td className={`${td} font-medium`}>{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
-                  <td className={`${td} font-mono`}>{r.batch_number}</td>
-                  <td className={`${td} tabular-nums`}>{r.units_quarantined}</td>
+                  <td className={`${td} font-mono`}><bdi dir="ltr">{r.batch_number}</bdi></td>
+                  <td className={`${td} tabular-nums`}>{formatNum(r.units_quarantined, lang)}</td>
                   <td className={td}>{r.reason}</td>
                   <td className={td}>{badge(r)}</td>
                   <td className={`${td} tabular-nums whitespace-nowrap`}>{day(r.created_at)}</td>
@@ -120,7 +123,7 @@ export const RecallsPage: React.FC = () => {
       )}
       {detail && (
         <section aria-label={pick('Recall details', 'تفاصيل السحب')} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-          <h2 className="text-sm font-bold text-slate-800">{pick(detail.medicine_name_en, detail.medicine_name_ar)} · <span className="font-mono">{detail.batch_number}</span> {badge(detail)}</h2>
+          <h2 className="text-sm font-bold text-slate-800">{pick(detail.medicine_name_en, detail.medicine_name_ar)} · <bdi dir="ltr" className="font-mono">{detail.batch_number}</bdi> {badge(detail)}</h2>
           {detail.status === 'closed' && (
             <p className="text-xs text-slate-500">
               {detail.close_action === 'release' ? pick('Released back to sale', 'رجعت للبيع') : pick('Kept quarantined for return or disposal', 'اتحتفظ بيها في الحجر للإرجاع أو الإتلاف')}
@@ -129,23 +132,26 @@ export const RecallsPage: React.FC = () => {
           )}
           <div>
             <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Stock by branch', 'المخزون في كل فرع')}</h3>
-            <table className="w-full"><tbody>
+            <table className="w-full">
+              <thead><tr><th className={th}>{pick('Branch', 'الفرع')}</th><th className={th}>{pick('At recall', 'وقت السحب')}</th><th className={th}>{pick('Now', 'الآن')}</th></tr></thead>
+              <tbody>
               {detail.batches.map((b) => (
-                <tr key={b.batch_id}><td className={td}>{pick(b.branch_name_en, b.branch_name_ar)}</td><td className={`${td} tabular-nums`}>{pick('At recall', 'وقت السحب')}: {b.quantity_at_recall}</td><td className={`${td} tabular-nums`}>{pick('Now', 'الآن')}: {b.quantity_now}</td></tr>
+                <tr key={b.batch_id}><td className={td}>{pick(b.branch_name_en, b.branch_name_ar)}</td><td className={`${td} tabular-nums`}>{formatNum(b.quantity_at_recall, lang)}</td><td className={`${td} tabular-nums`}>{formatNum(b.quantity_now, lang)}</td></tr>
               ))}
-            </tbody></table>
+              </tbody>
+            </table>
           </div>
           <div>
-            <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Sold from this lot', 'اتباع من التشغيلة دي')} ({detail.sold_from_lot.length})</h3>
+            <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Sold from this lot', 'اتباع من التشغيلة دي')} ({formatNum(detail.sold_from_lot.length, lang)})</h3>
             {detail.sold_from_lot.length === 0 ? <p className="text-xs text-slate-500">{pick('No sales from this lot.', 'مفيش مبيعات من التشغيلة دي.')}</p> : (
               <table className="w-full"><tbody>
                 {detail.sold_from_lot.map((s, ix) => (
                   <tr key={`${s.sale_id}-${s.unit}-${ix}`}>
-                    <td className={`${td} font-mono`}>{s.invoice_number}</td>
+                    <td className={`${td} font-mono`}><bdi dir="ltr">{s.invoice_number}</bdi></td>
                     <td className={`${td} tabular-nums whitespace-nowrap`}>{day(s.sold_at)}</td>
-                    <td className={`${td} tabular-nums`}>{s.quantity} {s.unit}</td>
+                    <td className={`${td} tabular-nums`}>{formatNum(s.quantity, lang)} {unitLabel(s.unit)}</td>
                     <td className={td}>{s.customer_name || ''}</td>
-                    <td className={`${td} tabular-nums`}>{s.customer_phone || ''}</td>
+                    <td className={`${td} tabular-nums`}><bdi dir="ltr">{s.customer_phone || ''}</bdi></td>
                   </tr>
                 ))}
               </tbody></table>
