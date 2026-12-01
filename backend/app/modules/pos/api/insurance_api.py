@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -25,8 +25,9 @@ def create_company(payload: InsuranceCompanyIn, db: Session = Depends(get_db), c
 
 
 @router.put("/api/insurance/companies/{company_id}")
-def update_company(company_id: int, payload: InsuranceCompanyIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return insurance_service.update_company(db, company_id, payload, current_user)
+def update_company(company_id: int, payload: InsuranceCompanyIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+                   if_match: Optional[str] = Header(default=None)):
+    return insurance_service.update_company(db, company_id, payload, current_user, if_match)
 
 
 @router.get("/api/insurance/companies/{company_id}/statement")
@@ -51,5 +52,6 @@ def add_policy(customer_id: int, payload: CustomerPolicyIn, db: Session = Depend
 
 
 @router.put("/api/policies/{policy_id}")
-def update_policy(policy_id: int, payload: CustomerPolicyIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return insurance_service.update_policy(db, policy_id, payload, current_user)
+def update_policy(policy_id: int, payload: CustomerPolicyIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+                  if_match: Optional[str] = Header(default=None)):
+    return insurance_service.update_policy(db, policy_id, payload, current_user, if_match)

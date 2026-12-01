@@ -200,6 +200,8 @@ SPECIFIC_CODES: dict[str, str] = {
     "insurance_company_not_found": "No such insurance company (404).",
     "policy_not_found": "No such policy for this customer (404).",
     "insurance_company_exists": "An insurance company with this name already exists (409).",
+    "insurance_company_changed_elsewhere": "The insurance company was edited by someone else (412, ETag mismatch).",
+    "policy_changed_elsewhere": "The policy was edited by someone else (412, ETag mismatch).",
     "controlled_prescription_required": "A controlled drug in the sale needs prescription details (400).",
     "delivery_state_invalid": "That step is not allowed from the delivery's current state (409).",
     "not_a_delivery_order": "The sale is not a delivery order (400).",
