@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { SettingsPage } from '@/modules/platform/pages/SettingsPage';
@@ -45,6 +45,28 @@ describe('SettingsPage shared device card', () => {
     setup('cashier');
     await waitFor(() => expect(screen.getByText(/سواقين التوصيل/)).toBeInTheDocument());
     expect(screen.queryByText(/Shared Device \(Session Attendance\)/)).not.toBeInTheDocument();
+  });
+});
+
+describe('SettingsPage numeric fields', () => {
+  it('turns Arabic-Indic digits into ASCII before saving', async () => {
+    localStorage.setItem('pharmacore_lang', 'en');
+    const fn = setup('admin');
+    const user = userEvent.setup();
+    const field = await screen.findByLabelText(/Near-Expiry Warning Window/);
+    fireEvent.change(field, { target: { value: '٧٥' } });
+    expect(field).toHaveValue('75');
+    const fee = screen.getByLabelText(/E-wallet fee/);
+    fireEvent.change(fee, { target: { value: '٢.٥' } });
+    expect(fee).toHaveValue('2.5');
+    await user.click(screen.getByRole('button', { name: /Save Settings/ }));
+    await waitFor(() => {
+      const put = fn.mock.calls.find((c: any[]) => c[1]?.method === 'PUT' && String(c[0]).includes('/api/settings'));
+      expect(put).toBeTruthy();
+      const body = JSON.parse(String(put![1]?.body));
+      expect(body.settings.near_expiry_days).toBe('75');
+      expect(body.settings.wallet_fee_pct).toBe('2.5');
+    });
   });
 });
 
