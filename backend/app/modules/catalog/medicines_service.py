@@ -155,7 +155,9 @@ def lookup_medicine_by_barcode(db: Session, current_user: User, barcode: str, br
         db.query(Medicine)
         .options(joinedload(Medicine.batches).joinedload(MedicineBatch.branch))
         # Scanners send ASCII digits; a typed or pasted barcode may carry Arabic-Indic digits.
-        .filter(Medicine.barcode == normalize_digits(barcode).strip())
+        # Inactive rows stay hidden, same as the medicines list and the parse-gs1 matcher: a scan
+        # must not surface a medicine the catalogue has retired.
+        .filter(Medicine.barcode == normalize_digits(barcode).strip(), Medicine.is_active == True)  # noqa: E712
         .first()
     )
     if not med:
