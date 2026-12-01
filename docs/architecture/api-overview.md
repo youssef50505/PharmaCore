@@ -241,6 +241,10 @@
 | `POST /api/security/restore/{filename}/dry-run` | فحص نسخة كما لو هتتسترجع، من غير ما يتلمس الداتا الحية | admin |
 | `POST /api/sessions/unlock` | نفس الشخص يفتح جلسة مقفولة بالـ token القديم + كلمة السر/PIN ويطلع بجلسة جديدة | صاحب الجلسة |
 | `GET /api/suppliers/{supplier_id}/credit-notes` | إشعارات دائن المورد (فلوس الموردين للمالك بس) | admin |
+| `GET /api/transfers/in-transit` | التحويلات اللي في الطريق (غير المالك بيشوف تحويلات فرعه بس، مصدر أو وجهة) | admin, pharmacist, inventory_manager |
+| `POST /api/transfers/ship` | شحن تحويل: خصم FEFO من رفوف فرع المصدر فورًا ورقم `TR-السنة-تسلسل`؛ 400 `transfer_same_branch` / `stock_insufficient` | admin, pharmacist, inventory_manager (من فرعه بس) |
+| `POST /api/transfers/{transfer_id}/receive` | تأكيد الاستلام: الوحدات تنزل على رفوف فرع الوجهة؛ 400 `transfer_not_in_transit` لو مش في الطريق | admin, pharmacist, inventory_manager (فرع الوجهة بس) |
+| `POST /api/transfers/{transfer_id}/cancel` | إلغاء تحويل في الطريق وترجع الوحدات لرفوف فرع المصدر | admin, pharmacist, inventory_manager (فرع المصدر بس) |
 
 ## شكل الخطأ الموحّد وأكواد الأخطاء (Error envelope)
 
