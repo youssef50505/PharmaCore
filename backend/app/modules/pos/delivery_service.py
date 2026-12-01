@@ -106,6 +106,9 @@ def assign(db: Session, sale_id: int, driver_id: int, note: str, current_user: U
             raise ApiError(409, "delivery_cancelled", "الطلب ده اتلغى.")
         if sale.delivery_status == "assigned" and sale.driver_id == driver.id:
             return _serialize_order(db, sale)  # retried submit: already assigned to this driver
+        if sale.delivery_status == "out_for_delivery":
+            # the goods are with the driver: reassigning now would strand them and the cash. Mark the run failed first.
+            raise ApiError(409, "delivery_state_invalid", "الطلب خرج للتوصيل. سجّله فاشل الأول وبعدها اسنده لسائق تاني.")
         sale.driver_id = driver.id
         sale.driver_name = driver.name[:140]
         sale.delivery_status = "assigned"
@@ -285,6 +288,14 @@ def queue(db: Session, branch_id: int, current_user: User) -> list:
 def history(db: Session, sale_id: int, current_user: User) -> list:
     sale = _sale(db, sale_id)
     _check_branch(current_user, sale)
+    if not _staff(current_user):
+        # the events carry driver names, notes and cash amounts: a driver reads only his own order, like the queue
+        actor_driver = _driver_of(db, current_user)
+        if has_role(current_user, "delivery"):
+            if actor_driver is None or actor_driver.id != sale.driver_id:
+                raise ApiError(403, "role_forbidden", "الطلب ده مش مسند ليك.")
+        elif not has_role(current_user, *QUEUE_ROLES):
+            raise ApiError(403, "role_forbidden", "Permission denied.")
     return _serialize_order(db, sale)["delivery_events"]
 
 

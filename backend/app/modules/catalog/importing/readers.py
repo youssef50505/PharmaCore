@@ -97,10 +97,14 @@ def _read_csv(data: bytes, max_rows: int) -> list[list]:
         delim = ","
     csv.field_size_limit(1_000_000)
     grid: list[list] = []
-    for rec in csv.reader(io.StringIO(text, newline=""), delimiter=delim):
-        grid.append(rec)
-        if len(grid) > max_rows + _HEADER_SCAN_ROWS + 1:
-            raise FileProblem("too_many_rows", f"The file has more than {max_rows} rows. Split it into smaller files.")
+    try:
+        for rec in csv.reader(io.StringIO(text, newline=""), delimiter=delim):
+            grid.append(rec)
+            if len(grid) > max_rows + _HEADER_SCAN_ROWS + 1:
+                raise FileProblem("too_many_rows", f"The file has more than {max_rows} rows. Split it into smaller files.")
+    except csv.Error:
+        # bytes that decode but are not really CSV (NUL bytes, garbage): say it is unreadable, not a 500
+        raise FileProblem("no_header", "Could not find a header row. Use column names such as barcode, name_en, name_ar, public price.")
     return grid
 
 

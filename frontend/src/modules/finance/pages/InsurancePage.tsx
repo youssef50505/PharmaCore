@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { parseMoney } from '@/shared/lib/countInput';
+import { formatDate } from '@/shared/i18n/i18n';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 
@@ -10,10 +12,11 @@ interface Line { claim_id: number; sale_id: number; invoice_number: string; date
 interface Statement { company: Company; lines: Line[]; totals: { claimed: number; reversed: number; settled: number; outstanding: number }; settlements: { id: number; amount: number; method: string; reference: string; note: string; created_at: string | null }[] }
 
 const EMPTY = { name_en: '', name_ar: '', kind: 'insurer' as 'insurer' | 'company', phone: '', contact_person: '', default_coverage_pct: '80', notes: '' };
+const EMPTY_PAY = { amount: '', method: 'bank', reference: '', note: '' };
 
 /** Insurance and company accounts (owner): who covers what, what each company still owes, and the money received. */
 export const InsurancePage: React.FC = () => {
-  const { pick, money, notify } = useApp();
+  const { pick, money, notify, lang } = useApp();
   const guard = useSubmitGuard();
   const [companies, setCompanies] = useState<Company[]>([]);
   const [loading, setLoading] = useState(true);
@@ -24,7 +27,12 @@ export const InsurancePage: React.FC = () => {
   const [stmt, setStmt] = useState<Statement | null>(null);
   const [stmtTick, setStmtTick] = useState(0);
   const [stmtId, setStmtId] = useState<number | null>(null);
-  const [pay, setPay] = useState({ amount: '', method: 'bank', reference: '', note: '' });
+  const [pay, setPay] = useState(EMPTY_PAY);
+  const [editActive, setEditActive] = useState(true);
+  // One key per exact payment (company + body): a retry after a dropped answer replays it instead of
+  // recording the money twice. A map, not one slot: an uncertain payment on company A must survive the
+  // user opening company B and coming back, so its key is never displaced by another company's key.
+  const payKeys = useRef<Record<string, string>>({});
 
   useEffect(() => {
     let alive = true;
@@ -48,13 +56,16 @@ export const InsurancePage: React.FC = () => {
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
-      const pct = Number(form.default_coverage_pct);
-      if (!form.name_en.trim() || !(pct >= 0 && pct <= 100)) { notify(pick('Type the company name and a coverage between 0 and 100.', 'اكتب اسم الشركة ونسبة تغطية بين 0 و100.'), 'error'); return; }
-      const body = { ...form, name_en: form.name_en.trim(), name_ar: form.name_ar.trim(), default_coverage_pct: pct, is_active: true };
+      const pct = parseMoney(form.default_coverage_pct);
+      if (!form.name_en.trim() || pct == null || !(pct >= 0 && pct <= 100)) { notify(pick('Type the company name and a coverage between 0 and 100.', 'اكتب اسم الشركة ونسبة تغطية بين 0 و100.'), 'error'); return; }
+      // editing keeps the company's own status: saving a deactivated insurer must not quietly switch it back on
+      const body = { ...form, name_en: form.name_en.trim(), name_ar: form.name_ar.trim(), default_coverage_pct: pct, is_active: editId ? editActive : true };
       try {
         await apiRequest(editId ? `/api/insurance/companies/${editId}` : '/api/insurance/companies', { method: editId ? 'PUT' : 'POST', body: JSON.stringify(body) });
         notify(pick('Saved', 'تم الحفظ'));
-        setForm(EMPTY); setEditId(null); setTick((t) => t + 1);
+        // The open statement shows the company header, so refresh it when that company was just edited.
+        if (editId != null && editId === stmtId) setStmtTick((t) => t + 1);
+        setForm(EMPTY); setEditId(null); setEditActive(true); setTick((t) => t + 1);
       } catch (e2: any) { notify(e2.message, 'error'); }
     });
   };
@@ -67,22 +78,36 @@ export const InsurancePage: React.FC = () => {
   const settle = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
-      const amount = Number(pay.amount);
+      const amount = parseMoney(pay.amount) ?? NaN;
       if (!(amount > 0)) { notify(pick('Type the amount received.', 'اكتب المبلغ المستلم.'), 'error'); return; }
       if (amount > (stmt?.totals.outstanding ?? 0) + 0.005) { notify(pick('That is more than the company owes.', 'المبلغ أكبر من المستحق على الشركة.'), 'error'); return; }
       if (!window.confirm(pick(`Record ${money(amount)} received from ${stmt?.company.name_en}? It is applied to the oldest open claims first.`, `تسجيل استلام ${money(amount)} من ${stmt?.company.name_ar || stmt?.company.name_en}؟ بيتخصم من أقدم المطالبات الأول.`))) return;
       try {
-        await apiRequest(`/api/insurance/companies/${stmtId}/settlements`, { method: 'POST', body: JSON.stringify({ amount, method: pay.method, reference: pay.reference.trim(), note: pay.note.trim() }) });
+        const body = JSON.stringify({ amount, method: pay.method, reference: pay.reference.trim(), note: pay.note.trim() });
+        const sig = `${stmtId}:${body}`;
+        payKeys.current[sig] ||= `settle-${stmtId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        await apiRequest(`/api/insurance/companies/${stmtId}/settlements`, { method: 'POST', headers: { 'Idempotency-Key': payKeys.current[sig] }, body });
+        delete payKeys.current[sig]; // confirmed: the next genuinely new payment mints a fresh key
         notify(pick('Payment recorded', 'تم تسجيل الدفعة'));
-        setPay({ amount: '', method: 'bank', reference: '', note: '' }); setStmtTick((t) => t + 1);
+        setPay(EMPTY_PAY); setStmtTick((t) => t + 1);
       } catch (e2: any) { notify(e2.message, 'error'); }
     });
   };
 
+  // Opening the statement of the company that is already open refreshes it instead of blanking the panel,
+  // and the payment form never carries one company's typed amount over to another company. The retry key
+  // stays: its signature holds the company id, so a kept key can only replay against its own company.
+  const openStatement = (c: Company) => {
+    setPay(EMPTY_PAY);
+    if (stmtId === c.id) { setStmtTick((t) => t + 1); return; }
+    setStmtId(c.id); setStmt(null);
+  };
+  const closeStatement = () => { setStmtId(null); setStmt(null); setPay(EMPTY_PAY); };
   const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
   const td = 'px-3 py-2.5 text-xs tabular-nums';
   const inp = 'block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
-  const day = (s: string | null) => (s ? s.slice(0, 10) : '');
+  const day = (s: string | null) => (s ? formatDate(s, lang) : '');
+  const methodName = (m: string) => (m === 'bank' ? pick('Bank transfer', 'تحويل بنكي') : m === 'cash' ? pick('Cash', 'كاش') : m === 'cheque' ? pick('Cheque', 'شيك') : m);
   const kind = (k: string) => (k === 'insurer' ? pick('Insurer', 'شركة تأمين') : pick('Company', 'شركة متعاقدة'));
   return (
     <div className="space-y-4">
@@ -94,13 +119,13 @@ export const InsurancePage: React.FC = () => {
           <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as 'insurer' | 'company' })} className={inp}>
             <option value="insurer">{kind('insurer')}</option><option value="company">{kind('company')}</option>
           </select></label>
-        <label className="text-xs text-slate-600">{pick('Default coverage %', 'نسبة التغطية %')}<input type="number" min={0} max={100} value={form.default_coverage_pct} onChange={(e) => setForm({ ...form, default_coverage_pct: e.target.value })} className={inp} /></label>
+        <label className="text-xs text-slate-600">{pick('Default coverage %', 'نسبة التغطية %')}<input type="text" inputMode="decimal" value={form.default_coverage_pct} onChange={(e) => setForm({ ...form, default_coverage_pct: e.target.value })} className={inp} /></label>
         <label className="text-xs text-slate-600">{pick('Phone', 'التليفون')}<input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className={inp} dir="ltr" /></label>
         <label className="text-xs text-slate-600">{pick('Contact person', 'المسؤول')}<input value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} className={inp} /></label>
         <label className="text-xs text-slate-600 md:col-span-1">{pick('Notes', 'ملاحظات')}<input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={inp} /></label>
         <div className="flex gap-2">
           <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{editId ? pick('Save changes', 'حفظ التعديلات') : pick('Add company', 'إضافة شركة')}</button>
-          {editId && <button type="button" onClick={() => { setEditId(null); setForm(EMPTY); }} className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">{pick('Cancel', 'إلغاء')}</button>}
+          {editId && <button type="button" onClick={() => { setEditId(null); setForm(EMPTY); setEditActive(true); }} className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">{pick('Cancel', 'إلغاء')}</button>}
         </div>
       </form>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={3} label={pick('Loading companies', 'جاري تحميل الشركات')} /> : companies.length === 0 ? (
@@ -110,7 +135,7 @@ export const InsurancePage: React.FC = () => {
           <table className="w-full">
             <thead className="bg-slate-50"><tr>
               <th className={th}>{pick('Company', 'الشركة')}</th><th className={th}>{pick('Type', 'النوع')}</th><th className={th}>{pick('Coverage', 'التغطية')}</th>
-              <th className={th}>{pick('Contact', 'التواصل')}</th><th className={th}>{pick('Status', 'الحالة')}</th><th className={th}></th>
+              <th className={th}>{pick('Contact', 'التواصل')}</th><th className={th}>{pick('Status', 'الحالة')}</th><th className={th}><span className="sr-only">{pick('Actions', 'إجراءات')}</span></th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100">
               {companies.map((c) => (
@@ -118,13 +143,19 @@ export const InsurancePage: React.FC = () => {
                   <td className="px-3 py-2.5 text-xs font-medium">{pick(c.name_en, c.name_ar || c.name_en)}</td>
                   <td className={td}>{kind(c.kind)}</td>
                   <td className={td}><bdi dir="ltr">{c.default_coverage_pct}%</bdi></td>
-                  <td className={td}>{c.contact_person} <bdi dir="ltr">{c.phone}</bdi></td>
-                  <td className={td}>{c.is_active ? pick('Active', 'نشطة') : pick('Inactive', 'موقوفة')}</td>
-                  <td className="px-3 py-2.5 flex gap-1.5">
-                    <button type="button" onClick={() => { setStmtId(c.id); setStmt(null); }} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Statement', 'كشف الحساب')}</button>
-                    <button type="button" onClick={() => { setEditId(c.id); setForm({ name_en: c.name_en, name_ar: c.name_ar, kind: c.kind, phone: c.phone, contact_person: c.contact_person, default_coverage_pct: String(c.default_coverage_pct), notes: c.notes }); }} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Edit', 'تعديل')}</button>
-                    <button type="button" onClick={() => toggle(c)} className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 cursor-pointer">{c.is_active ? pick('Deactivate', 'إيقاف') : pick('Activate', 'تفعيل')}</button>
+                  <td className={td}>
+                    <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      {c.contact_person && <span>{c.contact_person}</span>}
+                      {c.phone && <bdi dir="ltr" className="text-slate-500">{c.phone}</bdi>}
+                    </span>
                   </td>
+                  <td className={td}>{c.is_active ? pick('Active', 'نشطة') : pick('Inactive', 'موقوفة')}</td>
+                  <td className="px-3 py-2.5"><div className="flex flex-wrap gap-1.5">
+                    <button type="button" onClick={() => openStatement(c)} aria-expanded={stmtId === c.id} aria-controls="insurance-statement"
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${stmtId === c.id ? 'border-teal-700 bg-teal-700 text-white' : 'border-slate-200'}`}>{pick('Statement', 'كشف الحساب')}</button>
+                    <button type="button" onClick={() => { setEditId(c.id); setEditActive(c.is_active); setForm({ name_en: c.name_en, name_ar: c.name_ar, kind: c.kind, phone: c.phone, contact_person: c.contact_person, default_coverage_pct: String(c.default_coverage_pct), notes: c.notes }); }} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Edit', 'تعديل')}</button>
+                    <button type="button" onClick={() => toggle(c)} className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 cursor-pointer">{c.is_active ? pick('Deactivate', 'إيقاف') : pick('Activate', 'تفعيل')}</button>
+                  </div></td>
                 </tr>
               ))}
             </tbody>
@@ -132,8 +163,11 @@ export const InsurancePage: React.FC = () => {
         </div>
       )}
       {stmt && (
-        <section aria-label={pick('Company statement', 'كشف حساب الشركة')} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-          <h2 className="text-sm font-bold text-slate-800">{pick(stmt.company.name_en, stmt.company.name_ar || stmt.company.name_en)}</h2>
+        <section id="insurance-statement" aria-label={pick('Company statement', 'كشف حساب الشركة')} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <h2 className="text-sm font-bold text-slate-800">{pick(stmt.company.name_en, stmt.company.name_ar || stmt.company.name_en)}</h2>
+            <button type="button" onClick={closeStatement} aria-label={pick('Close statement', 'إغلاق كشف الحساب')} className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">{pick('Close', 'إغلاق')}</button>
+          </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
             <div className="rounded-xl bg-slate-50 p-3">{pick('Claimed', 'المطالبات')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.claimed)}</div></div>
             <div className="rounded-xl bg-slate-50 p-3">{pick('Reversed by returns', 'مرتجعات')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.reversed)}</div></div>
@@ -149,8 +183,8 @@ export const InsurancePage: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {stmt.lines.map((l) => (
                   <tr key={l.claim_id}>
-                    <td className={`${td} font-mono`}>{l.invoice_number}</td><td className={`${td} whitespace-nowrap`}>{day(l.date)}</td><td className="px-3 py-2.5 text-xs">{l.customer}</td>
-                    <td className={td}>{l.member_no}</td><td className={td}><bdi dir="ltr">{l.coverage_pct}%</bdi></td><td className={td}>{money(l.company_share)}</td><td className={td}>{money(l.settled)}</td>
+                    <td className={`${td} font-mono`}><bdi dir="ltr">{l.invoice_number}</bdi></td><td className={`${td} whitespace-nowrap`}>{day(l.date)}</td><td className="px-3 py-2.5 text-xs">{l.customer}</td>
+                    <td className={td}><bdi dir="ltr">{l.member_no}</bdi></td><td className={td}><bdi dir="ltr">{l.coverage_pct}%</bdi></td><td className={td}>{money(l.company_share)}</td><td className={td}>{money(l.settled)}</td>
                     <td className={`${td} font-bold`}>{money(l.outstanding)}</td>
                   </tr>
                 ))}
@@ -158,7 +192,7 @@ export const InsurancePage: React.FC = () => {
             </table></div>
           )}
           <form onSubmit={settle} className="grid gap-2 md:grid-cols-5 items-end border-t border-slate-100 pt-3">
-            <label className="text-xs text-slate-600">{pick('Amount received', 'المبلغ المستلم')}<input type="number" min={0} step="0.01" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} className={inp} /></label>
+            <label className="text-xs text-slate-600">{pick('Amount received', 'المبلغ المستلم')}<input type="text" inputMode="decimal" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} className={inp} /></label>
             <label className="text-xs text-slate-600">{pick('Method', 'الطريقة')}
               <select value={pay.method} onChange={(e) => setPay({ ...pay, method: e.target.value })} className={inp}>
                 <option value="bank">{pick('Bank transfer', 'تحويل بنكي')}</option><option value="cash">{pick('Cash', 'كاش')}</option><option value="cheque">{pick('Cheque', 'شيك')}</option>
@@ -172,7 +206,7 @@ export const InsurancePage: React.FC = () => {
               <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Payments received', 'الدفعات المستلمة')}</h3>
               <table className="w-full"><tbody>
                 {stmt.settlements.map((s) => (
-                  <tr key={s.id}><td className={`${td} whitespace-nowrap`}>{day(s.created_at)}</td><td className={`${td} font-bold`}>{money(s.amount)}</td><td className={td}>{s.method}</td><td className={td}>{s.reference}</td><td className="px-3 py-2.5 text-xs">{s.note}</td></tr>
+                  <tr key={s.id}><td className={`${td} whitespace-nowrap`}>{day(s.created_at)}</td><td className={`${td} font-bold`}>{money(s.amount)}</td><td className={td}>{methodName(s.method)}</td><td className={td}><bdi dir="ltr">{s.reference}</bdi></td><td className="px-3 py-2.5 text-xs">{s.note}</td></tr>
                 ))}
               </tbody></table>
             </div>
