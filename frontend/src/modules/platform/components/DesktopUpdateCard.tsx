@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, Download, RefreshCw, RotateCcw } from 'lucide-react';
-import type { DesktopUpdateState } from '@/shared/lib/desktop';
+import type { DesktopUpdateState, UpdateErrorCode } from '@/shared/lib/desktop';
 
 export interface DesktopUpdateCardProps {
   state: DesktopUpdateState;
@@ -13,6 +13,25 @@ export interface DesktopUpdateCardProps {
   onCheck: () => void;
   onDownload: () => void;
   onInstall: () => void;
+}
+
+/** Friendly localized line for a failed update check; the raw error stays visible as small detail. */
+export function updateErrorText(code: UpdateErrorCode | undefined, lang: 'ar' | 'en'): string {
+  const ar = lang === 'ar';
+  switch (code) {
+    case 'dev-mode':
+      return ar ? 'التحديثات متاحة من التطبيق المثبَّت فقط.' : 'Updates are available from the installed app only.';
+    case 'offline':
+      return ar
+        ? 'لا يوجد اتصال بالإنترنت. تأكد من الاتصال ثم أعد المحاولة.'
+        : 'No internet connection. Check the connection and try again.';
+    case 'feed':
+      return ar
+        ? 'تعذر الوصول إلى خادم التحديثات. حاول مرة أخرى بعد قليل.'
+        : 'The update server could not be reached. Try again in a while.';
+    default:
+      return ar ? 'تعذر التحقق من التحديثات.' : 'The update check failed.';
+  }
 }
 
 /**
@@ -49,7 +68,14 @@ export const DesktopUpdateCard: React.FC<DesktopUpdateCardProps> = ({
       {state.state === 'error' && (
         <div className="flex items-start gap-1.5 font-bold">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span className="flex-1">{state.error}</span>
+          <span className="flex-1">
+            {updateErrorText(state.errorCode, lang)}
+            {state.error && (
+              <span dir="ltr" className="block mt-1 text-[11px] font-mono font-normal opacity-80 break-all">
+                {state.error}
+              </span>
+            )}
+          </span>
           <button type="button" onClick={onCheck} className={`${button} border-rose-300 bg-white/70 hover:bg-white`}>
             <RefreshCw className="w-3.5 h-3.5" />
             {L('إعادة المحاولة', 'Try again')}

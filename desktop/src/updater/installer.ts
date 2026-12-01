@@ -1,4 +1,4 @@
-import type { DesktopUpdateState } from '../shared/types';
+import type { DesktopUpdateState, UpdateErrorCode } from '../shared/types';
 
 /**
  * Download and install updates from inside the app (check, download with progress, restart to update).
@@ -56,6 +56,32 @@ export function releaseNotesToText(notes: unknown): string | undefined {
   return text ? text.slice(0, 4000) : undefined;
 }
 
+/**
+ * Turns a raw electron-updater/Node error into a stable cause the Settings card can localize.
+ * Order matters: our own development-run guard first, then network failures, then feed problems.
+ */
+export function classifyUpdateError(message: string): UpdateErrorCode {
+  const m = message.toLowerCase();
+  if (m.includes('installed app only') || m.includes('development run')) return 'dev-mode';
+  if (
+    m.includes('err_internet_disconnected') ||
+    m.includes('err_network') ||
+    m.includes('err_name_not_resolved') ||
+    m.includes('enotfound') ||
+    m.includes('eai_again') ||
+    m.includes('etimedout') ||
+    m.includes('econnrefused') ||
+    m.includes('econnreset') ||
+    m.includes('socket hang up') ||
+    m.includes('network') ||
+    m.includes('offline')
+  ) {
+    return 'offline';
+  }
+  if (m.includes('latest.yml') || m.includes('404') || m.includes('403') || m.includes('http') || m.includes('feed')) return 'feed';
+  return 'unknown';
+}
+
 export class UpdateInstaller {
   private state: DesktopUpdateState;
   private busy = false;
@@ -71,7 +97,12 @@ export class UpdateInstaller {
       u.on('download-progress', (p) => {
         if (this.state.state === 'downloading') this.set({ ...this.state, percent: Math.max(0, Math.min(100, Math.round(p.percent))) });
       });
-      u.on('error', (e) => opts.log(`Updater error: ${e.message}`));
+      u.on('error', (e) => {
+        opts.log(`Updater error: ${e.message}`);
+        // A background check that fails outside an explicit check() call still reaches the Settings card.
+        // A download in flight and a downloaded update waiting for its restart keep their own states.
+        if (this.state.state === 'idle' || this.state.state === 'none') this.fail(e.message);
+      });
     }
   }
 
@@ -84,9 +115,16 @@ export class UpdateInstaller {
     this.opts.onState({ ...next });
   }
 
-  private fail(message: string): DesktopUpdateState {
+  private fail(message: string, code?: UpdateErrorCode): DesktopUpdateState {
     this.opts.log(`Update failed: ${message}`);
-    this.set({ state: 'error', currentVersion: this.opts.currentVersion, version: this.state.version, notes: this.state.notes, error: message });
+    this.set({
+      state: 'error',
+      currentVersion: this.opts.currentVersion,
+      version: this.state.version,
+      notes: this.state.notes,
+      error: message,
+      errorCode: code ?? classifyUpdateError(message),
+    });
     return this.getState();
   }
 
