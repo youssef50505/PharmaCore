@@ -77,6 +77,24 @@ class ControlledSaleCaptureTests(unittest.TestCase):
         bad = dict(RX, patient_national_id="123")
         self.assertEqual(self.sell([self.ctrl_id], controlled_dispensing={str(self.ctrl_id): bad}).status_code, 422)
 
+    def test_blank_or_fake_details_are_rejected(self):
+        for key in ("prescription_no", "patient_name", "prescriber_name"):
+            bad = dict(RX, **{key: "   "})
+            self.assertEqual(self.sell([self.ctrl_id], controlled_dispensing={str(self.ctrl_id): bad}).status_code, 422, key)
+        for nid in ("00000000000000", "29913320101010", "49001010101010", "2900101010101a"):
+            bad = dict(RX, patient_national_id=nid)
+            self.assertEqual(self.sell([self.ctrl_id], controlled_dispensing={str(self.ctrl_id): bad}).status_code, 422, nid)
+
+    def test_details_are_trimmed_and_arabic_digits_stored_as_ascii(self):
+        rx = dict(RX, prescription_no="  RX-9 ", patient_name=" Ali ", patient_national_id="٢٩٠٠١٠١٠١٠١٠١٠")
+        r = self.sell([self.ctrl_id], controlled_dispensing={str(self.ctrl_id): rx})
+        self.assertEqual(r.status_code, 200, r.text)
+        d = r.json()["controlled_dispensing"][0]
+        self.assertEqual((d["prescription_no"], d["patient_name"]), ("RX-9", "Ali"))
+        with SessionLocal() as db:
+            row = db.query(ControlledDispensing).filter(ControlledDispensing.sale_id == r.json()["id"]).one()
+            self.assertEqual(row.patient_national_id, "29001010101010")
+
     def test_capture_for_non_controlled_or_absent_medicine_is_rejected(self):
         r = self.sell([self.plain_id], controlled_dispensing={str(self.plain_id): RX})
         self.assertEqual(r.json()["code"], "medicine_not_controlled")

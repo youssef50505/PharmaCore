@@ -13,6 +13,7 @@ from app.schemas.common import (
     _check_phone,
     _clean_weekly_off,
     _strip_required,
+    _clean_national_id,
 )
 from app.schemas.auth_users import (
     CONTRACT_TYPES,
@@ -73,6 +74,7 @@ __all__ = [
     "MAX_MONEY",
     "_Base",
     "_strip_required",
+    "_clean_national_id",
     "_check_phone",
     "LoginRequest",
     "ChangePasswordRequest",
