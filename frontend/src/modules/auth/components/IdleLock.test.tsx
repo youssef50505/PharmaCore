@@ -56,6 +56,19 @@ describe('IdleLock', () => {
     expect(localStorage.getItem('pharmacore_token')).toBe('new-tok');
   });
 
+  it('unlocks when the PIN is typed in Arabic-Indic digits', async () => {
+    const fn = setup({ shared_device_mode: 'true', session_pin_required: 'true', session_idle_lock_minutes: '2' });
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(130_000); });
+    expect(screen.getByTestId('lock-screen')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('PIN'), { target: { value: '١٢٣٤' } });
+    await act(async () => { fireEvent.submit(screen.getByTestId('lock-screen').querySelector('form')!); });
+    await flush();
+    expect(screen.queryByTestId('lock-screen')).toBeNull();
+    const un = fn.mock.calls.find((c) => String(c[0]).includes('/api/sessions/unlock'))!;
+    expect(JSON.parse((un[1] as RequestInit).body as string)).toEqual({ username: 'sara', pin: '1234' });
+  });
+
   it('activity keeps the screen unlocked and sends a heartbeat', async () => {
     const fn = setup({ shared_device_mode: 'true', session_idle_lock_minutes: '2' });
     await flush();

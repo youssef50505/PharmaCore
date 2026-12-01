@@ -3,6 +3,7 @@ import { Lock, UserRoundCog, LogOut } from 'lucide-react';
 import { apiRequest, setStoredToken } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSharedDeviceSettings } from '@/modules/auth/lib/sharedDevice';
+import { digitsToAscii } from '@/shared/lib/countInput';
 
 const ACTIVITY_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'];
 const HEARTBEAT_MS = 30_000;
@@ -172,7 +173,8 @@ export const IdleLock: React.FC = () => {
           inputMode={mode === 'pin' ? 'numeric' : 'text'}
           aria-label={mode === 'pin' ? 'PIN' : ar ? 'كلمة المرور' : 'Password'}
           value={secret}
-          onChange={(e) => setSecret(e.target.value)}
+          // a PIN typed on an Arabic keyboard arrives as Arabic-Indic digits; the stored PIN is ASCII
+          onChange={(e) => setSecret(mode === 'pin' ? digitsToAscii(e.target.value) : e.target.value)}
           className="w-full px-4 py-3 rounded-xl border border-slate-200 text-center text-lg tracking-widest"
         />
         {err && <div role="alert" className="text-xs text-rose-600 font-semibold">{err}</div>}
