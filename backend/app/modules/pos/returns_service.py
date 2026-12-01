@@ -33,7 +33,8 @@ from app.core.security import in_own_branch, log_audit
 from app.shared.services import D, money_float, money_round, restore_tablets, tablets_per_box
 from app.modules.pos import insurance_service
 from app.modules.pos.shift_lifecycle import open_shift_for
-from app.modules.pos.shift_read_model import cash_out_threshold, credit_debt_part
+from app.modules.pos.delivery_service import expected_cash, remitted_total
+from app.modules.pos.shift_read_model import cash_out_threshold, credit_down_payment, debt_cancelled, debt_paid_allocation
 
 # admin, shift manager (counts as pharmacist), pharmacist and assistant (counts as cashier)
 RETURN_ROLES = ["admin", "pharmacist", "cashier"]
@@ -91,6 +92,7 @@ def _serialize_return(r: SaleReturn) -> dict:
         "user_name_ar": r.user.full_name_ar if r.user else "",
         "refund_method": r.refund_method,
         "refund_amount": r.refund_amount,
+        "debt_part": r.debt_part,
         "reason": r.reason,
         "created_at": r.created_at.isoformat(),
         "items": [
@@ -324,7 +326,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                 )
             )
 
-        # customer: take back a share of the points, lower the debt on credit sales
+        # customer: take back a share of the points, lower the debt on credit sales and short door collections
         if sale.customer_id:
             cust = db.query(Customer).filter(Customer.id == sale.customer_id).first()
             if cust and D(sale.total_amount) > 0:
@@ -332,12 +334,29 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                 total = D(sale.total_amount)
                 lost_points = _points_share(sale.loyalty_points_earned, refunded_before, refunded_before + refund_total, total)
                 back_points = _points_share(sale.loyalty_points_redeemed, refunded_before, refunded_before + refund_total, total)
-                cust.loyalty_points = max(0, cust.loyalty_points - lost_points + back_points)
+                paid_points = 0
                 if sale.payment_method == "credit":
-                    # the unpaid debt is cancelled first; what the customer had paid up front goes back as cash
-                    prior = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id, SaleReturn.id != ret.id).all()), Decimal("0"))
-                    debt_part = credit_debt_part(sale, refund_total, prior)
-                    cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - debt_part))
+                    paid_points = int(debt_paid_allocation(db, sale, exclude_return_id=ret.id) // Decimal("20"))
+                elif getattr(sale, "cash_at_door", False):
+                    paid_points = int((remitted_total(db, sale) + debt_paid_allocation(db, sale, exclude_return_id=ret.id)) // Decimal("20"))
+                if paid_points:
+                    # points earned on money actually paid (debt payments, remitted door cash) go back with it
+                    lost_points += _points_share(paid_points, refunded_before, refunded_before + refund_total, total)
+                cust.loyalty_points = max(0, cust.loyalty_points - lost_points + back_points)
+                if sale.payment_method == "credit" or getattr(sale, "cash_at_door", False):
+                    # paid-then-returned: debt payments the customer already made come back as cash; only the
+                    # still-unpaid remainder cancels debt. The split is stored on the return so later payments
+                    # cannot move past drawer figures.
+                    if sale.payment_method == "credit":
+                        open_debt = max(Decimal("0"), D(sale.total_amount) - credit_down_payment(sale))
+                    else:
+                        open_debt = max(Decimal("0"), expected_cash(sale) - D(sale.delivery_collected or 0))
+                    open_debt = max(Decimal("0"), open_debt - debt_cancelled(db, sale, exclude_return_id=ret.id))
+                    alloc = debt_paid_allocation(db, sale, exclude_return_id=ret.id)
+                    debt_part = min(refund_total, max(Decimal("0"), open_debt - alloc))
+                    ret.debt_part = money_float(debt_part)
+                    if debt_part > 0:
+                        cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - debt_part))
 
         # everything given back: the invoice counts as refunded
         db.flush()
