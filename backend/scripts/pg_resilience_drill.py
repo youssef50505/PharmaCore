@@ -200,6 +200,23 @@ def restart_drill(a) -> None:
                         samples.append(f"GET {READS[(k - 1) % len(READS)]} {status} {str(body)[:160]}")
             time.sleep(0.05)
 
+    logins = {"ok": 0, "refused_503": 0, "bad": 0}
+
+    def login_loop(i: int):
+        t = plt.Api(f"http://127.0.0.1:{API_PORT}")
+        while time.time() < deadline:
+            status, body = t.call("POST", "/api/auth/login", {"username": "admin", "password": "admin123"})
+            with lock:
+                if status == 200:
+                    logins["ok"] += 1
+                elif status == 503:
+                    logins["refused_503"] += 1
+                else:
+                    logins["bad"] += 1
+                    if len(samples) < 5:
+                        samples.append(f"login {status} {str(body)[:160]}")
+            time.sleep(0.2)
+
     outage: list[tuple[float, float]] = []
 
     def chaos():
@@ -221,6 +238,7 @@ def restart_drill(a) -> None:
 
     ts = [threading.Thread(target=terminal, args=(i,)) for i in range(a.terminals)]
     ts += [threading.Thread(target=reader, args=(i,)) for i in range(a.readers)]
+    ts += [threading.Thread(target=login_loop, args=(i,)) for i in range(a.readers and 2)]
     ch = threading.Thread(target=chaos)
     t_start = time.time()
     [t.start() for t in ts]
@@ -235,6 +253,9 @@ def restart_drill(a) -> None:
     if a.readers:
         print(f"readers: {a.readers} threads over {len(READS)} read endpoints, {reads}")
         check("reads: only 200 or 503 while the database was away", reads["bad5xx"] == 0 and reads["conn0"] == 0 and reads["other"] == 0 and reads["ok"] > 0, f"{reads}; {samples}")
+    if a.readers:
+        print(f"logins: {logins}")
+        check("logins: only 200 or 503 while the database was away", logins["bad"] == 0 and logins["ok"] > 0, f"{logins}; {samples}")
     check("engine process survived every restart", proc.poll() is None)
     check("health returned 200 after every restart without restarting the engine", len(outage) == a.restarts and all(r >= 0 for _, r in outage))
     check("no bare 5xx or dropped connection while the database was away", stats["bad5xx"] == 0 and stats["conn0"] == 0, f"{stats['bad5xx']} x 5xx, {stats['conn0']} x conn; {samples}")
