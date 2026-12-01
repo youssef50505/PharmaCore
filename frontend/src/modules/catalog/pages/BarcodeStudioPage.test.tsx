@@ -182,4 +182,34 @@ describe('BarcodeStudioPage', () => {
     await searchAndPick(user);
     expect(await screen.findByRole('alert')).toHaveTextContent('تعذر رسم الباركود');
   });
+
+  it('accepts Arabic-Indic digits in the copies field', async () => {
+    setup();
+    const user = userEvent.setup();
+    await searchAndPick(user);
+    const copies = await screen.findByLabelText('عدد الملصقات');
+    await user.clear(copies);
+    await user.type(copies, '٨');
+    await waitFor(() => expect(document.querySelectorAll('.print-area > div')).toHaveLength(8));
+  });
+
+  it('looks up a barcode typed with Arabic-Indic digits', async () => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      calls.push(String(url));
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/medicines/barcode/')) return Promise.resolve(json(200, MED));
+      if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><BarcodeStudioPage /></AppProvider>);
+    const user = userEvent.setup();
+    const scan = await screen.findByPlaceholderText(/امسح أو اكتب الباركود/);
+    await user.type(scan, '٦٢٢١٢٣٤٥٦٧٨٩٠{enter}');
+    await screen.findByText(/تم العثور على/);
+    expect(calls.some((u) => u.includes('/api/medicines/barcode/6221234567890'))).toBe(true);
+  });
 });

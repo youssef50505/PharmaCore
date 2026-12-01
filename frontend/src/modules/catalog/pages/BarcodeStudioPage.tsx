@@ -7,6 +7,7 @@ import { apiRequest } from '@/shared/api/api';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
 import { hasValidGs1CheckDigit } from '@/shared/lib/barcodeCheck';
+import { digitsToAscii, parseCount } from '@/shared/lib/countInput';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 
@@ -25,7 +26,10 @@ export const BarcodeStudioPage: React.FC = () => {
   const [searchedTerm, setSearchedTerm] = useState('');
   const [scanInput, setScanInput] = useState('');
   const [selected, setSelected] = useState<MedicineItem | null>(null);
-  const [labelCopies, setLabelCopies] = useState(6);
+  const [copiesRaw, setCopiesRaw] = useState('6');
+  // Typed with any keyboard: parseCount understands Arabic-Indic digits; an empty or invalid field keeps the sheet at one label.
+  const copiesParsed = parseCount(copiesRaw);
+  const labelCopies = 'value' in copiesParsed ? Math.max(1, Math.min(24, copiesParsed.value)) : 1;
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [barcodeError, setBarcodeError] = useState(false);
   const barcodeSvgRef = useRef<SVGSVGElement>(null);
@@ -82,12 +86,13 @@ export const BarcodeStudioPage: React.FC = () => {
 
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!scanInput.trim()) return;
+    const code = digitsToAscii(scanInput.trim());
+    if (!code) return;
     try {
       // A 2D pack scan is a GS1 string; the catalogue is keyed by the plain GTIN/EAN-13.
-      const raw = scanInput.trim();
-      const g = parseGs1Barcode(raw);
-      const candidates = Array.from(new Set([g.ean13, g.gtin, raw].filter(Boolean)));
+      // `code` is ascii-folded first, so Arabic-Indic digits work for GS1 and plain barcodes alike.
+      const g = parseGs1Barcode(code);
+      const candidates = Array.from(new Set([g.ean13, g.gtin, code].filter(Boolean)));
       let med: MedicineItem | null = null;
       let lastErr: unknown = null;
       for (const code of candidates) {
@@ -238,11 +243,10 @@ export const BarcodeStudioPage: React.FC = () => {
               <div className="flex items-center gap-2 shrink-0">
                 <input
                   aria-label={lang === 'ar' ? 'عدد الملصقات' : 'Label copies'}
-                  type="number"
-                  min={1}
-                  max={24}
-                  value={labelCopies}
-                  onChange={(e) => setLabelCopies(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
+                  type="text"
+                  inputMode="numeric"
+                  value={copiesRaw}
+                  onChange={(e) => setCopiesRaw(e.target.value)}
                   className="w-16 px-2 py-1.5 rounded-lg border border-slate-200 text-xs text-center"
                 />
                 <button
