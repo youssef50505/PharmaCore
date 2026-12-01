@@ -11,6 +11,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_finexp_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'finexp.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from fastapi.testclient import TestClient  # noqa: E402
 from openpyxl import load_workbook  # noqa: E402
 
@@ -73,13 +75,13 @@ class FinancialExportBranchTests(unittest.TestCase):
         db = SessionLocal()
         try:
             db.add(Expense(branch_id=1, category="rent", description="EXP-OLD", amount=5.0, recorded_by=1,
-                           expense_date=date.today() - timedelta(days=200)))
+                           expense_date=clock.today() - timedelta(days=200)))
             db.commit()
         finally:
             db.close()
         h = login(self.c, "admin", "admin123")
-        recent = (date.today() - timedelta(days=30)).isoformat()
-        r = self.c.get(f"/api/reports/export?report_type=financial&fmt=xlsx&date_from={recent}&date_to={date.today().isoformat()}", headers=h)
+        recent = (clock.today() - timedelta(days=30)).isoformat()
+        r = self.c.get(f"/api/reports/export?report_type=financial&fmt=xlsx&date_from={recent}&date_to={clock.today().isoformat()}", headers=h)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(descriptions(r), {"EXP-B1-ONLY", "EXP-B2-ONLY"})
         r = self.c.get("/api/reports/export?report_type=financial&fmt=xlsx", headers=h)
