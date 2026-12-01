@@ -151,7 +151,7 @@ def get_stocktake(
 def list_expirations(
     response: Response,
     branch_id: Optional[int] = Query(default=None),
-    limit: Optional[int] = Query(default=None, ge=1, le=MAX_LIMIT),
+    limit: int = Query(default=500, ge=1, le=MAX_LIMIT),  # same default page as the medicines list; a client omitting it gets the first page, not the whole set
     offset: int = Query(default=0, ge=0),
     days: Optional[int] = Query(default=None, ge=0, le=3650),
     db: Session = Depends(get_db),

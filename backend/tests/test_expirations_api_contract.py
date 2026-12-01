@@ -90,12 +90,16 @@ class ExpirationsApiContractTests(unittest.TestCase):
         )
         self.assertIn("x-total-count", {k.lower() for k in r.headers})
         total = int(r.headers["X-Total-Count"])
+        # the header counts the whole filtered set; the body holds only the default first page (500)
         self.assertEqual(
-            total,
             sum(len(d["buckets"][k]) for k in ("expired", "critical_30", "warning_90", "safe", "disposed_or_returned")),
+            min(total, 500),
         )
+        # per-bucket counts describe the whole filtered set, so compare them against a
+        # fully-fetched listing (explicit max limit), not the default first page
+        full = self.c.get("/api/expirations?limit=1000", headers=self.h["admin"]).json()
         for key in ("expired", "critical_30", "warning_90", "safe"):
-            self.assertEqual(d["counts"][key], len(d["buckets"][key]))
+            self.assertEqual(d["counts"][key], len(full["buckets"][key]))
         row_keys = {
             "id", "medicine_id", "medicine_name_en", "medicine_name_ar", "barcode",
             "branch_name_en", "branch_name_ar", "supplier_name", "batch_number",
@@ -117,6 +121,38 @@ class ExpirationsApiContractTests(unittest.TestCase):
         self.assertEqual(int(r.headers["X-Total-Count"]), sum(full["counts"][k] for k in ("expired", "critical_30", "warning_90", "safe")) + len(full["buckets"]["disposed_or_returned"]))
         for key in ("expired", "critical_30", "warning_90", "safe", "expired_value", "near_expiry_value"):
             self.assertEqual(d["counts"][key], full["counts"][key], key)
+
+    def test_default_limit_caps_the_page_but_not_the_total(self):
+        """A caller omitting `limit` gets the first page (500 rows), not the whole set;
+        X-Total-Count and the KPI counts still describe the whole filtered set."""
+        db = SessionLocal()
+        try:
+            src = db.query(MedicineBatch).filter(MedicineBatch.quantity > 0).first()
+            base = db.query(MedicineBatch).filter(
+                (MedicineBatch.quantity > 0) | (MedicineBatch.loose_units > 0)).count()
+            today = clock.today()
+            db.add_all([
+                MedicineBatch(
+                    medicine_id=src.medicine_id, branch_id=src.branch_id, supplier_id=src.supplier_id,
+                    batch_number=f"BIG-{i}", expiry_date=today + timedelta(days=200),
+                    quantity=1, loose_units=0, initial_quantity=1,
+                    purchase_price=src.purchase_price, selling_price=src.selling_price, status="active")
+                for i in range(505)
+            ])
+            db.commit()
+        finally:
+            db.close()
+        r = self.c.get("/api/expirations", headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200)
+        d = r.json()
+        self.assertEqual(int(r.headers["X-Total-Count"]), base + 505)
+        self.assertEqual(sum(len(v) for v in d["buckets"].values()), 500, "the default page is 500 rows")
+        self.assertEqual(
+            sum(d["counts"][k] for k in ("expired", "critical_30", "warning_90", "safe")),
+            base + 505, "counts still describe the whole filtered set")
+        r = self.c.get("/api/expirations?limit=1000", headers=self.h["admin"])
+        self.assertEqual(sum(len(v) for v in r.json()["buckets"].values()), base + 505,
+                         "an explicit higher limit still returns everything up to the max")
 
     def test_param_validation(self):
         for qs in ("limit=0", "limit=-3", "limit=1001", "offset=-1", "days=-1", "days=3651"):

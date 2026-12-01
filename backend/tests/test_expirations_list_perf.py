@@ -85,7 +85,10 @@ class ExpirationsListTests(unittest.TestCase):
 
     def test_query_count_does_not_grow_with_rows(self):
         _, n = self._get()
-        self.assertLessEqual(n, 6)
+        # 7 constant queries: the summary is one SQL counts pass plus one small read of only the
+        # expired/critical/warning rows (for the money totals) - it used to be one scan that loaded
+        # EVERY batch row into Python, which is what paged the endpoint's time with inventory size
+        self.assertLessEqual(n, 7)
 
     def test_days_filter(self):
         r, _ = self._get("?days=30")

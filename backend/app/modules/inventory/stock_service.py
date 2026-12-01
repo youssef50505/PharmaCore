@@ -507,22 +507,37 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
 
     # The summary covers the WHOLE filtered set, like X-Total-Count does. Deriving it from the page
     # below made the KPI cards shrink to the current slice whenever a caller paginated.
-    counts = {"expired": 0, "critical_30": 0, "warning_90": 0, "safe": 0}
+    # Bucket COUNTS come from one SQL pass of conditional sums (the same boundaries as
+    # _expiry_bucket_key): the old code loaded every batch row into Python just to count them
+    # (60k rows -> ~1 s and the lion's share of the response time on a big inventory).
+    not_closed = ~MedicineBatch.status.in_(("disposed", "returned"))
+    expired_c = and_(not_closed, or_(MedicineBatch.expiry_date <= today, MedicineBatch.status == "expired"))
+    crit_c = and_(not_closed, MedicineBatch.status != "expired",
+                  MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= today + timedelta(days=30))
+    warn_c = and_(not_closed, MedicineBatch.status != "expired",
+                  MedicineBatch.expiry_date > today + timedelta(days=30), MedicineBatch.expiry_date <= today + timedelta(days=90))
+    safe_c = and_(not_closed, MedicineBatch.status != "expired", MedicineBatch.expiry_date > today + timedelta(days=90))
+    c_exp, c_crit, c_warn, c_safe = db.query(
+        func.coalesce(func.sum(case((expired_c, 1), else_=0)), 0),
+        func.coalesce(func.sum(case((crit_c, 1), else_=0)), 0),
+        func.coalesce(func.sum(case((warn_c, 1), else_=0)), 0),
+        func.coalesce(func.sum(case((safe_c, 1), else_=0)), 0),
+    ).select_from(MedicineBatch).filter(*flt).one()
+    counts = {"expired": int(c_exp), "critical_30": int(c_crit), "warning_90": int(c_warn), "safe": int(c_safe)}
+
+    # The money totals only involve expired/critical/warning rows - a small subset - so only those
+    # are loaded, and per-row money_float rounding stays byte-identical to the old Python loop.
     expired_value, near_expiry_value = Decimal("0"), Decimal("0")
-    summary_rows = base_q.with_entities(
+    value_rows = base_q.with_entities(
         MedicineBatch.expiry_date, MedicineBatch.status, MedicineBatch.quantity, MedicineBatch.loose_units,
         MedicineBatch.purchase_price, Medicine.strips_per_box, Medicine.tablets_per_strip,
-    ).outerjoin(Medicine, Medicine.id == MedicineBatch.medicine_id).all()
-    for exp_date, b_status, qty, loose, price, spb, tps in summary_rows:
-        key = _expiry_bucket_key(exp_date, b_status, today)
-        if key == "disposed_or_returned":
-            continue
-        counts[key] += 1
+    ).outerjoin(Medicine, Medicine.id == MedicineBatch.medicine_id).filter(or_(expired_c, crit_c, warn_c)).all()
+    for exp_date, b_status, qty, loose, price, spb, tps in value_rows:
         tpb = max(1, spb or 1) * max(1, tps or 1)
         row_value = D(money_float(_expiry_cost(qty, loose, tpb, price)))
-        if key == "expired":
+        if _expiry_bucket_key(exp_date, b_status, today) == "expired":
             expired_value += row_value
-        elif key in ("critical_30", "warning_90"):
+        else:
             near_expiry_value += row_value
 
     q = (

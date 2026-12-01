@@ -13,18 +13,31 @@ export const ExpirationsPage: React.FC = () => {
   const [data, setData] = useState<any>(null);
   const [bucket, setBucket] = useState<'expired' | 'critical_30' | 'warning_90' | 'safe'>('expired');
   const [search, setSearch] = useState('');
+  const [total, setTotal] = useState(0);
+  const [loaded, setLoaded] = useState(0);
 
   const guard = useSubmitGuard();
   const nextSignal = useAbortSignal();
 
   const canAct = user && ['admin', 'pharmacist', 'inventory_manager'].includes(user.role);
 
-  const load = async () => {
+  // the list is paged (500 per request); urgent buckets sort first, and "load more" appends the
+  // next page into them - the KPI cards always show whole-set counts from the backend
+  const load = async (offset = 0) => {
     const signal = nextSignal();
-    const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
+    const qs = `?limit=500&offset=${offset}${selectedBranchId ? `&branch_id=${selectedBranchId}` : ''}`;
     try {
-      const res = await apiRequest(`/api/expirations${qs}`, { signal });
-      if (!signal.aborted) setData(res);
+      const meta: { total?: number } = {};
+      const res = await apiRequest(`/api/expirations${qs}`, { signal }, meta);
+      if (signal.aborted) return;
+      setTotal(meta.total ?? 0);
+      setLoaded(offset + 500);
+      setData((prev: any) => {
+        if (!prev || offset === 0) return res;
+        const merged: any = { ...res, buckets: { ...res.buckets } };
+        for (const k of Object.keys(merged.buckets)) merged.buckets[k] = [...(prev.buckets?.[k] || []), ...merged.buckets[k]];
+        return merged;
+      });
     } catch (err: any) {
       if (err?.name === 'AbortError' || signal.aborted) return;
       notify(err.message, 'error');
@@ -209,6 +222,16 @@ export const ExpirationsPage: React.FC = () => {
           </tbody>
         </table>
       </div>
+      {loaded < total && (
+        <button
+          onClick={() => load(loaded)}
+          className="w-full py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-teal-700 hover:bg-teal-50 cursor-pointer"
+        >
+          {lang === 'ar'
+            ? `تحميل المزيد (${formatNum(Math.min(loaded, total), lang)} من ${formatNum(total, lang)})`
+            : `Load more (${formatNum(Math.min(loaded, total), lang)} of ${formatNum(total, lang)})`}
+        </button>
+      )}
       {canAct && <ExpiryDiscountsPanel />}
     </div>
   );
