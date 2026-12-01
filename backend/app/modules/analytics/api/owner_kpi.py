@@ -21,9 +21,11 @@ router = APIRouter()
 def _range_sales(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
     rows = sale_effects(db, start, end, branch_id)
     t = totals(rows)
-    gross = float((t["sales_total"] - t["refund_total"]).quantize(Decimal("0.01")))
+    # revenue is net of tax (the shared accounting rule, so the digest agrees with P&L and Finance);
+    # an invoice refunded in full leaves the count on the refund day, a partial return only lowers revenue
+    revenue = float(t["revenue"].quantize(Decimal("0.01")))
     n = t["invoices"] - sum(r["count"] for r in rows if r["sign"] < 0 and r.get("whole"))
-    return {"revenue": gross, "invoices": n, "avg_ticket": round(gross / n, 2) if n else 0.0}
+    return {"revenue": revenue, "invoices": n, "avg_ticket": round(revenue / n, 2) if n else 0.0}
 
 
 def _drawer_variance(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
