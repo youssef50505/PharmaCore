@@ -201,6 +201,8 @@ export const BarcodeStudioPage: React.FC = () => {
                     {lang === 'ar'
                       ? 'تعذر رسم الباركود: الكود فيه رموز غير مدعومة (CODE-128 يقبل أرقامًا وحروفًا إنجليزية فقط). صحّح الباركود من شاشة الأدوية.'
                       : 'Could not draw the barcode: the code has characters CODE-128 cannot encode. Fix the barcode in Medicines.'}
+                  </p>
+                )}
                 {hasValidGs1CheckDigit(selected.barcode) === false && (
                   <p role="alert" className="text-xs font-bold text-amber-700 text-center">
                     {lang === 'ar' ? 'رقم التحقق (آخر خانة) في هذا الباركود غير صحيح. راجع الكود قبل الطباعة.' : 'The check digit (last digit) of this barcode is wrong. Verify the code before printing labels.'}

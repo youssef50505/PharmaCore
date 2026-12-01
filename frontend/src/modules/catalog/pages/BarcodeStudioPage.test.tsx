@@ -101,7 +101,7 @@ describe('BarcodeStudioPage', () => {
   });
 
   it('finds the medicine when a 2D GS1 pack code is scanned', async () => {
-    setup(200, { ...MED, id: 4, name_en: 'Scanned', name_ar: 'ممسوح' });
+    setup(200, { ...MED, id: 4, name_en: 'Scanned', name_ar: 'ممسوح' }, [MED]);
     const user = userEvent.setup();
     await searchAndPick(user);
     await screen.findByLabelText('عدد الملصقات');
@@ -165,5 +165,21 @@ describe('BarcodeStudioPage', () => {
     await searchAndPick(userEvent.setup());
     const sub = await screen.findByTestId('medicine-subtitle');
     expect(sub.querySelectorAll('bdi')).toHaveLength(3);
+  });
+
+  it('draws a barcode saved with Arabic-Indic digits in Western digits', async () => {
+    setup(200, { ...MED, barcode: '٦٢٢١٢٣٤٥٦٧٨٩٠' });
+    const user = userEvent.setup();
+    await searchAndPick(user);
+    await screen.findByText('١٢');
+    await waitFor(() => expect(document.querySelector('svg.max-w-full text')?.textContent).toBe('6221234567890'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('says so instead of showing a blank panel when the barcode cannot be encoded', async () => {
+    setup(200, { ...MED, barcode: 'باركود' });
+    const user = userEvent.setup();
+    await searchAndPick(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('تعذر رسم الباركود');
   });
 });
