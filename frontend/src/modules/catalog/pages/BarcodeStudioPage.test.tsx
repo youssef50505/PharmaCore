@@ -42,4 +42,15 @@ describe('BarcodeStudioPage', () => {
     setup(500);
     expect(await screen.findByText(/Medicines are unavailable/)).toBeInTheDocument();
   });
+
+  it('writes the label expiry in Arabic digits in the Arabic UI', async () => {
+    setup();
+    await screen.findByLabelText('عدد الملصقات');
+    const labels = Array.from(document.querySelectorAll('.print-area > div'));
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      expect(label.textContent).not.toMatch(/2027|27-03/);
+      expect(label.textContent).toMatch(/٢٠٢٧|٢٧/);
+    }
+  });
 });
