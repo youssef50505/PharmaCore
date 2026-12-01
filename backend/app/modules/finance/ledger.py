@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from sqlalchemy import func
 
+from app.modules.purchasing.supplier_credit import unapplied_credit
 from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, OpeningBalance, PurchaseOrder, SupplierCreditNote, SupplierPayment
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.purchasing.purchases_service import po_received_value
@@ -251,6 +252,9 @@ def reconciliation(db: Session, as_of: date) -> dict:
     ledger_ap = next((D(str(a["amount"])) for a in bs["liabilities"] if a["code"] == "2000"), ZERO)
     subsidiary = sum((D(str(s.balance_due or 0)) for s in db.query(Supplier).all()), ZERO)
     diff = ledger_ap - subsidiary
+    # A credit note books its full amount against 2000; the part not yet used against what we owe stays on the note and
+    # is not in a supplier's balance due, so it is the known reason for a negative difference (shown, never netted in).
+    unapplied = sum((unapplied_credit(db, s.id) for s in db.query(Supplier).all()), ZERO)
     ledger_ar = next((D(str(a["amount"])) for a in bs["assets"] if a["code"] == "1100"), ZERO)
     owed = sum((D(str(c.debt_balance or 0)) for c in db.query(Customer).all()), ZERO)
     ar_diff = ledger_ar - owed
@@ -259,7 +263,8 @@ def reconciliation(db: Session, as_of: date) -> dict:
     ins_diff = ledger_ins - claims
     return {"as_of": as_of.isoformat(), "opening_balances_recorded": bs["opening_balances_recorded"],
             "payables": {"ledger": money_float(ledger_ap), "suppliers": money_float(subsidiary), "difference": money_float(diff),
-                         "matches": diff == ZERO},
+                         "matches": diff == ZERO, "unapplied_supplier_credit": money_float(unapplied),
+                         "difference_without_unapplied_credit": money_float(diff + unapplied)},
             "receivables": {"ledger": money_float(ledger_ar), "customers": money_float(owed), "difference": money_float(ar_diff),
                             "matches": ar_diff == ZERO},
             "insurance": {"ledger": money_float(ledger_ins), "claims": money_float(claims), "difference": money_float(ins_diff),
