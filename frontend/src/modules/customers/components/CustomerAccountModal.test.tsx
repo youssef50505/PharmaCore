@@ -45,4 +45,13 @@ describe('CustomerAccountModal', () => {
     expect(posts[0].body).toMatchObject({ amount: 100, method: 'cash', branch_id: 2 });
     expect(String(posts[0].body.idempotency_key).length).toBeGreaterThan(8);
   });
+
+  it('accepts Arabic-Indic digits in the payment amount', async () => {
+    const posts = setup();
+    await screen.findByText('INV-3');
+    fireEvent.change(screen.getByLabelText('Amount received'), { target: { value: '٥٠' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Take payment' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].body.amount).toBe(50);
+  });
 });
