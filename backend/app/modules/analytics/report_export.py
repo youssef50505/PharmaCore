@@ -116,6 +116,13 @@ class ExportRequest:
         return self.pick(f"Showing the latest {SALES_EXPORT_CAP} of {n} {unit_en}; the total covers all of them",
                          f"معروض آخر {SALES_EXPORT_CAP} من {n} {unit_ar}، والإجمالي يشمل الكل")
 
+    def cut_note(self, shown: int, n: int, unit_en: str, unit_ar: str) -> str:
+        """A list cut at `shown` rows says so (an export must never drop rows silently)."""
+        return self.pick(f"Showing the latest {shown} of {n} {unit_en}", f"معروض آخر {shown} من {n} {unit_ar}")
+
+
+NOTIFICATIONS_EXPORT_CAP = 1000
+
 
 def _open_range(date_from: Optional[date], date_to: Optional[date]) -> tuple[date, date]:
     """Range where either end may be missing (no start = since ever, no end = today); no length cap."""
@@ -207,8 +214,11 @@ def _notifications_sheet(req: ExportRequest) -> Sheet:
             (n.message_ar or n.message_en) if req.ar else n.message_en,
             req.pick("Yes" if n.is_read else "No", "نعم" if n.is_read else "لا"),
         ]
-        for n in query.limit(1000).all()
+        for n in query.limit(NOTIFICATIONS_EXPORT_CAP).all()
     ]
+    total = query.order_by(None).count()
+    if total > NOTIFICATIONS_EXPORT_CAP:
+        rows.append([req.cut_note(NOTIFICATIONS_EXPORT_CAP, total, "notifications", "إشعار")] + [""] * 5)
     return Sheet(["Date", "Type", "Severity", "Title", "Message", "Read"], rows, text_cols=[0, 1, 2, 3, 4, 5],
                  period=req.range_title(start, end))
 
