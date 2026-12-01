@@ -69,7 +69,7 @@ describe('RecallsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(await screen.findByText('INV-7')).toBeInTheDocument();
     expect(screen.getByText(/Kept quarantined for return or disposal/)).toBeInTheDocument();
-    expect(screen.getByText(/2026-11-30 18:00/)).toBeInTheDocument();
+    expect(screen.getByText(/30\/11\/2026 18:00/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Release back to sale' })).not.toBeInTheDocument();
   });
 
@@ -112,6 +112,23 @@ describe('RecallsPage', () => {
     expect(await screen.findByText('LOT9')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'مفتوحة' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('button', { name: 'سحب التشغيلة' })).toBeInTheDocument();
+  });
+
+  it('isolates lot/invoice/phone left-to-right and localizes digits and units in Arabic', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    stub();
+    const lot = await screen.findByText('LOT9');
+    expect(lot.tagName).toBe('BDI');
+    expect(lot).toHaveAttribute('dir', 'ltr');
+    expect(screen.getByText('١٢')).toBeInTheDocument(); // units held, Arabic-Indic
+    expect(screen.queryByText(/2026-11-30/)).not.toBeInTheDocument(); // no raw ISO dates
+    await userEvent.click(screen.getByRole('button', { name: 'التفاصيل' }));
+    const inv = await screen.findByText('INV-7');
+    expect(inv.tagName).toBe('BDI');
+    const phone = screen.getByText('0100');
+    expect(phone.tagName).toBe('BDI');
+    expect(screen.getByText('٢ علبة')).toBeInTheDocument(); // localized quantity + unit label
+    expect(screen.getByText('وقت السحب')).toBeInTheDocument(); // header cell, not a concatenated label
   });
 
   it('needs a medicine and lot, then opens the recall after a confirm', async () => {

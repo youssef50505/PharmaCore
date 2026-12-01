@@ -83,7 +83,7 @@ describe('RecallsPage (Arabic)', () => {
     fireEvent.change(screen.getByLabelText('رقم التشغيلة'), { target: { value: 'LOT9' } });
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.submit(form);
-    expect(confirm).toHaveBeenCalledWith('سحب التشغيلة LOT9؟ هتتوقف عن البيع في كل الفروع فورا.');
+    expect(confirm).toHaveBeenCalledWith('سحب التشغيلة \u2066LOT9\u2069؟ هتتوقف عن البيع في كل الفروع فورا.');
     await waitFor(() => expect(calls.some((x) => x.init?.method === 'POST')).toBe(true));
   });
 
