@@ -432,19 +432,22 @@ def _near_days(db: Session) -> int:
 
 
 def _expired_sheet(req: ExportRequest) -> Sheet:
+    # loose tablets of an opened box are stock at risk too (same rule as the expiry-by-branch report):
+    # a loose-only batch is listed with its loose count, and the cost value prices loose tablets pro-rata
     query = req.db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch)).filter(
-        MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= req.today + timedelta(days=_near_days(req.db))
+        or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0), MedicineBatch.expiry_date <= req.today + timedelta(days=_near_days(req.db))
     )
     if req.branch_id:
         query = query.filter(MedicineBatch.branch_id == req.branch_id)
     headers = ["Medicine", "Branch", "Batch", "Expiry Date", "Days Left", "Qty", "Cost Value (EGP)"]
-    rows = [
-        [
+    rows = []
+    for b in query.order_by(MedicineBatch.expiry_date.asc()).all():
+        tpb = D(max(1, b.medicine.strips_per_box or 1) * max(1, b.medicine.tablets_per_strip or 1))
+        qty_label = f"{b.quantity} (+{b.loose_units} loose)" if b.loose_units else str(b.quantity)
+        rows.append([
             req.name(b.medicine), req.name(b.branch), b.batch_number, b.expiry_date.isoformat(),
-            str((b.expiry_date - req.today).days), str(b.quantity), _money(D(b.quantity) * D(b.purchase_price)),
-        ]
-        for b in query.order_by(MedicineBatch.expiry_date.asc()).all()
-    ]
+            str((b.expiry_date - req.today).days), qty_label, _money((D(b.quantity) + D(b.loose_units) / tpb) * D(b.purchase_price)),
+        ])
     if not can_see_profit(req.user):
         return Sheet(headers[:6], [r[:6] for r in rows], text_cols=[2, 3])
     return Sheet(headers, rows, money_cols=[6], text_cols=[2, 3])

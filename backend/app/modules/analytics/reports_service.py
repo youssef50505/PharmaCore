@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 from fastapi import Response
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.modules.finance.accounting import cashier_effects, pct_change, sale_effects, totals as acct_totals
@@ -498,14 +498,20 @@ def expiry_by_branch(db: Session, current_user: User):
         near_days = 60
     zero = lambda: {"expired_value": Decimal("0"), "near_value": Decimal("0"), "expired_batches": 0, "near_batches": 0}  # noqa: E731
     per: dict[int, dict] = {}
+    # loose tablets of an opened box are stock at risk too (same rule as _expiry_cost): pro-rata share of a box
     batches = (
-        db.query(MedicineBatch.branch_id, MedicineBatch.quantity, MedicineBatch.purchase_price, MedicineBatch.expiry_date)
-        .filter(MedicineBatch.quantity > 0, MedicineBatch.expiry_date <= today + timedelta(days=near_days))
+        db.query(MedicineBatch.branch_id, MedicineBatch.quantity, MedicineBatch.loose_units,
+                 MedicineBatch.purchase_price, MedicineBatch.expiry_date,
+                 Medicine.strips_per_box, Medicine.tablets_per_strip)
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .filter(or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
+                MedicineBatch.expiry_date <= today + timedelta(days=near_days))
         .all()
     )
     for b in batches:
         t = per.setdefault(b.branch_id, zero())
-        v = D(b.quantity) * D(b.purchase_price)
+        tpb = D(max(1, b.strips_per_box or 1) * max(1, b.tablets_per_strip or 1))
+        v = (D(b.quantity) + D(b.loose_units) / tpb) * D(b.purchase_price)
         if b.expiry_date <= today:
             t["expired_value"] += v
             t["expired_batches"] += 1
