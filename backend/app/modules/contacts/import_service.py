@@ -118,3 +118,74 @@ def apply(db: Session, data: bytes, filename: str, kind: str, user, expected_sha
         report = _report(kind, table, outcomes, run_id=run.id)
         report["created_ids"] = created_ids
         return report
+
+
+def _references(db: Session, kind: str, rec_id: int) -> list[str]:
+    """Why an imported row cannot be deleted: the records that point at it."""
+    from app.models import (CustomerPayment, CustomerPolicy, MedicineBatch, PurchaseOrder, Sale,
+                            SupplierCreditNote, SupplierPayment, SupplierPrice)
+    if kind == "customers":
+        refs = []
+        if db.query(Sale).filter(Sale.customer_id == rec_id).count():
+            refs.append("sales")
+        if db.query(CustomerPayment).filter(CustomerPayment.customer_id == rec_id).count():
+            refs.append("payments")
+        if db.query(CustomerPolicy).filter(CustomerPolicy.customer_id == rec_id).count():
+            refs.append("insurance_policies")
+        return refs
+    refs = []
+    if db.query(PurchaseOrder).filter(PurchaseOrder.supplier_id == rec_id).count():
+        refs.append("purchase_orders")
+    if db.query(MedicineBatch).filter(MedicineBatch.supplier_id == rec_id).count():
+        refs.append("stock_batches")
+    if db.query(SupplierPrice).filter(SupplierPrice.supplier_id == rec_id).count():
+        refs.append("price_list_rows")
+    if db.query(SupplierPayment).filter(SupplierPayment.supplier_id == rec_id).count():
+        refs.append("payments")
+    if db.query(SupplierCreditNote).filter(SupplierCreditNote.supplier_id == rec_id).count():
+        refs.append("credit_notes")
+    return refs
+
+
+def undo_run(db: Session, run_id: int, user) -> dict:
+    """Delete exactly the rows this run created and that nothing references.
+
+    Referenced rows are kept and listed with the reason; nothing they touch is changed.
+    The undo is recorded on the run's summary, so applying it twice deletes nothing more."""
+    from app.models.base import local_now
+    run = db.query(CatalogImportRun).filter(CatalogImportRun.id == run_id).first()
+    if run is None or run.kind not in KINDS:
+        raise ApplyRefused("unknown_run", "No customer/supplier import run with this number.")
+    summary = json.loads(run.summary or "{}")
+    created_ids = summary.get("created_ids") or []
+    model = Customer if run.kind == "customers" else Supplier
+    deleted: list[int] = []
+    kept: list[dict] = []
+    gone: list[int] = []
+    with WRITE_LOCK:
+        try:
+            for rec_id in created_ids:
+                obj = db.get(model, rec_id)
+                if obj is None:
+                    gone.append(rec_id)
+                    continue
+                refs = _references(db, run.kind, rec_id)
+                if refs:
+                    kept.append({"id": rec_id, "name": obj.name_en or obj.name_ar, "references": refs})
+                    continue
+                db.delete(obj)
+                deleted.append(rec_id)
+            summary["undone_at"] = local_now().isoformat()
+            summary["undone_deleted_ids"] = sorted(set(summary.get("undone_deleted_ids") or []) | set(deleted))
+            summary["undone_kept"] = kept
+            run.summary = json.dumps(summary)
+            log_audit(db, "CUSTOMERS_IMPORT_UNDONE" if run.kind == "customers" else "SUPPLIERS_IMPORT_UNDONE",
+                      "catalog_import_run", str(run.id),
+                      f"undo of run #{run.id}: {len(deleted)} deleted, {len(kept)} kept (referenced), {len(gone)} already gone",
+                      user=user, severity="warning" if deleted else "info")
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+    return {"run_id": run.id, "kind": run.kind, "deleted": len(deleted), "deleted_ids": deleted,
+            "kept": kept, "already_gone": len(gone)}
