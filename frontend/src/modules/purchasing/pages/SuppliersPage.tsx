@@ -178,7 +178,7 @@ export const SuppliersPage: React.FC = () => {
 
   const handleCancelPO = async (po: any) => {
     if (!window.confirm(lang === 'ar'
-      ? `إلغاء أمر الشراء ${po.po_number}؟ سيتم إرجاع التشغيلات المستلمة التي لم تُستخدم.`
+      ? `إلغاء أمر الشراء \u2066${po.po_number}\u2069؟ سيتم إرجاع التشغيلات المستلمة التي لم تُستخدم.`
       : `Cancel purchase order ${po.po_number}? Untouched received batches will be returned.`)) return;
     try {
       await apiRequest(`/api/purchases/${po.id}/cancel`, { method: 'POST' });
@@ -190,7 +190,7 @@ export const SuppliersPage: React.FC = () => {
   const handleApprovePO = async (po: any) => {
     try {
       await apiRequest(`/api/purchases/${po.id}/approve`, { method: 'POST' });
-      notify(lang === 'ar' ? `تمت الموافقة على ${po.po_number}` : `${po.po_number} approved`);
+      notify(lang === 'ar' ? `تمت الموافقة على \u2066${po.po_number}\u2069` : `${po.po_number} approved`);
       load();
     } catch (err: any) { notify(err.message, 'error'); }
   };
@@ -288,8 +288,8 @@ export const SuppliersPage: React.FC = () => {
       setReceiveScanFeedback({
         kind: 'error',
         text: lang === 'ar'
-          ? `تحذير: العبوة منتهية الصلاحية (${parsed.expiryDate}) — تم حظر التعبئة التلقائية.`
-          : `Blocked: scanned pack is expired (${parsed.expiryDate}) — cannot receive expired stock.`,
+          ? `تحذير: العبوة منتهية الصلاحية (\u2066${formatDate(parsed.expiryDate, lang)}\u2069) — تم حظر التعبئة التلقائية.`
+          : `Blocked: scanned pack is expired (${formatDate(parsed.expiryDate, lang)}) — cannot receive expired stock.`,
       });
       setReceiveScan('');
       return;
@@ -322,7 +322,7 @@ export const SuppliersPage: React.FC = () => {
     setReceiveScanFeedback({
       kind: 'ok',
       text: lang === 'ar'
-        ? `تم تطبيق GS1 على ${matchedName}${parsed.batchNumber ? ` • تشغيلة ${parsed.batchNumber}` : ''}${parsed.expiryDate ? ` • صلاحية ${parsed.expiryDate}` : ''}`
+        ? `تم تطبيق GS1 على ${matchedName}${parsed.batchNumber ? ` • تشغيلة \u2066${parsed.batchNumber}\u2069` : ''}${parsed.expiryDate ? ` • صلاحية \u2066${formatDate(parsed.expiryDate, lang)}\u2069` : ''}`
         : `GS1 applied to ${matchedName}${parsed.batchNumber ? ` • batch ${parsed.batchNumber}` : ''}${parsed.expiryDate ? ` • exp ${parsed.expiryDate}` : ''}`,
     });
     setReceiveScan('');
@@ -469,7 +469,7 @@ export const SuppliersPage: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-teal-700">{po.po_number}</span>
+                    <bdi dir="ltr" className="font-mono font-bold text-teal-700">{po.po_number}</bdi>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
                         po.status === 'received' ? 'bg-emerald-100 text-emerald-800' : po.status === 'cancelled' ? 'bg-slate-200 text-slate-500' : 'bg-amber-100 text-amber-800'
@@ -935,7 +935,7 @@ export const SuppliersPage: React.FC = () => {
               {statement.purchase_orders.map((p: any) => (
                 <div key={p.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
                   <span className="font-mono font-bold text-teal-700">{p.po_number}</span>
-                  <span className="text-slate-500">{p.order_date}</span>
+                  <span className="text-slate-500">{formatDate(p.order_date, lang)}</span>
                   <span className="uppercase font-bold text-[11px]">{lang === 'ar' ? (PO_STATUS_AR[p.status] || p.status) : p.status}</span>
                   <span className="font-bold">{money(p.total_amount)}</span>
                   <span className="text-slate-500">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(p.paid_amount)}</span>
@@ -1001,7 +1001,7 @@ export const SuppliersPage: React.FC = () => {
                     <div key={i} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
                       <span className="font-semibold">{pick(h.medicine_name_en, h.medicine_name_ar)}</span>
                       <span className="font-mono text-teal-700">{h.po_number}</span>
-                      <span className="text-slate-500">{h.order_date}</span>
+                      <span className="text-slate-500">{formatDate(h.order_date, lang)}</span>
                       <span className="font-bold">{money(h.unit_cost)}</span>
                     </div>
                   ))}

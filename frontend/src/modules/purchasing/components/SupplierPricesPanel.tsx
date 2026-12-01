@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { parseCount, parseMoney } from '@/shared/lib/countInput';
+import { formatNum } from '@/shared/i18n/i18n';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
@@ -13,7 +15,7 @@ export interface PriceRow {
 
 /** Per supplier price list: what each supplier charges, how fast they deliver and their minimum order. */
 export const SupplierPricesPanel: React.FC<{ suppliers: { id: number; name_en: string; name_ar: string; is_active?: boolean }[]; medicines: MedicineItem[] }> = ({ suppliers, medicines }) => {
-  const { pick, money, notify } = useApp();
+  const { pick, money, notify, lang } = useApp();
   const guard = useSubmitGuard();
   const active = suppliers.filter((s) => s.is_active !== false);
   const [sid, setSid] = useState(0);
@@ -37,11 +39,15 @@ export const SupplierPricesPanel: React.FC<{ suppliers: { id: number; name_en: s
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
-      const price = Number(form.unit_price), lead = Number(form.lead_days), minq = Number(form.min_order_qty);
+      const price = parseMoney(form.unit_price);
       if (!form.medicine_id) { notify(pick('Choose a medicine.', 'اختار الدواء.'), 'error'); return; }
-      if (!(price > 0)) { notify(pick('The price must be above zero.', 'السعر لازم يكون أكبر من صفر.'), 'error'); return; }
-      if (!Number.isInteger(lead) || lead < 0 || lead > 365) { notify(pick('Delivery days must be a whole number from 0 to 365.', 'أيام التوصيل لازم تكون رقم صحيح من 0 لـ 365.'), 'error'); return; }
-      if (!Number.isInteger(minq) || minq < 1) { notify(pick('The minimum order must be at least 1.', 'أقل كمية للطلب لازم تكون 1 على الأقل.'), 'error'); return; }
+      if (price === null || !(price > 0)) { notify(pick('The price must be above zero.', 'السعر لازم يكون أكبر من صفر.'), 'error'); return; }
+      const leadP = parseCount(form.lead_days, 365);
+      if (!('value' in leadP)) { notify(pick('Delivery days must be a whole number from 0 to 365.', 'أيام التوصيل لازم تكون رقم صحيح من 0 لـ 365.'), 'error'); return; }
+      const lead = leadP.value;
+      const minqP = parseCount(form.min_order_qty);
+      if (!('value' in minqP) || minqP.value < 1) { notify(pick('The minimum order must be at least 1.', 'أقل كمية للطلب لازم تكون 1 على الأقل.'), 'error'); return; }
+      const minq = minqP.value;
       try {
         await apiRequest(`/api/suppliers/${supplierId}/prices`, { method: 'PUT', body: JSON.stringify({ prices: [{ medicine_id: Number(form.medicine_id), unit_price: price, lead_days: lead, min_order_qty: minq }] }) });
         notify(pick('Price saved', 'تم حفظ السعر'));
@@ -76,11 +82,11 @@ export const SupplierPricesPanel: React.FC<{ suppliers: { id: number; name_en: s
             {medicines.map((m) => <option key={m.id} value={m.id}>{pick(m.name_en, m.name_ar)}</option>)}
           </select></label>
         <label className="text-xs text-slate-600">{pick('Unit price', 'سعر الوحدة')}
-          <input type="number" step="0.01" min="0" value={form.unit_price} onChange={(e) => setForm({ ...form, unit_price: e.target.value })} className={inp} /></label>
+          <input type="text" inputMode="decimal" value={form.unit_price} onChange={(e) => setForm({ ...form, unit_price: e.target.value })} className={inp} /></label>
         <label className="text-xs text-slate-600">{pick('Delivery days', 'أيام التوصيل')}
-          <input type="number" min="0" max="365" value={form.lead_days} onChange={(e) => setForm({ ...form, lead_days: e.target.value })} className={inp} /></label>
+          <input type="text" inputMode="numeric" value={form.lead_days} onChange={(e) => setForm({ ...form, lead_days: e.target.value })} className={inp} /></label>
         <label className="text-xs text-slate-600">{pick('Minimum order', 'أقل كمية')}
-          <input type="number" min="1" value={form.min_order_qty} onChange={(e) => setForm({ ...form, min_order_qty: e.target.value })} className={inp} /></label>
+          <input type="text" inputMode="numeric" value={form.min_order_qty} onChange={(e) => setForm({ ...form, min_order_qty: e.target.value })} className={inp} /></label>
         <div className="md:col-span-5"><button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{pick('Save price', 'حفظ السعر')}</button></div>
       </form>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={4} label={pick('Loading prices', 'جاري تحميل الأسعار')} /> : rows.length === 0 ? (
@@ -96,8 +102,8 @@ export const SupplierPricesPanel: React.FC<{ suppliers: { id: number; name_en: s
                 <tr key={r.medicine_id}>
                   <td className={`${td} font-medium`}>{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
                   <td className={`${td} tabular-nums`}>{money(r.unit_price)}</td>
-                  <td className={`${td} tabular-nums`}>{r.lead_days}</td>
-                  <td className={`${td} tabular-nums`}>{r.min_order_qty}</td>
+                  <td className={`${td} tabular-nums`}>{formatNum(r.lead_days, lang)}</td>
+                  <td className={`${td} tabular-nums`}>{formatNum(r.min_order_qty, lang)}</td>
                   <td className="px-3 py-2.5 whitespace-nowrap space-x-2 rtl:space-x-reverse">
                     <button type="button" onClick={() => edit(r)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Edit', 'تعديل')}</button>
                     <button type="button" onClick={() => remove(r)} className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 text-xs font-bold cursor-pointer">{pick('Remove', 'مسح')}</button>
