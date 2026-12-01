@@ -1,10 +1,12 @@
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
+import http from 'node:http';
 import {
   compareSemver,
   DEFAULT_UPDATE_FEED_URL,
   DesktopUpdater,
   parseLatestYml,
+  safeRedirectUrl,
   safeReleaseUrl,
 } from '../src/updater/autoUpdater';
 
@@ -141,5 +143,76 @@ describe('safeReleaseUrl', () => {
       expect(safeReleaseUrl(bad)).toBeUndefined();
     }
     expect(safeReleaseUrl(undefined)).toBeUndefined();
+  });
+});
+
+describe('safeRedirectUrl', () => {
+  it('keeps plain web redirects, relative or absolute', () => {
+    expect(safeRedirectUrl('https://example.test/releases/latest.yml', 'latest2.yml'))
+      .toBe('https://example.test/releases/latest2.yml');
+    expect(safeRedirectUrl('http://example.test/a', 'https://cdn.example.test/b')).toBe('https://cdn.example.test/b');
+    expect(safeRedirectUrl('https://example.test/a', 'https://cdn.example.test/b')).toBe('https://cdn.example.test/b');
+  });
+
+  it('refuses a downgrade from https to http', () => {
+    expect(safeRedirectUrl('https://example.test/a', 'http://example.test/b')).toBeUndefined();
+  });
+
+  it('refuses anything the operating system could launch or that embeds credentials', () => {
+    expect(safeRedirectUrl('https://example.test/a', 'file:///etc/passwd')).toBeUndefined();
+    expect(safeRedirectUrl('https://example.test/a', 'pharmacore://update')).toBeUndefined();
+    expect(safeRedirectUrl('https://example.test/a', 'https://user:pass@example.test/b')).toBeUndefined();
+  });
+});
+
+describe('DesktopUpdater redirect handling (real HTTP server)', () => {
+  const serve = (handler: http.RequestListener) =>
+    new Promise<{ url: string; close: () => void }>((resolve) => {
+      const srv = http.createServer(handler);
+      srv.listen(0, '127.0.0.1', () => {
+        const addr = srv.address();
+        const port = typeof addr === 'object' && addr ? addr.port : 0;
+        resolve({ url: `http://127.0.0.1:${port}`, close: () => srv.close() });
+      });
+    });
+
+  it('follows a web redirect chain to latest.yml and reports the update', async () => {
+    const { url, close } = await serve((req, res) => {
+      if (req.url === '/feed/latest.yml') {
+        res.writeHead(302, { location: '/real/latest.yml' });
+        res.end();
+      } else if (req.url === '/real/latest.yml') {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.end(LATEST_YML);
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    try {
+      const updater = new DesktopUpdater();
+      const info = await updater.checkForUpdates('1.9.0', `${url}/feed`);
+      expect(info.checked).toBe(true);
+      expect(info.updateAvailable).toBe(true);
+      expect(info.latestVersion).toBe('2.0.0');
+    } finally {
+      close();
+    }
+  });
+
+  it('fails as a feed error when the redirect target is not a web address', async () => {
+    const { url, close } = await serve((req, res) => {
+      res.writeHead(302, { location: 'file:///etc/passwd' });
+      res.end();
+    });
+    try {
+      const updater = new DesktopUpdater();
+      const info = await updater.checkForUpdates('1.9.0', `${url}/feed`);
+      expect(info.checked).toBe(false);
+      expect(info.updateAvailable).toBe(false);
+      expect(info.error).toContain('redirected somewhere unsafe');
+    } finally {
+      close();
+    }
   });
 });

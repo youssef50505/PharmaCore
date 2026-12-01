@@ -128,6 +128,30 @@ export interface UpdateCheckerOptions {
   defaultFeedUrl?: string;
 }
 
+
+/**
+ * A feed redirect stays on the plain web: http or https only, no embedded credentials, and never a
+ * downgrade from https to http (a hostile network could otherwise swap the feed answer for a plaintext
+ * one). Anything else (file:, smb:, a custom app protocol, a bad address) is dropped and the update
+ * check fails as a feed error instead of following it.
+ */
+export function safeRedirectUrl(currentUrl: string, location: string): string | undefined {
+  let next: URL;
+  try {
+    next = new URL(location, currentUrl);
+  } catch {
+    return undefined;
+  }
+  if (next.protocol !== 'https:' && next.protocol !== 'http:') return undefined;
+  if (next.username || next.password) return undefined;
+  try {
+    if (new URL(currentUrl).protocol === 'https:' && next.protocol === 'http:') return undefined;
+  } catch {
+    return undefined;
+  }
+  return next.toString();
+}
+
 function fetchTextHttp(url: string, timeoutMs: number, accept = 'text/plain, */*', redirectsLeft = 5): Promise<string> {
   return new Promise((resolve, reject) => {
     let parsed: URL;
@@ -150,7 +174,11 @@ function fetchTextHttp(url: string, timeoutMs: number, accept = 'text/plain, */*
             reject(new Error('Update feed redirected too many times'));
             return;
           }
-          const next = new URL(res.headers.location, parsed).toString();
+          const next = safeRedirectUrl(parsed.toString(), res.headers.location);
+          if (!next) {
+            reject(new Error('Update feed redirected somewhere unsafe'));
+            return;
+          }
           fetchTextHttp(next, timeoutMs, accept, redirectsLeft - 1).then(resolve, reject);
           return;
         }
