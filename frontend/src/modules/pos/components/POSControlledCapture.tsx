@@ -1,5 +1,6 @@
 import React from 'react';
 import { useApp } from '@/shared/state/AppContext';
+import { digitsToAscii } from '@/shared/lib/countInput';
 import type { MedicineItem } from '@/shared/types';
 import type { CartLine } from '@/modules/pos/components/POSCartTable';
 
@@ -15,6 +16,9 @@ export const controlledMeds = (cart: CartLine[]): MedicineItem[] => {
   }
   return out;
 };
+
+/** Typed national ID: Arabic-Indic or Persian digits become ASCII, everything that is not a digit is dropped. */
+export const nationalIdInput = (raw: string): string => digitsToAscii(raw).replace(/\D/g, '');
 
 export const rxComplete = (r?: RxCapture) =>
   !!r && !!r.prescription_no.trim() && !!r.patient_name.trim() && /^\d{14}$/.test(r.patient_national_id) && !!r.prescriber_name.trim();
@@ -48,7 +52,7 @@ export const POSControlledCapture: React.FC<{ cart: CartLine[]; rx: Record<numbe
             <legend className="text-xs font-bold text-slate-800 mb-1">{name}{rxComplete(r) ? '' : ` (${pick('incomplete', 'ناقص')})`}</legend>
             <input aria-label={`${name}: ${pick('Prescription number', 'رقم الروشتة')}`} placeholder={pick('Prescription no.', 'رقم الروشتة')} maxLength={60} value={r.prescription_no} onChange={(e) => set(m.id, { prescription_no: e.target.value })} className={inp} />
             <input aria-label={`${name}: ${pick('Patient name', 'اسم المريض')}`} placeholder={pick('Patient name', 'اسم المريض')} maxLength={140} value={r.patient_name} onChange={(e) => set(m.id, { patient_name: e.target.value })} className={inp} />
-            <input aria-label={`${name}: ${pick('Patient national ID', 'الرقم القومي للمريض')}`} aria-invalid={idBad} inputMode="numeric" placeholder={pick('National ID (14 digits)', 'الرقم القومي (14 رقم)')} maxLength={14} value={r.patient_national_id} onChange={(e) => set(m.id, { patient_national_id: e.target.value.replace(/\D/g, '') })} className={`${inp} ${idBad ? 'border-rose-400' : ''}`} />
+            <input aria-label={`${name}: ${pick('Patient national ID', 'الرقم القومي للمريض')}`} aria-invalid={idBad} inputMode="numeric" placeholder={pick('National ID (14 digits)', 'الرقم القومي (14 رقم)')} maxLength={14} value={r.patient_national_id} onChange={(e) => set(m.id, { patient_national_id: nationalIdInput(e.target.value) })} className={`${inp} ${idBad ? 'border-rose-400' : ''}`} />
             <input aria-label={`${name}: ${pick('Prescriber name', 'اسم الطبيب')}`} placeholder={pick('Prescriber name', 'اسم الطبيب')} maxLength={140} value={r.prescriber_name} onChange={(e) => set(m.id, { prescriber_name: e.target.value })} className={inp} />
             <input aria-label={`${name}: ${pick('Prescriber license (optional)', 'رقم ترخيص الطبيب (اختياري)')}`} placeholder={pick('License no. (optional)', 'رقم الترخيص (اختياري)')} maxLength={60} value={r.prescriber_license} onChange={(e) => set(m.id, { prescriber_license: e.target.value })} className={`${inp} col-span-2`} />
             {idBad && <p role="alert" className="col-span-2 text-xs text-rose-700">{pick('The national ID must be exactly 14 digits.', 'الرقم القومي لازم يكون 14 رقم بالظبط.')}</p>}
