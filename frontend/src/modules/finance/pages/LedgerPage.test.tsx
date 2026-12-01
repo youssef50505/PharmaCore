@@ -31,7 +31,7 @@ function setup(tb: any = TB, journal: any = JOURNAL) {
     calls.push(url);
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
     if (url.includes('/api/ledger/trial-balance')) return Promise.resolve(json(tb ? 200 : 403, tb ?? { detail: 'no' }));
-    if (url.includes('/api/ledger/cash-flow')) return Promise.resolve(json(200, { opening_known: false, opening: 0, lines: [{ source: 'sales', inflow: 1150, outflow: 0, net: 1150 }, { source: 'purchases', inflow: 0, outflow: 300, net: -300 }], net_change: 850, closing: 850 }));
+    if (url.includes('/api/ledger/cash-flow')) return Promise.resolve(json(200, { opening_known: false, opening: 0, lines: [{ source: 'sales', inflow: 1150, outflow: 0, net: 1150 }, { source: 'purchases', inflow: 0, outflow: 300, net: -300 }, { source: 'delivery_remittances', inflow: 40, outflow: 0, net: 40 }, { source: 'opening', inflow: 500, outflow: 0, net: 500 }], net_change: 1390, closing: 1390 }));
     if (url.includes('/api/ledger/journal')) return Promise.resolve(json(200, journal));
     if (url.includes('/api/ledger/balance-sheet')) return Promise.resolve(json(200, BS));
     if (url.includes('/api/ledger/reconciliation')) return Promise.resolve(json(200, { payables: { ledger: 100, suppliers: 100, difference: 0, matches: true }, receivables: { ledger: 500, customers: 450, difference: 50, matches: false }, insurance: { ledger: 240, claims: 240, difference: 0, matches: true } }));
@@ -198,5 +198,15 @@ describe('LedgerPage', () => {
     expect(screen.getByText('Closing cash and bank')).toBeInTheDocument();
     expect(screen.getByText(/opening cash starts from zero/)).toBeInTheDocument();
     expect(calls.some((u) => u.includes('/api/ledger/cash-flow?'))).toBe(true);
+  });
+
+  it('labels the opening and delivery-collection sources instead of showing raw keys', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Cash flow' }));
+    expect(await screen.findByText('Delivery collections')).toBeInTheDocument();
+    expect(screen.getByText('Opening balances', { selector: 'td' })).toBeInTheDocument();
+    expect(screen.queryByText('delivery_remittances')).toBeNull();
+    expect(screen.queryByText('opening')).toBeNull();
   });
 });
