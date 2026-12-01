@@ -89,16 +89,24 @@ def tail(path: str, n: int = 60) -> None:
 
 
 def show_request(path: str, rid: str, before: int = 3, after: int = 70) -> None:
-    """Print the engine log around a failed request id (the traceback sits just before its 500 line)."""
+    """Print the engine log around a failed request id: the head of its traceback, then the tail of it
+    (the last frames and the exception line, which is what names the unclassified error)."""
     try:
         lines = Path(path).read_text(errors="replace").splitlines()
     except OSError:
         return
     hits = [i for i, ln in enumerate(lines) if rid in ln]
     print(f"---- engine log around request {rid} ({len(hits)} matching lines) ----")
-    if hits:
-        i = hits[0]
-        print("\n".join(lines[max(0, i - before): i + after]))
+    if not hits:
+        return
+    i = hits[0]
+    print("\n".join(lines[max(0, i - before): i + 1]))
+    k = i + 1
+    while k < len(lines) and (lines[k].startswith((" ", "Traceback", "\t")) or lines[k].strip() == ""):
+        k += 1
+    block_end = min(len(lines), k + 12)  # the exception line(s) and any chained cause that follows
+    print(f"... traceback is {k - i} lines; last 45 + exception:")
+    print("\n".join(lines[max(i + 1, k - 45): block_end]))
 
 
 def restart_drill(a) -> None:
