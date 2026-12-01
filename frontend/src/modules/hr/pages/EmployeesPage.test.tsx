@@ -198,6 +198,30 @@ describe('EmployeesPage staff management', () => {
     await waitFor(() => expect(screen.getByText('Cash')).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: 'Clear PIN cashier' })).not.toBeInTheDocument();
   });
+
+  it('accepts Arabic-Indic digits in the overtime limit input', async () => {
+    const calls: any[] = [];
+    const user = {
+      id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin',
+      branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '',
+      permissions: { pages: ['employees'], manage_staff: true, view_staff: true },
+    };
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (init?.method === 'PUT') calls.push({ url, body: JSON.parse(init.body) });
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, staff));
+      if (url.includes('/api/branches')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    render(<AppProvider><EmployeesPage /></AppProvider>);
+    const input = await screen.findByLabelText('حد الساعات قبل الإضافي cashier');
+    fireEvent.change(input, { target: { value: '١٦٠' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(calls.some((c) => c.body.overtime_limit_hours === 160)).toBe(true));
+  });
 });
 
 describe('EmployeesPage attendance paging', () => {
