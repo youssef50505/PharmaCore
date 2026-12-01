@@ -1,4 +1,4 @@
-import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { formatNum } from '@/shared/i18n/i18n';
 import { digitsToAscii, parseMoney, countErrorText } from '@/shared/lib/countInput';
 import React, { useEffect, useState } from 'react';
 import { DialogBox } from '@/shared/ui/DialogBox';
