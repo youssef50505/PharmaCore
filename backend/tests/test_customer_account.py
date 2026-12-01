@@ -10,6 +10,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_custacct_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'acct.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
@@ -184,9 +186,9 @@ class CustomerAccountTests(unittest.TestCase):
         cu = self.customer()
         self.credit_sale(cu)
         from datetime import date
-        before = self.c.get("/api/finance/daily-closing", headers=self.admin, params={"day": date.today().isoformat()})
+        before = self.c.get("/api/finance/daily-closing", headers=self.admin, params={"day": clock.today().isoformat()})
         self.pay(cu, 3.0)
-        after = self.c.get("/api/finance/daily-closing", headers=self.admin, params={"day": date.today().isoformat()})
+        after = self.c.get("/api/finance/daily-closing", headers=self.admin, params={"day": clock.today().isoformat()})
         self.assertEqual(before.status_code, 200, before.text)
         self.assertAlmostEqual(after.json()["debt_collections"]["cash"] - before.json()["debt_collections"]["cash"], 3.0, places=2)
 
