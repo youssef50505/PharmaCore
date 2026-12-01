@@ -9,6 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_purchases_hunt as _hunt  # noqa: E402
 from test_purchases_hunt import SessionLocal, Medicine, MedicineBatch, Supplier, clock, EXPIRY  # noqa: E402
 from app.models import Branch, Sale, SaleItem, User  # noqa: E402
+from app.modules.inventory import recall_service  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+from app.models.base import local_now  # noqa: E402
 
 _Base = _hunt.PurchaseHuntTests
 _INHERITED = {n: None for n in dir(_Base) if n.startswith("test_")}
@@ -90,6 +93,72 @@ class BatchRecallTests(_Base):
         self.assertEqual(d2.status_code, 200, d2.text)
         self.assertTrue(all(x["customer_phone"] == "" and x["customer_name"] == "" for x in d2.json()["sold_from_lot"]))
 
+    def test_list_sums_units_in_sql_and_matches_detail(self):
+        med, ids, br, sup = self.lot("RC10")
+        rid = self.open_recall(med).json()["id"]
+        rows = self.call("admin", "GET", "/api/recalls").json()
+        mine = [x for x in rows if x["id"] == rid]
+        self.assertEqual([x["units_quarantined"] for x in mine], [10])
+        self.assertEqual(self.call("admin", "GET", f"/api/recalls/{rid}").json()["units_quarantined"], 10)
+        self.assertEqual([x["id"] for x in self.call("admin", "GET", "/api/recalls?status=closed").json()], [x["id"] for x in rows if x["status"] == "closed"])
+
+    def test_recall_without_batches_lists_zero_units(self):
+        db = SessionLocal()
+        try:
+            m = Medicine(name_en="RC11", name_ar="دواء", barcode="RC11", category="x", dosage_form="Tablet", purchase_price=3, selling_price=6, min_stock=1)
+            db.add(m)
+            db.commit()
+            med = m.id
+        finally:
+            db.close()
+        rid = self.open_recall(med, "NO-STOCK").json()["id"]
+        self.assertEqual([x["units_quarantined"] for x in self.call("admin", "GET", "/api/recalls").json() if x["id"] == rid], [0])
+
+    def test_branch_scoped_user_is_not_crowded_out_by_other_branches_sales(self):
+        """The cap applies after the branch filter: newer sales in another branch must not hide this branch's sale."""
+        med, ids, br, sup = self.lot("RC12")
+        db = SessionLocal()
+        try:
+            inv = db.query(User).filter(User.username == "inventory").first()
+            own = inv.branch_id
+            other = next(b for b in br if b != own) if own in br else br[0]
+            if own is None:
+                self.skipTest("inventory user has no branch in this fixture")
+            cashier = db.query(User).first().id
+            for n, (branch, ts) in enumerate([(own, -5), (other, -1), (other, 0), (other, 1)]):
+                s = Sale(invoice_number=f"RC12-{n}", branch_id=branch, cashier_id=cashier, subtotal=6, total_amount=6, status="completed",
+                         created_at=local_now() + timedelta(days=ts))
+                db.add(s)
+                db.flush()
+                db.add(SaleItem(sale_id=s.id, medicine_id=med, batch_id=ids[0], medicine_name_en="RC12", batch_number="Lot-A", quantity=1, unit="box", unit_price=6, line_total=6))
+            db.commit()
+        finally:
+            db.close()
+        rid = self.open_recall(med).json()["id"]
+        old = recall_service.SOLD_LIMIT
+        recall_service.SOLD_LIMIT = 2
+        try:
+            login = self.c.post("/api/auth/login", json={"username": "inventory", "password": "inv123"})
+            h = {"Authorization": f"Bearer {login.json()['access_token']}"}
+            d = self.c.get(f"/api/recalls/{rid}", headers=h).json()
+            self.assertEqual([x["invoice_number"] for x in d["sold_from_lot"]], ["RC12-0"])
+            admin = self.call("admin", "GET", f"/api/recalls/{rid}").json()
+            self.assertEqual(len(admin["sold_from_lot"]), 2)  # the owner sees all branches, capped
+        finally:
+            recall_service.SOLD_LIMIT = old
+
+    def test_lot_lookup_index_exists_after_migration(self):
+        db = SessionLocal()
+        try:
+            if db.bind.dialect.name == "sqlite":
+                rows = db.execute(text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='sale_items'"))
+            else:
+                rows = db.execute(text("SELECT indexname FROM pg_indexes WHERE tablename='sale_items'"))
+            names = {r[0] for r in rows}
+        finally:
+            db.close()
+        self.assertIn("ix_sale_items_medicine_lower_batch", names)
+
     def test_recalled_batch_can_be_returned_to_the_supplier(self):
         med, ids, br, sup = self.lot("RC4")
         self.open_recall(med)
@@ -134,3 +203,30 @@ class BatchRecallTests(_Base):
         r = self.call("admin", "POST", "/api/returns", {"items": [{"medicine_id": med, "quantity": 1, "batch_id": ids[0]}]})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(self.status(ids[0]), ("recalled", 6))
+
+    def test_reopening_a_kept_lot_lists_its_quarantined_batches_and_release_frees_them(self):
+        med, ids, br, sup = self.lot("RC7")
+        first = self.open_recall(med).json()["id"]
+        self.assertEqual(self.call("admin", "POST", f"/api/recalls/{first}/close", {"action": "keep"}).status_code, 200)
+        self.assertEqual([self.status(i)[0] for i in ids], ["recalled", "recalled"])
+        second = self.open_recall(med)
+        self.assertEqual((second.status_code, second.json()["units_quarantined"]), (200, 10), second.text)
+        c = self.call("admin", "POST", f"/api/recalls/{second.json()['id']}/close", {"action": "release"})
+        self.assertEqual((c.status_code, c.json()["units_released"]), (200, 10), c.text)
+        self.assertEqual([self.status(i) for i in ids], [("active", 6), ("active", 4)])
+
+    def test_recall_with_zero_stock_and_unknown_lot_open_and_close_cleanly(self):
+        med, ids, br, sup = self.lot("RC8", qtys=(0, 3))
+        r = self.open_recall(med)
+        self.assertEqual((r.status_code, r.json()["units_quarantined"]), (200, 3), r.text)
+        none = self.open_recall(med, "NO-SUCH-LOT")
+        self.assertEqual((none.status_code, none.json()["units_quarantined"]), (200, 0), none.text)
+        self.assertEqual(self.call("admin", "POST", f"/api/recalls/{none.json()['id']}/close", {"action": "release"}).json()["units_released"], 0)
+
+    def test_double_close_and_blank_lot_are_refused(self):
+        med, ids, br, sup = self.lot("RC9")
+        self.assertEqual(self.open_recall(med, "   ").status_code in (400, 422), True)
+        rid = self.open_recall(med).json()["id"]
+        self.call("admin", "POST", f"/api/recalls/{rid}/close", {"action": "keep"})
+        self.assertEqual(self.call("admin", "POST", f"/api/recalls/{rid}/close", {"action": "release"}).json()["code"], "recall_already_closed")
+        self.assertEqual([self.status(i)[0] for i in ids], ["recalled", "recalled"])
