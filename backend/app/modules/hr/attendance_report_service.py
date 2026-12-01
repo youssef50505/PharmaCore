@@ -77,12 +77,11 @@ OT_DAY_KEY = "overtime_multiplier_day"             # default daytime overtime mu
 OT_NIGHT_KEY = "overtime_multiplier_night"         # default night-time overtime multiplier
 
 
-def setting_float(db, key, default, lo=None, hi=None):
+def _bounded_float(raw, default, lo=None, hi=None):
     """A stored number, or the default when it is missing, not a finite number, or outside [lo, hi].
     Pay settings are free text in the database, so a bad value must never turn into NaN or negative pay."""
-    row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
     try:
-        v = float(row.value) if row is not None and row.value != "" else default
+        v = float(raw) if raw is not None and raw != "" else default
     except ValueError:
         return default
     if not math.isfinite(v) or (lo is not None and v < lo) or (hi is not None and v > hi):
@@ -90,13 +89,33 @@ def setting_float(db, key, default, lo=None, hi=None):
     return v
 
 
-def pay_block(db, u: User, hours: float) -> dict:
+def setting_float(db, key, default, lo=None, hi=None):
+    """One setting from the database, validated by _bounded_float."""
+    row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+    return _bounded_float(row.value if row is not None else None, default, lo, hi)
+
+
+def pay_settings(db) -> dict:
+    """All three pay settings in one query. The monthly report reads them once and passes them
+    to pay_block for every employee, instead of two queries per employee."""
+    rows = db.query(SystemSetting).filter(SystemSetting.key.in_((PAYROLL_DIVISOR_KEY, OT_DAY_KEY, OT_NIGHT_KEY))).all()
+    values = {r.key: r.value for r in rows}
+    return {
+        "divisor": _bounded_float(values.get(PAYROLL_DIVISOR_KEY), 208.0, 1, 744),
+        "day": _bounded_float(values.get(OT_DAY_KEY), 1.35, 1, 10),
+        "night": _bounded_float(values.get(OT_NIGHT_KEY), 1.7, 1, 10),
+    }
+
+
+def pay_block(db, u: User, hours: float, settings: Optional[dict] = None) -> dict:
     """Pay for the month: hourly = salary / divisor; hours past the employee's own
     overtime limit are paid at his multiplier (or the day/night default)."""
-    divisor = setting_float(db, PAYROLL_DIVISOR_KEY, 208.0, lo=1, hi=744)
+    if settings is None:  # a one-off call (payslip, tests) reads the settings itself
+        settings = pay_settings(db)
+    divisor = settings["divisor"]
     sched = parse_schedule(u.shift_schedule)
     night = bool(sched and sched[0].hour >= 12)  # shifts starting at noon or later count as night
-    default_mult = setting_float(db, OT_NIGHT_KEY if night else OT_DAY_KEY, 1.7 if night else 1.35, lo=1, hi=10)
+    default_mult = settings["night" if night else "day"]
     mult = u.overtime_multiplier if u.overtime_multiplier else default_mult
     hourly = (u.salary or 0.0) / divisor
     limit = u.overtime_limit_hours
@@ -178,6 +197,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         }
 
     out = []
+    pays = pay_settings(db) if is_owner(current_user) else None  # one read for the whole report, not two per employee
     for u in users:
         sched = parse_schedule(u.shift_schedule)
         weekly_off = parse_weekly_off(u.weekly_off)
@@ -280,7 +300,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "permission_count": len(permission_list),
             "permission_hours": round(sum(p["hours"] for p in permission_list), 2),
             "permission_days": permission_list,
-            **(pay_block(db, u, hours) if is_owner(current_user) else {}),
+            **(pay_block(db, u, hours, pays) if is_owner(current_user) else {}),
             **(_extras(u.id) if is_owner(current_user) else {}),
         })
     if is_owner(current_user) and out:
