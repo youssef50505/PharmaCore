@@ -137,7 +137,9 @@ export const InventoryPage: React.FC = () => {
       notify(pick('Every count you entered matches the system. Nothing to adjust.', 'كل الكميات اللي كتبتها زي النظام. مفيش حاجة تتعدل.'), 'info');
       return;
     }
-    const items = countChanges.map((r: any) => ({ batch_id: r.b.id, physical_quantity: r.p.value as number, reason: 'Physical stocktake verification' }));
+    // expected_quantity is the system quantity this screen showed: the server turns the count into
+    // counted + (system now - shown), so sales and transfers made while people were counting are kept
+    const items = countChanges.map((r: any) => ({ batch_id: r.b.id, physical_quantity: r.p.value as number, expected_quantity: r.b.quantity, reason: 'Physical stocktake verification' }));
     const zeroed = countChanges.filter((r: any) => r.p.value === 0 && r.b.quantity > 0).length;
     const sign = netUnits > 0 ? `+${netUnits}` : String(netUnits);
     const ok = window.confirm(

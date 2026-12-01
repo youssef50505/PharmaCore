@@ -39,7 +39,16 @@ describe('classic stocktake entry', () => {
     expect(screen.getAllByText('-3').length).toBeGreaterThan(0);
     await apply();
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0].body).toEqual([{ batch_id: 1, physical_quantity: 7, reason: 'Physical stocktake verification' }]);
+    expect(posts[0].body).toEqual([{ batch_id: 1, physical_quantity: 7, expected_quantity: 10, reason: 'Physical stocktake verification' }]);
+  });
+
+  it('sends the system quantity the screen showed, so stock that moved while counting is kept', async () => {
+    await open();
+    await userEvent.type(box('Cataflam'), '2'); // screen showed 4, shelf counted 2, 1 sold before apply
+    await apply();
+    await waitFor(() => expect(posts).toHaveLength(1));
+    // without expected_quantity the server would take 2 as absolute and the sale would be undone
+    expect(posts[0].body).toEqual([{ batch_id: 2, physical_quantity: 2, expected_quantity: 4, reason: 'Physical stocktake verification' }]);
   });
 
   it('refuses a negative count instead of silently making it zero', async () => {
