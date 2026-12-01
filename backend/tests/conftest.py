@@ -114,6 +114,48 @@ def _reset_export_guard():
         pass
 
 
+# PHARMACORE_* values a test module sets at import time (demo data, secret key, admin password, export burst,
+# sweeper interval...). pytest imports every module of a shard before running any test, so one module's value
+# used to apply to all of them (this is how a stray backup key once made unrelated tests write .enc files).
+# Each module's import-time values are captured, undone after the import, and applied only while that module runs.
+_MODULE_ENV: dict[str, dict[str, str | None]] = {}
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
+    if not isinstance(collector, pytest.Module):
+        yield
+        return
+    before = {k: v for k, v in os.environ.items() if k.startswith("PHARMACORE_")}
+    yield
+    after = {k: v for k, v in os.environ.items() if k.startswith("PHARMACORE_")}
+    delta = {k: after.get(k) for k in set(before) | set(after) if before.get(k) != after.get(k)}
+    if delta:
+        _MODULE_ENV[str(collector.path)] = delta
+        for k in delta:
+            if k in before:
+                os.environ[k] = before[k]
+            else:
+                os.environ.pop(k, None)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _module_env(request):
+    delta = _MODULE_ENV.get(str(request.path), {})
+    saved = {k: os.environ.get(k) for k in delta}
+    for k, v in delta.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+    yield
+    for k, v in saved.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
+
 @pytest.fixture(scope="module", autouse=True)
 def _isolate_module_state(request):
     import app.core.database as db_mod
