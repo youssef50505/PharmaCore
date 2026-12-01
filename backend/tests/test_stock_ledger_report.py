@@ -64,6 +64,142 @@ class StockLedgerReportTests(_Base):
         r = self.row(mid)
         self.assertEqual((r["closing"], r["on_hand_now"], r["difference"]), (12, 15, 3))
 
+    def mk(self, tag, moves=(), shelf=None, branch_id=None):
+        """One medicine with a custom movement list this month; shelf = optional batch quantity."""
+        today = clock.today()
+        in_month = datetime.combine(today.replace(day=1), datetime.min.time()) + timedelta(hours=9)
+        bid = branch_id or self.branch_id
+        db = SessionLocal()
+        try:
+            m = Medicine(name_en=tag, name_ar="دواء", barcode=tag, category="x", dosage_form="Tablet", purchase_price=2, selling_price=5, min_stock=1)
+            db.add(m)
+            db.flush()
+            batch_id = None
+            if shelf is not None:
+                b = MedicineBatch(medicine_id=m.id, branch_id=bid, batch_number=tag, expiry_date=today + timedelta(days=300),
+                                  quantity=shelf, initial_quantity=shelf, purchase_price=2, selling_price=5, status="active")
+                db.add(b)
+                db.flush()
+                batch_id = b.id
+            for kind, q in moves:
+                db.add(StockMovement(medicine_id=m.id, batch_id=batch_id, branch_id=bid, movement_type=kind, quantity_change=q, created_at=in_month))
+            db.commit()
+            return m.id
+        finally:
+            db.close()
+
+    def maadi_id(self):
+        from app.models import Branch
+        db = SessionLocal()
+        try:
+            return db.query(Branch).filter(Branch.code == "BR-MAD-02").one().id
+        finally:
+            db.close()
+
+    def test_every_movement_kind_lands_in_its_bucket_and_unknown_kinds_in_other(self):
+        mid = self.mk("SLK", moves=[("refund", 6), ("return_supplier", -2), ("stocktake", 1),
+                                    ("adjustment_in", 5), ("adjustment_out", -3),
+                                    ("transfer_in", 4), ("transfer_out", -7), ("disposal", -1),
+                                    ("legacy_import", 9)])
+        r = self.row(mid)
+        self.assertEqual((r["customer_returned"], r["supplier_returned"], r["counted"]), (6, -2, 1))
+        self.assertEqual((r["adjusted"], r["transferred_in"], r["transferred_out"]), (2, 4, -7))
+        self.assertEqual((r["disposed"], r["other"], r["received"], r["sold"]), (-1, 9, 0, 0))
+        self.assertEqual(r["closing"], 12)  # 6 - 2 + 1 + 2 + 4 - 7 - 1 + 9
+
+    def test_branch_filter_isolates_movements_and_shelf_per_branch(self):
+        maadi = self.maadi_id()
+        mid = self.mk("SLB", moves=[("purchase", 10), ("sale", -3)], shelf=10)
+        db = SessionLocal()
+        try:
+            b = MedicineBatch(medicine_id=mid, branch_id=maadi, batch_number="SLB-M", expiry_date=clock.today() + timedelta(days=300),
+                              quantity=4, initial_quantity=4, purchase_price=2, selling_price=5, status="active")
+            db.add(b)
+            db.flush()
+            when = datetime.combine(clock.today().replace(day=1), datetime.min.time()) + timedelta(hours=9)
+            for kind, q in (("purchase", 7), ("sale", -1)):
+                db.add(StockMovement(medicine_id=mid, batch_id=b.id, branch_id=maadi, movement_type=kind, quantity_change=q, created_at=when))
+            db.commit()
+        finally:
+            db.close()
+        both = self.row(mid)
+        self.assertEqual((both["received"], both["sold"], both["closing"], both["on_hand_now"], both["difference"]), (17, -4, 13, 14, 1))
+        main = self.row(mid, branch_id=self.branch_id)
+        self.assertEqual((main["received"], main["sold"], main["closing"], main["on_hand_now"]), (10, -3, 7, 10))
+        mad = self.row(mid, branch_id=maadi)
+        self.assertEqual((mad["received"], mad["sold"], mad["closing"], mad["on_hand_now"]), (7, -1, 6, 4))
+
+    def test_branch_staff_only_see_their_own_branch(self):
+        maadi = self.maadi_id()
+        mid = self.mk("SLS", moves=[("purchase", 10)], shelf=10)
+        db = SessionLocal()
+        try:
+            b = MedicineBatch(medicine_id=mid, branch_id=maadi, batch_number="SLS-M", expiry_date=clock.today() + timedelta(days=300),
+                              quantity=4, initial_quantity=4, purchase_price=2, selling_price=5, status="active")
+            db.add(b)
+            db.flush()
+            db.add(StockMovement(medicine_id=mid, batch_id=b.id, branch_id=maadi, movement_type="purchase", quantity_change=4,
+                                 created_at=datetime.combine(clock.today().replace(day=1), datetime.min.time()) + timedelta(hours=9)))
+            db.commit()
+        finally:
+            db.close()
+        login = self.c.post("/api/auth/login", json={"username": "inventory", "password": "inv123"})
+        self.assertEqual(login.status_code, 200, login.text)
+        h = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        r = self.c.get(f"/api/inventory/stock-ledger?medicine_id={mid}", headers=h)
+        self.assertEqual(r.status_code, 200, r.text)
+        row = r.json()["rows"][0]
+        self.assertEqual((row["received"], row["closing"], row["on_hand_now"]), (4, 4, 4))  # Maadi only, not the main-branch 10
+        self.assertEqual(r.json()["branch_id"], maadi)
+
+    def test_default_period_is_month_to_date(self):
+        mid = self.build("SLD", shelf=12)
+        r = self.call("admin", "GET", f"/api/inventory/stock-ledger?medicine_id={mid}").json()
+        today = clock.today()
+        self.assertEqual(r["date_from"], today.replace(day=1).isoformat())
+        self.assertEqual(r["date_to"], today.isoformat())
+
+    def test_shelf_stock_without_any_movement_history_still_lists_the_medicine(self):
+        mid = self.mk("SLN", moves=(), shelf=7)  # loaded straight onto the shelf, no movement rows
+        r = self.row(mid)
+        self.assertEqual((r["opening"], r["closing"], r["on_hand_now"], r["difference"]), (0, 0, 7, 7))
+
+    def test_medicine_with_no_activity_is_not_listed(self):
+        mid = self.mk("SLZ", moves=(), shelf=None)
+        r = self.call("admin", "GET", f"/api/inventory/stock-ledger?medicine_id={mid}").json()
+        self.assertEqual((r["total"], r["rows"]), (0, []))
+
+    def test_search_matches_arabic_name_and_barcode_case_insensitively(self):
+        self.mk("SL8BC", moves=[("purchase", 5)], shelf=5)
+        db = SessionLocal()
+        try:
+            from app.models import Medicine as M
+            m = db.query(M).filter(M.barcode == "SL8BC").one()
+            m.name_en = "SL8 Gamma"
+            m.name_ar = "دواء جاما"
+            db.commit()
+        finally:
+            db.close()
+        for needle in ("جاما", "sl8bc", "GAMMA"):
+            res = self.call("admin", "GET", f"/api/inventory/stock-ledger?q={needle}").json()
+            self.assertEqual(res["total"], 1, needle)
+            self.assertEqual(res["rows"][0]["barcode"], "SL8BC", needle)
+
+    def test_totals_span_all_pages_not_just_the_visible_page(self):
+        self.mk("SL9Alpha", moves=[("purchase", 5)], shelf=5)
+        self.mk("SL9Beta", moves=[("purchase", 7)], shelf=7)
+        first = self.call("admin", "GET", "/api/inventory/stock-ledger?q=SL9&limit=1").json()
+        self.assertEqual((first["total"], len(first["rows"])), (2, 1))
+        self.assertEqual((first["totals"]["received"], first["totals"]["closing"]), (12, 12))
+        second = self.call("admin", "GET", "/api/inventory/stock-ledger?q=SL9&limit=1&offset=1").json()
+        self.assertEqual((len(second["rows"]), second["totals"]["closing"]), (1, 12))
+        self.assertNotEqual(first["rows"][0]["medicine_id"], second["rows"][0]["medicine_id"])
+
+    def test_limit_and_offset_out_of_range_are_rejected(self):
+        self.assertEqual(self.call("admin", "GET", "/api/inventory/stock-ledger?limit=0").status_code, 422)
+        self.assertEqual(self.call("admin", "GET", "/api/inventory/stock-ledger?limit=99999").status_code, 422)
+        self.assertEqual(self.call("admin", "GET", "/api/inventory/stock-ledger?offset=-1").status_code, 422)
+
     def test_search_totals_paging_and_roles(self):
         self.build("SL4Zeta")
         res = self.call("admin", "GET", "/api/inventory/stock-ledger?q=SL4Zeta&limit=1").json()
@@ -71,3 +207,31 @@ class StockLedgerReportTests(_Base):
         self.assertEqual(res["totals"]["closing"], res["rows"][0]["closing"])
         self.assertEqual(self.call("cashier", "GET", "/api/inventory/stock-ledger").status_code, 403)
         self.assertEqual(self.call("admin", "GET", "/api/inventory/stock-ledger?date_from=2026-13-01").status_code, 422)
+
+    def test_long_medicine_list_pages_in_name_order_with_full_totals(self):
+        """More than 500 medicines with movements take the no-IN-list path: same order, paging, search and totals."""
+        today = clock.today()
+        when = datetime.combine(today.replace(day=1), datetime.min.time()) + timedelta(hours=8)
+        db = SessionLocal()
+        try:
+            for i in range(520):
+                m = Medicine(name_en=f"SLBulk{i:04d}", name_ar="دواء", barcode=f"SLB{i:04d}", category="x", dosage_form="Tablet",
+                             purchase_price=2, selling_price=5, min_stock=1)
+                db.add(m)
+                db.flush()
+                db.add(StockMovement(medicine_id=m.id, branch_id=self.branch_id, movement_type="purchase", quantity_change=2, created_at=when))
+            db.commit()
+        finally:
+            db.close()
+        first = self.call("admin", "GET", f"/api/inventory/stock-ledger?q=SLBulk&branch_id={self.branch_id}&limit=3&offset=0").json()
+        self.assertEqual(first["total"], 520)
+        self.assertEqual([r["medicine_name_en"] for r in first["rows"]], ["SLBulk0000", "SLBulk0001", "SLBulk0002"])
+        self.assertEqual(first["totals"]["received"], 1040)
+        last = self.call("admin", "GET", f"/api/inventory/stock-ledger?q=SLBulk&branch_id={self.branch_id}&limit=3&offset=518").json()
+        self.assertEqual([r["medicine_name_en"] for r in last["rows"]], ["SLBulk0518", "SLBulk0519"])
+        one = self.call("admin", "GET", f"/api/inventory/stock-ledger?q=SLB0007&branch_id={self.branch_id}").json()
+        self.assertEqual((one["total"], one["rows"][0]["medicine_name_en"]), (1, "SLBulk0007"))
+    def test_inverted_date_range_is_rejected(self):
+        r = self.call("admin", "GET", "/api/inventory/stock-ledger?date_from=2026-02-10&date_to=2026-02-01")
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "date_range_invalid", r.text)
