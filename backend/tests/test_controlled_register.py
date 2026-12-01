@@ -86,6 +86,35 @@ class ControlledRegisterTests(_Base):
         self.assertIn(self.call("cashier", "POST", "/api/controlled/dispensing", self.body(sale, med)).status_code, (401, 403))
         self.assertIn(self.call("cashier", "GET", "/api/controlled/register").status_code, (401, 403))
 
+    def test_dispensing_losing_a_duplicate_race_is_a_400(self):
+        """The check passes for both requests, the unique key rejects the second commit: still the documented 400."""
+        from unittest import mock
+        from app.modules.catalog import controlled_service
+        med, sale = self.controlled_med("CTL-RACE")
+        self.assertEqual(self.call("admin", "POST", "/api/controlled/dispensing", self.body(sale, med)).status_code, 200)
+        real = controlled_service.ControlledDispensing
+        db = SessionLocal()
+        try:
+            user = db.query(User).filter(User.username == "admin").first() or db.query(User).first()
+            payload = controlled_service.ControlledDispensingIn(**self.body(sale, med)) if hasattr(controlled_service, "ControlledDispensingIn") else __import__("app.schemas", fromlist=["x"]).ControlledDispensingIn(**self.body(sale, med))
+
+            class _NoRow:  # the duplicate check sees nothing, as it would under a race
+                def first(self):
+                    return None
+            orig_query = db.query
+
+            def query(*a, **k):
+                q = orig_query(*a, **k)
+                if a and a[0] is real.id:
+                    return mock.Mock(filter=lambda *f: _NoRow())
+                return q
+            with mock.patch.object(db, "query", query):
+                with self.assertRaises(controlled_service.ApiError) as ctx:
+                    controlled_service.record_dispensing(payload, db, user)
+            self.assertEqual((ctx.exception.status_code, ctx.exception.code), (400, "dispensing_already_recorded"))
+        finally:
+            db.close()
+
     def test_register_ignores_medicines_that_are_not_controlled(self):
         plain, _ = self.controlled_med("CTL-NONE", cls="")
         r = self.call("admin", "GET", f"/api/controlled/register?medicine_id={plain}")

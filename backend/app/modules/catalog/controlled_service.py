@@ -8,6 +8,7 @@ enforcement at the till belong to the POS. This module only records and reports.
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
@@ -42,7 +43,12 @@ def record_dispensing(payload, db: Session, current_user: User) -> dict:
     )
     db.add(row)
     log_audit(db, "CONTROLLED_DISPENSED", "sale", str(sale.id), f"{med.name_en} ({med.controlled_class}) prescription {row.prescription_no}", user=current_user, severity="warning")
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # two requests passed the check above together: the unique (sale, medicine) key let one win; the other is a 400, not a 500
+        db.rollback()
+        raise ApiError(400, "dispensing_already_recorded", "The prescription details for this sale and medicine are already recorded.")
     return {"id": row.id, "sale_id": sale.id, "medicine_id": med.id}
 
 
