@@ -9,6 +9,7 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.core import clock
+from app.core.errors import ApiError
 from app.core.security import in_own_branch
 from app.models import Medicine, MedicineBatch, StockMovement, User
 
@@ -31,6 +32,8 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
     today = clock.today()
     date_to = date_to or today
     date_from = date_from or date_to.replace(day=1)
+    if date_from > date_to:
+        raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
     lo = datetime.combine(date_from, time.min)
     hi = datetime.combine(date_to + timedelta(days=1), time.min)
     if not in_own_branch(current_user, None) and current_user.branch_id is not None:
