@@ -100,3 +100,25 @@ class ControlledRegisterTests(_Base):
         plain, _ = self.controlled_med("CTL-NONE", cls="")
         r = self.call("admin", "GET", f"/api/controlled/register?medicine_id={plain}")
         self.assertEqual(r.json(), {"total": 0, "entries": []})
+
+    def test_register_pages_keep_the_running_balance_from_all_history(self):
+        """Paging and the date filter happen in SQL; the balance must still count every earlier movement."""
+        med, _ = self.controlled_med("CTL-PAGE")
+        db = SessionLocal()
+        try:
+            base = db.query(StockMovement).filter(StockMovement.medicine_id == med).order_by(StockMovement.id).first()
+            for i in range(5):
+                db.add(StockMovement(medicine_id=med, batch_id=base.batch_id, branch_id=self.branch_id, movement_type="adjustment_in",
+                                     quantity_change=1, reference_type="ADJ", reference_id=i))
+            db.commit()
+        finally:
+            db.close()
+        full = self.call("admin", "GET", f"/api/controlled/register?medicine_id={med}").json()
+        self.assertEqual(full["total"], 7)
+        self.assertEqual([x["balance_after"] for x in full["entries"]], [10, 8, 9, 10, 11, 12, 13])
+        page = self.call("admin", "GET", f"/api/controlled/register?medicine_id={med}&limit=3&offset=4").json()
+        self.assertEqual(page["total"], 7)
+        self.assertEqual([x["balance_after"] for x in page["entries"]], [11, 12, 13])
+        self.assertEqual([x["movement_id"] for x in page["entries"]], [x["movement_id"] for x in full["entries"][4:]])
+        future = self.call("admin", "GET", f"/api/controlled/register?medicine_id={med}&date_from=2999-01-01").json()
+        self.assertEqual(future, {"total": 0, "entries": []})

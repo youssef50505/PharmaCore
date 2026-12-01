@@ -8,6 +8,8 @@ enforcement at the till belong to the POS. This module only records and reports.
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
@@ -42,7 +44,11 @@ def record_dispensing(payload, db: Session, current_user: User) -> dict:
     )
     db.add(row)
     log_audit(db, "CONTROLLED_DISPENSED", "sale", str(sale.id), f"{med.name_en} ({med.controlled_class}) prescription {row.prescription_no}", user=current_user, severity="warning")
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # two devices recorded the same sale and medicine at the same moment
+        db.rollback()
+        raise ApiError(400, "dispensing_already_recorded", "The prescription details for this sale and medicine are already recorded.")
     return {"id": row.id, "sale_id": sale.id, "medicine_id": med.id}
 
 
@@ -60,17 +66,26 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
         q = q.filter(StockMovement.branch_id == branch_id)
     if not in_own_branch(current_user, None) and current_user.branch_id is not None:
         q = q.filter(StockMovement.branch_id == current_user.branch_id)
-    balance: dict = {}
-    entries = []
-    for mv in q.order_by(StockMovement.created_at.asc(), StockMovement.id.asc()).all():
-        key = (mv.medicine_id, mv.branch_id)
-        balance[key] = balance.get(key, 0) + mv.quantity_change
-        entries.append((mv, balance[key]))
+    # The running balance is a window sum over the whole history of each (medicine, branch); the date filter, the
+    # count and the page are applied on top of it in SQL so only one page of rows is ever loaded.
+    running = func.sum(StockMovement.quantity_change).over(
+        partition_by=(StockMovement.medicine_id, StockMovement.branch_id),
+        order_by=(StockMovement.created_at.asc(), StockMovement.id.asc()),
+    ).label("balance_after")
+    inner = q.with_entities(StockMovement.id.label("mid"), StockMovement.created_at.label("cat"), running).subquery()
     lo = datetime.combine(date_from, time.min) if date_from else None
     hi = datetime.combine(date_to + timedelta(days=1), time.min) if date_to else None
-    entries = [(mv, b) for mv, b in entries if (lo is None or mv.created_at >= lo) and (hi is None or mv.created_at < hi)]
-    total = len(entries)
-    page = entries[offset:offset + limit]
+    flt = []
+    if lo is not None:
+        flt.append(inner.c.cat >= lo)
+    if hi is not None:
+        flt.append(inner.c.cat < hi)
+    total = db.query(func.count()).select_from(inner).filter(*flt).scalar() or 0
+    keys = (db.query(inner.c.mid, inner.c.balance_after).filter(*flt)
+            .order_by(inner.c.cat.asc(), inner.c.mid.asc()).offset(offset).limit(limit).all())
+    bal_by_id = {k: b for k, b in keys}
+    mvs = {m.id: m for m in db.query(StockMovement).filter(StockMovement.id.in_(list(bal_by_id))).all()} if bal_by_id else {}
+    page = [(mvs[k], int(bal_by_id[k])) for k, _ in keys if k in mvs]
     sale_ids = {mv.reference_id for mv, _ in page if mv.reference_type == "SALE" and mv.reference_id}
     disp = {}
     if sale_ids:
