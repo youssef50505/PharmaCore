@@ -3,7 +3,7 @@
 HTTP routes only: the logic lives in `app.modules.hr.attendance_service`."""
 
 from typing import Optional
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models import User
@@ -28,10 +28,13 @@ router = APIRouter()
 def list_attendance(
     limit: int = Query(default=60, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
+    response: Response = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return attendance_service.list_attendance(limit=limit, offset=offset, db=db, current_user=current_user)
+    rows, total = attendance_service.list_attendance(limit=limit, offset=offset, db=db, current_user=current_user)
+    response.headers["X-Total-Count"] = str(total)  # the list body stays a plain array; the header carries the full count
+    return rows
 
 
 @router.get("/api/attendance/me")

@@ -94,3 +94,26 @@ describe('HoursPage locked payroll month', () => {
     expect(screen.getByRole('button', { name: 'Show frozen numbers' })).toBeInTheDocument();
   });
 });
+
+describe('HoursPage Arabic rendering', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('shows my days count and record date in Arabic-Indic digits, not Latin/ISO', async () => {
+    const user = { id: 9, username: 'pharma', full_name_en: 'P', full_name_ar: 'ص', role: 'pharmacist', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '', permissions: { pages: ['hours'] } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/attendance/me')) return Promise.resolve(json(200, {
+        month: '2026-03', checked_in_now: false, days_worked: 3, total_hours: 12.5,
+        records: [{ id: 1, work_date: '2026-03-04', check_in: null, check_out: null, hours: 4, open: false, shift_name: 'Morning' }],
+      }));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    render(<AppProvider><HoursPage /></AppProvider>);
+    await waitFor(() => expect(screen.getByText('٣')).toBeInTheDocument());
+    // ar-EG formats dates with Arabic-Indic digits and bidi marks around the slashes
+    expect(screen.getByText((t) => t.replace(/\u200f/g, '') === '٠٤/٠٣/٢٠٢٦')).toBeInTheDocument();
+    expect(screen.queryByText('2026-03-04')).toBeNull();
+  });
+});
