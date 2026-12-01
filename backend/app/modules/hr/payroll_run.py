@@ -16,6 +16,7 @@ from app.models import Expense, PayrollPayment, User
 from app.modules.finance.finance_service import EXPENSE_PAYMENT_METHODS
 from app.modules.finance.period_close import assert_expense_day_open, month_bounds
 from app.modules.hr.attendance_report_service import locked_snapshot
+from app.shared.dedupe import pg_serialize
 from app.shared.services import D, money_float, money_round
 
 
@@ -58,6 +59,7 @@ def run_payroll(db: Session, user: User, month: str, payment_method: str, branch
     first, next_first = month_bounds(month)
     pay_day: date = next_first - timedelta(days=1)
     with WRITE_LOCK:
+        pg_serialize(db, f"payroll-run:{month}")  # two workers running the same month take turns; the second pays nobody twice
         snap = _rows(db, month)
         assert_expense_day_open(db, pay_day)
         done = {p.user_id for p in db.query(PayrollPayment.user_id).filter(PayrollPayment.month == month).all()}
