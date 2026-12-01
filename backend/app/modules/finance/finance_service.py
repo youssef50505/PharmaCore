@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.modules.pos.shift_lifecycle import open_drawer_or_none
 from app.modules.finance.period_close import assert_expense_day_open
@@ -75,7 +75,10 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
             PurchaseOrder.branch_id == branch_id
         )
 
-    expenses = exp_q.order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
+    # Only the three columns the totals need (no ORM entity per row: a year of expenses can be tens of thousands);
+    # the page's newest 100 are loaded as entities with their branch in the same query.
+    expenses = exp_q.with_entities(Expense.category, Expense.branch_id, Expense.amount).all()
+    newest = exp_q.options(joinedload(Expense.branch)).order_by(Expense.expense_date.desc(), Expense.id.desc()).limit(100).all()
     effects = sale_effects(db, since, until, branch_id)  # revenue net of tax, refunds on the refund day (accounting.py)
     t = acct_totals(effects)
 
@@ -85,7 +88,7 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
     gross_profit = revenue - cogs
     operating_expenses = sum((D(e.amount) for e in expenses), Decimal("0"))
     salaries_recorded = sum((D(e.amount) for e in expenses if e.category == "salaries"), Decimal("0"))
-    supplier_payments_out = sum((D(p.amount) for p in pay_q.all()), Decimal("0"))
+    supplier_payments_out = sum((D(p[0]) for p in pay_q.with_entities(SupplierPayment.amount).all()), Decimal("0"))
     # Cash view: what actually came in (tax included, refunds paid back) and went out in the period.
     cash_in = _cash_received(db, effects, since, until, branch_id)
     cash_net = cash_in - operating_expenses - supplier_payments_out
@@ -93,7 +96,7 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
     users_q = db.query(User).filter(User.is_active == True)  # noqa: E712
     if branch_id:
         users_q = users_q.filter(User.branch_id == branch_id)
-    payroll_monthly = sum((D(u.salary or 0) for u in users_q.all()), Decimal("0"))
+    payroll_monthly = sum((D(u[0] or 0) for u in users_q.with_entities(User.salary).all()), Decimal("0"))
     period_days = (end - start).days + 1
     payroll_estimate = (payroll_monthly * Decimal(period_days) / Decimal("30")).quantize(Decimal("0.01"))
     payroll_unrecorded = max(payroll_estimate - salaries_recorded, Decimal("0"))
@@ -164,7 +167,7 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
         "branches": branches_out,
         "payment_methods": [{"method": k, "amount": money_float(v)} for k, v in payment_breakdown.items()],
         "expense_categories": [{"category": k, "amount": money_float(v)} for k, v in expense_breakdown.items()],
-        "expenses": [_expense_row(e) for e in expenses[:100]],  # the page shows the newest 100
+        "expenses": [_expense_row(e) for e in newest],  # the page shows the newest 100
         "expenses_count": len(expenses),  # how many the period has in all (the full list: GET /api/finance/expenses)
     }
 
@@ -190,7 +193,7 @@ def list_expenses(db: Session, branch_id: Optional[int], days: int, date_from: O
     q = db.query(Expense).filter(Expense.expense_date >= start, Expense.expense_date <= end, Expense.category != "supplier_payment")
     if branch_id:
         q = q.filter(Expense.branch_id == branch_id)
-    rows = q.order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
+    rows = q.options(joinedload(Expense.branch)).order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
     return {"expenses": [_expense_row(e) for e in rows], "count": len(rows)}
 
 

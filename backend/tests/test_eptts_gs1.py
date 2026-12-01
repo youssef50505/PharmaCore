@@ -56,5 +56,7 @@ def test_serial_too_long():
 
 def test_expired_pack():
     c = parse(f"(01){GTIN}(21)S(17)260430(10)B")
-    assert expiry_problem(c, date(2026, 4, 30)) == ""
+    assert expiry_problem(c, date(2026, 4, 29)) == ""
+    # the pack is expired ON its expiry date, matching the catalogue/POS convention
+    assert expiry_problem(c, date(2026, 4, 30)) == "pack is expired"
     assert expiry_problem(c, date(2026, 5, 1)) == "pack is expired"

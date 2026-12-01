@@ -2,7 +2,7 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { AppProvider } from '@/shared/state/AppContext';
+import { AppProvider, useApp } from '@/shared/state/AppContext';
 import { LedgerPage } from '@/modules/finance/pages/LedgerPage';
 import { json } from '@/test/helpers';
 
@@ -25,13 +25,13 @@ const BS = { as_of: '2026-11-30', opening_balances_recorded: false, opening_as_o
   equity: { opening_equity: 0, profit_since_opening: 400, total: 400 }, balanced: true };
 let PERIODS: any[] = [{ month: '2026-10', closed_at: '2026-11-02T10:00:00', note: 'ok', summary: { revenue: 9000, net_income: 1200 } }];
 
-function setup(tb: any = TB, journal: any = JOURNAL) {
+function setup(tb: any = TB, journal: any = JOURNAL, extra: React.ReactNode = null) {
   const calls: string[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     calls.push(url);
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
     if (url.includes('/api/ledger/trial-balance')) return Promise.resolve(json(tb ? 200 : 403, tb ?? { detail: 'no' }));
-    if (url.includes('/api/ledger/cash-flow')) return Promise.resolve(json(200, { opening_known: false, opening: 0, lines: [{ source: 'sales', inflow: 1150, outflow: 0, net: 1150 }, { source: 'purchases', inflow: 0, outflow: 300, net: -300 }], net_change: 850, closing: 850 }));
+    if (url.includes('/api/ledger/cash-flow')) return Promise.resolve(json(200, { opening_known: false, opening: 0, lines: [{ source: 'sales', inflow: 1150, outflow: 0, net: 1150 }, { source: 'purchases', inflow: 0, outflow: 300, net: -300 }, { source: 'delivery_remittances', inflow: 40, outflow: 0, net: 40 }, { source: 'opening', inflow: 500, outflow: 0, net: 500 }], net_change: 1390, closing: 1390 }));
     if (url.includes('/api/ledger/journal')) return Promise.resolve(json(200, journal));
     if (url.includes('/api/ledger/balance-sheet')) return Promise.resolve(json(200, BS));
     if (url.includes('/api/ledger/reconciliation')) return Promise.resolve(json(200, { payables: { ledger: 100, suppliers: 100, difference: 0, matches: true }, receivables: { ledger: 500, customers: 450, difference: 50, matches: false }, insurance: { ledger: 240, claims: 240, difference: 0, matches: true } }));
@@ -40,7 +40,7 @@ function setup(tb: any = TB, journal: any = JOURNAL) {
     if (url.includes('/api/ledger/accounts')) return Promise.resolve(json(200, ACCOUNTS));
     return Promise.resolve(json(200, []));
   }));
-  render(<AppProvider><LedgerPage /></AppProvider>);
+  render(<AppProvider>{extra}<LedgerPage /></AppProvider>);
   return calls;
 }
 
@@ -198,5 +198,79 @@ describe('LedgerPage', () => {
     expect(screen.getByText('Closing cash and bank')).toBeInTheDocument();
     expect(screen.getByText(/opening cash starts from zero/)).toBeInTheDocument();
     expect(calls.some((u) => u.includes('/api/ledger/cash-flow?'))).toBe(true);
+  });
+
+  it('labels the opening and delivery-collection sources instead of showing raw keys', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Cash flow' }));
+    expect(await screen.findByText('Delivery collections')).toBeInTheDocument();
+    expect(screen.getByText('Opening balances', { selector: 'td' })).toBeInTheDocument();
+    expect(screen.queryByText('delivery_remittances')).toBeNull();
+    expect(screen.queryByText('opening')).toBeNull();
+  });
+
+  it('does not call the server with an empty date and asks for one', async () => {
+    const calls = setup();
+    await screen.findByText('Cash');
+    const n = calls.length;
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '' } });
+    expect(await screen.findByText('Pick a date to load this view.')).toBeInTheDocument();
+    expect(calls.length).toBe(n);
+  });
+
+  it('drops the save message when the user moves to another tab', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Opening balances' }));
+    const cash = await screen.findByLabelText('Cash in drawer and safe');
+    fireEvent.submit(cash.closest('form')!);
+    expect(await screen.findByText(/Opening balances saved/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Journal' }));
+    await screen.findByText(/Sales \(cash\) x3/);
+    expect(screen.queryByText(/Opening balances saved/)).toBeNull();
+  });
+
+  it('says the balance sheet is shop-wide when a branch is selected, and only then', async () => {
+    const Pick: React.FC = () => { const { setSelectedBranchId } = useApp(); return <button type="button" onClick={() => setSelectedBranchId(2)}>pick-branch</button>; };
+    setup(TB, JOURNAL, <Pick />);
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Balance sheet' }));
+    await screen.findByText('Total equity');
+    expect(screen.queryByRole('note')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'pick-branch' }));
+    expect(await screen.findByRole('note')).toHaveTextContent(/whole shop/);
+  });
+
+  it('confirms a reopened month', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Month close' }));
+    await screen.findByText('2026-10');
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue('posted in error');
+    await userEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+    expect(await screen.findByText('Month 2026-10 reopened.')).toBeInTheDocument();
+    prompt.mockRestore();
+  });
+
+  it('confirms a closed month', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Month close' }));
+    await screen.findByText('2026-10');
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue('');
+    await userEvent.click(screen.getByRole('button', { name: /^Close \d{4}-\d{2}$/ }));
+    expect(await screen.findByText(/^Month \d{4}-\d{2} closed\.$/)).toBeInTheDocument();
+    prompt.mockRestore();
+  });
+
+  it('end-aligns the debit and credit columns of a journal entry', async () => {
+    setup();
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Journal' }));
+    const row = (await screen.findByText(/1000 Cash/)).closest('tr')!;
+    const cells = Array.from(row.querySelectorAll('td'));
+    expect(cells[1].className).toContain('text-end');
+    expect(cells[2].className).toContain('text-end');
   });
 });

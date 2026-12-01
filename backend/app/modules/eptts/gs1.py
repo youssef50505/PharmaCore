@@ -110,6 +110,8 @@ def parse(scan: str) -> PackCode:
 
 
 def expiry_problem(code: PackCode, today: Optional[date] = None) -> str:
-    """Empty when the pack can be sold. Expiry date is the last day the pack is valid."""
+    """Empty when the pack can be sold. A pack is expired ON its expiry date: the rest of PharmaCore
+    (catalogue sellable batches, GS1 is_expired, the POS scan block) all use expiry <= today, and the
+    conservative reading keeps a same-day-expiry pack off the counter."""
     today = today or clock.today()
-    return "pack is expired" if code.expiry < today else ""
+    return "pack is expired" if code.expiry <= today else ""

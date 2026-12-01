@@ -51,6 +51,14 @@ class MedicinesCsvImportTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_barcode_with_invisible_or_non_ascii_characters_is_rejected_and_imports_nothing(self):
+        for bad in ("GOOD9\u200b", "BAD 9"):
+            r = self.imp(HD + f"OKROW,A,ا,1,2\n{bad},B,ب,1,2\n")
+            self.assertEqual(r.status_code, 400, (bad, r.text))
+            self.assertEqual(r.json()["code"], "csv_numeric_invalid")
+            self.assertIn("row 3", r.text)
+        self.assertEqual(self.count("OKROW"), 0)
+
     def test_duplicate_barcode_in_file_is_a_clear_400_and_imports_nothing(self):
         r = self.imp(HD + "DUP1,A,ا,1,2\nOK1,B,ب,1,2\nDUP1,A2,ج,1,3\n")
         self.assertEqual(r.status_code, 400, r.text)
