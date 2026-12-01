@@ -200,6 +200,7 @@ def list_purchase_orders(
             "approval_status": po.approval_status or "approved",
             "total_amount": po.total_amount,
             "paid_amount": po.paid_amount,
+            "tax_amount": money_float(D(po.tax_amount)) if po.tax_amount is not None else None,
             "order_date": po.order_date.isoformat() if po.order_date else None,
             "expected_date": po.expected_date.isoformat() if po.expected_date else None,
             "received_date": po.received_date.isoformat() if po.received_date else None,
@@ -252,6 +253,9 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
         po_number = f"PO-{clock.today().year}-{seq_val:04d}"
         # price the order at the same 2-decimal cost that is stored on each line and owed on receipt
         total = money_float(sum((D(i.quantity_ordered) * money_round(D(i.unit_cost)) for i in payload.items), Decimal("0")))
+        tax = money_round(D(payload.tax_amount)) if payload.tax_amount is not None else None
+        if tax is not None and tax > D(total):
+            raise ApiError(400, "po_tax_exceeds_total", "الضريبة لا يمكن أن تكون أكبر من إجمالي أمر الشراء. (Tax cannot exceed the order total.)")
         needs = approval_needed(db, total, current_user)
 
         po = PurchaseOrder(
@@ -262,6 +266,7 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
             approval_status=needs,
             total_amount=total,
             paid_amount=0.0,
+            tax_amount=money_float(tax) if tax is not None else None,
             order_date=clock.today(),
             expected_date=payload.expected_date or (clock.today() + timedelta(days=3)),
             notes=payload.notes,

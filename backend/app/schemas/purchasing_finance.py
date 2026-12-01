@@ -60,6 +60,7 @@ class PurchaseOrderCreate(_Base):
     branch_id: int
     expected_date: Optional[date] = None
     notes: str = Field(default="", max_length=2000)
+    tax_amount: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # input VAT from the supplier invoice; unit costs are net of it
     items: List[PurchaseOrderItemIn] = Field(max_length=500)
 
 
