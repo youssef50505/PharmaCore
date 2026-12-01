@@ -34,12 +34,13 @@ export const SuppliersPage: React.FC = () => {
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
   const [payForm, setPayForm] = useState({ amount: 1000, payment_method: 'bank_transfer', reference_no: '', notes: '' });
-  const [poForm, setPoForm] = useState({
+  const blankPoForm = {
     supplier_id: '',
-    branch_id: selectedBranchId || branches[0]?.id || 1,
+    branch_id: (selectedBranchId || branches[0]?.id || 1) as number,
     notes: '',
     items: [{ medicine_id: '', quantity_ordered: 20, unit_cost: 50 }],
-  });
+  };
+  const [poForm, setPoForm] = useState(blankPoForm);
   const [receiveLines, setReceiveLines] = useState<any[]>([]);
   const [receiveScan, setReceiveScan] = useState('');
   const [receiveScanFeedback, setReceiveScanFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -425,7 +426,7 @@ export const SuppliersPage: React.FC = () => {
           <button
             onClick={() => {
               setPoForm({
-                ...poForm,
+                ...blankPoForm,
                 branch_id: selectedBranchId || branches.find((b) => b.is_main)?.id || branches[0]?.id || 1,
               });
               setPoModal(true);
