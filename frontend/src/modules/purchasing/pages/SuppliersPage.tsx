@@ -4,7 +4,9 @@ import { countErrorText, parseCount, parseMoney } from '@/shared/lib/countInput'
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
-import { Truck, Plus, PackageCheck, CreditCard, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock, ScanBarcode } from 'lucide-react';
+import { Truck, Plus, PackageCheck, CreditCard, Upload, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock, ScanBarcode } from 'lucide-react';
+import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
+import { canImportContacts } from '@/shared/lib/contactsImport';
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
@@ -32,6 +34,7 @@ export const SuppliersPage: React.FC = () => {
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
 
   const [supModal, setSupModal] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [poModal, setPoModal] = useState(false);
   const [paySupplier, setPaySupplier] = useState<any>(null);
   const [receivePO, setReceivePO] = useState<any>(null);
@@ -435,6 +438,16 @@ export const SuppliersPage: React.FC = () => {
         </div>
 
         <div className="flex gap-2">
+          {canImportContacts(user?.role) && (
+            <button
+              onClick={() => setImportOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
+              data-testid="suppliers-import-open"
+            >
+              <Upload className="w-4 h-4" />
+              {lang === 'ar' ? 'استيراد' : 'Import'}
+            </button>
+          )}
           <button
             onClick={() => { setEditSupplierId(null); setSupForm(blankSupForm); setSupModal(true); }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
@@ -691,6 +704,9 @@ export const SuppliersPage: React.FC = () => {
       )}
 
       {/* New Supplier Modal */}
+      {importOpen && (
+        <ContactsImportDialog kind="suppliers" onClose={() => setImportOpen(false)} onApplied={() => { setImportOpen(false); load(); }} />
+      )}
       {supModal && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <DialogBox onClose={() => { setSupModal(false); setEditSupplierId(null); }} labelledBy="sup-dlg-1" className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
