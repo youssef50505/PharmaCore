@@ -4,6 +4,7 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { BranchItem } from '@/shared/types';
 import { DialogBox } from '@/shared/ui/DialogBox';
+import { formatNum } from '@/shared/i18n/i18n';
 
 interface Overview {
   sales_today: { total: number; invoices: number };
@@ -49,7 +50,7 @@ export const BranchOwnerPanel: React.FC<{ branch: BranchItem; onClose: () => voi
     }
   };
 
-  const n = (v: number) => v.toLocaleString(ar ? 'ar-EG' : 'en-US');
+  const n = (v: number) => formatNum(v, ar ? 'ar' : 'en');
   const stat = (label: string, value: string, tone = 'text-slate-900') => (
     <div className="p-3 rounded-xl bg-slate-50">
       <div className="text-[11px] text-slate-400">{label}</div>

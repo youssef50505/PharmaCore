@@ -6,6 +6,7 @@ import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { NotificationItem } from '@/shared/types';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { formatNum, localizeDigits } from '@/shared/i18n/i18n';
+import { formatDateTime } from '@/shared/i18n/dateFormat';
 
 export const NotificationsPage: React.FC = () => {
   const { lang, pick, refreshGlobal, notify, branches } = useApp();
@@ -39,13 +40,13 @@ export const NotificationsPage: React.FC = () => {
       if (mins < 60) return `${mins}m ago`;
       const h = Math.floor(mins / 60);
       if (h < 24) return `${h}h ago`;
-      return new Date(iso).toLocaleString('en-GB');
+      return formatDateTime(iso, lang);
     }
     if (mins < 1) return 'دلوقتي';
     if (mins < 60) return `من ${formatNum(mins, lang)} دقيقة`;
     const h = Math.floor(mins / 60);
     if (h < 24) return `من ${formatNum(h, lang)} ساعة`;
-    return new Date(iso).toLocaleString('ar-EG');
+    return formatDateTime(iso, lang);
   };
   const FILTER_LABELS = { all: ['All', 'الكل'], unread: ['Unread', 'غير المقروء'], critical: ['Needs attention', 'محتاج متابعة'] } as const;
 
@@ -206,7 +207,7 @@ export const NotificationsPage: React.FC = () => {
           className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <CheckCheck className="w-4 h-4 text-teal-700" />
-          {lang === 'ar' ? 'تحديد الكل كمقروء' : 'Mark All Read'}{unreadCount > 0 ? ` (${unreadCount.toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')})` : ''}
+          {lang === 'ar' ? 'تحديد الكل كمقروء' : 'Mark All Read'}{unreadCount > 0 ? ` (${formatNum(unreadCount, lang)})` : ''}
         </button>
       </div>
 
@@ -273,7 +274,7 @@ export const NotificationsPage: React.FC = () => {
                   <div className="font-bold text-sm">{localizeDigits(pick(n.title_en, n.title_ar), lang)}</div>
                   <div className="text-xs opacity-90 mt-0.5">{localizeDigits(pick(n.message_en, n.message_ar), lang)}</div>
                   <div className="text-[11px] opacity-60 mt-1.5">
-                    {catLabel(n.category)} • <span title={new Date(n.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB')}>{relTime(n.created_at)}</span>
+                    {catLabel(n.category)} • <span title={formatDateTime(n.created_at, lang)}>{relTime(n.created_at)}</span>
                   </div>
                 </div>
               </div>
