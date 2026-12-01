@@ -167,6 +167,22 @@ class CreditPaidThenReturnedTests(unittest.TestCase):
         debt, _ = self.customer()
         self.assertAlmostEqual(0.0, debt, places=2)
 
+    def test_payments_settle_credit_debt_before_a_newer_door_shortfall(self):
+        credit = self.credit_sale(qty=1)  # the older debt
+        door = self.door_sale()  # the newer one: 30 short at the door
+        sid, door_total = self.deliver_short(door, 30.0)
+        debt, _ = self.customer()
+        self.assertAlmostEqual(float(credit["total_amount"]) + 30.0, debt, places=2)
+        self.pay(float(credit["total_amount"]) + 10)  # settles the credit invoice and 10 of the shortfall
+        cash_refunds_before = self.figures()["cash_refunds"]
+        r = self.c.post(f"/api/sales/{sid}/refund", headers=self.h)
+        self.assertEqual(200, r.status_code, r.text)
+        self.assertAlmostEqual(20.0, float(r.json()["refund_debt_cancelled"]), places=2)
+        # the remitted collection plus the 10 of paid shortfall come back as cash
+        self.assertAlmostEqual(self.figures()["cash_refunds"] - cash_refunds_before, door_total - 20.0, places=2)
+        debt, _ = self.customer()
+        self.assertAlmostEqual(0.0, debt, places=2)
+
     def test_points_clawback_floors_at_zero_and_never_blocks(self):
         sale = self.credit_sale()
         total = float(sale["total_amount"])
