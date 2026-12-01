@@ -160,7 +160,7 @@
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
 | `GET /api/security/role-matrix` | مصفوفة الأدوار والصفحات والقدرات من القواعد الحية | admin |
-| `POST /api/advances/settle` | تسوية أقساط السلف بعد المرتبات (`period`) | admin |
+| `POST /api/advances/settle` | تسوية أقساط السلف بعد المرتبات (`period`)؛ في شهر مقفل يُسترد حتى حد الأجر + البونص فقط وينتقل الباقي إلى نهاية الجدول (#447) | admin |
 | `GET/POST /api/rota`، `PUT/DELETE /api/rota/{id}` | جدول المناوبات الأسبوعي (تداخل = 409) | admin |
 | `GET /api/rota/mine` | مناوباتي | أي مستخدم |
 | `GET /api/branches/transfers` | بيرجع تحويلات فرع المستخدم بس لغير المالك | أي مستخدم |

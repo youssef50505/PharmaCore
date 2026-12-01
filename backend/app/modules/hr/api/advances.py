@@ -13,6 +13,7 @@ from app.core.database import WRITE_LOCK, get_db
 from app.shared.dedupe import pg_serialize
 from app.shared import dedupe as _dd
 from app.modules.hr.payroll_lock import assert_months_open
+from app.modules.hr.attendance_report_service import locked_snapshot
 from app.modules.hr.advance_service import month_deductions  # noqa: F401  (kept importable from the router)
 from app.models import AdvanceInstallment, EmployeeAdvance, User
 from app.core.security import log_audit, require_roles
@@ -190,24 +191,81 @@ def cancel_advance(advance_id: int, payload: CancelIn, request: Request, db: Ses
 
 @router.post("/api/advances/settle")
 def settle_month(payload: SettleIn, request: Request, db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
-    """After the month's payroll is final: mark that month's due installments paid. Fully repaid advances become settled."""
+    """After the month's payroll is final: mark that month's due installments paid. Fully repaid advances become settled.
+    In a locked month, an employee whose installments exceed pay + bonus is never paid, so only pay + bonus is
+    recovered and the rest is carried to the end of the schedule instead of vanishing (issue 447)."""
     if payload.period > clock.today().strftime("%Y-%m"):
         raise ApiError(400, "advance_settle_future_month", "A month that has not started yet cannot be settled.")
     with WRITE_LOCK:
         pg_serialize(db, "advances-write")
+        snap = locked_snapshot(db, payload.period)
+        # A locked month's frozen sheet is the truth about what payroll could withhold. The run never pays an
+        # employee whose installments pass pay + bonus (net <= 0), so nothing above that was really withheld from
+        # them; marking the whole installment paid would make the unrecovered money vanish (issue 447, owner
+        # option 1). Recover only up to pay + bonus: a boundary installment is split (recovered part marked paid,
+        # original amount kept in the audit log) and the rest moves to the end of the schedule, like a skipped
+        # month. Reverse by deleting the appended installment and restoring the split installment's amount.
+        budget = ({e["user_id"]: money_round(D(str(e.get("total_pay", 0))) + D(str(e.get("bonus_amount", 0)))) for e in snap}
+                  if snap is not None else None)
         total = D(0)
         count = 0
-        advs = db.query(EmployeeAdvance).options(joinedload(EmployeeAdvance.schedule)).filter(EmployeeAdvance.status == "active").all()
+        carried = D(0)
+        carried_count = 0
+        notes: list[str] = []
+        advs = (db.query(EmployeeAdvance).options(joinedload(EmployeeAdvance.schedule))
+                .filter(EmployeeAdvance.status == "active").order_by(EmployeeAdvance.id).all())
         for a in advs:
-            for i in a.schedule:
-                if i.period == payload.period and i.status == "due":
+            moved = 0  # installments appended below are pending, so a.schedule does not see them yet
+            due = [i for i in a.schedule if i.period == payload.period and i.status == "due"]
+            if budget is None:  # month not locked (or locked before snapshots): mark everything paid, as before
+                for i in due:
                     i.status = "paid"
                     total += D(i.amount)
                     count += 1
-            if not any(i.status == "due" for i in a.schedule):
+            else:
+                left = budget.get(a.user_id, D(0))  # not on the locked sheet: payroll withheld nothing from them
+                next_free = _next_period(max(i.period for i in a.schedule)) if due else None
+                for i in due:
+                    amt = money_round(D(i.amount))
+                    if left <= 0:
+                        i.status = "skipped"
+                        i.skip_reason = f"Payroll {payload.period} had nothing left to withhold from; moved to the end."[:255]
+                        assert_months_open(db, [next_free])
+                        db.add(AdvanceInstallment(advance_id=a.id, period=next_free, amount=money_float(amt)))
+                        notes.append(f"Advance #{a.id}: {payload.period} installment {money_float(amt)} carried to {next_free}.")
+                        carried += amt
+                        carried_count += 1
+                        moved += 1
+                        next_free = _next_period(next_free)
+                    elif amt <= left:
+                        i.status = "paid"
+                        total += amt
+                        count += 1
+                        left = money_round(left - amt)
+                    else:
+                        rest = money_round(amt - left)
+                        notes.append(f"Advance #{a.id}: {payload.period} installment {money_float(amt)} split: {money_float(left)} paid, "
+                                     f"{money_float(rest)} carried to {next_free}.")
+                        i.amount = money_float(left)
+                        i.status = "paid"
+                        total += left
+                        count += 1
+                        assert_months_open(db, [next_free])
+                        db.add(AdvanceInstallment(advance_id=a.id, period=next_free, amount=money_float(rest)))
+                        carried += rest
+                        carried_count += 1
+                        moved += 1
+                        next_free = _next_period(next_free)
+                        left = D(0)
+                if due:
+                    budget[a.user_id] = left
+            if not moved and not any(i.status == "due" for i in a.schedule):
                 a.status = "settled"
-        if count:
+        if count or carried_count:
             log_audit(db, "ADVANCE_MONTH_SETTLED", "employee_advance", payload.period,
-                      f"Marked {count} installment(s) paid for {payload.period}, total {money_float(total)}.", user=current_user, request=request)
+                      (f"Marked {count} installment(s) paid for {payload.period}, total {money_float(total)}."
+                       + (f" Carried {carried_count} unrecovered part(s), total {money_float(carried)}: " + " ".join(notes) if carried_count else ""))[:1000],
+                      user=current_user, request=request)
         db.commit()
-        return {"period": payload.period, "settled_installments": count, "total": money_float(total)}
+        return {"period": payload.period, "settled_installments": count, "total": money_float(total),
+                "carried_installments": carried_count, "carried_total": money_float(carried)}

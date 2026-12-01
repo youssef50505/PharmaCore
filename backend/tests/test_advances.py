@@ -1,4 +1,5 @@
 """Employee advances and loans: owner-only, installments, outstanding balance, skip a month, cancel, audit."""
+import json
 import os
 import sys
 import tempfile
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import AuditLog, PayrollMonthLock, User  # noqa: E402
+from app.models import AuditLog, PayrollMonthLock, PayrollSnapshot, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
 
@@ -184,6 +185,55 @@ class AdvanceTests(unittest.TestCase):
         mine = [x for x in lst if x["id"] == a["id"]][0]
         self.assertEqual(mine["outstanding"], 200.0)
         self.assertEqual(self.c.post("/api/advances/settle", json={"period": "2026-01"}, headers=self.h["admin"]).json()["settled_installments"], 0)
+
+    def test_settle_an_unlocked_month_still_marks_everything_paid(self):
+        a = self.make(self.cashier, 120, 1, "2026-12-05")
+        r = self.c.post("/api/advances/settle", json={"period": "2026-12"}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["settled_installments"], r.json()["total"]), (1, 120.0))
+        self.assertEqual((r.json()["carried_installments"], r.json()["carried_total"]), (0, 0.0))
+        mine = [x for x in self.c.get("/api/advances", headers=self.h["admin"]).json()["advances"] if x["id"] == a["id"]][0]
+        self.assertEqual(mine["status"], "settled")
+        self.assertEqual(mine["outstanding"], 0.0)
+
+    def test_settle_locked_month_recovers_only_up_to_pay(self):
+        # locked sheet: cashier has 500 pay + 50 bonus against an 800 installment; pharmacist has 0 against 300.
+        big = self.make(self.cashier, 800, 1, "2026-11-03")
+        zero = self.make(self.pharm, 300, 1, "2026-11-04")
+        db = SessionLocal()
+        try:
+            db.add(PayrollMonthLock(month="2026-11", locked_by=self.pharm, note="t"))
+            db.add(PayrollSnapshot(month="2026-11", user_id=self.cashier, version=1,
+                                   data=json.dumps({"user_id": self.cashier, "total_pay": 500, "bonus_amount": 50, "advance_deduction": 800})))
+            db.add(PayrollSnapshot(month="2026-11", user_id=self.pharm, version=1,
+                                   data=json.dumps({"user_id": self.pharm, "total_pay": 0, "bonus_amount": 0, "advance_deduction": 300})))
+            db.commit()
+        finally:
+            db.close()
+        r = self.c.post("/api/advances/settle", json={"period": "2026-11"}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["settled_installments"], r.json()["total"]), (1, 550.0))
+        self.assertEqual((r.json()["carried_installments"], r.json()["carried_total"]), (2, 550.0))
+        got = {x["id"]: x for x in self.c.get("/api/advances", headers=self.h["admin"]).json()["advances"]}
+        mine = got[big["id"]]
+        self.assertEqual(mine["status"], "active")  # 250 is still owed
+        self.assertEqual(mine["outstanding"], 250.0)
+        self.assertEqual([(i["period"], i["amount"], i["status"]) for i in mine["schedule"]],
+                         [("2026-11", 550.0, "paid"), ("2026-12", 250.0, "due")])  # split, rest carried to the end
+        his = got[zero["id"]]
+        self.assertEqual(his["outstanding"], 300.0)
+        self.assertEqual([(i["period"], i["amount"], i["status"]) for i in his["schedule"]],
+                         [("2026-11", 300.0, "skipped"), ("2026-12", 300.0, "due")])  # nothing to withhold from: whole month carried
+        self.assertTrue(his["schedule"][0]["skip_reason"])
+        db = SessionLocal()
+        try:
+            log = db.query(AuditLog).filter(AuditLog.action == "ADVANCE_MONTH_SETTLED").order_by(AuditLog.id.desc()).first()
+            self.assertIn("split", log.details)
+            self.assertIn("800.0", log.details)  # the original amount survives in the audit log
+        finally:
+            db.close()
+        again = self.c.post("/api/advances/settle", json={"period": "2026-11"}, headers=self.h["admin"])
+        self.assertEqual((again.json()["settled_installments"], again.json()["carried_installments"]), (0, 0))  # idempotent
 
     def test_settling_a_future_month_is_refused(self):
         a = self.make(self.pharm, 300, 3, "2026-01-02")
