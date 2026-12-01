@@ -66,8 +66,13 @@ class QuickSwitchTests(unittest.TestCase):
         db = SessionLocal()
         try:
             u = db.query(User).filter(User.username == "cashier").first()
-            self.assertTrue(u.pin_hash.startswith("pbkdf2_sha256"))
-            self.assertNotIn("4821", u.pin_hash)
+            scheme, salt, hex_digest = u.pin_hash.split("$", 2)
+            self.assertTrue(scheme.startswith("pbkdf2_sha256"))
+            self.assertEqual(len(hex_digest), 64)  # a sha256 hex digest, not the 4-digit PIN
+            # the plain PIN is never stored: it is neither the value nor its prefix
+            # (a bare assertNotIn flakes ~1/2000 when the random hash contains the substring)
+            self.assertNotEqual(u.pin_hash, "4821")
+            self.assertFalse(u.pin_hash.startswith("4821"))
         finally:
             db.close()
 
