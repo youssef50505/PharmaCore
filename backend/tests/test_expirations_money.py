@@ -11,10 +11,27 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_expmoney_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'expmoney.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from fastapi.testclient import TestClient  # noqa: E402
+
 from app.core import clock  # noqa: E402
-from app.core.database import SessionLocal  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
 from app.models import Expense, StockMovement  # noqa: E402
-from test_inventory_page_matrix import api  # noqa: F401,E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+from test_inventory_page_matrix import Api  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def api():
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        seed_database(db)
+    finally:
+        db.close()
+    with TestClient(app) as client:
+        yield Api(client)
 
 PAST = lambda d=5: (clock.today() - timedelta(days=d)).isoformat()  # noqa: E731
 
