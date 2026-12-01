@@ -32,7 +32,7 @@ describe('InventoryPage (Arabic)', () => {
   it('shows Arabic tab names and the Arabic batch table headings and names', async () => {
     setup();
     expect(await screen.findByText('بنادول')).toBeInTheDocument();
-    for (const t of ['أرصدة التشغيلات', 'تسوية / تالف / مرتجع', 'الجرد الفعلي', 'جرد بالسكان', 'سجل الحركات']) expect(screen.getByRole('button', { name: new RegExp(t.replace(/[/()]/g, '\\$&')) })).toBeInTheDocument();
+    for (const t of ['أرصدة التشغيلات', 'تسوية / تالف / مرتجع', 'الجرد الفعلي', 'جرد بالسكان', 'سجل الحركات']) expect(screen.getByRole('button', { name: new RegExp(t.replace(/[\\/()]/g, '\\$&')) })).toBeInTheDocument();
     for (const h of ['الدواء', 'الفرع', 'رقم التشغيلة', 'الصلاحية', 'الكمية', 'قيمة التكلفة', 'الحالة']) expect(screen.getAllByText(h).length).toBeGreaterThan(0);
   });
 
