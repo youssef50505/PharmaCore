@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { ControlledRegisterPage } from '@/modules/catalog/pages/ControlledRegisterPage';
+import { formatNum } from '@/shared/i18n/i18n';
 import { json } from '@/test/helpers';
 
 const user = { id: 1, username: 'admin', full_name_en: 'A', full_name_ar: 'أ', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: { pages: ['controlled'] } };
@@ -64,11 +65,12 @@ describe('ControlledRegisterPage (Arabic)', () => {
   it('clicks through pagination with the Arabic buttons', async () => {
     const { calls } = setup(() => json(200, { total: 250, entries: ENTRIES }));
     await screen.findByText('RX-77');
+    const range = (from: number, to: number, total: number) => `${formatNum(from, 'ar')}-${formatNum(to, 'ar')} / ${formatNum(total, 'ar')}`;
     await userEvent.click(screen.getByRole('button', { name: 'التالي' }));
-    await screen.findByText(/101-200 \/ 250/);
+    await screen.findByText(range(101, 200, 250));
     expect(calls.some((c) => c.includes('offset=100'))).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: 'السابق' }));
-    await screen.findByText(/1-100 \/ 250/);
+    await screen.findByText(range(1, 100, 250));
   });
 
   it('shows the reversed-range warning in Arabic without calling the server again', async () => {
