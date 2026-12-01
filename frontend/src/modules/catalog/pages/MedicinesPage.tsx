@@ -466,11 +466,11 @@ export const MedicinesPage: React.FC = () => {
                           : 'bg-emerald-100 text-emerald-800'
                       }`}
                     >
-                      {m.available_quantity}
+                      {formatNum(m.available_quantity, lang)}
                     </span>
                     {m.expired_quantity > 0 && (
                       <div className="text-[10px] text-rose-600 font-semibold mt-0.5">
-                        +{m.expired_quantity} {lang === 'ar' ? 'منتهي' : 'expired'}
+                        +{formatNum(m.expired_quantity, lang)} {lang === 'ar' ? 'منتهي' : 'expired'}
                       </div>
                     )}
                   </td>
@@ -478,7 +478,7 @@ export const MedicinesPage: React.FC = () => {
                     {m.nearest_expiry ? (
                       <div>
                         <div className={`font-semibold ${m.is_near_expiry ? 'text-amber-700' : 'text-slate-700'}`}>
-                          {m.nearest_expiry}
+                          {formatDate(m.nearest_expiry, lang)}
                         </div>
                         <div className="text-[11px] text-slate-400 font-mono">{m.nearest_batch_number}</div>
                       </div>
