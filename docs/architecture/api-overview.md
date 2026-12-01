@@ -37,8 +37,8 @@
 | `GET /api/inventory/overview` | نظرة المخزون والتقييم | أي مستخدم (التقييم بالتكلفة للمالك بس) |
 | `POST /api/inventory/adjust` | تسوية/تالف | admin, pharmacist, inventory_manager |
 | `POST /api/inventory/stocktake` | جرد فعلي | admin, pharmacist, inventory_manager |
-| `GET /api/expirations` | الصلاحيات (منتهي/حرج/تحذير/آمن) | أي مستخدم |
-| `POST /api/expirations/{batch_id}/action` | إتلاف أو رجوع للمورد | admin, pharmacist, inventory_manager |
+| `GET /api/expirations` | الصلاحيات (منتهي/حرج/تحذير/آمن). فلاتر: `branch_id`، `days` (0–3650)، `limit` (أقصى 1000) و`offset`، والعدد الكلي في هيدر `X-Total-Count`. مع `limit`/`offset` الـ `buckets` بتحمل الصفحة المرجّعة بس، لكن الـ `counts` بتغطي كل المجموعة المفلترة زي `X-Total-Count` بالظبط. `buckets.disposed_or_returned` موجود في الشكل لكن عمليًا فاضي (التشغيلات المعدمة/المرتجعة كميتها صفر فبتتفلتر) | admin, pharmacist |
+| `POST /api/expirations/{batch_id}/action` | إتلاف أو رجوع للمورد (`action=dispose|return_supplier`، `reason` اختياري). الإتلاف بيسجّل مصروف damage_loss؛ الرجوع للمورد بيصدر إشعار دائن بكامل قيمة التشغيلة (زي `POST /api/suppliers/{id}/returns`) — بيتخصم من الرصيد بحد المتبقي علينا والزيادة بتفضل كريديت غير مخصص | admin, pharmacist, inventory_manager |
 | `GET /api/suppliers` | قائمة الموردين | أي مستخدم |
 | `POST /api/suppliers` | إضافة مورد | admin, inventory_manager |
 | `PUT /api/suppliers/{id}` | تعديل مورد | admin, inventory_manager |
