@@ -6,7 +6,17 @@ import { useApp, AccentPalette } from '@/shared/state/AppContext';
 import { useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { translate } from '@/shared/i18n/i18n';
+import { digitsToAscii } from '@/shared/lib/countInput';
 import { DesktopControlPanel } from '@/modules/platform/components/DesktopControlPanel';
+
+// Numeric settings stay strings in state, but the API only understands ASCII digits.
+// An Arabic keyboard types ٦٠, so map the digits and drop anything that is not a number.
+const cleanInt = (v: string) => digitsToAscii(v).replace(/[^0-9]/g, '');
+const cleanDec = (v: string) => {
+  const t = digitsToAscii(v).replace(/[^0-9.]/g, '');
+  const i = t.indexOf('.');
+  return i === -1 ? t : t.slice(0, i + 1) + t.slice(i + 1).replace(/\./g, '');
+};
 
 const SHARED_DEVICE_TOGGLES = [
   { key: 'shared_device_mode', en: 'Shared device mode', ar: 'وضع الجهاز المشترك', hintEn: 'One computer: login = check-in, logout/switch/idle lock = check-out', hintAr: 'جهاز واحد: الدخول = حضور، والخروج أو التبديل أو القفل = انصراف' },
@@ -344,15 +354,15 @@ export const SettingsPage: React.FC = () => {
           </div>
           <div>
             <label htmlFor="set-field-5" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'فترة التحذير قبل انتهاء الصلاحية (أيام)' : 'Near-Expiry Warning Window (Days)'}</label>
-            <input id="set-field-5" type="number" min={1} max={365} value={settings.near_expiry_days || '60'} onChange={(e) => setField('near_expiry_days', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <input id="set-field-5" type="text" inputMode="numeric" dir="ltr" value={settings.near_expiry_days || '60'} onChange={(e) => setField('near_expiry_days', cleanInt(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
             <label htmlFor="set-field-6" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'الحد الأدنى الافتراضي للمخزون' : 'Default Min Stock Threshold'}</label>
-            <input id="set-field-6" type="number" min={0} value={settings.default_min_stock || '15'} onChange={(e) => setField('default_min_stock', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <input id="set-field-6" type="text" inputMode="numeric" dir="ltr" value={settings.default_min_stock || '15'} onChange={(e) => setField('default_min_stock', cleanInt(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
             <label htmlFor="set-field-7" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تسجيل خروج تلقائي بعد (دقيقة)' : 'Auto logout after (minutes)'}</label>
-            <input id="set-field-7" type="number" min={5} max={1440} value={settings.auto_logout_minutes || '60'} onChange={(e) => setField('auto_logout_minutes', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <input id="set-field-7" type="text" inputMode="numeric" dir="ltr" value={settings.auto_logout_minutes || '60'} onChange={(e) => setField('auto_logout_minutes', cleanInt(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
             <label htmlFor="set-field-8" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'سياسة تسعير البيع' : 'Selling price policy'}</label>
@@ -363,20 +373,20 @@ export const SettingsPage: React.FC = () => {
           </div>
           <div>
             <label htmlFor="set-field-9" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رسوم المحافظ الإلكترونية (%)' : 'E-wallet fee (%)'}</label>
-            <input id="set-field-9" type="number" min={0} max={100} step="0.1" dir="ltr" value={settings.wallet_fee_pct ?? '1'} onChange={(e) => setField('wallet_fee_pct', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <input id="set-field-9" type="text" inputMode="decimal" dir="ltr" value={settings.wallet_fee_pct ?? '1'} onChange={(e) => setField('wallet_fee_pct', cleanDec(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
             <label htmlFor="set-po-approval-limit" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'حد موافقة أوامر الشراء (جنيه، 0 = بدون موافقة)' : 'Purchase order approval limit (EGP, 0 = off)'}</label>
-            <input id="set-po-approval-limit" type="number" min={0} step="1" dir="ltr" value={settings.po_approval_limit ?? '0'} onChange={(e) => setField('po_approval_limit', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <input id="set-po-approval-limit" type="text" inputMode="numeric" dir="ltr" value={settings.po_approval_limit ?? '0'} onChange={(e) => setField('po_approval_limit', cleanInt(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
             <p className="mt-1 text-[11px] text-slate-500">{lang === 'ar' ? 'أمر شراء أكبر من الحد من غير الأدمن ينتظر موافقة الأدمن قبل الاستلام.' : 'A purchase order above the limit from a non-admin waits for an admin to approve it before goods can be received.'}</p>
           </div>
           <div>
             <label htmlFor="set-stocktake-value" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'حد فرق الجرد بالقيمة (جنيه بسعر التكلفة)' : 'Stock count difference limit (EGP at cost)'}</label>
-            <input id="set-stocktake-value" type="number" min={0} step="1" dir="ltr" value={settings.stocktake_approval_value ?? '500'} onChange={(e) => setField('stocktake_approval_value', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <input id="set-stocktake-value" type="text" inputMode="numeric" dir="ltr" value={settings.stocktake_approval_value ?? '500'} onChange={(e) => setField('stocktake_approval_value', cleanInt(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
             <label htmlFor="set-stocktake-pct" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'حد فرق الجرد بالنسبة (%)' : 'Stock count difference limit (%)'}</label>
-            <input id="set-stocktake-pct" type="number" min={0} max={100} step="0.1" dir="ltr" value={settings.stocktake_approval_pct ?? '10'} onChange={(e) => setField('stocktake_approval_pct', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <input id="set-stocktake-pct" type="text" inputMode="decimal" dir="ltr" value={settings.stocktake_approval_pct ?? '10'} onChange={(e) => setField('stocktake_approval_pct', cleanDec(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
             <p className="mt-1 text-[11px] text-slate-500">{lang === 'ar' ? 'جرد فرقه فوق أي حد ينتظر موافقة الأدمن. 0 = الحد مقفول.' : 'A count over either limit waits for an admin. 0 = limit off.'}</p>
           </div>
           <div className="sm:col-span-2">
@@ -430,12 +440,11 @@ export const SettingsPage: React.FC = () => {
               </span>
               <input
                 aria-label={lang === 'ar' ? 'أقل فرق في الدرج يتنبّه عليه' : 'Smallest drawer difference to alert on'}
-                type="number"
-                min="0"
-                step="0.5"
+                type="text"
+                inputMode="decimal"
                 dir="ltr"
                 value={settings.shift_difference_threshold ?? '1'}
-                onChange={(e) => setField('shift_difference_threshold', e.target.value)}
+                onChange={(e) => setField('shift_difference_threshold', cleanDec(e.target.value))}
                 className="w-24 px-3 py-1.5 rounded-lg border border-slate-200"
               />
             </div>
@@ -445,12 +454,11 @@ export const SettingsPage: React.FC = () => {
               </span>
               <input
                 aria-label={lang === 'ar' ? 'حد موافقة المالك على مصروف الدرج' : 'Owner approval limit for drawer cash-outs'}
-                type="number"
-                min="0"
-                step="10"
+                type="text"
+                inputMode="numeric"
                 dir="ltr"
                 value={settings.cash_out_approval_threshold ?? '200'}
-                onChange={(e) => setField('cash_out_approval_threshold', e.target.value)}
+                onChange={(e) => setField('cash_out_approval_threshold', cleanInt(e.target.value))}
                 className="w-24 px-3 py-1.5 rounded-lg border border-slate-200"
               />
             </div>
@@ -529,12 +537,11 @@ export const SettingsPage: React.FC = () => {
                 <span className="font-semibold text-slate-800">{lang === 'ar' ? n.ar : n.en}</span>
                 <input
                   aria-label={lang === 'ar' ? n.ar : n.en}
-                  type="number"
-                  min={n.min}
-                  max={n.max}
+                  type="text"
+                  inputMode="numeric"
                   dir="ltr"
                   value={settings[n.key] ?? n.fallback}
-                  onChange={(e) => setField(n.key, e.target.value)}
+                  onChange={(e) => setField(n.key, cleanInt(e.target.value))}
                   className="w-24 px-3 py-1.5 rounded-lg border border-slate-200"
                 />
               </div>
