@@ -195,6 +195,44 @@ class CreditPaidThenReturnedTests(unittest.TestCase):
         _, points = self.customer()
         self.assertEqual(0, points)
 
+    def test_payments_settle_a_door_shortfall_before_a_newer_credit_debt(self):
+        door = self.door_sale()  # the older debt: 40 short at the door
+        sid, door_total = self.deliver_short(door, 40.0)
+        credit = self.credit_sale(qty=1)  # the newer debt
+        credit_total = float(credit["total_amount"])
+        self.pay(40.0 + 20)  # settles the shortfall and 20 of the credit debt
+        cash_refunds_before = self.figures()["cash_refunds"]
+        r = self.c.post(f"/api/sales/{sid}/refund", headers=self.h)
+        self.assertEqual(200, r.status_code, r.text)
+        # the shortfall was fully paid: everything the drawer took (collection + 40) comes back
+        self.assertAlmostEqual(0.0, float(r.json()["refund_debt_cancelled"]), places=2)
+        self.assertAlmostEqual(self.figures()["cash_refunds"] - cash_refunds_before, door_total, places=2)
+        debt, _ = self.customer()
+        self.assertAlmostEqual(credit_total - 20, debt, places=2)
+
+    def test_two_returns_on_one_door_sale_cancel_the_shortfall_then_pay_cash(self):
+        sale = self.door_sale()
+        sid, total = self.deliver_short(sale, 30.0)
+        item = sale["items"][0]
+        cash_refunds_before = self.figures()["cash_refunds"]
+        # first half: cancels the shortfall as far as it goes
+        r = self.c.post(f"/api/sales/{sid}/returns", headers=self.h,
+                        json={"items": [{"sale_item_id": item["id"], "quantity": 1}]})
+        self.assertEqual(200, r.status_code, r.text)
+        first = r.json()
+        first_debt = min(float(first["refund_amount"]), 30.0)
+        self.assertAlmostEqual(first_debt, float(first["debt_part"]), places=2)
+        # second half: nothing left to cancel, all cash from the remitted collection
+        r = self.c.post(f"/api/sales/{sid}/returns", headers=self.h,
+                        json={"items": [{"sale_item_id": item["id"], "quantity": 1}]})
+        self.assertEqual(200, r.status_code, r.text)
+        second = r.json()
+        self.assertAlmostEqual(0.0, float(second["debt_part"]), places=2)
+        expected_cash_back = (float(first["refund_amount"]) - first_debt) + float(second["refund_amount"])
+        self.assertAlmostEqual(self.figures()["cash_refunds"] - cash_refunds_before, expected_cash_back, places=2)
+        debt, _ = self.customer()
+        self.assertAlmostEqual(30.0 - first_debt, debt, places=2)
+
     def door_sale(self):
         r = self.c.post("/api/sales", headers=self.h, json={"branch_id": 1, "payment_method": "cash", "amount_paid": 0,
                                                             "order_type": "delivery", "driver_id": self.driver_id,
