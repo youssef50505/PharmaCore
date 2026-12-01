@@ -34,7 +34,7 @@ export const BarcodeStudioPage: React.FC = () => {
       const qs = new URLSearchParams({ search: term, limit: '20' });
       apiRequest<MedicineItem[]>(`/api/medicines?${qs.toString()}`, { signal: ctl.signal })
         .then((list) => { setPickerResults(Array.isArray(list) ? list : []); setSearchedTerm(term); })
-        .catch((e: any) => { if (e?.name !== 'AbortError') notify(e?.message || 'Could not search medicines', 'error'); });
+        .catch((e: any) => { if (e?.name !== 'AbortError') notify(e?.message || (lang === 'ar' ? 'تعذر البحث عن الأدوية' : 'Could not search medicines'), 'error'); });
     }, 300);
     return () => { clearTimeout(timer); ctl.abort(); };
   }, [pickerQuery]);

@@ -112,4 +112,34 @@ describe('BarcodeStudioPage', () => {
     await user.type(picker, 'pan');
     expect(await screen.findByText(/لا توجد نتائج مطابقة/)).toBeInTheDocument();
   });
+
+  it('never shows an English-only error in the Arabic UI when the search fails', async () => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/medicines')) return Promise.reject(new Error());
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><BarcodeStudioPage /></AppProvider>);
+    const user = userEvent.setup();
+    const picker = await screen.findByPlaceholderText(/ابحث بالاسم أو الكود/);
+    await user.type(picker, 'pan');
+    // network-down path: the shared client already speaks Arabic; the page's own last-resort fallback does too
+    expect(await screen.findByText(/مشكلة في الاتصال بالسيرفر|تعذر البحث عن الأدوية/)).toBeInTheDocument();
+    expect(screen.queryByText(/Could not search medicines/)).not.toBeInTheDocument();
+  });
+
+  it('does not look anything up when Enter is pressed in the picker with an empty scan field', async () => {
+    const fetchMock = setup();
+    const user = userEvent.setup();
+    const picker = await screen.findByPlaceholderText(/ابحث بالاسم أو الكود/);
+    await user.type(picker, 'pan');
+    await screen.findByRole('button', { name: /بنادول/ });
+    await user.type(picker, '{Enter}');
+    const lookupCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/api/medicines/barcode/'));
+    expect(lookupCalls).toEqual([]);
+    expect(screen.queryByText(/No medicine found/)).not.toBeInTheDocument();
+  });
 });
