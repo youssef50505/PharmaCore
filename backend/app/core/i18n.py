@@ -285,11 +285,17 @@ EXACT: dict[str, str] = {
     "Payment amount must be at least 0.01 EGP.": "مبلغ الدفعة لازم يكون 0.01 جنيه على الأقل.",
     "This supplier has no outstanding balance to pay.": "المورد ده مفيش عليه رصيد مستحق للسداد.",
     "This purchase order belongs to a different supplier.": "أمر الشراء ده تابع لمورد تاني.",
+    # finance page: one language per response (these used to carry both, or a raw machine token)
+    "This branch is deactivated and takes no new expenses.": "هذا الفرع موقوف. مينفعش تتسجل عليه مصروفات جديدة.",
+    "This month is not over yet. Close it after its last day.": "الشهر ده لسه ما خلصش. اقفله بعد آخر يوم فيه.",
+    "month_not_finished": "الشهر ده لسه ما خلصش.",
+    "Your account is not linked to a branch.": "حسابك مش مربوط بفرع.",
 }
 
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
 # filled from the match groups in order). Day names are re-mapped to Arabic.
 PATTERNS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"^Cash expense is above the approval limit \(([\d.]+) EGP\)\. Send it as a shift cash-out request for the owner to approve\.$"), "المصروف النقدي أعلى من حد الموافقة ({0} جنيه). سجّله كطلب سحب من الدرج ليوافق عليه المالك."),
     (re.compile(r"^(\S+) belongs to another branch\.$"), "{0} تابع لفرع تاني."),
     (re.compile(r"^(\S+) cannot be responsible for the drawer\.$"), "{0} مش ممكن يكون مسؤول عن الدرج."),
     (re.compile(r"^(\S+) is already in another open shift\.$"), "{0} موجود في شفت مفتوح تاني."),

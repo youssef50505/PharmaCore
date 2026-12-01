@@ -209,7 +209,7 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
     if not br:
         raise ApiError(404, "branch_not_found", "Branch not found")
     if not br.is_active and payload.branch_id != keep_branch_id:
-        raise ApiError(400, "branch_inactive", "هذا الفرع موقوف. مينفعش تتسجل عليه مصروفات جديدة. (Branch is deactivated.)")
+        raise ApiError(400, "branch_inactive", "This branch is deactivated and takes no new expenses.")
     if payload.expense_date and payload.expense_date > clock.today() + timedelta(days=1):
         raise ApiError(400, "expense_date_future", "Expense date is in the future")
 
@@ -235,7 +235,7 @@ def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exc
     if already + money_round(D(payload.amount)) > limit:
         raise ApiError(
             403, "expense_cash_over_limit",
-            f"المصروف النقدي أعلى من حد الموافقة ({limit:.2f} جنيه). سجّله كطلب سحب من الدرج ليوافق عليه المالك. (Cash above the approval limit: send it as a shift cash-out request.)",
+            f"Cash expense is above the approval limit ({limit:.2f} EGP). Send it as a shift cash-out request for the owner to approve.",
         )
 
 
