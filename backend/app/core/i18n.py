@@ -33,6 +33,20 @@ _AR_DAY_NAMES = {
 # trailing period where the router omits one). tests/test_error_i18n.py scans the
 # covered routers and fails when a static detail is missing here.
 EXACT: dict[str, str] = {
+    "No image.": "مفيش صورة للصنف ده.",
+    "Invalid image data.": "بيانات الصورة غير صالحة.",
+    "Medicine not found.": "الدواء غير موجود.",
+    "Image must be JPEG, PNG or WebP.": "الصورة لازم تكون JPEG أو PNG أو WebP.",
+    "Image is larger than 100 KB after resizing.": "الصورة أكبر من 100 كيلوبايت بعد التصغير.",
+    "No medicine found matching this barcode.": "مفيش دواء بالباركود ده.",
+    "CSV file exceeds 5 MB limit.": "ملف CSV أكبر من 5 ميجابايت.",
+    "CSV must be UTF-8 encoded.": "ملف CSV لازم يكون بترميز UTF-8.",
+    "CSV must have the columns barcode and name_en in its first row.": "ملف CSV لازم يبدأ بصف عناوين فيه العمودين barcode و name_en.",
+    "A medicine with this barcode already exists.": "في دواء بنفس الباركود موجود بالفعل.",
+    "Another medicine already uses this barcode.": "في دواء تاني بيستخدم الباركود ده.",
+    "Expiry date must be after manufacture date.": "تاريخ الانتهاء لازم يكون بعد تاريخ الإنتاج.",
+    "Supplier not found.": "المورد غير موجود.",
+    "This medicine is inactive. Reactivate it before adding a batch.": "الدواء ده موقوف. شغّله الأول قبل ما تضيف تشغيلة.",
     "Concurrent stock change detected: insufficient non-expired batch quantity.":
         "المخزون اتغيّر في نفس اللحظة والكمية الصالحة ما بقتش كفاية. جرب تاني.",
     "Another request changed this at the same time (duplicate or already used). Refresh and try again.":
@@ -214,6 +228,11 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^(.+): This medicine is not sold by tablet\.$"), "{0}: الدواء ده ما بيتباعش بالحبة."),
     (re.compile(r"^(.+): This medicine is not sold by strip\.$"), "{0}: الدواء ده ما بيتباعش بالشريط."),
     (re.compile(r"^(.+): Unknown unit\.$"), "{0}: وحدة البيع غير معروفة."),
+    (re.compile(r"^Duplicate barcode (.+) in CSV rows (\d+) and (\d+)\.$"), "الباركود {0} مكرر في صفوف CSV {1} و {2}."),
+    (re.compile(r"^Invalid numeric value in CSV row (\d+)\.$"), "قيمة رقمية غير صالحة في صف CSV رقم {0}."),
+    (re.compile(r"^Negative price or stock not allowed in CSV row (\d+)\.$"), "السعر أو المخزون لا يمكن أن يكون سالب في صف CSV رقم {0}."),
+    (re.compile(r"^Price is too large in CSV row (\d+)\.$"), "السعر كبير جدا في صف CSV رقم {0}."),
+    (re.compile(r"^Batch '(.+)' already exists for this medicine at this branch\.$"), "التشغيلة '{0}' موجودة بالفعل لنفس الدواء في الفرع ده."),
     (re.compile(r"^Medicine #(\d+) not found\.$"), "الدواء رقم {0} مش موجود."),
 ]
 
