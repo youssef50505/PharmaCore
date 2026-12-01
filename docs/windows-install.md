@@ -14,7 +14,7 @@
 ## الترقية
 - التطبيق بيعمل **نسخة احتياطية تلقائية قبل أي ترقية** لقاعدة البيانات. لو النسخة الاحتياطية فشلت الترقية بتتوقف والبيانات زي ما هي.
 - بيانات الصيدلية بتفضل موجودة لما تعمل إلغاء تثبيت.
-- للرجوع لنسخة أقدم: ثبّت الإصدار القديم، وبعدين استرجع النسخة الاحتياطية اللي اتعملت قبل الترقية (الإعدادات > النسخ الاحتياطي).
+- للرجوع لنسخة أقدم خطوة بخطوة: [docs/reinstall-old-version.md](reinstall-old-version.md) (عربي + English).
 
 ## English summary
-Download the installer from the Releases page, run it, finish the first-run wizard. The build is currently **unsigned**, so Windows SmartScreen may warn: choose More info, then Run anyway, and verify the SHA-256 from the release notes. Before every database upgrade the app writes a backup and stops if the backup fails; uninstalling keeps pharmacy data. To roll back, install the older version and restore the pre-upgrade backup.
+Download the installer from the Releases page, run it, finish the first-run wizard. The build is currently **unsigned**, so Windows SmartScreen may warn: choose More info, then Run anyway, and verify the SHA-256 from the release notes. Before every database upgrade the app writes a backup and stops if the backup fails; uninstalling keeps pharmacy data. To roll back step by step, see [docs/reinstall-old-version.md](reinstall-old-version.md).
