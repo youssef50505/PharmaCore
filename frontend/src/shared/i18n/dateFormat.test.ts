@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDate, formatDateTime, formatHoursMin, formatTime } from '@/shared/i18n/dateFormat';
+import { formatDate, formatDateTime, formatHoursMin, formatMonth, formatTime } from '@/shared/i18n/dateFormat';
 
 describe('dateFormat', () => {
   const d = new Date(2026, 10, 25, 14, 5);
@@ -14,6 +14,18 @@ describe('dateFormat', () => {
     expect(formatDate(null, 'ar')).toBe('-');
     expect(formatTime('nope', 'en')).toBe('-');
     expect(formatDateTime('', 'en')).toBe('-');
+  });
+});
+
+describe('formatMonth', () => {
+  it('shows a YYYY-MM month as a named localized month', () => {
+    expect(formatMonth('2026-11', 'en')).toBe('November 2026');
+    expect(formatMonth('2026-11', 'ar')).toContain('نوفمبر');
+    expect(formatMonth('2026-11', 'ar')).not.toMatch(/[0-9]/);
+  });
+  it('passes through anything that is not a YYYY-MM month', () => {
+    expect(formatMonth('junk', 'en')).toBe('junk');
+    expect(formatMonth(null, 'ar')).toBe('-');
   });
 });
 

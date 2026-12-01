@@ -30,6 +30,12 @@ export function formatDateTime(v: string | number | Date | null | undefined, lan
     : `${formatDate(d, lang)} ${formatTime(d, lang)}`;
 }
 
+/** A bare YYYY-MM month shown as "November 2026" / "نوفمبر ٢٠٢٦". Anything not YYYY-MM comes back as-is. */
+export function formatMonth(v: string | null | undefined, lang: Lang = 'en'): string {
+  if (!v || !/^\d{4}-\d{2}$/.test(v)) return v || '-';
+  return new Date(`${v}-01T00:00:00`).toLocaleDateString(loc(lang), { year: 'numeric', month: 'long' });
+}
+
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const toArabicDigits = (s: string) => s.replace(/\d/g, (d) => ARABIC_DIGITS[Number(d)]);
 

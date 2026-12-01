@@ -183,7 +183,7 @@ describe('LedgerPage', () => {
     setup();
     await screen.findByText('Cash');
     await userEvent.click(screen.getByRole('tab', { name: 'Month close' }));
-    expect(await screen.findByText('2026-10')).toBeInTheDocument();
+    expect(await screen.findByText('October 2026')).toBeInTheDocument();
     const prompt = vi.spyOn(window, 'prompt').mockReturnValue('  ');
     await userEvent.click(screen.getByRole('button', { name: 'Reopen' }));
     expect(await screen.findByText('Give a reason for reopening the month.')).toBeInTheDocument();
@@ -246,10 +246,10 @@ describe('LedgerPage', () => {
     setup();
     await screen.findByText('Cash');
     await userEvent.click(screen.getByRole('tab', { name: 'Month close' }));
-    await screen.findByText('2026-10');
+    await screen.findByText('October 2026');
     const prompt = vi.spyOn(window, 'prompt').mockReturnValue('posted in error');
     await userEvent.click(screen.getByRole('button', { name: 'Reopen' }));
-    expect(await screen.findByText('Month 2026-10 reopened.')).toBeInTheDocument();
+    expect(await screen.findByText('Month October 2026 reopened.')).toBeInTheDocument();
     prompt.mockRestore();
   });
 
@@ -257,10 +257,10 @@ describe('LedgerPage', () => {
     setup();
     await screen.findByText('Cash');
     await userEvent.click(screen.getByRole('tab', { name: 'Month close' }));
-    await screen.findByText('2026-10');
+    await screen.findByText('October 2026');
     const prompt = vi.spyOn(window, 'prompt').mockReturnValue('');
-    await userEvent.click(screen.getByRole('button', { name: /^Close \d{4}-\d{2}$/ }));
-    expect(await screen.findByText(/^Month \d{4}-\d{2} closed\.$/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^Close \w+ \d{4}$/ }));
+    expect(await screen.findByText(/^Month \w+ \d{4} closed\.$/)).toBeInTheDocument();
     prompt.mockRestore();
   });
 
@@ -272,5 +272,49 @@ describe('LedgerPage', () => {
     const cells = Array.from(row.querySelectorAll('td'));
     expect(cells[1].className).toContain('text-end');
     expect(cells[2].className).toContain('text-end');
+  });
+
+  it('shows the journal date localized in the Arabic UI', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup();
+    await screen.findByText('الخزنة');
+    await userEvent.click(screen.getByRole('tab', { name: 'قيود اليومية' }));
+    const memo = await screen.findByText(/Sales \(cash\) x3/);
+    const card = memo.closest('div.rounded-2xl')!;
+    expect(card.textContent).not.toContain('2026-11-02');
+    expect(card.textContent).toContain('٠٢');
+  });
+
+  it('shows a closed month as a named Arabic month', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup();
+    await screen.findByText('الخزنة');
+    await userEvent.click(screen.getByRole('tab', { name: 'قفل الشهور' }));
+    expect(await screen.findByText(/أكتوبر ٢٠٢٦/)).toBeInTheDocument();
+    expect(screen.queryByText('2026-10')).toBeNull();
+  });
+
+  it('accepts Arabic-Indic digits in the opening balances and refuses unparseable text', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/ledger/opening-balances') && init?.method === 'PUT') { bodies.push(JSON.parse(init.body)); return Promise.resolve(json(200, { recorded: true })); }
+      if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
+      if (url.includes('/api/ledger/trial-balance')) return Promise.resolve(json(200, TB));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><LedgerPage /></AppProvider>);
+    await userEvent.click(await screen.findByRole('tab', { name: 'الأرصدة الافتتاحية' }));
+    const cash = await screen.findByLabelText('النقدية');
+    fireEvent.change(cash, { target: { value: 'ابجد' } });
+    fireEvent.submit(cash.closest('form')!);
+    expect(await screen.findByText('المبالغ لازم تكون صفر أو أكتر.')).toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+    fireEvent.change(cash, { target: { value: '٥٠٠٫٢٥' } });
+    fireEvent.submit(cash.closest('form')!);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ cash: 500.25, bank: 0 });
+    expect(await screen.findByText(/تم حفظ الأرصدة الافتتاحية/)).toBeInTheDocument();
   });
 });
