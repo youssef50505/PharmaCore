@@ -2,6 +2,7 @@
 receipt (stock lands on its shelves), or the source cancels and the units go back. The older one-step transfer in
 `branch_service.create_stock_transfer` is unchanged."""
 from sqlalchemy import func, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
@@ -28,17 +29,14 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
             func.lower(BatchRecall.batch_number) == (line.batch_number or "").strip().lower(),
         ).first()
     status = "recalled" if recall else "active"
-    dest = (
-        db.query(MedicineBatch)
-        .filter(
-            MedicineBatch.medicine_id == medicine_id,
-            MedicineBatch.branch_id == branch_id,
-            MedicineBatch.batch_number == line.batch_number,
-            MedicineBatch.expiry_date == line.expiry_date,
-            MedicineBatch.status == status,  # never pour stock into a disposed or returned batch
-        )
-        .first()
+    same_lot = (
+        MedicineBatch.medicine_id == medicine_id,
+        MedicineBatch.branch_id == branch_id,
+        MedicineBatch.batch_number == line.batch_number,
+        MedicineBatch.expiry_date == line.expiry_date,
+        MedicineBatch.status == status,  # never pour stock into a disposed or returned batch
     )
+    dest = db.query(MedicineBatch).filter(*same_lot).first()
     if dest:
         # add in SQL, not on the object: a stale read here (another worker's sale or receipt committed between
         # this transaction's read and its write) would otherwise overwrite that stock with an absolute number
@@ -50,7 +48,15 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
             purchase_price=line.purchase_price, selling_price=line.selling_price, status=status,
         )
         db.add(dest)
-        db.flush()
+        try:
+            with db.begin_nested():  # savepoint: losing this race must not sink the whole receive
+                db.flush()
+        except IntegrityError:
+            # another worker received the same lot first (the unique active-lot index fired): pour into that row.
+            # The block means their transaction committed, so the row is visible to a fresh read now.
+            db.expunge(dest)  # the pending insert stays queued otherwise and re-fails at commit
+            dest = db.query(MedicineBatch).filter(*same_lot).one()
+            db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(quantity=MedicineBatch.quantity + qty))
     if recall:
         item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall.id, BatchRecallItem.batch_id == dest.id).first()
         if item:

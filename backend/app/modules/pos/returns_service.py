@@ -177,13 +177,14 @@ def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) ->
         if closed is not None and closed.close_action == "keep":
             recall = closed
     status = "recalled" if recall else "active"
+    same_lot = (
+        MedicineBatch.medicine_id == rb.medicine_id, MedicineBatch.branch_id == rb.branch_id,
+        MedicineBatch.batch_number == rb.batch_number, MedicineBatch.expiry_date == rb.expiry_date,
+        MedicineBatch.status == status,  # never pour stock into the closed batch itself
+    )
     target = (
         db.query(MedicineBatch)
-        .filter(
-            MedicineBatch.medicine_id == rb.medicine_id, MedicineBatch.branch_id == rb.branch_id,
-            MedicineBatch.batch_number == rb.batch_number, MedicineBatch.expiry_date == rb.expiry_date,
-            MedicineBatch.status == status,  # never pour stock into the closed batch itself
-        )
+        .filter(*same_lot)
         .with_for_update()
         .populate_existing()  # the caller computes absolute quantity/loose_units from this read
         .first()
@@ -197,7 +198,14 @@ def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) ->
             purchase_price=rb.purchase_price, selling_price=rb.selling_price, status=status,
         )
         db.add(target)
-        db.flush()
+        try:
+            with db.begin_nested():  # savepoint: losing this race must not sink the whole return
+                db.flush()
+        except IntegrityError:
+            # another worker opened the same sibling lot first (the unique active-lot index fired) and committed:
+            # take that row, locked and fresh, so the caller's absolute restore builds on the final values
+            db.expunge(target)  # the pending insert stays queued otherwise and re-fails at commit
+            target = db.query(MedicineBatch).filter(*same_lot).with_for_update().populate_existing().one()
     if recall:
         item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall.id, BatchRecallItem.batch_id == target.id).first()
         if item is None:
@@ -570,7 +578,21 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         for med, batch, unit, qty, price, tpb in plan:
             if batch.id is None:
                 db.add(batch)
-                db.flush()
+                try:
+                    with db.begin_nested():  # savepoint: losing this race must not sink the whole return
+                        db.flush()
+                except IntegrityError:
+                    # a concurrent return opened the same lot first (the unique active-lot index fired) and
+                    # committed: restore into that row, locked and fresh, instead of failing the return
+                    number, expiry = batch.batch_number, batch.expiry_date
+                    db.expunge(batch)  # the pending insert stays queued otherwise and re-fails at commit
+                    batch = (
+                        db.query(MedicineBatch)
+                        .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
+                                MedicineBatch.batch_number == number, MedicineBatch.expiry_date == expiry,
+                                MedicineBatch.status == "active")
+                        .with_for_update().populate_existing().one()
+                    )
             if unit == "tablet":
                 restore_tablets(batch, qty, tpb)
             else:
