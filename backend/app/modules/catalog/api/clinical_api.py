@@ -293,6 +293,8 @@ def parse_gs1_endpoint(
     effective_branch_id = _resolve_branch_id(db, current_user, branch_id)
     parsed = parse_gs1_barcode(code)
 
+    # A scanned pack answers to its GTIN-14: match the medicine by its barcode (EAN) or by the
+    # canonical GTIN-14 the catalog import stores in Medicine.gtin, whichever the pack carries.
     candidates = [c for c in (parsed["gtin"], parsed["ean13"], code.strip()) if c]
     med = None
     if candidates:
@@ -300,13 +302,17 @@ def parse_gs1_endpoint(
         rows = (
             db.query(Medicine)
             .options(load_batches)
-            .filter(Medicine.is_active == True, Medicine.barcode.in_(candidates))  # noqa: E712
+            .filter(  # noqa: E712
+                Medicine.is_active == True,
+                or_(Medicine.barcode.in_(candidates), Medicine.gtin.in_(candidates)),
+            )
             .all()
         )
         by_barcode = {r.barcode: r for r in rows}
+        by_gtin = {r.gtin: r for r in rows if r.gtin}
         for c in candidates:
-            if c in by_barcode:
-                med = by_barcode[c]
+            med = by_barcode.get(c) or by_gtin.get(c)
+            if med:
                 break
 
     med_summary = (
