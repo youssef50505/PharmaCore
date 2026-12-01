@@ -94,8 +94,9 @@ class StockReconciliationRandomized(unittest.TestCase):
         # start from whatever is already on the shelf (test order is alphabetical, another test in this
         # class may have left stock): the walk tracks only what its own operations change
         expected = self._actual()
-        sales = {}     # sale_id -> (branch, tablets)
+        sales = {}     # sale_id -> {branch, med, usize, item_id, sold, remaining, refunded, partialed}
         refunded = set()
+        partial_returns = 0
         meds = sorted(self.meds)
 
         def add(branch, med, tablets):
@@ -125,9 +126,12 @@ class StockReconciliationRandomized(unittest.TestCase):
                     "branch_id": branch, "items": [{"medicine_id": med, "quantity": qty, "unit": unit}],
                     "payment_method": "cash", "amount_paid": 100000})
                 self.assertEqual(r.status_code, 200, f"step {step}: {r.text}")
-                sales[r.json()["id"]] = (branch, qty * usize)
+                body = r.json()
+                sales[body["id"]] = {"branch": branch, "med": med, "usize": usize,
+                                     "item_id": body["items"][0]["id"], "sold": qty, "remaining": qty,
+                                     "refunded": False, "partialed": False}
                 add(branch, med, -qty * usize)
-                oplog.append(f"{step}: sale {r.json()['id']} {qty}{unit} med {med} br {branch} (-{qty*usize})")
+                oplog.append(f"{step}: sale {body['id']} {qty}{unit} med {med} br {branch} (-{qty*usize})")
             elif roll < 0.78:  # transfer boxes between the branches, then receive or cancel
                 other = self.branches[1] if branch == self.branches[0] else self.branches[0]
                 have = expected.get((branch, med), 0)
@@ -149,17 +153,32 @@ class StockReconciliationRandomized(unittest.TestCase):
                     self.assertEqual(r2.status_code, 200, f"step {step}: {r2.text}")
                     add(branch, med, qty * tpb)
                     oplog.append(f"{step}: transfer {tid} cancel {qty}b med {med} {branch}->{other}")
-            elif roll < 0.90:  # full-refund a random past sale
-                open_sales = [s for s in sales if s not in refunded]
+            elif roll < 0.86:  # full-refund a random past sale that saw no partial returns
+                open_sales = [s for s in sales if not sales[s]["refunded"] and not sales[s]["partialed"]]
                 if not open_sales:
                     continue
                 sid = rng.choice(open_sales)
                 r = self.c.post(f"/api/sales/{sid}/refund", headers=self.h)
                 self.assertEqual(r.status_code, 200, f"step {step}: {r.text}")
                 refunded.add(sid)
-                br, tabs = sales[sid]
-                add(br, self._sale_med(sid), tabs)
-                oplog.append(f"{step}: refund sale {sid} (+{tabs}) med {self._sale_med(sid)} br {br}")
+                sales[sid]["refunded"] = True
+                add(sales[sid]["branch"], sales[sid]["med"], sales[sid]["sold"] * sales[sid]["usize"])
+                oplog.append(f"{step}: refund sale {sid} (+{sales[sid]['sold']*sales[sid]['usize']}) med {sales[sid]['med']} br {sales[sid]['branch']}")
+            elif roll < 0.93:  # partial-return a random slice of a random past sale
+                open_sales = [s for s in sales if not sales[s]["refunded"] and sales[s]["remaining"] > 0]
+                if not open_sales:
+                    continue
+                sid = rng.choice(open_sales)
+                it = sales[sid]
+                qty = rng.randint(1, it["remaining"])
+                r = self.c.post(f"/api/sales/{sid}/returns", headers=self.h,
+                                json={"items": [{"sale_item_id": it["item_id"], "quantity": qty}], "reason": "recon"})
+                self.assertEqual(r.status_code, 200, f"step {step}: {r.text}")
+                it["remaining"] -= qty
+                it["partialed"] = True
+                partial_returns += 1
+                add(it["branch"], it["med"], qty * it["usize"])
+                oplog.append(f"{step}: partial-return sale {sid} {qty}u med {it['med']} br {it['branch']} (+{qty*it['usize']})")
             else:  # dispose one live batch entirely
                 db = SessionLocal()
                 try:
@@ -195,6 +214,7 @@ class StockReconciliationRandomized(unittest.TestCase):
         self._assert_reconciled(expected, "final")
         self.assertGreater(len(sales), 5, "the walk must actually exercise sales")
         self.assertGreater(len(refunded), 1, "the walk must actually exercise refunds")
+        self.assertGreater(partial_returns, 1, "the walk must actually exercise partial returns")
 
     def test_full_refund_after_disposal_lands_in_a_live_sibling(self):
         # sale -> the sold-from batch is disposed -> full refund must not resurrect stock inside the dead row
@@ -233,13 +253,6 @@ class StockReconciliationRandomized(unittest.TestCase):
         finally:
             db.close()
 
-    def _sale_med(self, sid):
-        db = SessionLocal()
-        try:
-            from app.models import SaleItem
-            return db.query(SaleItem).filter(SaleItem.sale_id == sid).first().medicine_id
-        finally:
-            db.close()
 
     def _assert_reconciled(self, expected, step):
         actual = self._actual()
