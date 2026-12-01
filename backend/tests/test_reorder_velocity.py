@@ -17,11 +17,12 @@ _INHERITED = {n: None for n in dir(_Base) if n.startswith("test_")}
 class ReorderVelocityTests(_Base):
     locals().update(_INHERITED)
 
-    def make(self, barcode, stock, min_stock, sold_boxes=0, sold_unit="box", days_ago=5, status="completed"):
+    def make(self, barcode, stock, min_stock, sold_boxes=0, sold_unit="box", days_ago=5, status="completed", strips=1, tablets=1):
         db = SessionLocal()
         try:
             m = Medicine(name_en=barcode, name_ar="دواء", barcode=barcode, category="x", dosage_form="Tablet",
-                         purchase_price=10, selling_price=15, min_stock=min_stock)
+                         purchase_price=10, selling_price=15, min_stock=min_stock,
+                         strips_per_box=strips, tablets_per_strip=tablets)
             db.add(m)
             db.flush()
             db.add(MedicineBatch(medicine_id=m.id, branch_id=self.branch_id, batch_number="V1", expiry_date=clock.today() + timedelta(days=300),
@@ -56,10 +57,28 @@ class ReorderVelocityTests(_Base):
         s = self.suggestion(mid)
         self.assertEqual((s["avg_daily_sales"], s["days_of_cover"], s["suggested_order_qty"]), (0.0, None, 39))
 
-    def test_old_sales_cancelled_and_tablet_lines_do_not_count(self):
+    def test_old_and_cancelled_sales_do_not_count(self):
         old = self.make("VEL-OLD", stock=0, min_stock=3, sold_boxes=300, days_ago=60)
         refunded = self.make("VEL-REF", stock=0, min_stock=3, sold_boxes=300, status="refunded")
-        tabs = self.make("VEL-TAB", stock=0, min_stock=3, sold_boxes=300, sold_unit="tablet")
-        for mid in (old, refunded, tabs):
+        for mid in (old, refunded):
             self.assertEqual(self.suggestion(mid)["avg_daily_sales"], 0.0)
             self.assertEqual(self.suggestion(mid)["suggested_order_qty"], 10)
+
+    def test_strip_and_tablet_sales_count_as_a_share_of_a_box(self):
+        # 3 strips x 10 tablets = 30 tablets a box; 900 tablets sold in the window = 30 boxes = 1 a day
+        mid = self.make("VEL-STRIP", stock=2, min_stock=5, sold_boxes=900, sold_unit="tablet", strips=3, tablets=10)
+        s = self.suggestion(mid)
+        self.assertEqual(s["avg_daily_sales"], 1.0)
+        self.assertEqual(s["days_of_cover"], 2.0)
+        self.assertEqual(s["suggested_order_qty"], 28)  # 1 x 30 days - 2 in stock; the old rule gives 10
+
+    def test_boxes_and_strips_of_one_medicine_add_up(self):
+        mid = self.make("VEL-MIX", stock=0, min_stock=3, sold_boxes=30, strips=3, tablets=10)  # 30 boxes
+        db = SessionLocal()
+        try:
+            sale = db.query(Sale).filter(Sale.invoice_number == "V-VEL-MIX").first()
+            db.add(SaleItem(sale_id=sale.id, medicine_id=mid, medicine_name_en="x", quantity=150, unit="tablet", unit_price=1, line_total=0))
+            db.commit()  # 150 tablets = 5 more boxes
+        finally:
+            db.close()
+        self.assertEqual(self.suggestion(mid)["avg_daily_sales"], round(35 / 30, 2))
