@@ -28,6 +28,11 @@ PUBLIC = {
     # (checked by test_bootstrap_is_locked_once_a_user_exists below)
     ("GET", "/api/setup/state"),
     ("POST", "/api/setup/bootstrap"),
+    # first-run restore: open only while the database has no users; every route answers 409 afterwards
+    # (covered by the setup-restore tests)
+    ("GET", "/api/setup/backups"),
+    ("POST", "/api/setup/restore-upload"),
+    ("POST", "/api/setup/restore/{filename}"),
 }
 # open on purpose, but only for reading, never for changing data
 PUBLIC_PREFIXES_GET = ("/api/medicines/{medicine_id}/image",)
