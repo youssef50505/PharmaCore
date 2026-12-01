@@ -65,7 +65,7 @@ def create_recall(db: Session, current_user: User, payload) -> dict:
             db.add(BatchRecallItem(recall_id=recall.id, batch_id=b.id, branch_id=b.branch_id, quantity=b.quantity))
             b.status = "recalled"
         log_audit(db, "BATCH_RECALL_OPENED", "recall", str(recall.id),
-                  f"{med.name_en} lot {number}: {len(batches)} batches, {sum(b.quantity for b in batches)} units quarantined", user=current_user)
+                  f"{med.name_en} lot {number}: {len(batches)} batches, {_units_text(sum(b.quantity for b in batches), sum(b.loose_units or 0 for b in batches))} quarantined", user=current_user)
         db.commit()
         db.refresh(recall)
         return _head(recall)
@@ -117,6 +117,11 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
     return out
 
 
+def _units_text(boxes: int, loose: int) -> str:
+    # loose tablets of opened boxes are stock too; a box-only count reads as "0 units" for a loose-only batch
+    return f"{boxes} units" + (f" + {loose} loose tablets" if loose else "")
+
+
 def close_recall(db: Session, current_user: User, recall_id: int, action: str) -> dict:
     with WRITE_LOCK:
         r = db.query(BatchRecall).options(joinedload(BatchRecall.items), joinedload(BatchRecall.medicine)).filter(BatchRecall.id == recall_id).with_for_update(of=BatchRecall).first()
@@ -127,6 +132,7 @@ def close_recall(db: Session, current_user: User, recall_id: int, action: str) -
         chain_wide = is_owner(current_user) or has_role(current_user, "admin")
         scope = None if chain_wide else current_user.branch_id  # a branch user acts on their own branch only
         released = 0
+        released_loose = 0
         if action == "release":
             for i in r.items:
                 if scope is not None and i.branch_id != scope:
@@ -135,6 +141,7 @@ def close_recall(db: Session, current_user: User, recall_id: int, action: str) -
                 if b and b.status == "recalled":  # a batch already returned or disposed in the meantime is left as it is
                     b.status = "active"
                     released += b.quantity
+                    released_loose += b.loose_units or 0
         db.flush()  # the sessions run without autoflush: the remaining check must see the flips above
         remaining = False
         if scope is not None:
@@ -144,12 +151,13 @@ def close_recall(db: Session, current_user: User, recall_id: int, action: str) -
             )
         if scope is None or not remaining:
             r.status, r.close_action, r.closed_by, r.closed_at = "closed", action, current_user.id, local_now()
-            log_audit(db, "BATCH_RECALL_CLOSED", "recall", str(r.id), f"{action}, {released} units released", user=current_user)
+            log_audit(db, "BATCH_RECALL_CLOSED", "recall", str(r.id), f"{action}, {_units_text(released, released_loose)} released", user=current_user)
         else:  # the branch's part is done but other branches are still quarantined: the recall stays open
             log_audit(db, "BATCH_RECALL_CLOSED", "recall", str(r.id),
-                      f"{action}, branch {scope}: {released} units released; other branches still quarantined", user=current_user)
+                      f"{action}, branch {scope}: {_units_text(released, released_loose)} released; other branches still quarantined", user=current_user)
         db.commit()
         out = _head(r)
         out["units_released"] = released
+        out["units_released_loose"] = released_loose
         out["closed"] = r.status == "closed"
         return out
