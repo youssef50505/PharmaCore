@@ -324,6 +324,8 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                 raise ApiError(400, "po_receive_exceeds_remaining", f"Cannot receive {rec.quantity_received} units; only {remaining} remaining on order.")
             if rec.expiry_date <= today:
                 raise ApiError(400, "batch_expired", "Cannot receive an already-expired medicine batch.")
+            if rec.manufacture_date and rec.manufacture_date > today:
+                raise ApiError(400, "batch_dates_invalid", "Manufacture date cannot be in the future.")
             if rec.manufacture_date and rec.expiry_date <= rec.manufacture_date:
                 raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
             bn = rec.batch_number.strip()
