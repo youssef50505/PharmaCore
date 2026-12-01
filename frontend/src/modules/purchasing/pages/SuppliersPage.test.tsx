@@ -30,12 +30,12 @@ function jsonResponse(status: number, body: unknown) {
   });
 }
 
-function mockFetch() {
+function mockFetch(suppliers: unknown[] = [{ id: 7, name_en: 'Ibnsina', name_ar: 'ابن سينا' }]) {
   const fn = vi.fn((url: string) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(jsonResponse(200, ADMIN_USER));
     if (url.includes('/api/branches')) return Promise.resolve(jsonResponse(200, BRANCHES));
     if (url.includes('/api/notifications')) return Promise.resolve(jsonResponse(200, []));
-    if (url.includes('/api/suppliers')) return Promise.resolve(jsonResponse(200, [{ id: 7, name_en: 'Ibnsina', name_ar: 'ابن سينا' }]));
+    if (url.includes('/api/suppliers')) return Promise.resolve(jsonResponse(200, suppliers));
     if (url.includes('/api/purchases')) return Promise.resolve(jsonResponse(200, []));
     if (url.includes('/api/medicines')) return Promise.resolve(jsonResponse(200, []));
     return Promise.resolve(jsonResponse(200, []));
@@ -85,8 +85,69 @@ describe('SuppliersPage active suppliers KPI', () => {
         <SuppliersPage />
       </AppProvider>
     );
+  });
+});
+
+describe('SuppliersPage localization and empty states', () => {
+  const setup = async (lang: 'en' | 'ar', suppliers?: unknown[]) => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', lang);
+    localStorage.setItem('pharmacore_token', 'tok');
+    mockFetch(suppliers);
+    render(
+      <AppProvider>
+        <SuppliersPage />
+      </AppProvider>
+    );
+  };
+
+  it('shows an empty state for purchase orders instead of a blank page', async () => {
+    await setup('en');
+    expect(await screen.findByText('No purchase orders yet')).toBeInTheDocument();
+  });
+
+  it('labels the Arabic name field in English instead of leaving Arabic text in the English form', async () => {
+    await setup('en');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /New Supplier/i }));
+    expect(await screen.findByLabelText('Arabic Name')).toBeInTheDocument();
+  });
+
+  it('shows an empty state for suppliers in Arabic', async () => {
+    await setup('ar', []);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /الموردون والمديونيات/ }));
+    expect(await screen.findByText('لا يوجد موردون بعد')).toBeInTheDocument();
+  });
+});
+
+describe('SuppliersPage purchase order form reset', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
+    localStorage.setItem('pharmacore_token', 'tok');
+    mockFetch();
+  });
+
+  it('opens a blank form each time instead of keeping the previous order lines and notes', async () => {
+    const user = userEvent.setup();
+    render(
+      <AppProvider>
+        <SuppliersPage />
+      </AppProvider>
+    );
     const label = await screen.findByText('Active Suppliers');
     const value = label.nextElementSibling as HTMLElement;
     expect(value.textContent).toBe('1');
+
+    await user.click(await screen.findByRole('button', { name: /New Purchase Order/i }));
+    await user.type(await screen.findByLabelText('Order Notes'), 'urgent');
+    await user.click(screen.getByRole('button', { name: '+ Add another item' }));
+    expect(screen.getAllByLabelText('Quantity')).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await user.click(screen.getByRole('button', { name: /New Purchase Order/i }));
+    expect(await screen.findByLabelText('Order Notes')).toHaveValue('');
+    expect(screen.getAllByLabelText('Quantity')).toHaveLength(1);
   });
 });

@@ -37,13 +37,13 @@ export const ExpirationsPage: React.FC = () => {
   const handleAction = (batchId: number, action: 'dispose' | 'return_supplier') => {
     const msg =
       action === 'dispose'
-        ? 'Confirm disposing this batch? Quantity will be set to 0 and logged as loss.'
-        : 'Confirm returning this batch to supplier? Supplier balance will be credited.';
+        ? pick('Confirm disposing this batch? Quantity will be set to 0 and logged as loss.', 'تأكيد إعدام التشغيلة دي؟ الكمية هتبقى صفر وهتتسجل كخسارة.')
+        : pick('Confirm returning this batch to supplier? Supplier balance will be credited.', 'تأكيد إرجاع التشغيلة دي للمورد؟ رصيد المورد هيتزود.');
     if (!confirm(msg)) return;
     return guard(async () => {
       try {
         await apiRequest(`/api/expirations/${batchId}/action?action=${action}`, { method: 'POST' });
-        notify(action === 'dispose' ? 'Batch marked disposed' : 'Batch returned to supplier');
+        notify(action === 'dispose' ? pick('Batch marked disposed', 'تم إعدام التشغيلة') : pick('Batch returned to supplier', 'تم إرجاع التشغيلة للمورد'));
         load();
       } catch (err: any) {
         notify(err.message, 'error');

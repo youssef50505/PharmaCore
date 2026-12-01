@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { parseMoney } from '@/shared/lib/countInput';
 import { X } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
@@ -35,7 +36,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
   const pay = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
-      const v = Number(amount);
+      const v = parseMoney(amount) ?? 0;
       if (!(v > 0)) { notify(pick('Type the amount received.', 'اكتب المبلغ المستلم.'), 'error'); return; }
       if (v > owed + 0.005) { notify(pick('That is more than the customer owes.', 'المبلغ أكبر من مديونية العميل.'), 'error'); return; }
       const branch = selectedBranchId ?? user?.branch_id;
@@ -89,7 +90,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
             )}
             {canPay && owed > 0 && (
               <form onSubmit={pay} className="grid gap-2 grid-cols-2 md:grid-cols-4 items-end border-t border-slate-100 pt-3">
-                <label className="text-xs text-slate-600">{pick('Amount received', 'المبلغ المستلم')}<input type="number" min={0} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={inp} /></label>
+                <label className="text-xs text-slate-600">{pick('Amount received', 'المبلغ المستلم')}<input type="text" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className={inp} /></label>
                 <label className="text-xs text-slate-600">{pick('Method', 'الطريقة')}
                   <select value={method} onChange={(e) => setMethod(e.target.value)} className={inp}>
                     <option value="cash">{pick('Cash', 'كاش')}</option><option value="card">{pick('Card', 'كارت')}</option><option value="instapay">{pick('InstaPay', 'إنستا باي')}</option><option value="wallet">{pick('Wallet', 'محفظة')}</option>

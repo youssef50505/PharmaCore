@@ -90,10 +90,16 @@ class SupplierPaymentIn(_Base):
     supplier_id: int
     purchase_order_id: Optional[int] = None
     amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
-    payment_method: str = "bank_transfer"
+    payment_method: str = Field(default="bank_transfer", max_length=40)
     reference_no: str = ""
     notes: str = ""
     branch_id: Optional[int] = None  # which branch's drawer a cash payment comes out of; default: the payer's branch
+
+    @field_validator("payment_method", mode="after")
+    @classmethod
+    def _normalize_method(cls, v):
+        # "CASH" or " cash " must still be cash: the drawer and the ledger compare against the exact lowercase value
+        return v.strip().lower() or "bank_transfer"
 
 
 class ExpenseCreate(_Base):
