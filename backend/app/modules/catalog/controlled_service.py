@@ -64,7 +64,10 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
     q = db.query(StockMovement).filter(StockMovement.medicine_id.in_(meds))
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
-    if not in_own_branch(current_user, None) and current_user.branch_id is not None:
+    if not in_own_branch(current_user, None):
+        # everyone but the owner sees his own branch only; an account tied to no branch sees nothing (never every branch)
+        if current_user.branch_id is None:
+            return {"total": 0, "entries": []}
         q = q.filter(StockMovement.branch_id == current_user.branch_id)
     # The running balance is a window sum over the whole history of each (medicine, branch); the date filter, the
     # count and the page are applied on top of it in SQL so only one page of rows is ever loaded.
