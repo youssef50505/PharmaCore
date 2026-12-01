@@ -32,6 +32,14 @@ class SupplierUpdate(_Base):
     tax_id: Optional[str] = Field(default=None, max_length=60)
     payment_terms: Optional[str] = Field(default=None, max_length=80)
 
+    @field_validator("*", mode="before")
+    @classmethod
+    def _no_explicit_null(cls, v):
+        """A field is either left out (unchanged) or sent with a value: null would blank a required column."""
+        if v is None:
+            raise ValueError("null is not allowed; leave the field out to keep it")
+        return v
+
     @field_validator("name_en", "name_ar", mode="after")
     @classmethod
     def _trim_names(cls, v):
