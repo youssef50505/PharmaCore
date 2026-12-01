@@ -47,4 +47,26 @@ describe('AdvancesPage', () => {
     const post = calls.find((c) => c.url.endsWith('/api/advances') && c.init?.method === 'POST')!;
     expect(JSON.parse(String(post.init!.body))).toMatchObject({ user_id: 5, amount: 600, installments: 2 });
   });
+
+  it('accepts Arabic-Indic digits and refuses a fractional or too-large installment count', async () => {
+    const user = userEvent.setup();
+    render(<AppProvider><AdvancesPage /></AppProvider>);
+    await screen.findByTestId('advance-card');
+    await user.selectOptions(screen.getByLabelText('Employee'), '5');
+    await user.type(screen.getByLabelText('Amount'), '٦٠٠٫٥');
+    const inst = screen.getByLabelText('Installments');
+    await user.clear(inst);
+    await user.type(inst, '٣');
+    expect(screen.getByRole('button', { name: /Record advance/i })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: /Record advance/i }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/api/advances') && c.init?.method === 'POST')).toBe(true));
+    const post = calls.find((c) => c.url.endsWith('/api/advances') && c.init?.method === 'POST')!;
+    expect(JSON.parse(String(post.init!.body))).toMatchObject({ amount: 600.5, installments: 3 });
+    await user.clear(inst);
+    await user.type(inst, '2.5');
+    expect(screen.getByRole('button', { name: /Record advance/i })).toBeDisabled();
+    await user.clear(inst);
+    await user.type(inst, '61');
+    expect(screen.getByRole('button', { name: /Record advance/i })).toBeDisabled();
+  });
 });

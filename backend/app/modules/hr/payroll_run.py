@@ -42,9 +42,14 @@ def run_status(db: Session, month: str) -> dict:
                      "paid": bool(p), "paid_amount": money_float(D(str(p.amount))) if p else None,
                      "paid_at": p.paid_at.isoformat() if p and p.paid_at else None})
     due = [x for x in emps if not x["paid"] and x["net_pay"] > 0]
+    # unpaid employees with nothing to pay (installments >= pay + bonus): never hidden, so the month is not read as finished.
+    # Listing them pays nothing and picks no way to carry the excess; that is the owner's decision (issue 447).
+    no_pay = [{"user_id": x["user_id"], "name_en": x["name_en"], "name_ar": x["name_ar"], "net_pay": x["net_pay"]}
+              for x in emps if not x["paid"] and x["net_pay"] <= 0]
     return {"month": month, "employees": emps, "total_net": money_float(sum((D(str(x["net_pay"])) for x in emps), D(0))),
             "total_paid": money_float(sum((D(str(x["paid_amount"])) for x in emps if x["paid"]), D(0))),
-            "unpaid_count": len(due), "unpaid_total": money_float(sum((D(str(x["net_pay"])) for x in due), D(0)))}
+            "unpaid_count": len(due), "unpaid_total": money_float(sum((D(str(x["net_pay"])) for x in due), D(0))),
+            "no_pay_count": len(no_pay), "no_pay_employees": no_pay}
 
 
 def run_payroll(db: Session, user: User, month: str, payment_method: str, branch_fallback: Optional[int]) -> dict:
