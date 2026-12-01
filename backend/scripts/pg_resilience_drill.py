@@ -169,6 +169,37 @@ def restart_drill(a) -> None:
                     return
                 time.sleep(1)
 
+    READS = ["/api/dashboard/summary", "/api/kpi/owner", "/api/finance/summary", "/api/medicines?limit=50",
+             "/api/sales?limit=20", "/api/customers?limit=20", "/api/inventory/overview?batch_limit=20"]
+    reads = {"ok": 0, "refused_503": 0, "bad5xx": 0, "conn0": 0, "other": 0}
+
+    def reader(i: int):
+        t = plt.Api(f"http://127.0.0.1:{API_PORT}")
+        t.token = api.token
+        k = i
+        while time.time() < deadline:
+            status, body = t.call("GET", READS[k % len(READS)])
+            k += 1
+            with lock:
+                if status == 200:
+                    reads["ok"] += 1
+                elif status == 503:
+                    reads["refused_503"] += 1
+                elif status == 0:
+                    reads["conn0"] += 1
+                elif status >= 500:
+                    reads["bad5xx"] += 1
+                    if len(samples) < 5:
+                        samples.append(f"GET {READS[(k - 1) % len(READS)]} {status} {str(body)[:160]}")
+                    rid = body.get("request_id") if isinstance(body, dict) else None
+                    if rid:
+                        bad_rids.append(rid)
+                else:
+                    reads["other"] += 1
+                    if len(samples) < 5:
+                        samples.append(f"GET {READS[(k - 1) % len(READS)]} {status} {str(body)[:160]}")
+            time.sleep(0.05)
+
     outage: list[tuple[float, float]] = []
 
     def chaos():
@@ -189,6 +220,7 @@ def restart_drill(a) -> None:
             outage.append((t0, recovered if recovered is not None else -1.0))
 
     ts = [threading.Thread(target=terminal, args=(i,)) for i in range(a.terminals)]
+    ts += [threading.Thread(target=reader, args=(i,)) for i in range(a.readers)]
     ch = threading.Thread(target=chaos)
     t_start = time.time()
     [t.start() for t in ts]
@@ -200,6 +232,9 @@ def restart_drill(a) -> None:
     print(f"soak: {elapsed:.0f}s, {a.terminals} terminals, {stats}, {stats['ok'] / elapsed:.1f} sales/s")
     for i, (t0, rec) in enumerate(outage, 1):
         print(f"restart #{i}: /api/health 200 again {rec:.1f}s after docker restart began")
+    if a.readers:
+        print(f"readers: {a.readers} threads over {len(READS)} read endpoints, {reads}")
+        check("reads: only 200 or 503 while the database was away", reads["bad5xx"] == 0 and reads["conn0"] == 0 and reads["other"] == 0 and reads["ok"] > 0, f"{reads}; {samples}")
     check("engine process survived every restart", proc.poll() is None)
     check("health returned 200 after every restart without restarting the engine", len(outage) == a.restarts and all(r >= 0 for _, r in outage))
     check("no bare 5xx or dropped connection while the database was away", stats["bad5xx"] == 0 and stats["conn0"] == 0, f"{stats['bad5xx']} x 5xx, {stats['conn0']} x conn; {samples}")
@@ -257,6 +292,7 @@ def main() -> int:
     ap.add_argument("--soak-seconds", type=int, default=120)
     ap.add_argument("--terminals", type=int, default=10)
     ap.add_argument("--restarts", type=int, default=1)
+    ap.add_argument("--readers", type=int, default=0, help="extra threads reading dashboards, KPIs, finance, lists during the soak")
     ap.add_argument("--delay", type=float, default=12.0, help="late-start: seconds the engine runs before the database returns")
     a = ap.parse_args()
     (restart_drill if a.mode == "restart" else late_start_drill)(a)
