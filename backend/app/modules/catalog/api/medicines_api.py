@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models import User
 from app.schemas import BatchCreate, MedicineCreate, MedicineUpdate
+from app.core.access import require_page_roles
 from app.core.security import get_current_user, require_roles
 from app.modules.catalog import medicines_service
 
@@ -67,7 +68,9 @@ def lookup_medicine_by_barcode(
     barcode: str,
     branch_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(_READ_ROLES)),
+    # The Studio page's own lookup: the owner's page:barcodes deny must close it too,
+    # not just hide the menu entry (same class as the suppliers gate fix #529).
+    current_user: User = Depends(require_page_roles("barcodes", _READ_ROLES)),
 ):
     return medicines_service.lookup_medicine_by_barcode(db, current_user, barcode, branch_id)
 
