@@ -33,6 +33,12 @@ export function formatDateTime(v: string | number | Date | null | undefined, lan
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const toArabicDigits = (s: string) => s.replace(/\d/g, (d) => ARABIC_DIGITS[Number(d)]);
 
+/** A report month key ("2026-11") in the UI digit style: Arabic-Indic digits in the Arabic UI. */
+export function formatMonthKey(month: string, lang: Lang = 'en'): string {
+  // isolated left-to-right so the year stays before the month inside RTL text
+  return lang === 'ar' ? `\u2066${toArabicDigits(month)}\u2069` : month;
+}
+
 /** Worked time as "7h 05m" / "٧س ٠٥د". Rounds to whole minutes first, so 1.9999 hours is "2h 00m", never "1h 60m". */
 export function formatHoursMin(hours: number | null | undefined, lang: Lang = 'en'): string {
   const totalMinutes = Math.max(0, Math.round(Number(hours || 0) * 60));
