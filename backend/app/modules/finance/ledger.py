@@ -15,10 +15,10 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, OpeningBalance, PurchaseOrder, SupplierCreditNote, SupplierPayment
+from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, OpeningBalance, PurchaseOrder, Shift, SupplierCreditNote, SupplierPayment
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.purchasing.purchases_service import po_received_value
-from app.shared.services import D, money_float
+from app.shared.services import D, money_float, money_round
 
 ACCOUNTS = {
     "1000": ("Cash", "الخزنة", "asset"),
@@ -31,6 +31,7 @@ ACCOUNTS = {
     "2100": ("VAT payable", "ضريبة القيمة المضافة المستحقة", "liability"),
     "3000": ("Owner equity (opening balance)", "حقوق الملكية (رصيد افتتاحي)", "equity"),
     "4000": ("Sales", "المبيعات", "income"),
+    "4700": ("Cash drawer overage", "زيادة الصندوق", "income"),
     "4900": ("Sales returns", "مرتجعات المبيعات", "income"),
     "5000": ("Cost of goods sold", "تكلفة البضاعة المباعة", "expense"),
     "6100": ("Salaries", "المرتبات", "expense"),
@@ -38,6 +39,7 @@ ACCOUNTS = {
     "6300": ("Utilities", "المرافق", "expense"),
     "6400": ("Marketing", "التسويق", "expense"),
     "6500": ("Maintenance", "الصيانة", "expense"),
+    "6600": ("Cash drawer shortage", "عجز الصندوق", "expense"),
     "6900": ("Other expenses", "مصروفات أخرى", "expense"),
 }
 EXPENSE_ACCOUNT = {"salaries": "6100", "rent": "6200", "utilities": "6300", "marketing": "6400", "maintenance": "6500"}
@@ -168,6 +170,22 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
         a = _dec(e.amount)
         out.append(_entry(e.expense_date, "expenses", f"Expense #{e.id} {e.category}",
                           [(EXPENSE_ACCOUNT.get(e.category, "6900"), a, ZERO), (money_account(e.payment_method), ZERO, a)]))
+
+    # a closed shift's drawer variance reconciles the book cash with what was counted: a shortage is an
+    # expense against cash, an overage is income. Only closed shifts post (an open one's figures still move);
+    # a reopened shift is open again, so its stored difference posts nothing until it is closed once more.
+    vq = db.query(Shift).filter(Shift.status == "closed", Shift.closed_at >= lo, Shift.closed_at < hi,
+                                Shift.difference.isnot(None), Shift.difference != 0)
+    if branch_id:
+        vq = vq.filter(Shift.branch_id == branch_id)
+    for sh in vq.all():
+        v = money_round(D(sh.difference))
+        if abs(v) < Decimal("0.005"):
+            continue
+        a = abs(v)
+        out.append(_entry(sh.closed_at.date(), "shift_variance", f"Shift #{sh.id} drawer {'shortage' if v < 0 else 'overage'}",
+                          [("6600", a, ZERO), ("1000", ZERO, a)] if v < 0 else
+                          [("1000", a, ZERO), ("4700", ZERO, a)]))
 
     entries = [e for e in out if e]
     entries.sort(key=lambda e: (e["date"], e["source"], e["memo"]))
