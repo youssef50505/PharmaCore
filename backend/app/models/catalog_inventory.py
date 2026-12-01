@@ -115,6 +115,10 @@ class MedicineBatch(Base):
     __table_args__ = (
         CheckConstraint("quantity >= 0", name="ck_batch_quantity_non_negative"),
         Index("ix_batches_branch_status_expiry", "branch_id", "status", "expiry_date"),
+        # One active batch number per medicine and branch: the duplicate guard in the service is check-then-insert,
+        # so two terminals adding the same batch at once could both pass it and double the stock.
+        Index("uq_batch_active_number", "medicine_id", "branch_id", "batch_number", unique=True,
+              postgresql_where=text("status = 'active'"), sqlite_where=text("status = 'active'")),
     )
 
     id = Column(Integer, primary_key=True, index=True)

@@ -7,10 +7,12 @@ from datetime import timedelta
 from typing import Optional
 
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core import clock
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok
+from app.core.concurrency import advisory_write_lock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.models import Branch, Medicine, MedicineBatch, MedicineImage, StockMovement, Supplier, User
@@ -200,6 +202,11 @@ def ensure_csv_import_size(size: int) -> None:
 
 
 def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
+    with advisory_write_lock(db, MEDICINES_WRITE_LOCK_KEY):
+        return _import_medicines_csv_locked(db, current_user, data)
+
+
+def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes) -> dict:
     try:
         raw = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -298,7 +305,15 @@ def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
     return {"created": created, "updated": updated, "reactivated": reactivated}
 
 
+MEDICINES_WRITE_LOCK_KEY = 0x4D454449  # "MEDI": serializes medicine and batch creation across workers
+
+
 def create_medicine(db: Session, current_user: User, payload: MedicineCreate) -> dict:
+    with advisory_write_lock(db, MEDICINES_WRITE_LOCK_KEY):
+        return _create_medicine_locked(db, current_user, payload)
+
+
+def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCreate) -> dict:
     if db.query(Medicine).filter(Medicine.barcode == payload.barcode.strip()).first():
         raise ApiError(400, "medicine_barcode_taken", "A medicine with this barcode already exists.")
     if payload.manufacture_date and payload.expiry_date and payload.expiry_date <= payload.manufacture_date:
@@ -366,7 +381,11 @@ def create_medicine(db: Session, current_user: User, payload: MedicineCreate) ->
         )
 
     log_audit(db, "MEDICINE_CREATED", "medicine", str(med.id), f"Added {med.name_en} ({med.barcode})", user=current_user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:  # the barcode index is the real guard: two terminals, one winner
+        db.rollback()
+        raise ApiError(400, "medicine_barcode_taken", "A medicine with this barcode already exists.") from exc
     db.refresh(med)
     return serialize_medicine(med)
 
@@ -419,6 +438,13 @@ def deactivate_medicine(db: Session, current_user: User, medicine_id: int, if_ma
 
 
 def add_medicine_batch(db: Session, current_user: User, payload: BatchCreate) -> dict:
+    # Two terminals adding the same batch at once both passed the duplicate check and the stock was counted twice.
+    # The lock serializes the check-then-insert; the partial unique index on active batches is the backstop.
+    with advisory_write_lock(db, MEDICINES_WRITE_LOCK_KEY):
+        return _add_medicine_batch_locked(db, current_user, payload)
+
+
+def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCreate) -> dict:
     med = db.query(Medicine).filter(Medicine.id == payload.medicine_id).first()
     if not med:
         raise ApiError(404, "medicine_not_found", "Medicine not found.")
@@ -466,7 +492,11 @@ def add_medicine_batch(db: Session, current_user: User, payload: BatchCreate) ->
         )
     )
     log_audit(db, "BATCH_ADDED", "batch", str(batch.id), f"Batch {batch.batch_number} (+{payload.quantity}) for {med.name_en}", user=current_user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ApiError(400, "batch_duplicate", f"Batch '{payload.batch_number}' already exists for this medicine at this branch.") from exc
     return {"id": batch.id, "batch_number": batch.batch_number, "quantity": batch.quantity}
 
 
