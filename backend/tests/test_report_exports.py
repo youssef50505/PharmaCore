@@ -78,10 +78,10 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(r.status_code, 200)
             ws = load_workbook(io.BytesIO(r.content)).active
             heads = [c.value for c in ws[1]]
-            self.assertEqual(len(heads), 6)
+            self.assertEqual(len(heads), 7)  # profit hidden, net-of-returns still shown
             self.assertFalse(any("Profit" in str(h) or "الربح" in str(h) for h in heads))
         r = self.get("admin", "/api/reports/export?report_type=sales&fmt=xlsx")
-        self.assertEqual(len(next(iter(load_workbook(io.BytesIO(r.content)).active.iter_rows(max_row=1)))), 7)
+        self.assertEqual(len(next(iter(load_workbook(io.BytesIO(r.content)).active.iter_rows(max_row=1)))), 8)
 
     def test_negative_numbers_stay_numeric_and_formulas_are_escaped(self):
         data = build_excel_report("t", ["a", "b"], [["-5.50", "=SUM(A1)"]], money_cols=[0])
