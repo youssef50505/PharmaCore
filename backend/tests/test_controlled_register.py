@@ -96,6 +96,17 @@ class ControlledRegisterTests(_Base):
         e = self.call("admin", "GET", f"/api/controlled/register?medicine_id={med}").json()["entries"][1]
         self.assertEqual(e["patient_national_id"], NID)
 
+    def test_register_date_edges(self):
+        med, sale = self.controlled_med("CTL-DT")
+        base = f"/api/controlled/register?medicine_id={med}"
+        far = self.call("admin", "GET", base + "&date_to=9999-12-31")
+        self.assertEqual(far.status_code, 200, far.text)
+        self.assertGreater(far.json()["total"], 0)
+        bad = self.call("admin", "GET", base + "&date_from=2026-12-02&date_to=2026-12-01")
+        self.assertEqual((bad.status_code, bad.json()["code"]), (400, "date_range_invalid"))
+        same = self.call("admin", "GET", base + "&date_from=2026-12-01&date_to=2026-12-01")
+        self.assertEqual(same.status_code, 200)
+
     def test_register_ignores_medicines_that_are_not_controlled(self):
         plain, _ = self.controlled_med("CTL-NONE", cls="")
         r = self.call("admin", "GET", f"/api/controlled/register?medicine_id={plain}")
