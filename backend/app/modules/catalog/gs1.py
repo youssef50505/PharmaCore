@@ -16,7 +16,7 @@ from app.shared.search import normalize_digits
 
 _FNC1 = "\x1d"
 _AIM_PREFIX_RE = re.compile(r"^(?:\]d[0-9]|\]C1|\]c1)")
-_PAREN_AI_RE = re.compile(r"\((\d{2,4})\)([^\x1d()]*)")
+_PAREN_AI_RE = re.compile(r"\(([0-9]{2,4})\)([^\x1d()]*)")
 
 # GS1 General Specifications fixed-length Application Identifiers (data length excluding the 2-digit AI).
 _FIXED_LENGTH_AIS: dict[str, int] = {
@@ -46,7 +46,7 @@ _VARIABLE_AIS: dict[str, int] = {
 
 def _parse_gs1_expiry(yymmdd: str) -> Optional[date]:
     """Convert GS1 YYMMDD string to a date. DD=='00' maps to the last day of that month."""
-    if not re.fullmatch(r"\d{6}", yymmdd):
+    if not re.fullmatch(r"[0-9]{6}", yymmdd):
         return None
     yy = int(yymmdd[0:2])
     mm = int(yymmdd[2:4])
@@ -66,7 +66,7 @@ def _looks_like_raw_gs1(body: str, had_prefix: bool) -> bool:
     """Distinguish raw unparenthesized GS1 streams from plain EAN-13/UPC barcodes."""
     if had_prefix or _FNC1 in body:
         return True
-    if re.match(r"^01\d{14}", body):
+    if re.match(r"^01[0-9]{14}", body):
         rest = body[16:]
         if not rest:
             return True
@@ -176,7 +176,7 @@ def parse_gs1_barcode(raw: str) -> dict:
         }
 
     gtin_raw = re.sub(r"\s+", "", fields.get("01", ""))
-    gtin = gtin_raw[:14] if re.fullmatch(r"\d{14}", gtin_raw[:14]) else ""
+    gtin = gtin_raw[:14] if re.fullmatch(r"[0-9]{14}", gtin_raw[:14]) else ""
     ean13 = gtin[1:] if len(gtin) == 14 and gtin.startswith("0") else ""
 
     exp_obj = _parse_gs1_expiry(fields.get("17", "")[:6])
