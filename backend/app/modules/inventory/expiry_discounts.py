@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.permissions import can_see_cost
 from app.core.security import in_own_branch
-from app.models import MedicineBatch, User
+from app.models import Medicine, MedicineBatch, User
 from app.modules.inventory.stock_service import VELOCITY_DAYS, _daily_sales, batch_sell_price
 from app.shared.services import D, money_float, money_round
 
@@ -33,7 +33,9 @@ def suggestions(db: Session, current_user: User, days: int, branch_id: Optional[
     cutoff = today + timedelta(days=days)
     q = (
         db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine))
-        .filter(MedicineBatch.status == "active", MedicineBatch.quantity > 0, MedicineBatch.expiry_date > today)
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .filter(MedicineBatch.status == "active", MedicineBatch.quantity > 0, MedicineBatch.expiry_date > today,
+                Medicine.is_active == True)  # noqa: E712  (a deleted medicine is not offered a discount)
     )
     if branch_id:
         q = q.filter(MedicineBatch.branch_id == branch_id)
