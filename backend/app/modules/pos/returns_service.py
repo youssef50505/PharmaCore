@@ -182,6 +182,8 @@ def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) ->
             MedicineBatch.batch_number == rb.batch_number, MedicineBatch.expiry_date == rb.expiry_date,
             MedicineBatch.status == status,  # never pour stock into the closed batch itself
         )
+        .with_for_update()
+        .populate_existing()  # the caller computes absolute quantity/loose_units from this read
         .first()
     )
     if target is None:
@@ -199,7 +201,8 @@ def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) ->
         if item is None:
             db.add(BatchRecallItem(recall_id=recall.id, batch_id=target.id, branch_id=target.branch_id, quantity=qty))
         else:
-            item.quantity += qty
+            # SQL-side add: a concurrent return into the same quarantine row must not be overwritten with a stale absolute number
+            db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(quantity=BatchRecallItem.quantity + qty))
     return target
 
 
@@ -208,7 +211,9 @@ def _put_sale_item_back(db: Session, it, qty: int) -> Optional[int]:
     Returns the batch that actually received the units, so the refund movement names the right row."""
     if not it.batch_id:
         return None
-    rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).first()
+    # lock + repopulate: restore_tablets computes the absolute quantity/loose_units from this read, so a
+    # concurrent sale or receipt committed since the transaction's snapshot must be seen, not overwritten
+    rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).with_for_update().populate_existing().first()
     if rb is None:
         return None
     target = rb if rb.status not in ("disposed", "returned") else _receiving_batch_for_closed_lot(db, rb, qty)
@@ -465,7 +470,8 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
 
             batch = None
             if line.batch_id:
-                batch = db.query(MedicineBatch).filter(MedicineBatch.id == line.batch_id).first()
+                # locked + repopulated: the write below restores absolute quantity/loose_units from this read
+                batch = db.query(MedicineBatch).filter(MedicineBatch.id == line.batch_id).with_for_update().populate_existing().first()
                 if not batch or batch.medicine_id != med.id or batch.branch_id != branch_id:
                     raise ApiError(400, "batch_mismatch", f"That batch does not belong to {med.name_en} in this branch.")
                 if batch.status in ("disposed", "returned"):
@@ -484,6 +490,8 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     db.query(MedicineBatch)
                     .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id, MedicineBatch.status == "active")
                     .order_by(MedicineBatch.expiry_date.desc())
+                    .with_for_update()
+                    .populate_existing()  # the write below restores absolute quantity/loose_units from this read
                     .first()
                 )
                 if not batch:

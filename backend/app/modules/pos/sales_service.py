@@ -688,7 +688,9 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
         )
         for it in sale.items:
             if it.batch_id and (it.unit or "box") == "tablet":
-                rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).first()
+                # locked + repopulated: restore_tablets computes absolute quantity/loose_units from this read,
+                # so a concurrent sale or receipt committed since the snapshot must not be overwritten
+                rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).with_for_update().populate_existing().first()
                 rm = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
                 if rb and rm:
                     restore_tablets(rb, it.quantity, tablets_per_box(rm))
