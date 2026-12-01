@@ -78,7 +78,7 @@ describe('ShiftsPage close summary', () => {
     const { fireEvent } = await import('@testing-library/react');
     render(<AppProvider><ShiftsPage /></AppProvider>);
     await waitFor(() => screen.getByText('Close the shift'));
-    const input = document.querySelectorAll('input[type=number]')[document.querySelectorAll('input[type=number]').length - 1] as HTMLInputElement;
+    const input = document.querySelectorAll('input[inputmode=decimal]')[document.querySelectorAll('input[inputmode=decimal]').length - 1] as HTMLInputElement;
     fireEvent.change(input, { target: { value: '0' } });
     fireEvent.click(screen.getByRole('button', { name: 'Close shift' }));
     await waitFor(() => expect(screen.getByTestId('close-summary').textContent).toMatch(/Mona/));
@@ -186,5 +186,20 @@ describe('ShiftsPage double submit', () => {
     fireEvent.click(btn);
     await waitFor(() => expect(calls(fn, '/api/shifts/open')).toBe(1));
     expect(calls(fn, '/api/shifts/open')).toBe(1);
+  });
+});
+
+describe('ShiftsPage Arabic-Indic digits', () => {
+  it('opens the shift with the Arabic-typed opening cash and ignores unparseable text', async () => {
+    const fn = setup('shift_manager', { close_shift: true, view_staff: false });
+    const btn = await screen.findByRole('button', { name: /فتح الشفت|Open shift/i });
+    const input = document.querySelector('input[inputmode="decimal"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '٧٥٠' } });
+    fireEvent.change(input, { target: { value: 'abc' } });
+    expect(input.value).toBe('٧٥٠');
+    fireEvent.click(btn);
+    await waitFor(() => expect(calls(fn, '/api/shifts/open')).toBe(1));
+    const body = JSON.parse(String(fn.mock.calls.find((c) => String(c[0]).includes('/api/shifts/open'))?.[1]?.body));
+    expect(body.opening_cash).toBe(750);
   });
 });

@@ -393,3 +393,4 @@ class MovementCustomerIndexTests(unittest.TestCase):
         sal = {i["name"]: i["column_names"] for i in insp.get_indexes("sales")}
         self.assertEqual(mov["ix_stock_movements_reference"], ["reference_type", "reference_id", "created_at"])
         self.assertEqual(sal["ix_sales_customer_created"], ["customer_id", "created_at"])
+        self.assertEqual(mov["ix_stock_movements_ledger"], ["branch_id", "medicine_id", "created_at", "movement_type", "quantity_change"])

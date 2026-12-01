@@ -10,15 +10,18 @@ const res = (s: number, b: unknown) => new Response(JSON.stringify(b), { status:
 const HEAD = { id: 4, medicine_id: 3, medicine_name_en: 'Panadol', medicine_name_ar: 'بنادول', batch_number: 'LOT9', reason: 'Supplier notice', status: 'open', close_action: null, units_quarantined: 12, created_at: '2026-11-30T10:00:00', closed_at: null };
 const DETAIL = { ...HEAD, batches: [{ batch_id: 1, branch_id: 1, branch_name_en: 'Maadi', branch_name_ar: 'المعادي', quantity_at_recall: 12, quantity_now: 12, batch_status: 'recalled' }], sold_from_lot: [{ sale_id: 7, invoice_number: 'INV-7', status: 'completed', sold_at: '2026-11-29T09:00:00', quantity: 2, unit: 'box', customer_name: 'Mona', customer_phone: '0100' }] };
 
-function stub(list: any[] = [HEAD]) {
+const CLOSED = { ...HEAD, id: 5, status: 'closed', close_action: 'keep', closed_at: '2026-11-30T18:00:00' };
+const CLOSED_DETAIL = { ...DETAIL, id: 5, status: 'closed', close_action: 'keep', closed_at: '2026-11-30T18:00:00' };
+
+function stub(list: any[] = [HEAD], detail: any = DETAIL, failRecalls = false) {
   const calls: { url: string; init?: any }[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
     calls.push({ url, init });
     if (url.includes('/api/auth/me')) return Promise.resolve(res(200, user));
-    if (url.includes('/api/recalls/4/close')) return Promise.resolve(res(200, { ...HEAD, status: 'closed' }));
-    if (url.includes('/api/recalls/4')) return Promise.resolve(res(200, DETAIL));
+    if (/\/api\/recalls\/\d+\/close/.test(url)) return Promise.resolve(res(200, { ...detail, status: 'closed' }));
+    if (/\/api\/recalls\/\d+/.test(url)) return Promise.resolve(res(200, detail));
     if (url.includes('/api/recalls') && init?.method === 'POST') return Promise.resolve(res(200, HEAD));
-    if (url.includes('/api/recalls')) return Promise.resolve(res(200, list));
+    if (url.includes('/api/recalls')) return failRecalls ? Promise.reject(new Error('down')) : Promise.resolve(res(200, list));
     if (url.includes('/api/medicines')) return Promise.resolve(res(200, [{ id: 3, name_en: 'Panadol', name_ar: 'بنادول' }]));
     return Promise.resolve(res(200, []));
   }));
@@ -47,6 +50,42 @@ describe('RecallsPage', () => {
   it('shows the empty state', async () => {
     stub([]);
     expect(await screen.findByText('No open recalls.')).toBeInTheDocument();
+  });
+
+  it('closed tab lists closed recalls and their detail offers no close actions', async () => {
+    stub([CLOSED], CLOSED_DETAIL);
+    await userEvent.click(screen.getByRole('tab', { name: 'Closed' }));
+    expect(await screen.findByText('LOT9')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }));
+    expect(await screen.findByText('INV-7')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Release back to sale' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Keep quarantined and close' })).not.toBeInTheDocument();
+  });
+
+  it('closes with keep after a confirm', async () => {
+    const calls = stub();
+    await screen.findByText('LOT9');
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }));
+    await screen.findByText('INV-7');
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Keep quarantined and close' }));
+    await waitFor(() => expect(calls.some((x) => x.url.includes('/close'))).toBe(true));
+    expect(JSON.parse(calls.find((x) => x.url.includes('/close'))!.init.body)).toEqual({ action: 'keep' });
+  });
+
+  it('shows the load error and retries', async () => {
+    stub([HEAD], DETAIL, true);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText('LOT9')).not.toBeInTheDocument();
+  });
+
+  it('renders Arabic labels when the language is Arabic', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    stub();
+    expect(await screen.findByText('سحب التشغيلات')).toBeInTheDocument();
+    expect(await screen.findByText('LOT9')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'مفتوحة' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'سحب التشغيلة' })).toBeInTheDocument();
   });
 
   it('needs a medicine and lot, then opens the recall after a confirm', async () => {

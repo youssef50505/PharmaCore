@@ -80,3 +80,53 @@ in-process TestClient, SQLite WAL, 100,000 medicines, 200,000 batches, 200,000 s
 | POS, 4 cashiers + 1 writer | 86 sales/s, p95 50 ms | 86 sales/s, p95 51 ms | no failures |
 
 The benchmark now also seeds 1M stock movements and 20k customers (database 423 MB). Run to run noise is about 10 percent. Further findings and fixes follow in separate pull requests.
+
+## Delivery queue (page 5)
+
+`GET /api/delivery/queue` builds a full invoice for every open order, so the old code paid about eight queries
+per order on top of the order itself (branch, customer, cashier, insurance claim, payments, controlled
+dispensing, items, return items), plus one for the handovers and one for the event log. A busy branch therefore
+got slower with every delivery it took, on a screen the driver refreshes after each action.
+
+Measured in-process (TestClient) on SQLite, one branch, orders written straight to the database:
+
+| Open orders | Queries before | Queries after | Time before | Time after |
+|---|---|---|---|---|
+| 5 | 40 | 8 | 12 ms | 12 ms |
+| 200, no lines on the invoice | 1405 | 8 | 357 ms | 52 ms |
+| 200, three lines each (600 lines) | 2005 | 10 | 500 ms | 70 ms |
+
+What changed: the queue loads the invoice graph with `joinedload`/`selectinload` up front (without it every order
+lazy-loaded its own branch, customer, cashier, claim, payments, controlled dispensing, items and return items,
+plus a handover query, an event query and a driver query: ten queries per order), sums each order's
+handovers in one grouped query (`SUM` in SQL instead of loading every remittance row into Python), and reads all
+of the orders' delivery events in one query with the driver joined. `GET /api/sales/{id}/delivery` (the history)
+reads its events directly instead of serialising the whole invoice first: 12 queries down to 4.
+
+`backend/tests/test_delivery_queue_perf.py` pins the count (equal at 5 and 200 open orders) and the payload.
+The response shape is unchanged. The queue is still unpaginated: 200 open orders is realistic for a busy branch,
+2,000 is not, and the whole list is what the driver's screen shows.
+
+## Insurance company statement (page 6)
+
+`GET /api/insurance/companies/{id}/statement` read the sale and then the customer of every claim one by one
+(`db.get` per claim), so a company with a year of insured invoices paid two extra reads per line, and each
+received payment lazy-loaded its allocations on top. The longer a pharmacy used the system, the slower the
+statement screen opened.
+
+Measured in-process (TestClient) on SQLite, claims written straight to the database:
+
+| Claims on the statement | Queries before | Queries after | Time before | Time after |
+|---|---|---|---|---|
+| 5 | 11 | 5 | 6 ms | 6 ms |
+| 300 | 306 | 5 | 58 ms | 18 ms |
+| 9 claims + 3 settlements with 9 allocations | 18 | 6 | - | - |
+
+What changed: the claims query carries `joinedload(SaleClaim.sale).joinedload(Sale.customer)` so the invoice
+and the customer of every line arrive in the same query, and the settlements load their allocations with one
+`selectinload`. The response shape and the totals math are unchanged; the per-claim fallback for a missing
+sale is kept.
+
+`backend/tests/test_insurance_statement_perf.py` pins the count (equal at 5 and 300 claims), the settlement
+allocations and the exact line and total figures. The statement is still unpaginated: it is a per-company
+document filtered by date, and a company with 300 claims prints the whole sheet anyway.

@@ -1,6 +1,7 @@
 """Stock transfers that travel: the source branch ships (stock leaves its shelves at once), the destination confirms
 receipt (stock lands on its shelves), or the source cancels and the units go back. The older one-step transfer in
 `branch_service.create_stock_transfer` is unchanged."""
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
@@ -9,14 +10,24 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import log_audit
-from app.models import Branch, MedicineBatch, StockMovement, StockTransfer, StockTransferLine, User
+from app.models import BatchRecall, BatchRecallItem, Branch, Medicine, MedicineBatch, StockMovement, StockTransfer, StockTransferLine, User
 from app.models.base import local_now
+from app.modules.inventory.recall_service import is_recalled
 from app.schemas import StockTransferCreate
 from app.shared.services import allocate_fefo_batches, atomic_deduct_batch, next_sequence_number
 
 
 def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine, qty: int) -> MedicineBatch:
-    """Add `qty` of a shipped batch to a branch: into the matching active batch, or a new one with the same number and expiry."""
+    """Add `qty` of a shipped batch to a branch: into the matching batch, or a new one with the same number and expiry.
+    A lot under an open recall that was shipped before the recall opened lands quarantined ('recalled', and listed on the
+    recall so closing it with 'release' frees it), never as sellable stock."""
+    recall = None
+    if is_recalled(db, medicine_id, line.batch_number):
+        recall = db.query(BatchRecall).filter(
+            BatchRecall.status == "open", BatchRecall.medicine_id == medicine_id,
+            func.lower(BatchRecall.batch_number) == (line.batch_number or "").strip().lower(),
+        ).first()
+    status = "recalled" if recall else "active"
     dest = (
         db.query(MedicineBatch)
         .filter(
@@ -24,20 +35,26 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
             MedicineBatch.branch_id == branch_id,
             MedicineBatch.batch_number == line.batch_number,
             MedicineBatch.expiry_date == line.expiry_date,
-            MedicineBatch.status == "active",  # never pour stock into a disposed or returned batch
+            MedicineBatch.status == status,  # never pour stock into a disposed or returned batch
         )
         .first()
     )
     if dest:
         dest.quantity += qty
-        return dest
-    dest = MedicineBatch(
-        medicine_id=medicine_id, branch_id=branch_id, supplier_id=line.supplier_id, batch_number=line.batch_number,
-        manufacture_date=line.manufacture_date, expiry_date=line.expiry_date, quantity=qty, initial_quantity=qty,
-        purchase_price=line.purchase_price, selling_price=line.selling_price, status="active",
-    )
-    db.add(dest)
-    db.flush()
+    else:
+        dest = MedicineBatch(
+            medicine_id=medicine_id, branch_id=branch_id, supplier_id=line.supplier_id, batch_number=line.batch_number,
+            manufacture_date=line.manufacture_date, expiry_date=line.expiry_date, quantity=qty, initial_quantity=qty,
+            purchase_price=line.purchase_price, selling_price=line.selling_price, status=status,
+        )
+        db.add(dest)
+        db.flush()
+    if recall:
+        item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall.id, BatchRecallItem.batch_id == dest.id).first()
+        if item:
+            item.quantity += qty
+        else:
+            db.add(BatchRecallItem(recall_id=recall.id, batch_id=dest.id, branch_id=branch_id, quantity=qty))
     return dest
 
 
@@ -77,6 +94,8 @@ def ship(db: Session, current_user: User, payload: StockTransferCreate) -> dict:
     if payload.from_branch_id == payload.to_branch_id:
         raise ApiError(400, "transfer_same_branch", "Source and destination branch must be different.")
     require_own_branch(current_user, payload.from_branch_id)  # you can only send from your own branch
+    if not db.query(Medicine).filter(Medicine.id == payload.medicine_id).first():
+        raise ApiError(404, "medicine_not_found", "Medicine not found.")  # not a misleading 'insufficient stock'
     for bid in (payload.from_branch_id, payload.to_branch_id):
         br = db.query(Branch).filter(Branch.id == bid).first()
         if not br:

@@ -10,12 +10,12 @@ from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK
-from app.models import Expense, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, StocktakeLine, StocktakeSession, Supplier, User
+from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, StocktakeLine, StocktakeSession, Supplier, SupplierCreditNote, User
 from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
 from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, money_float, money_round, next_sequence_number, tablets_per_box
 from app.core.errors import ApiError
 from app.modules.inventory import stocktake_approval
 
@@ -23,6 +23,36 @@ from app.modules.inventory import stocktake_approval
 def batch_sell_price(b: MedicineBatch):
     """The batch's own selling price, falling back to the medicine's default."""
     return b.selling_price if b.selling_price is not None else (b.medicine.selling_price if b.medicine else 0)
+
+
+def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: User) -> dict:
+    """Same numbers as `stock_valuation`, aggregated in SQL: the overview used to load every live batch
+    into Python (45k ORM objects, ~1 s at 50k batches) only to sum four numbers."""
+    conditions = [MedicineBatch.status == "active", MedicineBatch.quantity > 0, MedicineBatch.expiry_date > today]
+    if branch_id:
+        conditions.append(MedicineBatch.branch_id == branch_id)
+    units, batches, cost, retail = (
+        db.query(
+            func.coalesce(func.sum(MedicineBatch.quantity), 0),
+            func.count(MedicineBatch.id),
+            func.coalesce(func.sum(MedicineBatch.quantity * MedicineBatch.purchase_price), 0),
+            # the batch's own selling price, else the medicine's default (same rule as batch_sell_price)
+            func.coalesce(func.sum(MedicineBatch.quantity * func.coalesce(MedicineBatch.selling_price, Medicine.selling_price, 0)), 0),
+        )
+        .select_from(MedicineBatch)
+        .outerjoin(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .filter(*conditions)
+        .one()
+    )
+    valuation = {
+        "total_active_units": int(units or 0),
+        "total_batches": int(batches or 0),
+        "retail_value": money_float(D(retail or 0)),
+    }
+    if can_see_profit(user):
+        valuation["cost_value"] = money_float(D(cost or 0))
+        valuation["potential_profit"] = money_float(D(valuation["retail_value"]) - D(valuation["cost_value"]))
+    return valuation
 
 
 def stock_valuation(active_batches: list, user: User) -> dict:
@@ -70,13 +100,17 @@ def _best_fields(q: Optional[dict], qty: int) -> dict:
 
 def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> list:
     """Active medicines at or under their minimum stock, with a suggested order size and its estimated cost."""
-    batch_cond = and_(
-        MedicineBatch.medicine_id == Medicine.id,
-        MedicineBatch.status == "active",
-        MedicineBatch.expiry_date > today,
-        *([MedicineBatch.branch_id == branch_id] if branch_id else []),
+    # One pass over the live batches, grouped per medicine, joined to the catalog. The old shape
+    # (LEFT JOIN + GROUP BY + HAVING) let SQLite drive the join from the batches side when a branch was
+    # selected: 35 s for one branch at 50k batches, versus ~20 ms here.
+    avail_q = (
+        db.query(MedicineBatch.medicine_id.label("medicine_id"), func.sum(MedicineBatch.quantity).label("available"))
+        .filter(MedicineBatch.status == "active", MedicineBatch.expiry_date > today)
     )
-    avail_expr = func.coalesce(func.sum(MedicineBatch.quantity), 0)
+    if branch_id:
+        avail_q = avail_q.filter(MedicineBatch.branch_id == branch_id)
+    avail = avail_q.group_by(MedicineBatch.medicine_id).subquery()
+    avail_expr = func.coalesce(avail.c.available, 0)
     rows = (
         db.query(
             Medicine.id,
@@ -87,24 +121,16 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
             Medicine.purchase_price,
             avail_expr.label("available"),
         )
-        .outerjoin(MedicineBatch, batch_cond)
-        .filter(Medicine.is_active == True)
-        .group_by(
-            Medicine.id,
-            Medicine.name_en,
-            Medicine.name_ar,
-            Medicine.barcode,
-            Medicine.min_stock,
-            Medicine.purchase_price,
-        )
-        .having(avail_expr <= Medicine.min_stock)
+        .outerjoin(avail, avail.c.medicine_id == Medicine.id)
+        .filter(Medicine.is_active == True)  # noqa: E712
+        .filter(avail_expr <= Medicine.min_stock)
         .order_by(Medicine.id.asc())
         .all()
     )
     suggestions = []
     daily = _daily_sales(db, branch_id, today)
     from app.modules.purchasing.supplier_prices_service import best_quotes
-    quotes = best_quotes(db, [r.id for r in rows])  # cheapest supplier quote per medicine, when a price list exists
+    quotes = best_quotes(db, [r.id for r in rows], with_medicine=False)  # cheapest supplier quote per medicine, when a price list exists
     for r in rows:
         available = int(r.available or 0)
         per_day = daily.get(r.id, Decimal("0"))
@@ -218,15 +244,10 @@ def inventory_overview(
     batch_status: str = "all",
 ):
     """Valuation and reorder suggestions always cover every batch; only the `batches` list is paged."""
+    if branch_id is not None and db.query(Branch.id).filter(Branch.id == branch_id).first() is None:
+        raise ApiError(404, "branch_not_found", "Branch not found.")
     today = clock.today()
-    live = (
-        db.query(MedicineBatch)
-        .options(joinedload(MedicineBatch.medicine))
-        .filter(MedicineBatch.status == "active", MedicineBatch.quantity > 0, MedicineBatch.expiry_date > today)
-    )
-    if branch_id:
-        live = live.filter(MedicineBatch.branch_id == branch_id)
-    active_batches = live.all()
+    valuation = valuation_summary(db, branch_id, today, current_user)
 
     base = _batch_filters(db.query(MedicineBatch), today, branch_id, batch_search, batch_status)
     total = base.order_by(None).count()
@@ -244,7 +265,7 @@ def inventory_overview(
             for k in ("best_unit_price", "estimated_cost_best"):
                 sg[k] = None
     return {
-        "valuation": stock_valuation(active_batches, current_user),
+        "valuation": valuation,
         "reorder_suggestions": suggestions,
         "batches": [overview_batch_row(b, today) for b in page],
         "batches_total": total,
@@ -353,7 +374,15 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
         seen.setdefault(i.batch_id, i)
     items = list(seen.values())
     with WRITE_LOCK:
-        found = {b.id: b for b in db.query(MedicineBatch).filter(MedicineBatch.id.in_({i.batch_id for i in items})).all()}
+        # FOR UPDATE on PostgreSQL: without it a sale committed between this read and the write below is
+        # overwritten by the counted number (SQLite serialises writers through WRITE_LOCK already)
+        found = {
+            b.id: b
+            for b in db.query(MedicineBatch)
+            .filter(MedicineBatch.id.in_({i.batch_id for i in items}))
+            .with_for_update()
+            .all()
+        }
         for item in items:  # check everything first so a bad row does not leave a half-applied count
             if item.batch_id not in found:
                 raise ApiError(404, "batch_not_found", f"Batch #{item.batch_id} not found.")
@@ -408,67 +437,120 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
     return {"adjusted_count": len(results), "results": results, "session_id": session.id}
 
 
+def _expiry_bucket_key(expiry_date: date, status: str, today: date) -> str:
+    """One classification rule for both the page rows and the summary, so they can never drift apart.
+    Expiry day itself counts as expired (FEFO stops allocating it the same morning)."""
+    days_left = (expiry_date - today).days
+    if status in ("disposed", "returned"):
+        return "disposed_or_returned"
+    if days_left <= 0 or status == "expired":
+        return "expired"
+    if days_left <= 30:
+        return "critical_30"
+    if days_left <= 90:
+        return "warning_90"
+    return "safe"
+
+
+def _expiry_cost(qty, loose, tpb, price) -> Decimal:
+    """Cost of a batch's remaining stock: whole boxes plus the loose tablets of an opened box
+    (a fraction of a box at the same price per box)."""
+    tpb = max(1, tpb or 1)
+    return (D(qty) + D(loose or 0) / D(tpb)) * D(price)
+
+
+def _batch_cost(b: MedicineBatch) -> Decimal:
+    tpb = tablets_per_box(b.medicine) if b.medicine is not None else 1
+    return _expiry_cost(b.quantity, b.loose_units, tpb, b.purchase_price)
+
+
 def list_expirations(response: Response, branch_id: Optional[int], limit: Optional[int], offset: int, days: Optional[int], db: Session, current_user: User):
+    """Batches with stock, soonest expiry first.
+
+    The page query selects only the columns the page shows (no ORM entities, no per-row lazy
+    loads). `counts` always describe the whole filtered set, not just the requested page."""
     today = clock.today()
-    base_q = db.query(MedicineBatch).filter(MedicineBatch.quantity > 0)
+    # an opened box leaves loose tablets with quantity 0: they still expire, so they stay on the page
+    flt = [or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0)]
     if branch_id:
-        base_q = base_q.filter(MedicineBatch.branch_id == branch_id)
+        flt.append(MedicineBatch.branch_id == branch_id)
     if days is not None:
-        base_q = base_q.filter(MedicineBatch.expiry_date <= today + timedelta(days=days))
+        flt.append(MedicineBatch.expiry_date <= today + timedelta(days=days))
+    base_q = db.query(MedicineBatch).filter(*flt)
 
     total = base_q.count()
     response.headers["X-Total-Count"] = str(total)
 
+    # The summary covers the WHOLE filtered set, like X-Total-Count does. Deriving it from the page
+    # below made the KPI cards shrink to the current slice whenever a caller paginated.
+    counts = {"expired": 0, "critical_30": 0, "warning_90": 0, "safe": 0}
+    expired_value, near_expiry_value = Decimal("0"), Decimal("0")
+    summary_rows = base_q.with_entities(
+        MedicineBatch.expiry_date, MedicineBatch.status, MedicineBatch.quantity, MedicineBatch.loose_units,
+        MedicineBatch.purchase_price, Medicine.strips_per_box, Medicine.tablets_per_strip,
+    ).outerjoin(Medicine, Medicine.id == MedicineBatch.medicine_id).all()
+    for exp_date, b_status, qty, loose, price, spb, tps in summary_rows:
+        key = _expiry_bucket_key(exp_date, b_status, today)
+        if key == "disposed_or_returned":
+            continue
+        counts[key] += 1
+        tpb = max(1, spb or 1) * max(1, tps or 1)
+        row_value = D(money_float(_expiry_cost(qty, loose, tpb, price)))
+        if key == "expired":
+            expired_value += row_value
+        elif key in ("critical_30", "warning_90"):
+            near_expiry_value += row_value
+
     q = (
-        base_q.options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
+        db.query(
+            MedicineBatch.id, MedicineBatch.medicine_id, MedicineBatch.batch_number, MedicineBatch.expiry_date,
+            MedicineBatch.quantity, MedicineBatch.loose_units, MedicineBatch.purchase_price, MedicineBatch.status,
+            Medicine.name_en, Medicine.name_ar, Medicine.barcode, Medicine.strips_per_box, Medicine.tablets_per_strip,
+            Branch.name_en, Branch.name_ar, Supplier.name_en,
+        )
+        .outerjoin(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .outerjoin(Branch, Branch.id == MedicineBatch.branch_id)
+        .outerjoin(Supplier, Supplier.id == MedicineBatch.supplier_id)
+        .filter(*flt)
         .order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc())
     )
     if offset:
         q = q.offset(offset)
     if limit is not None:
         q = q.limit(limit)
-    batches = q.all()
+    rows = q.all()
 
     buckets = {"expired": [], "critical_30": [], "warning_90": [], "safe": [], "disposed_or_returned": []}
-    for b in batches:
-        days_left = (b.expiry_date - today).days
+    for (bid, med_id, batch_no, expiry, qty, loose, price, status,
+         med_en, med_ar, barcode, spb, tps, br_en, br_ar, sup_en) in rows:
+        days_left = (expiry - today).days
+        tpb = max(1, spb or 1) * max(1, tps or 1)
         rec = {
-            "id": b.id,
-            "medicine_id": b.medicine_id,
-            "medicine_name_en": b.medicine.name_en if b.medicine else "",
-            "medicine_name_ar": b.medicine.name_ar if b.medicine else "",
-            "barcode": b.medicine.barcode if b.medicine else "",
-            "branch_name_en": b.branch.name_en if b.branch else "",
-            "branch_name_ar": b.branch.name_ar if b.branch else "",
-            "supplier_name": b.supplier.name_en if b.supplier else "",
-            "batch_number": b.batch_number,
-            "expiry_date": b.expiry_date.isoformat(),
+            "id": bid,
+            "medicine_id": med_id,
+            "medicine_name_en": med_en or "",
+            "medicine_name_ar": med_ar or "",
+            "barcode": barcode or "",
+            "branch_name_en": br_en or "",
+            "branch_name_ar": br_ar or "",
+            "supplier_name": sup_en or "",
+            "batch_number": batch_no,
+            "expiry_date": expiry.isoformat(),
             "days_left": days_left,
-            "quantity": b.quantity,
-            "cost_value": money_float(D(b.quantity) * D(b.purchase_price)),
-            "status": "expired" if (days_left <= 0 and b.status == "active") else b.status,
+            "quantity": qty,
+            "cost_value": money_float(_expiry_cost(qty, loose, tpb, price)),
+            "status": "expired" if (days_left <= 0 and status == "active") else status,
         }
-        if b.status in ("disposed", "returned"):
-            buckets["disposed_or_returned"].append(rec)
-        elif days_left <= 0 or b.status == "expired":
-            buckets["expired"].append(rec)
-        elif days_left <= 30:
-            buckets["critical_30"].append(rec)
-        elif days_left <= 90:
-            buckets["warning_90"].append(rec)
-        else:
-            buckets["safe"].append(rec)
+        buckets[_expiry_bucket_key(expiry, status, today)].append(rec)
 
     return {
         "counts": {
-            "expired": len(buckets["expired"]),
-            "critical_30": len(buckets["critical_30"]),
-            "warning_90": len(buckets["warning_90"]),
-            "safe": len(buckets["safe"]),
-            "expired_value": money_float(sum((D(x["cost_value"]) for x in buckets["expired"]), Decimal("0"))),
-            "near_expiry_value": money_float(
-                sum((D(x["cost_value"]) for x in buckets["critical_30"] + buckets["warning_90"]), Decimal("0"))
-            ),
+            "expired": counts["expired"],
+            "critical_30": counts["critical_30"],
+            "warning_90": counts["warning_90"],
+            "safe": counts["safe"],
+            "expired_value": money_float(expired_value),
+            "near_expiry_value": money_float(near_expiry_value),
         },
         "buckets": buckets,
     }
@@ -482,12 +564,27 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
         if not in_own_branch(current_user, batch.branch_id):
             raise ApiError(404, "batch_not_found", "Batch not found.")  # another branch's stock is not visible to staff
         qty = batch.quantity
-        if qty <= 0:
+        loose = batch.loose_units or 0
+        if qty <= 0 and loose <= 0:
             raise ApiError(400, "batch_empty", "Batch already has zero stock.")
 
-        batch.quantity = 0
-        batch.status = "disposed" if action == "dispose" else "returned"
-        loss_val = money_round(D(qty) * D(batch.purchase_price))
+        loss_val = money_round(_batch_cost(batch))
+        new_status = "disposed" if action == "dispose" else "returned"
+        # Conditional UPDATE: clear exactly the stock read above. Without the process-wide
+        # WRITE_LOCK (PostgreSQL) two concurrent actions could otherwise both book the loss.
+        res = db.execute(
+            update(MedicineBatch)
+            .where(MedicineBatch.id == batch_id, MedicineBatch.quantity == qty, MedicineBatch.loose_units == loose)
+            .values(quantity=0, loose_units=0, status=new_status)
+        )
+        if res.rowcount != 1:
+            db.rollback()
+            raise ApiError(409, "batch_changed", "Batch stock changed while handling it; refresh and retry.")
+        db.refresh(batch)
+
+        sup = None
+        if action == "return_supplier" and batch.supplier_id:
+            sup = db.query(Supplier).filter(Supplier.id == batch.supplier_id).first()
 
         db.add(
             StockMovement(
@@ -497,7 +594,10 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                 movement_type="disposal" if action == "dispose" else "return_supplier",
                 quantity_change=-qty,
                 unit_cost=batch.purchase_price,
-                reason=reason or f"Expired batch {action}",
+                reference_type="SUPPLIER_RETURN" if sup else None,
+                reference_id=sup.id if sup else None,
+                reason=reason or (f"Expired batch {action}" + (f" (+{loose} loose tablets)" if loose else "")),
+
                 user_id=current_user.id,
             )
         )
@@ -513,10 +613,28 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                     recorded_by=current_user.id,
                 )
             )
-        elif action == "return_supplier" and batch.supplier_id:
-            sup = db.query(Supplier).filter(Supplier.id == batch.supplier_id).first()
-            if sup:
-                sup.balance_due = money_float(max(Decimal("0"), D(sup.balance_due) - loss_val))
+        elif sup:
+            # Same money treatment as the supplier-return flow (suppliers_service.return_to_supplier):
+            # the full return value becomes a credit note; only the part covered by the balance we
+            # still owe is applied to it, the rest stays as unapplied credit instead of vanishing.
+            bal = D(sup.balance_due)
+            applied = min(loss_val, bal) if bal > Decimal("0") else Decimal("0")
+            seq_val = next_sequence_number(db, "credit_note", start_at=0)
+            db.add(
+                SupplierCreditNote(
+                    credit_number=f"CN-{clock.today().year}-{seq_val:04d}",
+                    supplier_id=sup.id,
+                    batch_id=batch.id,
+                    purchase_order_id=batch.purchase_order_id,
+                    medicine_id=batch.medicine_id,
+                    quantity=qty,
+                    amount=money_float(loss_val),
+                    applied_amount=money_float(applied),
+                    reason=reason or f"Expired batch {action}",
+                    created_by=current_user.id,
+                )
+            )
+            sup.balance_due = money_float(bal - applied)
 
         log_audit(db, f"BATCH_{action.upper()}", "batch", str(batch.id), f"{action} {qty} units of {batch.batch_number}", user=current_user)
         db.commit()

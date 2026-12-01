@@ -28,7 +28,7 @@ class CustomerInputTests(unittest.TestCase):
             db.close()
         cls.c = TestClient(app)
         cls.h = {}
-        for role, (u, p) in {"admin": ("admin", "admin123"), "assistant": ("assistant", "assist123"), "delivery": ("delivery", "deliver123")}.items():
+        for role, (u, p) in {"admin": ("admin", "admin123"), "assistant": ("assistant", "assist123"), "delivery": ("delivery", "deliver123"), "cashier": ("cashier", "cash123")}.items():
             r = cls.c.post("/api/auth/login", json={"username": u, "password": p})
             cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
@@ -66,6 +66,26 @@ class CustomerInputTests(unittest.TestCase):
         self.assertEqual(self.c.get(f"/api/customers/{cid}/purchases", headers=self.h["delivery"]).status_code, 403)
         self.assertEqual(self.c.get(f"/api/customers/{cid}/purchases", headers=self.h["assistant"]).status_code, 200)
         self.assertEqual(self.c.get("/api/customers/999999/purchases", headers=self.h["admin"]).status_code, 404)
+
+    def test_delivery_cannot_list_customers(self):
+        # The customers page is closed to the delivery role; the list carries phones, debts and totals.
+        r = self.c.get("/api/customers", headers=self.h["delivery"])
+        self.assertEqual((r.status_code, r.json().get("code")), (403, "customer_list_forbidden"), r.text)
+        self.assertEqual(self.c.get("/api/customers", headers=self.h["assistant"]).status_code, 200)
+
+    def test_delivery_cannot_update_customers(self):
+        cid = self.make("01055550010").json()["id"]
+        r = self.c.put(f"/api/customers/{cid}", headers=self.h["delivery"], json={"name_en": "Changed"})
+        self.assertEqual((r.status_code, r.json().get("code")), (403, "customer_update_forbidden"), r.text)
+        r = self.c.put(f"/api/customers/{cid}", headers=self.h["assistant"], json={"name_en": "Changed"})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_delivery_cannot_sync_drivers(self):
+        r = self.c.post("/api/drivers/sync", headers=self.h["delivery"])
+        self.assertEqual((r.status_code, r.json().get("code")), (403, "driver_forbidden"), r.text)
+        self.assertEqual(self.c.post("/api/drivers/sync", headers=self.h["admin"]).status_code, 200)
+        # the POS screen calls it on load, so the cashier keeps access
+        self.assertEqual(self.c.post("/api/drivers/sync", headers=self.h["cashier"]).status_code, 200)
 
     def test_delivery_cannot_create_customers_but_the_assistant_can(self):
         body = {"name_en": "By Role", "phone": "01055550009", "address": "Cairo"}

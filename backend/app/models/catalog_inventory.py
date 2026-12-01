@@ -115,6 +115,10 @@ class MedicineBatch(Base):
     __table_args__ = (
         CheckConstraint("quantity >= 0", name="ck_batch_quantity_non_negative"),
         Index("ix_batches_branch_status_expiry", "branch_id", "status", "expiry_date"),
+        # One active batch (same number and expiry) per medicine and branch; a transfer may open the same number with another expiry: the duplicate guard in the service is check-then-insert,
+        # so two terminals adding the same batch at once could both pass it and double the stock.
+        Index("uq_batch_active_number", "medicine_id", "branch_id", "batch_number", "expiry_date", unique=True,
+              postgresql_where=text("status = 'active'"), sqlite_where=text("status = 'active'")),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -140,7 +144,10 @@ class MedicineBatch(Base):
 
 class StockMovement(Base):
     __tablename__ = "stock_movements"
-    __table_args__ = (Index("ix_stock_movements_reference", "reference_type", "reference_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_stock_movements_reference", "reference_type", "reference_id", "created_at"),
+        Index("ix_stock_movements_ledger", "branch_id", "medicine_id", "created_at", "movement_type", "quantity_change"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False, index=True)
@@ -234,6 +241,8 @@ class StockCountLine(Base):
 
 class StockTransfer(Base):
     __tablename__ = "stock_transfers"
+    # the transfers page lists status='in_transit' newest-first; without this the read scans the whole transfer history
+    __table_args__ = (Index("ix_transfers_status_created", "status", "created_at", "id"),)
 
     id = Column(Integer, primary_key=True, index=True)
     transfer_number = Column(String(60), unique=True, nullable=False)

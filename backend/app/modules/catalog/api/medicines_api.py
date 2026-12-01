@@ -12,6 +12,8 @@ from app.modules.catalog import medicines_service
 
 router = APIRouter()
 _MANAGE_ROLES = ["admin", "pharmacist", "inventory_manager"]
+# Delivery has no medicines page; it must not read the catalogue, costs or stock history.
+_READ_ROLES = ["admin", "pharmacist", "inventory_manager", "assistant", "cashier", "shift_manager"]
 
 
 @router.get("/api/medicines")
@@ -26,7 +28,7 @@ def list_medicines(
     limit: int = Query(default=medicines_service.MEDICINES_DEFAULT_LIMIT, ge=1, le=medicines_service.MEDICINES_MAX_LIMIT),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(_READ_ROLES)),
 ):
     items, total = medicines_service.list_medicines(
         db, current_user, search, category, dosage_form, branch_id, include_inactive, low_stock_only, limit, offset,
@@ -65,7 +67,7 @@ def lookup_medicine_by_barcode(
     barcode: str,
     branch_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(_READ_ROLES)),
 ):
     return medicines_service.lookup_medicine_by_barcode(db, current_user, barcode, branch_id)
 
@@ -73,7 +75,7 @@ def lookup_medicine_by_barcode(
 @router.get("/api/medicines/export/csv")
 def export_medicines_csv(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(_READ_ROLES)),
 ):
     content = medicines_service.export_medicines_csv(db, current_user)
     return Response(
@@ -144,6 +146,6 @@ def add_medicine_batch(
 def medicine_history(
     medicine_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(_READ_ROLES)),
 ):
     return medicines_service.medicine_history(db, current_user, medicine_id)
