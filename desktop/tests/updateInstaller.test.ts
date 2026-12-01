@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DesktopUpdateState } from '../src/shared/types';
-import { classifyUpdateError, releaseNotesToText, UpdateInstaller, type UpdaterLike } from '../src/updater/installer';
+import { classifyUpdateError, isNewerVersion, releaseNotesToText, UpdateInstaller, type UpdaterLike } from '../src/updater/installer';
 
 const FEED = 'https://example.test/releases/latest/download';
 
@@ -94,6 +94,20 @@ describe('UpdateInstaller', () => {
     expect((await installer.check()).state).toBe('none');
   });
 
+  it('never offers an older release as an update (rolled-back or deleted release)', async () => {
+    const { installer } = make(new FakeUpdater({ version: '1.3.9' }));
+    expect((await installer.check()).state).toBe('none');
+  });
+
+  it('compares versions numerically, not as text', () => {
+    expect(isNewerVersion('1.10.0', '1.9.0')).toBe(true);
+    expect(isNewerVersion('1.9.0', '1.10.0')).toBe(false);
+    expect(isNewerVersion('2.0.4', '2.0.4')).toBe(false);
+    expect(isNewerVersion('2.0.4', '2.0.4-rc.1')).toBe(true);
+    expect(isNewerVersion('2.0.4-rc.1', '2.0.4')).toBe(false);
+    expect(isNewerVersion('v2.1', '2.0.9')).toBe(true);
+  });
+
   it('reports none when the feed answers without an update', async () => {
     const { installer } = make(new FakeUpdater(null));
     expect((await installer.check()).state).toBe('none');
@@ -140,6 +154,7 @@ describe('UpdateInstaller', () => {
     expect(state.state).toBe('error');
     expect(state.version).toBe('1.5.0');
     expect(state.error).toBe('connection reset');
+    expect(state.errorCode).toBe('offline');
   });
 
   it('installs only after a finished download, taking a backup first', async () => {
