@@ -83,7 +83,7 @@ def create_supplier(payload: SupplierCreate, db: Session, current_user: User):
     log_audit(db, "SUPPLIER_CREATED", "supplier", str(sup.id), f"Added supplier {sup.name_en}", user=current_user)
     db.commit()
     db.refresh(sup)
-    return sup
+    return row_with_etag(sup, supplier_etag(sup))  # same shape as the update response and the list rows
 
 
 def update_supplier(supplier_id: int, payload: SupplierUpdate, db: Session, current_user: User, if_match: Optional[str]):
