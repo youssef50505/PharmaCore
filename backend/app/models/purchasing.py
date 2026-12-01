@@ -42,6 +42,7 @@ class Supplier(Base):
 
 class PurchaseOrder(Base):
     __tablename__ = "purchase_orders"
+    __table_args__ = (Index("ix_purchase_orders_supplier_status", "supplier_id", "status"),)
 
     id = Column(Integer, primary_key=True, index=True)
     po_number = Column(String(60), unique=True, nullable=False, index=True)
@@ -109,6 +110,7 @@ class SupplierPrice(Base):
 
 class SupplierPayment(Base):
     __tablename__ = "supplier_payments"
+    __table_args__ = (Index("ix_supplier_payments_supplier_paid", "supplier_id", "paid_at"),)
 
     id = Column(Integer, primary_key=True, index=True)
     supplier_id = Column(Integer, ForeignKey("suppliers.id"), nullable=False)
@@ -129,6 +131,7 @@ class SupplierPayment(Base):
 class SupplierCreditNote(Base):
     """Credit note for stock returned to a supplier. Reduces what we owe; any excess stays as unapplied credit."""
     __tablename__ = "supplier_credit_notes"
+    __table_args__ = (Index("ix_supplier_credit_notes_supplier", "supplier_id"),)
 
     id = Column(Integer, primary_key=True, index=True)
     credit_number = Column(String(40), unique=True, nullable=False, index=True)

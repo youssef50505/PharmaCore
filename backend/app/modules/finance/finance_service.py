@@ -211,7 +211,8 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
         raise ApiError(400, "expense_date_future", "Expense date is in the future")
 
 
-def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exclude_id: Optional[int] = None) -> None:
+def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exclude_id: Optional[int] = None,
+                            keep_date: Optional[date] = None) -> None:
     """Staff with the finance capability follow the same cash-out approval limit as the shift drawer.
 
     Cash above the limit (this person's cash expenses on that date plus this one) must go through the shift
@@ -222,7 +223,7 @@ def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exc
     limit = _cash_out_threshold(db)
     if limit <= 0:
         return
-    day = payload.expense_date or clock.today()
+    day = payload.expense_date or keep_date or clock.today()  # an edit without a date keeps the row's own day
     q = db.query(Expense).filter(Expense.recorded_by == user.id, Expense.payment_method == "cash",
                                  Expense.category != "supplier_payment", Expense.expense_date == day)
     if exclude_id:
@@ -290,6 +291,16 @@ def update_expense(db: Session, current_user: User, expense_id: int, payload: Ex
         return _update_expense_locked(expense_id, payload, db, current_user, if_match)
 
 
+def _assert_drawer_open(db: Session, exp: Expense, new_method: Optional[str] = None) -> None:
+    """A cash expense of a closed shift is frozen: the shift's expected cash and variance were stored at close, and the
+    drawer path (cash-out void) refuses the same change with shift_closed."""
+    if exp.shift_id is None or (exp.payment_method != "cash" and new_method != "cash"):
+        return
+    shift = db.query(Shift).filter(Shift.id == exp.shift_id).first()
+    if shift is not None and shift.status != "open":
+        raise ApiError(409, "expense_shift_closed", "This cash expense belongs to a closed shift and cannot be changed.")
+
+
 def _update_expense_locked(expense_id, payload, db, current_user, if_match):
     exp = db.query(Expense).filter(Expense.id == expense_id).with_for_update().first()
     if not exp or exp.category == "supplier_payment" or not in_own_branch(current_user, exp.branch_id):
@@ -297,10 +308,13 @@ def _update_expense_locked(expense_id, payload, db, current_user, if_match):
     if not if_match_ok(if_match, expense_etag(exp)):
         raise ApiError(412, "expense_changed_elsewhere", PRECONDITION_DETAIL)
     _check_expense(db, payload, keep_branch_id=exp.branch_id)
+    _assert_drawer_open(db, exp, payload.payment_method)
     assert_expense_day_open(db, exp.expense_date)  # the old date and the new one must both be in open months
     assert_expense_day_open(db, payload.expense_date)
-    _enforce_cash_threshold(db, payload, current_user, exclude_id=exp.id)
+    _enforce_cash_threshold(db, payload, current_user, exclude_id=exp.id, keep_date=exp.expense_date)
     before = f"{exp.category} {exp.amount:.2f} {exp.expense_date}"
+    if exp.shift_id is not None and exp.branch_id != payload.branch_id:
+        exp.shift_id = None  # the drawer tag belongs to the old branch's shift; a tag from another branch counts nowhere
     exp.branch_id = payload.branch_id
     exp.category = payload.category
     exp.description = payload.description.strip()
@@ -324,6 +338,7 @@ def _delete_expense_locked(expense_id, db, current_user, if_match):
         raise ApiError(404, "expense_not_found", "Expense not found")
     if not if_match_ok(if_match, expense_etag(exp)):
         raise ApiError(412, "expense_changed_elsewhere", PRECONDITION_DETAIL)
+    _assert_drawer_open(db, exp)
     assert_expense_day_open(db, exp.expense_date)
     log_audit(db, "EXPENSE_DELETED", "expense", str(exp.id), f"{exp.category} {exp.amount:.2f} {exp.expense_date} {exp.description}", user=current_user)
     db.query(CashOutRequest).filter(CashOutRequest.expense_id == exp.id).update({"expense_id": None})

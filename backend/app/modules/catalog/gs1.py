@@ -12,6 +12,7 @@ from datetime import date
 from typing import Optional
 
 from app.core import clock
+from app.shared.search import normalize_digits
 
 _FNC1 = "\x1d"
 _AIM_PREFIX_RE = re.compile(r"^(?:\]d[0-9]|\]C1|\]c1)")
@@ -130,7 +131,8 @@ def _parse_raw_stream(body: str) -> dict[str, str]:
 
 def parse_gs1_barcode(raw: str) -> dict:
     """Parse a raw scanner string (GS1 DataMatrix 2D or plain 1D barcode)."""
-    text = (raw or "").strip()
+    # A typed or pasted code may carry Arabic-Indic digits; scanners send ASCII. Parse the ASCII form.
+    text = normalize_digits(raw or "").strip()
     if not text:
         return {
             "is_gs1": False,

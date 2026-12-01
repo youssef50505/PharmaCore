@@ -46,7 +46,9 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    # lot recalls: open / close quarantine
                    "recall_service.py",
                    # controlled-drug register and dispensing
-                   "controlled_service.py"]
+                   "controlled_service.py",
+                   # suppliers and purchase orders
+                   "purchases_service.py", "suppliers_service.py", "supplier_prices_service.py", "purchases_api.py"]
 
 
 def _has_arabic(s: str) -> bool:
@@ -163,6 +165,36 @@ class ErrorI18nTests(unittest.TestCase):
                 if s not in EXACT:
                     missing.add(f"{name}: {s}")
         self.assertEqual(missing, set(), "missing Arabic translations:\n" + "\n".join(sorted(missing)))
+
+    def test_purchasing_details_translated(self):
+        self.assertEqual(translate_detail("Purchase order not found."), "أمر الشراء غير موجود.")
+        self.assertEqual(translate_detail("Payment amount must be at least 0.01 EGP."), "مبلغ الدفعة لازم يكون 0.01 جنيه على الأقل.")
+        # f-string details keep their values, and a status word is shown in Arabic
+        for en, must in [
+            ("Cannot receive purchase order with status 'received'.", ["مستلم"]),
+            ("Cannot pay against purchase order PO-7: nothing was received on it (status 'ordered').", ["PO-7", "مطلوب"]),
+            ("Payment exceeds what is still owed on PO-7 (12.50 EGP). Pay on account without a PO for the rest.", ["PO-7", "12.50"]),
+            ("Settle the outstanding balance (300.00 EGP) before deactivating this supplier.", ["300.00"]),
+            ("Batch is disposed; only active or recalled batches can be returned.", ["متلفة"]),
+            ("Cannot receive 10 units; only 4 remaining on order.", ["10", "4"]),
+            ("Lot L-9 is under an open recall and cannot be received.", ["L-9"]),
+            ("Cannot cancel PO PO-3: 5.00 EGP was already paid to the supplier. Return the goods to the supplier instead so the credit is recorded.", ["PO-3", "5.00"]),
+            ("Medicine #12 is inactive and cannot be ordered.", ["12"]),
+        ]:
+            out = translate_detail(en)
+            self.assertNotEqual(out, en)
+            self.assertTrue(_has_arabic(out), out)
+            self.assertNotIn("{", out)
+            for m in must:
+                self.assertIn(m, out)
+
+    def test_supplier_not_found_arabic_over_http(self):
+        r = self.c.get("/api/suppliers/999999/statement", headers={**self.h["admin"], **AR})
+        self.assertEqual(r.status_code, 404, r.text)
+        self.assertEqual(r.json()["detail"], "المورد غير موجود.")
+        r = self.c.post("/api/purchases/999999/approve", headers={**self.h["admin"], **AR})
+        self.assertEqual(r.status_code, 404, r.text)
+        self.assertEqual(r.json()["detail"], "أمر الشراء غير موجود.")
 
 
 if __name__ == "__main__":
