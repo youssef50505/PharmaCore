@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { AppProvider } from '@/shared/state/AppContext';
 import { StockLedgerPage } from '@/modules/inventory/pages/StockLedgerPage';
 
@@ -38,6 +38,76 @@ describe('StockLedgerPage', () => {
   it('shows an empty state', async () => {
     setup([]);
     expect(await screen.findByText('No stock movements in this period.')).toBeInTheDocument();
+  });
+
+  it('shows the totals row from the report totals', async () => {
+    setup([row]);
+    await screen.findByText('Panadol');
+    const footer = screen.getByText('Totals').closest('tr')!;
+    const cells = within(footer).getAllByRole('cell').map((c) => c.textContent);
+    expect(cells).toEqual(['Totals', '10', '20', '-8', '', '', '', '', '', '', '', '', '22', '20']);
+  });
+
+  it('pages with Next and Previous through offset parameters', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      urls.push(url);
+      if (url.includes('/api/auth/me')) return Promise.resolve(res(200, user));
+      if (url.includes('/api/inventory/stock-ledger')) return Promise.resolve(res(200, { date_from: '2026-11-01', date_to: '2026-11-30', total: 120, rows: [row], totals: {} }));
+      return Promise.resolve(res(200, []));
+    }));
+    render(<AppProvider><StockLedgerPage /></AppProvider>);
+    await screen.findByText('Panadol');
+    const prev = screen.getByRole('button', { name: 'Previous' });
+    const next = screen.getByRole('button', { name: 'Next' });
+    expect(prev).toBeDisabled();
+    fireEvent.click(next);
+    await waitFor(() => expect(urls.some((u) => u.includes('offset=50'))).toBe(true));
+    expect(prev).toBeEnabled();
+    fireEvent.click(prev);
+    await waitFor(() => expect(urls.filter((u) => u.includes('offset=0')).length).toBeGreaterThan(1));
+  });
+
+  it('shows the load error and recovers on retry', async () => {
+    let failed = false;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(res(200, user));
+      if (url.includes('/api/inventory/stock-ledger')) {
+        if (!failed) { failed = true; return Promise.reject(new Error('down')); }
+        return Promise.resolve(res(200, { date_from: '2026-11-01', date_to: '2026-11-30', total: 1, rows: [row], totals: {} }));
+      }
+      return Promise.resolve(res(200, []));
+    }));
+    render(<AppProvider><StockLedgerPage /></AppProvider>);
+    expect(await screen.findByText('Could not load the data. Try again.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Panadol')).toBeInTheDocument();
+  });
+
+  it('shows a loading skeleton while the report is in flight', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(res(200, user));
+      if (url.includes('/api/inventory/stock-ledger')) return new Promise(() => {});
+      return Promise.resolve(res(200, []));
+    }));
+    render(<AppProvider><StockLedgerPage /></AppProvider>);
+    expect(await screen.findByRole('status', { name: 'Loading stock ledger' })).toBeInTheDocument();
+  });
+
+  it('does not flag a row whose shelf matches the ledger', async () => {
+    setup([{ ...row, on_hand_now: 22, difference: 0 }]);
+    await screen.findByText('Panadol');
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  });
+
+  it('renders Arabic labels when the language is Arabic', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup([row]);
+    expect(await screen.findByText('بنادول')).toBeInTheDocument();
+    expect(screen.getByText('كارت الصنف')).toBeInTheDocument();
+    expect(screen.getByText('مستلم')).toBeInTheDocument();
+    expect(screen.getByText('+20')).toBeInTheDocument();  // signed quantities stay LTR inside <bdi>
+    expect(screen.getAllByText('-8').length).toBeGreaterThan(0);
   });
 
   it('sends the search text and refuses a reversed date range', async () => {
