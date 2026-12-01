@@ -40,8 +40,8 @@
 | `GET /api/expirations` | الصلاحيات (منتهي/حرج/تحذير/آمن). فلاتر: `branch_id`، `days` (0–3650)، `limit` (أقصى 1000) و`offset`، والعدد الكلي في هيدر `X-Total-Count`. مع `limit`/`offset` الـ `buckets` بتحمل الصفحة المرجّعة بس، لكن الـ `counts` بتغطي كل المجموعة المفلترة زي `X-Total-Count` بالظبط. `buckets.disposed_or_returned` موجود في الشكل لكن عمليًا فاضي (التشغيلات المعدمة/المرتجعة كميتها صفر فبتتفلتر) | أي مستخدم مُمنح الصفحة |
 | `POST /api/expirations/{batch_id}/action` | إتلاف أو رجوع للمورد (`action=dispose|return_supplier`، `reason` اختياري). الإتلاف بيسجّل مصروف damage_loss؛ الرجوع للمورد بيصدر إشعار دائن بكامل قيمة التشغيلة (زي `POST /api/suppliers/{id}/returns`) — بيتخصم من الرصيد بحد المتبقي علينا والزيادة بتفضل كريديت غير مخصص | admin, pharmacist, inventory_manager |
 | `GET /api/suppliers` | قائمة الموردين (`include_inactive=true` للمدير ومدير المخزون بس). كل صف فيه `etag` | أي مستخدم مُمنح صفحة الموردين |
-| `POST /api/suppliers` | إضافة مورد. بيرجّع صف المورد بالـ `etag` زي القائمة والتعديل | admin, inventory_manager |
-| `PUT /api/suppliers/{id}` | تعديل مورد (`If-Match` بالـ `etag`). الحقل إما يتساب برا الطلب أو يتبعت بقيمة، و`null` صريح بيرجّع 422 | admin, inventory_manager |
+| `POST /api/suppliers` | إضافة مورد (نفس الاسم إنجليزي وعربي لمورد موجود يرجّع 409 `supplier_name_taken`). بيرجّع صف المورد بالـ `etag` زي القائمة والتعديل | admin, inventory_manager |
+| `PUT /api/suppliers/{id}` | تعديل مورد (`If-Match` بالـ `etag`). الحقل إما يتساب برا الطلب أو يتبعت بقيمة، و`null` صريح بيرجّع 422. إعادة التسمية لاسم مورد موجود يرجّع 409 `supplier_name_taken` | admin, inventory_manager |
 | `POST /api/suppliers/{id}/deactivate` | إيقاف مورد (مرفوض لو عليه رصيد) | admin, inventory_manager |
 | `POST /api/suppliers/{id}/reactivate` | إعادة تفعيل مورد | admin, inventory_manager |
 | `GET /api/suppliers/{id}/payments` | سجل دفعات المورد | أي مستخدم مُمنح صفحة الموردين |

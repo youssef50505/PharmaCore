@@ -58,9 +58,12 @@ class LooseReturnEdge(unittest.TestCase):
         engine.dispose()
 
     def mk_supplier(self):
-        self.n += 1
+        # class-level counter: `self.n += 1` would shadow it on the instance and every test would reuse
+        # "Loose Supplier 1" (the duplicate-name guard refuses that)
+        type(self).n += 1
         r = self.c.post("/api/suppliers", headers=self.h,
-                        json={"name_en": f"Loose Supplier {self.n}", "name_ar": f"مورد {self.n}"})
+                        json={"name_en": f"Loose Supplier {type(self).__name__} {type(self).n}",
+                              "name_ar": f"مورد {type(self).__name__} {type(self).n}"})
         assert r.status_code == 200, r.text
         return r.json()["id"]
 
