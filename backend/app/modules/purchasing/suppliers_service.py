@@ -162,10 +162,12 @@ def list_supplier_payments(supplier_id: int, db: Session, current_user: User):
 
 def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session, current_user: User):
     with WRITE_LOCK:
-        sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+        # row locks like every other supplier money write: WRITE_LOCK is per process, so a second worker on
+        # PostgreSQL could otherwise return the same units twice or lose a balance update
+        sup = db.query(Supplier).filter(Supplier.id == supplier_id).with_for_update().first()
         if not sup:
             raise ApiError(404, "supplier_not_found", "Supplier not found.")
-        batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).first()
+        batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).with_for_update().first()
         if not batch:
             raise ApiError(404, "batch_not_found", "Batch not found.")
         if batch.supplier_id != sup.id:
