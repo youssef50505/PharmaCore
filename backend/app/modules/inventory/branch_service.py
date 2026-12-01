@@ -370,6 +370,11 @@ def delete_branch(db: Session, current_user: User, branch_id: int, confirm: str)
         staff = db.query(User).filter(User.branch_id == b.id).count()
         if staff:
             raise ApiError(400, "branch_has_staff", f"لا يمكن مسح فرع به {staff} موظف. انقل الموظفين لفرع آخر أولاً.")
+        on_road = db.query(StockTransfer).filter(
+            StockTransfer.status == "in_transit", or_(StockTransfer.from_branch_id == b.id, StockTransfer.to_branch_id == b.id)
+        ).count()
+        if on_road:  # the purge would erase these shipments: units already left a shelf and would never land anywhere
+            raise ApiError(400, "branch_has_in_transit", f"لا يمكن مسح فرع به {on_road} تحويل في الطريق. استلم التحويلات أو الغيها أولاً.")
         name, code = b.name_en, b.code
         # This purge cannot be undone, so take a full restorable snapshot first. No snapshot, no delete.
         try:
