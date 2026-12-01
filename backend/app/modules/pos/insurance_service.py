@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
-from app.core.permissions import is_owner
+from app.core.permissions import has_role, is_owner
 from app.core.security import log_audit
 from app.models import ClaimSettlement, ClaimSettlementAllocation, Customer, CustomerPolicy, InsuranceCompany, Sale, SaleClaim, User
 from app.shared.services import D, money_float, money_round
@@ -98,7 +98,9 @@ def update_company(db: Session, company_id: int, payload, user: User) -> dict:
         return company_out(c)
 
 
-def list_policies(db: Session, customer_id: int) -> list:
+def list_policies(db: Session, customer_id: int, user: User) -> list:
+    if not has_role(user, "admin", "pharmacist", "assistant"):
+        raise ApiError(403, "role_forbidden", "Your role cannot see customer insurance policies.")
     rows = db.query(CustomerPolicy).filter(CustomerPolicy.customer_id == customer_id).order_by(CustomerPolicy.id).all()
     return [policy_out(p) for p in rows]
 

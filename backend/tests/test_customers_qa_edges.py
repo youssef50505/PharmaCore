@@ -95,11 +95,11 @@ class CustomersQaEdges(unittest.TestCase):
         self.assertEqual(rows[0]["address"], "new")
 
     # TC-CUST-06
-    def test_delivery_role_sees_no_clinical_data_and_no_history_or_payments(self):
+    def test_delivery_role_gets_403_on_the_customer_list_and_no_history_or_payments(self):
         a = self.mk(allergies="latex", notes="secret")
-        rows = self.c.get("/api/customers", headers=self.drv, params={"search": a["phone"]}).json()
-        self.assertEqual(rows[0]["notes"], "")
-        self.assertNotIn("latex", rows[0]["allergies"])
+        r = self.c.get("/api/customers", headers=self.drv, params={"search": a["phone"]})
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertEqual(r.json().get("code"), "customer_list_forbidden")
         self.assertEqual(self.c.get(f"/api/customers/{a['id']}/purchases", headers=self.drv).status_code, 403)
         self.assertEqual(self.c.get(f"/api/customers/{a['id']}/payments", headers=self.drv).status_code, 403)
         self.assertEqual(self.c.post("/api/customers", headers=self.drv, json={"name_en": "x", "phone": "01999999", "address": "ab"}).status_code, 403)
