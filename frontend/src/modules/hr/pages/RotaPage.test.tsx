@@ -73,11 +73,11 @@ describe('Rota', () => {
     render(<AppProvider><RotaCompare month="2026-03" /></AppProvider>);
     const row = await screen.findByTestId('rota-compare-row');
     expect(row).toHaveTextContent('منى');
-    expect(row).toHaveTextContent('32.0');
-    expect(row).toHaveTextContent('23.8');
-    expect(row).toHaveTextContent('-8.3');
-    expect(row).toHaveTextContent('1 (30 د)');
-    expect(row).toHaveTextContent('1 (45 د)');
+    expect(row).toHaveTextContent('٣٢٫٠');
+    expect(row).toHaveTextContent('٢٣٫٨');
+    expect(row).toHaveTextContent('-٨٫٣');
+    expect(row).toHaveTextContent('١ (٣٠ د)');
+    expect(row).toHaveTextContent('١ (٤٥ د)');
     expect(calls.some((c) => c.url.includes('/api/rota/compare?month=2026-03'))).toBe(true);
   });
 

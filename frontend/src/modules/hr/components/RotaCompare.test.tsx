@@ -25,4 +25,20 @@ describe('RotaCompare', () => {
     expect(screen.queryByText('Old')).toBeNull();
     expect(screen.getByText('Nour')).toBeInTheDocument();
   });
+
+  it('shows hours and counts in Arabic-Indic digits in AR mode', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/rota/compare')) return Promise.resolve(json({ employees: [{ ...row('نور'), actual_hours: 7.5, late_count: 2, late_minutes: 15 }] }));
+      return Promise.resolve(json({}));
+    }));
+    render(<AppProvider><RotaCompare month="2026-11" /></AppProvider>);
+    const strip = (s: string) => s.replace(/[؜‎‏⁦-⁩]/g, '');
+    await waitFor(() => {
+      const txt = strip(document.body.textContent || '');
+      expect(txt).toContain('٧٫٥'); // actual hours
+      expect(txt).toContain('٢ (١٥ د)'); // late count + minutes
+    });
+    expect(strip(document.body.textContent || '')).not.toContain('7.5');
+  });
 });
