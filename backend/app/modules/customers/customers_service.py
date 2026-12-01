@@ -2,6 +2,8 @@
 import re
 from typing import Optional
 
+from decimal import Decimal
+
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -10,7 +12,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import log_audit
-from app.models import Customer, Driver, Sale, User
+from app.models import Customer, Driver, Sale, SaleReturn, User
 from app.modules.customers.customers_schemas import DriverIn
 from app.modules.purchasing.suppliers_service import row_with_etag
 from app.schemas import CustomerCreate, CustomerUpdate
@@ -57,14 +59,26 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
     # one grouped query for the whole page instead of a count+sum per customer
     ids = [c.id for c in customers]
     totals = {}
+    refunds = {}
     for i in range(0, len(ids), 500):  # chunks keep the IN list under SQLite's bind-variable limit
+        chunk = ids[i:i + 500]
         for cid, n, t in (
             db.query(Sale.customer_id, func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
-            .filter(Sale.customer_id.in_(ids[i:i + 500]), Sale.status == "completed")
+            .filter(Sale.customer_id.in_(chunk), Sale.status == "completed")
             .group_by(Sale.customer_id)
             .all()
         ):
             totals[cid] = (n, t)
+        # what the customer spent is what the pharmacy kept: money handed back on a partial return comes off it,
+        # the same net-of-refunds figure the dashboard and the reports use
+        for cid, r in (
+            db.query(Sale.customer_id, func.coalesce(func.sum(SaleReturn.refund_amount), 0.0))
+            .join(SaleReturn, SaleReturn.sale_id == Sale.id)
+            .filter(Sale.customer_id.in_(chunk), Sale.status == "completed")
+            .group_by(Sale.customer_id)
+            .all()
+        ):
+            refunds[cid] = r
 
     out = []
     for c in customers:
@@ -86,7 +100,7 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
                 "debt_balance": money_float(D(c.debt_balance)),
                 "next_refill_date": c.next_refill_date.isoformat() if c.next_refill_date else None,
                 "total_orders": int(stats[0] or 0),
-                "total_spent": money_float(D(stats[1] or 0)),
+                "total_spent": money_float(max(Decimal("0"), D(stats[1] or 0) - D(refunds.get(c.id, 0) or 0))),
             }
         )
     return out
@@ -182,9 +196,18 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
             raise ApiError(400, "customer_phone_taken", "A customer with this phone number already exists.")
     if "address" in data and data["address"] is not None:
         data["address"] = _clean_address(data["address"], 1)
+    old_debt = D(cust.debt_balance)
     for k, v in data.items():
         setattr(cust, k, v)
-    log_audit(db, "CUSTOMER_UPDATED", "customer", str(cust.id), f"Updated fields: {', '.join(data.keys())}", user=current_user)
+    # a hand edit of the debt is money moved without a sale or a payment behind it, so the audit keeps both figures
+    detail = f"Updated fields: {', '.join(data.keys())}"
+    debt_changed = "debt_balance" in data and D(cust.debt_balance) != old_debt
+    if debt_changed:
+        others = ", ".join(k for k in data if k != "debt_balance")
+        detail = (f"Debt balance changed by hand: {money_float(old_debt):.2f} -> {money_float(D(cust.debt_balance)):.2f} EGP"
+                  + (f" (other fields: {others})" if others else ""))
+    log_audit(db, "CUSTOMER_UPDATED", "customer", str(cust.id), detail, user=current_user,
+              severity="warning" if debt_changed else "info")
     db.commit()
     db.refresh(cust)
     return row_with_etag(cust, customer_etag(cust))
