@@ -118,4 +118,24 @@ describe('StockLedgerPage', () => {
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2999-01-01' } });
     expect(await screen.findByRole('alert')).toHaveTextContent('start date is after');
   });
+
+  it('never claims the period is empty while pages remain (stale offset)', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(res(200, user));
+      if (url.includes('/api/inventory/stock-ledger')) return Promise.resolve(res(200, { date_from: '2026-11-01', date_to: '2026-11-30', total: 60, rows: [], totals: { opening: 10, closing: 22 } }));
+      return Promise.resolve(res(200, []));
+    }));
+    render(<AppProvider><StockLedgerPage /></AppProvider>);
+    await screen.findByText('60 medicines');
+    expect(screen.queryByText('No stock movements in this period.')).not.toBeInTheDocument();
+  });
+
+  it('renders totals, mismatch flag and pagination in Arabic', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup([row]);
+    expect(await screen.findByText('بنادول')).toBeInTheDocument();
+    expect(screen.getByText('الإجمالي')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'مش مطابق للكارت' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'التالي' })).toBeInTheDocument();
+  });
 });
