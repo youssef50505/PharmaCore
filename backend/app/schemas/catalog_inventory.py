@@ -145,6 +145,9 @@ class ControlledDispensingIn(_Base):
     prescriber_name: str = Field(min_length=1, max_length=140)
     prescriber_license: str = Field(default="", max_length=60)
 
+    # a prescription made only of spaces is no prescription: trim and refuse it
+    _trim = field_validator("prescription_no", "patient_name", "prescriber_name", mode="after")(_strip_required)
+
 
 class RecallCreate(_Base):
     medicine_id: int

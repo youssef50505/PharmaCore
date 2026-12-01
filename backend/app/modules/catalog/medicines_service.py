@@ -428,6 +428,9 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
             for field in ("selling_price", "purchase_price")
             if field in update_data and D(getattr(med, field, None)) != money_round(D(update_data[field]))
         ]
+        class_change = None
+        if "controlled_class" in update_data and (med.controlled_class or "") != (update_data["controlled_class"] or ""):
+            class_change = f"{med.controlled_class or 'none'} -> {update_data['controlled_class'] or 'none'}"
         for key, value in update_data.items():
             setattr(med, key, money_float(D(value)) if key in ("purchase_price", "selling_price") else value)
         if price_changes:
@@ -435,6 +438,9 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
                 db, "MEDICINE_PRICE_CHANGED", "medicine", str(med.id),
                 f"{med.name_en}: " + "; ".join(price_changes), user=current_user, severity="warning",
             )
+        if class_change:
+            # un-flagging a medicine drops it from the controlled register, so the change is a warning in the audit log
+            log_audit(db, "CONTROLLED_CLASS_CHANGED", "medicine", str(med.id), f"{med.name_en}: {class_change}", user=current_user, severity="warning")
         log_audit(db, "MEDICINE_UPDATED", "medicine", str(med.id), f"Updated fields: {', '.join(update_data.keys())}", user=current_user)
         db.commit()
         db.refresh(med)

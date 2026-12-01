@@ -90,3 +90,39 @@ class ControlledRegisterTests(_Base):
         plain, _ = self.controlled_med("CTL-NONE", cls="")
         r = self.call("admin", "GET", f"/api/controlled/register?medicine_id={plain}")
         self.assertEqual(r.json(), {"total": 0, "entries": []})
+
+    def test_blank_prescription_details_are_refused(self):
+        med, sale = self.controlled_med("CTL-BLK")
+        for field in ("prescription_no", "patient_name", "prescriber_name"):
+            r = self.call("admin", "POST", "/api/controlled/dispensing", self.body(sale, med, **{field: "   "}))
+            self.assertEqual(r.status_code, 422, field)
+        stored = SessionLocal()
+        try:
+            from app.models import ControlledDispensing
+            self.assertEqual(stored.query(ControlledDispensing).filter(ControlledDispensing.sale_id == sale).count(), 0)
+        finally:
+            stored.close()
+
+    def test_account_without_a_branch_sees_an_empty_register(self):
+        from app.modules.catalog import controlled_service
+        self.controlled_med("CTL-NOBR")
+        db = SessionLocal()
+        try:
+            nobody = User(username="nobranch-ctl", role="pharmacist", branch_id=None)
+            self.assertEqual(controlled_service.register(db, nobody, None, None, None, None, 50, 0), {"total": 0, "entries": []})
+        finally:
+            db.close()
+
+    def test_changing_the_controlled_flag_is_audited_as_a_warning(self):
+        from app.models import AuditLog
+        med, _ = self.controlled_med("CTL-FLAG")
+        r = self.call("admin", "PUT", f"/api/medicines/{med}", {"controlled_class": ""})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            row = db.query(AuditLog).filter(AuditLog.action == "CONTROLLED_CLASS_CHANGED", AuditLog.entity_id == str(med)).first()
+            self.assertIsNotNone(row)
+            self.assertEqual(row.severity, "warning")
+            self.assertIn("narcotic -> none", row.details)
+        finally:
+            db.close()

@@ -20,6 +20,9 @@ class ControlledCaptureIn(_Base):
     prescriber_name: str = Field(min_length=1, max_length=140)
     prescriber_license: str = Field(default="", max_length=60)
 
+    # a prescription made only of spaces is no prescription: trim and refuse it
+    _trim = field_validator("prescription_no", "patient_name", "prescriber_name", mode="after")(_strip_required)
+
 
 class PaymentIn(_Base):
     """One tender leg of a split payment, e.g. 60 cash + 40 card."""

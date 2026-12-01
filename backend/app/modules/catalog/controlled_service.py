@@ -8,6 +8,7 @@ enforcement at the till belong to the POS. This module only records and reports.
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
@@ -42,7 +43,12 @@ def record_dispensing(payload, db: Session, current_user: User) -> dict:
     )
     db.add(row)
     log_audit(db, "CONTROLLED_DISPENSED", "sale", str(sale.id), f"{med.name_en} ({med.controlled_class}) prescription {row.prescription_no}", user=current_user, severity="warning")
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # two pharmacists saved the same sale and medicine at once: the unique key let one win, the other gets the usual answer
+        db.rollback()
+        raise ApiError(400, "dispensing_already_recorded", "The prescription details for this sale and medicine are already recorded.")
     return {"id": row.id, "sale_id": sale.id, "medicine_id": med.id}
 
 
@@ -58,7 +64,10 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
     q = db.query(StockMovement).filter(StockMovement.medicine_id.in_(meds))
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
-    if not in_own_branch(current_user, None) and current_user.branch_id is not None:
+    if not in_own_branch(current_user, None):
+        # everyone but the owner sees his own branch only; an account tied to no branch sees nothing (never every branch)
+        if current_user.branch_id is None:
+            return {"total": 0, "entries": []}
         q = q.filter(StockMovement.branch_id == current_user.branch_id)
     balance: dict = {}
     entries = []
