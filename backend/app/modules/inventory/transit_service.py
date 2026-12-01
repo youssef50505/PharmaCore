@@ -9,7 +9,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import log_audit
-from app.models import Branch, MedicineBatch, StockMovement, StockTransfer, StockTransferLine, User
+from app.models import Branch, Medicine, MedicineBatch, StockMovement, StockTransfer, StockTransferLine, User
 from app.models.base import local_now
 from app.schemas import StockTransferCreate
 from app.shared.services import allocate_fefo_batches, atomic_deduct_batch, next_sequence_number
@@ -77,6 +77,8 @@ def ship(db: Session, current_user: User, payload: StockTransferCreate) -> dict:
     if payload.from_branch_id == payload.to_branch_id:
         raise ApiError(400, "transfer_same_branch", "Source and destination branch must be different.")
     require_own_branch(current_user, payload.from_branch_id)  # you can only send from your own branch
+    if not db.query(Medicine).filter(Medicine.id == payload.medicine_id).first():
+        raise ApiError(404, "medicine_not_found", "Medicine not found.")  # not a misleading 'insufficient stock'
     for bid in (payload.from_branch_id, payload.to_branch_id):
         br = db.query(Branch).filter(Branch.id == bid).first()
         if not br:
