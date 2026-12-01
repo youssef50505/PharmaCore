@@ -16,8 +16,20 @@ const code128Only = {
   },
 };
 
+// Every shipped subset css references both .woff2 and legacy .woff fallbacks. woff2 covers all
+// supported browsers and the Chromium desktop shell, so strip the .woff duplicates from the build.
+const woff2Only = {
+  name: 'woff2-only',
+  enforce: 'post' as const,
+  generateBundle(_options: unknown, bundle: Record<string, unknown>) {
+    for (const fileName of Object.keys(bundle)) {
+      if (fileName.endsWith('.woff')) delete bundle[fileName];
+    }
+  },
+};
+
 export default defineConfig({
-  plugins: [code128Only, react(), tailwindcss()],
+  plugins: [code128Only, woff2Only, react(), tailwindcss()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
