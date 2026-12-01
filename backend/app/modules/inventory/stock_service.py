@@ -75,16 +75,24 @@ COVER_DAYS = 30     # an order should cover about this many days of sales
 
 
 def _daily_sales(db: Session, branch_id: Optional[int], today: date) -> dict:
-    """Boxes sold per day for each medicine over the last VELOCITY_DAYS (completed invoices, whole boxes only)."""
+    """Boxes sold per day for each medicine over the last VELOCITY_DAYS (completed invoices).
+    Strips and tablets are stored as tablet lines (quantity in tablets), so they count as that share of a box:
+    a pharmacy that sells most of a medicine by the strip no longer looks like it sells nothing."""
     since = clock.now() - timedelta(days=VELOCITY_DAYS)
     q = (
-        db.query(SaleItem.medicine_id, func.coalesce(func.sum(SaleItem.quantity), 0))
+        db.query(SaleItem.medicine_id, SaleItem.unit, func.coalesce(func.sum(SaleItem.quantity), 0),
+                 Medicine.strips_per_box, Medicine.tablets_per_strip)
         .join(Sale, Sale.id == SaleItem.sale_id)
-        .filter(Sale.status == "completed", Sale.created_at >= since, SaleItem.unit == "box")
+        .outerjoin(Medicine, Medicine.id == SaleItem.medicine_id)
+        .filter(Sale.status == "completed", Sale.created_at >= since, SaleItem.unit.in_(("box", "tablet")))
     )
     if branch_id:
         q = q.filter(Sale.branch_id == branch_id)
-    return {mid: D(total) / D(VELOCITY_DAYS) for mid, total in q.group_by(SaleItem.medicine_id).all()}
+    boxes: dict = {}
+    for mid, unit, total, spb, tps in q.group_by(SaleItem.medicine_id, SaleItem.unit, Medicine.strips_per_box, Medicine.tablets_per_strip).all():
+        per_box = D(total) if unit == "box" else D(total) / D(max(1, spb or 1) * max(1, tps or 1))
+        boxes[mid] = boxes.get(mid, Decimal("0")) + per_box
+    return {mid: total / D(VELOCITY_DAYS) for mid, total in boxes.items()}
 
 
 def _best_fields(q: Optional[dict], qty: int) -> dict:
