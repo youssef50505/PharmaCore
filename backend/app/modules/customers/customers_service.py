@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
-from app.core.permissions import has_role
+from app.core.permissions import has_role, is_owner
 from app.core.security import log_audit
 from app.models import Customer, Driver, Sale, SaleReturn, User
 from app.modules.customers.customers_schemas import DriverIn
@@ -21,7 +21,7 @@ from app.shared.search import escape_like, fold_arabic, fold_arabic_column, norm
 from app.shared.services import D, money_float
 
 # debt_balance is left out of the customer tag: sales and payments move it all day and would raise false conflicts.
-_CUSTOMER_EDITABLE = ("name_en", "name_ar", "phone", "email", "address", "allergies", "chronic_conditions", "notes", "next_refill_date")
+_CUSTOMER_EDITABLE = ("name_en", "name_ar", "phone", "email", "address", "allergies", "chronic_conditions", "notes", "next_refill_date", "credit_limit")
 
 
 def customer_etag(c) -> str:
@@ -119,6 +119,7 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
                 "notes": c.notes if can_view_clinical else "",
                 "loyalty_points": c.loyalty_points,
                 "debt_balance": money_float(D(c.debt_balance)),
+                "credit_limit": money_float(D(c.credit_limit)) if c.credit_limit is not None else None,
                 "next_refill_date": c.next_refill_date.isoformat() if c.next_refill_date else None,
                 "total_orders": int(stats[0] or 0),
                 "total_spent": money_float(max(Decimal("0"), D(stats[1] or 0) - D(refunds.get(c.id, 0) or 0))),
@@ -209,6 +210,8 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
         data.pop("allergies", None)
         data.pop("chronic_conditions", None)
         data.pop("notes", None)
+    if "credit_limit" in data and not is_owner(current_user):
+        raise ApiError(403, "credit_limit_owner_only", "بس المالك يقدر يحدد حد الائتمان بتاع العميل. (Only the owner may set a customer credit limit.)")
     if "name_en" in data:
         data["name_en"] = _clean_name(data["name_en"])
     if "phone" in data:
@@ -218,6 +221,7 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
     if "address" in data and data["address"] is not None:
         data["address"] = _clean_address(data["address"], 1)
     old_debt = D(cust.debt_balance)
+    old_limit = D(cust.credit_limit) if cust.credit_limit is not None else None
     for k, v in data.items():
         setattr(cust, k, v)
     # a hand edit of the debt is money moved without a sale or a payment behind it, so the audit keeps both figures
@@ -227,8 +231,13 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
         others = ", ".join(k for k in data if k != "debt_balance")
         detail = (f"Debt balance changed by hand: {money_float(old_debt):.2f} -> {money_float(D(cust.debt_balance)):.2f} EGP"
                   + (f" (other fields: {others})" if others else ""))
+    new_limit = D(cust.credit_limit) if cust.credit_limit is not None else None
+    limit_changed = "credit_limit" in data and new_limit != old_limit
+    if limit_changed:
+        fmt = lambda v: "unlimited" if v is None else f"{money_float(v):.2f} EGP"
+        detail += f" Credit limit changed: {fmt(old_limit)} -> {fmt(new_limit)}."
     log_audit(db, "CUSTOMER_UPDATED", "customer", str(cust.id), detail, user=current_user,
-              severity="warning" if debt_changed else "info")
+              severity="warning" if (debt_changed or limit_changed) else "info")
     db.commit()
     db.refresh(cust)
     return row_with_etag(cust, customer_etag(cust))

@@ -87,3 +87,46 @@ describe('CustomerAccountModal', () => {
     expect(sheet.textContent).toContain('كشف حساب عميل');
   });
 });
+
+describe('CustomerAccountModal credit limit', () => {
+  beforeEach(() => { localStorage.clear(); localStorage.setItem('pharmacore_token', 'tok'); localStorage.setItem('pharmacore_lang', 'en'); });
+
+  function setupLimit(role: string) {
+    const puts: any[] = [];
+    const u = { ...USER, role };
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, u));
+      if (init?.method === 'PUT') { puts.push({ url, body: JSON.parse(init.body) }); return Promise.resolve(json(200, { etag: '"x"' })); }
+      if (url.includes('/statement')) return Promise.resolve(json(200, ST));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><CustomerAccountModal customer={{ id: 4, name_en: 'Mona', credit_limit: 500 }} onClose={() => {}} /></AppProvider>);
+    return puts;
+  }
+
+  it('owner sees the limit form and saves a number', async () => {
+    const puts = setupLimit('admin');
+    const input = await screen.findByLabelText(/Credit limit/);
+    expect((input as HTMLInputElement).value).toBe('500');
+    fireEvent.change(input, { target: { value: '750' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save limit' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].url).toContain('/api/customers/4');
+    expect(puts[0].body).toEqual({ credit_limit: 750 });
+  });
+
+  it('empty input clears the limit to null (unlimited)', async () => {
+    const puts = setupLimit('admin');
+    const input = await screen.findByLabelText(/Credit limit/);
+    fireEvent.change(input, { target: { value: '' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save limit' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].body).toEqual({ credit_limit: null });
+  });
+
+  it('pharmacist does not see the limit form', async () => {
+    setupLimit('pharmacist');
+    await screen.findByText('INV-3');
+    expect(screen.queryByLabelText(/Credit limit/)).not.toBeInTheDocument();
+  });
+});

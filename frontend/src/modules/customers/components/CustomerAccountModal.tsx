@@ -13,7 +13,7 @@ interface Statement { opening_balance: number; lines: Line[]; closing_balance: n
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 /** A customer's debt account: the statement, and taking a payment against the debt. */
-export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: string; name_ar?: string }; onClose: () => void; onChanged?: () => void }> = ({ customer, onClose, onChanged }) => {
+export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: string; name_ar?: string; credit_limit?: number | null }; onClose: () => void; onChanged?: () => void }> = ({ customer, onClose, onChanged }) => {
   const { user, pick, money, selectedBranchId, notify, lang } = useApp();
   const guard = useSubmitGuard();
   const [st, setSt] = useState<Statement | null>(null);
@@ -35,6 +35,23 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
 
   const owed = st?.current_debt_balance ?? 0;
   const canPay = !!user && ['admin', 'pharmacist', 'assistant', 'cashier'].includes(user.role);
+  const isOwner = user?.role === 'admin';
+  const [limit, setLimit] = useState(customer.credit_limit != null ? String(customer.credit_limit) : '');
+  const saveLimit = (e: React.FormEvent) => {
+    e.preventDefault();
+    return guard(async () => {
+      const raw = limit.trim();
+      const v = raw === '' ? null : parseMoney(raw);
+      if (raw !== '' && !(v != null && v >= 0)) { notify(pick('Type the credit limit in pounds, or leave it empty for unlimited.', 'اكتب حد الائتمان بالجنيه، أو سيبه فاضي لغير محدود.'), 'error'); return; }
+      try {
+        await apiRequest(`/api/customers/${customer.id}`, { method: 'PUT', body: JSON.stringify({ credit_limit: v }) });
+        notify(pick('Credit limit saved', 'اتحفظ حد الائتمان'));
+        onChanged?.();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
+  };
   const pay = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
@@ -139,6 +156,14 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
                   ))}
                 </tbody>
               </table></div>
+            )}
+            {isOwner && (
+              <form onSubmit={saveLimit} className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
+                <label className="text-xs text-slate-600">{pick('Credit limit (empty = unlimited)', 'حد الائتمان (فاضي = غير محدود)')}
+                  <input type="text" inputMode="decimal" dir="ltr" value={limit} onChange={(e) => setLimit(e.target.value)} placeholder={pick('Unlimited', 'غير محدود')} className={inp} /></label>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-slate-700 text-white text-xs font-bold cursor-pointer">{pick('Save limit', 'حفظ الحد')}</button>
+                <span className="text-[11px] text-slate-400 pb-2">{pick('Credit sales above this are refused.', 'البيع الآجل فوق الحد ده بيترفض.')}</span>
+              </form>
             )}
             {canPay && owed > 0 && (
               <form onSubmit={pay} className="grid gap-2 grid-cols-2 md:grid-cols-4 items-end border-t border-slate-100 pt-3">

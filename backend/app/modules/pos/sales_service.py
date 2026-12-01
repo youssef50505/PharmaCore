@@ -380,6 +380,18 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             wallet_fee = Decimal("0")
             amount_due = total_amount
 
+        # opt-in per-customer credit limit (NULL = unlimited): the unpaid part of a credit sale must not
+        # push the customer's debt over it. Runs inside WRITE_LOCK, so the debt read is serialized.
+        if payload.payment_method == "credit" and customer is not None and customer.credit_limit is not None:
+            unpaid = max(Decimal("0"), total_amount - paid_dec)
+            if D(customer.debt_balance) + unpaid > D(customer.credit_limit):
+                raise ApiError(
+                    400,
+                    "credit_limit_exceeded",
+                    f"البيع الآجل ده هيعدّي حد الائتمان بتاع العميل (الحد {money_float(D(customer.credit_limit)):.2f} جنيه؛ الدين الحالي {money_float(D(customer.debt_balance)):.2f} جنيه). "
+                    f"(This credit sale exceeds the customer's credit limit ({money_float(D(customer.credit_limit)):.2f} EGP; current debt {money_float(D(customer.debt_balance)):.2f} EGP).)",
+                )
+
         # split tenders must cover the bill in full; only a standalone credit sale may be paid in part
         if not collect_at_door and (split_legs is not None or payload.payment_method != "credit") and paid_dec < amount_due:
             raise ApiError(400, "payment_insufficient", "Amount paid is less than total amount.")
