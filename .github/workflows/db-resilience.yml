@@ -58,7 +58,7 @@ jobs:
           for i in $(seq 1 60); do docker exec pgres pg_isready -U postgres && break; sleep 1; done
       - name: Drill 1, PostgreSQL restarts during a live POS soak
         working-directory: backend
-        run: python scripts/pg_resilience_drill.py restart --container pgres --pg-port 5433 --soak-seconds $((SOAK_MINUTES * 60)) --terminals "$TERMINALS" --restarts "$RESTARTS"
+        run: python scripts/pg_resilience_drill.py restart --container pgres --pg-port 5433 --soak-seconds $((SOAK_MINUTES * 60)) --terminals "$TERMINALS" --restarts "$RESTARTS" --readers 6
       - name: Drill 2, engine started before PostgreSQL is up
         working-directory: backend
         run: python scripts/pg_resilience_drill.py late-start --container pgres --pg-port 5433
