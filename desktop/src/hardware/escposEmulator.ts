@@ -49,6 +49,8 @@ export interface EscPosQrCode {
   moduleSize: number;
   errorCorrection: 'L' | 'M' | 'Q' | 'H';
   printed: boolean;
+  /** Number of printed lines before this symbol, like EscPosCut.afterLine. */
+  afterLine: number;
 }
 
 export interface EscPosBarcode {
@@ -57,6 +59,8 @@ export interface EscPosBarcode {
   heightDots: number;
   widthDots: number;
   hri: 'none' | 'above' | 'below' | 'both';
+  /** Number of printed lines before this barcode, like EscPosCut.afterLine. */
+  afterLine: number;
 }
 
 export interface EscPosRasterImage {
@@ -269,6 +273,7 @@ export function emulateEscPos(bytes: Buffer): EscPosEmulation {
             heightDots: barcodeHeight,
             widthDots: barcodeWidth,
             hri,
+            afterLine: em.lines.length,
           });
           i += 4 + length;
           continue;
@@ -309,6 +314,7 @@ export function emulateEscPos(bytes: Buffer): EscPosEmulation {
               moduleSize: qrModuleSize,
               errorCorrection: qrErrorCorrection,
               printed: true,
+              afterLine: em.lines.length,
             });
             qrStored = false;
             i += 5 + total;

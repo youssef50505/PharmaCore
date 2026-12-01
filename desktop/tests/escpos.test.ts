@@ -103,6 +103,7 @@ describe('ESC/POS printer abstraction (builder + emulator)', () => {
       moduleSize: 5,
       errorCorrection: 'Q',
       printed: true,
+      afterLine: 0,
     });
     expect(em.warnings).toEqual([]);
   });
