@@ -54,7 +54,9 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
         .one()
     )
     valuation = {
-        "total_active_units": int(D(units or 0) + D(loose_share or 0)),
+        # round before flooring: the per-row float division can sit one ulp under a whole box
+        # (7 + 3 loose of 10 sums to 0.9999999999999999) and int() would drop the unit
+        "total_active_units": int(D(units or 0) + D(round(float(loose_share or 0), 6))),
         "total_batches": int(batches or 0),
         "retail_value": money_float(D(retail or 0)),
     }
@@ -107,18 +109,21 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
     # selected: 35 s for one branch at 50k batches, versus ~20 ms here.
     # Loose tablets count as their share of a box (same rule as available_tablets): without them a
     # medicine whose stock sits in opened boxes looks understocked and gets ordered while the shelf is full.
+    # The comparison stays in whole TABLETS on both sides (no division, no float): the sum is exact and
+    # a boundary like 2.5 boxes vs a minimum of 2 boxes (25 > 20 tablets) can never flip.
     tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
         (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
     avail_q = (
         db.query(MedicineBatch.medicine_id.label("medicine_id"),
-                 func.sum(MedicineBatch.quantity + MedicineBatch.loose_units * 1.0 / tpb).label("available"))
+                 func.sum(MedicineBatch.quantity * tpb + MedicineBatch.loose_units).label("available_tablets"))
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-        .filter(MedicineBatch.status == "active", MedicineBatch.expiry_date > today)
+        .filter(MedicineBatch.status == "active", MedicineBatch.expiry_date > today,
+                or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
     )
     if branch_id:
         avail_q = avail_q.filter(MedicineBatch.branch_id == branch_id)
     avail = avail_q.group_by(MedicineBatch.medicine_id).subquery()
-    avail_expr = func.coalesce(avail.c.available, 0)
+    avail_expr = func.coalesce(avail.c.available_tablets, 0)
     rows = (
         db.query(
             Medicine.id,
@@ -127,11 +132,13 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
             Medicine.barcode,
             Medicine.min_stock,
             Medicine.purchase_price,
-            avail_expr.label("available"),
+            Medicine.strips_per_box,
+            Medicine.tablets_per_strip,
+            avail_expr.label("available_tablets"),
         )
         .outerjoin(avail, avail.c.medicine_id == Medicine.id)
         .filter(Medicine.is_active == True)  # noqa: E712
-        .filter(avail_expr <= Medicine.min_stock)
+        .filter(avail_expr <= Medicine.min_stock * tpb)
         .order_by(Medicine.id.asc())
         .all()
     )
@@ -140,7 +147,8 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
     from app.modules.purchasing.supplier_prices_service import best_quotes
     quotes = best_quotes(db, [r.id for r in rows], with_medicine=False)  # cheapest supplier quote per medicine, when a price list exists
     for r in rows:
-        available = int(D(r.available or 0))  # box-equivalents, whole boxes down: 2.9 on the shelf reads as 2
+        r_tpb = max(1, r.strips_per_box or 1) * max(1, r.tablets_per_strip or 1)
+        available = int(r.available_tablets or 0) // r_tpb  # box-equivalents, whole boxes down
         per_day = daily.get(r.id, Decimal("0"))
         # the old rule (twice the minimum) stays as the floor; recent sales can only raise it
         by_sales = math.ceil(per_day * COVER_DAYS) - available

@@ -59,6 +59,19 @@ class LooseValuationTests(_Base):
         self.assertEqual(delta["cost_value"], 320.0)  # 2 x 100 + 1.2 x 100
         self.assertEqual(delta["retail_value"], 480.0)  # 2 x 150 + 1.2 x 150
 
+    def test_loose_share_landing_on_a_whole_box_is_not_dropped(self):
+        # 7 + 3 loose of 10 = exactly one box: naive per-row float division sums to
+        # 0.9999999999999999 and a plain int() would drop the unit
+        before = self.overview()["valuation"]
+        self.make_med("LOOSE-EDGE", [(0, 7), (0, 3)])
+        delta = self.valuation_delta(before)
+        self.assertEqual(delta["total_active_units"], 1)
+        self.assertEqual(delta["cost_value"], 100.0)
+        # reorder boundary: 2 boxes + the same exact-box loose share = 3 against a minimum of 2
+        mid = self.make_med("LOOSE-EDGE2", [(2, 7), (0, 3)], min_stock=2)
+        sug = next((x for x in self.overview()["reorder_suggestions"] if x["medicine_id"] == mid), None)
+        self.assertIsNone(sug, "3 box-equivalents against a minimum of 2 is not understocked")
+
     def test_loose_tablets_count_for_reorder_availability(self):
         # 2 boxes + 5 loose (10 a box) = 2.5 box-equivalents against a minimum of 2: not understocked
         mid = self.make_med("LOOSE-RO", [(2, 5)], min_stock=2)
