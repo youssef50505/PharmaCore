@@ -81,6 +81,8 @@ describe('ControlledRegisterPage', () => {
     // the date is localized (Arabic-Indic digits), not a raw ISO slice
     expect(screen.queryByText(/2026-11-20/)).not.toBeInTheDocument();
     expect(screen.getAllByText(/٢٠٢٦/)).toHaveLength(3);
+    // the missing-prescription banner counts in Arabic-Indic digits too
+    expect(screen.getByText(/١ حركة بيع/)).toBeInTheDocument();
   });
 
   it('pages through a long register', async () => {

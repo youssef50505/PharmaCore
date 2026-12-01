@@ -85,7 +85,7 @@ export const ControlledRegisterPage: React.FC = () => {
       {rangeBad && <div role="alert" className="text-xs font-bold text-rose-700">{pick('The start date is after the end date.', 'تاريخ البداية بعد تاريخ النهاية.')}</div>}
       {missingHere > 0 && !onlyMissing && (
         <div role="status" className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
-          {pick(`${missingHere} sale entries on this page have no prescription record.`, `${missingHere} حركة بيع في الصفحة دي من غير بيانات روشتة.`)}
+          {pick(`${missingHere} sale entries on this page have no prescription record.`, `${formatNum(missingHere, lang)} حركة بيع في الصفحة دي من غير بيانات روشتة.`)}
         </div>
       )}
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={6} label={pick('Loading register', 'جاري تحميل السجل')} /> : shown.length === 0 ? (
