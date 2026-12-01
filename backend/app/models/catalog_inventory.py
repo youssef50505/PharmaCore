@@ -144,7 +144,10 @@ class MedicineBatch(Base):
 
 class StockMovement(Base):
     __tablename__ = "stock_movements"
-    __table_args__ = (Index("ix_stock_movements_reference", "reference_type", "reference_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_stock_movements_reference", "reference_type", "reference_id", "created_at"),
+        Index("ix_stock_movements_ledger", "branch_id", "medicine_id", "created_at", "movement_type", "quantity_change"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False, index=True)
