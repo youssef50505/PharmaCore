@@ -199,4 +199,35 @@ describe('LedgerPage', () => {
     expect(screen.getByText(/opening cash starts from zero/)).toBeInTheDocument();
     expect(calls.some((u) => u.includes('/api/ledger/cash-flow?'))).toBe(true);
   });
+
+  it('accepts Arabic-Indic digits and an Arabic decimal mark in the opening balances', async () => {
+    const puts: any[] = [];
+    setup();
+    const f = (globalThis as any).fetch as ReturnType<typeof vi.fn>;
+    const inner = f.getMockImplementation()!;
+    f.mockImplementation((url: string, init?: any) => { if (init?.method === 'PUT') { puts.push(JSON.parse(init.body)); return Promise.resolve(json(200, { recorded: true })); } return inner(url, init); });
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Opening balances' }));
+    const cash = await screen.findByLabelText('Cash in drawer and safe');
+    expect(cash).toHaveAttribute('type', 'text');
+    fireEvent.change(cash, { target: { value: '\u0661\u0662\u0663\u066b\u0665' } });
+    fireEvent.submit(cash.closest('form')!);
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toMatchObject({ cash: 123.5 });
+  });
+
+  it('refuses a non-numeric opening amount without calling the server', async () => {
+    const puts: any[] = [];
+    setup();
+    const f = (globalThis as any).fetch as ReturnType<typeof vi.fn>;
+    const inner = f.getMockImplementation()!;
+    f.mockImplementation((url: string, init?: any) => { if (init?.method === 'PUT') { puts.push(1); } return inner(url, init); });
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Opening balances' }));
+    const cash = await screen.findByLabelText('Cash in drawer and safe');
+    fireEvent.change(cash, { target: { value: 'abc' } });
+    fireEvent.submit(cash.closest('form')!);
+    expect(await screen.findByText('Amounts must be zero or more.')).toBeInTheDocument();
+    expect(puts).toHaveLength(0);
+  });
 });

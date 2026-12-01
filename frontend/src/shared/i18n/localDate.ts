@@ -7,3 +7,22 @@ export function localIsoDate(d: Date = new Date()): string {
 export function localIsoMonth(d: Date = new Date()): string {
   return localIsoDate(d).slice(0, 7);
 }
+
+/** Today's calendar date in the pharmacy's business zone (Africa/Cairo), whatever the device clock or zone says.
+ * The backend closes days on the same zone (app.core.clock.today). */
+export const BUSINESS_TZ = 'Africa/Cairo';
+export function businessIsoDate(d: Date = new Date()): string {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  return p; // en-CA formats as YYYY-MM-DD
+}
+
+/** First day of the business month containing `d`, as YYYY-MM-DD. */
+export function businessMonthStart(d: Date = new Date()): string {
+  return `${businessIsoDate(d).slice(0, 7)}-01`;
+}
+
+/** The month before the business month containing `d`, as YYYY-MM. */
+export function businessPrevMonth(d: Date = new Date()): string {
+  const [y, m] = businessIsoDate(d).split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}

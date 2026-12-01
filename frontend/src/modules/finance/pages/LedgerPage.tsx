@@ -4,6 +4,8 @@ import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { businessIsoDate, businessMonthStart, businessPrevMonth } from '@/shared/i18n/localDate';
+import { parseMoney } from '@/shared/lib/countInput';
 
 type Tab = 'cash' | 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'accounts';
 
@@ -19,8 +21,6 @@ interface Reconciliation { payables: RecPart & { suppliers: number }; receivable
 interface PeriodClose { month: string; closed_at: string | null; note: string; summary: { revenue?: number; tax_net?: number; cogs?: number; net_income?: number } }
 interface Account { code: string; name_en: string; name_ar: string; type: string }
 
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const monthStart = () => { const d = new Date(); return iso(new Date(d.getFullYear(), d.getMonth(), 1)); };
 
 const SOURCES: Record<string, [string, string]> = {
   sales: ['Sales', 'مبيعات'],
@@ -41,16 +41,16 @@ export const LedgerPage: React.FC = () => {
   const { pick, money, selectedBranchId, lang } = useApp();
   const nextSignal = useAbortSignal();
   const [tab, setTab] = useState<Tab>('trial');
-  const [dFrom, setDFrom] = useState(monthStart());
-  const [dTo, setDTo] = useState(iso(new Date()));
+  const [dFrom, setDFrom] = useState(businessMonthStart());
+  const [dTo, setDTo] = useState(businessIsoDate());
   const [tb, setTb] = useState<TrialBalance | null>(null);
   const [entries, setEntries] = useState<JournalEntry[] | null>(null);
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [cf, setCf] = useState<CashFlow | null>(null);
   const [bs, setBs] = useState<BalanceSheet | null>(null);
-  const [asOf, setAsOf] = useState(iso(new Date()));
+  const [asOf, setAsOf] = useState(businessIsoDate());
   const [opening, setOpening] = useState<Opening | null>(null);
-  const [opForm, setOpForm] = useState({ as_of: iso(new Date()), cash: '0', bank: '0', inventory: '0', payables: '0', receivables: '0', insurance_receivables: '0', note: '' });
+  const [opForm, setOpForm] = useState({ as_of: businessIsoDate(), cash: '0', bank: '0', inventory: '0', payables: '0', receivables: '0', insurance_receivables: '0', note: '' });
   const [rec, setRec] = useState<Reconciliation | null>(null);
   const [periods, setPeriods] = useState<PeriodClose[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -105,8 +105,8 @@ export const LedgerPage: React.FC = () => {
 
   const saveOpening = async (e: React.FormEvent) => {
     e.preventDefault();
-    const nums = [opForm.cash, opForm.bank, opForm.inventory, opForm.payables, opForm.receivables, opForm.insurance_receivables].map((v) => Number(v));
-    if (nums.some((n) => !Number.isFinite(n) || n < 0)) { setMsg(pick('Amounts must be zero or more.', 'المبالغ لازم تكون صفر أو أكتر.')); return; }
+    const nums = [opForm.cash, opForm.bank, opForm.inventory, opForm.payables, opForm.receivables, opForm.insurance_receivables].map((v) => (v.trim() === '' ? 0 : parseMoney(v)));
+    if (nums.some((n) => n === null || n < 0)) { setMsg(pick('Amounts must be zero or more.', 'المبالغ لازم تكون صفر أو أكتر.')); return; }
     setBusy(true); setMsg('');
     try {
       await apiRequest('/api/ledger/opening-balances', { method: 'PUT', body: JSON.stringify({ as_of: opForm.as_of, cash: nums[0], bank: nums[1], inventory: nums[2], payables: nums[3], receivables: nums[4], insurance_receivables: nums[5], note: opForm.note }) });
@@ -114,7 +114,7 @@ export const LedgerPage: React.FC = () => {
       setTick((t) => t + 1);
     } catch (e2: any) { setMsg(e2?.message || pick('Could not save.', 'تعذر الحفظ.')); } finally { setBusy(false); }
   };
-  const lastClosedMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+  const lastClosedMonth = () => businessPrevMonth();
   const closeMonth = async (month: string) => {
     const note = window.prompt(pick(`Close ${month}? Expenses in that month will be frozen. Optional note:`, `قفل شهر ${month}؟ المصروفات في الشهر ده هتتجمد. ملاحظة (اختياري):`));
     if (note === null) return;
@@ -315,7 +315,7 @@ export const LedgerPage: React.FC = () => {
                 <input type="date" required value={opForm.as_of} onChange={(e) => setOpForm({ ...opForm, as_of: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               {([['cash', 'Cash in drawer and safe', 'النقدية'], ['bank', 'Bank and cards', 'البنك والبطاقات'], ['inventory', 'Stock value at cost', 'قيمة المخزون بالتكلفة'], ['payables', 'Owed to suppliers', 'مستحق للموردين'], ['receivables', 'Owed by customers', 'مستحق على العملاء'], ['insurance_receivables', 'Owed by insurers and companies', 'مستحق على شركات التأمين']] as const).map(([k, en, ar]) => (
                 <label key={k} className="block text-xs text-slate-600">{pick(en, ar)}
-                  <input type="number" min="0" step="0.01" value={opForm[k]} onChange={(e) => setOpForm({ ...opForm, [k]: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
+                  <input type="text" inputMode="decimal" dir="ltr" value={opForm[k]} onChange={(e) => setOpForm({ ...opForm, [k]: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               ))}
               <label className="block text-xs text-slate-600">{pick('Note', 'ملاحظة')}
                 <input type="text" maxLength={255} value={opForm.note} onChange={(e) => setOpForm({ ...opForm, note: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
