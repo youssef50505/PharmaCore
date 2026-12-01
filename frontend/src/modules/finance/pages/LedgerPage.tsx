@@ -31,6 +31,8 @@ const SOURCES: Record<string, [string, string]> = {
   customer_payments: ['Customer payments', 'مدفوعات عملاء'],
   claim_settlements: ['Company settlements', 'تحصيل من شركات التأمين'],
   expenses: ['Expenses', 'مصروفات'],
+  opening: ['Opening balances', 'الأرصدة الافتتاحية'],
+  delivery_remittances: ['Delivery collections', 'تحصيلات التوصيل'],
 };
 const TYPES: Record<string, [string, string]> = {
   equity: ['Equity', 'حقوق ملكية'], asset: ['Asset', 'أصول'], liability: ['Liability', 'التزامات'], income: ['Income', 'إيرادات'], expense: ['Expense', 'مصروفات'],
@@ -66,10 +68,12 @@ export const LedgerPage: React.FC = () => {
     return m;
   }, [accounts, tb]);
   const acctName = (code: string) => { const a = names[code]; return a ? pick(a.name_en, a.name_ar) : ''; };
-  const rangeBad = tab !== 'accounts' && tab !== 'balance' && tab !== 'opening' && tab !== 'periods' && !!dFrom && !!dTo && dFrom > dTo;
+  const ranged = tab === 'trial' || tab === 'journal' || tab === 'cash';
+  const rangeMissing = (ranged && (!dFrom || !dTo)) || (tab === 'balance' && !asOf);
+  const rangeBad = ranged && !!dFrom && !!dTo && dFrom > dTo;
 
   useEffect(() => {
-    if (rangeBad) return;
+    if (rangeBad || rangeMissing) return;
     const signal = nextSignal();
     const qs = new URLSearchParams({ date_from: dFrom, date_to: dTo });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
@@ -103,6 +107,9 @@ export const LedgerPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, dFrom, dTo, asOf, selectedBranchId, tick]);
 
+  // a result message belongs to the tab that produced it
+  useEffect(() => { setMsg(''); }, [tab]);
+
   const saveOpening = async (e: React.FormEvent) => {
     e.preventDefault();
     const nums = [opForm.cash, opForm.bank, opForm.inventory, opForm.payables, opForm.receivables, opForm.insurance_receivables].map((v) => Number(v));
@@ -119,7 +126,7 @@ export const LedgerPage: React.FC = () => {
     const note = window.prompt(pick(`Close ${month}? Expenses in that month will be frozen. Optional note:`, `قفل شهر ${month}؟ المصروفات في الشهر ده هتتجمد. ملاحظة (اختياري):`));
     if (note === null) return;
     setBusy(true); setMsg('');
-    try { await apiRequest(`/api/ledger/periods/${month}/close`, { method: 'POST', body: JSON.stringify({ note }) }); setTick((t) => t + 1); }
+    try { await apiRequest(`/api/ledger/periods/${month}/close`, { method: 'POST', body: JSON.stringify({ note }) }); setMsg(pick(`Month ${month} closed.`, `تم قفل شهر ${month}.`)); setTick((t) => t + 1); }
     catch (e2: any) { setMsg(e2?.message || pick('Could not close the month.', 'تعذر قفل الشهر.')); } finally { setBusy(false); }
   };
   const reopenMonth = async (month: string) => {
@@ -127,7 +134,7 @@ export const LedgerPage: React.FC = () => {
     if (reason === null) return;
     if (!reason.trim()) { setMsg(pick('Give a reason for reopening the month.', 'اكتب سبب إعادة فتح الشهر.')); return; }
     setBusy(true); setMsg('');
-    try { await apiRequest(`/api/ledger/periods/${month}/reopen`, { method: 'POST', body: JSON.stringify({ reason }) }); setTick((t) => t + 1); }
+    try { await apiRequest(`/api/ledger/periods/${month}/reopen`, { method: 'POST', body: JSON.stringify({ reason }) }); setMsg(pick(`Month ${month} reopened.`, `تم إعادة فتح شهر ${month}.`)); setTick((t) => t + 1); }
     catch (e2: any) { setMsg(e2?.message || pick('Could not reopen the month.', 'تعذر إعادة فتح الشهر.')); } finally { setBusy(false); }
   };
   const tabBtn = (id: Tab, en: string, ar: string) => (
@@ -143,7 +150,7 @@ export const LedgerPage: React.FC = () => {
     <div className="space-y-4" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
       <h1 className="text-xl font-extrabold text-slate-800">{pick('General ledger', 'دفتر الأستاذ')}</h1>
       <div className="flex flex-wrap items-end gap-3">
-        <div role="tablist" className="flex gap-2">
+        <div role="tablist" className="flex flex-wrap gap-2">
           {tabBtn('trial', 'Trial balance', 'ميزان المراجعة')}
           {tabBtn('journal', 'Journal', 'قيود اليومية')}
           {tabBtn('cash', 'Cash flow', 'التدفق النقدي')}
@@ -169,6 +176,7 @@ export const LedgerPage: React.FC = () => {
         )}
       </div>
       {rangeBad && <div role="alert" className="text-xs font-bold text-rose-700">{pick('The start date is after the end date.', 'تاريخ البداية بعد تاريخ النهاية.')}</div>}
+      {rangeMissing && <div role="alert" className="text-xs font-bold text-rose-700">{pick('Pick a date to load this view.', 'اختار التاريخ علشان يتحمل العرض.')}</div>}
       {msg && <div role="status" className="text-xs font-bold text-slate-700">{msg}</div>}
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={6} label={pick('Loading', 'جاري التحميل')} /> : (
         <>
@@ -256,7 +264,7 @@ export const LedgerPage: React.FC = () => {
                     </div>
                     <table className="w-full"><tbody>
                       {e.lines.map((l, j) => (
-                        <tr key={j}><td className={td}>{l.account} {acctName(l.account)}</td><td className={td}>{l.debit ? money(l.debit) : ''}</td><td className={td}>{l.credit ? money(l.credit) : ''}</td></tr>
+                        <tr key={j}><td className={td}>{l.account} {acctName(l.account)}</td><td className={`${td} text-end`}>{l.debit ? money(l.debit) : ''}</td><td className={`${td} text-end`}>{l.credit ? money(l.credit) : ''}</td></tr>
                       ))}
                     </tbody></table>
                   </div>
@@ -266,6 +274,11 @@ export const LedgerPage: React.FC = () => {
           )}
           {tab === 'balance' && bs && (
             <div className="space-y-3">
+              {selectedBranchId && (
+                <p role="note" className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  {pick('The balance sheet and the comparison below cover the whole shop, not only the selected branch.', 'الميزانية والمقارنة اللي تحتها بتغطي المحل كله، مش الفرع المختار بس.')}
+                </p>
+              )}
               {!bs.opening_balances_recorded && (
                 <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
                   {pick('No opening balances yet: the sheet starts from nothing. Enter them in the Opening balances tab.', 'مفيش أرصدة افتتاحية لسه: الميزانية بتبدأ من صفر. سجلها من تبويب الأرصدة الافتتاحية.')}

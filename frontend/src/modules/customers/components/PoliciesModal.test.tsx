@@ -44,4 +44,17 @@ describe('PoliciesModal', () => {
     expect(screen.queryByRole('button', { name: 'Add policy' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   });
+
+  it('accepts Arabic-Indic digits in coverage and limit', async () => {
+    const writes = setup('admin');
+    expect(await screen.findByText('M-77')).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Company'), '5');
+    fireEvent.change(screen.getByLabelText('Member no'), { target: { value: 'X2' } });
+    fireEvent.change(screen.getByLabelText(/Own coverage %/), { target: { value: '٧٥' } });
+    fireEvent.change(screen.getByLabelText(/Limit per invoice/), { target: { value: '٣٠٠' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Add policy' }));
+    await waitFor(() => expect(writes.length).toBeGreaterThan(0));
+    expect(writes[0].body.coverage_pct).toBe(75);
+    expect(writes[0].body.per_invoice_limit).toBe(300);
+  });
 });
