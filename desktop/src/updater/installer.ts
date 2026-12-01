@@ -15,7 +15,7 @@ export interface UpdaterLike {
   autoInstallOnAppQuit: boolean;
   allowPrerelease: boolean;
   setFeedURL(options: { provider: 'generic'; url: string; channel?: string }): void;
-  checkForUpdates(): Promise<{ updateInfo: { version: string; releaseNotes?: unknown } } | null>;
+  checkForUpdates(): Promise<{ isUpdateAvailable?: boolean; updateInfo: { version: string; releaseNotes?: unknown } } | null>;
   downloadUpdate(): Promise<unknown>;
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
   on(event: 'download-progress', listener: (p: { percent: number }) => void): unknown;
@@ -73,6 +73,9 @@ export function classifyUpdateError(message: string): UpdateErrorCode {
     m.includes('econnrefused') ||
     m.includes('econnreset') ||
     m.includes('socket hang up') ||
+    m.includes('connection reset') ||
+    m.includes('connection refused') ||
+    m.includes('timed out') ||
     m.includes('network') ||
     m.includes('offline')
   ) {
@@ -80,6 +83,24 @@ export function classifyUpdateError(message: string): UpdateErrorCode {
   }
   if (m.includes('latest.yml') || m.includes('404') || m.includes('403') || m.includes('http') || m.includes('feed')) return 'feed';
   return 'unknown';
+}
+
+/** True when `feed` is a newer release than `current` (dotted numbers; a final release beats its own -rc/-beta). */
+export function isNewerVersion(feed: string, current: string): boolean {
+  const parse = (v: string) => {
+    const [core, pre] = v.trim().replace(/^v/i, '').split(/-(.+)/);
+    return { nums: core.split('.').map((n) => parseInt(n, 10) || 0), pre: pre ?? '' };
+  };
+  const a = parse(feed);
+  const b = parse(current);
+  for (let i = 0; i < Math.max(a.nums.length, b.nums.length); i++) {
+    const d = (a.nums[i] ?? 0) - (b.nums[i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  if (a.pre === b.pre) return false;
+  if (!a.pre) return true; // final beats a pre-release of the same number
+  if (!b.pre) return false;
+  return a.pre > b.pre;
 }
 
 export class UpdateInstaller {
@@ -140,7 +161,8 @@ export class UpdateInstaller {
       u.setFeedURL({ provider: 'generic', url: this.opts.getFeedUrl(), channel: 'latest' });
       const result = await u.checkForUpdates();
       const version = result?.updateInfo.version;
-      if (!result || !version || version === this.opts.currentVersion) {
+      // An older or equal feed (a rolled-back or deleted release) is never offered as an update.
+      if (!result || !version || result.isUpdateAvailable === false || !isNewerVersion(version, this.opts.currentVersion)) {
         this.set({ state: 'none', currentVersion: this.opts.currentVersion });
       } else {
         this.set({ state: 'available', currentVersion: this.opts.currentVersion, version, notes: releaseNotesToText(result.updateInfo.releaseNotes) });
@@ -165,7 +187,7 @@ export class UpdateInstaller {
       // keep the version and notes so the user can try again from the "available" screen
       const message = err instanceof Error ? err.message : String(err);
       this.opts.log(`Update download failed: ${message}`);
-      this.set({ state: 'error', currentVersion: this.opts.currentVersion, version: this.state.version, notes: this.state.notes, error: message });
+      this.set({ state: 'error', currentVersion: this.opts.currentVersion, version: this.state.version, notes: this.state.notes, error: message, errorCode: classifyUpdateError(message) });
     } finally {
       this.busy = false;
     }
