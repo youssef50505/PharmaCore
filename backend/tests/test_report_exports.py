@@ -165,6 +165,16 @@ class ExportTests(unittest.TestCase):
         finally:
             self.client.put("/api/notifications/preferences", json={"muted": []}, headers=h)
 
+    def test_notifications_export_notes_when_log_is_capped(self):
+        from unittest import mock
+        from app.modules.analytics import report_export
+        self.get("admin", "/api/notifications")
+        with mock.patch.object(report_export, "NOTIFICATIONS_EXPORT_CAP", 1):
+            ws = load_workbook(io.BytesIO(self.get("admin", "/api/reports/export?report_type=notifications&fmt=xlsx&lang=ar").content)).active
+        rows = list(ws.iter_rows(values_only=True))
+        self.assertEqual(len(rows), 1 + 1 + 1)  # header, one alert, truncation note
+        self.assertIn("معروض آخر 1 من", rows[-1][0])
+
 
 if __name__ == "__main__":
     unittest.main()
