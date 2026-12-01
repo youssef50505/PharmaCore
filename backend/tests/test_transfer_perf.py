@@ -4,7 +4,6 @@ Isolated temporary SQLite database."""
 import os
 import sys
 import tempfile
-import time
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -99,13 +98,21 @@ class TransferPerfTests(unittest.TestCase):
             db.close()
 
     def test_list_stays_fast_over_history(self):
+        """No wall-clock budget: shared CI runners vary too much (a 0.5 s cap flaked at 0.64 s on an
+        idle read). The N+1 guard is test_list_query_count_is_constant. This test guards the other way
+        the read can slow down as history grows - loading ALL transfers and filtering in Python. That
+        rewrite keeps one query (passes the count test) but tracks every historical row in the session.
+        A SQL-filtered read tracks at most one page of rows, however long the history gets."""
         db = SessionLocal()
         try:
             admin = db.query(User).get(self.admin_id)
-            t0 = time.perf_counter()
-            transit_service.in_transit(db, admin, 100, 0)
-            dt = time.perf_counter() - t0
-            self.assertLess(dt, 0.5, f"in_transit took {dt:.3f}s over 2,050 transfers")
+            rows = transit_service.in_transit(db, admin, 100, 0)
+            self.assertEqual(len(rows), 50)
+            tracked = len(db.identity_map)
+            # one page is 50 transfers + 150 lines + 2 branches + 1 medicine + 1 user (~205) even for an
+            # ORM-load implementation; a Python filter over history tracks 2,050+ and grows with it
+            self.assertLess(tracked, 1000,
+                            f"in_transit tracks {tracked} ORM objects; it must filter in SQL, not load history")
         finally:
             db.close()
 
