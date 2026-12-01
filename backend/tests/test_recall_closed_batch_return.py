@@ -81,10 +81,53 @@ class RecallClosedBatchReturnTests(_Base):
             mv = db.query(StockMovement).filter(StockMovement.movement_type == "refund").one()
             self.assertEqual(mv.batch_id, sibling[0])  # the movement names the batch that really received the units
             item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall_id, BatchRecallItem.batch_id == sibling[0]).one()
-            self.assertIsNotNone(item)
+            self.assertEqual(item.quantity, 2)  # the head's units_quarantined counts what the batch really holds
         finally:
             db.close()
+
+        head = self.call("admin", "GET", f"/api/recalls/{recall_id}").json()
+        self.assertEqual(head["units_quarantined"], 6)  # 4 taken back by the supplier + 2 returned by the customer
 
         close = self.call("admin", "POST", f"/api/recalls/{recall_id}/close", {"action": "release"})
         self.assertEqual((close.status_code, close.json()["units_released"]), (200, 2), close.text)
         self.assertEqual(self.batches(med), [(lot_batch, branch, "returned", 0), (sibling[0], branch, "active", 2)])
+
+    def test_sale_never_offers_an_expired_sibling_created_by_a_return(self):
+        """A return into a disposed lot lands in an active sibling with PAST expiry; FEFO must never sell it."""
+        db = SessionLocal()
+        try:
+            br = [b.id for b in db.query(Branch).order_by(Branch.id).all()][:1]
+            sup = Supplier(name_en="SCX", name_ar="مورد", is_active=True)
+            m = Medicine(name_en="CB2", name_ar="دواء", barcode="CB2", category="x", dosage_form="Tablet", purchase_price=3, selling_price=6, min_stock=1)
+            db.add_all([sup, m])
+            db.flush()
+            b0 = MedicineBatch(medicine_id=m.id, branch_id=br[0], supplier_id=sup.id, batch_number="CB2-LOT",
+                               expiry_date=clock.today() + timedelta(days=30), quantity=4, initial_quantity=4,
+                               purchase_price=3, selling_price=6, status="active")
+            db.add(b0)
+            db.commit()
+            med, lot_batch, branch = m.id, b0.id, br[0]
+        finally:
+            db.close()
+
+        self.call("admin", "POST", "/api/shifts/open", {"branch_id": branch, "opening_cash": 0})
+        sale = self.call("admin", "POST", "/api/sales", {"branch_id": branch, "items": [{"medicine_id": med, "quantity": 2}], "payment_method": "cash", "amount_paid": 100})
+        sale_id, sale_item_id = sale.json()["id"], sale.json()["items"][0]["id"]
+
+        db = SessionLocal()
+        try:
+            b = db.query(MedicineBatch).get(lot_batch)
+            b.status, b.expiry_date = "disposed", clock.today() - timedelta(days=1)  # disposed while expired
+            db.commit()
+        finally:
+            db.close()
+
+        back = self.call("admin", "POST", f"/api/sales/{sale_id}/returns", {"items": [{"sale_item_id": sale_item_id, "quantity": 2}]})
+        self.assertEqual(back.status_code, 200, back.text)
+        rows = self.batches(med)
+        sibling = next(r for r in rows if r[0] != lot_batch)
+        self.assertEqual(sibling[2:], ("active", 2))  # no open recall: sellable-looking sibling with past expiry
+
+        sale2 = self.call("admin", "POST", "/api/sales", {"branch_id": branch, "items": [{"medicine_id": med, "quantity": 1}], "payment_method": "cash", "amount_paid": 50})
+        self.assertEqual(sale2.status_code, 400, sale2.text)  # FEFO sees no non-expired active stock
+        self.assertEqual(self.batches(med), rows)  # the expired sibling was not touched

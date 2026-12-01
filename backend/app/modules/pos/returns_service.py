@@ -153,7 +153,7 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
     return plan
 
 
-def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch) -> MedicineBatch:
+def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) -> MedicineBatch:
     """The batch the item was sold from went back to the supplier or to disposal since the sale: it stays
     closed (pouring into it would hide live stock in a dead row), so the returned units land in a sibling
     row of the same lot - quarantined when an open recall covers the lot, sellable stock otherwise."""
@@ -187,7 +187,9 @@ def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch) -> MedicineB
     if recall:
         item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall.id, BatchRecallItem.batch_id == target.id).first()
         if item is None:
-            db.add(BatchRecallItem(recall_id=recall.id, batch_id=target.id, branch_id=target.branch_id, quantity=0))
+            db.add(BatchRecallItem(recall_id=recall.id, batch_id=target.id, branch_id=target.branch_id, quantity=qty))
+        else:
+            item.quantity += qty
     return target
 
 
@@ -199,7 +201,7 @@ def _put_sale_item_back(db: Session, it, qty: int) -> Optional[int]:
     rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).first()
     if rb is None:
         return None
-    target = rb if rb.status not in ("disposed", "returned") else _receiving_batch_for_closed_lot(db, rb)
+    target = rb if rb.status not in ("disposed", "returned") else _receiving_batch_for_closed_lot(db, rb, qty)
     if (it.unit or "box") == "tablet":
         rm = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
         if rm:
