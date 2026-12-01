@@ -24,6 +24,7 @@ from app.models.base import local_now
 from app.core.permissions import has_role
 from app.schemas import PurchaseOrderCreate, ReceivePORequest
 from app.core.security import log_audit
+from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import (
     D,
     get_settings_dict,
@@ -248,6 +249,18 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
         raise ApiError(400, "po_empty", "Purchase order must contain at least one item.")
     with WRITE_LOCK:
         _check_po_references(db, payload)
+        pg_serialize(db, f"po-create:{current_user.id}:{payload.supplier_id}")
+        # A double-click or a retry within a few seconds returns the order the first request made: one click, one order
+        wanted = sorted((i.medicine_id, i.quantity_ordered, money_float(D(i.unit_cost))) for i in payload.items)
+        for prior in (db.query(PurchaseOrder)
+                      .options(joinedload(PurchaseOrder.items))
+                      .filter(PurchaseOrder.supplier_id == payload.supplier_id, PurchaseOrder.branch_id == payload.branch_id,
+                              PurchaseOrder.created_by == current_user.id, PurchaseOrder.notes == payload.notes,
+                              PurchaseOrder.created_at >= window_start())
+                      .order_by(PurchaseOrder.id.desc()).all()):
+            if sorted((i.medicine_id, i.quantity_ordered, money_float(D(i.unit_cost))) for i in prior.items) == wanted:
+                return {"id": prior.id, "po_number": prior.po_number, "total_amount": prior.total_amount,
+                        "approval_status": prior.approval_status}
         seq_val = next_sequence_number(db, "po", start_at=102)
         po_number = f"PO-{clock.today().year}-{seq_val:04d}"
         # price the order at the same 2-decimal cost that is stored on each line and owed on receipt
