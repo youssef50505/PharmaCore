@@ -5,11 +5,12 @@ from typing import List, Optional
 from app.shared.pagination import MAX_LIMIT
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
-from app.core.access import require_page
+from app.core.access import require_page, require_page_roles
 from app.core.database import get_db
 from app.models import User
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import require_roles
+from app.shared.services import sanitize_csv_cell
 from app.modules.inventory import expiry_discounts, ledger_report, stock_service
 
 
@@ -51,10 +52,50 @@ def stock_ledger(
     limit: int = Query(default=100, ge=1, le=MAX_LIMIT),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+    current_user: User = Depends(require_page_roles("stockledger", ["admin", "pharmacist", "inventory_manager"])),
 ):
     """Opening, movements by kind and closing quantity per medicine for a period (default: this month, all branches)."""
     return ledger_report.stock_ledger(db, current_user, branch_id, medicine_id, date_from, date_to, q, limit, offset)
+
+
+_AR_KINDS = {"received": "وارد", "sold": "مبيعات", "customer_returned": "مرتجع عميل", "supplier_returned": "مرتجع للمورد",
+             "counted": "جرد", "adjusted": "تسويات", "disposed": "إتلاف", "transferred_in": "تحويل داخل",
+             "transferred_out": "تحويل خارج", "other": "أخرى"}
+
+
+@router.get("/api/inventory/stock-ledger/export")
+def stock_ledger_export(
+    branch_id: Optional[int] = Query(default=None),
+    medicine_id: Optional[int] = Query(default=None),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    q: str = Query(default="", max_length=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page_roles("stockledger", ["admin", "pharmacist", "inventory_manager"])),
+):
+    """The same ledger as a CSV download (UTF-8 with BOM, Arabic headers): every row of the period, no paging."""
+    data = ledger_report.stock_ledger(db, current_user, branch_id, medicine_id, date_from, date_to, q, 1_000_000, 0)
+    kinds = list(ledger_report.KINDS) + ["other"]
+    has_now = any("on_hand_now" in r for r in data["rows"])
+    headers = ["الدواء", "الباركود", "أول المدة"] + [_AR_KINDS[k] for k in kinds] + ["آخر المدة"] \
+        + (["الموجود الآن", "الفرق"] if has_now else [])
+
+    def line(cells) -> str:
+        return ",".join('"' + str(sanitize_csv_cell(c)).replace('"', '""') + '"' for c in cells)
+
+    lines = [line(headers)]
+    for r in data["rows"]:
+        cells = [r["medicine_name_ar"] or r["medicine_name_en"], r["barcode"] or "", r["opening"]]
+        cells += [r[k] for k in kinds] + [r["closing"]]
+        if has_now:
+            cells += [r.get("on_hand_now", 0), r.get("difference", 0)]
+        lines.append(line(cells))
+    body = ("\ufeff" + "\n".join(lines)).encode("utf-8")
+    return Response(
+        content=body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=pharmacore_stock_ledger.csv"},
+    )
 
 
 @router.get("/api/inventory/expiry-discounts")
@@ -62,7 +103,7 @@ def expiry_discounts_list(
     days: int = Query(default=90, ge=1, le=365),
     branch_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+    current_user: User = Depends(require_page_roles("inventory", ["admin", "pharmacist", "inventory_manager"])),
 ):
     """Batches expiring within `days` that recent sales will not clear, with a suggested discount (suggestion only)."""
     return expiry_discounts.suggestions(db, current_user, days, branch_id)
@@ -72,7 +113,7 @@ def expiry_discounts_list(
 def adjust_inventory(
     payload: StockAdjustmentIn,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+    current_user: User = Depends(require_page_roles("inventory", ["admin", "pharmacist", "inventory_manager"])),
 ):
     return stock_service.adjust_inventory(payload=payload, db=db, current_user=current_user)
 
@@ -81,7 +122,7 @@ def adjust_inventory(
 def apply_stocktake(
     items: List[StocktakeItemIn],
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+    current_user: User = Depends(require_page_roles("inventory", ["admin", "inventory_manager", "pharmacist"])),
 ):
     return stock_service.apply_stocktake(items=items, db=db, current_user=current_user)
 
@@ -93,7 +134,7 @@ def list_stocktakes(
     limit: int = Query(default=50, ge=1, le=MAX_LIMIT),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+    current_user: User = Depends(require_page_roles("inventory", ["admin", "inventory_manager", "pharmacist"])),
 ):
     return stock_service.list_stocktakes(response=response, branch_id=branch_id, limit=limit, offset=offset, db=db, current_user=current_user)
 
@@ -102,7 +143,7 @@ def list_stocktakes(
 def get_stocktake(
     session_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+    current_user: User = Depends(require_page_roles("inventory", ["admin", "inventory_manager", "pharmacist"])),
 ):
     return stock_service.get_stocktake(session_id=session_id, db=db, current_user=current_user)
 
@@ -126,6 +167,6 @@ def handle_expired_batch(
     action: str = Query(pattern="^(dispose|return_supplier)$"),
     reason: str = Query(default=""),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+    current_user: User = Depends(require_page_roles("expirations", ["admin", "pharmacist", "inventory_manager"])),
 ):
     return stock_service.handle_expired_batch(batch_id=batch_id, action=action, reason=reason, db=db, current_user=current_user)

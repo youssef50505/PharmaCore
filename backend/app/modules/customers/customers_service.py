@@ -2,6 +2,8 @@
 import re
 from typing import Optional
 
+from decimal import Decimal
+
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -10,7 +12,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import log_audit
-from app.models import Customer, Driver, Sale, User
+from app.models import Customer, Driver, Sale, SaleReturn, User
 from app.modules.customers.customers_schemas import DriverIn
 from app.modules.purchasing.suppliers_service import row_with_etag
 from app.schemas import CustomerCreate, CustomerUpdate
@@ -27,6 +29,9 @@ def customer_etag(c) -> str:
 
 
 def list_customers(db: Session, current_user: User, search: str, limit: Optional[int], offset: int) -> list:
+    if not has_role(current_user, "admin", "pharmacist", "cashier"):
+        raise ApiError(403, "customer_list_forbidden", "Your role cannot see the customers list.")
+
     """limit=None returns the whole list, which the POS picker filters client side."""
     # A request with no limit must not return the entire catalogue: it would OOM the server
     # and the client. Default to DEFAULT_LIMIT; the caller can pass limit up to the documented cap of MAX_LIMIT.
@@ -43,7 +48,7 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
                  fold_arabic_column(Customer.name_ar).ilike(like_ar, escape="\\"), fold_arabic_column(Customer.address).ilike(like_ar, escape="\\")]
         # Customer code = sequential number (the id: 1, 2, 3...): searching "7" finds customer #7 exactly
         m_code = re.match(r"^\s*#?0*(\d+)\s*$", term, re.I)
-        if m_code:
+        if m_code and len(m_code.group(1)) <= 9:
             conds.append(Customer.id == int(m_code.group(1)))
         q = q.filter(or_(*conds))
     # id as the tie-breaker keeps pages stable when two customers share a name
@@ -54,14 +59,26 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
     # one grouped query for the whole page instead of a count+sum per customer
     ids = [c.id for c in customers]
     totals = {}
+    refunds = {}
     for i in range(0, len(ids), 500):  # chunks keep the IN list under SQLite's bind-variable limit
+        chunk = ids[i:i + 500]
         for cid, n, t in (
             db.query(Sale.customer_id, func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
-            .filter(Sale.customer_id.in_(ids[i:i + 500]), Sale.status == "completed")
+            .filter(Sale.customer_id.in_(chunk), Sale.status == "completed")
             .group_by(Sale.customer_id)
             .all()
         ):
             totals[cid] = (n, t)
+        # what the customer spent is what the pharmacy kept: money handed back on a partial return comes off it,
+        # the same net-of-refunds figure the dashboard and the reports use
+        for cid, r in (
+            db.query(Sale.customer_id, func.coalesce(func.sum(SaleReturn.refund_amount), 0.0))
+            .join(SaleReturn, SaleReturn.sale_id == Sale.id)
+            .filter(Sale.customer_id.in_(chunk), Sale.status == "completed")
+            .group_by(Sale.customer_id)
+            .all()
+        ):
+            refunds[cid] = r
 
     out = []
     for c in customers:
@@ -83,7 +100,7 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
                 "debt_balance": money_float(D(c.debt_balance)),
                 "next_refill_date": c.next_refill_date.isoformat() if c.next_refill_date else None,
                 "total_orders": int(stats[0] or 0),
-                "total_spent": money_float(D(stats[1] or 0)),
+                "total_spent": money_float(max(Decimal("0"), D(stats[1] or 0) - D(refunds.get(c.id, 0) or 0))),
             }
         )
     return out
@@ -107,13 +124,39 @@ def _clean_phone(value: Optional[str]) -> str:
     return phone
 
 
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def phone_key(phone: str) -> str:
+    """The number itself, whatever the spelling: Arabic digits, spaces, dashes, +20 / 0020 all give the same key."""
+    d = re.sub(r"\D", "", (phone or "").translate(_DIGITS))
+    if d.startswith("00"):
+        d = d[2:]
+    if d.startswith("20") and len(d) == 12:  # +20 1xx xxx xxxx is the same line as 01xx xxx xxxx
+        d = "0" + d[2:]
+    return d
+
+
+def _phone_taken(db: Session, phone: str, own_id: Optional[int] = None) -> bool:
+    key = phone_key(phone)
+    return any(phone_key(p) == key for cid, p in db.query(Customer.id, Customer.phone).all() if cid != own_id)
+
+
+def _clean_address(value: Optional[str], min_len: int = 2) -> str:
+    addr = (value or "").strip()
+    if len(addr) < min_len:
+        raise ApiError(400, "customer_address_required", "Customer address cannot be empty.")
+    return addr
+
+
 def create_customer(db: Session, current_user: User, payload: CustomerCreate):
     if not has_role(current_user, "admin", "pharmacist", "cashier"):
         raise ApiError(403, "customer_create_forbidden", "Your role cannot add customers.")
     data = payload.model_dump()
     data["name_en"] = _clean_name(data["name_en"])
     data["phone"] = _clean_phone(data["phone"])
-    if db.query(Customer).filter(Customer.phone == data["phone"]).first():
+    data["address"] = _clean_address(data["address"])
+    if _phone_taken(db, data["phone"]):
         raise ApiError(400, "customer_phone_taken", "A customer with this phone number already exists.")
     cust = Customer(**data)
     db.add(cust)
@@ -121,10 +164,13 @@ def create_customer(db: Session, current_user: User, payload: CustomerCreate):
     log_audit(db, "CUSTOMER_CREATED", "customer", str(cust.id), f"Created customer {cust.name_en}", user=current_user)
     db.commit()
     db.refresh(cust)
-    return cust
+    # same shape as an update (etag included), so a client can If-Match the row it just created without a GET
+    return row_with_etag(cust, customer_etag(cust))
 
 
 def update_customer(db: Session, current_user: User, customer_id: int, payload: CustomerUpdate, if_match: Optional[str]) -> dict:
+    if not has_role(current_user, "admin", "pharmacist", "cashier"):
+        raise ApiError(403, "customer_update_forbidden", "Your role cannot edit customers.")
     with WRITE_LOCK:
         return _update_customer_locked(customer_id, payload, db, current_user, if_match)
 
@@ -146,9 +192,22 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
         data["name_en"] = _clean_name(data["name_en"])
     if "phone" in data:
         data["phone"] = _clean_phone(data["phone"])
+        if _phone_taken(db, data["phone"], cust.id):
+            raise ApiError(400, "customer_phone_taken", "A customer with this phone number already exists.")
+    if "address" in data and data["address"] is not None:
+        data["address"] = _clean_address(data["address"], 1)
+    old_debt = D(cust.debt_balance)
     for k, v in data.items():
         setattr(cust, k, v)
-    log_audit(db, "CUSTOMER_UPDATED", "customer", str(cust.id), f"Updated fields: {', '.join(data.keys())}", user=current_user)
+    # a hand edit of the debt is money moved without a sale or a payment behind it, so the audit keeps both figures
+    detail = f"Updated fields: {', '.join(data.keys())}"
+    debt_changed = "debt_balance" in data and D(cust.debt_balance) != old_debt
+    if debt_changed:
+        others = ", ".join(k for k in data if k != "debt_balance")
+        detail = (f"Debt balance changed by hand: {money_float(old_debt):.2f} -> {money_float(D(cust.debt_balance)):.2f} EGP"
+                  + (f" (other fields: {others})" if others else ""))
+    log_audit(db, "CUSTOMER_UPDATED", "customer", str(cust.id), detail, user=current_user,
+              severity="warning" if debt_changed else "info")
     db.commit()
     db.refresh(cust)
     return row_with_etag(cust, customer_etag(cust))
@@ -219,8 +278,10 @@ def _sync_delivery_staff(db: Session) -> None:
         db.commit()
 
 
-def sync_drivers(db: Session) -> list:
+def sync_drivers(db: Session, current_user: User) -> list:
     """Explicit refresh of the driver rows from the delivery staff. Kept off the GET so a read never writes."""
+    if not has_role(current_user, "admin", "pharmacist", "cashier"):  # the POS screen refreshes drivers on load, so the cashier needs it; delivery staff do not
+        raise ApiError(403, "driver_forbidden", "Only administrators, pharmacists or cashiers can refresh drivers.")
     _sync_delivery_staff(db)
     return list_drivers(db)
 
@@ -250,7 +311,10 @@ def update_driver(db: Session, current_user: User, driver_id: int, payload: Driv
     d = db.query(Driver).filter(Driver.id == driver_id).first()
     if not d:
         raise ApiError(404, "driver_not_found", "Driver not found.")
-    if payload.name is not None and len(payload.name.strip()) >= 2:
+    if payload.name is not None:
+        # an explicit name is a request to change it: a blank or one-letter name is a 400, never a silent keep
+        if len(payload.name.strip()) < 2:
+            raise ApiError(400, "driver_name_required", "اسم السائق مطلوب.")
         d.name = payload.name.strip()[:140]
     if payload.phone is not None:
         d.phone = payload.phone.strip()[:40]

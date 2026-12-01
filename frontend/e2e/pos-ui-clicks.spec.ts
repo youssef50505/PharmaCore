@@ -92,12 +92,17 @@ test.describe('POS UI clicks', () => {
   test('POS-UI-03 invoice discount over cap and negative blocks the sale', async ({ page }) => {
     await openPos(page, 'en', 'light');
     await addItem(page);
+    // wait until the added item is priced into the invoice before touching the discount,
+    // otherwise the last enabled/disabled assertion races the cart settling
+    await expect(page.getByText('Invoice items (1)')).toBeVisible();
     const d = page.locator('#pos-discount');
     await d.fill('-5');
     await expect(d).toHaveValue(/^0?$/);
     await d.fill('999999');
+    await expect(d).toHaveValue('999999');
     await expect(page.getByRole('button', { name: /Complete Sale/ })).toBeDisabled();
     await d.fill('0');
+    await expect(d).toHaveValue('0');
     await expect(page.getByRole('button', { name: /Complete Sale/ })).toBeEnabled();
   });
 

@@ -37,8 +37,8 @@
 | `GET /api/inventory/overview` | نظرة المخزون والتقييم | أي مستخدم (التقييم بالتكلفة للمالك بس) |
 | `POST /api/inventory/adjust` | تسوية/تالف | admin, pharmacist, inventory_manager |
 | `POST /api/inventory/stocktake` | جرد فعلي | admin, pharmacist, inventory_manager |
-| `GET /api/expirations` | الصلاحيات (منتهي/حرج/تحذير/آمن) | أي مستخدم |
-| `POST /api/expirations/{batch_id}/action` | إتلاف أو رجوع للمورد | admin, pharmacist, inventory_manager |
+| `GET /api/expirations` | الصلاحيات (منتهي/حرج/تحذير/آمن). فلاتر: `branch_id`، `days` (0–3650)، `limit` (أقصى 1000) و`offset`، والعدد الكلي في هيدر `X-Total-Count`. مع `limit`/`offset` الـ `buckets` بتحمل الصفحة المرجّعة بس، لكن الـ `counts` بتغطي كل المجموعة المفلترة زي `X-Total-Count` بالظبط. `buckets.disposed_or_returned` موجود في الشكل لكن عمليًا فاضي (التشغيلات المعدمة/المرتجعة كميتها صفر فبتتفلتر) | أي مستخدم مُمنح الصفحة |
+| `POST /api/expirations/{batch_id}/action` | إتلاف أو رجوع للمورد (`action=dispose|return_supplier`، `reason` اختياري). الإتلاف بيسجّل مصروف damage_loss؛ الرجوع للمورد بيصدر إشعار دائن بكامل قيمة التشغيلة (زي `POST /api/suppliers/{id}/returns`) — بيتخصم من الرصيد بحد المتبقي علينا والزيادة بتفضل كريديت غير مخصص | admin, pharmacist, inventory_manager |
 | `GET /api/suppliers` | قائمة الموردين | أي مستخدم |
 | `POST /api/suppliers` | إضافة مورد | admin, inventory_manager |
 | `PUT /api/suppliers/{id}` | تعديل مورد | admin, inventory_manager |
@@ -241,6 +241,12 @@
 | `POST /api/security/restore/{filename}/dry-run` | فحص نسخة كما لو هتتسترجع، من غير ما يتلمس الداتا الحية | admin |
 | `POST /api/sessions/unlock` | نفس الشخص يفتح جلسة مقفولة بالـ token القديم + كلمة السر/PIN ويطلع بجلسة جديدة | صاحب الجلسة |
 | `GET /api/suppliers/{supplier_id}/credit-notes` | إشعارات دائن المورد (فلوس الموردين للمالك بس) | admin |
+| `GET /api/inventory/stock-ledger` | دفتر حركة المخزون لكل صنف: رصيد أول المدة، وارد/منصرف حسب نوع الحركة، ورصيد آخر المدة، ولو المدة بتنتهي النهارده الكمية الحالية على الأرفف والفرق معاها (فلاتر: `branch_id`, `medicine_id`, `date_from`, `date_to`, `q`؛ الافتراضي الشهر الحالي؛ 400 `date_range_invalid` لو البداية بعد النهاية، 400 `date_range_too_long` لو المدة أكتر من سنتين). كميات بس، من غير أرقام تكلفة | admin, pharmacist, inventory_manager + صفحة stockledger |
+| `GET /api/inventory/stock-ledger/export` | نفس كارت الصنف كملف CSV للتحميل (UTF-8 مع BOM ورؤوس أعمدة عربية)، كل أصناف المدة من غير paging | admin, pharmacist, inventory_manager + صفحة stockledger |
+| `GET /api/transfers/in-transit` | التحويلات اللي في الطريق (غير المالك بيشوف تحويلات فرعه بس، مصدر أو وجهة) | admin, pharmacist, inventory_manager |
+| `POST /api/transfers/ship` | شحن تحويل: خصم FEFO من رفوف فرع المصدر فورًا ورقم `TR-السنة-تسلسل`؛ 400 `transfer_same_branch` / `stock_insufficient` | admin, pharmacist, inventory_manager (من فرعه بس) |
+| `POST /api/transfers/{transfer_id}/receive` | تأكيد الاستلام: الوحدات تنزل على رفوف فرع الوجهة؛ 400 `transfer_not_in_transit` لو مش في الطريق | admin, pharmacist, inventory_manager (فرع الوجهة بس) |
+| `POST /api/transfers/{transfer_id}/cancel` | إلغاء تحويل في الطريق وترجع الوحدات لرفوف فرع المصدر | admin, pharmacist, inventory_manager (فرع المصدر بس) |
 
 ## شكل الخطأ الموحّد وأكواد الأخطاء (Error envelope)
 
@@ -314,6 +320,7 @@
 | `branch_delete_backup_failed` | No backup could be written before the delete, nothing was deleted (500). |
 | `branch_last_active` | The last active branch cannot be deactivated (400). |
 | `branch_has_staff` | The branch still has active staff (400). |
+| `branch_has_in_transit` | The branch still has in-transit transfers (400). |
 | `branch_has_stock` | The branch still has stock (400). |
 | `transfer_not_found` | Transfer not found (404). |
 | `transfer_not_in_transit` | The transfer is not in transit, so it cannot be received or cancelled (400). |
@@ -405,6 +412,7 @@
 | `batch_mismatch` | The batch does not belong to that medicine and branch (400). |
 | `batch_not_active` | The batch is expired, disposed or returned (400). |
 | `batch_empty` | The batch has no stock (400). |
+| `batch_changed` | The batch changed while being handled; retry (409). |
 | `batch_wrong_supplier` | The batch was not supplied by this supplier (400). |
 | `batch_not_returnable` | Only active batches can be returned to a supplier (400). |
 | `batch_quantity_insufficient` | Fewer units in stock than the return asks for (400). |
@@ -431,6 +439,7 @@
 | `csv_encoding_invalid` | Medicine CSV must be UTF-8 encoded (400). |
 | `csv_duplicate_barcode` | A barcode appears more than once in the CSV (400). |
 | `csv_numeric_invalid` | A CSV numeric value is invalid (400). |
+| `csv_columns_missing` | The medicines CSV has no barcode and name_en columns in its first row (400). |
 | `csv_negative_values` | Negative prices and stock values are not allowed in the CSV (400). |
 | `csv_price_too_large` | A CSV medicine price exceeds the supported money limit (400). |
 | `medicine_barcode_taken` | Another medicine already uses this barcode (400). |
@@ -455,7 +464,11 @@
 | `credit_needs_customer` | A credit sale needs a registered customer (400). |
 | `customer_not_found` | No such customer (404). |
 | `customer_phone_taken` | A customer with this phone number already exists (400). |
+| `customer_address_required` | Customer address cannot be empty (400). |
+| `payment_amount_invalid` | Payment amount must be at least 0.01 (400). |
 | `customer_create_forbidden` | This role cannot add customers (403). |
+| `customer_list_forbidden` | This role cannot see the customers list (403). |
+| `customer_update_forbidden` | This role cannot edit customers (403). |
 | `customer_name_required` | The customer name is empty (400). |
 | `customer_phone_invalid` | The customer phone is not 4 to 40 characters of digits, spaces, + - ( ) (400). |
 | `customer_history_forbidden` | This role cannot see customer purchase history (403). |
@@ -477,9 +490,13 @@
 | `policy_expired` | The policy is outside its validity dates (400). |
 | `policy_inactive` | The policy or its company is not active (400). |
 | `settlement_exceeds_outstanding` | The settlement is more than the company owes (400). |
+| `settlement_amount_invalid` | The settlement amount rounds to zero (400). |
+| `settlement_method_invalid` | The settlement method must be bank, cash or cheque (400). |
 | `insurance_company_not_found` | No such insurance company (404). |
 | `policy_not_found` | No such policy for this customer (404). |
 | `insurance_company_exists` | An insurance company with this name already exists (409). |
+| `insurance_company_changed_elsewhere` | The insurance company was edited by someone else (412, ETag mismatch). |
+| `policy_changed_elsewhere` | The policy was edited by someone else (412, ETag mismatch). |
 | `controlled_prescription_required` | A controlled drug in the sale needs prescription details (400). |
 | `delivery_state_invalid` | That step is not allowed from the delivery's current state (409). |
 | `not_a_delivery_order` | The sale is not a delivery order (400). |
@@ -491,6 +508,8 @@
 | `delivery_no_cash_due` | This order was paid at the register, so the driver has nothing to hand over (400). |
 | `delivery_not_delivered` | The driver's cash is taken after the delivery is marked delivered (409). |
 | `remittance_exceeds_collected` | The handover is more than the driver still owes on this delivery (409). |
+| `delivery_overcollected` | The driver cannot have collected more than the bill (409). |
+| `remittance_amount_invalid` | The amount handed over must be at least 0.01 EGP (422). |
 | `delivery_cash_not_remitted` | The driver still holds this delivery's cash; take the handover before refunding (409). |
 | `delivery_shortfall_needs_customer` | The driver collected less than the bill and the order has no customer to carry the difference (409). |
 | `medicine_not_in_sale` | The medicine is not on that sale (400). |

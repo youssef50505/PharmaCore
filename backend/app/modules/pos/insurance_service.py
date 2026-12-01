@@ -7,17 +7,32 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core import clock
+from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
-from app.core.permissions import is_owner
+from app.core.permissions import has_role, is_owner
 from app.core.security import log_audit
 from app.models import ClaimSettlement, ClaimSettlementAllocation, Customer, CustomerPolicy, InsuranceCompany, Sale, SaleClaim, User
 from app.shared.services import D, money_float, money_round
 
 KINDS = ("insurer", "company")
+SETTLEMENT_METHODS = ("bank", "cash", "cheque")  # what the page offers; the ledger books cash to 1000 and the rest to 1010
+# What a person can edit on each record. The tag is a keyed hash of exactly these fields (app/core/concurrency.py),
+# so two people editing the same company or policy cannot silently overwrite each other: the second save carries
+# a stale If-Match and is refused with 412 instead.
+_COMPANY_EDITABLE = ("name_en", "name_ar", "kind", "phone", "contact_person", "default_coverage_pct", "notes", "is_active")
+_POLICY_EDITABLE = ("company_id", "member_no", "coverage_pct", "per_invoice_limit", "valid_from", "valid_to", "is_active")
+
+
+def company_etag(c: InsuranceCompany) -> str:
+    return make_etag(c, _COMPANY_EDITABLE)
+
+
+def policy_etag(p: CustomerPolicy) -> str:
+    return make_etag(p, _POLICY_EDITABLE)
 
 
 def _require_owner(user: User) -> None:
@@ -37,7 +52,7 @@ def _date(value: Optional[str], field: str) -> Optional[date]:
 def company_out(c: InsuranceCompany) -> dict:
     return {"id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "", "kind": c.kind, "phone": c.phone or "",
             "contact_person": c.contact_person or "", "default_coverage_pct": money_float(D(c.default_coverage_pct)),
-            "notes": c.notes or "", "is_active": bool(c.is_active)}
+            "notes": c.notes or "", "is_active": bool(c.is_active), "etag": company_etag(c)}
 
 
 def policy_out(p: CustomerPolicy) -> dict:
@@ -47,10 +62,13 @@ def policy_out(p: CustomerPolicy) -> dict:
             "coverage_pct": None if p.coverage_pct is None else money_float(D(p.coverage_pct)),
             "per_invoice_limit": None if p.per_invoice_limit is None else money_float(D(p.per_invoice_limit)),
             "valid_from": p.valid_from.isoformat() if p.valid_from else None,
-            "valid_to": p.valid_to.isoformat() if p.valid_to else None, "is_active": bool(p.is_active)}
+            "valid_to": p.valid_to.isoformat() if p.valid_to else None, "is_active": bool(p.is_active),
+            "etag": policy_etag(p)}
 
 
-def list_companies(db: Session, include_inactive: bool) -> list:
+def list_companies(db: Session, include_inactive: bool, user: User) -> list:
+    if not has_role(user, "admin", "pharmacist", "assistant"):
+        raise ApiError(403, "role_forbidden", "Your role cannot see insurance companies.")
     q = db.query(InsuranceCompany)
     if not include_inactive:
         q = q.filter(InsuranceCompany.is_active == True)  # noqa: E712
@@ -84,12 +102,14 @@ def create_company(db: Session, payload, user: User) -> dict:
         return company_out(c)
 
 
-def update_company(db: Session, company_id: int, payload, user: User) -> dict:
+def update_company(db: Session, company_id: int, payload, user: User, if_match: Optional[str] = None) -> dict:
     _require_owner(user)
     with WRITE_LOCK:
         c = db.get(InsuranceCompany, company_id)
         if not c:
             raise ApiError(404, "insurance_company_not_found", "Insurance company not found.")
+        if not if_match_ok(if_match, company_etag(c)):
+            raise ApiError(412, "insurance_company_changed_elsewhere", PRECONDITION_DETAIL)
         if db.query(InsuranceCompany.id).filter(InsuranceCompany.name_en == payload.name_en.strip(), InsuranceCompany.id != c.id).first():
             raise ApiError(409, "insurance_company_exists", "A company with this name already exists.")
         _apply_company(c, payload)
@@ -98,7 +118,11 @@ def update_company(db: Session, company_id: int, payload, user: User) -> dict:
         return company_out(c)
 
 
-def list_policies(db: Session, customer_id: int) -> list:
+def list_policies(db: Session, customer_id: int, user: User) -> list:
+    if not has_role(user, "admin", "pharmacist", "assistant"):
+        raise ApiError(403, "role_forbidden", "Your role cannot see customer insurance policies.")
+    if not db.get(Customer, customer_id):
+        raise ApiError(404, "customer_not_found", "Customer not found.")
     rows = db.query(CustomerPolicy).filter(CustomerPolicy.customer_id == customer_id).order_by(CustomerPolicy.id).all()
     return [policy_out(p) for p in rows]
 
@@ -132,12 +156,14 @@ def create_policy(db: Session, customer_id: int, payload, user: User) -> dict:
         return policy_out(p)
 
 
-def update_policy(db: Session, policy_id: int, payload, user: User) -> dict:
+def update_policy(db: Session, policy_id: int, payload, user: User, if_match: Optional[str] = None) -> dict:
     _require_owner(user)
     with WRITE_LOCK:
         p = db.get(CustomerPolicy, policy_id)
         if not p:
             raise ApiError(404, "policy_not_found", "Policy not found.")
+        if not if_match_ok(if_match, policy_etag(p)):
+            raise ApiError(412, "policy_changed_elsewhere", PRECONDITION_DETAIL)
         _apply_policy(db, p, payload)
         log_audit(db, "POLICY_UPDATED", "customer_policy", str(p.id), f"customer {p.customer_id}, company {p.company_id}", user=user)
         db.commit()
@@ -209,16 +235,19 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
     if not company:
         raise ApiError(404, "insurance_company_not_found", "Insurance company not found.")
     df, dt = _date(date_from, "from"), _date(date_to, "to")
+    if df and dt and df > dt:
+        raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
     q = db.query(SaleClaim).filter(SaleClaim.company_id == company_id)
     if df:
         q = q.filter(SaleClaim.created_at >= datetime.combine(df, time.min))
     if dt:
         q = q.filter(SaleClaim.created_at <= datetime.combine(dt, time.max))
-    claims = q.order_by(SaleClaim.id).all()
+    # the invoice and the customer of every claim come with the claims query: one join each, not two reads per line
+    claims = q.options(joinedload(SaleClaim.sale).joinedload(Sale.customer)).order_by(SaleClaim.id).all()
     lines, tot = [], {"claimed": Decimal("0"), "reversed": Decimal("0"), "settled": Decimal("0"), "outstanding": Decimal("0")}
     for c in claims:
-        sale = db.get(Sale, c.sale_id)
-        cust = db.get(Customer, sale.customer_id) if sale and sale.customer_id else None
+        sale = c.sale
+        cust = sale.customer if sale else None
         out = claim_outstanding(c)
         lines.append({"claim_id": c.id, "sale_id": c.sale_id, "invoice_number": sale.invoice_number if sale else "",
                       "date": c.created_at.isoformat() if c.created_at else None, "customer": cust.name_en if cust else "",
@@ -230,7 +259,8 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
         tot["reversed"] += D(c.reversed_amount)
         tot["settled"] += D(c.settled_amount)
         tot["outstanding"] += out
-    sq = db.query(ClaimSettlement).filter(ClaimSettlement.company_id == company_id).order_by(ClaimSettlement.id).all()
+    sq = (db.query(ClaimSettlement).options(selectinload(ClaimSettlement.allocations))
+          .filter(ClaimSettlement.company_id == company_id).order_by(ClaimSettlement.id).all())
     return {"company": company_out(company), "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
             "lines": lines, "totals": {k: money_float(v) for k, v in tot.items()},
             "settlements": [settlement_out(s) for s in sq]}
@@ -250,12 +280,17 @@ def settle(db: Session, company_id: int, payload, user: User) -> dict:
         if not company:
             raise ApiError(404, "insurance_company_not_found", "Insurance company not found.")
         amount = money_round(D(payload.amount))
+        if amount <= 0:
+            raise ApiError(400, "settlement_amount_invalid", "The amount must be at least 0.01.")
+        method = payload.method.strip() or "bank"
+        if method not in SETTLEMENT_METHODS:
+            raise ApiError(400, "settlement_method_invalid", "Method must be bank, cash or cheque.")
         open_claims = [c for c in db.query(SaleClaim).filter(SaleClaim.company_id == company_id).order_by(SaleClaim.id).with_for_update().all()
                        if claim_outstanding(c) > 0]
         owed = sum((claim_outstanding(c) for c in open_claims), Decimal("0"))
         if amount > owed:
             raise ApiError(400, "settlement_exceeds_outstanding", f"The company owes {money_float(owed):.2f}; cannot settle more.")
-        s = ClaimSettlement(company_id=company_id, amount=money_float(amount), method=payload.method.strip() or "bank",
+        s = ClaimSettlement(company_id=company_id, amount=money_float(amount), method=method,
                             reference=payload.reference.strip(), note=payload.note.strip(), user_id=user.id)
         db.add(s)
         db.flush()

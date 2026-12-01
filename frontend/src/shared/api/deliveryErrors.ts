@@ -7,6 +7,7 @@ export const DELIVERY_ERRORS: Record<string, [string, string]> = {
   delivery_in_progress: ['البضاعة مع السائق. اقفل التوصيل الأول قبل الاسترجاع.', 'The goods are with the driver. Close the delivery before refunding them.'],
   collect_at_door_not_delivery: ['التحصيل عند الباب لطلبات التوصيل بس.', 'Cash at the door only applies to a delivery order.'],
   remittance_exceeds_collected: ['المبلغ المسلّم أكبر من اللي لسه على السائق في الطلب ده.', 'The handover is more than the driver still owes on this delivery.'],
+  delivery_overcollected: ['السائق مستحيل يكون حصّل أكتر من الفاتورة. سجّل قيمة الفاتورة والباقي يرجع للعميل نقدًا.', 'The driver cannot have collected more than the bill. Enter the bill amount and give the change back at the door.'],
   delivery_shortfall_needs_customer: ['السائق حصّل أقل من الفاتورة والطلب من غير عميل يتسجل عليه الفرق.', 'The driver collected less than the bill and the order has no customer to carry the difference.'],
   delivery_driver_required: ['طلب التوصيل لازم يكون له سائق.', 'A delivery sale needs a driver.'],
   delivery_driver_invalid: ['السائق مش موجود أو متوقف.', 'That driver is unknown or inactive.'],

@@ -86,7 +86,50 @@ class ControlledRegisterTests(_Base):
         self.assertIn(self.call("cashier", "POST", "/api/controlled/dispensing", self.body(sale, med)).status_code, (401, 403))
         self.assertIn(self.call("cashier", "GET", "/api/controlled/register").status_code, (401, 403))
 
+    def test_dispensing_normalizes_arabic_digit_id_and_refuses_blank_text(self):
+        med, sale = self.controlled_med("CTL-AR")
+        for field in ("prescription_no", "patient_name", "prescriber_name"):
+            r = self.call("pharmacist", "POST", "/api/controlled/dispensing", self.body(sale, med, **{field: "  "}))
+            self.assertEqual(r.status_code, 422, field)
+        r = self.call("pharmacist", "POST", "/api/controlled/dispensing", self.body(sale, med, patient_national_id="٢٩٠٠١٠١١٢٣٤٥٦٧"))
+        self.assertEqual(r.status_code, 200, r.text)
+        e = self.call("admin", "GET", f"/api/controlled/register?medicine_id={med}").json()["entries"][1]
+        self.assertEqual(e["patient_national_id"], NID)
+
+    def test_register_date_edges(self):
+        med, sale = self.controlled_med("CTL-DT")
+        base = f"/api/controlled/register?medicine_id={med}"
+        far = self.call("admin", "GET", base + "&date_to=9999-12-31")
+        self.assertEqual(far.status_code, 200, far.text)
+        self.assertGreater(far.json()["total"], 0)
+        bad = self.call("admin", "GET", base + "&date_from=2026-12-02&date_to=2026-12-01")
+        self.assertEqual((bad.status_code, bad.json()["code"]), (400, "date_range_invalid"))
+        same = self.call("admin", "GET", base + "&date_from=2026-12-01&date_to=2026-12-01")
+        self.assertEqual(same.status_code, 200)
+
     def test_register_ignores_medicines_that_are_not_controlled(self):
         plain, _ = self.controlled_med("CTL-NONE", cls="")
         r = self.call("admin", "GET", f"/api/controlled/register?medicine_id={plain}")
         self.assertEqual(r.json(), {"total": 0, "entries": []})
+
+    def test_register_pages_keep_the_running_balance_from_all_history(self):
+        """Paging and the date filter happen in SQL; the balance must still count every earlier movement."""
+        med, _ = self.controlled_med("CTL-PAGE")
+        db = SessionLocal()
+        try:
+            base = db.query(StockMovement).filter(StockMovement.medicine_id == med).order_by(StockMovement.id).first()
+            for i in range(5):
+                db.add(StockMovement(medicine_id=med, batch_id=base.batch_id, branch_id=self.branch_id, movement_type="adjustment_in",
+                                     quantity_change=1, reference_type="ADJ", reference_id=i))
+            db.commit()
+        finally:
+            db.close()
+        full = self.call("admin", "GET", f"/api/controlled/register?medicine_id={med}").json()
+        self.assertEqual(full["total"], 7)
+        self.assertEqual([x["balance_after"] for x in full["entries"]], [10, 8, 9, 10, 11, 12, 13])
+        page = self.call("admin", "GET", f"/api/controlled/register?medicine_id={med}&limit=3&offset=4").json()
+        self.assertEqual(page["total"], 7)
+        self.assertEqual([x["balance_after"] for x in page["entries"]], [11, 12, 13])
+        self.assertEqual([x["movement_id"] for x in page["entries"]], [x["movement_id"] for x in full["entries"][4:]])
+        future = self.call("admin", "GET", f"/api/controlled/register?medicine_id={med}&date_from=2999-01-01").json()
+        self.assertEqual(future, {"total": 0, "entries": []})

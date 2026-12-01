@@ -59,6 +59,8 @@ class Sale(Base):
     __table_args__ = (
         Index("ix_sales_branch_status_created", "branch_id", "status", "created_at"),
         Index("ix_sales_customer_created", "customer_id", "created_at"),
+        # the delivery queue asks for one branch's open delivery orders, refreshed after every action
+        Index("ix_sales_branch_order_type_delivery_status", "branch_id", "order_type", "delivery_status"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -139,6 +141,7 @@ class CustomerPayment(Base):
 
 class SaleItem(Base):
     __tablename__ = "sale_items"
+    __table_args__ = (Index("ix_sale_items_medicine_lower_batch", "medicine_id", text("lower(batch_number)")),)  # recall lot lookup
 
     id = Column(Integer, primary_key=True, index=True)
     sale_id = Column(Integer, ForeignKey("sales.id"), nullable=False, index=True)

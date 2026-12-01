@@ -9,10 +9,12 @@ Language selection: the app sends its UI language in `X-UI-Lang` / `Accept-Langu
 passes through untouched, so machine codes the frontend pattern-matches
 ('session_locked', 'active_user_mismatch', 'reason_required: ...', ...) keep working.
 
-Scope: owner-owned routers only (shifts, advances, leaves, rota, and the owner
-sections of admin: employees/branches/expenses/security/attendance). Teammate-owned
-routers (medicines, stock, POS/sales, customers) are intentionally not covered here;
-their strings simply never match the catalog.
+Scope: owner-owned routers (shifts, advances, leaves, rota, and the owner
+sections of admin: employees/branches/expenses/security/attendance) plus the customers
+module (customer list, debt account, insurance policies, drivers) and the controlled-drug
+register/dispensing service. The rest of the
+teammate-owned routers (medicines, stock, POS/sales) are not covered here yet; their
+strings simply never match the catalog.
 """
 import re
 
@@ -33,6 +35,34 @@ _AR_DAY_NAMES = {
 # trailing period where the router omits one). tests/test_error_i18n.py scans the
 # covered routers and fails when a static detail is missing here.
 EXACT: dict[str, str] = {
+    "No image.": "مفيش صورة للصنف ده.",
+    "Invalid image data.": "بيانات الصورة غير صالحة.",
+    "Medicine not found.": "الدواء غير موجود.",
+    "Image must be JPEG, PNG or WebP.": "الصورة لازم تكون JPEG أو PNG أو WebP.",
+    "Image is larger than 100 KB after resizing.": "الصورة أكبر من 100 كيلوبايت بعد التصغير.",
+    "No medicine found matching this barcode.": "مفيش دواء بالباركود ده.",
+    "CSV file exceeds 5 MB limit.": "ملف CSV أكبر من 5 ميجابايت.",
+    "CSV must be UTF-8 encoded.": "ملف CSV لازم يكون بترميز UTF-8.",
+    "CSV must have the columns barcode and name_en in its first row.": "ملف CSV لازم يبدأ بصف عناوين فيه العمودين barcode و name_en.",
+    "A medicine with this barcode already exists.": "في دواء بنفس الباركود موجود بالفعل.",
+    "Another medicine already uses this barcode.": "في دواء تاني بيستخدم الباركود ده.",
+    "Expiry date must be after manufacture date.": "تاريخ الانتهاء لازم يكون بعد تاريخ الإنتاج.",
+    "Supplier not found.": "المورد غير موجود.",
+    "This medicine is inactive. Reactivate it before adding a batch.": "الدواء ده موقوف. شغّله الأول قبل ما تضيف تشغيلة.",
+    "No medicine has this barcode.": "مفيش دواء بالباركود ده.",
+    "Batch number cannot be empty.": "رقم التشغيلة مطلوب.",
+    "Cannot add stock onto an expired, disposed, or returned batch.": "مينفعش تضيف مخزون على تشغيلة منتهية أو متلفة أو مرتجعة.",
+    "Batch not found.": "التشغيلة مش موجودة.",
+    # lot recalls (recall_service.py: open / close)
+    "This lot already has an open recall.": "التشغيلة دي عليها سحب مفتوح بالفعل.",
+    "Recall not found.": "السحب مش موجود.",
+    "This recall is already closed.": "السحب ده مقفول بالفعل.",
+    # controlled-drug register and dispensing (controlled_service.py)
+    "Sale not found.": "عملية البيع مش موجودة.",
+    "This medicine is not marked as a controlled drug.": "الدواء ده مش مسجل كمادة خاضعة للرقابة.",
+    "This medicine is not on that sale.": "الدواء ده مش موجود في عملية البيع دي.",
+    "The prescription details for this sale and medicine are already recorded.":
+        "بيانات الروشتة لعملية البيع دي والدواء ده متسجلة بالفعل.",
     "Concurrent stock change detected: insufficient non-expired batch quantity.":
         "المخزون اتغيّر في نفس اللحظة والكمية الصالحة ما بقتش كفاية. جرب تاني.",
     "Another request changed this at the same time (duplicate or already used). Refresh and try again.":
@@ -117,6 +147,11 @@ EXACT: dict[str, str] = {
     # admin: employees / branches / expenses / security / attendance
     "Branch not found.": "الفرع غير موجود.",
     "Branch not found": "الفرع غير موجود.",
+    # stock transfers that travel (transit_service.py: ship / receive / cancel)
+    "Transfer not found.": "التحويل غير موجود.",
+    "Source and destination branch must be different.": "فرع المصدر وفرع الوجهة لازم يكونوا مختلفين.",
+    "Cannot transfer from or to an inactive branch.": "مينفعش التحويل من أو لفرع موقوف.",
+    "Permission denied. This belongs to another branch.": "مش مسموح. ده تابع لفرع تاني.",
     "Branch code already exists.": "كود الفرع مستخدم بالفعل.",
     "No branch exists yet. Ask the owner to create a branch first.": "مفيش فرع لسه. اطلب من المالك ينشئ فرع الأول.",
     "Source and destination branches must be different.": "فرع المصدر وفرع الوجهة لازم يكونوا مختلفين.",
@@ -149,6 +184,7 @@ EXACT: dict[str, str] = {
     "The only active admin must keep staff management.": "المدير النشط الوحيد لازم يحتفظ بإدارة الموظفين.",
     "Permission denied.": "مش مسموح.",
     "Permission denied. Required permission: view_staff": "مش مسموح. الصلاحية المطلوبة: view_staff",
+    "Permission denied. No access to the expirations page.": "مش مسموح. مفيش وصول لصفحة تواريخ الصلاحية.",
     "This report is for the owner only.": "التقرير ده للمالك بس.",
     "This accounting month is closed. Reopen it (with a reason) before changing it.": "الشهر ده مقفول محاسبيًا. افتحه من جديد (مع السبب) قبل ما تغيّر فيه.",
     "Lock the payroll month first, so the amounts are fixed.": "اقفل شهر المرتبات الأول عشان المبالغ تتثبت.",
@@ -187,6 +223,41 @@ EXACT: dict[str, str] = {
     "Wrong PIN or password.": "الـ PIN أو كلمة المرور غلط.",
     "You are already signed in as this user.": "إنت داخل بالفعل بنفس المستخدم ده.",
     "PIN or password required.": "لازم تكتب الـ PIN أو كلمة المرور.",
+    # customers, patients, debt accounts, insurance policies and drivers (the customers module)
+    "Customer not found.": "العميل مش موجود.",
+    "Customer name cannot be empty.": "اسم العميل مينفعش يكون فاضي.",
+    "Phone must be 4 to 40 characters: digits, spaces, + - ( ).": "رقم التليفون لازم يكون من 4 لـ 40 خانة: أرقام ومسافات و + - ( ).",
+    "A customer with this phone number already exists.": "في عميل بنفس رقم التليفون ده مسجل بالفعل.",
+    "Your role cannot add customers.": "دورك مش مسموح له يضيف عملاء.",
+    "Your role cannot see the customers list.": "دورك مش مسموح له يشوف قائمة العملاء.",
+    "Your role cannot edit customers.": "دورك مش مسموح له يعدّل بيانات العملاء.",
+    "Customer address cannot be empty.": "عنوان العميل مينفعش يكون فاضي.",
+    "Only administrators, pharmacists or cashiers can refresh drivers.": "بس الأدمن أو الدكتور الصيدلي أو الكاشير يقدروا يحدّثوا السائقين.",
+    "The 'from' date is after the 'to' date.": "تاريخ 'من' بعد تاريخ 'إلى'.",
+    "Payment amount must be at least 0.01.": "مبلغ الدفعة لازم يكون 0.01 على الأقل.",
+    "Only administrators or pharmacists can modify customer debt balances.": "بس المالك أو الصيدلي يقدر يعدل مديونية العميل.",
+    "Your role cannot see customer purchase history.": "دورك مش مسموح له يشوف سجل مشتريات العملاء.",
+    "Your role cannot work with customer accounts.": "دورك مش مسموح له يشتغل على حسابات العملاء.",
+    "Payment method must be cash, card, instapay or wallet.": "طريقة الدفع لازم تكون كاش أو كارت أو إنستا باي أو محفظة.",
+    "The user may only take payments in their own branch.": "المستخدم يقدر يستلم دفعات في فرعه بس.",
+    "This idempotency key was used for a different payment.": "مفتاح التكرار ده اتستخدم في دفعة تانية.",
+    "Only administrators or pharmacists can manage drivers.": "بس المالك أو الصيدلي يقدر يدير السائقين.",
+    "Driver not found.": "السائق مش موجود.",
+    # insurance and company accounts (owner only)
+    "Only the owner can manage insurance accounts.": "المالك بس هو اللي يقدر يدير حسابات التأمين.",
+    "Kind must be insurer or company.": "النوع لازم يكون شركة تأمين أو شركة متعاقدة.",
+    "A company with this name already exists.": "في شركة بنفس الاسم ده موجودة بالفعل.",
+    "Insurance company not found.": "شركة التأمين مش موجودة.",
+    "valid_to is before valid_from.": "تاريخ الانتهاء قبل تاريخ البداية.",
+    "Policy not found.": "الوثيقة مش موجودة.",
+    "Policy not found for this customer.": "الوثيقة دي مش تابعة للعميل ده.",
+    "This policy or its company is not active.": "الوثيقة دي أو شركتها موقوفة.",
+    "This policy is outside its validity dates.": "الوثيقة دي خارج فترة صلاحيتها.",
+    "An insured sale needs a registered customer.": "البيع بالتأمين محتاج عميل مسجل.",
+    "Your role cannot see customer insurance policies.": "دورك مش مسموح له يشوف وثائق تأمين العملاء.",
+    "Your role cannot see insurance companies.": "دورك مش مسموح له يشوف شركات التأمين.",
+    "The amount must be at least 0.01.": "المبلغ لازم يكون 0.01 على الأقل.",
+    "Method must be bank, cash or cheque.": "طريقة الدفع لازم تكون تحويل بنكي أو كاش أو شيك.",
 }
 
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
@@ -214,7 +285,20 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^(.+): This medicine is not sold by tablet\.$"), "{0}: الدواء ده ما بيتباعش بالحبة."),
     (re.compile(r"^(.+): This medicine is not sold by strip\.$"), "{0}: الدواء ده ما بيتباعش بالشريط."),
     (re.compile(r"^(.+): Unknown unit\.$"), "{0}: وحدة البيع غير معروفة."),
+    # stock transfers: status check on receive/cancel, and the FEFO shortage without the POS medicine-name prefix
+    (re.compile(r"^This transfer is '(\w+)', not in transit\.$"), "التحويل ده حالته '{0}'، مش في الطريق."),
+    (re.compile(r"^Insufficient non-expired stock \(requested (\d+), available (\d+)\)\. Expired batches are blocked\.$"), "المخزون الصالح مش كفاية (المطلوب {0}، المتاح {1}). التشغيلات المنتهية مش متاحة."),
+    (re.compile(r"^Duplicate barcode (.+) in CSV rows (\d+) and (\d+)\.$"), "الباركود {0} مكرر في صفوف CSV {1} و {2}."),
+    (re.compile(r"^Invalid numeric value in CSV row (\d+)\.$"), "قيمة رقمية غير صالحة في صف CSV رقم {0}."),
+    (re.compile(r"^Negative price or stock not allowed in CSV row (\d+)\.$"), "السعر أو المخزون لا يمكن أن يكون سالب في صف CSV رقم {0}."),
+    (re.compile(r"^Price is too large in CSV row (\d+)\.$"), "السعر كبير جدا في صف CSV رقم {0}."),
+    (re.compile(r"^Batch '(.+)' already exists for this medicine at this branch\.$"), "التشغيلة '{0}' موجودة بالفعل لنفس الدواء في الفرع ده."),
     (re.compile(r"^Medicine #(\d+) not found\.$"), "الدواء رقم {0} مش موجود."),
+    # customers: a payment bigger than the debt, a bad date range, a bad list limit
+    (re.compile(r"^The customer owes ([\d.]+); cannot take more\.$"), "العميل عليه {0}؛ مش ممكن تستلم أكتر من كده."),
+    (re.compile(r"^The company owes ([\d.]+); cannot settle more\.$"), "الشركة عليها {0}؛ مش ممكن تسجل دفعة أكبر من كده."),
+    (re.compile(r"^(from|to) must be YYYY-MM-DD\.$"), "{0} لازم يكون بالصيغة YYYY-MM-DD."),
+    (re.compile(r"^limit must be between 1 and (\d+)\.$"), "الحد لازم يكون بين 1 و{0}."),
 ]
 
 

@@ -36,6 +36,15 @@ def _strip_required(cls, v):
     return v
 
 
+_ID_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def _ascii_digits_id(cls, v):
+    """A national ID typed on an Arabic or Persian keyboard becomes ASCII digits (spaces around it go) before the
+    14-digit check, so the register stores one form and a search by the ID finds it."""
+    return v.translate(_ID_DIGITS).strip() if isinstance(v, str) else v
+
+
 def _check_phone(cls, v):
     """Digits (Arabic-Indic or Latin), spaces, + - ( ) only, up to 40 characters; blank is fine."""
     if v is None or v.strip() == "":

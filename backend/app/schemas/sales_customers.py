@@ -2,7 +2,7 @@ import re
 from datetime import date, datetime
 from typing import Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
+from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required, _ascii_digits_id
 
 
 class SaleItemIn(_Base):
@@ -16,9 +16,11 @@ class ControlledCaptureIn(_Base):
     """Prescription details for one controlled medicine on the invoice, keyed by medicine_id in SaleCreate."""
     prescription_no: str = Field(min_length=1, max_length=60)
     patient_name: str = Field(min_length=1, max_length=140)
-    patient_national_id: str = Field(min_length=14, max_length=14, pattern=r"^\d{14}$")
+    patient_national_id: str = Field(min_length=14, max_length=14, pattern=r"^[0-9]{14}$")
     prescriber_name: str = Field(min_length=1, max_length=140)
     prescriber_license: str = Field(default="", max_length=60)
+    _trim = field_validator("prescription_no", "patient_name", "prescriber_name", mode="after")(_strip_required)
+    _digits = field_validator("patient_national_id", mode="before")(_ascii_digits_id)
 
 
 class PaymentIn(_Base):
@@ -52,25 +54,25 @@ class SaleCreate(_Base):
 
 
 class CustomerCreate(_Base):
-    name_en: str = Field(min_length=1)
-    name_ar: str = ""
-    phone: str = Field(min_length=4)
-    email: str = ""
-    address: str = Field(min_length=2)
-    allergies: str = ""
-    chronic_conditions: str = ""
+    name_en: str = Field(min_length=1, max_length=140)
+    name_ar: str = Field(default="", max_length=140)
+    phone: str = Field(min_length=4, max_length=40)
+    email: str = Field(default="", max_length=120)
+    address: str = Field(min_length=2, max_length=255)
+    allergies: str = Field(default="", max_length=255)
+    chronic_conditions: str = Field(default="", max_length=255)
     notes: str = ""
     next_refill_date: Optional[date] = None
 
 
 class CustomerUpdate(_Base):
-    name_en: Optional[str] = None
-    name_ar: Optional[str] = None
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    address: Optional[str] = None
-    allergies: Optional[str] = None
-    chronic_conditions: Optional[str] = None
+    name_en: Optional[str] = Field(default=None, max_length=140)
+    name_ar: Optional[str] = Field(default=None, max_length=140)
+    phone: Optional[str] = Field(default=None, max_length=40)
+    email: Optional[str] = Field(default=None, max_length=120)
+    address: Optional[str] = Field(default=None, max_length=255)
+    allergies: Optional[str] = Field(default=None, max_length=255)
+    chronic_conditions: Optional[str] = Field(default=None, max_length=255)
     notes: Optional[str] = None
     debt_balance: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     next_refill_date: Optional[date] = None

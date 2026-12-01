@@ -16,19 +16,21 @@ from app.core.errors import ApiError
 from app.core.permissions import can_see_cost
 from app.core.security import in_own_branch, log_audit
 from app.modules.inventory import stocktake_approval
-from app.models import MedicineBatch, Medicine, StockCount, StockCountLine, User
+from app.models import Branch, MedicineBatch, Medicine, StockCount, StockCountLine, User
 from app.models.base import local_now
 from app.schemas import StocktakeItemIn
 
 _NOT_COUNTABLE = ("disposed", "returned")
 
 
-def _resolve_branch(user: User, branch_id: Optional[int]) -> int:
+def _resolve_branch(db: Session, user: User, branch_id: Optional[int]) -> int:
     branch_id = branch_id or user.branch_id
     if not branch_id:
         raise ApiError(400, "branch_required", "Choose the branch to count.")
     if not in_own_branch(user, branch_id):
         raise ApiError(403, "branch_forbidden", "You can only count stock in your own branch.")
+    if db.query(Branch.id).filter(Branch.id == branch_id).first() is None:  # the owner can name any branch, but it has to exist
+        raise ApiError(404, "branch_not_found", "Branch not found.")
     return branch_id
 
 
@@ -50,7 +52,7 @@ def _head(c: StockCount) -> dict:
 
 
 def create_count(db: Session, user: User, branch_id: Optional[int], note: str) -> dict:
-    c = StockCount(branch_id=_resolve_branch(user, branch_id), created_by=user.id, note=(note or "").strip())
+    c = StockCount(branch_id=_resolve_branch(db, user, branch_id), created_by=user.id, note=(note or "").strip())
     db.add(c)
     db.flush()
     log_audit(db, "STOCK_COUNT_OPENED", "inventory", str(c.id), f"Stock count #{c.id} opened.", user=user)

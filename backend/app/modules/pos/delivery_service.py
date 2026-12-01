@@ -16,13 +16,13 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import and_, func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core import clock
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import in_own_branch, log_audit
-from app.models import DeliveryEvent, DeliveryRemittance, Driver, Sale, User
+from app.models import DeliveryEvent, DeliveryRemittance, Driver, Sale, SaleItem, User
 from app.shared.services import D, money_float, money_round
 
 STAFF_ROLES = ("admin", "pharmacist")          # assign, reassign, cancel
@@ -61,24 +61,69 @@ def _event(db: Session, sale: Sale, event: str, actor: User, driver_id: Optional
 
 
 def remitted_total(db: Session, sale: Sale) -> Decimal:
-    """Cash already handed over for this delivery."""
-    return sum((D(r.amount) for r in db.query(DeliveryRemittance).filter(DeliveryRemittance.sale_id == sale.id).all()), Decimal("0"))
+    """Cash already handed over for this delivery (summed in the database, not in Python)."""
+    total = (db.query(func.coalesce(func.sum(DeliveryRemittance.amount), 0))
+             .filter(DeliveryRemittance.sale_id == sale.id).scalar())
+    return D(total or 0)
 
 
-def _serialize_order(db: Session, sale: Sale) -> dict:
+def remitted_totals(db: Session, sale_ids) -> dict:
+    """Cash handed over per sale, for a whole list of orders in one grouped query."""
+    ids = list(sale_ids)
+    if not ids:
+        return {}
+    rows = (db.query(DeliveryRemittance.sale_id, func.sum(DeliveryRemittance.amount))
+            .filter(DeliveryRemittance.sale_id.in_(ids))
+            .group_by(DeliveryRemittance.sale_id).all())
+    return {sale_id: D(total or 0) for sale_id, total in rows}
+
+
+def _event_row(e: DeliveryEvent) -> dict:
+    return {"id": e.id, "event": e.event, "actor_id": e.actor_id, "driver_id": e.driver_id,
+            "driver_name": e.driver.name if e.driver else "", "note": e.note or "",
+            "amount": e.amount, "created_at": e.created_at.isoformat() if e.created_at else None}
+
+
+def _events_by_sale(db: Session, sale_ids) -> dict:
+    """Every delivery event of these orders in one query, with the driver already loaded."""
+    ids = list(sale_ids)
+    if not ids:
+        return {}
+    rows = (db.query(DeliveryEvent).options(joinedload(DeliveryEvent.driver))
+            .filter(DeliveryEvent.sale_id.in_(ids)).order_by(DeliveryEvent.id).all())
+    out: dict = {}
+    for e in rows:
+        out.setdefault(e.sale_id, []).append(_event_row(e))
+    return out
+
+
+def _sale_loaders() -> tuple:
+    """Everything `serialize_sale` reads, loaded up front.
+
+    Without these the queue ran about eight queries per order (branch, customer, cashier, claim, payments,
+    controlled dispensing, items, return items) and got slower the busier the shop was."""
+    return (
+        joinedload(Sale.branch),
+        joinedload(Sale.customer),
+        joinedload(Sale.cashier),
+        joinedload(Sale.claim),
+        selectinload(Sale.payments),
+        selectinload(Sale.controlled_dispensing),
+        selectinload(Sale.items).selectinload(SaleItem.return_items),
+    )
+
+
+def _serialize_order(db: Session, sale: Sale, events: Optional[list] = None,
+                     remitted: Optional[Decimal] = None) -> dict:
     from app.modules.pos.sales_service import hide_cost, serialize_sale
     data = hide_cost(serialize_sale(sale))  # the delivery page never needs what the stock cost
-    remitted = remitted_total(db, sale)
+    if remitted is None:
+        remitted = remitted_total(db, sale)
     collected = D(sale.delivery_collected or 0)
     data["cash_at_door"] = bool(sale.cash_at_door)
     data["delivery_remitted"] = money_float(remitted)
     data["delivery_unremitted"] = money_float(max(Decimal("0"), collected - remitted)) if sale.cash_at_door else 0.0
-    data["delivery_events"] = [
-        {"id": e.id, "event": e.event, "actor_id": e.actor_id, "driver_id": e.driver_id,
-         "driver_name": e.driver.name if e.driver else "", "note": e.note or "",
-         "amount": e.amount, "created_at": e.created_at.isoformat() if e.created_at else None}
-        for e in db.query(DeliveryEvent).filter(DeliveryEvent.sale_id == sale.id).order_by(DeliveryEvent.id).all()
-    ]
+    data["delivery_events"] = events if events is not None else _events_by_sale(db, [sale.id]).get(sale.id, [])
     return data
 
 
@@ -106,6 +151,9 @@ def assign(db: Session, sale_id: int, driver_id: int, note: str, current_user: U
             raise ApiError(409, "delivery_cancelled", "الطلب ده اتلغى.")
         if sale.delivery_status == "assigned" and sale.driver_id == driver.id:
             return _serialize_order(db, sale)  # retried submit: already assigned to this driver
+        if sale.delivery_status == "out_for_delivery":
+            # the goods are with the driver: reassigning now would strand them and the cash. Mark the run failed first.
+            raise ApiError(409, "delivery_state_invalid", "الطلب خرج للتوصيل. سجّله فاشل الأول وبعدها اسنده لسائق تاني.")
         sale.driver_id = driver.id
         sale.driver_name = driver.name[:140]
         sale.delivery_status = "assigned"
@@ -145,6 +193,10 @@ def deliver(db: Session, sale_id: int, collected: Optional[float], note: str, cu
         amount = money_round(D(collected)) if collected is not None else expected_cash(sale)
         if sale.cash_at_door:
             due = expected_cash(sale)
+            if amount > due:
+                raise ApiError(409, "delivery_overcollected",
+                               f"The bill is {money_float(due):.2f} EGP; the driver cannot have collected {money_float(amount):.2f}. "
+                               "Enter the amount of the bill (give the change back at the door).")
             if amount < due:
                 # money the customer did not hand over must not vanish: it becomes the customer's debt
                 if not sale.customer_id:
@@ -192,6 +244,8 @@ def remit(db: Session, sale_id: int, amount: Decimal, note: str, current_user: U
         already = remitted_total(db, sale)
         remaining = max(Decimal("0"), collected - already)
         value = money_round(D(amount))
+        if value <= 0:
+            raise ApiError(422, "remittance_amount_invalid", "The amount handed over must be at least 0.01 EGP.")
         if value > remaining:
             raise ApiError(409, "remittance_exceeds_collected",
                            f"The driver still owes {money_float(remaining):.2f} EGP of this delivery; cannot take {money_float(value):.2f}.")
@@ -201,7 +255,7 @@ def remit(db: Session, sale_id: int, amount: Decimal, note: str, current_user: U
         if sale.customer_id:
             from app.models import Customer
             cust = db.get(Customer, sale.customer_id)
-            points = int(value // Decimal("20"))
+            points = int((already + value) // Decimal("20")) - int(already // Decimal("20"))  # parts add up to the whole
             if cust is not None and points > 0:
                 cust.loyalty_points = int(cust.loyalty_points or 0) + points
         log_audit(db, "DELIVERY_REMITTED", "sale", str(sale.id),
@@ -270,22 +324,29 @@ def queue(db: Session, branch_id: int, current_user: User) -> list:
         if not in_own_branch(current_user, branch_id):
             raise ApiError(403, "branch_forbidden", "The user may only work in their own branch.")
         q = db.query(Sale).filter(Sale.branch_id == branch_id, Sale.order_type == "delivery", statuses)
-    rows = q.order_by(Sale.created_at).all()
-    delivered = [s for s in rows if s.delivery_status == "delivered"]
-    unremitted: dict = {}
-    if delivered:
-        sums = dict(db.query(DeliveryRemittance.sale_id, func.sum(DeliveryRemittance.amount))
-                    .filter(DeliveryRemittance.sale_id.in_([s.id for s in delivered]))
-                    .group_by(DeliveryRemittance.sale_id).all())
-        for s in delivered:
-            unremitted[s.id] = D(s.delivery_collected or 0) - D(sums.get(s.id) or 0)
-    return [_serialize_order(db, s) for s in rows if s.delivery_status != "delivered" or unremitted.get(s.id, 0) > 0]
+    rows = q.options(*_sale_loaders()).order_by(Sale.created_at).all()
+    if not rows:
+        return []
+    # one grouped query for every order's handovers, one for every order's events: the cost no longer grows with the queue
+    sums = remitted_totals(db, [s.id for s in rows])
+    keep = [s for s in rows
+            if s.delivery_status != "delivered" or D(s.delivery_collected or 0) - sums.get(s.id, Decimal("0")) > 0]
+    events = _events_by_sale(db, [s.id for s in keep])
+    return [_serialize_order(db, s, events=events.get(s.id, []), remitted=sums.get(s.id, Decimal("0"))) for s in keep]
 
 
 def history(db: Session, sale_id: int, current_user: User) -> list:
     sale = _sale(db, sale_id)
     _check_branch(current_user, sale)
-    return _serialize_order(db, sale)["delivery_events"]
+    if not _staff(current_user):
+        # the events carry driver names, notes and cash amounts: a driver reads only his own order, like the queue
+        actor_driver = _driver_of(db, current_user)
+        if has_role(current_user, "delivery"):
+            if actor_driver is None or actor_driver.id != sale.driver_id:
+                raise ApiError(403, "role_forbidden", "الطلب ده مش مسند ليك.")
+        elif not has_role(current_user, *QUEUE_ROLES):
+            raise ApiError(403, "role_forbidden", "Permission denied.")
+    return _events_by_sale(db, [sale.id]).get(sale.id, [])
 
 
 def _locked(db: Session):

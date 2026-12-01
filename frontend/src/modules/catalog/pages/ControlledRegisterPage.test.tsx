@@ -69,6 +69,22 @@ describe('ControlledRegisterPage', () => {
     expect(calls.length).toBe(n);
   });
 
+  it('renders Arabic-Indic digits and a localized date in the Arabic UI', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup(() => json(200, { total: 3, entries: ENTRIES }));
+    expect(await screen.findAllByText('ترامادول')).toHaveLength(3);
+    // quantities and balances use Arabic-Indic digits; the sign stays in front inside the LTR isolate
+    expect(screen.getByText('+١٠')).toBeInTheDocument();
+    expect(screen.getAllByText('-١')).toHaveLength(2);
+    expect(screen.getByText('٩')).toBeInTheDocument();
+    expect(screen.getByText('٨')).toBeInTheDocument();
+    // the date is localized (Arabic-Indic digits), not a raw ISO slice
+    expect(screen.queryByText(/2026-11-20/)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/٢٠٢٦/)).toHaveLength(3);
+    // the missing-prescription banner counts in Arabic-Indic digits too
+    expect(screen.getByText(/١ حركة بيع/)).toBeInTheDocument();
+  });
+
   it('pages through a long register', async () => {
     const calls = setup(() => json(200, { total: 250, entries: ENTRIES }));
     await screen.findByText('RX-77');

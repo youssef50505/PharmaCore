@@ -9,8 +9,10 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.core import clock
+from app.core.errors import ApiError
 from app.core.security import in_own_branch
-from app.models import Medicine, MedicineBatch, StockMovement, User
+from app.models import Branch, Medicine, MedicineBatch, StockMovement, User
+from app.shared.search import escape_like
 
 KINDS = {
     "received": ("purchase",),
@@ -31,10 +33,16 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
     today = clock.today()
     date_to = date_to or today
     date_from = date_from or date_to.replace(day=1)
+    if date_from > date_to:
+        raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
+    if (date_to - date_from).days > 731:
+        raise ApiError(400, "date_range_too_long", "Period too long (max 2 years)")  # same cap as the finance ledger
     lo = datetime.combine(date_from, time.min)
     hi = datetime.combine(date_to + timedelta(days=1), time.min)
     if not in_own_branch(current_user, None) and current_user.branch_id is not None:
         branch_id = current_user.branch_id  # staff only see their own branch
+    if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
+        raise ApiError(400, "branch_invalid", "Branch not found.")
 
     qty = StockMovement.quantity_change
     in_window = (StockMovement.created_at >= lo) & (StockMovement.created_at < hi)
@@ -62,11 +70,17 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
         on_hand = {mid: int(n) for mid, n in bq.group_by(MedicineBatch.medicine_id).all()}
 
     ids = set(rows) | set(on_hand)
-    meds_q = db.query(Medicine).filter(Medicine.id.in_(ids)) if ids else None
-    if meds_q is not None and q.strip():
-        like = f"%{q.strip().lower()}%"
-        meds_q = meds_q.filter(func.lower(Medicine.name_en).like(like) | func.lower(Medicine.name_ar).like(like) | func.lower(Medicine.barcode).like(like))
-    meds = meds_q.order_by(Medicine.name_en.asc(), Medicine.id.asc()).all() if meds_q is not None else []
+    meds = []
+    if ids:
+        # Name columns only (no ORM objects). A short id list goes in as IN (...); a long one is never bound as
+        # parameters (SQLite caps them, 50k medicines would fail) and is matched in Python while one ordered scan runs.
+        meds_q = db.query(Medicine.id, Medicine.name_en, Medicine.name_ar, Medicine.barcode)
+        if len(ids) <= 500:
+            meds_q = meds_q.filter(Medicine.id.in_(ids))
+        if q.strip():
+            like = f"%{escape_like(q.strip().lower())}%"
+            meds_q = meds_q.filter(func.lower(Medicine.name_en).like(like, escape="\\") | func.lower(Medicine.name_ar).like(like, escape="\\") | func.lower(Medicine.barcode).like(like, escape="\\"))
+        meds = [m for m in meds_q.order_by(Medicine.name_en.asc(), Medicine.id.asc()).all() if m.id in ids]
 
     out = []
     for m in meds:
@@ -84,5 +98,6 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
     return {
         "date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
         "total": len(out), "rows": out[offset:offset + limit],
-        "totals": {k: sum(e[k] for e in out) for k in ["opening"] + list(KINDS) + ["other", "closing"]},
+        "totals": {k: sum(e[k] for e in out) for k in ["opening"] + list(KINDS) + ["other", "closing"]}
+                   | ({"on_hand_now": sum(e.get("on_hand_now", 0) for e in out)} if date_to >= today else {}),
     }
