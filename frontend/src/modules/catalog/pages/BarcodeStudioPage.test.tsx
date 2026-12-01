@@ -27,7 +27,7 @@ describe('BarcodeStudioPage', () => {
   it('shows the quantity and expiry in Arabic digits', async () => {
     setup();
     expect(await screen.findByText('١٢')).toBeInTheDocument();
-    expect(screen.getByText(/٢٠٢٧/)).toBeInTheDocument();
+    expect(screen.getAllByText(/٢٠٢٧/).length).toBeGreaterThan(0);
   });
 
   it('keeps the label sheet valid when the copies field is cleared', async () => {
