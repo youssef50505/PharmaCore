@@ -7,7 +7,7 @@ import math
 from datetime import timedelta
 from typing import Optional
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -389,8 +389,13 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
                                                     MedicineBatch.batch_number == number, MedicineBatch.expiry_date == expiry,
                                                     MedicineBatch.status == "active").first())
             if batch:
-                batch.quantity += qty
-                batch.initial_quantity += qty
+                # add in SQL, not on the object: a sale committed between this transaction's read and its
+                # write would otherwise be overwritten with an absolute number
+                db.execute(
+                    update(MedicineBatch)
+                    .where(MedicineBatch.id == batch.id)
+                    .values(quantity=MedicineBatch.quantity + qty, initial_quantity=MedicineBatch.initial_quantity + qty)
+                )
             else:
                 batch = MedicineBatch(
                     medicine_id=med.id, branch_id=branch_id, batch_number=number, expiry_date=expiry, quantity=qty,

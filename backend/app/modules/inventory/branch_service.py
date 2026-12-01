@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta
 from typing import Optional
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -243,7 +243,9 @@ def create_stock_transfer(db: Session, current_user: User, payload: StockTransfe
                 .first()
             )
             if dest_batch:
-                dest_batch.quantity += take_qty
+                # add in SQL, not on the object: a sale or receipt at the destination committed between this
+                # transaction's read and its write would otherwise be overwritten with an absolute number
+                db.execute(update(MedicineBatch).where(MedicineBatch.id == dest_batch.id).values(quantity=MedicineBatch.quantity + take_qty))
             else:
                 dest_batch = MedicineBatch(
                     medicine_id=payload.medicine_id,
