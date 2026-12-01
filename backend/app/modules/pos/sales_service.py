@@ -95,6 +95,7 @@ def _serialize_sale_full(sale: Sale) -> dict:
         "payments": [{"method": p.method, "amount": money_float(D(p.amount))} for p in sale.payments],
         "wallet_fee": sale.wallet_fee or 0.0,
         "status": sale.status,
+        "refund_debt_cancelled": sale.refund_debt_cancelled,
         "loyalty_points_earned": sale.loyalty_points_earned,
         "loyalty_points_redeemed": sale.loyalty_points_redeemed,
         "notes": sale.notes,
@@ -718,15 +719,33 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
         if sale.customer_id:
             cust = db.query(Customer).filter(Customer.id == sale.customer_id).first()
             if cust:
-                cust.loyalty_points = max(0, cust.loyalty_points - sale.loyalty_points_earned + sale.loyalty_points_redeemed)
+                from app.modules.pos.shift_read_model import debt_paid_allocation
+                paid_points = 0
                 if sale.payment_method == "credit":
-                    unpaid = max(Decimal("0"), D(sale.total_amount) - D(sale.amount_paid))
-                    cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - unpaid))
-                if sale.cash_at_door and sale.delivery_status == "delivered":
-                    # a short collection at the door was added to the customer's debt: the refund cancels it
+                    paid_points = int(debt_paid_allocation(db, sale) // Decimal("20"))
+                elif sale.cash_at_door:
+                    from app.modules.pos.delivery_service import remitted_total
+                    paid_points = int((remitted_total(db, sale) + debt_paid_allocation(db, sale)) // Decimal("20"))
+                # points earned on money actually paid (debt payments, remitted door cash) go back with it, on
+                # top of the invoice points; the balance only ever floors at zero, it never blocks the refund
+                cust.loyalty_points = max(0, cust.loyalty_points - sale.loyalty_points_earned + sale.loyalty_points_redeemed - paid_points)
+                if sale.payment_method == "credit":
+                    # paid-then-refunded: debt payments come back as cash; only the still-unpaid remainder cancels
+                    # debt. The split is stored on the sale so later payments cannot move past drawer figures.
+                    from app.modules.pos.shift_read_model import credit_down_payment
+                    alloc = debt_paid_allocation(db, sale)
+                    cancelled = max(Decimal("0"), D(sale.total_amount) - credit_down_payment(sale) - alloc)
+                    sale.refund_debt_cancelled = money_float(cancelled)
+                    cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - cancelled))
+                if sale.cash_at_door and sale.delivery_status == "delivered" and sale.payment_method != "credit":
+                    # a short collection at the door was added to the customer's debt: debt payments come back as
+                    # cash and only the still-unpaid shortfall is cancelled
                     from app.modules.pos.delivery_service import expected_cash
                     short = max(Decimal("0"), expected_cash(sale) - D(sale.delivery_collected or 0))
-                    cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - short))
+                    alloc = debt_paid_allocation(db, sale)
+                    cancelled = max(Decimal("0"), short - alloc)
+                    sale.refund_debt_cancelled = money_float(cancelled)
+                    cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - cancelled))
 
         eptts_service.record_return(db, sale.id, commit=False)  # the packs of a refunded invoice can be sold again, and EDA hears of the return
 

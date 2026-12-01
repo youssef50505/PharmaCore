@@ -95,6 +95,11 @@ def refund_cash_out(sale: Sale) -> Decimal:
 
     A pay-at-the-door delivery only ever put into a drawer what the driver collected and remitted (nothing if it
     never reached the customer); a short collection became the customer's debt, so the refund cannot hand back more."""
+    if sale.refund_debt_cancelled is not None:
+        # paid-then-refunded sale (credit or pay-at-the-door): the customer gets back everything he paid (down
+        # payment or door collection plus the debt payments that settled the rest); only the still-unpaid
+        # remainder cancelled debt. The split was stored at refund time, so later payments cannot move it.
+        return max(Decimal("0"), D(sale.total_amount) - D(sale.refund_debt_cancelled))
     if getattr(sale, "cash_at_door", False):
         full = max(Decimal("0"), split_cash_in(sale)) if is_split(sale) else (
             D(sale.total_amount) if sale.payment_method == "cash" else credit_down_payment(sale))
@@ -119,10 +124,109 @@ def credit_debt_part(sale: Sale, refund_amount: Decimal, prior_refunds: Decimal)
     return max(Decimal("0"), min(D(refund_amount), unpaid - D(prior_refunds)))
 
 
+def debt_cancelled(db: Session, sale: Sale, exclude_return_id: Optional[int] = None, skip_whole_refund: bool = False) -> Decimal:
+    """Debt that earlier returns (or a whole-invoice refund) of this sale already cancelled.
+
+    Rows written after the split was stored carry their own debt_part; rows from before keep the rule they were
+    written with, so old drawer figures never move: credit returns followed the old chain (debt first, prior
+    refunds in id order), door-collection returns never touched the shortfall. A whole-invoice refund cancelled
+    the rest of the credit debt, or the full door shortfall, when no split was stored. skip_whole_refund is for
+    the refund in progress: its status already reads refunded but its split is not stored yet."""
+    returns = (
+        db.query(SaleReturn)
+        .filter(SaleReturn.sale_id == sale.id)
+        .order_by(SaleReturn.id)
+        .all()
+    )
+    if sale.payment_method == "credit":
+        cancelled = Decimal("0")
+        prior = Decimal("0")
+        for r in returns:
+            if exclude_return_id is not None and r.id == exclude_return_id:
+                continue
+            amount = D(r.refund_amount)
+            cancelled += D(r.debt_part) if r.debt_part is not None else credit_debt_part(sale, amount, prior)
+            prior += amount
+        if sale.status == "refunded" and not returns and not skip_whole_refund:
+            cancelled += D(sale.refund_debt_cancelled) if sale.refund_debt_cancelled is not None else (
+                D(sale.total_amount) - credit_down_payment(sale))
+        return cancelled
+    if getattr(sale, "cash_at_door", False):
+        cancelled = Decimal("0")
+        for r in returns:
+            if exclude_return_id is not None and r.id == exclude_return_id:
+                continue
+            if r.debt_part is not None:  # older door returns did not touch the shortfall debt
+                cancelled += D(r.debt_part)
+        if sale.status == "refunded" and not returns and not skip_whole_refund:
+            if sale.refund_debt_cancelled is not None:
+                cancelled += D(sale.refund_debt_cancelled)
+            elif sale.delivery_status == "delivered":
+                from app.modules.pos.delivery_service import expected_cash  # local import: delivery is a leaf here
+                cancelled += max(Decimal("0"), expected_cash(sale) - D(sale.delivery_collected or 0))
+        return cancelled
+    return Decimal("0")
+
+
+def _open_debts(db: Session, customer_id: int, exclude_return_id: Optional[int] = None,
+                skip_refund_sale_id: Optional[int] = None) -> list:
+    """Every debt the customer can still owe, oldest debt first: a credit sale's unpaid part and a pay-at-the-door
+    sale's short collection (which became customer debt at delivery), minus what returns/refunds cancelled.
+    Returns (sale_id, open_debt) pairs ordered by when the debt arose (delivery time for door sales)."""
+    from app.modules.pos.delivery_service import expected_cash  # local import: delivery is a leaf here
+    sales = (
+        db.query(Sale)
+        .filter(Sale.customer_id == customer_id, Sale.status.in_(("completed", "refunded")))
+        .all()
+    )
+    debts = []
+    for s in sales:
+        if s.payment_method == "credit":
+            open_debt = max(Decimal("0"), D(s.total_amount) - credit_down_payment(s))
+            when = s.created_at
+        elif getattr(s, "cash_at_door", False) and s.delivery_status == "delivered":
+            open_debt = max(Decimal("0"), expected_cash(s) - D(s.delivery_collected or 0))
+            when = s.delivered_at or s.created_at
+        else:
+            continue
+        open_debt = max(Decimal("0"), open_debt - debt_cancelled(
+            db, s, exclude_return_id=exclude_return_id, skip_whole_refund=(s.id == skip_refund_sale_id)))
+        if open_debt > 0:
+            debts.append((when, s.id, open_debt))
+    debts.sort(key=lambda t: (t[0], t[1]))
+    return [(sid, open_debt) for _when, sid, open_debt in debts]
+
+
+def debt_paid_allocation(db: Session, sale: Sale, exclude_return_id: Optional[int] = None) -> Decimal:
+    """Debt payments that settled THIS sale's open debt. A customer's payments settle the oldest open debt first
+    (the same convention as supplier payments settling the oldest PO); the drawer figures use this allocation
+    when a later return/refund splits cash vs cancelled debt, and the stored split keeps past figures from moving."""
+    if not sale.customer_id:
+        return Decimal("0")
+    # skip_refund_sale_id: a refund in progress already flipped the sale's status, and its split is not stored
+    # yet, so the historical whole-refund rule must not count as cancelled debt for it
+    debts = _open_debts(db, sale.customer_id, exclude_return_id=exclude_return_id, skip_refund_sale_id=sale.id)
+    if not debts:
+        return Decimal("0")
+    from sqlalchemy import func
+    paid = D(db.query(func.coalesce(func.sum(CustomerPayment.amount), 0.0)).filter(
+        CustomerPayment.customer_id == sale.customer_id).scalar() or 0)
+    if paid <= 0:
+        return Decimal("0")
+    for sid, open_debt in debts:
+        take = min(open_debt, paid)
+        paid -= take
+        if sid == sale.id:
+            return take
+    return Decimal("0")
+
+
 def credit_return_cash_part(db: Session, ret: SaleReturn) -> Decimal:
-    """Cash handed back for a return on a credit sale (what the customer had paid up front); the debt part is no cash."""
+    """Cash handed back for a return on a credit sale (what the customer had paid); the debt part is no cash."""
     if ret.refund_method != "credit" or ret.sale_id is None:
         return Decimal("0")
+    if ret.debt_part is not None:  # the split was stored at write time: exact, and later payments cannot move it
+        return D(ret.refund_amount) - D(ret.debt_part)
     sale = db.get(Sale, ret.sale_id)
     if sale is None:
         return Decimal("0")
@@ -142,6 +246,9 @@ def credit_return_cash_parts(db: Session, returns: list) -> dict:
         by_sale.setdefault(r.sale_id, []).append(r)
     out = {}
     for r in credit:
+        if r.debt_part is not None:  # stored split (see credit_return_cash_part)
+            out[r.id] = D(r.refund_amount) - D(r.debt_part)
+            continue
         sale = sales.get(r.sale_id)
         if sale is None:
             continue
@@ -200,7 +307,8 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     # returns made in this shift (partial or full): money goes back the way the sale was paid
     returns = db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end)).all()
     returns_total = sum((D(r.refund_amount) for r in returns), Decimal("0"))
-    refunds_cash += sum((D(r.refund_amount) - D(r.company_part or 0) for r in returns if r.refund_method == "cash"), Decimal("0"))
+    refunds_cash += sum((D(r.refund_amount) - D(r.company_part or 0) - D(r.debt_part or 0)
+                        for r in returns if r.refund_method == "cash"), Decimal("0"))
     refunds_cash += sum(credit_return_cash_parts(db, returns).values(), Decimal("0"))
     # the sales total of this shift is net of returns on its own invoices that are still open
     shift_sale_ids = {s.id for s in sales if s.status == "completed"}
@@ -293,7 +401,7 @@ def figures_by_person(db: Session, shift: Shift) -> list:
     # two drawers open, the per-person breakdown used to charge both drawers for one cash return
     for rt in db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end),
                                           SaleReturn.refund_method == "cash").all():
-        row(rt.user_id, None)["cash_refunds"] += D(rt.refund_amount) - D(rt.company_part or 0)
+        row(rt.user_id, None)["cash_refunds"] += D(rt.refund_amount) - D(rt.company_part or 0) - D(rt.debt_part or 0)
     credit_rets = db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end),
                                               SaleReturn.refund_method == "credit").all()
     parts = credit_return_cash_parts(db, credit_rets)
