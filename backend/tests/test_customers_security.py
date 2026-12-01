@@ -1,6 +1,6 @@
 """Customers and patients: who may read, write and see personal or clinical data, per role.
 
-TC-CS-01 delivery role lists customers without debt, loyalty, spend, email or clinical fields
+TC-CS-01 delivery role cannot list customers at all (403 customer_list_forbidden)
 TC-CS-02 delivery role cannot edit a customer
 TC-CS-03 delivery role cannot read insurance policies (member numbers)
 TC-CS-04 assistant (cashier) sees no clinical data and cannot overwrite it on update
@@ -28,7 +28,6 @@ from app.main import app  # noqa: E402
 from app.models import Customer, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
-SENSITIVE = ("debt_balance", "loyalty_points", "total_spent", "total_orders", "email", "allergies", "chronic_conditions", "notes")
 
 
 def login(c, u, p):
@@ -65,15 +64,10 @@ class CustomerSecurityTests(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
-    def test_01_delivery_list_is_redacted(self):
+    def test_01_delivery_cannot_list_customers(self):
         r = self.c.get("/api/customers", headers=self.drv)
-        self.assertEqual(r.status_code, 200, r.text)
-        row = next(x for x in r.json() if x["id"] == self.cid)
-        self.assertEqual(row["name_en"], "Secret Patient")
-        self.assertEqual(row["phone"], "01099900001")
-        self.assertEqual(row["address"], "5 Nile St")
-        for k in SENSITIVE:
-            self.assertNotIn(k, row, k)
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertEqual(r.json().get("code"), "customer_list_forbidden")
 
     def test_02_delivery_cannot_edit_customer(self):
         r = self.c.put(f"/api/customers/{self.cid}", headers=self.drv, json={"phone": "01000000000"})

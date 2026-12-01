@@ -11,6 +11,9 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:5173',
     headless: true,
+    // the backend keeps Africa/Cairo wall time (app.core.clock); the browser must agree or seeded
+    // "today" content flips a day between 22:00 and 24:00 UTC and the visual baselines drift
+    timezoneId: 'Africa/Cairo',
   },
   // Keep the baseline file names as they are (the default template would add the project name
   // and orphan every committed image).

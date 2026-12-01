@@ -11,6 +11,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_posmatrix_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'posmatrix.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core import security as sec  # noqa: E402
@@ -29,7 +31,7 @@ def _med(db, name, price, **kw):
 
 def _batch(db, med, qty, days, no, branch=1):
     b = MedicineBatch(medicine_id=med.id, branch_id=branch, batch_number=no, quantity=qty, purchase_price=med.purchase_price,
-                      expiry_date=date.today() + timedelta(days=days), status="active")
+                      expiry_date=clock.today() + timedelta(days=days), status="active")
     db.add(b)
     db.flush()
     return b

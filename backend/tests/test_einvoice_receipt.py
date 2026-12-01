@@ -172,6 +172,15 @@ def test_return_receipt_references_the_sale_and_splits_tax():
         build_return_receipt(ret, s, CFG, SETTINGS, previous_uuid="", reference_uuid="")
 
 
+def test_total_commercial_discount_must_match_the_lines():
+    doc = build_sale_receipt(sale([item(1, 1, 100.0, 90.0, discount=10.0)], 90.0, 0.0, 0.0, 90.0), CFG, SETTINGS, "")
+    assert doc["totalCommercialDiscount"] == Decimal("10.0")
+    assert validate_receipt(doc, now_utc=datetime(2027, 1, 1)) == []
+    doc["totalCommercialDiscount"] = Decimal("3")
+    errors = validate_receipt(doc, now_utc=datetime(2027, 1, 1))
+    assert any("totalCommercialDiscount must equal" in e for e in errors)
+
+
 def test_validation_catches_tampering():
     doc = build_sale_receipt(sale([item(1, 2, 50.0, 100.0)], 100.0, 0.0, 14.0, 114.0), CFG, SETTINGS, "")
     doc["totalAmount"] = Decimal("500")

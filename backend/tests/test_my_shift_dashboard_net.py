@@ -10,6 +10,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_myshift_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'rx.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import Branch, Medicine, Sale, Shift, StockMovement, User  # noqa: E402
 from app.modules.analytics.dashboard_service import my_shift_dashboard  # noqa: E402
@@ -26,7 +28,7 @@ class MyShiftDashboardNetTests(unittest.TestCase):
             u = db.query(User).filter(User.username == "admin").first()
             br = db.query(Branch).order_by(Branch.id).first()
             med = db.query(Medicine).order_by(Medicine.id).first()
-            day = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+            day = clock.now().replace(hour=0, minute=0, second=0, microsecond=0)
             # move the seeded sales and refunds to yesterday so only this test's are in today's shift
             db.query(StockMovement).filter(StockMovement.reference_type == "REFUND").update({"created_at": day - timedelta(days=1)})
             db.query(Sale).update({"created_at": day - timedelta(days=1)})
