@@ -10,7 +10,7 @@ from app.core.monthcheck import check_year_month
 from app.schemas import AttendanceCorrection
 from app.core.security import log_audit
 from app.core.errors import ApiError
-from app.core.permissions import is_owner
+from app.core.permissions import is_owner, permissions_for
 from app.modules.hr.payroll_lock import assert_range_open
 
 
@@ -122,7 +122,10 @@ def list_attendance(limit: int, offset: int, db: Session, current_user: User):
     sweep_auto_checkout(db)
     q = db.query(Attendance).options(joinedload(Attendance.user), joinedload(Attendance.branch))
     if not is_owner(current_user):
-        if current_user.role == "shift_manager" and current_user.branch_id:
+        # "shift manager" was merged into pharmacist, so a role-name check never matches any more:
+        # gate on the view_staff capability instead (role aliases and per-user overrides included),
+        # which is also what opens the staff page this list feeds. Everyone else sees only his own hours.
+        if permissions_for(current_user).get("view_staff") and current_user.branch_id:
             q = q.filter(Attendance.branch_id == current_user.branch_id)
         else:
             q = q.filter(Attendance.user_id == current_user.id)  # everyone else sees only his own hours

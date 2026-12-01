@@ -51,7 +51,10 @@ const ROLE_ORDER = ['admin', 'pharmacist', 'assistant', 'delivery'];
 
 // Permission keys the owner can allow or deny per employee (same keys as the backend).
 const CAP_KEYS = ['see_profit', 'close_shift', 'see_expected_cash', 'manage_staff', 'view_staff', 'purchases', 'finance'];
-const PAGE_KEYS = ['dashboard', 'pos', 'medicines', 'inventory', 'expirations', 'suppliers', 'customers', 'finance', 'employees', 'shifts', 'hours', 'reports', 'notifications', 'barcodes', 'branches', 'security', 'settings'];
+// Same page set as the backend's ALL_PAGES (sorted): every page must be offerable here,
+// otherwise the owner cannot deny a sensitive page (controlled drugs, payroll, ledger, ...)
+// for one employee even though the API accepts and enforces the override.
+const PAGE_KEYS = ['advances', 'barcodes', 'branches', 'controlled', 'customers', 'dashboard', 'delivery', 'digest', 'employees', 'expirations', 'finance', 'hours', 'insurance', 'inventory', 'ledger', 'medicines', 'notifications', 'payroll', 'pos', 'recalls', 'reports', 'rota', 'security', 'settings', 'shifts', 'stockledger', 'suppliers', 'transfers'];
 
 export const EmployeesPage: React.FC = () => {
   const { user, lang, t, pick, money, branches, notify } = useApp();
