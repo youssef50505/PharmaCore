@@ -6,6 +6,7 @@ import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { parseCount, countErrorText, digitsToAscii } from '@/shared/lib/countInput';
+import { movementTypeLabel } from '@/modules/inventory/movementTypes';
 import { StocktakeHistory } from '@/modules/inventory/components/StocktakeHistory';
 import { StockCountPanel } from '@/modules/inventory/components/StockCountPanel';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
@@ -22,9 +23,11 @@ export const InventoryPage: React.FC = () => {
   const [adjForm, setAdjForm] = useState({
     batch_id: '',
     movement_type: 'adjustment_in',
-    quantity: 5,
     reason: '',
   });
+  // The quantity stays text so an Arabic keyboard works (٥): a type="number" box drops those
+  // digits and the field used to snap to 0. digitsToAscii + parseCount read it like the stock counts.
+  const [adjQty, setAdjQty] = useState('5');
 
   const guard = useSubmitGuard();
   const nextSignal = useAbortSignal();
@@ -85,6 +88,19 @@ export const InventoryPage: React.FC = () => {
       notify(pick('Please select a batch', 'اختار تشغيلة الأول'), 'error');
       return;
     }
+    const parsed = parseCount(adjQty);
+    if ('empty' in parsed) {
+      notify(pick('Type the quantity.', 'اكتب الكمية.'), 'error');
+      return;
+    }
+    if ('error' in parsed) {
+      notify(countErrorText(parsed.error, pick), 'error');
+      return;
+    }
+    if (parsed.value < 1) {
+      notify(pick('The quantity must be at least 1.', 'الكمية لازم تكون ١ على الأقل.'), 'error');
+      return;
+    }
     return guard(async () => {
     try {
       await apiRequest('/api/inventory/adjust', {
@@ -94,12 +110,13 @@ export const InventoryPage: React.FC = () => {
           batch_id: batch.id,
           branch_id: batch.branch_id,
           movement_type: adjForm.movement_type,
-          quantity: Number(adjForm.quantity),
+          quantity: parsed.value,
           reason: adjForm.reason || adjForm.movement_type,
         }),
       });
       notify(lang === 'ar' ? 'تم تحديث رصيد المخزون بنجاح' : 'Inventory adjusted successfully');
-      setAdjForm({ ...adjForm, quantity: 5, reason: '' });
+      setAdjForm({ ...adjForm, reason: '' });
+      setAdjQty('5');
       load();
     } catch (err: any) {
       notify(err.message, 'error');
@@ -184,7 +201,7 @@ export const InventoryPage: React.FC = () => {
         <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
           <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'إجمالي العبوات النشطة' : 'Total Active Units'}</div>
           <div className="text-xl xl:text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">{formatNum(val.total_active_units, lang)}</div>
-          <div className="text-[11px] text-slate-400">{val.total_batches || 0} {lang === 'ar' ? 'تشغيلة' : 'active batches'}</div>
+          <div className="text-[11px] text-slate-400">{formatNum(val.total_batches || 0, lang)} {lang === 'ar' ? 'تشغيلة' : 'active batches'}</div>
         </div>
         {val.cost_value !== undefined && (
           <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
@@ -208,7 +225,7 @@ export const InventoryPage: React.FC = () => {
       <div className="flex flex-wrap gap-2">
         {[
           { id: 'batches', labelEn: 'Batch Stock', labelAr: 'أرصدة التشغيلات', icon: Boxes },
-          { id: 'reorder', labelEn: `Reorder Suggestions (${data?.reorder_suggestions?.length || 0})`, labelAr: `اقتراحات إعادة الطلب (${data?.reorder_suggestions?.length || 0})`, icon: AlertTriangle },
+          { id: 'reorder', labelEn: `Reorder Suggestions (${data?.reorder_suggestions?.length || 0})`, labelAr: `اقتراحات إعادة الطلب (${formatNum(data?.reorder_suggestions?.length || 0, 'ar')})`, icon: AlertTriangle },
           { id: 'adjust', labelEn: 'Adjust / Damage / Return', labelAr: 'تسوية / تالف / مرتجع', icon: ArrowRightLeft },
           { id: 'stocktake', labelEn: 'Physical Stocktake', labelAr: 'الجرد الفعلي', icon: ClipboardCheck },
           { id: 'scancount', labelEn: 'Scan Count', labelAr: 'جرد بالسكان', icon: Search },
@@ -293,12 +310,12 @@ export const InventoryPage: React.FC = () => {
                   <td className="px-4 py-3 text-xs text-slate-600">{pick(b.branch_name_en, b.branch_name_ar)}</td>
                   <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{b.batch_number}</td>
                   <td className="px-4 py-3 text-xs whitespace-nowrap">
-                    <span dir="ltr">{b.expiry_date}</span>{' '}
+                    <span dir="ltr">{formatDate(b.expiry_date, lang)}</span>{' '}
                     <span className="text-slate-400">
-                      ({lang === 'ar' ? `${b.days_left} يوم` : `${b.days_left}d`})
+                      ({lang === 'ar' ? <><bdi dir="ltr">{formatNum(b.days_left, lang)}</bdi> يوم</> : `${b.days_left}d`})
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-center font-bold tabular-nums">{b.quantity}</td>
+                  <td className="px-4 py-3 text-center font-bold tabular-nums">{formatNum(b.quantity, lang)}</td>
                   <td className="px-4 py-3 text-end text-xs font-semibold whitespace-nowrap tabular-nums">{money(b.quantity * b.purchase_price)}</td>
                   <td className="px-4 py-3 text-center">
                     <span
@@ -374,18 +391,18 @@ export const InventoryPage: React.FC = () => {
               {(data?.reorder_suggestions || []).map((r: any) => (
                 <tr key={r.medicine_id}>
                   <td className="px-4 py-3 font-bold text-slate-900">{pick(r.name_en, r.name_ar)}</td>
-                  <td className="px-4 py-3 text-center font-bold text-rose-600">{r.available_quantity}</td>
-                  <td className="px-4 py-3 text-center">{r.min_stock}</td>
+                  <td className="px-4 py-3 text-center font-bold text-rose-600">{formatNum(r.available_quantity, lang)}</td>
+                  <td className="px-4 py-3 text-center">{formatNum(r.min_stock, lang)}</td>
                   <td className="px-4 py-3 text-center">{formatNum(r.avg_daily_sales ?? 0, lang, 2)}</td>
                   <td className="px-4 py-3 text-center">{r.days_of_cover == null ? '-' : formatNum(r.days_of_cover, lang, 1)}</td>
-                  <td className="px-4 py-3 text-center font-bold text-teal-700">+{r.suggested_order_qty}</td>
+                  <td className="px-4 py-3 text-center font-bold text-teal-700"><bdi dir="ltr">+{formatNum(r.suggested_order_qty, lang)}</bdi></td>
                   <td className="px-4 py-3 text-end font-semibold">{money(r.estimated_cost)}</td>
                   <td className="px-4 py-3 text-xs">
                     {r.best_supplier_id ? (
                       <>
                         <span className="font-bold text-slate-800">{pick(r.best_supplier_name_en, r.best_supplier_name_ar)}</span>
                         {r.best_unit_price != null && <span className="text-slate-600"> · {money(r.best_unit_price)}</span>}
-                        {r.estimated_cost_best != null && <span className="block text-slate-500">{pick('Est.', 'تقدير')} {money(r.estimated_cost_best)} · {pick(`${r.best_lead_days} days`, `${r.best_lead_days} يوم`)}</span>}
+                        {r.estimated_cost_best != null && <span className="block text-slate-500">{pick('Est.', 'تقدير')} {money(r.estimated_cost_best)} · {pick(`${r.best_lead_days} days`, `${formatNum(r.best_lead_days, lang)} يوم`)}</span>}
                       </>
                     ) : <span className="text-slate-400">{pick('No quote', 'مفيش عرض')}</span>}
                   </td>
@@ -404,17 +421,17 @@ export const InventoryPage: React.FC = () => {
           ) : (
             <form onSubmit={handleAdjust} className="space-y-4 text-sm">
               <div>
-                <label className="text-xs font-semibold text-slate-600">Select Medicine Batch *</label>
+                <label className="text-xs font-semibold text-slate-600">{pick('Select Medicine Batch *', 'اختار تشغيلة الدواء *')}</label>
                 <select
                   required
                   value={adjForm.batch_id}
                   onChange={(e) => setAdjForm({ ...adjForm, batch_id: e.target.value })}
                   className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 bg-white"
                 >
-                  <option value="">-- Choose Batch --</option>
+                  <option value="">{pick('-- Choose Batch --', '-- اختار التشغيلة --')}</option>
                   {(data?.batches || []).map((b: any) => (
                     <option key={b.id} value={b.id}>
-                      {pick(b.medicine_name_en, b.medicine_name_ar)} | {b.batch_number} ({pick(b.branch_name_en, b.branch_name_ar)}) — Qty: {b.quantity}
+                      {pick(b.medicine_name_en, b.medicine_name_ar)} | {b.batch_number} ({pick(b.branch_name_en, b.branch_name_ar)}) — {pick('Qty', 'الكمية')}: {formatNum(b.quantity, lang)}
                     </option>
                   ))}
                 </select>
@@ -436,17 +453,20 @@ export const InventoryPage: React.FC = () => {
                 <div>
                   <label className="text-xs font-semibold text-slate-600">{pick('Quantity', 'الكمية')}</label>
                   <input
-                    type="number"
-                    min={1}
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    autoComplete="off"
                     required
-                    value={adjForm.quantity}
-                    onChange={(e) => setAdjForm({ ...adjForm, quantity: Number(e.target.value) })}
-                    className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200"
+                    value={adjQty}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => setAdjQty(digitsToAscii(e.target.value))}
+                    className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-center tabular-nums"
                   />
                 </div>
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600">Reason / Notes *</label>
+                <label className="text-xs font-semibold text-slate-600">{pick('Reason / Notes *', 'السبب / ملاحظات *')}</label>
                 <input
                   required
                   value={adjForm.reason}
@@ -488,10 +508,10 @@ export const InventoryPage: React.FC = () => {
           </div>
           {countEntered > 0 && (
             <div data-testid="count-summary" className="px-4 py-2 border-b border-slate-100 text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
-              <span>{pick('Counted', 'اتعد')}: <b className="tabular-nums">{countEntered}</b></span>
-              <span>{pick('With a difference', 'فيها فرق')}: <b className="tabular-nums">{countChanges.length}</b></span>
-              <span>{pick('Net units', 'صافي الوحدات')}: <b className="tabular-nums"><bdi dir="ltr">{netUnits > 0 ? `+${netUnits}` : netUnits}</bdi></b></span>
-              {countErrors.length > 0 && <span className="text-rose-700 font-bold">{pick('Needs fixing', 'محتاج تصحيح')}: {countErrors.length}</span>}
+              <span>{pick('Counted', 'اتعد')}: <b className="tabular-nums">{formatNum(countEntered, lang)}</b></span>
+              <span>{pick('With a difference', 'فيها فرق')}: <b className="tabular-nums">{formatNum(countChanges.length, lang)}</b></span>
+              <span>{pick('Net units', 'صافي الوحدات')}: <b className="tabular-nums"><bdi dir="ltr">{netUnits > 0 ? `+${formatNum(netUnits, lang)}` : formatNum(netUnits, lang)}</bdi></b></span>
+              {countErrors.length > 0 && <span className="text-rose-700 font-bold">{pick('Needs fixing', 'محتاج تصحيح')}: {formatNum(countErrors.length, lang)}</span>}
             </div>
           )}
           <div className="overflow-x-auto">
@@ -517,7 +537,7 @@ export const InventoryPage: React.FC = () => {
                         <div className="font-semibold text-xs">{pick(b.medicine_name_en, b.medicine_name_ar)}</div>
                         <div className="text-[11px] font-mono text-slate-400">{b.batch_number} • {pick(b.branch_name_en, b.branch_name_ar)}</div>
                       </td>
-                      <td className="px-4 py-2.5 text-center font-bold tabular-nums">{b.quantity}</td>
+                      <td className="px-4 py-2.5 text-center font-bold tabular-nums">{formatNum(b.quantity, lang)}</td>
                       <td className="px-4 py-2.5 text-center">
                         <input
                           type="text"
@@ -542,7 +562,7 @@ export const InventoryPage: React.FC = () => {
                         {err && <div id={`count-err-${b.id}`} role="alert" className="mt-1 text-[11px] text-rose-700">{countErrorText(err, pick)}</div>}
                       </td>
                       <td className={`px-4 py-2.5 text-center font-bold text-xs tabular-nums ${diff > 0 ? 'text-emerald-700' : diff < 0 ? 'text-rose-600' : 'text-slate-400'}`}>
-                        {hasVal ? <bdi dir="ltr">{diff > 0 ? `+${diff}` : diff}</bdi> : '-'}
+                        {hasVal ? <bdi dir="ltr">{diff > 0 ? `+${formatNum(diff, lang)}` : formatNum(diff, lang)}</bdi> : '-'}
                       </td>
                     </tr>
                   );
@@ -593,10 +613,10 @@ export const InventoryPage: React.FC = () => {
                     <div className="text-[11px] font-mono text-slate-400">{mv.batch_number}</div>
                   </td>
                   <td className="px-4 py-2.5">
-                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-bold uppercase">{mv.movement_type}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-bold">{movementTypeLabel(mv.movement_type, lang)}</span>
                   </td>
                   <td className={`px-4 py-2.5 text-center font-bold text-xs ${mv.quantity_change >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                    {mv.quantity_change > 0 ? `+${mv.quantity_change}` : mv.quantity_change}
+                    <bdi dir="ltr">{mv.quantity_change > 0 ? `+${formatNum(mv.quantity_change, lang)}` : formatNum(mv.quantity_change, lang)}</bdi>
                   </td>
                   <td className="px-4 py-2.5 text-xs text-slate-600">{mv.reason}</td>
                   <td className="px-4 py-2.5 text-xs text-slate-500">{mv.user_name}</td>
