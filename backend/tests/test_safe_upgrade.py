@@ -116,6 +116,7 @@ class SafeUpgradeTests(unittest.TestCase):
         self.assertEqual(backups(), [])  # refused before anything was touched
         text_out = " ".join(lines)
         self.assertIn("newer version", text_out)
+        self.assertIn("Can't locate revision", text_out)  # the desktop shell keys its "database is newer" screen on this
         self.assertIn("Nothing was changed", text_out)
         with engine.connect() as c:
             self.assertEqual(c.execute(text("SELECT version_num FROM alembic_version")).scalar(), "9999_from_the_future")

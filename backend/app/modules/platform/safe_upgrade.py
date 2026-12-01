@@ -49,7 +49,8 @@ def run(check_only: bool = False, out=print) -> int:
         out("Already up to date. Nothing to do.")
         return 0
     if state["state"] == "newer_database":
-        out(f"STOP: this database is at revision {state['current']}, which this version of the app does not know (newest it knows: {state['head']}). "
+        # "Can't locate revision" is the wording the desktop shell matches to show its "database is newer" screen
+        out(f"STOP: Can't locate revision {state['current']}: this database is newer than this version of the app (newest it knows: {state['head']}). "
             "It was migrated by a newer version. Nothing was changed and no backup was taken. Install the newer version again, or restore a backup taken before that update.")
         return 1
     if check_only:
