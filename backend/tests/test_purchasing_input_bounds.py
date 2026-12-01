@@ -76,3 +76,28 @@ class PurchasingInputBoundsTests(_Base):
         rec = self.call("admin", "POST", f"/api/purchases/{po_id}/receive", {"items": [{"item_id": item_id, "quantity_received": 1000, "batch_number": "SUBC1", "expiry_date": exp}]})
         self.assertEqual(rec.status_code, 200, rec.text)
         self.assertEqual(rec.json()["received_value"], po["total_amount"])
+
+    def test_default_selling_price_updates_even_when_cost_is_unchanged(self):
+        """Before: the batch got the new price but the medicine default only moved when the cost also changed."""
+        from app.core.database import SessionLocal
+        from app.models import Medicine
+        db = SessionLocal()
+        try:
+            med = db.query(Medicine).filter(Medicine.id == self.med_id).first()
+            cost = float(med.purchase_price)
+            before = float(med.selling_price)
+        finally:
+            db.close()
+        new_price = round(before + 7.0, 2)
+        sid = self.supplier(name_en="Same Cost Co").json()["id"]
+        r = self.call("admin", "POST", "/api/purchases", {"supplier_id": sid, "branch_id": self.branch_id, "items": [{"medicine_id": self.med_id, "quantity_ordered": 3, "unit_cost": cost}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        po_id = r.json()["id"]
+        item_id = next(p for p in self.call("admin", "GET", "/api/purchases").json() if p["id"] == po_id)["items"][0]["id"]
+        rec = self.call("admin", "POST", f"/api/purchases/{po_id}/receive", {"items": [{"item_id": item_id, "quantity_received": 3, "batch_number": "SAMECOST1", "expiry_date": _hunt.EXPIRY, "update_default_selling_price": True, "new_default_selling_price": new_price}]})
+        self.assertEqual(rec.status_code, 200, rec.text)
+        db = SessionLocal()
+        try:
+            self.assertEqual(float(db.query(Medicine).filter(Medicine.id == self.med_id).first().selling_price), new_price)
+        finally:
+            db.close()

@@ -259,6 +259,10 @@ def without_profit(result: dict) -> None:
 ANALYTICS_DEFAULT_DAYS = 90
 
 
+_PAGE = "reports"
+_REPORTS_PAGE_EXPORTS = {"sales", "inventory", "low_stock", "financial", "suppliers", "purchases", "daily_profit", "payables_aging"}
+
+
 def check_export_access(report_type: str, user: User) -> None:
     if report_type == "notifications":
         pass  # the log is scoped per user (role, branch, muted types) by visible_notifications
@@ -268,6 +272,12 @@ def check_export_access(report_type: str, user: User) -> None:
             raise ApiError(403, "permission_required", "Permission denied. Required permission: view_staff")
     elif not effective_roles(user) & {"admin", "pharmacist", "inventory_manager"}:
         raise ApiError(403, "report_forbidden", "Permission denied.")
+    # Exports that belong to the Reports page follow that page; the ones launched from another page
+    # (financial from Finance, notifications from Notifications, expired from Expirations) keep their own.
+    pages = permissions_for(user)["pages"]
+    if report_type in _REPORTS_PAGE_EXPORTS and "reports" not in pages and not (
+            report_type == "financial" and "finance" in pages):
+        raise ApiError(403, "page_forbidden", f"Permission denied. No access to the {_PAGE} page.")
     # A page the owner took away stays taken away in exports too: the expired report is the
     # Expirations page's own data (its button lives there), so denying page:expirations must
     # deny this export as well - the role gate alone left it open (same class as the page-deny
@@ -280,7 +290,15 @@ def check_export_access(report_type: str, user: User) -> None:
         raise ApiError(403, "report_forbidden", "Permission denied.")
 
 
+def check_branch(db: Session, branch_id: Optional[int]) -> None:
+    """An unknown branch id is a 400, not an empty report that looks like a quiet branch. 0 and negative ids are
+    unknown too (they used to fall through `if branch_id:` and silently report every branch)."""
+    if branch_id is not None and not db.query(Branch.id).filter(Branch.id == branch_id).first():
+        raise ApiError(400, "branch_invalid", "Branch not found.")
+
+
 def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date], user_id: Optional[int], db: Session, current_user: User):
+    check_branch(db, branch_id)
     start, end = report_period(30, date_from, date_to)
     q = db.query(Sale).filter(
         Sale.created_at >= datetime.combine(start, datetime.min.time()),
@@ -373,6 +391,7 @@ def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], d
 
 
 def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date], all_time: bool, db: Session, current_user: User):
+    check_branch(db, branch_id)
     has_period = date_from is not None or date_to is not None or not all_time
     d_start = d_end = period_start = period_end = None
     if has_period:
@@ -510,6 +529,7 @@ def export_report(report_type: str, fmt: str, branch_id: Optional[int], month: O
     check_export_access(report_type, current_user)
     if month:  # only the attendance sheet reads it, but a bad month must never fall back to another period
         check_year_month(int(month[:4]), int(month[5:]))
+    check_branch(db, branch_id)
     ar = lang == "ar"
     req = ExportRequest(db=db, user=current_user, ar=ar, branch_id=branch_id, month=month, date_from=date_from, date_to=date_to)
     title, subtitle, sheet = finish_sheet(build_sheet(report_type, req), report_type, ar)

@@ -22,6 +22,13 @@ const REPORT_EXPORTS = [
   { id: 'payables_aging', en: 'Supplier Payables Aging', ar: 'أعمار مستحقات الموردين' },
 ];
 
+// Medicine categories are free text in the catalogue; the built-in ones get an Arabic label, anything else shows as typed.
+export const CATEGORY_AR: Record<string, string> = {
+  Analgesics: 'مسكنات', Antibiotics: 'مضادات حيوية', Cardiovascular: 'القلب والأوعية', Diabetes: 'السكري',
+  Gastrointestinal: 'الجهاز الهضمي', Respiratory: 'الجهاز التنفسي', Anticoagulants: 'مضادات التجلط', 'Cold & Flu': 'البرد والإنفلونزا',
+  Vitamins: 'فيتامينات', Topical: 'موضعي', Allergy: 'الحساسية', 'First Aid': 'إسعافات أولية', General: 'عام',
+};
+
 // Plain HTML legend: recharts' own Legend costs ~3 KB gzip for what two coloured dots do.
 function ChartLegend({ items }: { items: { label: string; color: string }[] }) {
   return (
@@ -55,6 +62,9 @@ export const ReportsPage: React.FC = () => {
   const [empFrom, setEmpFrom] = useState(monthStart);
   const [empTo, setEmpTo] = useState(today);
   const [empData, setEmpData] = useState<any>(null);
+  const anRangeBad = !anFrom || !anTo || anFrom > anTo;
+  const empRangeBad = !empFrom || !empTo || empFrom > empTo;
+  const rangeMsg = lang === 'ar' ? 'تاريخ البداية لازم يكون قبل تاريخ النهاية' : 'The start date must be on or before the end date';
   const [branchCmp, setBranchCmp] = useState<any>(null);
   const [expiryBr, setExpiryBr] = useState<any>(null);
   const isOwner = user?.role === 'admin';
@@ -123,7 +133,7 @@ export const ReportsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!canViewStaff) return;
+    if (!canViewStaff || empRangeBad) return;
     const qs = new URLSearchParams({ date_from: empFrom, date_to: empTo });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
     const ctl = new AbortController();
@@ -131,14 +141,15 @@ export const ReportsPage: React.FC = () => {
       .then(setEmpData)
       .catch((e) => { if (e?.name !== 'AbortError') notify(e.message, 'error'); });
     return () => ctl.abort();
-  }, [canViewStaff, empFrom, empTo, selectedBranchId]);
+  }, [canViewStaff, empRangeBad, empFrom, empTo, selectedBranchId]);
 
   const [attMonth, setAttMonth] = useState(() => localIsoMonth());
   const dl = async (type: string, fmt: 'pdf' | 'xlsx') => {
     try {
       const qs = new URLSearchParams({ report_type: type, fmt, lang });
       if (type === 'attendance') qs.set('month', attMonth);
-      if (type === 'daily_profit' || type === 'sales' || type === 'purchases') {
+      if (type === 'daily_profit' || type === 'sales' || type === 'purchases' || type === 'financial') {
+        if (anRangeBad) { notify(rangeMsg, 'error'); return; }
         qs.set('date_from', anFrom);
         qs.set('date_to', anTo);
       }
@@ -150,6 +161,7 @@ export const ReportsPage: React.FC = () => {
   };
 
   const sum = data?.summary || {};
+  const catData = (data?.category_breakdown || []).map((c: any) => ({ ...c, label: lang === 'ar' ? CATEGORY_AR[c.category] || c.category : c.category }));
 
   return (
     <div className="space-y-6">
@@ -225,6 +237,7 @@ export const ReportsPage: React.FC = () => {
           <span className="text-slate-400">→</span>
           <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={anTo} onChange={(e) => setAnTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
         </div>
+        {anRangeBad && <p role="alert" data-testid="an-range-error" className="basis-full text-xs font-bold text-rose-700">{rangeMsg}</p>}
       </div>
 
       {/* Summary KPIs */}
@@ -381,9 +394,9 @@ export const ReportsPage: React.FC = () => {
         <h3 className="font-bold text-slate-900 mb-4">{lang === 'ar' ? 'الإيراد والربح حسب التصنيف الدوائي' : 'Revenue and Profit by Medicine Category (EGP)'}</h3>
         <div className="h-64" dir="ltr">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data?.category_breakdown || []}>
+            <BarChart data={catData}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-              <XAxis dataKey="category" tick={{ fontSize: 11 }} />
+              <XAxis dataKey="label" tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} />
               <Tooltip />
               <Bar dataKey="revenue" name={lang === 'ar' ? 'الإيراد' : 'Revenue'} fill="#0d9488" radius={[8, 8, 0, 0]} />
@@ -409,6 +422,7 @@ export const ReportsPage: React.FC = () => {
               <span className="text-slate-400">→</span>
               <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={empTo} onChange={(e) => setEmpTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
             </div>
+            {empRangeBad && <p role="alert" data-testid="emp-range-error" className="basis-full text-xs font-bold text-rose-700">{rangeMsg}</p>}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">

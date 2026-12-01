@@ -39,20 +39,23 @@
 | `POST /api/inventory/stocktake` | جرد فعلي | admin, pharmacist, inventory_manager |
 | `GET /api/expirations` | الصلاحيات (منتهي/حرج/تحذير/آمن). فلاتر: `branch_id`، `days` (0–3650)، `limit` (أقصى 1000) و`offset`، والعدد الكلي في هيدر `X-Total-Count`. مع `limit`/`offset` الـ `buckets` بتحمل الصفحة المرجّعة بس، لكن الـ `counts` بتغطي كل المجموعة المفلترة زي `X-Total-Count` بالظبط. `buckets.disposed_or_returned` موجود في الشكل لكن عمليًا فاضي (التشغيلات المعدمة/المرتجعة كميتها صفر فبتتفلتر) | أي مستخدم مُمنح الصفحة |
 | `POST /api/expirations/{batch_id}/action` | إتلاف أو رجوع للمورد (`action=dispose|return_supplier`، `reason` اختياري). الإتلاف بيسجّل مصروف damage_loss؛ الرجوع للمورد بيصدر إشعار دائن بكامل قيمة التشغيلة (زي `POST /api/suppliers/{id}/returns`) — بيتخصم من الرصيد بحد المتبقي علينا والزيادة بتفضل كريديت غير مخصص | admin, pharmacist, inventory_manager |
-| `GET /api/suppliers` | قائمة الموردين | أي مستخدم |
-| `POST /api/suppliers` | إضافة مورد | admin, inventory_manager |
-| `PUT /api/suppliers/{id}` | تعديل مورد | admin, inventory_manager |
+| `GET /api/suppliers` | قائمة الموردين (`include_inactive=true` للمدير ومدير المخزون بس). كل صف فيه `etag` | أي مستخدم مُمنح صفحة الموردين |
+| `POST /api/suppliers` | إضافة مورد. بيرجّع صف المورد بالـ `etag` زي القائمة والتعديل | admin, inventory_manager |
+| `PUT /api/suppliers/{id}` | تعديل مورد (`If-Match` بالـ `etag`). الحقل إما يتساب برا الطلب أو يتبعت بقيمة، و`null` صريح بيرجّع 422 | admin, inventory_manager |
 | `POST /api/suppliers/{id}/deactivate` | إيقاف مورد (مرفوض لو عليه رصيد) | admin, inventory_manager |
 | `POST /api/suppliers/{id}/reactivate` | إعادة تفعيل مورد | admin, inventory_manager |
-| `GET /api/suppliers/{id}/payments` | سجل دفعات المورد | أي مستخدم |
-| `GET /api/suppliers/{id}/statement` | كشف حساب مورد (مشتريات/دفعات/رصيد) | أي مستخدم |
-| `GET /api/suppliers/{id}/price-history` | تاريخ أسعار المورد | أي مستخدم |
-| `GET /api/purchases/payables-aging` | مستحقات الموردين بالتأخير | admin, inventory_manager |
-| `POST /api/suppliers/payments` | تسجيل دفعة لمورد | admin, inventory_manager |
-| `GET /api/purchases` | أوامر الشراء | أي مستخدم |
+| `GET /api/suppliers/{id}/payments` | سجل دفعات المورد | أي مستخدم مُمنح صفحة الموردين |
+| `GET /api/suppliers/{id}/statement` | كشف حساب مورد (مشتريات/دفعات/رصيد) | أي مستخدم مُمنح صفحة الموردين |
+| `GET /api/suppliers/{id}/price-history` | تاريخ أسعار المورد (`medicine_id` اختياري، آخر 300 سطر) | أي مستخدم مُمنح صفحة الموردين |
+| `GET /api/purchases/payables-aging` | مستحقات الموردين بالتأخير (فلوس الموردين للمالك بس) | admin |
+| `POST /api/suppliers/payments` | تسجيل دفعة لمورد (فلوس الموردين للمالك بس). `payment_method` لحد 40 حرف و`reference_no` لحد 80 و`notes` لحد 255، وغير كده 422 | admin |
+| `GET /api/purchases` | أوامر الشراء، الأحدث الأول، صفحة واحدة: `limit` (افتراضي 200، من 1 لـ 1000) و`offset` و`branch_id` و`status` (قائمة بفواصل زي `pending,partial`)، والعدد الكلي في هيدر `X-Total-Count` | أي مستخدم مُمنح صفحة الموردين |
+| `POST /api/purchases/{id}/approve` | موافقة المالك على أمر شراء فوق حد الموافقة (`po_approval_limit`) قبل الاستلام | admin |
 | `POST /api/purchases` | إنشاء أمر شراء | can_purchase (شوف الأدوار) |
 | `POST /api/purchases/{id}/receive` | استلام أمر شراء كتشغيلات FEFO | can_purchase |
 | `POST /api/purchases/{id}/cancel` | إلغاء أمر شراء | admin, inventory_manager |
+| `GET/PUT /api/suppliers/{id}/prices`، `DELETE /api/suppliers/{id}/prices/{medicine_id}` | قائمة أسعار المورد | admin, pharmacist, inventory_manager |
+| `GET /api/purchases/price-compare?medicine_id=` | مقارنة أسعار الموردين لدواء | admin, pharmacist, inventory_manager |
 | `GET/POST/PUT /api/customers...` | العملاء والمرضى (الملاحظات السرية محمية بالدور) | أي مستخدم |
 | `GET/POST/PUT /api/drivers...` | السائقون | أي مستخدم |
 
@@ -131,7 +134,7 @@
 | `GET /api/reports/branch-comparison` | مقارنة الفروع | admin |
 | `GET /api/reports/analytics` | بيقبل `date_from` و `date_to` ويرجع مقارنة بالفترة السابقة | admin, pharmacist, inventory_manager |
 | `GET /api/reports/export` | `report_type` بقى فيه `attendance`, `purchases`, `daily_profit`, `payables_aging`، و `lang=ar|en` | حسب النوع |
-| `POST /api/suppliers/{id}/returns` | مرتجع لمورد بإشعار دائن | admin, inventory_manager |
+| `POST /api/suppliers/{id}/returns` | مرتجع لمورد بإشعار دائن. `reason` مطلوب وبيتقص، ومسافات بس بترجّع 422 (فلوس الموردين للمالك بس) | admin |
 | `GET /api/suppliers/{id}/returnable-batches` | التشغيلات اللي ينفع ترجع للمورد | admin, inventory_manager |
 | `POST /api/shifts/{id}/handover` | تسليم الدرج (blind) | المسؤول عن الشيفت |
 | `PUT /api/auth/pin` / `GET /api/auth/switch-roster` / `POST /api/auth/switch` | PIN وتبديل المستخدم السريع | أي مستخدم |
@@ -416,7 +419,7 @@
 | `batch_empty` | The batch has no stock (400). |
 | `batch_changed` | The batch changed while being handled; retry (409). |
 | `batch_wrong_supplier` | The batch was not supplied by this supplier (400). |
-| `batch_not_returnable` | Only active batches can be returned to a supplier (400). |
+| `batch_not_returnable` | Only active or recalled batches can be returned to a supplier (400). |
 | `batch_quantity_insufficient` | Fewer units in stock than the return asks for (400). |
 | `supplier_not_found` | No such supplier (404). |
 | `supplier_already_active` | The supplier is already active (400). |

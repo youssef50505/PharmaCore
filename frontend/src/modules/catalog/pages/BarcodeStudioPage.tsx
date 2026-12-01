@@ -5,6 +5,7 @@ import QRCode from 'qrcode';
 import { ScanBarcode, Printer, ShoppingCart, Search } from 'lucide-react';
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 
@@ -60,7 +61,21 @@ export const BarcodeStudioPage: React.FC = () => {
     e.preventDefault();
     if (!scanInput.trim()) return;
     try {
-      const med = await apiRequest<MedicineItem>(`/api/medicines/barcode/${encodeURIComponent(scanInput.trim())}`);
+      // A 2D pack scan is a GS1 string; the catalogue is keyed by the plain GTIN/EAN-13.
+      const raw = scanInput.trim();
+      const g = parseGs1Barcode(raw);
+      const candidates = Array.from(new Set([g.ean13, g.gtin, raw].filter(Boolean)));
+      let med: MedicineItem | null = null;
+      let lastErr: unknown = null;
+      for (const code of candidates) {
+        try {
+          med = await apiRequest<MedicineItem>(`/api/medicines/barcode/${encodeURIComponent(code)}`);
+          break;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      if (!med) throw lastErr;
       setSelected(med);
       notify(lang === 'ar' ? `تم العثور على: ${pick(med.name_en, med.name_ar)}` : `Matched: ${med.name_en}`);
     } catch (err: any) {

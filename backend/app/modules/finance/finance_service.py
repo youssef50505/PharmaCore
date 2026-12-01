@@ -209,7 +209,7 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
     if not br:
         raise ApiError(404, "branch_not_found", "Branch not found")
     if not br.is_active and payload.branch_id != keep_branch_id:
-        raise ApiError(400, "branch_inactive", "هذا الفرع موقوف. مينفعش تتسجل عليه مصروفات جديدة. (Branch is deactivated.)")
+        raise ApiError(400, "branch_inactive", "This branch is deactivated and takes no new expenses.")
     if payload.expense_date and payload.expense_date > clock.today() + timedelta(days=1):
         raise ApiError(400, "expense_date_future", "Expense date is in the future")
 
@@ -235,7 +235,7 @@ def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exc
     if already + money_round(D(payload.amount)) > limit:
         raise ApiError(
             403, "expense_cash_over_limit",
-            f"المصروف النقدي أعلى من حد الموافقة ({limit:.2f} جنيه). سجّله كطلب سحب من الدرج ليوافق عليه المالك. (Cash above the approval limit: send it as a shift cash-out request.)",
+            f"Cash expense is above the approval limit ({limit:.2f} EGP). Send it as a shift cash-out request for the owner to approve.",
         )
 
 
@@ -296,11 +296,20 @@ def update_expense(db: Session, current_user: User, expense_id: int, payload: Ex
 
 def _assert_drawer_open(db: Session, exp: Expense, new_method: Optional[str] = None) -> None:
     """A cash expense of a closed shift is frozen: the shift's expected cash and variance were stored at close, and the
-    drawer path (cash-out void) refuses the same change with shift_closed."""
-    if exp.shift_id is None or (exp.payment_method != "cash" and new_method != "cash"):
+    drawer path (cash-out void) refuses the same change with shift_closed. An untagged row is part of a closed
+    drawer's figures just the same (shift_read_model.drawer_condition counts shift_id NULL rows by branch and
+    window), so a row recorded inside a closed shift's window freezes the moment cash is involved."""
+    if exp.payment_method != "cash" and new_method != "cash":
         return
-    shift = db.query(Shift).filter(Shift.id == exp.shift_id).first()
-    if shift is not None and shift.status != "open":
+    if exp.shift_id is not None:
+        shift = db.query(Shift).filter(Shift.id == exp.shift_id).first()
+        if shift is not None and shift.status != "open":
+            raise ApiError(409, "expense_shift_closed", "This cash expense belongs to a closed shift and cannot be changed.")
+        return
+    closed = (db.query(Shift).filter(Shift.branch_id == exp.branch_id, Shift.status != "open",
+                                     Shift.closed_at.isnot(None), Shift.opened_at <= exp.created_at,
+                                     Shift.closed_at >= exp.created_at).first())
+    if closed is not None:
         raise ApiError(409, "expense_shift_closed", "This cash expense belongs to a closed shift and cannot be changed.")
 
 

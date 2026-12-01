@@ -24,6 +24,7 @@ from app.core.permissions import can_see_profit, effective_roles
 from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float
 from app.core import clock
+from app.modules.analytics.reports_service import check_branch
 
 router = APIRouter()
 
@@ -87,8 +88,7 @@ def profit_loss(
     current_user: User = Depends(get_current_user),
 ):
     _owner(current_user)
-    if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
-        raise ApiError(400, "branch_invalid", "Branch not found.")
+    check_branch(db, branch_id)
     first, last, label = _month_bounds(month)
     cur = _pnl_numbers(db, first, last, branch_id)
     pfirst = (first - timedelta(days=1)).replace(day=1)
@@ -135,8 +135,7 @@ def vat_report(
     (on the refund day, accounting.py) and the net tax due, with one row per day. Input VAT on purchases is not recorded
     by the system, so `input_vat_recorded` is false and the net is output VAT only."""
     _owner(current_user)
-    if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
-        raise ApiError(400, "branch_invalid", "Branch not found.")
+    check_branch(db, branch_id)
     first, last, label = _month_bounds(month)
     lo = datetime.combine(first, datetime.min.time())
     hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
@@ -212,8 +211,7 @@ def product_movement(
     """Best sellers in the last N days, and slow movers: stocked products that did not sell in that window."""
     if not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
         raise ApiError(403, "report_forbidden", "Permission denied.")
-    if branch_id and not db.query(Branch.id).filter(Branch.id == branch_id).first():
-        raise ApiError(400, "branch_invalid", "Branch not found.")
+    check_branch(db, branch_id)
     show_cost = can_see_profit(current_user)
     since = datetime.combine(clock.today() - timedelta(days=days - 1), datetime.min.time())
 
