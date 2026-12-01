@@ -10,7 +10,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_diag_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'diag.db').as_posix()}"
 SECRET = "s3cr3t-value-that-must-never-leak-0123456789"
 os.environ["PHARMACORE_SECRET_KEY"] = SECRET
-os.environ["PHARMACORE_BACKUP_KEY"] = "backup-passphrase-must-not-leak"
+# PHARMACORE_BACKUP_KEY is set per test in setUp (patch.dict): an import-time value leaked into every other module
+# collected in the same pytest process and made unrelated backup tests write .enc files.
 os.environ["PHARMACORE_ADMIN_PASSWORD"] = "owner-password-must-not-leak"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
