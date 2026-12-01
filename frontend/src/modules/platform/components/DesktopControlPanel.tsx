@@ -35,6 +35,7 @@ import {
   getDesktopBridge,
 } from '@/shared/lib/desktop';
 import { DesktopUpdateCard, updateErrorText } from './DesktopUpdateCard';
+import { digitsToAscii, parseMoney } from '@/shared/lib/countInput';
 
 const STATUS_STYLES: Record<DesktopEngineStatus['state'], { badge: string; ar: string; en: string }> = {
   running: {
@@ -627,12 +628,15 @@ export const DesktopControlPanel: React.FC = () => {
                     {L('منفذ المحرك المحلي (Port)', 'Local Engine Port')}
                   </span>
                   <input
-                    type="number"
-                    min={1024}
-                    max={65535}
+                    type="text"
+                    inputMode="numeric"
                     dir="ltr"
                     value={cfg.localPort}
-                    onChange={(e) => setCfg({ ...cfg, localPort: Number(e.target.value) || 18420 })}
+                    onChange={(e) => {
+                      // text so an Arabic keyboard works (٣)
+                      const raw = digitsToAscii(e.target.value).replace(/[^0-9]/g, '');
+                      if (raw !== '') setCfg({ ...cfg, localPort: Number(raw) });
+                    }}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
                   />
                 </label>
@@ -909,18 +913,16 @@ export const DesktopControlPanel: React.FC = () => {
                 <label key={key} className="block">
                   <span className="font-semibold text-slate-700 block mb-1">{label}</span>
                   <input
-                    type="number"
-                    min={0}
-                    max={15}
-                    step={0.5}
+                    type="text"
+                    inputMode="decimal"
                     aria-label={label}
+                    dir="ltr"
                     value={calibration ? calibration.margins[key] : 0}
                     onChange={(e) => {
                       if (!calibration) return;
-                      setCalibration({
-                        ...calibration,
-                        margins: { ...calibration.margins, [key]: Number(e.target.value) },
-                      });
+                      // text so an Arabic keyboard works (٣)
+                      const v = parseMoney(e.target.value);
+                      if (v !== null) setCalibration({ ...calibration, margins: { ...calibration.margins, [key]: v } });
                     }}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
                   />
@@ -934,14 +936,15 @@ export const DesktopControlPanel: React.FC = () => {
                   {L('إزاحة أفقية (نقاط)', 'Horizontal offset (dots)')}
                 </span>
                 <input
-                  type="number"
-                  min={0}
-                  max={64}
+                  type="text"
+                  inputMode="numeric"
                   aria-label={L('إزاحة أفقية (نقاط)', 'Horizontal offset (dots)')}
+                  dir="ltr"
                   value={calibration?.horizontalOffsetDots ?? 0}
                   onChange={(e) => {
                     if (!calibration) return;
-                    setCalibration({ ...calibration, horizontalOffsetDots: Number(e.target.value) });
+                    const raw = digitsToAscii(e.target.value).replace(/[^0-9]/g, '');
+                    if (raw !== '') setCalibration({ ...calibration, horizontalOffsetDots: Number(raw) });
                   }}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
                 />
@@ -952,14 +955,15 @@ export const DesktopControlPanel: React.FC = () => {
                   {L('صفحة الحروف العربية', 'Arabic code page')}
                 </span>
                 <input
-                  type="number"
-                  min={0}
-                  max={255}
+                  type="text"
+                  inputMode="numeric"
                   aria-label={L('صفحة الحروف العربية', 'Arabic code page')}
+                  dir="ltr"
                   value={calibration?.arabicCodePage ?? 31}
                   onChange={(e) => {
                     if (!calibration) return;
-                    setCalibration({ ...calibration, arabicCodePage: Number(e.target.value) });
+                    const raw = digitsToAscii(e.target.value).replace(/[^0-9]/g, '');
+                    if (raw !== '') setCalibration({ ...calibration, arabicCodePage: Number(raw) });
                   }}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
                 />
