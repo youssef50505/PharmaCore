@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="104" viewBox="0 0 96 104" role="img" aria-label="reports"><title>reports</title>
+<defs><linearGradient id="t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14b8a6"/><stop offset="1" stop-color="#0f4c5c"/></linearGradient>
+<linearGradient id="e" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b3b43"/><stop offset="1" stop-color="#06202b"/></linearGradient></defs>
+<ellipse cx="48" cy="94" rx="26" ry="5" fill="#0f766e" opacity=".35"><animate attributeName="rx" values="26;19;26" dur="3.4s" begin="0.35s" repeatCount="indefinite"/><animate attributeName="opacity" values=".35;.18;.35" dur="3.4s" begin="0.35s" repeatCount="indefinite"/></ellipse>
+<g><animateTransform attributeName="transform" type="translate" values="0 0;0 -6;0 0" dur="3.4s" begin="0.35s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" keyTimes="0;.5;1"/>
+<rect x="14" y="16" width="68" height="64" rx="16" fill="url(#e)"/>
+<rect x="14" y="10" width="68" height="64" rx="16" fill="url(#t)"/>
+<rect x="14.750" y="10.750" width="66.500" height="62.500" rx="15.500" fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="1.500"/>
+<g transform="translate(26 22) scale(2)" fill="none" stroke="#ffffff" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3v18h17"/><path d="M8 16v-5M13 16V7M18 16v-8"/></g></g></svg>
