@@ -418,6 +418,21 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
     return {"adjusted_count": len(results), "results": results, "session_id": session.id}
 
 
+def _expiry_bucket_key(expiry_date: date, status: str, today: date) -> str:
+    """One classification rule for both the page rows and the summary, so they can never drift apart.
+    Expiry day itself counts as expired (FEFO stops allocating it the same morning)."""
+    days_left = (expiry_date - today).days
+    if status in ("disposed", "returned"):
+        return "disposed_or_returned"
+    if days_left <= 0 or status == "expired":
+        return "expired"
+    if days_left <= 30:
+        return "critical_30"
+    if days_left <= 90:
+        return "warning_90"
+    return "safe"
+
+
 def list_expirations(response: Response, branch_id: Optional[int], limit: Optional[int], offset: int, days: Optional[int], db: Session, current_user: User):
     today = clock.today()
     base_q = db.query(MedicineBatch).filter(MedicineBatch.quantity > 0)
@@ -428,6 +443,24 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
 
     total = base_q.count()
     response.headers["X-Total-Count"] = str(total)
+
+    # The summary covers the WHOLE filtered set, like X-Total-Count does. Deriving it from the page
+    # below made the KPI cards shrink to the current slice whenever a caller paginated.
+    counts = {"expired": 0, "critical_30": 0, "warning_90": 0, "safe": 0}
+    expired_value, near_expiry_value = Decimal("0"), Decimal("0")
+    summary_rows = base_q.with_entities(
+        MedicineBatch.expiry_date, MedicineBatch.status, MedicineBatch.quantity, MedicineBatch.purchase_price
+    ).all()
+    for exp_date, b_status, qty, price in summary_rows:
+        key = _expiry_bucket_key(exp_date, b_status, today)
+        if key == "disposed_or_returned":
+            continue
+        counts[key] += 1
+        row_value = D(money_float(D(qty) * D(price)))
+        if key == "expired":
+            expired_value += row_value
+        elif key in ("critical_30", "warning_90"):
+            near_expiry_value += row_value
 
     q = (
         base_q.options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch), joinedload(MedicineBatch.supplier))
@@ -458,27 +491,16 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
             "cost_value": money_float(D(b.quantity) * D(b.purchase_price)),
             "status": "expired" if (days_left <= 0 and b.status == "active") else b.status,
         }
-        if b.status in ("disposed", "returned"):
-            buckets["disposed_or_returned"].append(rec)
-        elif days_left <= 0 or b.status == "expired":
-            buckets["expired"].append(rec)
-        elif days_left <= 30:
-            buckets["critical_30"].append(rec)
-        elif days_left <= 90:
-            buckets["warning_90"].append(rec)
-        else:
-            buckets["safe"].append(rec)
+        buckets[_expiry_bucket_key(b.expiry_date, b.status, today)].append(rec)
 
     return {
         "counts": {
-            "expired": len(buckets["expired"]),
-            "critical_30": len(buckets["critical_30"]),
-            "warning_90": len(buckets["warning_90"]),
-            "safe": len(buckets["safe"]),
-            "expired_value": money_float(sum((D(x["cost_value"]) for x in buckets["expired"]), Decimal("0"))),
-            "near_expiry_value": money_float(
-                sum((D(x["cost_value"]) for x in buckets["critical_30"] + buckets["warning_90"]), Decimal("0"))
-            ),
+            "expired": counts["expired"],
+            "critical_30": counts["critical_30"],
+            "warning_90": counts["warning_90"],
+            "safe": counts["safe"],
+            "expired_value": money_float(expired_value),
+            "near_expiry_value": money_float(near_expiry_value),
         },
         "buckets": buckets,
     }
