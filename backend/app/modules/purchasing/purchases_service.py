@@ -55,26 +55,34 @@ def compute_payables_aging(db: Session) -> list:
     today = clock.today()
     out = []
     # inactive suppliers stay in: a PO ordered before deactivation can still be received and then owes money
-    for sup in db.query(Supplier).all():
-        bal = D(sup.balance_due)
-        if bal <= Decimal("0"):
-            continue
-        days = payment_terms_days(sup.payment_terms)
-        pos = (
+    owing = [sup for sup in db.query(Supplier).all() if D(sup.balance_due) > Decimal("0")]
+    # one query for every owing supplier's received/partial POs and one for their first receipts (was 2 queries per supplier)
+    pos_by_supplier: dict[int, list] = {}
+    if owing:
+        for po in (
             db.query(PurchaseOrder)
             .options(joinedload(PurchaseOrder.items))
-            .filter(PurchaseOrder.supplier_id == sup.id, PurchaseOrder.status.in_(["received", "partial"]))
-            .order_by(PurchaseOrder.order_date.asc())
+            .filter(PurchaseOrder.supplier_id.in_([s.id for s in owing]), PurchaseOrder.status.in_(["received", "partial"]))
+            .order_by(PurchaseOrder.order_date.asc(), PurchaseOrder.id.asc())
             .all()
-        )
+        ):
+            pos_by_supplier.setdefault(po.supplier_id, []).append(po)
+    all_po_ids = [p.id for lst in pos_by_supplier.values() for p in lst]
+    first_receipt_all = {}
+    if all_po_ids:
         # a partly received PO has no received_date yet: its payment term runs from the first receipt, not from the order date
-        first_receipt = {
+        first_receipt_all = {
             po_id: first_at
             for po_id, first_at in db.query(MedicineBatch.purchase_order_id, func.min(MedicineBatch.created_at))
-            .filter(MedicineBatch.purchase_order_id.in_([p.id for p in pos] or [0]))
+            .filter(MedicineBatch.purchase_order_id.in_(all_po_ids))
             .group_by(MedicineBatch.purchase_order_id)
             .all()
         }
+    for sup in owing:
+        bal = D(sup.balance_due)
+        days = payment_terms_days(sup.payment_terms)
+        pos = pos_by_supplier.get(sup.id, [])
+        first_receipt = first_receipt_all
         buckets = {k: Decimal("0") for k in BUCKET_KEYS}
         overdue_pos = []
         max_overdue = 0
