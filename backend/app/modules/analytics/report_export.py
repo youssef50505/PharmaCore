@@ -90,6 +90,11 @@ _AR_VALUES = {
 # Free-text-ish values that the system itself writes in English; translated in the Arabic exports, anything else passes through.
 AR_EXPENSE_CATEGORY = {"salaries": "المرتبات", "rent": "الإيجار", "utilities": "المرافق", "marketing": "التسويق", "maintenance": "الصيانة", "other": "أخرى",
                        "purchase": "المشتريات", "backup": "النسخ الاحتياطي"}
+# The fixed medicine category list of the medicines page (frontend MedicinesPage CATEGORIES); other values pass through.
+AR_MEDICINE_CATEGORY = {"Analgesics": "مسكنات", "Antibiotics": "مضادات حيوية", "Cardiovascular": "القلب والأوعية", "Diabetes": "السكري",
+                        "Gastrointestinal": "الجهاز الهضمي", "Respiratory": "الجهاز التنفسي", "Anticoagulants": "مضادات التجلط",
+                        "Cold & Flu": "البرد والإنفلونزا", "Vitamins": "فيتامينات", "Topical": "موضعي", "Allergy": "حساسية",
+                        "First Aid": "إسعافات أولية", "General": "عام"}
 _AR_DAYS = {"monday": "الاثنين", "tuesday": "الثلاثاء", "wednesday": "الأربعاء", "thursday": "الخميس", "friday": "الجمعة", "saturday": "السبت", "sunday": "الأحد"}
 _AR_SHIFT_NAMES = {"full day": "يوم كامل", "morning": "صباحي", "evening": "مسائي", "night": "ليلي", "afternoon": "ظهر"}
 
@@ -151,6 +156,9 @@ class ExportRequest:
 
     def expense_category(self, cat: str) -> str:
         return AR_EXPENSE_CATEGORY.get(cat, cat) if self.ar else cat
+
+    def medicine_category(self, cat: str) -> str:
+        return AR_MEDICINE_CATEGORY.get(cat, cat) if self.ar else cat
 
     def pick(self, en: str, ar: str) -> str:
         return ar if self.ar else en
@@ -401,7 +409,7 @@ def _low_stock_sheet(req: ExportRequest) -> Sheet:
     )
     headers = ["Barcode", "Medicine", "Category", "Available Qty", "Min Stock", "Purchase Price"]
     rows = [
-        [m.barcode, req.name(m), m.category, str(available), str(m.min_stock), f"{m.purchase_price:.2f}"]
+        [m.barcode, req.name(m), req.medicine_category(m.category), str(available), str(m.min_stock), f"{m.purchase_price:.2f}"]
         for m, available in meds
     ]
     if not can_see_profit(req.user):
