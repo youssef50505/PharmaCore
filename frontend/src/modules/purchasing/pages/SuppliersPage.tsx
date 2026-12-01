@@ -508,6 +508,9 @@ export const SuppliersPage: React.FC = () => {
                   <div className="text-end">
                     <div className="text-sm whitespace-nowrap font-extrabold text-slate-900">{money(po.total_amount)}</div>
                     <div className="text-[11px] whitespace-nowrap text-slate-400">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(po.paid_amount)}</div>
+                    {po.tax_amount != null && (
+                      <div className="text-[11px] whitespace-nowrap text-slate-400">{lang === 'ar' ? 'ضريبة' : 'VAT'}: {money(po.tax_amount)}</div>
+                    )}
                   </div>
                   {po.approval_status === 'awaiting_approval' && po.status !== 'cancelled' && user?.role === 'admin' && (
                     <button
