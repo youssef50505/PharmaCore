@@ -8,6 +8,7 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 
 interface Recall { id: number; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; batch_number: string; reason: string; status: string; close_action: string | null; units_quarantined: number; created_at: string | null; closed_at: string | null }
+interface Lookup { medicine_name_en: string; medicine_name_ar: string; recall: { id: number; status: string; reason: string; created_at: string | null } | null; batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity: number; loose_units: number; status: string }[] }
 interface Detail extends Recall {
   batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity_at_recall: number; quantity_now: number; batch_status: string }[];
   sold_from_lot: { sale_id: number; invoice_number: string; status: string; sold_at: string | null; quantity: number; unit: string; customer_name?: string; customer_phone?: string }[];
@@ -25,6 +26,8 @@ export const RecallsPage: React.FC = () => {
   const [err, setErr] = useState(false);
   const [tick, setTick] = useState(0);
   const [form, setForm] = useState({ medicine_id: '', batch_number: '', reason: '' });
+  const [lk, setLk] = useState({ barcode: '', batch: '' });
+  const [lkRes, setLkRes] = useState<Lookup | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -70,6 +73,16 @@ export const RecallsPage: React.FC = () => {
       ? <span className={`${base} bg-emerald-50 text-emerald-700`}>{pick('Released to sale', 'رجعت للبيع')}</span>
       : <span className={`${base} bg-slate-100 text-slate-600`}>{pick('Kept quarantined', 'في الحجر')}</span>;
   };
+  // a pharmacist holding a physical pack has its barcode and lot, not our ids: is that lot recalled?
+  const lookup = (e: React.FormEvent) => {
+    e.preventDefault();
+    return guard(async () => {
+      if (!lk.barcode.trim() || !lk.batch.trim()) { notify(pick('Type the barcode and the lot number.', 'اكتب الباركود ورقم التشغيلة.'), 'error'); return; }
+      try {
+        setLkRes(await apiRequest<Lookup>(`/api/recalls/lookup?barcode=${encodeURIComponent(lk.barcode.trim())}&batch_number=${encodeURIComponent(lk.batch.trim())}`));
+      } catch (e2: any) { setLkRes(null); notify(e2.message, 'error'); }
+    });
+  };
   const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
   const td = 'px-3 py-2.5 text-xs';
   const inp = 'block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
@@ -94,6 +107,28 @@ export const RecallsPage: React.FC = () => {
         <label className="text-xs text-slate-600">{pick('Reason', 'السبب')}
           <input value={form.reason} maxLength={255} onChange={(e) => setForm({ ...form, reason: e.target.value })} className={inp} /></label>
         <button type="submit" className="px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold cursor-pointer">{pick('Recall this lot', 'سحب التشغيلة')}</button>
+      </form>
+      <form onSubmit={lookup} className="bg-white rounded-2xl border border-slate-200 p-3 grid gap-2 md:grid-cols-4 items-end">
+        <label className="text-xs text-slate-600">{pick('Barcode', 'الباركود')}
+          <input value={lk.barcode} maxLength={80} dir="ltr" onChange={(e) => setLk({ ...lk, barcode: e.target.value })} className={inp} /></label>
+        <label className="text-xs text-slate-600">{pick('Lot', 'التشغيلة')}
+          <input value={lk.batch} maxLength={80} onChange={(e) => setLk({ ...lk, batch: e.target.value })} className={inp} /></label>
+        <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{pick('Check a pack', 'افحص عبوة')}</button>
+        {lkRes && (
+          <p className="text-xs md:col-span-4">
+            <b>{pick(lkRes.medicine_name_en, lkRes.medicine_name_ar)}</b>
+            {' - '}
+            {lkRes.recall
+              ? lkRes.recall.status === 'open'
+                ? <span className="font-bold text-rose-700">{pick(`Under an OPEN recall: ${lkRes.recall.reason}`, `تحت سحب مفتوح: \u2066${lkRes.recall.reason}\u2069`)}</span>
+                : <span className="text-slate-600">{pick('Its recall is closed.', 'السحب على التشغيلة دي مقفول.')}</span>
+              : <span className="font-bold text-emerald-700">{pick('No recall on this lot.', 'مفيش سحب على التشغيلة دي.')}</span>}
+            {' - '}
+            {lkRes.batches.length
+              ? pick(`${formatNum(lkRes.batches.length, lang)} batch(es) in your branch`, `في ${formatNum(lkRes.batches.length, lang)} تشغيلة في فرعك`)
+              : pick('no stock of it in your branch', 'مفيش مخزون منها في فرعك')}
+          </p>
+        )}
       </form>
       <div role="tablist" className="flex gap-2">{tab('open', 'Open', 'مفتوحة')}{tab('closed', 'Closed', 'مغلقة')}</div>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={4} label={pick('Loading recalls', 'جاري تحميل السحوبات')} /> : rows.length === 0 ? (
