@@ -83,6 +83,27 @@ class ControlledSaleCaptureTests(unittest.TestCase):
         r = self.sell([self.plain_id], controlled_dispensing={str(self.ctrl_id): RX})
         self.assertEqual(r.json()["code"], "medicine_not_in_sale")
 
+    def test_blank_required_texts_are_rejected(self):
+        for field in ("prescription_no", "patient_name", "prescriber_name"):
+            bad = dict(RX, **{field: "   "})
+            r = self.sell([self.ctrl_id], controlled_dispensing={str(self.ctrl_id): bad})
+            self.assertEqual(r.status_code, 422, field)
+
+    def test_arabic_digits_in_national_id_are_stored_as_ascii(self):
+        arabic = dict(RX, patient_national_id="٢٩٠٠١٠١٠١٠١٠١٠", prescription_no="  RX-AR  ")
+        r = self.sell([self.ctrl_id], controlled_dispensing={str(self.ctrl_id): arabic})
+        self.assertEqual(r.status_code, 200, r.text)
+        row = r.json()["controlled_dispensing"][0]
+        self.assertEqual(row["patient_national_id"], "29001010101010")
+        reg = self.c.get(f"/api/controlled/register?medicine_id={self.ctrl_id}", headers=self.h).json()
+        mine = [e for e in reg["entries"] if e["reference_id"] == r.json()["id"]][0]
+        self.assertEqual((mine["patient_national_id"], mine["prescription_no"]), ("29001010101010", "RX-AR"))
+
+    def test_non_digit_national_id_is_rejected(self):
+        for nid in ("2900101010101A", "2900101010101 ", "٢٩٠٠١٠١٠١٠١٠١٠١"):
+            bad = dict(RX, patient_national_id=nid)
+            self.assertEqual(self.sell([self.ctrl_id], controlled_dispensing={str(self.ctrl_id): bad}).status_code, 422, nid)
+
 
 if __name__ == "__main__":
     unittest.main()

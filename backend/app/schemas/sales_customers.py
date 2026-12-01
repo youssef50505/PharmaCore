@@ -2,7 +2,7 @@ import re
 from datetime import date, datetime
 from typing import Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
+from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _PrescriptionBase, _check_phone, _clean_weekly_off, _strip_required
 
 
 class SaleItemIn(_Base):
@@ -12,13 +12,8 @@ class SaleItemIn(_Base):
     unit: str = "box"  # box, strip or tablet
 
 
-class ControlledCaptureIn(_Base):
+class ControlledCaptureIn(_PrescriptionBase):
     """Prescription details for one controlled medicine on the invoice, keyed by medicine_id in SaleCreate."""
-    prescription_no: str = Field(min_length=1, max_length=60)
-    patient_name: str = Field(min_length=1, max_length=140)
-    patient_national_id: str = Field(min_length=14, max_length=14, pattern=r"^\d{14}$")
-    prescriber_name: str = Field(min_length=1, max_length=140)
-    prescriber_license: str = Field(default="", max_length=60)
 
 
 class PaymentIn(_Base):

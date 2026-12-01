@@ -90,3 +90,12 @@ class ControlledRegisterTests(_Base):
         plain, _ = self.controlled_med("CTL-NONE", cls="")
         r = self.call("admin", "GET", f"/api/controlled/register?medicine_id={plain}")
         self.assertEqual(r.json(), {"total": 0, "entries": []})
+
+    def test_dispensing_record_refuses_blank_text_and_normalises_digits(self):
+        med, sale = self.controlled_med("CTL-NRM")
+        blank = self.call("admin", "POST", "/api/controlled/dispensing", self.body(sale, med, patient_name="  "))
+        self.assertEqual(blank.status_code, 422)
+        ok = self.call("admin", "POST", "/api/controlled/dispensing", self.body(sale, med, patient_national_id="٢٩٠٠١٠١١٢٣٤٥٦٧", prescriber_name=" Dr Sam "))
+        self.assertEqual(ok.status_code, 200, ok.text)
+        e = self.call("admin", "GET", f"/api/controlled/register?medicine_id={med}").json()["entries"][1]
+        self.assertEqual((e["patient_national_id"], e["prescriber_name"]), (NID, "Dr Sam"))

@@ -36,6 +36,32 @@ def _strip_required(cls, v):
     return v
 
 
+_DIGIT_MAP = {**{0x0660 + i: 48 + i for i in range(10)}, **{0x06F0 + i: 48 + i for i in range(10)}, **{0xFF10 + i: 48 + i for i in range(10)}}
+
+
+def _ascii_digits(cls, v):
+    """Arabic-Indic, Persian and full-width digits become 0-9, so an ID typed on an Arabic keyboard is one value."""
+    return v.translate(_DIGIT_MAP).strip() if isinstance(v, str) else v
+
+
+class _PrescriptionBase(_Base):
+    """Prescription details of a controlled medicine, shared by the till capture and the later record.
+    Required texts are trimmed and may not be only spaces; the national ID is 14 ASCII digits."""
+    prescription_no: str = Field(min_length=1, max_length=60)
+    patient_name: str = Field(min_length=1, max_length=140)
+    patient_national_id: str = Field(min_length=14, max_length=14, pattern=r"^[0-9]{14}$")
+    prescriber_name: str = Field(min_length=1, max_length=140)
+    prescriber_license: str = Field(default="", max_length=60)
+
+    _digits = field_validator("patient_national_id", mode="before")(_ascii_digits)
+    _trim = field_validator("prescription_no", "patient_name", "prescriber_name", mode="after")(_strip_required)
+
+    @field_validator("prescriber_license", mode="after")
+    @classmethod
+    def _trim_license(cls, v):
+        return v.strip()
+
+
 def _check_phone(cls, v):
     """Digits (Arabic-Indic or Latin), spaces, + - ( ) only, up to 40 characters; blank is fine."""
     if v is None or v.strip() == "":
