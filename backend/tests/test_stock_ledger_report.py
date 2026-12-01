@@ -95,3 +95,11 @@ class StockLedgerReportTests(_Base):
         self.assertEqual([r["medicine_name_en"] for r in last["rows"]], ["SLBulk0518", "SLBulk0519"])
         one = self.call("admin", "GET", f"/api/inventory/stock-ledger?q=SLB0007&branch_id={self.branch_id}").json()
         self.assertEqual((one["total"], one["rows"][0]["medicine_name_en"]), (1, "SLBulk0007"))
+
+    def test_search_treats_percent_and_underscore_as_plain_text(self):
+        self.build("SLW1x")
+        self.build("SLW_y")
+        names = lambda q: {r["medicine_name_en"] for r in self.call("admin", "GET", f"/api/inventory/stock-ledger?q={q}").json()["rows"]}
+        self.assertEqual(names("SLW_"), {"SLW_y"})  # "_" is not a one-character wildcard
+        self.assertEqual(names("%25"), set())  # "%" is not match-everything
+        self.assertEqual(names("SLW"), {"SLW1x", "SLW_y"})
