@@ -196,8 +196,8 @@ export const CatalogImportPage: React.FC<{ onBack?: () => void }> = ({ onBack })
                 </p>
                 <p className="text-xs">
                   {pick(
-                    `${num(done.stats.created ?? 0)} new, ${num(done.stats.updated ?? 0)} updated, ${num(done.stats.official_prices ?? 0)} official prices, ${num(done.stats.selling_prices ?? 0)} selling prices changed, ${num(done.stats.batches_capped ?? 0)} shelf batches capped.`,
-                    `${num(done.stats.created ?? 0)} جديد، ${num(done.stats.updated ?? 0)} اتحدّث، ${num(done.stats.official_prices ?? 0)} سعر جمهور، ${num(done.stats.selling_prices ?? 0)} سعر بيع اتغيّر، ${num(done.stats.batches_capped ?? 0)} تشغيلة اتقلّلت.`,
+                    `${num(done.stats.created ?? 0)} new, ${num(done.stats.updated ?? 0)} updated, ${num(done.stats.official_prices ?? 0)} official prices, ${num(done.stats.selling_prices ?? 0)} selling prices changed, ${num(done.stats.batches_capped ?? 0)} shelf batches capped.${done.stats.opening_units ? ` Opening stock: ${num(done.stats.opening_units)} units in ${num(done.stats.opening_batches ?? 0)} batches.` : ''}`,
+                    `${num(done.stats.created ?? 0)} جديد، ${num(done.stats.updated ?? 0)} اتحدّث، ${num(done.stats.official_prices ?? 0)} سعر جمهور، ${num(done.stats.selling_prices ?? 0)} سعر بيع اتغيّر، ${num(done.stats.batches_capped ?? 0)} تشغيلة اتقلّلت.${done.stats.opening_units ? ` رصيد افتتاحي: ${num(done.stats.opening_units)} وحدة في ${num(done.stats.opening_batches ?? 0)} تشغيلة.` : ''}`,
                   )}
                 </p>
                 <button type="button" onClick={() => setTab('runs')} className="text-xs font-bold underline cursor-pointer">
@@ -269,6 +269,14 @@ export const CatalogImportPage: React.FC<{ onBack?: () => void }> = ({ onBack })
                 <Download className="w-3.5 h-3.5" />
                 {pick('Download an empty template', 'نزّل نموذج فاضي')}
               </button>
+              {kind === 'catalog' && (
+                <p className="mt-3 text-[11px] text-slate-600 text-start bg-slate-50 rounded-xl px-3 py-2" data-testid="opening-stock-hint">
+                  {pick(
+                    'Opening stock: add the columns quantity, expiry_date (required with a quantity) and batch_number (optional). Each row creates one batch and one stock entry. A row with a quantity but no expiry date is skipped.',
+                    'رصيد أول المدة: ضيف الأعمدة quantity (الكمية) و expiry_date (تاريخ الصلاحية، لازم مع الكمية) و batch_number (رقم التشغيلة، اختياري). كل صف بيعمل تشغيلة واحدة وحركة مخزون. الصف اللي فيه كمية من غير تاريخ صلاحية بيتخطّى.',
+                  )}
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -285,6 +293,12 @@ export const CatalogImportPage: React.FC<{ onBack?: () => void }> = ({ onBack })
                     onChange={(v) => setOpt('generate_missing_barcodes', v)}
                     title={pick('Create in-store barcodes', 'اعمل باركود داخلي')}
                     hint={pick('For rows with no barcode at all. Otherwise those rows are skipped.', 'للصفوف اللي مفيهاش باركود خالص. غير كده بتتخطّى.')}
+                  />
+                  <Check
+                    checked={options.add_stock_to_existing}
+                    onChange={(v) => setOpt('add_stock_to_existing', v)}
+                    title={pick('Add stock to medicines that already exist', 'ضيف الكمية للأدوية الموجودة')}
+                    hint={pick('Off: quantities only apply to new medicines. On: each row adds a new batch to an existing medicine.', 'مقفول: الكميات بتتسجّل للأدوية الجديدة بس. مفتوح: كل صف بيضيف تشغيلة جديدة لدوا موجود.')}
                   />
                 </>
               )}

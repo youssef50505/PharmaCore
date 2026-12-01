@@ -49,6 +49,8 @@ describe('catalog import helpers', () => {
     expect(fd.get('generate_missing_barcodes')).toBe('false');
     expect(fd.get('allow_large_price_changes')).toBe('false');
     expect(fd.get('max_price_change_pct')).toBe('1');
+    expect(fd.get('add_stock_to_existing')).toBe('false');
+    expect(buildImportForm(file, { ...DEFAULT_OPTIONS, add_stock_to_existing: true }).get('add_stock_to_existing')).toBe('true');
     expect(fd.get('expected_sha256')).toBe('x'.repeat(64));
   });
 

@@ -217,12 +217,60 @@ def ensure_csv_import_size(size: int) -> None:
         raise ApiError(400, "csv_too_large", "CSV file exceeds 5 MB limit.")
 
 
-def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
+def import_medicines_csv(db: Session, current_user: User, data: bytes, add_stock_to_existing: bool = False) -> dict:
     with advisory_write_lock(db, MEDICINES_WRITE_LOCK_KEY):
-        return _import_medicines_csv_locked(db, current_user, data)
+        return _import_medicines_csv_locked(db, current_user, data, add_stock_to_existing)
 
 
-def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes) -> dict:
+# Optional opening-stock columns of the CSV (English header or Arabic header).
+_CSV_STOCK_HEADERS = {
+    "quantity": ("quantity", "الكمية", "الكمية الافتتاحية"),
+    "expiry_date": ("expiry_date", "expiry", "تاريخ الصلاحية", "الصلاحية"),
+    "batch_number": ("batch_number", "batch", "رقم التشغيلة", "التشغيلة"),
+}
+
+
+def _csv_stock_cell(row: dict, key: str) -> str:
+    for h in _CSV_STOCK_HEADERS[key]:
+        if h in row and (row[h] or "").strip():
+            return (row[h] or "").strip()
+    return ""
+
+
+def _csv_stock_lot(row: dict, idx: int):
+    """(quantity, expiry, batch_number) of a CSV row, or None when the row has no quantity. A quantity without an
+    expiry date is an error: there is no silent default date."""
+    from app.modules.catalog.importing.validation import parse_date
+    q_raw = normalize_digits(_csv_stock_cell(row, "quantity"))
+    if not q_raw:
+        return None
+    try:
+        qty = int(q_raw)
+    except ValueError as exc:
+        raise ApiError(400, "csv_quantity_invalid",
+                       f"Row {idx}: quantity '{q_raw}' is not a whole number. / السطر {idx}: الكمية '{q_raw}' ليست رقمًا صحيحًا.") from exc
+    if qty < 0 or qty > MAX_UNITS:
+        raise ApiError(400, "csv_quantity_invalid",
+                       f"Row {idx}: quantity must be between 0 and {MAX_UNITS}. / السطر {idx}: الكمية يجب أن تكون بين 0 و {MAX_UNITS}.")
+    if qty == 0:
+        return None
+    e_raw = _csv_stock_cell(row, "expiry_date")
+    if not e_raw:
+        raise ApiError(400, "csv_expiry_missing",
+                       f"Row {idx}: quantity {qty} needs an expiry date (expiry_date column). Nothing was imported. / "
+                       f"السطر {idx}: الكمية {qty} تحتاج تاريخ صلاحية (عمود expiry_date). لم يتم استيراد أي شيء.")
+    expiry = parse_date(e_raw)
+    if expiry is None:
+        raise ApiError(400, "csv_expiry_invalid",
+                       f"Row {idx}: expiry date '{e_raw}' is not a date (use YYYY-MM-DD or DD/MM/YYYY). / "
+                       f"السطر {idx}: تاريخ الصلاحية '{e_raw}' غير صالح (استخدم YYYY-MM-DD أو DD/MM/YYYY).")
+    batch = _csv_stock_cell(row, "batch_number")
+    if len(batch) > 80:
+        raise ApiError(400, "csv_numeric_invalid", f"Row {idx}: batch number is over 80 characters. / السطر {idx}: رقم التشغيلة أطول من 80 حرفًا.")
+    return qty, expiry, batch
+
+
+def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, add_stock_to_existing: bool = False) -> dict:
     try:
         raw = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -245,6 +293,8 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes) -
     created = 0
     updated = 0
     reactivated = 0
+    lots: list = []          # (medicine, quantity, expiry, batch_number): written after the medicines have ids
+    stock_skipped = 0
     for idx, row in enumerate(rows, start=2):
         barcode = normalize_digits(row.get("barcode") or "").strip()
         name_en = (row.get("name_en") or "").strip()
@@ -280,6 +330,7 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes) -
             raise ApiError(400, "csv_price_too_large", f"Price is too large in CSV row {idx}.")
         p_price = money_float(D(p_price))  # piasters only, like every other price write
         s_price = money_float(D(s_price))
+        lot = _csv_stock_lot(row, idx)
 
         if existing:
             existing.name_en = name_en
@@ -299,8 +350,12 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes) -
                 existing.is_active = True  # a row in the import file means the medicine is sold again
                 reactivated += 1
             updated += 1
+            if lot and add_stock_to_existing:
+                lots.append((existing, *lot, idx))
+            elif lot:
+                stock_skipped += 1
         else:
-            db.add(
+            new_med = (
                 Medicine(
                     barcode=barcode,
                     name_en=name_en,
@@ -319,10 +374,41 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes) -
                     storage_requirements=(row.get("storage_requirements") or "Room temp (<25°C)").strip(),
                 )
             )
+            db.add(new_med)
+            if lot:
+                lots.append((new_med, *lot, idx))
             created += 1
+    stock_units = 0
+    if lots:
+        db.flush()  # the new medicines get their ids
+        branch_id = current_user.branch_id or (db.query(Branch.id).order_by(Branch.id).scalar() or 1)
+        for n, (med, qty, expiry, batch_no, _idx) in enumerate(lots, start=1):
+            number = batch_no or f"OPEN{clock.now().strftime('%y%m%d')}-{med.id}-{n}"
+            batch = (db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
+                                                    MedicineBatch.batch_number == number, MedicineBatch.expiry_date == expiry,
+                                                    MedicineBatch.status == "active").first())
+            if batch:
+                batch.quantity += qty
+                batch.initial_quantity += qty
+            else:
+                batch = MedicineBatch(
+                    medicine_id=med.id, branch_id=branch_id, batch_number=number, expiry_date=expiry, quantity=qty,
+                    initial_quantity=qty, purchase_price=med.purchase_price, selling_price=med.selling_price,
+                    status="expired" if expiry <= clock.today() else "active")
+                db.add(batch)
+                db.flush()
+            db.add(StockMovement(
+                medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="adjustment_in", quantity_change=qty,
+                unit_cost=med.purchase_price, reason="Opening stock from CSV import", user_id=current_user.id))
+            stock_units += qty
+        log_audit(db, "OPENING_STOCK_IMPORTED", "medicine", details=f"CSV import: {stock_units} units in {len(lots)} batches.",
+                  user=current_user, severity="warning")
     log_audit(db, "MEDICINES_IMPORTED", "medicine", details=f"CSV import: {created} created, {updated} updated, {reactivated} reactivated.", user=current_user)
     db.commit()
-    return {"created": created, "updated": updated, "reactivated": reactivated}
+    result = {"created": created, "updated": updated, "reactivated": reactivated}
+    if lots or stock_skipped:  # the answer keeps its old shape unless the file had opening-stock columns with quantities
+        result.update({"stock_batches": len(lots), "stock_units": stock_units, "stock_skipped_existing": stock_skipped})
+    return result
 
 
 GTIN_LENGTHS = (8, 12, 13, 14)

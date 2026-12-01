@@ -6,7 +6,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from app.core import clock
-from app.models import CatalogImportRun, Medicine, MedicineBatch, MedicinePriceHistory
+from app.models import Branch, CatalogImportRun, Medicine, MedicineBatch, MedicinePriceHistory, StockMovement
 from app.modules.catalog.importing.planner import Plan
 from app.shared.services import money_float
 
@@ -47,10 +47,47 @@ def _apply_price(db: Session, med: Medicine, ch, run: CatalogImportRun, eff, use
     return stats
 
 
+def _branch_id(db: Session, user) -> int:
+    bid = getattr(user, "branch_id", None)
+    if bid:
+        return bid
+    first = db.query(Branch).order_by(Branch.id).first()
+    return first.id if first else 1
+
+
+def _write_lots(db: Session, med: Medicine, lots: list, branch_id: int, run: CatalogImportRun, user_id) -> int:
+    """One batch and one stock movement per lot, the same records the Add medicine screen writes."""
+    units = 0
+    today = clock.today()
+    for n, lot in enumerate(lots, start=1):
+        qty, expiry = lot["quantity"], lot["expiry_date"]
+        number = lot["batch_number"] or f"OPEN-{run.id}-{med.id}-{n}"
+        batch = (db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
+                                                MedicineBatch.batch_number == number, MedicineBatch.expiry_date == expiry,
+                                                MedicineBatch.status == "active").first())
+        if batch:  # the same lot is already on the shelf: add to it instead of opening a twin
+            batch.quantity += qty
+            batch.initial_quantity += qty
+        else:
+            batch = MedicineBatch(
+                medicine_id=med.id, branch_id=branch_id, batch_number=number, expiry_date=expiry,
+                quantity=qty, initial_quantity=qty, purchase_price=med.purchase_price or 0.0, selling_price=med.selling_price,
+                status="expired" if expiry <= today else "active")
+            db.add(batch)
+            db.flush()
+        db.add(StockMovement(
+            medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="adjustment_in", quantity_change=qty,
+            unit_cost=med.purchase_price or 0.0, reference_type="catalog_import", reference_id=run.id,
+            reason="Opening stock from catalog import", user_id=user_id))
+        units += qty
+    return units
+
+
 def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
     """Apply create/update items. Returns counters. `run` must already be flushed (it has an id)."""
     user_id = getattr(user, "id", None)
-    stats = {"created": 0, "updated": 0, "official_prices": 0, "selling_prices": 0, "batches_capped": 0}
+    stats = {"created": 0, "updated": 0, "official_prices": 0, "selling_prices": 0, "batches_capped": 0, "opening_batches": 0, "opening_units": 0}
+    branch_id = _branch_id(db, user)
     ids = [it.medicine_id for it in plan.items if it.action == "update" and it.medicine_id]
     meds = {}
     for k in range(0, len(ids), 500):
@@ -80,6 +117,9 @@ def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
                 med.official_price_updated_at = now
                 _history(db, med.id, "official_price", None, it.price.new_official, "set", run, it.effective_date, user_id)
                 stats["official_prices"] += 1
+            if it.lots:
+                stats["opening_batches"] += len(it.lots)
+                stats["opening_units"] += _write_lots(db, med, it.lots, branch_id, run, user_id)
             continue
         if it.action != "update":
             continue
@@ -95,6 +135,11 @@ def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
             stats["selling_prices"] += s["selling"]
             stats["batches_capped"] += s["batches_capped"]
             if not it.changes:
+                stats["updated"] += 1
+        if it.lots:
+            stats["opening_batches"] += len(it.lots)
+            stats["opening_units"] += _write_lots(db, med, it.lots, branch_id, run, user_id)
+            if not it.changes and not it.price:
                 stats["updated"] += 1
     return stats
 

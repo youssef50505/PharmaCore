@@ -7,6 +7,8 @@ from typing import Optional
 from app.modules.catalog.importing import normalize as N
 from app.modules.catalog.importing.readers import RawRow
 from app.modules.catalog.importing.schema import MAX_LENGTH, ImportOptions
+from app.core import clock
+from app.schemas.catalog_inventory import MAX_UNITS
 from app.schemas.common import MAX_MONEY
 
 _ARABIC_LETTERS = re.compile("[\u0621-\u064A]")
@@ -212,6 +214,10 @@ def validate_row(raw: RawRow, kind: str = "catalog") -> CleanRow:
             else:
                 d["effective_date"] = parsed
 
+    # ---- opening stock (catalog import): quantity needs an expiry date, there is no silent default
+    if kind == "catalog" and any(f in v for f in ("quantity", "expiry_date", "batch_number")):
+        _validate_lot(row, v)
+
     # ---- row level rules
     has_id = any(k in d for k in ("gtin", "barcode", "egs_code"))
     has_name = "name_en" in d or "name_ar" in d
@@ -229,6 +235,35 @@ def validate_row(raw: RawRow, kind: str = "catalog") -> CleanRow:
         _warn(row, "selling_above_official", "selling_price",
               f"selling_price {d['selling_price']} is above the official price {d['official_price']}: it will be capped.")
     return row
+
+
+def _validate_lot(row: CleanRow, v: dict) -> None:
+    """quantity + expiry_date (+ batch_number) -> row.data["lot"]. A quantity without an expiry date rejects the row."""
+    d = row.data
+    qty = _int(row, v.get("quantity"), "quantity", 0, MAX_UNITS) if "quantity" in v else None
+    text = N.clean_text(v.get("expiry_date")) if "expiry_date" in v else ""
+    expiry = None
+    if text:
+        expiry = parse_date(v.get("expiry_date"))
+        if expiry is None:
+            _err(row, "bad_date", "expiry_date", f"expiry_date: '{text}' is not a date (use YYYY-MM-DD or DD/MM/YYYY).")
+    batch = N.clean_text(v.get("batch_number")) if "batch_number" in v else ""
+    if len(batch) > MAX_LENGTH["batch_number"]:
+        _err(row, "too_long", "batch_number", f"batch_number: {len(batch)} characters, the limit is {MAX_LENGTH['batch_number']}.")
+        batch = ""
+    if any(i.level == "error" and i.field in ("quantity", "expiry_date", "batch_number") for i in row.issues):
+        return
+    if not qty:
+        if expiry or batch:
+            _warn(row, "stock_ignored", "quantity", "No quantity on this row: the expiry date and batch number are ignored and no stock is added.")
+        return
+    if expiry is None:
+        _err(row, "missing_expiry", "expiry_date",
+             "quantity needs an expiry date (expiry_date). Stock cannot be added without it.")
+        return
+    if expiry <= clock.today():
+        _warn(row, "expiry_in_past", "expiry_date", f"expiry_date {expiry} has already passed: the stock is stored as expired and cannot be sold.")
+    d["lot"] = {"quantity": qty, "expiry_date": expiry, "batch_number": batch}
 
 
 def parse_date(value):
