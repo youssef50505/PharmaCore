@@ -1,0 +1,115 @@
+name: DB resilience
+
+# The connection layer and the big-database drills, on a real PostgreSQL in its own container (so a restart
+# touches nothing else). Pull requests run it only when the database layer or this workflow changes, with short
+# soaks; the weekly run and "Run workflow" use the long settings (soak minutes and terminals are inputs).
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/db-resilience.yml"
+      - "backend/app/core/database.py"
+      - "backend/app/core/db_startup.py"
+      - "backend/app/core/db_availability.py"
+      - "backend/app/core/concurrency.py"
+      - "backend/scripts/pg_resilience_drill.py"
+      - "backend/scripts/pg_restore_drill.py"
+      - "backend/scripts/perf_seed.sql"
+  workflow_dispatch:
+    inputs:
+      soak_minutes:
+        description: "Soak length in minutes (restart under load)"
+        default: "30"
+      terminals:
+        description: "Concurrent POS terminals"
+        default: "15"
+      restarts:
+        description: "PostgreSQL restarts during the soak"
+        default: "3"
+  schedule:
+    - cron: "41 2 * * 0" # Sundays 02:41 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-resilience-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SOAK_MINUTES: ${{ github.event_name == 'pull_request' && '3' || inputs.soak_minutes || '30' }}
+  TERMINALS: ${{ github.event_name == 'pull_request' && '10' || inputs.terminals || '15' }}
+  RESTARTS: ${{ github.event_name == 'pull_request' && '2' || inputs.restarts || '3' }}
+
+jobs:
+  restart-and-late-start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - name: PostgreSQL 16 in its own container
+        run: |
+          docker run -d --name pgres -e POSTGRES_PASSWORD=pharmacore -e POSTGRES_DB=pharmacore -p 5433:5432 postgres:16
+          for i in $(seq 1 60); do docker exec pgres pg_isready -U postgres && break; sleep 1; done
+      - name: Drill 1, PostgreSQL restarts during a live POS soak
+        working-directory: backend
+        run: python scripts/pg_resilience_drill.py restart --container pgres --pg-port 5433 --soak-seconds $((SOAK_MINUTES * 60)) --terminals "$TERMINALS" --restarts "$RESTARTS"
+      - name: Drill 2, engine started before PostgreSQL is up
+        working-directory: backend
+        run: python scripts/pg_resilience_drill.py late-start --container pgres --pg-port 5433
+      - name: Container log tail (on failure)
+        if: failure()
+        run: docker logs --tail 80 pgres
+
+  large-database-backup-restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - name: PostgreSQL 16 in its own container
+        run: |
+          docker run -d --name pgres -e POSTGRES_PASSWORD=pharmacore -e POSTGRES_DB=pharmacore -p 5433:5432 postgres:16
+          for i in $(seq 1 60); do docker exec pgres pg_isready -U postgres && break; sleep 1; done
+          pg_dump --version
+      - name: Schema and base data from the engine itself
+        working-directory: backend
+        run: |
+          export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5433/pharmacore PHARMACORE_SECRET_KEY=ci-only-secret-key-not-for-production PHARMACORE_DEMO_DATA=1
+          python -m uvicorn app.main:app --port 8002 > /tmp/engine_seed.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 90); do curl -fsS http://127.0.0.1:8002/api/health >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8002/api/health
+          kill $pid; wait $pid || true
+      - name: Seed a big pharmacy (50k medicines, 100k batches, 200k invoices, 400k lines, 50k customers)
+        working-directory: backend
+        run: |
+          t0=$(date +%s)
+          PGPASSWORD=pharmacore psql -h 127.0.0.1 -p 5433 -U postgres -d pharmacore -v ON_ERROR_STOP=1 -f scripts/perf_seed.sql
+          echo "seeded in $(( $(date +%s) - t0 ))s"
+          PGPASSWORD=pharmacore psql -h 127.0.0.1 -p 5433 -U postgres -d pharmacore -Atc "select 'sales',count(*)::text from sales union all select 'sale_items',count(*)::text from sale_items union all select 'batches',count(*)::text from medicine_batches union all select 'customers',count(*)::text from customers union all select 'size',pg_size_pretty(pg_database_size('pharmacore'))"
+      - name: Backup, restore into a fresh database, compare every table, log in on the copy
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:pharmacore@127.0.0.1:5433/pharmacore
+          DRILL_LOGIN: admin:admin123
+        run: python scripts/pg_restore_drill.py
+      - name: Engine on the big database, sales still work
+        working-directory: backend
+        run: |
+          export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5433/pharmacore PHARMACORE_SECRET_KEY=ci-only-secret-key-not-for-production PHARMACORE_DEMO_DATA=1
+          python -m uvicorn app.main:app --port 8002 > /tmp/engine_big.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 120); do curl -fsS http://127.0.0.1:8002/api/health >/dev/null 2>&1 && break; sleep 1; done
+          python ../deploy/loadtest/pos_load_test.py --base-url http://127.0.0.1:8002 --terminals 10 --soak-minutes 1 || { tail -60 /tmp/engine_big.log; exit 1; }
+          kill $pid || true
