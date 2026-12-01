@@ -238,6 +238,8 @@ class StockCountLine(Base):
 
 class StockTransfer(Base):
     __tablename__ = "stock_transfers"
+    # the transfers page lists status='in_transit' newest-first; without this the read scans the whole transfer history
+    __table_args__ = (Index("ix_transfers_status_created", "status", "created_at", "id"),)
 
     id = Column(Integer, primary_key=True, index=True)
     transfer_number = Column(String(60), unique=True, nullable=False)
