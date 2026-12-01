@@ -21,6 +21,12 @@ UNAVAILABLE_BODY = {
 }
 
 
+DISK_FULL_BODY = {
+    "code": "disk_full",
+    "detail": "الهارد ممتلئ، مفيش مساحة تكفي لحفظ العملية دي. فضّي مساحة على الجهاز اللي عليه البرنامج (امسح ملفات أو انقل النسخ الاحتياطية القديمة) وبعدين جرّب تاني. العملية ماتسجلتش. (Disk full: the operation was not saved)",
+}
+
+
 def _chain(exc: BaseException):
     seen = set()
     while exc is not None and id(exc) not in seen:
@@ -51,4 +57,23 @@ def is_database_unavailable(exc: BaseException) -> bool:
                 if "database is locked" in msg:
                     return True  # SQLite busy: also "try again in a moment"
                 return any(s in msg for s in ("connection", "could not connect", "server closed", "timeout", "terminating", "ssl syscall", "no route", "network"))
+    return False
+
+
+def is_disk_full(exc: BaseException) -> bool:
+    """True when a write failed because the disk (or the SQLite file size limit) is full.
+
+    Not an outage to wait out: retrying changes nothing until someone frees space, so it gets its own answer."""
+    import errno
+
+    for e in _chain(exc):
+        if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+            return True
+        if isinstance(e, DBAPIError):
+            orig = getattr(e, "orig", None)
+            if getattr(orig, "pgcode", None) == "53100":  # PostgreSQL disk_full
+                return True
+            msg = str(orig or e).lower()
+            if "database or disk is full" in msg or "no space left on device" in msg or "could not extend file" in msg:
+                return True
     return False

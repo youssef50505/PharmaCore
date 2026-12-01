@@ -12,7 +12,7 @@ from app.core.errors import AUTH_ERROR_RESPONSES, error_body, register_error_han
 from app.core.requestctx import RequestContextMiddleware, current_request_id
 from app.core.concurrency import bootstrap_lock
 from app.core.database import IS_SQLITE, Base, SessionLocal, engine
-from app.core.db_availability import RETRY_AFTER_SECONDS, UNAVAILABLE_BODY, is_database_unavailable
+from app.core.db_availability import DISK_FULL_BODY, RETRY_AFTER_SECONDS, UNAVAILABLE_BODY, is_database_unavailable, is_disk_full
 from app.core.db_startup import wait_for_database
 from app.core.attribution import SessionAttributionMiddleware
 from app.core.idempotency import IdempotencyMiddleware
@@ -204,6 +204,10 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
             headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
             content=error_body(503, UNAVAILABLE_BODY["detail"], UNAVAILABLE_BODY["code"]),
         )
+    if is_disk_full(exc):
+        # 507 Insufficient Storage (RFC 4918): no Retry-After, because waiting does not help until space is freed
+        logger.error("disk full on %s %s rid=%s: %s", request.method, request.url.path, current_request_id(), type(exc).__name__)
+        return JSONResponse(status_code=507, content=error_body(507, DISK_FULL_BODY["detail"], DISK_FULL_BODY["code"]))
     logger.exception("unhandled error on %s %s rid=%s", request.method, request.url.path, current_request_id())
     record_server_error(request.method, request.url.path, current_request_id(), exc)
     return JSONResponse(
