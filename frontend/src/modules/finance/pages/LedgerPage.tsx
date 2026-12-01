@@ -31,6 +31,8 @@ const SOURCES: Record<string, [string, string]> = {
   customer_payments: ['Customer payments', 'مدفوعات عملاء'],
   claim_settlements: ['Company settlements', 'تحصيل من شركات التأمين'],
   expenses: ['Expenses', 'مصروفات'],
+  opening: ['Opening balances', 'الأرصدة الافتتاحية'],
+  delivery_remittances: ['Delivery collections', 'تحصيلات التوصيل'],
 };
 const TYPES: Record<string, [string, string]> = {
   equity: ['Equity', 'حقوق ملكية'], asset: ['Asset', 'أصول'], liability: ['Liability', 'التزامات'], income: ['Income', 'إيرادات'], expense: ['Expense', 'مصروفات'],
