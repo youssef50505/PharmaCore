@@ -1,19 +1,26 @@
 import React from 'react';
 import { useApp } from '@/shared/state/AppContext';
 import { PAY_LABELS, type Pay } from '@/modules/pos/components/POSTotalsPanel';
+import { parseMoney } from '@/shared/lib/countInput';
 
 export interface PayLeg { method: Pay; amount: string }
 
-/** Sum of the typed legs, to the piaster. */
-export const legsTotal = (legs: PayLeg[]) => Math.round(legs.reduce((a, l) => a + (Number(l.amount) || 0), 0) * 100) / 100;
+/** A typed leg amount: Arabic-Indic digits and Arabic decimal separators count, junk is 0. */
+export const legAmount = (raw: string) => parseMoney(raw) ?? 0;
 
-/** The legs the server gets: only legs with an amount. */
+/** A leg rounded to the piaster, the same rounding the server applies to each leg. */
+const legRounded = (raw: string) => Math.round(legAmount(raw) * 100) / 100;
+
+/** Sum of the typed legs: the server sums the legs AFTER rounding each one, so the shown total does the same. */
+export const legsTotal = (legs: PayLeg[]) => Math.round(legs.reduce((a, l) => a + legRounded(l.amount), 0) * 100) / 100;
+
+/** The legs the server gets: only legs with an amount, each rounded to the piaster like the server rounds them. */
 export const legsPayload = (legs: PayLeg[]) =>
-  legs.filter((l) => Number(l.amount) > 0).map((l) => ({ method: l.method, amount: Number(l.amount) }));
+  legs.map((l) => ({ method: l.method, amount: legRounded(l.amount) })).filter((l) => l.amount > 0);
 
 /** The method of the biggest leg, kept in payment_method so old reports still read the sale. */
 export const largestLegMethod = (legs: PayLeg[]): Pay =>
-  legs.reduce((best, l) => (Number(l.amount) > Number(best.amount) ? l : best), legs[0]).method;
+  legs.reduce((best, l) => (legAmount(l.amount) > legAmount(best.amount) ? l : best), legs[0]).method;
 
 /** Split-tender editor: two or more legs (method + amount). Removing down to one leg leaves split mode. */
 export const POSSplitPayments: React.FC<{ legs: PayLeg[]; setLegs: (l: PayLeg[]) => void; amountDue: number }> = ({ legs, setLegs, amountDue }) => {
@@ -52,7 +59,7 @@ export const POSSplitPayments: React.FC<{ legs: PayLeg[]; setLegs: (l: PayLeg[])
           </button>
         )}
         {remaining > 0 && (
-          <button type="button" onClick={() => { const i = legs.length - 1; set(i, { amount: String(Math.round(((Number(legs[i].amount) || 0) + remaining) * 100) / 100) }); }} className="text-[11px] font-bold text-slate-600 cursor-pointer">
+          <button type="button" onClick={() => { const i = legs.length - 1; set(i, { amount: String(Math.round((legAmount(legs[i].amount) + remaining) * 100) / 100) }); }} className="text-[11px] font-bold text-slate-600 cursor-pointer">
             {L('املأ المتبقي في آخر دفعة', 'Put the rest on the last payment')}
           </button>
         )}
