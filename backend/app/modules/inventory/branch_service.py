@@ -159,9 +159,11 @@ def _update_branch_locked(branch_id, payload, db, current_user, if_match):
         staff = db.query(User).filter(User.branch_id == b.id, User.is_active == True).count()
         if staff:
             raise ApiError(400, "branch_has_staff", f"لا يمكن إيقاف فرع به {staff} موظف نشط. انقل الموظفين لفرع آخر أولاً.")
+        # loose tablets of opened boxes are stock too: a branch holding only loose tablets still has stock
         units = (
-            db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
-            .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active", MedicineBatch.quantity > 0)
+            db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0) + func.coalesce(func.sum(MedicineBatch.loose_units), 0))
+            .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active",
+                    or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
             .scalar()
         )
         if units:
