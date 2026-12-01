@@ -7,7 +7,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core import clock
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
@@ -242,11 +242,12 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
         q = q.filter(SaleClaim.created_at >= datetime.combine(df, time.min))
     if dt:
         q = q.filter(SaleClaim.created_at <= datetime.combine(dt, time.max))
-    claims = q.order_by(SaleClaim.id).all()
+    # the invoice and the customer of every claim come with the claims query: one join each, not two reads per line
+    claims = q.options(joinedload(SaleClaim.sale).joinedload(Sale.customer)).order_by(SaleClaim.id).all()
     lines, tot = [], {"claimed": Decimal("0"), "reversed": Decimal("0"), "settled": Decimal("0"), "outstanding": Decimal("0")}
     for c in claims:
-        sale = db.get(Sale, c.sale_id)
-        cust = db.get(Customer, sale.customer_id) if sale and sale.customer_id else None
+        sale = c.sale
+        cust = sale.customer if sale else None
         out = claim_outstanding(c)
         lines.append({"claim_id": c.id, "sale_id": c.sale_id, "invoice_number": sale.invoice_number if sale else "",
                       "date": c.created_at.isoformat() if c.created_at else None, "customer": cust.name_en if cust else "",
@@ -258,7 +259,8 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
         tot["reversed"] += D(c.reversed_amount)
         tot["settled"] += D(c.settled_amount)
         tot["outstanding"] += out
-    sq = db.query(ClaimSettlement).filter(ClaimSettlement.company_id == company_id).order_by(ClaimSettlement.id).all()
+    sq = (db.query(ClaimSettlement).options(selectinload(ClaimSettlement.allocations))
+          .filter(ClaimSettlement.company_id == company_id).order_by(ClaimSettlement.id).all())
     return {"company": company_out(company), "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
             "lines": lines, "totals": {k: money_float(v) for k, v in tot.items()},
             "settlements": [settlement_out(s) for s in sq]}
