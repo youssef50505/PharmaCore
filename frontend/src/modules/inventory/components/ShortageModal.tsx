@@ -3,6 +3,8 @@ import { CheckCircle2, ClipboardList, MessageCircle, PackageCheck, Plus, Search,
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { DialogBox } from '@/shared/ui/DialogBox';
+import { parseCount, countErrorText, digitsToAscii } from '@/shared/lib/countInput';
+import { formatNum } from '@/shared/i18n/i18n';
 
 export interface ShortageItem {
   id: number;
@@ -62,7 +64,8 @@ export const ShortageModal: React.FC<ShortageModalProps> = ({
   const [justFulfilledId, setJustFulfilledId] = useState<number | null>(null);
 
   const [itemName, setItemName] = useState(initialItemName);
-  const [requestedQty, setRequestedQty] = useState(1);
+  // text, not a number box: an Arabic keyboard types ٣ and a type="number" field silently drops it
+  const [requestedQty, setRequestedQty] = useState('1');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [notes, setNotes] = useState('');
@@ -96,6 +99,20 @@ export const ShortageModal: React.FC<ShortageModalProps> = ({
       notify(ar ? 'اكتب اسم الصنف المطلوب' : 'Enter the requested item name', 'error');
       return;
     }
+    const pickText = (en: string, arText: string) => (ar ? arText : en);
+    const parsedQty = parseCount(requestedQty, 100000);
+    if ('empty' in parsedQty) {
+      notify(pickText('Type the quantity.', 'اكتب الكمية.'), 'error');
+      return;
+    }
+    if ('error' in parsedQty) {
+      notify(countErrorText(parsedQty.error, pickText, 100000), 'error');
+      return;
+    }
+    if (parsedQty.value < 1) {
+      notify(pickText('The quantity must be at least 1.', 'الكمية لازم تكون ١ على الأقل.'), 'error');
+      return;
+    }
     setSubmitting(true);
     try {
       await apiRequest<ShortageItem>('/api/shortages', {
@@ -106,13 +123,13 @@ export const ShortageModal: React.FC<ShortageModalProps> = ({
           branch_id: effectiveBranchId,
           customer_name: customerName.trim(),
           customer_phone: customerPhone.trim(),
-          requested_qty: Math.max(1, Number(requestedQty) || 1),
+          requested_qty: parsedQty.value,
           notes: notes.trim(),
         }),
       });
       notify(ar ? 'تم تسجيل الناقص بنجاح' : 'Shortage logged');
       setItemName('');
-      setRequestedQty(1);
+      setRequestedQty('1');
       setCustomerName('');
       setCustomerPhone('');
       setNotes('');
@@ -211,14 +228,16 @@ export const ShortageModal: React.FC<ShortageModalProps> = ({
               className={`${inputCls} sm:col-span-3`}
             />
             <input
-              type="number"
-              min={1}
-              max={100000}
+              type="text"
+              inputMode="numeric"
+              dir="ltr"
+              autoComplete="off"
+              required
               value={requestedQty}
-              onChange={(e) => setRequestedQty(Math.max(1, Number(e.target.value) || 1))}
+              onChange={(e) => setRequestedQty(digitsToAscii(e.target.value))}
               placeholder={ar ? 'الكمية' : 'Qty'}
               aria-label={ar ? 'الكمية المطلوبة' : 'Requested quantity'}
-              className={inputCls}
+              className={`${inputCls} text-center tabular-nums`}
             />
             <input
               type="text"
@@ -271,7 +290,7 @@ export const ShortageModal: React.FC<ShortageModalProps> = ({
                 >
                   <span>{t.item_name}</span>
                   <span className="px-1.5 py-0.2 rounded-full bg-amber-200/70 text-[10px] font-bold">
-                    {t.total_qty}
+                    {formatNum(t.total_qty, ar ? 'ar' : 'en')}
                   </span>
                 </span>
               ))}
@@ -342,7 +361,7 @@ export const ShortageModal: React.FC<ShortageModalProps> = ({
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-sm text-slate-900">{row.item_name}</span>
-                      <span className="text-xs font-bold text-slate-500">×{row.requested_qty}</span>
+                      <span className="text-xs font-bold text-slate-500">×<bdi dir="ltr">{formatNum(row.requested_qty, ar ? 'ar' : 'en')}</bdi></span>
                       <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${badge.cls}`}>
                         {badge.label}
                       </span>

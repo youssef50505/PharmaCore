@@ -14,7 +14,7 @@ const hasDetector = () => typeof window !== 'undefined' && 'BarcodeDetector' in 
 
 /** Count shelves by scanning barcodes (scanner, typing, or the phone camera). Stock changes only when the count is applied. */
 export const StockCountPanel: React.FC = () => {
-  const { user, pick, money, notify, refreshGlobal } = useApp();
+  const { user, pick, money, notify, refreshGlobal, selectedBranchId } = useApp();
   const isAdmin = user?.role === 'admin';
   const guard = useSubmitGuard();
   const [list, setList] = useState<Head[]>([]);
@@ -41,7 +41,7 @@ export const StockCountPanel: React.FC = () => {
 
   const start = () => guard(async () => {
     try {
-      const h = await apiRequest<Head>('/api/inventory/counts', { method: 'POST', body: JSON.stringify({ note: note.trim() }) });
+      const h = await apiRequest<Head>('/api/inventory/counts', { method: 'POST', body: JSON.stringify({ note: note.trim(), ...(selectedBranchId ? { branch_id: selectedBranchId } : {}) }) });
       setNote(''); await open(h.id); loadList();
     } catch (e: any) { notify(e.message, 'error'); }
   });
