@@ -315,8 +315,14 @@ def restart_drill(a) -> None:
     check("sales kept completing", stats["ok"] > 0, str(stats["ok"]))
     check("invoice numbers unique", len(set(invoices)) == len(invoices), f"{len(invoices) - len(set(invoices))} duplicates")
     stock1, _ = plt.get_stock(api, med_id, 1)
-    check("stock fell by exactly the successful sales", stock0 is not None and stock1 is not None and stock0 - stock1 == stats["ok"],
-          f"stock {stock0} -> {stock1}, sales ok {stats['ok']}")
+    # Terminals retry with the same idempotency key, so their count is exact. Mixer calls are not retried: a call that
+    # got 503/5xx may or may not have committed before the connection died, so each one widens the allowed gap by its size.
+    expected = stats["ok"] + 2 * mix["sales"] - mix["returns"]
+    slack = 2 * (mix["refused_503"] + mix["bad"])
+    fell = None if stock0 is None or stock1 is None else stock0 - stock1
+    check("stock fell by the successful sales (mixer calls cut by an outage may add up to their size)",
+          fell is not None and abs(fell - expected) <= slack,
+          f"stock {stock0} -> {stock1} (fell {fell}), expected {expected} +/- {slack}: terminals {stats['ok']}, mixer sales {mix['sales']}, mixer returns {mix['returns']}")
     proc.terminate()
     try:
         proc.wait(30)
