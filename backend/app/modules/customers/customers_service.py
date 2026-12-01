@@ -150,7 +150,8 @@ def create_customer(db: Session, current_user: User, payload: CustomerCreate):
     log_audit(db, "CUSTOMER_CREATED", "customer", str(cust.id), f"Created customer {cust.name_en}", user=current_user)
     db.commit()
     db.refresh(cust)
-    return cust
+    # same shape as an update (etag included), so a client can If-Match the row it just created without a GET
+    return row_with_etag(cust, customer_etag(cust))
 
 
 def update_customer(db: Session, current_user: User, customer_id: int, payload: CustomerUpdate, if_match: Optional[str]) -> dict:
@@ -287,7 +288,10 @@ def update_driver(db: Session, current_user: User, driver_id: int, payload: Driv
     d = db.query(Driver).filter(Driver.id == driver_id).first()
     if not d:
         raise ApiError(404, "driver_not_found", "Driver not found.")
-    if payload.name is not None and len(payload.name.strip()) >= 2:
+    if payload.name is not None:
+        # an explicit name is a request to change it: a blank or one-letter name is a 400, never a silent keep
+        if len(payload.name.strip()) < 2:
+            raise ApiError(400, "driver_name_required", "اسم السائق مطلوب.")
         d.name = payload.name.strip()[:140]
     if payload.phone is not None:
         d.phone = payload.phone.strip()[:40]

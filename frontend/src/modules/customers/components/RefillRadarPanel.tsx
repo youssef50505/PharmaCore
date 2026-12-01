@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { BellRing, CalendarClock, MessageCircle, RefreshCw } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
 
 export interface RefillMedicineItem {
   medicine_id: number;
@@ -76,7 +77,7 @@ export const RefillRadarPanel: React.FC<RefillRadarPanelProps> = ({
     if (row.is_overdue && row.days_overdue > 0) {
       return {
         cls: 'bg-red-100 text-red-700',
-        label: ar ? `متأخر ${row.days_overdue} يوم` : `${row.days_overdue}d overdue`,
+        label: ar ? `متأخر ${formatNum(row.days_overdue, lang)} يوم` : `${row.days_overdue}d overdue`,
       };
     }
     if (row.days_until_due === 0) {
@@ -87,7 +88,7 @@ export const RefillRadarPanel: React.FC<RefillRadarPanelProps> = ({
     }
     return {
       cls: 'bg-teal-100 text-teal-800',
-      label: ar ? `خلال ${row.days_until_due} يوم` : `In ${row.days_until_due}d`,
+      label: ar ? `خلال ${formatNum(row.days_until_due, lang)} يوم` : `In ${row.days_until_due}d`,
     };
   };
 
@@ -176,7 +177,7 @@ export const RefillRadarPanel: React.FC<RefillRadarPanelProps> = ({
                     </span>
                     <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
                       <CalendarClock className="w-3 h-3" />
-                      {row.next_refill_date}
+                      {formatDate(row.next_refill_date, lang)}
                     </span>
                   </div>
                   <div className="text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5">
@@ -192,7 +193,7 @@ export const RefillRadarPanel: React.FC<RefillRadarPanelProps> = ({
                           key={`${row.customer_id}-${m.medicine_id}-${idx}`}
                           className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-medium"
                         >
-                          {pick(m.medicine_name_en, m.medicine_name_ar)} ×{m.quantity}
+                          {pick(m.medicine_name_en, m.medicine_name_ar)} ×{formatNum(m.quantity, lang)}
                         </span>
                       ))}
                     </div>

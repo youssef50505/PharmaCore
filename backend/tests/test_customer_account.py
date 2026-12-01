@@ -115,7 +115,9 @@ class CustomerAccountTests(unittest.TestCase):
         b = self.pay(cu, 2.0, idempotency_key=f"k-{cu}")
         self.assertEqual(a.json()["id"], b.json()["id"])
         self.assertAlmostEqual(self.debt(cu), owed - 2.0, places=2)
-        self.assertEqual(self.pay(cu, 3.0, idempotency_key=f"k-{cu}").status_code, 409)
+        # a reused key is 422 idempotency_key_reused, the same status the middleware and sales/returns/delivery use
+        r = self.pay(cu, 3.0, idempotency_key=f"k-{cu}")
+        self.assertEqual((r.status_code, r.json().get("code")), (422, "idempotency_key_reused"), r.text)
 
     def test_a_cash_payment_needs_an_open_shift(self):
         cu = self.customer()
