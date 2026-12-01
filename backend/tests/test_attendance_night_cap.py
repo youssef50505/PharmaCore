@@ -70,15 +70,29 @@ class AttendanceNightCapTests(unittest.TestCase):
         self.assertEqual(out["action"], "checked_in")
         self.assertEqual(self.db.query(Attendance).count(), 2)
 
-    def test_auto_checkout_never_closes_before_the_check_in(self):
+    def test_auto_checkout_after_shift_end_closes_at_the_cap_not_at_zero_hours(self):
         self.u.shift_schedule = "09:00-17:00"
         self.db.add(SystemSetting(key=svc.AUTO_CHECKOUT_KEY, value="true"))
         a = self._rec(date(2026, 11, 19), datetime(2026, 11, 19, 23, 30))
         self.db.commit()
+        # 6 hours in: the evening cover is still inside the 12-hour cap, nothing is closed yet
+        with patch("app.core.clock.now", return_value=datetime(2026, 11, 20, 5, 30)):
+            self.assertEqual(svc.sweep_auto_checkout(self.db), 0)
+        # past cap + grace: closed at check-in + 12h, and never before the check-in
         with patch("app.core.clock.now", return_value=NOW + timedelta(days=1)):
             self.assertEqual(svc.sweep_auto_checkout(self.db), 1)
         self.db.refresh(a)
-        self.assertEqual(a.check_out, datetime(2026, 11, 19, 23, 30))
+        self.assertEqual(a.check_out, datetime(2026, 11, 20, 11, 30))
+
+    def test_auto_checkout_accepts_a_24_00_shift_end(self):
+        self.u.shift_schedule = "Evening (16:00 - 24:00)"
+        self.db.add(SystemSetting(key=svc.AUTO_CHECKOUT_KEY, value="true"))
+        a = self._rec(date(2026, 11, 19), datetime(2026, 11, 19, 16, 0))
+        self.db.commit()
+        with patch("app.core.clock.now", return_value=datetime(2026, 11, 20, 3, 0)):  # past midnight + grace
+            self.assertEqual(svc.sweep_auto_checkout(self.db), 1)
+        self.db.refresh(a)
+        self.assertEqual(a.check_out, datetime(2026, 11, 20, 0, 0))
 
 
 if __name__ == "__main__":

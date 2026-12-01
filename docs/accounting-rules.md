@@ -31,3 +31,5 @@ The shift manager's own dashboard is net of refunds made inside his shifts today
 Payment terms: the number in a supplier's payment terms is capped at 3650 days, so a typo cannot break the payables aging page. Tested in test_payment_terms_cap.
 
 Sales export (`/api/reports/export?report_type=sales`): `Total` stays the invoice's gross total. The added `Net of returns (EGP)` column is the invoice total minus every return recorded against it (any day), so its TOTAL row equals gross minus returns and reconciles with the P&L's net revenue once refunds fall in the same period. Visible to every role that can export sales (profit stays owner-only). Tested in test_sales_export_net.
+
+Attendance boundaries: a schedule end of 24:00 is midnight (same as 00:00, the shift closes the next day); other times past 23:59 are rejected. A forgotten check-out after the scheduled end (evening cover) is capped at 12 hours from the check-in, in the report, the list and the auto-checkout sweep alike, instead of being clamped back to the schedule end as 0 hours. Tested in test_attendance_report, test_attendance_night_cap and test_auto_checkout.

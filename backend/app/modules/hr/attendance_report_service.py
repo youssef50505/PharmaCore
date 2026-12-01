@@ -55,9 +55,11 @@ def parse_schedule(text: str) -> Optional[tuple[time, time]]:
     if not m:
         return None
     h1, m1, h2, m2 = (int(x) for x in m.groups())
-    if h1 > 23 or h2 > 23 or m1 > 59 or m2 > 59:
+    # a 24:00 END is the common way to write "ends at midnight": same as 00:00 (day_bounds pushes it to the next
+    # day). Anything else past 23:59 is not a time; returning None here used to drop the schedule silently.
+    if h1 > 23 or h2 > 24 or m1 > 59 or m2 > 59 or (h2 == 24 and m2):
         return None
-    return time(h1, m1), time(h2, m2)
+    return time(h1, m1), time(h2 % 24, m2)
 
 
 def day_bounds(day: date, start: time, end: time) -> tuple[datetime, datetime]:
@@ -224,7 +226,9 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                 else:
                     # forgotten checkout on a past day: cap instead of counting hours until now
                     cap = a.check_in + timedelta(hours=UNCLOSED_CAP_HOURS)
-                    end = min(sched_end, cap) if sched_end else cap
+                    # a check-in after the scheduled end (evening cover) is bounded by the cap alone;
+                    # clamping to a sched_end before the check-in would record real work as 0 hours
+                    end = min(sched_end, cap) if sched_end and sched_end > a.check_in else cap
                     if d.isoformat() not in unclosed_days:
                         unclosed_days.append(d.isoformat())
                 if end > a.check_in:
