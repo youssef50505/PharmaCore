@@ -42,4 +42,17 @@ describe('BarcodeStudioPage', () => {
     setup(500);
     expect(await screen.findByText(/Medicines are unavailable/)).toBeInTheDocument();
   });
+
+  it('tells the user when the selected barcode cannot be drawn instead of showing an empty panel', async () => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'en');
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/medicines')) return Promise.resolve(json(200, [{ ...MED, barcode: '٦٢٢١٢٣٤٥٦٧٨٩٠' }]));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><BarcodeStudioPage /></AppProvider>);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/CODE-128 cannot encode/);
+  });
 });

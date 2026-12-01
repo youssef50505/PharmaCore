@@ -15,6 +15,7 @@ export const BarcodeStudioPage: React.FC = () => {
   const [selected, setSelected] = useState<MedicineItem | null>(null);
   const [labelCopies, setLabelCopies] = useState(6);
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [barcodeError, setBarcodeError] = useState(false);
   const barcodeSvgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
@@ -30,6 +31,7 @@ export const BarcodeStudioPage: React.FC = () => {
 
   useEffect(() => {
     if (!selected) return;
+    setBarcodeError(false);
     if (barcodeSvgRef.current) {
       try {
         JsBarcode(barcodeSvgRef.current, selected.barcode, {
@@ -43,6 +45,7 @@ export const BarcodeStudioPage: React.FC = () => {
       } catch {
         // invalid barcode format: clear the old drawing so the previous medicine's barcode is not shown for this one
         barcodeSvgRef.current.replaceChildren();
+        setBarcodeError(true);
       }
     }
     const payload = JSON.stringify({
@@ -124,6 +127,11 @@ export const BarcodeStudioPage: React.FC = () => {
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200 min-w-0 overflow-hidden">
                 <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'باركود CODE-128' : 'CODE-128 BARCODE'}</div>
                 <svg ref={barcodeSvgRef} className="max-w-full h-auto" />
+                {barcodeError && (
+                  <p role="alert" className="text-[11px] font-bold text-rose-700 text-center">
+                    {lang === 'ar' ? 'الباركود ده فيه رموز مش مدعومة في CODE-128، فمش هيتطبع كباركود. صحّح الباركود من شاشة الأدوية.' : 'This barcode has characters CODE-128 cannot encode, so no barcode can be printed. Fix it on the Medicines page.'}
+                  </p>
+                )}
               </div>
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200 min-w-0 overflow-hidden">
                 <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'رمز QR الداخلي' : 'INTERNAL QR CODE'}</div>
