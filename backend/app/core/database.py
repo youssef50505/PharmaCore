@@ -45,6 +45,17 @@ def engine_options(is_sqlite: bool) -> dict:
 
 engine = create_engine(DATABASE_URL, future=True, **engine_options(IS_SQLITE))
 
+if IS_SQLITE:
+
+    @event.listens_for(engine, "checkout")
+    def reset_sqlite_snapshot_on_checkout(dbapi_connection, connection_record, connection_proxy):
+        # pysqlite's legacy implicit-begin tracking can diverge from the connection's real
+        # transaction state, leaving a pooled connection frozen on an old WAL snapshot:
+        # post-commit reads then miss just-written rows (intermittent create-then-read 500s,
+        # duplicate rows after a retry). Rolling back at checkout is a no-op for a clean
+        # connection and guarantees every request starts on a current snapshot.
+        dbapi_connection.rollback()
+
 # Process-wide write lock for SQLite atomic sections (PostgreSQL relies on SELECT FOR UPDATE)
 WRITE_LOCK = threading.RLock()
 
