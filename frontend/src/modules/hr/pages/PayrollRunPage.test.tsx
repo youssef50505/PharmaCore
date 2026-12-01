@@ -39,6 +39,13 @@ describe('PayrollRunPage', () => {
     expect(screen.getByText('Unpaid')).toBeInTheDocument();
   });
 
+  it('names employees with nothing to pay so the month is not read as finished', async () => {
+    setup(() => json(200, { ...RUN, no_pay_count: 1, no_pay_employees: [{ user_id: 4, name_en: 'Hany', name_ar: 'هاني', net_pay: 0 }] }));
+    const note = await screen.findByRole('note');
+    expect(note).toHaveTextContent(/nothing to pay this month/);
+    expect(note).toHaveTextContent('Hany');
+  });
+
   it('explains a month that is not locked yet', async () => {
     setup(() => json(409, { detail: { code: 'payroll_month_not_locked', message: 'x' } }));
     expect(await screen.findByText(/not locked yet/)).toBeInTheDocument();

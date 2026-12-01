@@ -6,7 +6,7 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 
 interface Emp { user_id: number; name_en: string; name_ar: string; net_pay: number; paid: boolean; paid_amount: number | null; paid_at: string | null }
-interface Run { month: string; employees: Emp[]; total_net: number; total_paid: number; unpaid_count: number; unpaid_total: number }
+interface Run { month: string; employees: Emp[]; total_net: number; total_paid: number; unpaid_count: number; unpaid_total: number; no_pay_count?: number; no_pay_employees?: { user_id: number; name_en: string; name_ar: string; net_pay: number }[] }
 
 const lastMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
@@ -93,6 +93,13 @@ export const PayrollRunPage: React.FC = () => {
             <span>{pick('Paid', 'المدفوع')}: {money(data.total_paid)}</span>
             <span>{pick('Still to pay', 'المتبقي')}: {money(data.unpaid_total)} ({data.unpaid_count})</span>
           </div>
+          {(data.no_pay_count ?? 0) > 0 && (
+            <div role="note" className="text-xs rounded-xl bg-amber-50 border border-amber-200 text-amber-800 p-3">
+              {pick(`${data.no_pay_count} employee(s) have nothing to pay this month because advance installments cover their pay: `,
+                `${data.no_pay_count} موظف مفيش لهم مرتب يتدفع الشهر ده لأن أقساط السلف بتغطي مرتبهم: `)}
+              {(data.no_pay_employees ?? []).map((e) => pick(e.name_en, e.name_ar)).join(pick(', ', '، '))}
+            </div>
+          )}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
             <table className="w-full">
               <thead className="bg-slate-50"><tr><th className={th}>{pick('Employee', 'الموظف')}</th><th className={th}>{pick('Net pay', 'صافي المرتب')}</th><th className={th}>{pick('Status', 'الحالة')}</th></tr></thead>
