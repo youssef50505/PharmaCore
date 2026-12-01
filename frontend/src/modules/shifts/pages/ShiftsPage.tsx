@@ -4,6 +4,7 @@ import { localizeDigits } from '@/shared/i18n/i18n';
 import { formatDateTime } from '@/shared/i18n/dateFormat';
 import { Wallet, PlayCircle, Lock, Repeat, Printer, ReceiptText } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
+import { parseMoney } from '@/shared/lib/countInput';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
@@ -28,6 +29,9 @@ export const ShiftsPage: React.FC = () => {
   const isOwner = !!user?.permissions?.see_expected_cash;
   const [cur, setCur] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
+  // Typed digits may be Arabic-Indic; '' means zero (same as the old number inputs).
+  const cash = (raw: string): number => parseMoney(raw) ?? 0;
+  const cashOk = (raw: string): boolean => raw.trim() === '' || parseMoney(raw) !== null;
   const [opening, setOpening] = useState('0');
   const [regId, setRegId] = useState('');
   const [newDrawer, setNewDrawer] = useState('');
@@ -114,7 +118,7 @@ export const ShiftsPage: React.FC = () => {
   const shift = cur?.shift;
   const fig = shift?.figures;
   const expected: number | undefined = fig?.expected_cash;
-  const diffPreview = isOwner && expected !== undefined && counted !== '' ? Number(counted) - expected : null;
+  const diffPreview = isOwner && expected !== undefined && counted !== '' ? cash(counted) - expected : null;
   const closerRoles = ['shift_manager', 'pharmacist', 'admin'];
   const handoverTargets: any[] = (staff.length ? staff : (shift?.members || []).map((m: any) => ({ id: m.id, name: m.name, role: m.role })))
     .filter((u: any) => u.id !== user?.id && closerRoles.includes(u.role) && (staff.length ? true : !isResponsible(shift, u.id)));
@@ -149,9 +153,9 @@ export const ShiftsPage: React.FC = () => {
               )}
               <label className="text-xs text-slate-500">
                 {ar ? 'الكاش في الدرج عند الفتح (ج.م)' : 'Cash in the drawer at opening (EGP)'}
-                <input max={100000000} inputMode="decimal" type="number" min={0} step="0.01" value={opening} onChange={(e) => setOpening(e.target.value)} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
+                <input max={100000000} inputMode="decimal" type="text" value={opening} onChange={(e) => { if (cashOk(e.target.value)) setOpening(e.target.value); }} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
               </label>
-              <button disabled={busy || ((cur?.registers?.length || 0) > 1 && !regId)} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: Number(opening || 0), branch_id: cur?.branch_id, register_id: regId ? Number(regId) : undefined, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="max-lg:min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
+              <button disabled={busy || ((cur?.registers?.length || 0) > 1 && !regId)} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: cash(opening), branch_id: cur?.branch_id, register_id: regId ? Number(regId) : undefined, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="max-lg:min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
                 <PlayCircle className="w-4 h-4" />{ar ? 'فتح الشفت' : 'Open shift'}
               </button>
               {staff.length > 0 && (
@@ -291,11 +295,11 @@ export const ShiftsPage: React.FC = () => {
                 </label>
                 <label className="text-xs text-slate-500">
                   {ar ? 'المعدود للتسليم (ج.م)' : 'Drawer count to hand over (EGP)'}
-                  <input max={100000000} inputMode="decimal" type="number" min={0} step="0.01" value={handCounted} onChange={(e) => setHandCounted(e.target.value)} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-40" />
+                  <input max={100000000} inputMode="decimal" type="text" value={handCounted} onChange={(e) => { if (cashOk(e.target.value)) setHandCounted(e.target.value); }} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-40" />
                 </label>
                 <button
                   disabled={busy || handCounted === '' || !handTo}
-                  onClick={() => { onHand.current = true; return act(() => apiRequest(`/api/shifts/${shift.id}/handover`, { method: 'POST', body: JSON.stringify({ to_user_id: Number(handTo), counted_cash: Number(handCounted), difference_reason: handReason }) }), ar ? 'تم تسليم الدرج' : 'Drawer handed over'); }}
+                  onClick={() => { onHand.current = true; return act(() => apiRequest(`/api/shifts/${shift.id}/handover`, { method: 'POST', body: JSON.stringify({ to_user_id: Number(handTo), counted_cash: cash(handCounted), difference_reason: handReason }) }), ar ? 'تم تسليم الدرج' : 'Drawer handed over'); }}
                   className="px-5 py-2.5 max-lg:min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {ar ? 'تسليم الدرج' : 'Hand over'}
@@ -330,11 +334,11 @@ export const ShiftsPage: React.FC = () => {
                   {Object.keys(coCats).map((k) => <option key={k} value={k}>{ar ? coCats[k][1] : coCats[k][0]}</option>)}
                 </select>
                 <input aria-label={ar ? 'سبب المصروف' : 'Cash-out description'} placeholder={ar ? 'السبب (مثلا فاتورة كهرباء)' : 'Reason (e.g. electricity bill)'} value={co.description} maxLength={255} onChange={(e) => setCo({ ...co, description: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-xs flex-1 min-w-[160px]" />
-                <input max={1000000} inputMode="decimal" aria-label={ar ? 'مبلغ المصروف' : 'Cash-out amount'} type="number" min={0} step="0.01" placeholder={ar ? 'المبلغ' : 'Amount'} value={co.amount} onChange={(e) => setCo({ ...co, amount: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-xs w-28" />
+                <input max={1000000} inputMode="decimal" aria-label={ar ? 'مبلغ المصروف' : 'Cash-out amount'} type="text" placeholder={ar ? 'المبلغ' : 'Amount'} value={co.amount} onChange={(e) => { if (cashOk(e.target.value)) setCo({ ...co, amount: e.target.value }); }} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-xs w-28" />
                 <input aria-label={ar ? 'رقم الإيصال' : 'Receipt no.'} placeholder={ar ? 'رقم الإيصال' : 'Receipt no.'} value={co.reference_no} maxLength={80} onChange={(e) => setCo({ ...co, reference_no: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-xs w-32" />
                 <button
-                  disabled={busy || co.description.trim().length < 3 || !(Number(co.amount) > 0)}
-                  onClick={() => act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/cash-out`, { method: 'POST', body: JSON.stringify({ category: co.category, description: co.description, amount: Number(co.amount), reference_no: co.reference_no }) }); setCo({ category: co.category, description: '', amount: '', reference_no: '' }); return r; }, (r: any) => r?.pending ? (ar ? `المبلغ فوق ${money(r.threshold)}، اتبعت للمالك للموافقة ومش هيتخصم من المتوقع غير لما يوافق` : `Above ${money(r.threshold)}: sent to the owner for approval, expected cash is unchanged until approved`) : (ar ? 'اتسجل المصروف من الدرج' : 'Drawer payment recorded'))}
+                  disabled={busy || co.description.trim().length < 3 || !(cash(co.amount) > 0)}
+                  onClick={() => act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/cash-out`, { method: 'POST', body: JSON.stringify({ category: co.category, description: co.description, amount: cash(co.amount), reference_no: co.reference_no }) }); setCo({ category: co.category, description: '', amount: '', reference_no: '' }); return r; }, (r: any) => r?.pending ? (ar ? `المبلغ فوق ${money(r.threshold)}، اتبعت للمالك للموافقة ومش هيتخصم من المتوقع غير لما يوافق` : `Above ${money(r.threshold)}: sent to the owner for approval, expected cash is unchanged until approved`) : (ar ? 'اتسجل المصروف من الدرج' : 'Drawer payment recorded'))}
                   className="px-4 py-2 max-lg:min-h-[44px] rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {ar ? 'تسجيل' : 'Record'}
@@ -390,7 +394,7 @@ export const ShiftsPage: React.FC = () => {
               <div className="flex gap-3 flex-wrap items-end">
                 <label className="text-xs text-slate-500">
                   {ar ? 'الكاش المعدود (ج.م)' : 'Counted cash (EGP)'}
-                  <input max={100000000} inputMode="decimal" type="number" min={0} step="0.01" value={counted} onChange={(e) => setCounted(e.target.value)} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
+                  <input max={100000000} inputMode="decimal" type="text" value={counted} onChange={(e) => { if (cashOk(e.target.value)) setCounted(e.target.value); }} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
                 </label>
                 <label className="text-xs text-slate-500 flex-1 min-w-[180px]">
                   {ar ? 'ملاحظات' : 'Notes'}
@@ -398,8 +402,7 @@ export const ShiftsPage: React.FC = () => {
                 </label>
                 <button
                   disabled={busy || counted === ''}
-                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && (onHand.current = false, act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: Number(counted), notes, difference_reason: reason }) }); setSlip(r.slip || null); return r; }, ar ? 'تم قفل الشفت' : 'Shift closed', (r) => r?.sessions_ended?.length ? (ar ? `انتهت جلسات: ${r.sessions_ended.map((n: any) => n.ar || n.en).join('، ')}` : `Sessions ended: ${r.sessions_ended.map((n: any) => n.en || n.ar).join(', ')}`) : ''))}
-                  className="px-5 py-2.5 max-lg:min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && (onHand.current = false, act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: cash(counted), notes, difference_reason: reason }) }); setSlip(r.slip || null); return r; }, ar ? 'تم قفل الشفت' : 'Shift closed', (r) => r?.sessions_ended?.length ? (ar ? `انتهت جلسات: ${r.sessions_ended.map((n: any) => n.ar || n.en).join('، ')}` : `Sessions ended: ${r.sessions_ended.map((n: any) => n.en || n.ar).join(', ')}`) : ''))}                  className="px-5 py-2.5 max-lg:min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {ar ? 'قفل الشفت' : 'Close shift'}
                 </button>
@@ -413,8 +416,8 @@ export const ShiftsPage: React.FC = () => {
               {counted !== '' && shift.opening_cash !== undefined && (
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200" data-testid="net-earned-preview">
                   <div className="text-[11px] text-emerald-800 font-bold">{ar ? 'الكسب الصافي (بعد المشتريات والمصروفات)' : 'Net earned (after purchases and expenses)'}</div>
-                  <div className="text-xl font-extrabold text-emerald-800">{money(Number(counted) - Number(shift.opening_cash))}</div>
-                  <div className="text-[11px] text-emerald-700">{ar ? 'الكاش المعدود' : 'Counted cash'} {money(Number(counted))} − {ar ? 'العهدية' : 'opening float'} {money(Number(shift.opening_cash))}</div>
+                  <div className="text-xl font-extrabold text-emerald-800">{money(cash(counted) - Number(shift.opening_cash))}</div>
+                  <div className="text-[11px] text-emerald-700">{ar ? 'الكاش المعدود' : 'Counted cash'} {money(cash(counted))} − {ar ? 'العهدية' : 'opening float'} {money(Number(shift.opening_cash))}</div>
                 </div>
               )}
               {diffPreview !== null && (
