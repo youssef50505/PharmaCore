@@ -42,4 +42,10 @@ describe('BarcodeStudioPage', () => {
     setup(500);
     expect(await screen.findByText(/Medicines are unavailable/)).toBeInTheDocument();
   });
+
+  it('isolates the barcode left-to-right inside the Arabic medicine option', async () => {
+    setup();
+    const option = await screen.findByRole('option', { name: /بنادول/ });
+    expect(option.textContent).toContain('\u20666221234567890\u2069');
+  });
 });

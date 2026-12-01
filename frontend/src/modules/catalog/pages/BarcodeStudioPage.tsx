@@ -93,7 +93,7 @@ export const BarcodeStudioPage: React.FC = () => {
         >
           {medicines.map((m) => (
             <option key={m.id} value={m.id}>
-              {pick(m.name_en, m.name_ar)} ({m.barcode})
+              {pick(m.name_en, m.name_ar)} ({'\u2066' + m.barcode + '\u2069'})
             </option>
           ))}
         </select>
