@@ -3,6 +3,7 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 
 interface Entry {
@@ -24,6 +25,12 @@ const CLASS_LABELS: Record<string, [string, string]> = { narcotic: ['Narcotic', 
 export const ControlledRegisterPage: React.FC = () => {
   const { pick, lang, selectedBranchId } = useApp();
   const nextSignal = useAbortSignal();
+  // the sign is added by hand: ar-EG wraps "-" in invisible direction marks that jump around in RTL (same trick as formatEGP)
+  const fmtSigned = (n: number, withPlus = false) => {
+    const abs = formatNum(Math.abs(n), lang);
+    if (n < 0) return `-${abs}`;
+    return withPlus ? `+${abs}` : abs;
+  };
   const [dFrom, setDFrom] = useState(() => { const d = new Date(); d.setDate(d.getDate() - 30); return iso(d); });
   const [dTo, setDTo] = useState(iso(new Date()));
   const [onlyMissing, setOnlyMissing] = useState(false);
@@ -94,12 +101,12 @@ export const ControlledRegisterPage: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {shown.map((r) => (
                 <tr key={r.movement_id} className={r.missing_prescription ? 'bg-amber-50' : ''}>
-                  <td className={`${td} whitespace-nowrap tabular-nums`}>{r.at ? r.at.slice(0, 16).replace('T', ' ') : ''}</td>
+                  <td className={`${td} whitespace-nowrap tabular-nums`}>{r.at ? formatDate(r.at, lang, true) : ''}</td>
                   <td className={`${td} font-medium`}>{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
                   <td className={td}>{pick(...(CLASS_LABELS[r.controlled_class] || [r.controlled_class, r.controlled_class]))}</td>
                   <td className={td}>{pick(...(KIND_LABELS[r.kind] || [r.kind, r.kind]))}</td>
-                  <td className={`${td} tabular-nums`}><bdi dir="ltr">{r.quantity_change > 0 ? `+${r.quantity_change}` : r.quantity_change}</bdi></td>
-                  <td className={`${td} tabular-nums font-bold`}><bdi dir="ltr">{r.balance_after}</bdi></td>
+                  <td className={`${td} tabular-nums`}><bdi dir="ltr">{fmtSigned(r.quantity_change, true)}</bdi></td>
+                  <td className={`${td} tabular-nums font-bold`}><bdi dir="ltr">{fmtSigned(r.balance_after)}</bdi></td>
                   <td className={td}>{r.missing_prescription ? <span className="font-bold text-amber-800">{pick('Missing', 'ناقصة')}</span> : r.prescription_no || ''}</td>
                   <td className={td}>{r.patient_name ? `${r.patient_name}${r.patient_national_id ? ` (${r.patient_national_id})` : ''}` : ''}</td>
                   <td className={td}>{r.prescriber_name ? `${r.prescriber_name}${r.prescriber_license ? ` #${r.prescriber_license}` : ''}` : ''}</td>
@@ -112,7 +119,7 @@ export const ControlledRegisterPage: React.FC = () => {
       {total > PAGE && (
         <div className="flex items-center gap-3 text-xs text-slate-600">
           <button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-bold cursor-pointer disabled:opacity-50">{pick('Previous', 'السابق')}</button>
-          <span className="tabular-nums">{offset + 1}-{Math.min(offset + PAGE, total)} / {total}</span>
+          <span className="tabular-nums"><bdi dir="ltr">{formatNum(offset + 1, lang)}-{formatNum(Math.min(offset + PAGE, total), lang)} / {formatNum(total, lang)}</bdi></span>
           <button type="button" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-bold cursor-pointer disabled:opacity-50">{pick('Next', 'التالي')}</button>
         </div>
       )}
