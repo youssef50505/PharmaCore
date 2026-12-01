@@ -595,7 +595,8 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
 
         sup = None
         if action == "return_supplier" and batch.supplier_id:
-            sup = db.query(Supplier).filter(Supplier.id == batch.supplier_id).first()
+            # same lock + fresh read as the other balance writers: an unlocked cached balance races them
+            sup = db.query(Supplier).filter(Supplier.id == batch.supplier_id).with_for_update().populate_existing().first()
 
         db.add(
             StockMovement(
