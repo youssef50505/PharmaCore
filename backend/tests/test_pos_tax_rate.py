@@ -10,6 +10,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_postax_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'postax.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core import security as sec  # noqa: E402
@@ -33,7 +35,7 @@ class PosTaxRateTests(unittest.TestCase):
             db.add(med)
             db.flush()
             db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="T", quantity=500, purchase_price=5.0,
-                                 expiry_date=date.today() + timedelta(days=300), status="active"))
+                                 expiry_date=clock.today() + timedelta(days=300), status="active"))
             db.commit()
             cls.med = med.id
         finally:

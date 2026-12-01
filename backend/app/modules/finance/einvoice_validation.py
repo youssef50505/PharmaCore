@@ -114,4 +114,8 @@ def validate_receipt(doc: dict[str, Any], now_utc: datetime | None = None) -> li
         errors.append("taxTotals must equal the sum of line taxes")
     if _d(doc.get("totalCommercialDiscount", 0)) > _d(doc.get("totalSales", 0)) + TOL:
         errors.append("totalCommercialDiscount cannot exceed totalSales")
+    commercial_sum = _sum(a["amount"] for i in items for a in i.get("commercialDiscountData", [])) + _sum(
+        i.get("additionalCommercialDiscount", {}).get("amount", 0) for i in items)
+    if not _close(_d(doc.get("totalCommercialDiscount", 0)), commercial_sum):
+        errors.append("totalCommercialDiscount must equal the sum of line commercial discounts")
     return errors

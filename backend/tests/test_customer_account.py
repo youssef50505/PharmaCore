@@ -10,6 +10,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_custacct_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'acct.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
@@ -113,7 +115,9 @@ class CustomerAccountTests(unittest.TestCase):
         b = self.pay(cu, 2.0, idempotency_key=f"k-{cu}")
         self.assertEqual(a.json()["id"], b.json()["id"])
         self.assertAlmostEqual(self.debt(cu), owed - 2.0, places=2)
-        self.assertEqual(self.pay(cu, 3.0, idempotency_key=f"k-{cu}").status_code, 409)
+        # a reused key is 422 idempotency_key_reused, the same status the middleware and sales/returns/delivery use
+        r = self.pay(cu, 3.0, idempotency_key=f"k-{cu}")
+        self.assertEqual((r.status_code, r.json().get("code")), (422, "idempotency_key_reused"), r.text)
 
     def test_a_cash_payment_needs_an_open_shift(self):
         cu = self.customer()
@@ -184,9 +188,9 @@ class CustomerAccountTests(unittest.TestCase):
         cu = self.customer()
         self.credit_sale(cu)
         from datetime import date
-        before = self.c.get("/api/finance/daily-closing", headers=self.admin, params={"day": date.today().isoformat()})
+        before = self.c.get("/api/finance/daily-closing", headers=self.admin, params={"day": clock.today().isoformat()})
         self.pay(cu, 3.0)
-        after = self.c.get("/api/finance/daily-closing", headers=self.admin, params={"day": date.today().isoformat()})
+        after = self.c.get("/api/finance/daily-closing", headers=self.admin, params={"day": clock.today().isoformat()})
         self.assertEqual(before.status_code, 200, before.text)
         self.assertAlmostEqual(after.json()["debt_collections"]["cash"] - before.json()["debt_collections"]["cash"], 3.0, places=2)
 

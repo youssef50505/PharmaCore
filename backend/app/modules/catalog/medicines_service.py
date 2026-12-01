@@ -15,7 +15,8 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.models import Branch, Medicine, MedicineBatch, MedicineImage, StockMovement, Supplier, User
 from app.core.permissions import can_see_cost
-from app.schemas import MAX_MONEY, BatchCreate, MedicineCreate, MedicineUpdate
+from app.schemas import MAX_MONEY
+from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, MedicineCreate, MedicineUpdate
 from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query
 from app.core.security import log_audit
 from app.shared.services import (
@@ -187,6 +188,12 @@ def export_medicines_csv(db: Session, current_user: User) -> bytes:
     return buf.getvalue().encode("utf-8-sig")
 
 
+def _unsanitize_csv_cell(value: str) -> str:
+    """Undo sanitize_csv_cell: the export prefixes a name that starts with = + - @ with a quote, so a file
+    exported and imported again must not keep that quote as part of the name."""
+    return value[1:] if len(value) > 1 and value[0] == "'" and value[1] in "=+-@" else value
+
+
 def ensure_csv_import_size(size: int) -> None:
     if size > MAX_CSV_IMPORT_BYTES:
         raise ApiError(400, "csv_too_large", "CSV file exceeds 5 MB limit.")
@@ -198,7 +205,11 @@ def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
     except UnicodeDecodeError as exc:
         raise ApiError(400, "csv_encoding_invalid", "CSV must be UTF-8 encoded.") from exc
 
-    rows = list(csv.DictReader(io.StringIO(raw)))
+    reader = csv.DictReader(io.StringIO(raw))
+    header = {(h or "").strip() for h in (reader.fieldnames or [])}
+    if not {"barcode", "name_en"} <= header:
+        raise ApiError(400, "csv_columns_missing", "CSV must have the columns barcode and name_en in its first row.")
+    rows = [{(k or "").strip(): v for k, v in r.items()} for r in reader]
     wanted = {(r.get("barcode") or "").strip() for r in rows} - {""}
     known: dict[str, Medicine] = {}
     wanted_list = list(wanted)
@@ -221,14 +232,21 @@ def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
                 f"Duplicate barcode {barcode} in CSV rows {seen_rows[barcode]} and {idx}.",
             )
         seen_rows[barcode] = idx
+        name_en = _unsanitize_csv_cell(name_en)
+        existing = known.get(barcode)
         try:
-            p_price = float(row.get("purchase_price") or 0)
-            s_price = float(row.get("selling_price") or 0)
+            # a price column that is missing or blank keeps the current price of an existing medicine
+            p_raw = (row.get("purchase_price") or "").strip()
+            s_raw = (row.get("selling_price") or "").strip()
+            p_price = float(p_raw) if p_raw else float(existing.purchase_price if existing else 0)
+            s_price = float(s_raw) if s_raw else float(existing.selling_price if existing else 0)
             m_stock = int(row.get("min_stock") or 15)
         except ValueError as exc:
             raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.") from exc
         if not (math.isfinite(p_price) and math.isfinite(s_price)):
             raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.")
+        if m_stock > MAX_UNITS or len(barcode) > 80 or len(name_en) > 160:
+            raise ApiError(400, "csv_numeric_invalid", f"Value out of range in CSV row {idx} (stock above {MAX_UNITS}, barcode over 80 or name over 160 characters).")
         if p_price < 0 or s_price < 0 or m_stock < 0:
             raise ApiError(400, "csv_negative_values", f"Negative price or stock not allowed in CSV row {idx}.")
         if p_price > MAX_MONEY or s_price > MAX_MONEY:
@@ -236,11 +254,10 @@ def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
         p_price = money_float(D(p_price))  # piasters only, like every other price write
         s_price = money_float(D(s_price))
 
-        existing = known.get(barcode)
         if existing:
             existing.name_en = name_en
-            existing.name_ar = (row.get("name_ar") or existing.name_ar).strip()
-            existing.active_ingredient = (row.get("active_ingredient") or existing.active_ingredient).strip()
+            existing.name_ar = _unsanitize_csv_cell((row.get("name_ar") or existing.name_ar).strip())
+            existing.active_ingredient = _unsanitize_csv_cell((row.get("active_ingredient") or existing.active_ingredient).strip())
             changes = [
                 f"{field}: {getattr(existing, field)} -> {new}"
                 for field, new in (("purchase_price", p_price), ("selling_price", s_price))
@@ -260,7 +277,7 @@ def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
                 Medicine(
                     barcode=barcode,
                     name_en=name_en,
-                    name_ar=(row.get("name_ar") or name_en).strip(),
+                    name_ar=_unsanitize_csv_cell((row.get("name_ar") or name_en).strip()),
                     brand_name=(row.get("brand_name") or "").strip(),
                     active_ingredient=(row.get("active_ingredient") or "").strip(),
                     category=(row.get("category") or "General").strip(),
@@ -454,6 +471,8 @@ def add_medicine_batch(db: Session, current_user: User, payload: BatchCreate) ->
 
 
 def medicine_history(db: Session, current_user: User, medicine_id: int) -> list:
+    if not db.query(Medicine.id).filter(Medicine.id == medicine_id).first():
+        raise ApiError(404, "medicine_not_found", "Medicine not found.")
     movements = (
         db.query(StockMovement)
         .options(joinedload(StockMovement.branch), joinedload(StockMovement.user), joinedload(StockMovement.batch))
