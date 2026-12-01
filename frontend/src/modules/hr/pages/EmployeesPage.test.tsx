@@ -224,6 +224,35 @@ describe('EmployeesPage staff management', () => {
   });
 });
 
+describe('EmployeesPage attendance Arabic date', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('shows the attendance work date localized, not raw ISO', async () => {
+    const user = {
+      id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin',
+      branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '',
+      permissions: { pages: ['employees'], manage_staff: true, view_staff: true },
+    };
+    const row = { id: 1, user_id: 1, user_name_en: 'Mona', user_name_ar: 'منى', role: 'cashier', branch_name_en: 'Main', work_date: '2026-11-27', check_in: '2026-11-27T09:00:00', check_out: '2026-11-27T17:00:00', hours: 8, open: false, shift_name: 'Morning', status: 'present' };
+    const attRes = new Response(JSON.stringify([row]), { status: 200, headers: { 'content-type': 'application/json', 'X-Total-Count': '1' } });
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/branches')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+      if (url.includes('/api/attendance')) return Promise.resolve(attRes.clone());
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    render(<AppProvider><EmployeesPage /></AppProvider>);
+    await screen.findByText('منى');
+    const txt = (document.body.textContent || '').replace(/[\u061C\u200E\u200F\u2066-\u2069]/g, '');
+    expect(txt).toContain('٢٧/١١/٢٠٢٦');
+    expect(txt).not.toContain('2026-11-27');
+  });
+});
+
 describe('EmployeesPage attendance paging', () => {
   beforeEach(() => localStorage.clear());
 

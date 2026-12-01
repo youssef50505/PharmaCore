@@ -604,7 +604,7 @@ export const EmployeesPage: React.FC = () => {
             {attendance.map((a) => (
               <tr key={a.id}>
                 <td className="px-4 py-2.5 font-semibold">{pick(a.user_name_en, a.user_name_ar)} <span className="text-slate-400 font-normal">{t(`role_${a.role}`)}</span></td>
-                <td className="px-4 py-2.5 whitespace-nowrap">{a.work_date}</td>
+                <td className="px-4 py-2.5 whitespace-nowrap">{formatDate(a.work_date, ar ? 'ar' : 'en')}</td>
                 <td className="px-4 py-2.5 font-mono whitespace-nowrap">{formatTime(a.check_in, lang)}</td>
                 <td className="px-4 py-2.5 font-mono whitespace-nowrap">{a.open ? (ar ? 'شغال الآن' : 'Working now') : formatTime(a.check_out, lang)}</td>
                 <td className="px-4 py-2.5 text-end font-bold whitespace-nowrap">{formatHoursMin(a.hours, lang)}</td>
