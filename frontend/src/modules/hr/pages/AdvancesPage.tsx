@@ -5,6 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { formatEGP, formatNum } from '@/shared/i18n/i18n';
 import { formatMonthKey } from '@/shared/i18n/dateFormat';
+import { parseMoney } from '@/shared/lib/countInput';
 import { localIsoDate } from '@/shared/i18n/localDate';
 
 interface Installment { id: number; period: string; amount: number; status: 'due' | 'paid' | 'skipped'; skip_reason: string }
@@ -63,9 +64,11 @@ export const AdvancesPage: React.FC = () => {
     }
   };
 
+  const amountN = parseMoney(String(form.amount)) ?? 0;  // Arabic-Indic digits and Arabic separators are fine
+  const installmentsN = parseMoney(String(form.installments)) ?? 0;
   const create = () =>
     act(
-      () => apiRequest('/api/advances', { method: 'POST', body: JSON.stringify({ user_id: Number(form.user_id), amount: Number(form.amount), installments: Number(form.installments), advance_date: form.advance_date, note: form.note }) })
+      () => apiRequest('/api/advances', { method: 'POST', body: JSON.stringify({ user_id: Number(form.user_id), amount: amountN, installments: installmentsN, advance_date: form.advance_date, note: form.note }) })
         .then(() => setForm({ ...form, amount: '', note: '' })),
       ar ? 'تم تسجيل السلفة' : 'Advance recorded',
     );
@@ -78,7 +81,7 @@ export const AdvancesPage: React.FC = () => {
     return act(() => apiRequest(`/api/advances/${a.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: '' }) }), ar ? 'تم إلغاء السلفة' : 'Advance cancelled');
   };
 
-  const valid = Number(form.user_id) > 0 && Number(form.amount) > 0 && Number(form.installments) >= 1;
+  const valid = Number(form.user_id) > 0 && amountN > 0 && amountN <= 10_000_000 && Number.isInteger(installmentsN) && installmentsN >= 1 && installmentsN <= 60;
   const name = (a: { user_name_ar: string; user_name_en: string }) => (ar ? a.user_name_ar : a.user_name_en);
 
   return (
@@ -96,10 +99,10 @@ export const AdvancesPage: React.FC = () => {
           </select>
         </label>
         <label className="text-xs text-slate-500">{ar ? 'المبلغ' : 'Amount'}
-          <input max={10000000} inputMode="decimal" aria-label={ar ? 'المبلغ' : 'Amount'} type="number" min={1} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+          <input dir="ltr" inputMode="decimal" aria-label={ar ? 'المبلغ' : 'Amount'} type="text" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </label>
         <label className="text-xs text-slate-500">{ar ? 'عدد الأقساط' : 'Installments'}
-          <input aria-label={ar ? 'عدد الأقساط' : 'Installments'} type="number" min={1} max={60} value={form.installments} onChange={(e) => setForm({ ...form, installments: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+          <input dir="ltr" inputMode="numeric" aria-label={ar ? 'عدد الأقساط' : 'Installments'} type="text" value={form.installments} onChange={(e) => setForm({ ...form, installments: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </label>
         <label className="text-xs text-slate-500">{ar ? 'التاريخ' : 'Date'}
           <input aria-label={ar ? 'التاريخ' : 'Date'} type="date" value={form.advance_date} onChange={(e) => setForm({ ...form, advance_date: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
