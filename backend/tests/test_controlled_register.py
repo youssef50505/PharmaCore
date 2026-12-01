@@ -86,6 +86,16 @@ class ControlledRegisterTests(_Base):
         self.assertIn(self.call("cashier", "POST", "/api/controlled/dispensing", self.body(sale, med)).status_code, (401, 403))
         self.assertIn(self.call("cashier", "GET", "/api/controlled/register").status_code, (401, 403))
 
+    def test_dispensing_normalizes_arabic_digit_id_and_refuses_blank_text(self):
+        med, sale = self.controlled_med("CTL-AR")
+        for field in ("prescription_no", "patient_name", "prescriber_name"):
+            r = self.call("pharmacist", "POST", "/api/controlled/dispensing", self.body(sale, med, **{field: "  "}))
+            self.assertEqual(r.status_code, 422, field)
+        r = self.call("pharmacist", "POST", "/api/controlled/dispensing", self.body(sale, med, patient_national_id="٢٩٠٠١٠١١٢٣٤٥٦٧"))
+        self.assertEqual(r.status_code, 200, r.text)
+        e = self.call("admin", "GET", f"/api/controlled/register?medicine_id={med}").json()["entries"][1]
+        self.assertEqual(e["patient_national_id"], NID)
+
     def test_register_ignores_medicines_that_are_not_controlled(self):
         plain, _ = self.controlled_med("CTL-NONE", cls="")
         r = self.call("admin", "GET", f"/api/controlled/register?medicine_id={plain}")
