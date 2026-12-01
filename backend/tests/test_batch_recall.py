@@ -159,6 +159,18 @@ class BatchRecallTests(_Base):
             db.close()
         self.assertIn("ix_sale_items_medicine_lower_batch", names)
 
+    def test_open_recall_unique_index_exists_after_migration(self):
+        db = SessionLocal()
+        try:
+            if db.bind.dialect.name == "sqlite":
+                rows = db.execute(text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='batch_recalls'"))
+            else:
+                rows = db.execute(text("SELECT indexname FROM pg_indexes WHERE tablename='batch_recalls'"))
+            names = {r[0] for r in rows}
+        finally:
+            db.close()
+        self.assertIn("ux_batch_recalls_open_lot", names)
+
     def test_recalled_batch_can_be_returned_to_the_supplier(self):
         med, ids, br, sup = self.lot("RC4")
         self.open_recall(med)

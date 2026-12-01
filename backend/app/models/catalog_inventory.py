@@ -172,6 +172,9 @@ class StockMovement(Base):
 class BatchRecall(Base):
     """A supplier or authority recall of one lot of one medicine. Opening it quarantines the lot in every branch."""
     __tablename__ = "batch_recalls"
+    # One open recall per lot, enforced at the database too: the app check cannot see a second worker's insert.
+    __table_args__ = (Index("ux_batch_recalls_open_lot", "medicine_id", text("lower(batch_number)"), unique=True,
+                            sqlite_where=text("status = 'open'"), postgresql_where=text("status = 'open'")),)
 
     id = Column(Integer, primary_key=True, index=True)
     medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False, index=True)
