@@ -6,7 +6,7 @@ with Retry-After (RFC 9110 section 15.6.4), which a client may retry for reads a
 """
 from typing import Optional
 
-from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError, TimeoutError as PoolTimeoutError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError, PendingRollbackError, TimeoutError as PoolTimeoutError
 
 RETRY_AFTER_SECONDS = 5
 
@@ -33,6 +33,10 @@ def is_database_unavailable(exc: BaseException) -> bool:
     """True when the error means the database server (or the connection pool) cannot serve right now."""
     for e in _chain(exc):
         if isinstance(e, PoolTimeoutError):
+            return True
+        if isinstance(e, PendingRollbackError) and "reconnect until invalid transaction" in str(e).lower():
+            # the connection was invalidated by a database restart earlier in this same request and the session was
+            # used again: the same outage seen a second time, not a bug (found by the PostgreSQL-restart drill)
             return True
         if isinstance(e, DBAPIError):
             if e.connection_invalidated:

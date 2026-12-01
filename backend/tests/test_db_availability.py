@@ -44,6 +44,16 @@ class ClassifierTests(unittest.TestCase):
         self.assertFalse(is_database_unavailable(_op_error("deadlock detected", "40P01")))
         self.assertFalse(is_database_unavailable(_op_error("could not serialize access", "40001")))
 
+    def test_session_reused_after_a_restart_invalidated_its_connection_is_an_outage(self):
+        from sqlalchemy.exc import PendingRollbackError
+        e = PendingRollbackError("Can't reconnect until invalid transaction is rolled back.  Please rollback() fully before proceeding")
+        self.assertTrue(is_database_unavailable(e))
+
+    def test_pending_rollback_after_a_failed_flush_is_still_a_bug(self):
+        from sqlalchemy.exc import PendingRollbackError
+        e = PendingRollbackError("This Session's transaction has been rolled back due to a previous exception during flush.")
+        self.assertFalse(is_database_unavailable(e))
+
     def test_programming_errors_are_not(self):
         self.assertFalse(is_database_unavailable(ValueError("boom")))
         self.assertFalse(is_database_unavailable(IntegrityError("INSERT", {}, psycopg2.IntegrityError("duplicate key"))))
