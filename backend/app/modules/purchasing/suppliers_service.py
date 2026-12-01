@@ -203,7 +203,9 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
         bal = D(sup.balance_due)
         applied = min(amount, bal) if bal > Decimal("0") else Decimal("0")
         batch.quantity -= payload.quantity
-        if batch.quantity == 0:
+        # 'returned' only when NOTHING sellable is left: an opened box's loose tablets stay with the
+        # pharmacy, and marking the batch returned would hide them from FEFO, sales and valuation
+        if batch.quantity == 0 and (batch.loose_units or 0) == 0:
             batch.status = "returned"
         seq_val = next_sequence_number(db, "credit_note", start_at=0)
         cn = SupplierCreditNote(
