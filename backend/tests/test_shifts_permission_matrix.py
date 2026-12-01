@@ -85,9 +85,9 @@ class ShiftPermissionMatrixTests(unittest.TestCase):
                 self.assertEqual("expected_cash" in body["shift"], role == OWNER, role)
                 self.assertEqual("figures" in body["shift"], role in SEES_FIGURES, role)
                 self.assertEqual("by_person" in body["shift"], role == OWNER, role)
-                # the drawer payments list is on the card for every role that can close a shift (all of them):
+                # the drawer payments list is on the card for every role that can close a shift (all but delivery):
                 # the person counting the drawer sees what left it, the amounts of a cash-out are not hidden
-                self.assertIn("cash_outs", body["shift"], role)
+                self.assertEqual("cash_outs" in body["shift"], role != "delivery", role)
 
     def test_drawer_payments_need_the_manage_drawer_permission(self):
         """TC-SH-052: a cash-out is refused to the selling roles and to delivery with a stable code."""
@@ -137,17 +137,20 @@ class ShiftPermissionMatrixTests(unittest.TestCase):
                 self.assertEqual(r.status_code, 200 if role == OWNER else 403, r.text)
 
     def test_every_role_that_works_a_shift_can_open_one(self):
-        """TC-SH-056: close_shift defaults to every role, so the open endpoint is reachable by all six.
+        """TC-SH-056: close_shift defaults to every drawer-working role, so five of the six can open a shift.
 
-        The delivery role has no shifts page in ROLE_PAGES but passes this gate: current behavior, flagged for the
-        owner to decide whether delivery should open a cash drawer at all.
+        The delivery role has no shifts page and no drawer: it gets 403 shift_open_forbidden (#383).
         """
         for role in ROLES:
             self.reset()
             with self.subTest(role=role):
                 r = self.call(role, "POST", "/api/shifts/open", {"branch_id": self.branch, "opening_cash": 0})
-                self.assertEqual(r.status_code, 200, f"{role}: {r.text}")
-                self.assertEqual(r.json()["status"], "open", role)
+                if role == "delivery":
+                    self.assertEqual(r.status_code, 403, f"{role}: {r.text}")
+                    self.assertEqual(r.json()["code"], "shift_open_forbidden", role)
+                else:
+                    self.assertEqual(r.status_code, 200, f"{role}: {r.text}")
+                    self.assertEqual(r.json()["status"], "open", role)
 
 
 if __name__ == "__main__":
