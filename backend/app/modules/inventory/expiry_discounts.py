@@ -6,13 +6,13 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.core import clock
 from app.core.permissions import can_see_cost
 from app.core.security import in_own_branch
 from app.models import Medicine, MedicineBatch, User
-from app.modules.inventory.stock_service import VELOCITY_DAYS, _daily_sales, batch_sell_price
+from app.modules.inventory.stock_service import VELOCITY_DAYS, _daily_sales
 from app.shared.services import D, money_float, money_round
 
 # (days left up to, discount % when most of the batch is at risk, discount % when some of it is)
@@ -31,43 +31,56 @@ def suggestions(db: Session, current_user: User, days: int, branch_id: Optional[
         branch_id = current_user.branch_id  # staff only see their own branch
     today = clock.today()
     cutoff = today + timedelta(days=days)
-    q = (
-        db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine))
-        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-        .filter(MedicineBatch.status == "active", MedicineBatch.quantity > 0, MedicineBatch.expiry_date > today,
-                Medicine.is_active == True)  # noqa: E712  (a deleted medicine is not offered a discount)
-    )
+    # Rows past the window never emit a suggestion, and because the walk is expiry-ascending they never
+    # change `ahead` for an in-window batch either - so the cutoff belongs in SQL. On a big inventory the
+    # unbounded scan loaded every live batch as an ORM object (~45k objects at 50k batches, ~1 s) per call.
+    flt = [
+        MedicineBatch.status == "active", MedicineBatch.quantity > 0,
+        MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= cutoff,
+        Medicine.is_active == True,  # noqa: E712  (a deleted medicine is not offered a discount)
+    ]
     if branch_id:
-        q = q.filter(MedicineBatch.branch_id == branch_id)
+        flt.append(MedicineBatch.branch_id == branch_id)
+    # only the columns the suggestion rows need, not whole ORM batches + medicines
+    q = (
+        db.query(
+            MedicineBatch.id, MedicineBatch.branch_id, MedicineBatch.medicine_id, MedicineBatch.batch_number,
+            MedicineBatch.expiry_date, MedicineBatch.quantity, MedicineBatch.purchase_price,
+            MedicineBatch.selling_price, Medicine.name_en, Medicine.name_ar, Medicine.selling_price,
+        )
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .filter(*flt)
+    )
     by_med: dict = {}
-    for b in q.order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc()).all():
-        by_med.setdefault(b.medicine_id, []).append(b)
+    for tup in q.order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc()).all():
+        by_med.setdefault(tup[2], []).append(tup)
     rate = _daily_sales(db, branch_id, today)
     show_cost = can_see_cost(current_user)
     rows = []
     for mid, batches in by_med.items():
         per_day = rate.get(mid, Decimal("0"))
         ahead = 0  # units that expire no later than this batch and are sold first (FEFO)
-        for b in batches:
-            days_left = (b.expiry_date - today).days
+        for (bid, br, _mid, bno, expiry, qty, purchase, batch_sell, med_en, med_ar, med_sell) in batches:
+            days_left = (expiry - today).days
             clearable = per_day * D(days_left)
-            overflow = D(ahead + b.quantity) - clearable
-            at_risk = int(max(Decimal("0"), min(D(b.quantity), overflow)).to_integral_value(rounding="ROUND_CEILING"))
-            ahead += b.quantity
-            if b.expiry_date > cutoff or at_risk <= 0:
+            overflow = D(ahead + qty) - clearable
+            at_risk = int(max(Decimal("0"), min(D(qty), overflow)).to_integral_value(rounding="ROUND_CEILING"))
+            ahead += qty
+            if at_risk <= 0:
                 continue
-            share = D(at_risk) / D(b.quantity)
-            price = D(batch_sell_price(b))
-            cost = D(b.purchase_price)
+            share = D(at_risk) / D(qty)
+            # the batch's own selling price, falling back to the medicine's default (batch_sell_price)
+            price = D(batch_sell if batch_sell is not None else (med_sell or 0))
+            cost = D(purchase)
             pct = _tier(days_left, share)
             if price > 0 and cost > 0:  # never suggest a price under cost
                 max_pct = int(((price - cost) / price * 100).to_integral_value(rounding="ROUND_FLOOR"))
                 pct = max(0, min(pct, max_pct))
             row = {
-                "batch_id": b.id, "branch_id": b.branch_id, "medicine_id": mid,
-                "medicine_name_en": b.medicine.name_en if b.medicine else "", "medicine_name_ar": b.medicine.name_ar if b.medicine else "",
-                "batch_number": b.batch_number, "expiry_date": b.expiry_date.isoformat(), "days_left": days_left,
-                "quantity": b.quantity, "avg_daily_sales": float(round(per_day, 2)), "sales_window_days": VELOCITY_DAYS,
+                "batch_id": bid, "branch_id": br, "medicine_id": mid,
+                "medicine_name_en": med_en or "", "medicine_name_ar": med_ar or "",
+                "batch_number": bno, "expiry_date": expiry.isoformat(), "days_left": days_left,
+                "quantity": qty, "avg_daily_sales": float(round(per_day, 2)), "sales_window_days": VELOCITY_DAYS,
                 "units_at_risk": at_risk, "selling_price": money_float(price),
                 "suggested_discount_pct": pct, "suggested_price": money_float(money_round(price * (Decimal(100) - pct) / 100)),
             }
