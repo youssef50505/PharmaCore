@@ -272,7 +272,16 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 raise ApiError(400, "medicine_not_in_sale", "This medicine is not on that sale.")
             if mid not in controlled_meds:
                 raise ApiError(400, "medicine_not_controlled", "This medicine is not marked as a controlled drug.")
-        for item in payload.items:
+        # Lock medicines in a canonical order (medicine_id, then unit): FEFO allocation takes a row lock on
+        # every batch of each medicine it touches, and on the LAN server several workers run sales for one
+        # branch in parallel. Two invoices listing the same medicines in different line orders would lock
+        # the same batch rows in opposite order and deadlock on PostgreSQL. Invoice lines keep the payload
+        # order; only the locking order is canonical.
+        prepared: dict = {}
+        alloc_order = sorted(range(len(payload.items)),
+                             key=lambda i: (payload.items[i].medicine_id, (payload.items[i].unit or "box").lower()))
+        for idx in alloc_order:
+            item = payload.items[idx]
             med = active_meds.get(item.medicine_id)
             if not med:
                 raise ApiError(404, "medicine_not_found", f"Medicine #{item.medicine_id} not found.")
@@ -303,7 +312,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             gross_subtotal += line_gross
             total_item_discounts += item_disc
             net_subtotal += (line_gross - item_disc)
-            prepared_allocations.append((med, item, allocs, item_disc, unit, line_gross))
+            prepared[idx] = (med, item, allocs, item_disc, unit, line_gross)
+        prepared_allocations = [prepared[i] for i in range(len(payload.items))]
 
         loyalty_discount = Decimal("0")
         customer = None
