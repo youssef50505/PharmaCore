@@ -79,6 +79,35 @@ class OwnerDigestTests(unittest.TestCase):
         after = self.c.get("/api/kpi/owner-digest", headers=self.h["admin"]).json()["low_stock_count"]
         self.assertEqual(after - before, 2)
 
+    def test_low_stock_counts_loose_tablets(self):
+        """Loose tablets count toward the minimum, like the alert and the dashboard card: a medicine kept
+        only in opened boxes (whole-box quantity 0) is not low when its loose tablets cover min_stock."""
+        from datetime import timedelta
+        from app.models import Medicine, MedicineBatch
+        before = self.c.get("/api/kpi/owner-digest", headers=self.h["admin"]).json()["low_stock_count"]
+        db = SessionLocal()
+        try:
+            def med100(tag):
+                # 10 strips x 10 tablets = 100 tablets per box; min_stock 2 boxes = 200 tablets
+                m = Medicine(name_en=tag, name_ar=tag, barcode="LSL" + tag, purchase_price=1, selling_price=2,
+                             min_stock=2, is_active=True, strips_per_box=10, tablets_per_strip=10)
+                db.add(m)
+                db.flush()
+                return m
+
+            def opened_box(m, loose):
+                db.add(MedicineBatch(medicine_id=m.id, branch_id=1, batch_number="b" + m.barcode, quantity=0,
+                                     loose_units=loose, initial_quantity=1, purchase_price=1, status="active",
+                                     expiry_date=clock.today() + timedelta(days=200)))
+
+            opened_box(med100("looseplenty"), 300)   # 300 tablets > 200: stocked, even with no whole box
+            opened_box(med100("loosescarce"), 150)   # 150 tablets <= 200: low
+            db.commit()
+        finally:
+            db.close()
+        after = self.c.get("/api/kpi/owner-digest", headers=self.h["admin"]).json()["low_stock_count"]
+        self.assertEqual(after - before, 1)
+
     def test_weekly_period_and_branch_filter(self):
         r = self.c.get("/api/kpi/owner-digest?period=weekly&branch_id=1", headers=self.h["admin"])
         self.assertEqual(r.status_code, 200)

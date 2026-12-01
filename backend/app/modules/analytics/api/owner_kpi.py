@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -100,13 +100,18 @@ def owner_kpi(
 
 
 def _low_stock_count(db: Session, branch_id: Optional[int], today) -> int:
-    """Medicines at or below their minimum stock (same rule as the low-stock alert)."""
-    # One joined query on (id, min_stock) pairs: no Medicine objects and no 50k-item IN list.
-    # A medicine with sellable stock of zero (active, unexpired batches all empty) is low too: it matches the
-    # low-stock alert and the dashboard card. Expired batches are not stock, so a medicine left with only expired
-    # batches does not count (the digest reports those separately).
+    """Medicines at or below their minimum stock (same rule as the low-stock alert and the dashboard card)."""
+    # One joined query on (branch, medicine) pairs: no Medicine objects and no 50k-item IN list.
+    # Stock is whole boxes PLUS loose tablets in tablets on both sides, like the alert and the card: a medicine
+    # kept only in opened boxes (quantity 0, loose tablets on hand) is not low when the tablets cover min_stock.
+    # A medicine with sellable stock of zero (active, unexpired batches all empty) is low too. Expired batches
+    # are not stock, so a medicine left with only expired batches does not count (the digest reports those
+    # separately).
+    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
+        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+    avail = func.coalesce(func.sum(MedicineBatch.quantity * tpb + MedicineBatch.loose_units), 0)
     q = (
-        db.query(MedicineBatch.branch_id, MedicineBatch.medicine_id, func.sum(MedicineBatch.quantity), Medicine.min_stock)
+        db.query(MedicineBatch.branch_id, Medicine.id)
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
         .filter(
             Medicine.is_active == True,  # noqa: E712
@@ -116,11 +121,10 @@ def _low_stock_count(db: Session, branch_id: Optional[int], today) -> int:
     )
     if branch_id:
         q = q.filter(MedicineBatch.branch_id == branch_id)
-    # HAVING does the comparison inside the database: no per-row Python at 200k batch rows
-    grouped = q.group_by(MedicineBatch.branch_id, MedicineBatch.medicine_id, Medicine.min_stock).having(
-        func.sum(MedicineBatch.quantity) <= Medicine.min_stock
-    )
-    return int(db.query(func.count()).select_from(grouped.with_entities(MedicineBatch.medicine_id).subquery()).scalar() or 0)
+    # HAVING does the comparison inside the database: no per-row Python at 200k batch rows. Grouping by the
+    # Medicine primary key keeps min_stock / strips_per_box / tablets_per_strip usable in HAVING on Postgres.
+    grouped = q.group_by(MedicineBatch.branch_id, Medicine.id).having(avail <= Medicine.min_stock * tpb)
+    return int(db.query(func.count()).select_from(grouped.with_entities(MedicineBatch.branch_id, Medicine.id).subquery()).scalar() or 0)
 
 
 def _expiry_counts(db: Session, branch_id: Optional[int], today, near_days: int) -> dict:
