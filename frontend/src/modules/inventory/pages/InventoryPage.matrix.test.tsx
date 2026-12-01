@@ -108,7 +108,7 @@ describe('Inventory page — batch stock tab', () => {
     const row = (await screen.findByText('Med 1')).closest('tr') as HTMLElement;
     expect(row).toHaveTextContent('B1');
     expect(row).toHaveTextContent('Main');
-    expect(row).toHaveTextContent('2027-01-01');
+    expect(row).toHaveTextContent('01/01/2027');
     expect(row).toHaveTextContent('30d');
     expect(row).toHaveTextContent('10');
     expect(row).toHaveTextContent('active');
@@ -184,7 +184,7 @@ describe('Inventory page — reorder, movements', () => {
     const minus = screen.getByText('-2').closest('tr') as HTMLElement;
     expect(plus).toHaveTextContent('shelf fix');
     expect(minus).toHaveTextContent('crushed');
-    expect(minus).toHaveTextContent('damage');
+    expect(minus).toHaveTextContent('Damaged write-off');
   });
 });
 

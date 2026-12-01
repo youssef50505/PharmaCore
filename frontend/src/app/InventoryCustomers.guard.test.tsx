@@ -37,7 +37,7 @@ describe('Inventory writes', () => {
     const form = (await waitFor(() => { const f = document.querySelector('form'); expect(f).toBeTruthy(); return f; })) as HTMLFormElement;
     const sel = form.querySelector('select') as HTMLSelectElement;
     fireEvent.change(sel, { target: { value: '3' } });
-    fireEvent.change(form.querySelector('input[required]:not([type=number])') as HTMLInputElement, { target: { value: 'audit' } });
+    fireEvent.change(Array.from(form.querySelectorAll('input[required]')).pop() as HTMLInputElement, { target: { value: 'audit' } });
     fireEvent.submit(form);
     fireEvent.submit(form);
     await new Promise((r) => setTimeout(r, 120));

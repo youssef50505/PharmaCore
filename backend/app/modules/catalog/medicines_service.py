@@ -2,6 +2,7 @@
 import base64
 import csv
 import io
+import re
 import math
 from datetime import timedelta
 from typing import Optional
@@ -155,7 +156,9 @@ def lookup_medicine_by_barcode(db: Session, current_user: User, barcode: str, br
         db.query(Medicine)
         .options(joinedload(Medicine.batches).joinedload(MedicineBatch.branch))
         # Scanners send ASCII digits; a typed or pasted barcode may carry Arabic-Indic digits.
-        .filter(Medicine.barcode == normalize_digits(barcode).strip())
+        # Inactive rows stay hidden, same as the medicines list and the parse-gs1 matcher: a scan
+        # must not surface a medicine the catalogue has retired.
+        .filter(Medicine.barcode == normalize_digits(barcode).strip(), Medicine.is_active == True)  # noqa: E712
         .first()
     )
     if not med:
@@ -266,6 +269,9 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes) -
             raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.") from exc
         if not (math.isfinite(p_price) and math.isfinite(s_price)):
             raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.")
+        if not re.fullmatch(r"[\x21-\x7e]+", barcode):
+            # same rule as the create/update schema: a scanner types visible ASCII only
+            raise ApiError(400, "csv_numeric_invalid", f"Barcode in CSV row {idx} has spaces or non-ASCII characters.")
         if m_stock > MAX_UNITS or len(barcode) > 80 or len(name_en) > 160:
             raise ApiError(400, "csv_numeric_invalid", f"Value out of range in CSV row {idx} (stock above {MAX_UNITS}, barcode over 80 or name over 160 characters).")
         if p_price < 0 or s_price < 0 or m_stock < 0:
@@ -319,6 +325,24 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes) -
     return {"created": created, "updated": updated, "reactivated": reactivated}
 
 
+GTIN_LENGTHS = (8, 12, 13, 14)
+
+
+def _barcode_taken(db: Session, barcode: str, exclude_id: Optional[int] = None) -> bool:
+    """True when another medicine already answers to this barcode. A numeric 8/12/13/14-digit code is the same
+    GTIN as its zero-padded or unpadded forms (EAN-13 6221001999008 is GTIN-14 06221001999008), so those count
+    as one barcode: otherwise a GS1 scan and a plain scan can bill different products. Other barcodes compare
+    as exact strings."""
+    forms = {barcode}
+    if barcode.isascii() and barcode.isdigit() and len(barcode) in GTIN_LENGTHS:
+        core = barcode.lstrip("0")
+        forms |= {core.zfill(n) for n in GTIN_LENGTHS if len(core) <= n}
+    q = db.query(Medicine.id).filter(Medicine.barcode.in_(sorted(forms)))
+    if exclude_id is not None:
+        q = q.filter(Medicine.id != exclude_id)
+    return q.first() is not None
+
+
 MEDICINES_WRITE_LOCK_KEY = 0x4D454449  # "MEDI": serializes medicine and batch creation across workers
 
 
@@ -330,7 +354,7 @@ def create_medicine(db: Session, current_user: User, payload: MedicineCreate) ->
 def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCreate) -> dict:
     # Store barcodes as ASCII digits: scanners send ASCII, so an Arabic-Indic barcode would never scan.
     barcode = normalize_digits(payload.barcode).strip()
-    if db.query(Medicine).filter(Medicine.barcode == barcode).first():
+    if _barcode_taken(db, barcode):
         raise ApiError(400, "medicine_barcode_taken", "A medicine with this barcode already exists.")
     if payload.manufacture_date and payload.expiry_date and payload.expiry_date <= payload.manufacture_date:
         raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
@@ -417,17 +441,16 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         update_data = payload.model_dump(exclude_unset=True)
         if "barcode" in update_data:
             update_data["barcode"] = normalize_digits(update_data["barcode"]).strip()
-            existing = db.query(Medicine).filter(
-                Medicine.barcode == update_data["barcode"],
-                Medicine.id != medicine_id,
-            ).first()
-            if existing:
+            if _barcode_taken(db, update_data["barcode"], exclude_id=medicine_id):
                 raise ApiError(400, "medicine_barcode_taken", "Another medicine already uses this barcode.")
         price_changes = [
             f"{field}: {getattr(med, field, None)} -> {update_data[field]}"
             for field in ("selling_price", "purchase_price")
             if field in update_data and D(getattr(med, field, None)) != money_round(D(update_data[field]))
         ]
+        class_change = None
+        if "controlled_class" in update_data and (med.controlled_class or "") != (update_data["controlled_class"] or ""):
+            class_change = f"{med.controlled_class or 'none'} -> {update_data['controlled_class'] or 'none'}"
         for key, value in update_data.items():
             setattr(med, key, money_float(D(value)) if key in ("purchase_price", "selling_price") else value)
         if price_changes:
@@ -435,6 +458,9 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
                 db, "MEDICINE_PRICE_CHANGED", "medicine", str(med.id),
                 f"{med.name_en}: " + "; ".join(price_changes), user=current_user, severity="warning",
             )
+        if class_change:
+            # un-flagging a medicine drops it from the controlled register, so the change is a warning in the audit log
+            log_audit(db, "CONTROLLED_CLASS_CHANGED", "medicine", str(med.id), f"{med.name_en}: {class_change}", user=current_user, severity="warning")
         log_audit(db, "MEDICINE_UPDATED", "medicine", str(med.id), f"Updated fields: {', '.join(update_data.keys())}", user=current_user)
         db.commit()
         db.refresh(med)

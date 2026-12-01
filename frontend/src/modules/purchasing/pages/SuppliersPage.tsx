@@ -9,6 +9,13 @@ import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
 
+const PAY_METHOD_LABEL: Record<string, [string, string]> = {
+  bank_transfer: ['Bank Transfer', 'تحويل بنكي'],
+  cash: ['Cash', 'نقدي'],
+  cheque: ['Cheque', 'شيك'],
+  instapay: ['InstaPay', 'إنستاباي'],
+};
+
 const PO_STATUS_AR: Record<string, string> = { pending: 'معلق', ordered: 'مطلوب', partial: 'استلام جزئي', received: 'مستلم', cancelled: 'ملغي' };
 
 export const SuppliersPage: React.FC = () => {
@@ -34,12 +41,13 @@ export const SuppliersPage: React.FC = () => {
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
   const [payForm, setPayForm] = useState({ amount: 1000, payment_method: 'bank_transfer', reference_no: '', notes: '' });
-  const [poForm, setPoForm] = useState({
+  const blankPoForm = {
     supplier_id: '',
-    branch_id: selectedBranchId || branches[0]?.id || 1,
+    branch_id: (selectedBranchId || branches[0]?.id || 1) as number,
     notes: '',
     items: [{ medicine_id: '', quantity_ordered: 20, unit_cost: 50 }],
-  });
+  };
+  const [poForm, setPoForm] = useState(blankPoForm);
   const [receiveLines, setReceiveLines] = useState<any[]>([]);
   const [receiveScan, setReceiveScan] = useState('');
   const [receiveScanFeedback, setReceiveScanFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -239,15 +247,18 @@ export const SuppliersPage: React.FC = () => {
     setReceivePO(po);
     setReceiveScan('');
     setReceiveScanFeedback(null);
+    // only what is still outstanding: a partly received order must not offer the full ordered quantity again
+    const remainingOf = (it: any): number =>
+      Math.max(0, Number(it.quantity_remaining ?? (Number(it.quantity_ordered) - Number(it.quantity_received || 0))));
     setReceiveLines(
-      po.items.map((it: any) => {
+      po.items.filter((it: any) => remainingOf(it) > 0).map((it: any) => {
         const med = medicines.find((m) => m.id === it.medicine_id);
         return {
           item_id: it.id,
           medicine_id: it.medicine_id,
           barcode: String(it.barcode || med?.barcode || '').trim(),
           name: pick(it.medicine_name_en, it.medicine_name_ar),
-          quantity_received: it.quantity_ordered,
+          quantity_received: remainingOf(it),
           batch_number: `B${new Date().getFullYear()}-${it.medicine_id}${Math.floor(10 + Math.random() * 89)}`,
           // left empty on purpose: the date printed on the pack must be typed or scanned via GS1, never guessed
           expiry_date: '',
@@ -370,7 +381,7 @@ export const SuppliersPage: React.FC = () => {
             {lang === 'ar' ? 'الموردون النشطون' : 'Active Suppliers'}
           </div>
           <div className="text-xl xl:text-2xl font-extrabold text-teal-700 mt-1 tabular-nums">
-            {formatNum(suppliers.length, lang)}
+            {formatNum(suppliers.filter((s) => s.is_active !== false).length, lang)}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
             {lang === 'ar' ? `${formatNum(ordersTotal, lang)} أمر شراء مسجل` : `${formatNum(ordersTotal, lang)} total orders`}
@@ -422,7 +433,7 @@ export const SuppliersPage: React.FC = () => {
           <button
             onClick={() => {
               setPoForm({
-                ...poForm,
+                ...blankPoForm,
                 branch_id: selectedBranchId || branches.find((b) => b.is_main)?.id || branches[0]?.id || 1,
               });
               setPoModal(true);
@@ -437,6 +448,11 @@ export const SuppliersPage: React.FC = () => {
 
       {tab === 'orders' ? (
         <div className="space-y-3">
+          {orders.length === 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-400">
+              {lang === 'ar' ? 'لا توجد أوامر شراء بعد' : 'No purchase orders yet'}
+            </div>
+          )}
           {orders.map((po) => (
             <div key={po.id} className="bg-white rounded-2xl border border-slate-200 p-5">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
@@ -544,7 +560,7 @@ export const SuppliersPage: React.FC = () => {
                   <div className="text-sm font-extrabold text-slate-900">{money(e.balance_due)}</div>
                   {e.overdue_total > 0 && (
                     <div className="text-[11px] font-bold text-rose-600">
-                      {lang === 'ar' ? 'متأخر' : 'Overdue'}: {money(e.overdue_total)} ({e.max_days_overdue} {lang === 'ar' ? 'يوم' : 'days'})
+                      {lang === 'ar' ? 'متأخر' : 'Overdue'}: {money(e.overdue_total)} ({formatNum(e.max_days_overdue, lang)} {lang === 'ar' ? 'يوم' : 'days'})
                     </div>
                   )}
                 </div>
@@ -568,7 +584,7 @@ export const SuppliersPage: React.FC = () => {
                     <div key={p.po_number} className="flex flex-wrap justify-between gap-2 p-2.5 rounded-xl bg-rose-50/60 text-xs">
                       <span className="font-mono font-bold text-teal-700">{p.po_number}</span>
                       <span className="text-slate-500">{lang === 'ar' ? 'استحقاق' : 'Due'}: {p.due_date}</span>
-                      <span className="font-bold text-rose-600">{p.days_overdue} {lang === 'ar' ? 'يوم تأخير' : 'days overdue'}</span>
+                      <span className="font-bold text-rose-600">{formatNum(p.days_overdue, lang)} {lang === 'ar' ? 'يوم تأخير' : 'days overdue'}</span>
                       <span className="font-bold">{money(p.outstanding)}</span>
                     </div>
                   ))}
@@ -579,6 +595,11 @@ export const SuppliersPage: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {suppliers.length === 0 && (
+            <div className="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-400">
+              {lang === 'ar' ? 'لا يوجد موردون بعد' : 'No suppliers yet'}
+            </div>
+          )}
           {suppliers.map((s) => (
             <div key={s.id} className={`bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-3 ${s.is_active === false ? 'opacity-60' : ''}`}>
               <div>
@@ -667,7 +688,7 @@ export const SuppliersPage: React.FC = () => {
             </div>
             <form onSubmit={handleSaveSupplier} className="grid grid-cols-2 gap-3 text-sm">
               <input aria-label={lang === 'ar' ? 'الاسم بالإنجليزية' : 'English Name'} required placeholder={lang === 'ar' ? 'الاسم بالإنجليزية *' : 'English Name *'} value={supForm.name_en} onChange={(e) => setSupForm({ ...supForm, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input aria-label="الاسم بالعربية" required placeholder="الاسم بالعربية *" value={supForm.name_ar} onChange={(e) => setSupForm({ ...supForm, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={lang === 'ar' ? 'الاسم بالعربية' : 'Arabic Name'} required placeholder={lang === 'ar' ? 'الاسم بالعربية *' : 'Arabic Name *'} value={supForm.name_ar} onChange={(e) => setSupForm({ ...supForm, name_ar: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input aria-label={lang === 'ar' ? 'جهة الاتصال' : 'Contact Person'} placeholder={lang === 'ar' ? 'جهة الاتصال' : 'Contact Person'} value={supForm.contact_person} onChange={(e) => setSupForm({ ...supForm, contact_person: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input aria-label={lang === 'ar' ? 'التليفون' : 'Phone'} placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={supForm.phone} onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input aria-label={lang === 'ar' ? 'البريد الإلكتروني' : 'Email'} placeholder={lang === 'ar' ? 'البريد الإلكتروني' : 'Email'} value={supForm.email} onChange={(e) => setSupForm({ ...supForm, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
@@ -914,7 +935,7 @@ export const SuppliersPage: React.FC = () => {
               {statement.payments.map((p: any) => (
                 <div key={p.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-xs">
                   <span className="text-slate-500">{p.paid_at ? p.paid_at.slice(0, 10) : ''}</span>
-                  <span className="uppercase">{p.payment_method}</span>
+                  <span>{PAY_METHOD_LABEL[p.payment_method] ? PAY_METHOD_LABEL[p.payment_method][lang === 'ar' ? 1 : 0] : p.payment_method}</span>
                   <span className="font-mono">{p.reference_no}</span>
                   <span className="font-bold text-emerald-700">{money(p.amount)}</span>
                 </div>

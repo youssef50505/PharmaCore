@@ -25,10 +25,14 @@ from app.models import Medicine, MedicineBatch, Sale, SequenceCounter, SystemSet
 TWOPLACES = Decimal("0.01")
 
 
+MAX_TERMS_DAYS = 3650  # ten years: far beyond any real term, and a due date that always fits in a date
+
+
 def payment_terms_days(terms: str) -> int:
-    """'Net 30' -> 30, 'Net 45' -> 45, 'Cash on Delivery' -> 0 (due on receipt)."""
+    """'Net 30' -> 30, 'Net 45' -> 45, 'Cash on Delivery' -> 0 (due on receipt).
+    A typo with a huge number is capped, so the payables aging never fails on a date overflow."""
     m = re.search(r"(\d+)", terms or "")
-    return int(m.group(1)) if m else 0
+    return min(int(m.group(1)), MAX_TERMS_DAYS) if m else 0
 
 
 def D(val) -> Decimal:

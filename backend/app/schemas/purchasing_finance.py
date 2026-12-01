@@ -20,6 +20,7 @@ class SupplierCreate(_Base):
     payment_terms: str = Field(default="Net 30", max_length=80)
 
     _trim = field_validator("name_en", "name_ar", mode="after")(_strip_required)
+    _phone = field_validator("phone", mode="after")(_check_phone)
 
 
 class SupplierUpdate(_Base):
@@ -32,10 +33,20 @@ class SupplierUpdate(_Base):
     tax_id: Optional[str] = Field(default=None, max_length=60)
     payment_terms: Optional[str] = Field(default=None, max_length=80)
 
+    @field_validator("*", mode="before")
+    @classmethod
+    def _no_null(cls, v):
+        # every supplier column is NOT NULL or reads back as text: an explicit null is a 422, not a 409/NULL row
+        if v is None:
+            raise ValueError("null is not allowed; leave the field out to keep it")
+        return v
+
     @field_validator("name_en", "name_ar", mode="after")
     @classmethod
     def _trim_names(cls, v):
         return None if v is None else _strip_required(cls, v)
+
+    _phone = field_validator("phone", mode="after")(_check_phone)
 
 
 class PurchaseOrderItemIn(_Base):
@@ -72,15 +83,23 @@ class SupplierReturnIn(_Base):
     quantity: int = Field(gt=0, le=MAX_QUANTITY)
     reason: str = Field(min_length=1, max_length=255)
 
+    _trim = field_validator("reason", mode="after")(_strip_required)  # spaces only is as empty as no reason
+
 
 class SupplierPaymentIn(_Base):
     supplier_id: int
     purchase_order_id: Optional[int] = None
     amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
-    payment_method: str = "bank_transfer"
+    payment_method: str = Field(default="bank_transfer", max_length=40)
     reference_no: str = ""
     notes: str = ""
     branch_id: Optional[int] = None  # which branch's drawer a cash payment comes out of; default: the payer's branch
+
+    @field_validator("payment_method", mode="after")
+    @classmethod
+    def _normalize_method(cls, v):
+        # "CASH" or " cash " must still be cash: the drawer and the ledger compare against the exact lowercase value
+        return v.strip().lower() or "bank_transfer"
 
 
 class ExpenseCreate(_Base):
@@ -98,7 +117,7 @@ class ExpenseCreate(_Base):
 
 class SupplierPriceIn(_Base):
     medicine_id: int
-    unit_price: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
+    unit_price: float = Field(ge=0.005, le=MAX_MONEY, allow_inf_nan=False)  # below half a piastre it would store as 0.00, the "cheapest" quote
     lead_days: int = Field(default=0, ge=0, le=365)
     min_order_qty: int = Field(default=1, ge=1, le=1000000)
 

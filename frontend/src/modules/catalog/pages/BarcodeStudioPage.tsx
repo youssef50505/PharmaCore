@@ -180,7 +180,7 @@ export const BarcodeStudioPage: React.FC = () => {
                   </div>
                   <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 text-[10px] font-bold text-slate-700 pt-0.5">
                     <span className="whitespace-nowrap">{money(selected.selling_price)}</span>
-                    <span className="whitespace-nowrap">{lang === 'ar' ? 'الصلاحية' : 'Exp'}: {selected.nearest_expiry?.slice(2, 7) || '-'}</span>
+                    <span className="whitespace-nowrap">{lang === 'ar' ? 'الصلاحية' : 'Exp'}: {selected.nearest_expiry ? formatDate(selected.nearest_expiry, lang) : '-'}</span>
                   </div>
                 </div>
               ))}

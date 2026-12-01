@@ -51,4 +51,26 @@ describe('SuppliersPage receiving a purchase order', () => {
     expect(screen.getByLabelText('Expiry date')).toHaveValue('');
     expect(screen.getByText(/scanned pack is expired/i)).toBeInTheDocument();
   });
+
+  it('offers only the outstanding quantity for a partly received order and skips fully received lines', async () => {
+    const partial = {
+      ...PO,
+      status: 'partial',
+      items: [
+        { id: 11, medicine_id: 3, medicine_name_en: 'Panadol', medicine_name_ar: 'بنادول', quantity_ordered: 10, quantity_received: 4, quantity_remaining: 6, unit_cost: 10 },
+        { id: 12, medicine_id: 4, medicine_name_en: 'Augmentin', medicine_name_ar: 'أوجمنتين', quantity_ordered: 5, quantity_received: 5, quantity_remaining: 0, unit_cost: 20 },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/purchases')) return Promise.resolve(json(200, [partial]));
+      return Promise.resolve(json(200, []));
+    }));
+    const user = userEvent.setup();
+    render(<AppProvider><SuppliersPage /></AppProvider>);
+    await user.click(await screen.findByRole('button', { name: /receive/i }));
+    const qty = await screen.findAllByLabelText('Quantity received');
+    expect(qty).toHaveLength(1);
+    expect(qty[0]).toHaveValue(6);
+  });
 });

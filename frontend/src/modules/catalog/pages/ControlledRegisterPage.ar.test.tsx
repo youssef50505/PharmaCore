@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
+import * as api from '@/shared/api/api';
 import { ControlledRegisterPage } from '@/modules/catalog/pages/ControlledRegisterPage';
 import { json } from '@/test/helpers';
 
@@ -65,10 +66,10 @@ describe('ControlledRegisterPage (Arabic)', () => {
     const { calls } = setup(() => json(200, { total: 250, entries: ENTRIES }));
     await screen.findByText('RX-77');
     await userEvent.click(screen.getByRole('button', { name: 'التالي' }));
-    await screen.findByText(/101-200 \/ 250/);
+    await screen.findByText(/١٠١-٢٠٠ \/ ٢٥٠/);
     expect(calls.some((c) => c.includes('offset=100'))).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: 'السابق' }));
-    await screen.findByText(/1-100 \/ 250/);
+    await screen.findByText(/١-١٠٠ \/ ٢٥٠/);
   });
 
   it('shows the reversed-range warning in Arabic without calling the server again', async () => {
@@ -77,6 +78,31 @@ describe('ControlledRegisterPage (Arabic)', () => {
     const n = calls.length;
     fireEvent.change(screen.getByLabelText('إلى'), { target: { value: '2000-01-01' } });
     expect(await screen.findByText('تاريخ البداية بعد تاريخ النهاية.')).toBeInTheDocument();
+    expect(calls.length).toBe(n);
+  });
+
+  it('exports the register in Arabic with the current filters', async () => {
+    const dl = vi.spyOn(api, 'apiDownload').mockResolvedValue();
+    try {
+      setup(() => json(200, { total: 3, entries: ENTRIES }));
+      await screen.findByText('RX-77');
+      await userEvent.click(screen.getByRole('button', { name: 'تصدير CSV' }));
+      expect(dl).toHaveBeenCalledTimes(1);
+      const [path] = dl.mock.calls[0];
+      expect(path).toContain('/api/controlled/register/export?');
+      expect(path).toContain('lang=ar');
+      expect(path).not.toContain('missing_only=true');
+    } finally {
+      dl.mockRestore();
+    }
+  });
+
+  it('warns in Arabic when the period is longer than two years', async () => {
+    const { calls } = setup(() => json(200, { total: 0, entries: [] }));
+    await screen.findByText('مفيش حركات مواد خاضعة للرقابة في الفترة دي.');
+    const n = calls.length;
+    fireEvent.change(screen.getByLabelText('من'), { target: { value: '2020-01-01' } });
+    expect(await screen.findByText('الفترة طويلة جدا: سنتين كحد أقصى.')).toBeInTheDocument();
     expect(calls.length).toBe(n);
   });
 

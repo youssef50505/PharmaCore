@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 from typing import Optional
-from sqlalchemy import func
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload
 from app.modules.pos.shift_lifecycle import open_drawer_or_none
 from app.core import clock
@@ -42,19 +42,40 @@ def row_with_etag(obj, etag: str) -> dict:
     return row
 
 
+def _lookup(db: Session, model, ids) -> dict:
+    """id -> row for the given ids in chunked IN queries (replaces one query per row)."""
+    ids = [i for i in ids if i]
+    out = {}
+    for i in range(0, len(ids), 500):
+        for row in db.query(model).filter(model.id.in_(ids[i:i + 500])).all():
+            out[row.id] = row
+    return out
+
+
 def list_suppliers(include_inactive: bool, db: Session, current_user: User):
     q = db.query(Supplier)
     if not (include_inactive and has_role(current_user, "admin", "inventory_manager")):
         q = q.filter(Supplier.is_active == True)
     suppliers = q.order_by(Supplier.name_en.asc()).all()
+    # PO count and total purchased come from one grouped query, not two queries per supplier
+    ids = [s.id for s in suppliers]
+    po_stats = {}
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        for sid, cnt, tot in (
+            db.query(
+                PurchaseOrder.supplier_id,
+                func.count(PurchaseOrder.id),
+                func.coalesce(func.sum(case((PurchaseOrder.status != "cancelled", PurchaseOrder.total_amount), else_=0)), 0),
+            )
+            .filter(PurchaseOrder.supplier_id.in_(chunk))
+            .group_by(PurchaseOrder.supplier_id)
+            .all()
+        ):
+            po_stats[sid] = (cnt or 0, tot)
     out = []
     for s in suppliers:
-        po_count = db.query(func.count(PurchaseOrder.id)).filter(PurchaseOrder.supplier_id == s.id).scalar() or 0
-        total_purchased = (
-            db.query(func.coalesce(func.sum(PurchaseOrder.total_amount), 0.0))
-            .filter(PurchaseOrder.supplier_id == s.id, PurchaseOrder.status != "cancelled")
-            .scalar()
-        )
+        po_count, total_purchased = po_stats.get(s.id, (0, 0))
         out.append(
             {
                 "id": s.id,
@@ -83,7 +104,7 @@ def create_supplier(payload: SupplierCreate, db: Session, current_user: User):
     log_audit(db, "SUPPLIER_CREATED", "supplier", str(sup.id), f"Added supplier {sup.name_en}", user=current_user)
     db.commit()
     db.refresh(sup)
-    return sup
+    return row_with_etag(sup, supplier_etag(sup))  # same shape as the update response and the list rows
 
 
 def update_supplier(supplier_id: int, payload: SupplierUpdate, db: Session, current_user: User, if_match: Optional[str]):
@@ -140,10 +161,12 @@ def list_supplier_payments(supplier_id: int, db: Session, current_user: User):
         .order_by(SupplierPayment.paid_at.desc())
         .all()
     )
+    po_numbers = _lookup(db, PurchaseOrder, {p.purchase_order_id for p in pays})
+    payers = _lookup(db, User, {p.paid_by for p in pays})
     out = []
     for p in pays:
-        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == p.purchase_order_id).first() if p.purchase_order_id else None
-        payer = db.query(User).filter(User.id == p.paid_by).first() if p.paid_by else None
+        po = po_numbers.get(p.purchase_order_id)
+        payer = payers.get(p.paid_by)
         out.append(
             {
                 "id": p.id,
@@ -162,10 +185,12 @@ def list_supplier_payments(supplier_id: int, db: Session, current_user: User):
 
 def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session, current_user: User):
     with WRITE_LOCK:
-        sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+        # row locks (not only the process-local WRITE_LOCK): two workers returning the same lot, or a return racing a
+        # receipt/payment on the same supplier, must not both pass the quantity check or lose a balance update
+        sup = db.query(Supplier).filter(Supplier.id == supplier_id).with_for_update().first()
         if not sup:
             raise ApiError(404, "supplier_not_found", "Supplier not found.")
-        batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).first()
+        batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).with_for_update().first()
         if not batch:
             raise ApiError(404, "batch_not_found", "Batch not found.")
         if batch.supplier_id != sup.id:
@@ -264,9 +289,10 @@ def list_credit_notes(supplier_id: int, db: Session, current_user: User):
         .order_by(SupplierCreditNote.created_at.desc(), SupplierCreditNote.id.desc())
         .all()
     )
+    meds = _lookup(db, Medicine, {n.medicine_id for n in notes})
     out = []
     for n in notes:
-        med = db.query(Medicine).filter(Medicine.id == n.medicine_id).first() if n.medicine_id else None
+        med = meds.get(n.medicine_id)
         out.append({
             "id": n.id,
             "credit_number": n.credit_number,

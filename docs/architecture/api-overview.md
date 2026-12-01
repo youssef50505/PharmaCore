@@ -246,6 +246,8 @@
 | `GET /api/suppliers/{supplier_id}/credit-notes` | إشعارات دائن المورد (فلوس الموردين للمالك بس) | admin |
 | `GET /api/inventory/stock-ledger` | دفتر حركة المخزون لكل صنف: رصيد أول المدة، وارد/منصرف حسب نوع الحركة، ورصيد آخر المدة، ولو المدة بتنتهي النهارده الكمية الحالية على الأرفف والفرق معاها (فلاتر: `branch_id`, `medicine_id`, `date_from`, `date_to`, `q`؛ الافتراضي الشهر الحالي؛ 400 `date_range_invalid` لو البداية بعد النهاية، 400 `date_range_too_long` لو المدة أكتر من سنتين). كميات بس، من غير أرقام تكلفة | admin, pharmacist, inventory_manager + صفحة stockledger |
 | `GET /api/inventory/stock-ledger/export` | نفس كارت الصنف كملف CSV للتحميل (UTF-8 مع BOM ورؤوس أعمدة عربية)، كل أصناف المدة من غير paging | admin, pharmacist, inventory_manager + صفحة stockledger |
+| `GET /api/controlled/register` | سجل المواد المخدرة والخاضعة للرقابة: كل حركة مع الرصيد بعدها، وحركات البيع فيها بيانات الروشتة والمريض والطبيب (فلاتر: `branch_id`, `medicine_id`, `date_from`, `date_to`, `missing_only` لمبيعات بدون روشتة بس؛ 400 `date_range_invalid` لو البداية بعد النهاية، 400 `date_range_too_long` لو المدة أكتر من سنتين). الرقم القومي للمريض متخفي (آخر 4 أرقام) لـ inventory_manager | admin, pharmacist, inventory_manager |
+| `GET /api/controlled/register/export` | نفس السجل كملف CSV للمفتشين (UTF-8 مع BOM ورؤوس عربية/إنجليزية حسب `lang`، كل حركات المدة من غير paging، نفس تخفية الرقم القومي)، والتصدير نفسه بينكتب في سجل التدقيق | admin, pharmacist, inventory_manager |
 | `GET /api/transfers/in-transit` | التحويلات اللي في الطريق (غير المالك بيشوف تحويلات فرعه بس، مصدر أو وجهة) | admin, pharmacist, inventory_manager |
 | `POST /api/transfers/ship` | شحن تحويل: خصم FEFO من رفوف فرع المصدر فورًا ورقم `TR-السنة-تسلسل`؛ 400 `transfer_same_branch` / `stock_insufficient` | admin, pharmacist, inventory_manager (من فرعه بس) |
 | `POST /api/transfers/{transfer_id}/receive` | تأكيد الاستلام: الوحدات تنزل على رفوف فرع الوجهة؛ 400 `transfer_not_in_transit` لو مش في الطريق | admin, pharmacist, inventory_manager (فرع الوجهة بس) |
@@ -554,6 +556,7 @@
 | `payroll_month_locked` | The payroll month is locked (409). |
 | `payroll_month_not_locked` | The payroll run needs a locked payroll month (409). |
 | `period_closed` | The accounting month is closed; expenses dated in it cannot change (409). |
+| `expense_shift_closed` | A cash expense of a closed shift cannot be edited or deleted (409). |
 | `period_already_closed` | The month is already closed (409). |
 | `period_not_closed` | The month is not closed (404). |
 | `period_reopen_reason_required` | A reason is required to reopen a closed month (400). |

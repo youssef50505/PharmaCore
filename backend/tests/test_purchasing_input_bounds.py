@@ -45,3 +45,34 @@ class PurchasingInputBoundsTests(_Base):
         self.assertEqual(self.call("admin", "POST", f"/api/purchases/{po['id']}/receive", recv).status_code, 422)
         ret = self.call("admin", "POST", f"/api/suppliers/{sid}/returns", {"batch_id": 1, "quantity": 10**12, "reason": "x"})
         self.assertEqual(ret.status_code, 422, ret.text[:150])
+
+    def test_supplier_phone_and_null_updates_are_refused(self):
+        for bad in ("abc!!", "12 ab"):
+            self.assertEqual(self.supplier(phone=bad).status_code, 422, bad)
+        ok = self.supplier(name_en="Phone Co", phone="+20 (100) ١٢٣-4567")
+        self.assertEqual(ok.status_code, 200, ok.text)
+        sid = ok.json()["id"]
+        for field in ("name_en", "name_ar", "phone", "payment_terms", "email"):
+            r = self.call("admin", "PUT", f"/api/suppliers/{sid}", {field: None})
+            self.assertEqual(r.status_code, 422, (field, r.status_code, r.text[:120]))
+        self.assertEqual(self.call("admin", "PUT", f"/api/suppliers/{sid}", {"phone": "zzz"}).status_code, 422)
+        keep = self.call("admin", "PUT", f"/api/suppliers/{sid}", {"contact_person": "Ali"})
+        self.assertEqual(keep.status_code, 200, keep.text)
+        self.assertEqual(keep.json()["phone"], "+20 (100) ١٢٣-4567")
+
+    def test_po_total_uses_the_stored_two_decimal_cost(self):
+        """Before: 1000 x 1.005 gave a 1005.00 total but the line stored 1.01, so receiving owed 1010.00."""
+        sid = self.supplier(name_en="Subcent Co").json()["id"]
+        r = self.call("admin", "POST", "/api/purchases", {"supplier_id": sid, "branch_id": self.branch_id, "items": [{"medicine_id": self.med_id, "quantity_ordered": 1000, "unit_cost": 1.005}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        po_id = r.json()["id"]
+        po = next(p for p in self.call("admin", "GET", "/api/purchases").json() if p["id"] == po_id)
+        line = po["items"][0]
+        self.assertEqual(line["unit_cost"], 1.01)
+        self.assertEqual(po["total_amount"], round(line["quantity_ordered"] * line["unit_cost"], 2))
+        self.assertEqual(po["total_amount"], 1010.0)
+        item_id = line["id"]
+        exp = (_hunt.clock.today().replace(year=_hunt.clock.today().year + 1)).isoformat()
+        rec = self.call("admin", "POST", f"/api/purchases/{po_id}/receive", {"items": [{"item_id": item_id, "quantity_received": 1000, "batch_number": "SUBC1", "expiry_date": exp}]})
+        self.assertEqual(rec.status_code, 200, rec.text)
+        self.assertEqual(rec.json()["received_value"], po["total_amount"])

@@ -268,6 +268,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "payroll_month_locked": "The payroll month is locked (409).",
     "payroll_month_not_locked": "The payroll run needs a locked payroll month (409).",
     "period_closed": "The accounting month is closed; expenses dated in it cannot change (409).",
+    "expense_shift_closed": "A cash expense of a closed shift cannot be edited or deleted (409).",
     "period_already_closed": "The month is already closed (409).",
     "period_not_closed": "The month is not closed (404).",
     "period_reopen_reason_required": "A reason is required to reopen a closed month (400).",

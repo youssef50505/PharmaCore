@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { parseMoney } from '@/shared/lib/countInput';
 import { X } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
@@ -32,8 +33,8 @@ export const PoliciesModal: React.FC<{ customer: { id: number; name_en?: string;
 
   const body = (p: typeof EMPTY, active: boolean) => ({
     company_id: Number(p.company_id), member_no: p.member_no.trim(),
-    coverage_pct: p.coverage_pct === '' ? null : Number(p.coverage_pct),
-    per_invoice_limit: p.per_invoice_limit === '' ? null : Number(p.per_invoice_limit),
+    coverage_pct: p.coverage_pct === '' ? null : parseMoney(p.coverage_pct) ?? NaN,
+    per_invoice_limit: p.per_invoice_limit === '' ? null : parseMoney(p.per_invoice_limit) ?? NaN,
     valid_from: p.valid_from || null, valid_to: p.valid_to || null, is_active: active,
   });
   const save = (e: React.FormEvent) => {
@@ -95,8 +96,8 @@ export const PoliciesModal: React.FC<{ customer: { id: number; name_en?: string;
                 {companies.filter((c) => c.is_active || String(c.id) === form.company_id).map((c) => <option key={c.id} value={c.id}>{pick(c.name_en, c.name_ar || c.name_en)} ({formatPct(c.default_coverage_pct, lang)})</option>)}
               </select></label>
             <label className="text-xs text-slate-600">{pick('Member no', 'رقم العضوية')}<input value={form.member_no} onChange={(e) => setForm({ ...form, member_no: e.target.value })} className={inp} /></label>
-            <label className="text-xs text-slate-600">{pick('Own coverage % (blank = company default)', 'نسبة خاصة % (فاضي = نسبة الشركة)')}<input type="number" min={0} max={100} value={form.coverage_pct} onChange={(e) => setForm({ ...form, coverage_pct: e.target.value })} className={inp} /></label>
-            <label className="text-xs text-slate-600">{pick('Limit per invoice', 'الحد للفاتورة')}<input type="number" min={0} value={form.per_invoice_limit} onChange={(e) => setForm({ ...form, per_invoice_limit: e.target.value })} className={inp} /></label>
+            <label className="text-xs text-slate-600">{pick('Own coverage % (blank = company default)', 'نسبة خاصة % (فاضي = نسبة الشركة)')}<input type="text" inputMode="decimal" value={form.coverage_pct} onChange={(e) => setForm({ ...form, coverage_pct: e.target.value })} className={inp} /></label>
+            <label className="text-xs text-slate-600">{pick('Limit per invoice', 'الحد للفاتورة')}<input type="text" inputMode="decimal" value={form.per_invoice_limit} onChange={(e) => setForm({ ...form, per_invoice_limit: e.target.value })} className={inp} /></label>
             <label className="text-xs text-slate-600">{pick('Valid from', 'سارية من')}<input type="date" value={form.valid_from} onChange={(e) => setForm({ ...form, valid_from: e.target.value })} className={inp} /></label>
             <label className="text-xs text-slate-600">{pick('Valid to', 'سارية حتى')}<input type="date" value={form.valid_to} onChange={(e) => setForm({ ...form, valid_to: e.target.value })} className={inp} /></label>
             <div className="flex gap-2">

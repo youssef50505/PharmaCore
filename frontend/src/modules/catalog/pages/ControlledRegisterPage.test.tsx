@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
+import * as api from '@/shared/api/api';
 import { ControlledRegisterPage } from '@/modules/catalog/pages/ControlledRegisterPage';
 import { json } from '@/test/helpers';
 
@@ -88,6 +89,40 @@ describe('ControlledRegisterPage', () => {
     expect(screen.getAllByText(/٢٠٢٦/)).toHaveLength(3);
     // the missing-prescription banner counts in Arabic-Indic digits too
     expect(screen.getByText(/١ حركة بيع/)).toBeInTheDocument();
+  });
+
+  it('refuses a period longer than two years without calling the server again', async () => {
+    const calls = setup(() => json(200, { total: 0, entries: [] }));
+    await screen.findByText('No controlled-drug movements in this period.');
+    const n = calls.length;
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2020-01-01' } });
+    expect(await screen.findByText('The period is too long: two years at most.')).toBeInTheDocument();
+    expect(calls.length).toBe(n);
+  });
+
+  it('exports the register as CSV with the current filters and language', async () => {
+    const dl = vi.spyOn(api, 'apiDownload').mockResolvedValue();
+    try {
+      setup((url) =>
+        url.includes('missing_only=true')
+          ? json(200, { total: 1, entries: [ENTRIES[2]] })
+          : json(200, { total: 3, entries: ENTRIES }),
+      );
+      await screen.findByText('RX-77');
+      await userEvent.click(screen.getByLabelText('Only sales without a prescription record'));
+      await screen.findByText('Missing');
+      await userEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+      expect(dl).toHaveBeenCalledTimes(1);
+      const [path, filename] = dl.mock.calls[0];
+      expect(filename).toBe('pharmacore_controlled_register.csv');
+      expect(path).toContain('/api/controlled/register/export?');
+      expect(path).toContain('missing_only=true');
+      expect(path).toContain('lang=en');
+      expect(path).toContain('date_from=');
+      expect(path).toContain('date_to=');
+    } finally {
+      dl.mockRestore();
+    }
   });
 
   it('pages through a long register', async () => {
