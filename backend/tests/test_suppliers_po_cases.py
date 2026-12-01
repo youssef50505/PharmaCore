@@ -377,7 +377,6 @@ class SuppliersPoCases(unittest.TestCase):
         e = next(x for x in self.call("admin", "GET", "/api/purchases/payables-aging").json()["suppliers"] if x["supplier_id"] == sid)
         self.assertEqual((e["buckets"]["current"], e["overdue_total"]), (40.0, 0))
 
-    # ---- aging ----
     def test_41_balance_owed_to_an_inactive_supplier_still_shows_in_aging(self):
         sid = self.mk_supplier()
         po = self.mk_po(sid, qty=1, cost=40.0)

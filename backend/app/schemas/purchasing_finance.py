@@ -20,6 +20,7 @@ class SupplierCreate(_Base):
     payment_terms: str = Field(default="Net 30", max_length=80)
 
     _trim = field_validator("name_en", "name_ar", mode="after")(_strip_required)
+    _phone = field_validator("phone", mode="after")(_check_phone)
 
 
 class SupplierUpdate(_Base):
@@ -32,10 +33,20 @@ class SupplierUpdate(_Base):
     tax_id: Optional[str] = Field(default=None, max_length=60)
     payment_terms: Optional[str] = Field(default=None, max_length=80)
 
+    @field_validator("*", mode="before")
+    @classmethod
+    def _no_null(cls, v):
+        # every supplier column is NOT NULL or reads back as text: an explicit null is a 422, not a 409/NULL row
+        if v is None:
+            raise ValueError("null is not allowed; leave the field out to keep it")
+        return v
+
     @field_validator("name_en", "name_ar", mode="after")
     @classmethod
     def _trim_names(cls, v):
         return None if v is None else _strip_required(cls, v)
+
+    _phone = field_validator("phone", mode="after")(_check_phone)
 
 
 class PurchaseOrderItemIn(_Base):
