@@ -32,6 +32,7 @@ import { SidecarManager } from '../sidecar/manager';
 import { DesktopUpdater } from '../updater/autoUpdater';
 import type { UpdateInstaller } from '../updater/installer';
 import { buildSetupState, checkFolder } from '../setup/wizard';
+import { SetupStateStore } from '../setup/firstRun';
 import { createGuardedHandle, SenderCheck } from './guard';
 import * as v from './validators';
 import { WindowManager } from '../window/windowManager';
@@ -315,7 +316,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   });
 
   // Setup wizard (local pages only).
-  wizardHandle(IPC_CHANNELS.SETUP_GET_STATE, () => buildSetupState({ configStore, appVersion, isPackaged: deps.isPackaged }));
+  wizardHandle(IPC_CHANNELS.SETUP_GET_STATE, () =>
+    buildSetupState({ configStore, appVersion, isPackaged: deps.isPackaged, stateStore: new SetupStateStore(userDataDir()) }));
 
   wizardHandle(IPC_CHANNELS.SETUP_PICK_FOLDER, async () => {
     const chosen = await (deps.pickFolderFn ??
@@ -334,4 +336,10 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   });
 
   wizardHandle(IPC_CHANNELS.SETUP_COMPLETE, (_event, rawInput: unknown) => deps.runSetup(v.validateSetupInput(rawInput)));
+
+  // Non-secret wizard fields only; the store whitelists them and never persists a password.
+  wizardHandle(IPC_CHANNELS.SETUP_SAVE_DRAFT, (_event, rawDraft: unknown) => {
+    new SetupStateStore(userDataDir()).saveDraft(rawDraft);
+    return { ok: true };
+  });
 }

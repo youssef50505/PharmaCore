@@ -247,6 +247,16 @@ export interface SetupAdminInput {
   ownerPassword: string;
 }
 
+export interface SetupDraft {
+  pharmacyNameAr?: string;
+  pharmacyNameEn?: string;
+  branchNameAr?: string;
+  branchNameEn?: string;
+  ownerUsername?: string;
+  ownerFullNameAr?: string;
+  ownerFullNameEn?: string;
+}
+
 export interface SetupCompleteInput {
   mode: 'local' | 'lan';
   lanServerUrl: string;
@@ -278,6 +288,8 @@ export interface SetupState {
   version: string;
   /** A database with data already exists in this PC's app data folder (reinstall): no new owner account is needed. */
   hasExistingData: boolean;
+  /** Non-secret account fields saved from an earlier, unfinished wizard session. Passwords are never saved. */
+  draft?: SetupDraft;
 }
 
 export type SetupStep = 'config' | 'engine' | 'account' | 'backup' | 'finish';
@@ -296,6 +308,7 @@ export interface DesktopSetupBridge {
   pickFolder: () => Promise<{ ok: boolean; path?: string; cancelled?: boolean; error?: string }>;
   checkFolder: (folder: string) => Promise<{ ok: boolean; error?: string; freeBytes?: number }>;
   complete: (input: SetupCompleteInput) => Promise<SetupCompleteResult>;
+  saveDraft: (draft: SetupDraft) => Promise<{ ok: boolean }>;
 }
 
 export interface WindowBounds {

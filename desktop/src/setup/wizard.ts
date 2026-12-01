@@ -64,7 +64,7 @@ export function hasExistingData(configStore: ConfigStore): boolean {
   }
 }
 
-export function buildSetupState(deps: Pick<WizardDeps, 'configStore' | 'appVersion' | 'isPackaged'>): SetupState {
+export function buildSetupState(deps: Pick<WizardDeps, 'configStore' | 'appVersion' | 'isPackaged'> & { stateStore?: SetupStateStore }): SetupState {
   const cfg = deps.configStore.loadConfig();
   const dirs = deps.configStore.getUserDataDirs();
   return {
@@ -82,6 +82,7 @@ export function buildSetupState(deps: Pick<WizardDeps, 'configStore' | 'appVersi
     isPackaged: deps.isPackaged,
     version: deps.appVersion,
     hasExistingData: hasExistingData(deps.configStore),
+    draft: deps.stateStore?.load()?.draft,
   };
 }
 
