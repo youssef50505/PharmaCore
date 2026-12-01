@@ -122,8 +122,13 @@ def _low_stock_count(db: Session, branch_id: Optional[int], today) -> int:
     )
     if branch_id:
         q = q.filter(MedicineBatch.branch_id == branch_id)
-    # HAVING does the comparison inside the database: no per-row Python at 200k batch rows
-    grouped = q.group_by(MedicineBatch.branch_id, MedicineBatch.medicine_id, Medicine.min_stock).having(
+    # HAVING does the comparison inside the database: no per-row Python at 200k batch rows.
+    # strips_per_box/tablets_per_strip join the GROUP BY for PostgreSQL (a bare column outside an aggregate
+    # is rejected there); medicine_id already determines them, so the groups do not change.
+    grouped = q.group_by(
+        MedicineBatch.branch_id, MedicineBatch.medicine_id, Medicine.min_stock,
+        Medicine.strips_per_box, Medicine.tablets_per_strip,
+    ).having(
         tablets <= Medicine.min_stock * tpb
     )
     return int(db.query(func.count()).select_from(grouped.with_entities(MedicineBatch.medicine_id).subquery()).scalar() or 0)
