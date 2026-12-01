@@ -76,6 +76,13 @@ class SystemStatusTests(unittest.TestCase):
         h = login(self.c, "admin", "admin123")
         r = self.c.post("/api/security/backup", json={}, headers=h)
         self.assertIn(r.status_code, (200, 201), r.text)
+        # the suite freezes the business clock (conftest); age the file by that same clock
+        import app.core.database as db_mod
+        from app.core import clock as _clock
+        import os as _os
+        f = Path(db_mod.BACKUP_DIR) / r.json()["filename"]
+        t = _clock.now().replace(tzinfo=_clock.APP_TZ).timestamp()  # epoch of the Cairo wall time, TZ-independent
+        _os.utime(f, (t, t))
         d = self.status()
         self.assertEqual(d["last_backup"]["filename"], r.json()["filename"])
         self.assertLess(d["last_backup"]["age_hours"], 0.1)
