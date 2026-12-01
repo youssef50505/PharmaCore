@@ -25,6 +25,9 @@ on:
       restarts:
         description: "PostgreSQL restarts during the soak"
         default: "3"
+      mixers:
+        description: "Counter threads doing sale + return + new customer in a loop"
+        default: "4"
   schedule:
     - cron: "41 2 * * 0" # Sundays 02:41 UTC
 
@@ -36,6 +39,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  MIXERS: ${{ inputs.mixers || '4' }}
   SOAK_MINUTES: ${{ github.event_name == 'pull_request' && '3' || inputs.soak_minutes || '30' }}
   TERMINALS: ${{ github.event_name == 'pull_request' && '10' || inputs.terminals || '15' }}
   RESTARTS: ${{ github.event_name == 'pull_request' && '2' || inputs.restarts || '3' }}
@@ -58,7 +62,7 @@ jobs:
           for i in $(seq 1 60); do docker exec pgres pg_isready -U postgres && break; sleep 1; done
       - name: Drill 1, PostgreSQL restarts during a live POS soak
         working-directory: backend
-        run: python scripts/pg_resilience_drill.py restart --container pgres --pg-port 5433 --soak-seconds $((SOAK_MINUTES * 60)) --terminals "$TERMINALS" --restarts "$RESTARTS" --readers 6
+        run: python scripts/pg_resilience_drill.py restart --container pgres --pg-port 5433 --soak-seconds $((SOAK_MINUTES * 60)) --terminals "$TERMINALS" --restarts "$RESTARTS" --readers 6 --mixers "${MIXERS}"
       - name: Drill 2, engine started before PostgreSQL is up
         working-directory: backend
         run: python scripts/pg_resilience_drill.py late-start --container pgres --pg-port 5433

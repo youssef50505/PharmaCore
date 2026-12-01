@@ -140,9 +140,11 @@ def restart_drill(a) -> None:
             key = f"rd-{run_id}-{i}-{uuid.uuid4().hex[:10]}"
             give_up = time.time() + 180
             while True:
+                t0 = time.time()
                 status, body = t.call("POST", "/api/sales", plt.sale_body(1, med_id, 1, "box", key))
                 with lock:
                     if status == 200:
+                        lat.append(time.time() - t0)
                         stats["ok"] += 1
                         invoices.append(body.get("invoice_number", ""))
                         break
@@ -200,6 +202,47 @@ def restart_drill(a) -> None:
                         samples.append(f"GET {READS[(k - 1) % len(READS)]} {status} {str(body)[:160]}")
             time.sleep(0.05)
 
+    lat: list[float] = []
+    mix = {"sales": 0, "returns": 0, "customers": 0, "refused_503": 0, "bad": 0}
+
+    def mixer(i: int):
+        """A busy counter: sell, take one unit back, register a customer, repeat."""
+        t = plt.Api(f"http://127.0.0.1:{API_PORT}")
+        t.token = api.token
+        n = 0
+        while time.time() < deadline:
+            n += 1
+            key = f"mx-{run_id}-{i}-{uuid.uuid4().hex[:10]}"
+            step = "sale"
+            try:
+                st, sale = t.call("POST", "/api/sales", plt.sale_body(1, med_id, 2, "box", key))
+                if st == 200 and isinstance(sale, dict):
+                    mix["sales"] += 1
+                    step = "return"
+                    item_id = (sale.get("items") or [{}])[0].get("id")
+                    if item_id:
+                        st, body = t.call("POST", f"/api/sales/{sale['id']}/returns",
+                                          {"items": [{"sale_item_id": item_id, "quantity": 1}], "reason": "drill", "idempotency_key": key + "-r"})
+                        if st == 200:
+                            mix["returns"] += 1
+                    step = "customer"
+                    st2, body2 = t.call("POST", "/api/customers", {"name_en": f"Drill {run_id}-{i}-{n}", "phone": f"0100{i:03d}{n:05d}"[:11], "address": "drill street"})
+                    if st2 in (200, 201):
+                        mix["customers"] += 1
+                    st = st2 if st2 >= 500 else st
+                    body = body2
+                if st == 503:
+                    mix["refused_503"] += 1
+                elif st >= 500 or st == 0:
+                    mix["bad"] += 1
+                    if len(samples) < 5:
+                        samples.append(f"mix {step} {st} {str(sale)[:120] if step != 'customer' else str(body)[:120]}")
+            except Exception as exc:  # noqa: BLE001
+                mix["bad"] += 1
+                if len(samples) < 5:
+                    samples.append(f"mix {step} exception {exc}")
+            time.sleep(0.05)
+
     logins = {"ok": 0, "refused_503": 0, "bad": 0}
 
     def login_loop(i: int):
@@ -239,6 +282,7 @@ def restart_drill(a) -> None:
     ts = [threading.Thread(target=terminal, args=(i,)) for i in range(a.terminals)]
     ts += [threading.Thread(target=reader, args=(i,)) for i in range(a.readers)]
     ts += [threading.Thread(target=login_loop, args=(i,)) for i in range(a.readers and 2)]
+    ts += [threading.Thread(target=mixer, args=(i,)) for i in range(a.mixers)]
     ch = threading.Thread(target=chaos)
     t_start = time.time()
     [t.start() for t in ts]
@@ -253,6 +297,13 @@ def restart_drill(a) -> None:
     if a.readers:
         print(f"readers: {a.readers} threads over {len(READS)} read endpoints, {reads}")
         check("reads: only 200 or 503 while the database was away", reads["bad5xx"] == 0 and reads["conn0"] == 0 and reads["other"] == 0 and reads["ok"] > 0, f"{reads}; {samples}")
+    if lat:
+        lat.sort()
+        q = lambda p: lat[min(len(lat) - 1, int(len(lat) * p))] * 1000  # noqa: E731
+        print(f"sale latency ms: p50={q(.5):.0f} p95={q(.95):.0f} p99={q(.99):.0f} max={lat[-1] * 1000:.0f} over {len(lat)} sales")
+    if a.mixers:
+        print(f"mixers: {a.mixers} threads, {mix}")
+        check("mixed counter work (sale+return+customer): no bare 5xx or dropped connection", mix["bad"] == 0 and mix["sales"] > 0, f"{mix}; {samples}")
     if a.readers:
         print(f"logins: {logins}")
         check("logins: only 200 or 503 while the database was away", logins["bad"] == 0 and logins["ok"] > 0, f"{logins}; {samples}")
@@ -313,6 +364,7 @@ def main() -> int:
     ap.add_argument("--soak-seconds", type=int, default=120)
     ap.add_argument("--terminals", type=int, default=10)
     ap.add_argument("--restarts", type=int, default=1)
+    ap.add_argument("--mixers", type=int, default=0, help="threads doing sale + return + new customer in a loop")
     ap.add_argument("--readers", type=int, default=0, help="extra threads reading dashboards, KPIs, finance, lists during the soak")
     ap.add_argument("--delay", type=float, default=12.0, help="late-start: seconds the engine runs before the database returns")
     a = ap.parse_args()
