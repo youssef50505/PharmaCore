@@ -19,7 +19,7 @@ from app.models import Branch, Medicine, MedicineBatch, MedicineImage, StockMove
 from app.core.permissions import can_see_cost
 from app.schemas import MAX_MONEY
 from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, MedicineCreate, MedicineUpdate
-from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query
+from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_digits, normalize_query
 from app.core.security import log_audit
 from app.shared.services import (
     D,
@@ -142,7 +142,8 @@ def lookup_medicine_by_barcode(db: Session, current_user: User, barcode: str, br
     med = (
         db.query(Medicine)
         .options(joinedload(Medicine.batches).joinedload(MedicineBatch.branch))
-        .filter(Medicine.barcode == barcode.strip())
+        # Scanners send ASCII digits; a typed or pasted barcode may carry Arabic-Indic digits.
+        .filter(Medicine.barcode == normalize_digits(barcode).strip())
         .first()
     )
     if not med:
@@ -217,7 +218,8 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes) -
     if not {"barcode", "name_en"} <= header:
         raise ApiError(400, "csv_columns_missing", "CSV must have the columns barcode and name_en in its first row.")
     rows = [{(k or "").strip(): v for k, v in r.items()} for r in reader]
-    wanted = {(r.get("barcode") or "").strip() for r in rows} - {""}
+    # Normalize digits up front so a CSV typed on an Arabic keyboard matches stored ASCII barcodes.
+    wanted = {normalize_digits(r.get("barcode") or "").strip() for r in rows} - {""}
     known: dict[str, Medicine] = {}
     wanted_list = list(wanted)
     for start in range(0, len(wanted_list), 500):
@@ -229,7 +231,7 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes) -
     updated = 0
     reactivated = 0
     for idx, row in enumerate(rows, start=2):
-        barcode = (row.get("barcode") or "").strip()
+        barcode = normalize_digits(row.get("barcode") or "").strip()
         name_en = (row.get("name_en") or "").strip()
         if not barcode or not name_en:
             continue
@@ -314,7 +316,9 @@ def create_medicine(db: Session, current_user: User, payload: MedicineCreate) ->
 
 
 def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCreate) -> dict:
-    if db.query(Medicine).filter(Medicine.barcode == payload.barcode.strip()).first():
+    # Store barcodes as ASCII digits: scanners send ASCII, so an Arabic-Indic barcode would never scan.
+    barcode = normalize_digits(payload.barcode).strip()
+    if db.query(Medicine).filter(Medicine.barcode == barcode).first():
         raise ApiError(400, "medicine_barcode_taken", "A medicine with this barcode already exists.")
     if payload.manufacture_date and payload.expiry_date and payload.expiry_date <= payload.manufacture_date:
         raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
@@ -327,7 +331,7 @@ def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCr
         name_ar=payload.name_ar.strip(),
         brand_name=payload.brand_name.strip(),
         active_ingredient=payload.active_ingredient.strip(),
-        barcode=payload.barcode.strip(),
+        barcode=barcode,
         category=payload.category.strip(),
         manufacturer=payload.manufacturer.strip(),
         dosage_form=payload.dosage_form.strip(),
@@ -400,6 +404,7 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
 
         update_data = payload.model_dump(exclude_unset=True)
         if "barcode" in update_data:
+            update_data["barcode"] = normalize_digits(update_data["barcode"]).strip()
             existing = db.query(Medicine).filter(
                 Medicine.barcode == update_data["barcode"],
                 Medicine.id != medicine_id,
