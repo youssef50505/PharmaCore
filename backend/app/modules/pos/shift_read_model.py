@@ -124,20 +124,23 @@ def credit_debt_part(sale: Sale, refund_amount: Decimal, prior_refunds: Decimal)
     return max(Decimal("0"), min(D(refund_amount), unpaid - D(prior_refunds)))
 
 
-def debt_cancelled(db: Session, sale: Sale, exclude_return_id: Optional[int] = None, skip_whole_refund: bool = False) -> Decimal:
+def debt_cancelled(db: Session, sale: Sale, exclude_return_id: Optional[int] = None, skip_whole_refund: bool = False,
+                   returns: Optional[list] = None) -> Decimal:
     """Debt that earlier returns (or a whole-invoice refund) of this sale already cancelled.
 
     Rows written after the split was stored carry their own debt_part; rows from before keep the rule they were
     written with, so old drawer figures never move: credit returns followed the old chain (debt first, prior
     refunds in id order), door-collection returns never touched the shortfall. A whole-invoice refund cancelled
     the rest of the credit debt, or the full door shortfall, when no split was stored. skip_whole_refund is for
-    the refund in progress: its status already reads refunded but its split is not stored yet."""
-    returns = (
-        db.query(SaleReturn)
-        .filter(SaleReturn.sale_id == sale.id)
-        .order_by(SaleReturn.id)
-        .all()
-    )
+    the refund in progress: its status already reads refunded but its split is not stored yet. `returns` lets a
+    bulk caller pass the sale's returns (ordered by id) instead of one query per sale."""
+    if returns is None:
+        returns = (
+            db.query(SaleReturn)
+            .filter(SaleReturn.sale_id == sale.id)
+            .order_by(SaleReturn.id)
+            .all()
+        )
     if sale.payment_method == "credit":
         cancelled = Decimal("0")
         prior = Decimal("0")
@@ -179,6 +182,13 @@ def _open_debts(db: Session, customer_id: int, exclude_return_id: Optional[int] 
         .filter(Sale.customer_id == customer_id, Sale.status.in_(("completed", "refunded")))
         .all()
     )
+    # one chunked read for every return of every sale: a long-standing customer must not cost a query per invoice
+    returns_by_sale: dict[int, list] = {}
+    sale_ids = [sl.id for sl in sales]
+    for i in range(0, len(sale_ids), 500):
+        for r in (db.query(SaleReturn).filter(SaleReturn.sale_id.in_(sale_ids[i:i + 500]))
+                  .order_by(SaleReturn.sale_id, SaleReturn.id).all()):
+            returns_by_sale.setdefault(r.sale_id, []).append(r)
     debts = []
     for s in sales:
         if s.payment_method == "credit":
@@ -190,7 +200,8 @@ def _open_debts(db: Session, customer_id: int, exclude_return_id: Optional[int] 
         else:
             continue
         open_debt = max(Decimal("0"), open_debt - debt_cancelled(
-            db, s, exclude_return_id=exclude_return_id, skip_whole_refund=(s.id == skip_refund_sale_id)))
+            db, s, exclude_return_id=exclude_return_id, skip_whole_refund=(s.id == skip_refund_sale_id),
+            returns=returns_by_sale.get(s.id, [])))
         if open_debt > 0:
             debts.append((when, s.id, open_debt))
     debts.sort(key=lambda t: (t[0], t[1]))

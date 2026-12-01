@@ -720,12 +720,14 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
             cust = db.query(Customer).filter(Customer.id == sale.customer_id).first()
             if cust:
                 from app.modules.pos.shift_read_model import debt_paid_allocation
+                # one allocation run serves the points clawback and the debt cancellation below
+                alloc = debt_paid_allocation(db, sale)
                 paid_points = 0
                 if sale.payment_method == "credit":
-                    paid_points = int(debt_paid_allocation(db, sale) // Decimal("20"))
+                    paid_points = int(alloc // Decimal("20"))
                 elif sale.cash_at_door:
                     from app.modules.pos.delivery_service import remitted_total
-                    paid_points = int((remitted_total(db, sale) + debt_paid_allocation(db, sale)) // Decimal("20"))
+                    paid_points = int((remitted_total(db, sale) + alloc) // Decimal("20"))
                 # points earned on money actually paid (debt payments, remitted door cash) go back with it, on
                 # top of the invoice points; the balance only ever floors at zero, it never blocks the refund
                 cust.loyalty_points = max(0, cust.loyalty_points - sale.loyalty_points_earned + sale.loyalty_points_redeemed - paid_points)
@@ -733,7 +735,6 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
                     # paid-then-refunded: debt payments come back as cash; only the still-unpaid remainder cancels
                     # debt. The split is stored on the sale so later payments cannot move past drawer figures.
                     from app.modules.pos.shift_read_model import credit_down_payment
-                    alloc = debt_paid_allocation(db, sale)
                     cancelled = max(Decimal("0"), D(sale.total_amount) - credit_down_payment(sale) - alloc)
                     sale.refund_debt_cancelled = money_float(cancelled)
                     cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - cancelled))
@@ -742,7 +743,6 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
                     # cash and only the still-unpaid shortfall is cancelled
                     from app.modules.pos.delivery_service import expected_cash
                     short = max(Decimal("0"), expected_cash(sale) - D(sale.delivery_collected or 0))
-                    alloc = debt_paid_allocation(db, sale)
                     cancelled = max(Decimal("0"), short - alloc)
                     sale.refund_debt_cancelled = money_float(cancelled)
                     cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - cancelled))
