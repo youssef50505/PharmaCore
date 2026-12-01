@@ -85,13 +85,17 @@ def sweep_auto_checkout(db: Session) -> int:
         if m:
             sh, sm, eh, em = (int(x) for x in m.groups())
             end_dt = datetime.combine(a.work_date, time(eh % 24, em))
-            if eh * 60 + em <= sh * 60 + sm:  # overnight shift ends the next day
+            if eh * 60 + em <= sh * 60 + sm or eh == 24:  # overnight shift, or a 24:00 end, closes the next day
                 end_dt += timedelta(days=1)
         else:
             end_dt = datetime.combine(a.work_date, time(23, 59))
+        if end_dt <= a.check_in:
+            # checked in after the scheduled end (evening cover): the schedule cannot bound this day, so
+            # close at the same 12-hour cap the report and the list use instead of recording 0 hours
+            end_dt = a.check_in + timedelta(hours=UNCLOSED_CAP_HOURS)
         if now < end_dt + timedelta(minutes=grace_min):
             continue  # still inside the shift or its grace period
-        a.check_out = max(end_dt, a.check_in)  # checked in after the shift ended: never close before the check-in
+        a.check_out = max(end_dt, a.check_in)  # never close before the check-in
         a.notes = ((a.notes + " ") if a.notes else "") + "(auto checkout)"
         log_audit(
             db,

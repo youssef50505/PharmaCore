@@ -45,6 +45,8 @@ class AttendanceReportTests(unittest.TestCase):
         self.assertEqual(parse_schedule("Night 21:30-06:00"), (time(21, 30), time(6, 0)))
         self.assertIsNone(parse_schedule("Flexible"))
         self.assertIsNone(parse_schedule("(25:00 - 17:00)"))
+        self.assertEqual(parse_schedule("Evening (16:00 - 24:00)"), (time(16, 0), time(0, 0)))  # 24:00 = midnight
+        self.assertIsNone(parse_schedule("(16:00 - 24:30)"))  # past midnight is not a time
 
     def test_list_total_count_header(self):
         """GET /api/attendance keeps its plain-array body; X-Total-Count carries the full scoped count."""
@@ -204,6 +206,29 @@ class AttendanceReportTests(unittest.TestCase):
         r = self.c.get(f"/api/attendance/report?month={y:04d}-{m:02d}", headers=self.h["admin"])
         row = next(e for e in r.json()["employees"] if e["user_id"] == uid)
         self.assertEqual(row["hours"], 8.0)
+        self.assertEqual(row["unclosed_days"], [d1.isoformat()])
+
+    def test_unclosed_checkin_after_shift_end_counts_the_cap_not_zero(self):
+        y, m = self._past_month()
+        db = SessionLocal()
+        try:
+            u = db.query(User).filter(User.username == "cashier").first()
+            u.shift_schedule = "Morning (09:00 - 17:00)"
+            u.created_at = datetime(y - 1, 1, 1)
+            u.weekly_off = "Friday"
+            db.query(Attendance).filter(Attendance.user_id == u.id).delete()
+            d1 = self._workday(y, m, 1)
+            # covered an evening after the scheduled end and forgot to check out: the day is capped
+            # from the check-in (12h), not clamped back to the 17:00 schedule end as 0 hours
+            db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d1, check_in=datetime.combine(d1, time(18, 0)),
+                              check_out=None))
+            db.commit()
+            uid = u.id
+        finally:
+            db.close()
+        r = self.c.get(f"/api/attendance/report?month={y:04d}-{m:02d}", headers=self.h["admin"])
+        row = next(e for e in r.json()["employees"] if e["user_id"] == uid)
+        self.assertEqual(row["hours"], 12.0)
         self.assertEqual(row["unclosed_days"], [d1.isoformat()])
 
     def test_weekly_off_validation(self):
