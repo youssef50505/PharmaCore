@@ -310,16 +310,32 @@ def _inventory_sheet(req: ExportRequest) -> Sheet:
 
 
 def _low_stock_sheet(req: ExportRequest) -> Sheet:
-    meds = req.db.query(Medicine).options(joinedload(Medicine.batches)).filter(Medicine.is_active == True).all()  # noqa: E712
+    # Sellable quantity per medicine decided in SQL (same rule as serialize_medicine and the medicines list:
+    # active, unexpired batches with units left), so the export no longer loads every medicine and batch row.
+    sellable = req.db.query(
+        MedicineBatch.medicine_id.label("mid"),
+        func.coalesce(func.sum(MedicineBatch.quantity), 0).label("qty"),
+    ).filter(
+        MedicineBatch.status == "active",
+        MedicineBatch.quantity > 0,
+        MedicineBatch.expiry_date > req.today,
+    )
+    if req.branch_id:
+        sellable = sellable.filter(MedicineBatch.branch_id == req.branch_id)
+    sellable = sellable.group_by(MedicineBatch.medicine_id).subquery()
+    meds = (
+        req.db.query(Medicine, func.coalesce(sellable.c.qty, 0))
+        .outerjoin(sellable, sellable.c.mid == Medicine.id)
+        .filter(Medicine.is_active == True)  # noqa: E712
+        .filter(func.coalesce(sellable.c.qty, 0) <= Medicine.min_stock)
+        .order_by(Medicine.name_en.asc(), Medicine.id.asc())
+        .all()
+    )
     headers = ["Barcode", "Medicine", "Category", "Available Qty", "Min Stock", "Purchase Price"]
-    rows = []
-    for m in meds:
-        available = sum(
-            b.quantity for b in m.batches
-            if (not req.branch_id or b.branch_id == req.branch_id) and b.status == "active" and b.expiry_date > req.today
-        )
-        if available <= m.min_stock:
-            rows.append([m.barcode, req.name(m), m.category, str(available), str(m.min_stock), f"{m.purchase_price:.2f}"])
+    rows = [
+        [m.barcode, req.name(m), m.category, str(available), str(m.min_stock), f"{m.purchase_price:.2f}"]
+        for m, available in meds
+    ]
     if not can_see_profit(req.user):
         return Sheet(headers[:5], [r[:5] for r in rows], text_cols=[0])
     return Sheet(headers, rows, money_cols=[5], text_cols=[0])
