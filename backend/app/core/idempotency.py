@@ -1,4 +1,4 @@
-"""Idempotency-Key for money-moving POSTs (supplier payments, purchase orders, advances, expenses, cash-outs, insurance settlements).
+"""Idempotency-Key for money-moving POSTs (supplier payments, supplier returns, purchase orders, advances, expenses, cash-outs, insurance settlements).
 
 Stripe-style semantics, header optional so older clients keep working:
   * no header                      -> the request runs as before
@@ -27,7 +27,7 @@ STALE_RUNNING = timedelta(minutes=5)
 MAX_BODY = 1_000_000
 
 PATHS = re.compile(
-    r"^/api/(suppliers/payments|purchases|purchases/\d+/receive|advances|advances/settle|finance/expenses|shifts/\d+/cash-out|insurance/companies/\d+/settlements)$"
+    r"^/api/(suppliers/payments|suppliers/\d+/returns|purchases|purchases/\d+/receive|advances|advances/settle|finance/expenses|shifts/\d+/cash-out|insurance/companies/\d+/settlements)$"
 )
 
 

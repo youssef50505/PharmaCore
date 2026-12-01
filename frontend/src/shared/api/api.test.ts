@@ -135,6 +135,7 @@ describe('stale 401 after a user switch', () => {
     await apiRequest('/api/shifts/5/cash-out', { method: 'POST', body: '{}', headers: { 'Idempotency-Key': 'mine' } });
     await apiRequest('/api/medicines', { method: 'POST', body: '{}' });
     await apiRequest('/api/purchases', { method: 'GET' });
+    await apiRequest('/api/suppliers/7/returns', { method: 'POST', body: '{}' });
     const keys = (fetch as any).mock.calls.map((c: any[]) => c[1].headers['Idempotency-Key']);
     expect(keys[0]).toBeTruthy();
     expect(keys[1]).toBeTruthy();
@@ -142,6 +143,7 @@ describe('stale 401 after a user switch', () => {
     expect(keys[2]).toBe('mine');
     expect(keys[3]).toBeUndefined();
     expect(keys[4]).toBeUndefined();
+    expect(keys[5]).toBeTruthy(); // returns to a supplier carry a key too
   });
 });
 

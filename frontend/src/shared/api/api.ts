@@ -43,7 +43,7 @@ function rememberEtags(path: string, data: any) {
   }
 }
 
-const IDEMPOTENT_PATHS = /^\/api\/(suppliers\/payments|purchases|purchases\/\d+\/receive|advances|advances\/settle|finance\/expenses|shifts\/\d+\/cash-out)$/;
+const IDEMPOTENT_PATHS = /^\/api\/(suppliers\/payments|suppliers\/\d+\/returns|purchases|purchases\/\d+\/receive|advances|advances\/settle|finance\/expenses|shifts\/\d+\/cash-out)$/;
 
 export function newIdempotencyKey(): string {
   const c: any = globalThis.crypto;
