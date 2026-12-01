@@ -7,10 +7,12 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK
-from app.core.permissions import has_role
+from app.core.permissions import has_role, is_owner
 from app.core.security import in_own_branch, log_audit
 from app.models import BatchRecall, BatchRecallItem, Branch, Medicine, MedicineBatch, Sale, SaleItem, User
 from app.models.base import local_now
+
+SOLD_LIMIT = 500  # newest sales shown per lot
 
 
 def _norm(v: str) -> str:
@@ -25,12 +27,13 @@ def is_recalled(db: Session, medicine_id: int, batch_number: str) -> bool:
     ).first() is not None
 
 
-def _head(r: BatchRecall) -> dict:
+def _head(r: BatchRecall, units: int | None = None) -> dict:
+    """`units` is passed by the list, which sums in SQL; otherwise the loaded items are summed."""
     return {
         "id": r.id, "medicine_id": r.medicine_id,
         "medicine_name_en": r.medicine.name_en if r.medicine else "", "medicine_name_ar": r.medicine.name_ar if r.medicine else "",
         "batch_number": r.batch_number, "reason": r.reason, "status": r.status, "close_action": r.close_action or "",
-        "units_quarantined": sum(i.quantity for i in r.items),
+        "units_quarantined": units if units is not None else sum(i.quantity for i in r.items),
         "created_at": r.created_at.isoformat() if r.created_at else None,
         "closed_at": r.closed_at.isoformat() if r.closed_at else None,
     }
@@ -48,7 +51,7 @@ def create_recall(db: Session, current_user: User, payload) -> dict:
             raise ApiError(400, "recall_already_open", "This lot already has an open recall.")
         batches = db.query(MedicineBatch).filter(
             MedicineBatch.medicine_id == med.id, func.lower(MedicineBatch.batch_number) == _norm(number),
-            MedicineBatch.status == "active",
+            MedicineBatch.status.in_(["active", "recalled"]),  # recalled: a lot kept in quarantine by an earlier closed recall is re-listed so releasing this one frees it
         ).with_for_update().all()
         recall = BatchRecall(medicine_id=med.id, batch_number=number, reason=payload.reason.strip(), status="open", created_by=current_user.id)
         db.add(recall)
@@ -64,11 +67,13 @@ def create_recall(db: Session, current_user: User, payload) -> dict:
 
 
 def list_recalls(db: Session, status: str, limit: int, offset: int) -> list:
-    q = db.query(BatchRecall).options(joinedload(BatchRecall.medicine), joinedload(BatchRecall.items))
+    units = db.query(BatchRecallItem.recall_id.label("rid"), func.coalesce(func.sum(BatchRecallItem.quantity), 0).label("u")) \
+        .group_by(BatchRecallItem.recall_id).subquery()
+    q = db.query(BatchRecall, units.c.u).outerjoin(units, units.c.rid == BatchRecall.id).options(joinedload(BatchRecall.medicine))
     if status in ("open", "closed"):
         q = q.filter(BatchRecall.status == status)
     rows = q.order_by(BatchRecall.created_at.desc(), BatchRecall.id.desc()).offset(offset).limit(limit).all()
-    return [_head(r) for r in rows]
+    return [_head(r, int(u or 0)) for r, u in rows]
 
 
 def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
@@ -85,11 +90,13 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
          "batch_status": i.batch.status if i.batch else ""}
         for i in r.items if in_own_branch(current_user, i.branch_id)
     ]
-    sold = (
+    sold_q = (
         db.query(SaleItem, Sale).join(Sale, Sale.id == SaleItem.sale_id)
         .filter(SaleItem.medicine_id == r.medicine_id, func.lower(SaleItem.batch_number) == _norm(r.batch_number))
-        .order_by(Sale.created_at.desc(), Sale.id.desc()).limit(500).all()
     )
+    if not is_owner(current_user):  # narrow in SQL, before the cap: other branches' sales must not use up the limit
+        sold_q = sold_q.filter(Sale.branch_id == (current_user.branch_id if current_user.branch_id is not None else -1))
+    sold = sold_q.order_by(Sale.created_at.desc(), Sale.id.desc()).limit(SOLD_LIMIT).all()
     sold = [(it, s) for it, s in sold if in_own_branch(current_user, s.branch_id)]
     show_contact = has_role(current_user, "admin", "pharmacist")  # customer contact details stay with the pharmacy staff
     out["sold_from_lot"] = [

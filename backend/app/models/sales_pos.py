@@ -141,6 +141,7 @@ class CustomerPayment(Base):
 
 class SaleItem(Base):
     __tablename__ = "sale_items"
+    __table_args__ = (Index("ix_sale_items_medicine_lower_batch", "medicine_id", text("lower(batch_number)")),)  # recall lot lookup
 
     id = Column(Integer, primary_key=True, index=True)
     sale_id = Column(Integer, ForeignKey("sales.id"), nullable=False, index=True)
