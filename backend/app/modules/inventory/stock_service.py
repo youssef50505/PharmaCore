@@ -10,12 +10,12 @@ from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK
-from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, StocktakeLine, StocktakeSession, Supplier, User
+from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, StocktakeLine, StocktakeSession, Supplier, SupplierCreditNote, User
 from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
 from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, money_float, money_round, next_sequence_number
 from app.core.errors import ApiError
 from app.modules.inventory import stocktake_approval
 
@@ -540,6 +540,10 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
         batch.status = "disposed" if action == "dispose" else "returned"
         loss_val = money_round(D(qty) * D(batch.purchase_price))
 
+        sup = None
+        if action == "return_supplier" and batch.supplier_id:
+            sup = db.query(Supplier).filter(Supplier.id == batch.supplier_id).first()
+
         db.add(
             StockMovement(
                 medicine_id=batch.medicine_id,
@@ -548,6 +552,8 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                 movement_type="disposal" if action == "dispose" else "return_supplier",
                 quantity_change=-qty,
                 unit_cost=batch.purchase_price,
+                reference_type="SUPPLIER_RETURN" if sup else None,
+                reference_id=sup.id if sup else None,
                 reason=reason or f"Expired batch {action}",
                 user_id=current_user.id,
             )
@@ -564,10 +570,28 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                     recorded_by=current_user.id,
                 )
             )
-        elif action == "return_supplier" and batch.supplier_id:
-            sup = db.query(Supplier).filter(Supplier.id == batch.supplier_id).first()
-            if sup:
-                sup.balance_due = money_float(max(Decimal("0"), D(sup.balance_due) - loss_val))
+        elif sup:
+            # Same money treatment as the supplier-return flow (suppliers_service.return_to_supplier):
+            # the full return value becomes a credit note; only the part covered by the balance we
+            # still owe is applied to it, the rest stays as unapplied credit instead of vanishing.
+            bal = D(sup.balance_due)
+            applied = min(loss_val, bal) if bal > Decimal("0") else Decimal("0")
+            seq_val = next_sequence_number(db, "credit_note", start_at=0)
+            db.add(
+                SupplierCreditNote(
+                    credit_number=f"CN-{clock.today().year}-{seq_val:04d}",
+                    supplier_id=sup.id,
+                    batch_id=batch.id,
+                    purchase_order_id=batch.purchase_order_id,
+                    medicine_id=batch.medicine_id,
+                    quantity=qty,
+                    amount=money_float(loss_val),
+                    applied_amount=money_float(applied),
+                    reason=reason or f"Expired batch {action}",
+                    created_by=current_user.id,
+                )
+            )
+            sup.balance_due = money_float(bal - applied)
 
         log_audit(db, f"BATCH_{action.upper()}", "batch", str(batch.id), f"{action} {qty} units of {batch.batch_number}", user=current_user)
         db.commit()
