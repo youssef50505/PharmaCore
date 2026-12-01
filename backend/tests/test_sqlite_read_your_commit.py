@@ -25,18 +25,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy import event  # noqa: E402
 
+from app.core import database as _dbm  # noqa: E402
 from app.core.database import Base, SessionLocal, engine, reset_sqlite_snapshot_on_checkout  # noqa: E402
 from app.models import StockCount, User  # noqa: E402
 from app.modules.inventory import count_service as svc  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
+@unittest.skipUnless(_dbm.IS_SQLITE, "sqlite-specific: the checkout reset is only attached to sqlite engines")
 class SqliteDriverConfig(unittest.TestCase):
     def test_pool_checkout_rolls_back_any_stale_snapshot(self):
         # The reset must be wired to the live engine's checkout event.
         self.assertTrue(event.contains(engine, "checkout", reset_sqlite_snapshot_on_checkout))
 
 
+@unittest.skipUnless(_dbm.IS_SQLITE, "sqlite-specific: stresses the sqlite pooled-connection incident class")
 class ReadYourCommitUnderLoad(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
