@@ -30,11 +30,13 @@ HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "egs_code": ("egs", "egs code", "egs_code", "egs tax code", "egs_tax_code", "eta code", "eta egs", "eta", "كود egs",
                  "كود الضريبة", "كود مصلحة الضرائب"),
     "name_en": ("name en", "name_en", "name", "english name", "product name", "item name", "trade name",
-                "الاسم الانجليزي", "الاسم بالانجليزي", "اسم الصنف انجليزي", "اسم الصنف"),
-    "name_ar": ("name ar", "name_ar", "arabic name", "الاسم", "الاسم العربي", "الاسم بالعربي", "اسم الصنف عربي"),
+                "الاسم الانجليزي", "الاسم بالانجليزي", "اسم الصنف انجليزي", "اسم الصنف",
+                "اسم المستحضر بالانجليزي"),  # EDA registry
+    "name_ar": ("name ar", "name_ar", "arabic name", "الاسم", "الاسم العربي", "الاسم بالعربي", "اسم الصنف عربي",
+                "اسم المستحضر", "اسم المستحضر بالعربي", "المستحضر"),  # EDA registry
     "brand_name": ("brand", "brand name", "brand_name", "الماركة", "العلامة التجارية"),
     "active_ingredient": ("active ingredient", "active_ingredient", "ingredient", "generic", "generic name", "composition",
-                          "المادة الفعالة", "الماده الفعاله", "التركيبة"),
+                          "المادة الفعالة", "الماده الفعاله", "التركيبة", "المادة العلمية", "الاسم العلمي"),  # EDA registry
     "category": ("category", "class", "therapeutic class", "group", "التصنيف", "الفئة", "المجموعة"),
     "manufacturer": ("manufacturer", "company", "producer", "mfr", "marketing company", "الشركة", "الشركة المصنعة",
                      "الشركه المصنعه", "المصنع"),
@@ -49,7 +51,7 @@ HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "storage_requirements": ("storage", "storage requirements", "storage_requirements", "التخزين", "شروط التخزين"),
     "official_price": ("official price", "official_price", "public price", "public_price", "retail price", "price",
                        "new price", "new public price", "سعر الجمهور", "السعر الرسمي", "السعر", "السعر الجديد",
-                       "سعر البيع للجمهور"),
+                       "سعر البيع للجمهور", "سعر الجمهور الجديد", "السعر للجمهور"),  # EDA registry
     "old_official_price": ("old price", "old_price", "old public price", "previous price", "old official price",
                            "السعر القديم", "سعر الجمهور القديم"),
     "purchase_price": ("purchase price", "purchase_price", "cost", "cost price", "wholesale", "wholesale price",

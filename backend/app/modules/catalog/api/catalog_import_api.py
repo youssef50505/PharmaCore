@@ -24,6 +24,11 @@ TEMPLATE_HEADERS = {
                 "quantity", "expiry_date", "batch_number"],
     "price_list": ["gtin", "barcode", "egs_code", "name_en", "strength", "dosage_form", "package_size", "manufacturer",
                    "official_price", "old_official_price", "effective_date"],
+    # Egyptian Drug Authority registry export: Arabic-first registry columns. Header spellings match
+    # the aliases EDA exports use, so a real registry file maps without renaming. Registry-only
+    # columns (registration number, pharmacology) are ignored and listed as unrecognized.
+    "eda_catalog": ["اسم المستحضر", "اسم المستحضر بالانجليزي", "المادة الفعالة", "الشركة المصنعة", "الشكل الدوائي",
+                    "التركيز", "العبوة", "التصنيف", "سعر الجمهور الجديد"],
 }
 
 
@@ -43,7 +48,7 @@ def _options(overwrite: bool, generate_missing_barcodes: bool, allow_large_price
 
 def _kind(kind: str) -> str:
     if kind not in service.KINDS:
-        raise HTTPException(status_code=404, detail="Unknown import kind. Use catalog or price-list.")
+        raise HTTPException(status_code=404, detail="Unknown import kind. Use catalog, price-list, or eda-catalog.")
     return kind
 
 

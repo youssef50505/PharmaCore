@@ -20,7 +20,11 @@ from app.modules.catalog.importing.schema import ImportOptions
 from app.modules.catalog.importing.validation import Issue
 from app.modules.catalog.importing.validation import validate_table
 
-KINDS = ("catalog", "price_list")
+KINDS = ("catalog", "price_list", "eda_catalog")
+# eda_catalog: an Egyptian Drug Authority registry export (Arabic-first columns, no stock
+# columns, registry/registration columns are ignored and listed as unrecognized). Planned
+# exactly like a catalog import but recorded under its own kind so the run history and
+# undo notes say where the file came from.
 _ITEMS_IN_REPORT = 300
 
 
@@ -64,7 +68,7 @@ def build_plan(db: Session, table: Table, kind: str, options: ImportOptions, tod
         raise ValueError("unknown kind")
     rows = validate_table(table.rows, kind, options)
     existing = load_snapshots(db)
-    if kind == "catalog":
+    if kind in ("catalog", "eda_catalog"):
         plan = plan_catalog(rows, existing, options)
         prev = previous_run(db, kind, table.sha256) if any(it.lots for it in plan.items) else None
         if prev:
@@ -143,7 +147,7 @@ def apply(db: Session, data: bytes, filename: str, kind: str, options: ImportOpt
             run.unchanged_count = counts.get("unchanged", 0)
             run.skipped_count = sum(counts.get(k, 0) for k in ("error", "conflict", "unmatched", "held"))
             run.summary = executor.summary_json(plan, stats)
-            action = "CATALOG_IMPORTED" if kind == "catalog" else "PRICE_LIST_APPLIED"
+            action = "CATALOG_IMPORTED" if kind in ("catalog", "eda_catalog") else "PRICE_LIST_APPLIED"
             log_audit(db, action, "catalog_import_run", str(run.id),
                       f"{filename}: {stats['created']} created, {stats['updated']} updated, {stats['official_prices']} official prices, "
                       f"{stats['selling_prices']} selling prices, {stats['opening_units']} opening units in {stats['opening_batches']} batches, {run.skipped_count} skipped. sha256 {table.sha256[:12]}",

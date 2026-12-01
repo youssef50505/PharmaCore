@@ -36,7 +36,7 @@ CASES = {
     "Shortage request not found.": None,
     "Invalid shortage status filter.": None,
     "Invalid shortage status.": None,
-    "Unknown import kind. Use catalog or price-list.": None,
+    "Unknown import kind. Use catalog, price-list, or eda-catalog.": None,
     "Import run not found.": None,
     "User is not assigned to a branch.": None,
     "Cannot deduct 12; batch only has 5.": ("12", "5"),
