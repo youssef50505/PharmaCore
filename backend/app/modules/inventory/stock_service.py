@@ -14,7 +14,7 @@ from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem,
 from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
-from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query
+from app.shared.search import escape_like, fold_match, normalize_query
 from app.shared.services import D, money_float, money_round, next_sequence_number, tablets_per_box
 from app.core.errors import ApiError
 from app.modules.inventory import stocktake_approval
@@ -216,11 +216,10 @@ def _batch_filters(q, today: date, branch_id: Optional[int], search: str, status
     term = normalize_query(search)
     if term:
         like = f"%{escape_like(term)}%"
-        like_ar = f"%{escape_like(fold_arabic(term))}%"
         q = q.join(Medicine, Medicine.id == MedicineBatch.medicine_id).filter(
             or_(
                 Medicine.name_en.ilike(like, escape="\\"),
-                fold_arabic_column(Medicine.name_ar).ilike(like_ar, escape="\\"),
+                fold_match(Medicine.name_ar, term),
                 Medicine.barcode.ilike(like, escape="\\"),
                 MedicineBatch.batch_number.ilike(like, escape="\\"),
             )

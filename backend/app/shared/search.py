@@ -27,10 +27,7 @@ def escape_like(text: str) -> str:
 
 
 # Arabic spelling variants people mix when typing: alef forms, final ya, ta marbuta, tatweel and short vowels.
-# ڤ (the "v" of ڤولتارين, ڤيتامين) is typed as ف by most people. Arabic-Indic digits fold to ASCII on both sides, so a name
-# saved as "أموكسيسيلين ٥٠٠" is found by typing 500 or ٥٠٠ (the search term already arrives with ASCII digits).
-_AR_MAP = {"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه", "ـ": "", "ڤ": "ف"}
-_AR_MAP.update({a: d for a, d in zip("٠١٢٣٤٥٦٧٨٩", "0123456789")})
+_AR_MAP = {"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه", "ـ": ""}
 _AR_MAP.update({c: "" for c in "\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652\u0670"})
 _AR_TABLE = str.maketrans(_AR_MAP)
 
@@ -46,3 +43,26 @@ def fold_arabic_column(column):
     for src, dst in _AR_MAP.items():
         expr = func.replace(expr, src, dst)
     return expr
+
+
+_TO_INDIC = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+
+def fold_like_patterns(term: str) -> list:
+    """LIKE patterns for a folded Arabic column. The SQL fold chain must stay short (SQLite before 3.38 stops at about
+    28 nested calls with "parser stack overflow"), so the two spellings the chain does not fold are tried as extra
+    patterns instead: Arabic-Indic digits (a name saved as "أموكسيسيلين ٥٠٠" is found by typing 500) and ڤ for ف
+    (ڤولتارين is found by typing فولتارين)."""
+    base = fold_arabic(term)
+    forms = [base]
+    if any(c.isdigit() for c in base):
+        forms.append(base.translate(_TO_INDIC))
+    if "ف" in base:
+        forms += [f.replace("ف", "ڤ") for f in forms]
+    return [f"%{escape_like(f)}%" for f in dict.fromkeys(forms)]
+
+
+def fold_match(column, term: str):
+    """Case-insensitive folded match of `column` against `term` in every spelling `fold_like_patterns` lists."""
+    from sqlalchemy import or_
+    return or_(*[fold_arabic_column(column).ilike(p, escape="\\") for p in fold_like_patterns(term)])
