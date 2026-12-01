@@ -216,7 +216,9 @@ def _notifications_sheet(req: ExportRequest) -> Sheet:
 def _daily_profit_sheet(req: ExportRequest) -> Sheet:
     start, end = report_period(30, req.date_from, req.date_to)
     lo, hi = day_bounds(start, end)
-    query = req.db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi)
+    # columns only: a two-year range holds 100k+ invoices and whole Sale objects were the cost
+    query = req.db.query(Sale.created_at, Sale.total_amount, Sale.tax_amount, Sale.total_cost).filter(
+        Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi)
     if req.branch_id:
         query = query.filter(Sale.branch_id == req.branch_id)
     per_day: dict[date, dict] = {
