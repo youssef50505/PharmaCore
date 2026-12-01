@@ -142,4 +142,24 @@ describe('BarcodeStudioPage', () => {
     expect(lookupCalls).toEqual([]);
     expect(screen.queryByText(/No medicine found/)).not.toBeInTheDocument();
   });
+
+  it('warns when the EAN-13 check digit is wrong', async () => {
+    setup();
+    await searchAndPick(userEvent.setup());
+    expect(await screen.findByRole('alert')).toHaveTextContent('رقم التحقق');
+  });
+
+  it('shows no check-digit warning for a valid EAN-13', async () => {
+    setup(200, MED, [{ ...MED, barcode: '6221234567891' }]);
+    await searchAndPick(userEvent.setup());
+    await screen.findByLabelText('عدد الملصقات');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('isolates each subtitle segment so Latin runs do not reorder in Arabic', async () => {
+    setup(200, MED, [{ ...MED, active_ingredient: 'Paracetamol', strength: '500 mg', dosage_form: 'Tablet' }]);
+    await searchAndPick(userEvent.setup());
+    const sub = await screen.findByTestId('medicine-subtitle');
+    expect(sub.querySelectorAll('bdi')).toHaveLength(3);
+  });
 });
