@@ -53,6 +53,7 @@ EXACT: dict[str, str] = {
     "A medicine with this barcode already exists.": "في دواء بنفس الباركود موجود بالفعل.",
     "Another medicine already uses this barcode.": "في دواء تاني بيستخدم الباركود ده.",
     "Expiry date must be after manufacture date.": "تاريخ الانتهاء لازم يكون بعد تاريخ الإنتاج.",
+    "Manufacture date cannot be in the future.": "تاريخ الإنتاج مينفعش يكون في المستقبل.",
     "Supplier not found.": "المورد غير موجود.",
     "This medicine is inactive. Reactivate it before adding a batch.": "الدواء ده موقوف. شغّله الأول قبل ما تضيف تشغيلة.",
     "No medicine has this barcode.": "مفيش دواء بالباركود ده.",
