@@ -11,6 +11,7 @@ from app.core.database import WRITE_LOCK
 from app.core.permissions import has_role, is_owner
 from app.core.security import in_own_branch, log_audit
 from app.models import BatchRecall, BatchRecallItem, Branch, Medicine, MedicineBatch, Sale, SaleItem, User
+from app.shared.search import normalize_digits
 from app.models.base import local_now
 
 SOLD_LIMIT = 500  # newest sales shown per lot
@@ -115,6 +116,40 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
         for it, s in sold
     ]
     return out
+
+
+def recall_lookup(db: Session, current_user: User, barcode: str, batch_number: str) -> dict:
+    """A pharmacist holding a physical pack has its barcode and lot number, not our ids: is that lot
+    recalled, and where does it sit? Answers the latest recall (open or closed) plus the lot's batches."""
+    code = normalize_digits(barcode).strip()
+    med = db.query(Medicine).filter(Medicine.barcode == code).first()  # inactive too: a recall can outlive a deletion
+    if not med:
+        raise ApiError(404, "medicine_barcode_not_found", "No medicine found matching this barcode.")
+    number = _norm(batch_number)
+    recall = (
+        db.query(BatchRecall).options(joinedload(BatchRecall.medicine))
+        .filter(BatchRecall.medicine_id == med.id, func.lower(BatchRecall.batch_number) == number)
+        .order_by(BatchRecall.created_at.desc(), BatchRecall.id.desc())  # the latest recall of the lot answers
+        .first()
+    )
+    batches = (
+        db.query(MedicineBatch, Branch)
+        .join(Branch, Branch.id == MedicineBatch.branch_id)
+        .filter(MedicineBatch.medicine_id == med.id, func.lower(MedicineBatch.batch_number) == number)
+        .order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc())
+        .all()
+    )
+    return {
+        "medicine_id": med.id, "medicine_name_en": med.name_en, "medicine_name_ar": med.name_ar,
+        "barcode": code, "batch_number": (batch_number or "").strip(),
+        "recall": _head(recall) if recall else None,
+        "batches": [
+            {"batch_id": b.id, "branch_id": br.id, "branch_name_en": br.name_en, "branch_name_ar": br.name_ar,
+             "quantity": b.quantity, "loose_units": b.loose_units or 0, "status": b.status,
+             "expiry_date": b.expiry_date.isoformat() if b.expiry_date else None}
+            for b, br in batches if in_own_branch(current_user, b.branch_id)
+        ],
+    }
 
 
 def _units_text(boxes: int, loose: int) -> str:

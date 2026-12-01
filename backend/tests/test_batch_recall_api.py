@@ -37,6 +37,44 @@ class BatchRecallApiTests(_B):
         self.call("admin", "POST", f"/api/recalls/{rid}/close", {"action": "release"})
         self.assertEqual([self.status(i)[0] for i in ids], ["active", "returned"])  # release never revives a returned batch
 
+    def test_lookup_by_barcode_and_lot(self):
+        med, ids, br, sup = self.lot("RL1")
+        # no recall yet: a clean answer, not an error
+        r = self.call("admin", "GET", "/api/recalls/lookup?barcode=RL1&batch_number=lot-a")
+        self.assertEqual(r.status_code, 200, r.text)
+        d = r.json()
+        self.assertEqual((d["medicine_id"], d["recall"]), (med, None))
+        self.assertEqual(len(d["batches"]), 2)
+        self.assertEqual({b["batch_id"] for b in d["batches"]}, set(ids))
+        # open a recall: the same lookup now answers it, with quarantined batches
+        rid = self.open_recall(med, lot="LOT-A").json()["id"]
+        d = self.call("admin", "GET", "/api/recalls/lookup?barcode=RL1&batch_number=LOT-A").json()
+        self.assertEqual((d["recall"]["id"], d["recall"]["status"], d["recall"]["units_quarantined"]), (rid, "open", 10))
+        self.assertEqual({b["status"] for b in d["batches"]}, {"recalled"})
+        # closing it with keep: the lookup reports the closed recall and its action
+        self.call("admin", "POST", f"/api/recalls/{rid}/close", {"action": "keep"})
+        d = self.call("admin", "GET", "/api/recalls/lookup?barcode=RL1&batch_number=LOT-A").json()
+        self.assertEqual((d["recall"]["status"], d["recall"]["close_action"]), ("closed", "keep"))
+
+    def test_lookup_unknown_barcode_is_404_and_params_are_validated(self):
+        r = self.call("admin", "GET", "/api/recalls/lookup?barcode=NOPE123&batch_number=X")
+        self.assertEqual((r.status_code, r.json()["code"]), (404, "medicine_barcode_not_found"))
+        r = self.call("admin", "GET", "/api/recalls/lookup?barcode=RL1")
+        self.assertEqual(r.status_code, 422)  # batch_number is required
+        r = self.c.get("/api/recalls/lookup?barcode=RL1&batch_number=X")
+        self.assertEqual(r.status_code, 401)  # unauthenticated
+
+    def test_lookup_matches_arabic_indic_barcode_digits_and_scopes_branches(self):
+        med, ids, br, sup = self.lot("123")  # ASCII barcode 123
+        self.open_recall(med)
+        r = self.call("admin", "GET", "/api/recalls/lookup?barcode=١٢٣&batch_number=LOT-A")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["medicine_id"], med)
+        # the Maadi pharmacist only sees their own branch's batches
+        d = self.c.get("/api/recalls/lookup?barcode=123&batch_number=LOT-A", headers=self.inv_headers()).json()
+        self.assertEqual(len(d["batches"]), 1)
+        self.assertEqual(d["batches"][0]["branch_id"], br[1])
+
     def test_detail_reports_quantity_now_after_a_sale_return_and_closed_head_fields(self):
         med, ids, br, sup = self.lot("RV9")
         rid = self.open_recall(med).json()["id"]
