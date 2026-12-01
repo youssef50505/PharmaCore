@@ -83,6 +83,8 @@ class SupplierReturnIn(_Base):
     quantity: int = Field(gt=0, le=MAX_QUANTITY)
     reason: str = Field(min_length=1, max_length=255)
 
+    _trim = field_validator("reason", mode="after")(_strip_required)  # spaces only is as empty as no reason
+
 
 class SupplierPaymentIn(_Base):
     supplier_id: int
