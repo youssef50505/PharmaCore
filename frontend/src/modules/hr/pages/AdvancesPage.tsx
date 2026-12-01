@@ -3,7 +3,8 @@ import { HandCoins } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
-import { formatEGP } from '@/shared/i18n/i18n';
+import { formatEGP, formatNum } from '@/shared/i18n/i18n';
+import { formatMonthKey } from '@/shared/i18n/dateFormat';
 import { localIsoDate } from '@/shared/i18n/localDate';
 
 interface Installment { id: number; period: string; amount: number; status: 'due' | 'paid' | 'skipped'; skip_reason: string }
@@ -117,7 +118,7 @@ export const AdvancesPage: React.FC = () => {
         {balances.length === 0 ? <div className="text-xs text-slate-500">{ar ? 'مفيش سلف جارية' : 'No active advances'}</div> : (
           <table className="w-full text-sm"><tbody>
             {balances.map((b) => (
-              <tr key={b.user_id} className="border-t border-slate-100"><td className="py-2">{ar ? b.name_ar : b.name_en}</td><td className="text-slate-500 text-xs">{b.advances} {ar ? 'سلفة' : 'advance(s)'}</td><td className="font-bold text-end">{formatEGP(b.outstanding, lang)}</td></tr>
+              <tr key={b.user_id} className="border-t border-slate-100"><td className="py-2">{ar ? b.name_ar : b.name_en}</td><td className="text-slate-500 text-xs">{formatNum(b.advances, lang)} {ar ? 'سلفة' : 'advance(s)'}</td><td className="font-bold text-end">{formatEGP(b.outstanding, lang)}</td></tr>
             ))}
           </tbody></table>
         )}
@@ -132,7 +133,7 @@ export const AdvancesPage: React.FC = () => {
           <div className="flex flex-wrap gap-2 mt-3">
             {a.schedule.map((i) => (
               <div key={i.id} className="text-xs border border-slate-200 rounded-xl px-3 py-2">
-                <div className="font-bold">{i.period}</div>
+                <div className="font-bold">{formatMonthKey(i.period, lang)}</div>
                 <div>{formatEGP(i.amount, lang)} <span className="text-slate-500">{st(i.status)}</span></div>
                 {a.status === 'active' && i.status === 'due' && (
                   <button disabled={busy} onClick={() => skip(a, i.period)} className="mt-1 text-amber-700 underline cursor-pointer">{ar ? 'تخطي الشهر' : 'Skip month'}</button>
