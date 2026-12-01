@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Expense, Medicine, MedicineBatch, StockMovement, Supplier, User  # noqa: E402
+from app.models import Expense, Medicine, MedicineBatch, StockMovement, Supplier, SupplierCreditNote, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
 
@@ -210,6 +210,12 @@ class ExpirationsEdgeTests(unittest.TestCase):
         try:
             self.assertEqual(db.get(Supplier, sup_id).balance_due, 0)
             self.assertEqual(db.get(MedicineBatch, bid).quantity, 0)
+            # the full 50 becomes a credit note: 10 applied to the balance, 40 kept as
+            # unapplied supplier credit (#459) - the excess must not silently vanish
+            notes = db.query(SupplierCreditNote).filter(SupplierCreditNote.batch_id == bid).all()
+            self.assertEqual(len(notes), 1)
+            self.assertAlmostEqual(notes[0].amount, 50.0, places=2)
+            self.assertAlmostEqual(notes[0].applied_amount, 10.0, places=2)
         finally:
             db.close()
 
