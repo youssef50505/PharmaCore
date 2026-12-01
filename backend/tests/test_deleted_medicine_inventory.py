@@ -38,6 +38,11 @@ class DeletedMedicineInventory(unittest.TestCase):
     def tearDownClass(cls):
         cls.client.__exit__(None, None, None)
 
+    def dashboard_cost_value(self):
+        r = self.api.call("admin", "GET", "/api/dashboard/summary")
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["kpis"]["inventory_value_cost"]
+
     def test_deleted_medicine_leaves_the_inventory_page_but_keeps_its_history(self):
         a = self.api
         keep = a.medicine("Keep Zed")
@@ -48,6 +53,8 @@ class DeletedMedicineInventory(unittest.TestCase):
         self.assertEqual(before["batches_total"], 2)
         units_before = a.overview()["valuation"]["total_active_units"]
 
+        cost_before = self.dashboard_cost_value()
+        self.assertEqual(cost_before, before_val := a.overview()["valuation"]["cost_value"])
         r = a.call("admin", "DELETE", f"/api/medicines/{gone}")
         self.assertEqual(r.status_code, 200, r.text)
 
@@ -56,6 +63,11 @@ class DeletedMedicineInventory(unittest.TestCase):
         self.assertEqual({b["medicine_id"] for b in after["batches"]}, {keep})
         self.assertEqual(a.overview(batch_status="active", batch_search="Gone Zed")["batches_total"], 0)
         self.assertEqual(a.overview()["valuation"]["total_active_units"], units_before - 7)
+        self.assertEqual(round(cost_before - self.dashboard_cost_value(), 2), 70.0)
+        self.assertEqual(
+            a.overview()["valuation"]["cost_value"], self.dashboard_cost_value(),
+            "the inventory page and the dashboard card must agree on the stock value",
+        )
 
         # The rows are still there for history and reports.
         db = SessionLocal()
