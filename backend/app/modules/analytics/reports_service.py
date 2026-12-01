@@ -258,6 +258,10 @@ def without_profit(result: dict) -> None:
 ANALYTICS_DEFAULT_DAYS = 90
 
 
+_PAGE = "reports"
+_REPORTS_PAGE_EXPORTS = {"sales", "inventory", "low_stock", "financial", "suppliers", "purchases", "daily_profit", "payables_aging"}
+
+
 def check_export_access(report_type: str, user: User) -> None:
     if report_type == "notifications":
         pass  # the log is scoped per user (role, branch, muted types) by visible_notifications
@@ -267,6 +271,12 @@ def check_export_access(report_type: str, user: User) -> None:
             raise ApiError(403, "permission_required", "Permission denied. Required permission: view_staff")
     elif not effective_roles(user) & {"admin", "pharmacist", "inventory_manager"}:
         raise ApiError(403, "report_forbidden", "Permission denied.")
+    # Exports that belong to the Reports page follow that page; the ones launched from another page
+    # (financial from Finance, notifications from Notifications, expired from Expirations) keep their own.
+    pages = permissions_for(user)["pages"]
+    if report_type in _REPORTS_PAGE_EXPORTS and "reports" not in pages and not (
+            report_type == "financial" and "finance" in pages):
+        raise ApiError(403, "page_forbidden", f"Permission denied. No access to the {_PAGE} page.")
     # A page the owner took away stays taken away in exports too: the expired report is the
     # Expirations page's own data (its button lives there), so denying page:expirations must
     # deny this export as well - the role gate alone left it open (same class as the page-deny
