@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { formatNum } from '@/shared/i18n/i18n';
 
 interface Row {
   user_id: number; name_ar: string; name_en: string; scheduled_hours: number; scheduled_so_far: number; actual_hours: number; difference: number;
@@ -21,7 +22,7 @@ export const RotaCompare: React.FC<{ month: string }> = ({ month }) => {
     return () => { stale = true; };
   }, [month]);
   if (rows.length === 0) return null;
-  const h = (n: number) => n.toFixed(1);
+  const h = (n: number) => n.toLocaleString(ar ? 'ar-EG' : 'en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   return (
     <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto" data-testid="rota-compare">
       <div className="px-4 pt-4 font-bold text-sm">{ar ? 'المجدول مقابل الفعلي (من جدول المناوبات)' : 'Scheduled vs actual (from the rota)'}</div>
@@ -42,9 +43,9 @@ export const RotaCompare: React.FC<{ month: string }> = ({ month }) => {
               <td>{h(r.scheduled_so_far)}</td>
               <td>{h(r.actual_hours)}</td>
               <td className={r.difference < -0.01 ? 'text-red-700 font-bold' : r.difference > 0.01 ? 'text-emerald-700 font-bold' : ''}><span dir="ltr" className="inline-block">{r.difference > 0 ? '+' : ''}{h(r.difference)}</span></td>
-              <td className={r.late_count ? 'text-amber-700' : 'text-slate-400'}>{r.late_count ? `${r.late_count} (${r.late_minutes} ${ar ? 'د' : 'min'})` : '-'}</td>
-              <td className={r.early_leave_count ? 'text-amber-700' : 'text-slate-400'}>{r.early_leave_count ? `${r.early_leave_count} (${r.early_leave_minutes} ${ar ? 'د' : 'min'})` : '-'}</td>
-              <td className={r.absent_count ? 'text-red-700 font-bold' : 'text-slate-400'}>{r.absent_count || '-'}</td>
+              <td className={r.late_count ? 'text-amber-700' : 'text-slate-400'}>{r.late_count ? `${formatNum(r.late_count, lang)} (${formatNum(r.late_minutes, lang)} ${ar ? 'د' : 'min'})` : '-'}</td>
+              <td className={r.early_leave_count ? 'text-amber-700' : 'text-slate-400'}>{r.early_leave_count ? `${formatNum(r.early_leave_count, lang)} (${formatNum(r.early_leave_minutes, lang)} ${ar ? 'د' : 'min'})` : '-'}</td>
+              <td className={r.absent_count ? 'text-red-700 font-bold' : 'text-slate-400'}>{r.absent_count ? formatNum(r.absent_count, lang) : '-'}</td>
             </tr>
           ))}
         </tbody>
