@@ -97,7 +97,7 @@ jobs:
           t0=$(date +%s)
           PGPASSWORD=pharmacore psql -h 127.0.0.1 -p 5433 -U postgres -d pharmacore -v ON_ERROR_STOP=1 -f scripts/perf_seed.sql
           echo "seeded in $(( $(date +%s) - t0 ))s"
-          PGPASSWORD=pharmacore psql -h 127.0.0.1 -p 5433 -U postgres -d pharmacore -Atc "select 'sales',count(*) from sales union all select 'sale_items',count(*) from sale_items union all select 'batches',count(*) from medicine_batches union all select 'customers',count(*) from customers union all select 'size',pg_size_pretty(pg_database_size('pharmacore'))"
+          PGPASSWORD=pharmacore psql -h 127.0.0.1 -p 5433 -U postgres -d pharmacore -Atc "select 'sales',count(*)::text from sales union all select 'sale_items',count(*)::text from sale_items union all select 'batches',count(*)::text from medicine_batches union all select 'customers',count(*)::text from customers union all select 'size',pg_size_pretty(pg_database_size('pharmacore'))"
       - name: Backup, restore into a fresh database, compare every table, log in on the copy
         working-directory: backend
         env:
