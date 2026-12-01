@@ -3,8 +3,10 @@ import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { matchesSearch } from '@/shared/lib/searchText';
+import { parseCount } from '@/shared/lib/countInput';
 import { MedicineItem } from '@/shared/types';
 import { LoadError } from '@/shared/ui/LoadError';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 
 interface Transfer {
@@ -15,7 +17,7 @@ interface Transfer {
 
 /** Transfers that travel: ship stock from one branch, see what is in transit, confirm receipt at the other end or cancel and return it. */
 export const TransfersPage: React.FC = () => {
-  const { pick, branches, user, notify, refreshGlobal } = useApp();
+  const { pick, lang, branches, user, notify, refreshGlobal } = useApp();
   const guard = useSubmitGuard();
   const [rows, setRows] = useState<Transfer[]>([]);
   const [meds, setMeds] = useState<MedicineItem[]>([]);
@@ -53,7 +55,8 @@ export const TransfersPage: React.FC = () => {
   const ship = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
-      const q = Number(qty);
+      const parsed = parseCount(qty);
+      const q = 'value' in parsed ? parsed.value : NaN;
       if (!medId) { notify(pick('Choose a medicine.', 'اختار الدواء.'), 'error'); return; }
       if (!Number.isInteger(q) || q <= 0) { notify(pick('Quantity must be a whole number above zero.', 'الكمية لازم تكون رقم صحيح أكبر من صفر.'), 'error'); return; }
       if (!fromId || !toId || fromId === toId) { notify(pick('Choose two different branches.', 'اختار فرعين مختلفين.'), 'error'); return; }
@@ -65,7 +68,7 @@ export const TransfersPage: React.FC = () => {
     });
   };
   const act = (t: Transfer, what: 'receive' | 'cancel') => guard(async () => {
-    if (what === 'cancel' && !window.confirm(pick(`Cancel ${t.transfer_number}? The stock goes back to ${t.from_branch_en}.`, `إلغاء ${t.transfer_number}؟ المخزون هيرجع لفرع ${t.from_branch_ar}.`))) return;
+    if (what === 'cancel' && !window.confirm(pick(`Cancel ${t.transfer_number}? The stock goes back to ${pick(t.from_branch_en, t.from_branch_ar)}.`, `إلغاء ${t.transfer_number}؟ المخزون هيرجع لفرع ${pick(t.from_branch_en, t.from_branch_ar)}.`))) return;
     try {
       await apiRequest(`/api/transfers/${t.id}/${what}`, { method: 'POST' });
       notify(what === 'receive' ? pick(`${t.transfer_number} received`, `تم استلام ${t.transfer_number}`) : pick(`${t.transfer_number} cancelled, stock returned`, `تم إلغاء ${t.transfer_number} ورجوع المخزون`));
@@ -85,7 +88,7 @@ export const TransfersPage: React.FC = () => {
         <label className="text-xs text-slate-600">{pick('To branch', 'إلى فرع')}
           <select value={toId} onChange={(e) => setTo(Number(e.target.value))} className={sel}>{active.filter((b) => b.id !== fromId).map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}</select></label>
         <label className="text-xs text-slate-600">{pick('Quantity (units)', 'الكمية (وحدات)')}
-          <input type="number" min={1} step={1} value={qty} onChange={(e) => setQty(e.target.value)} className={sel} /></label>
+          <input type="text" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} className={sel} /></label>
         <label className="text-xs text-slate-600">{pick('Find medicine', 'ابحث عن الدواء')}
           <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} className={sel} /></label>
         <label className="text-xs text-slate-600">{pick('Medicine', 'الدواء')}
@@ -111,10 +114,10 @@ export const TransfersPage: React.FC = () => {
                 <tr key={t.id}>
                   <td className={`${td} font-mono font-bold text-teal-700`}>{t.transfer_number}</td>
                   <td className={`${td} font-medium`}>{pick(t.medicine_name_en, t.medicine_name_ar)}</td>
-                  <td className={`${td} tabular-nums`}>{t.quantity}</td>
+                  <td className={`${td} tabular-nums`}>{formatNum(t.quantity, lang)}</td>
                   <td className={td}>{pick(t.from_branch_en, t.from_branch_ar)}</td>
                   <td className={td}>{pick(t.to_branch_en, t.to_branch_ar)}</td>
-                  <td className={`${td} tabular-nums whitespace-nowrap`}>{t.created_at ? t.created_at.slice(0, 16).replace('T', ' ') : ''}</td>
+                  <td className={`${td} tabular-nums whitespace-nowrap`}>{formatDate(t.created_at, lang, true)}</td>
                   <td className="px-3 py-2.5 whitespace-nowrap space-x-2 rtl:space-x-reverse">
                     <button type="button" onClick={() => act(t, 'receive')} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-bold cursor-pointer">{pick('Confirm receipt', 'تأكيد الاستلام')}</button>
                     <button type="button" onClick={() => act(t, 'cancel')} className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 text-xs font-bold cursor-pointer">{pick('Cancel', 'إلغاء')}</button>
