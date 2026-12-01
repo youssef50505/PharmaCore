@@ -91,7 +91,9 @@ class TransferDestinationBatch(unittest.TestCase):
 
         s1 = SessionLocal()
         try:
-            s1.get(MedicineBatch, dst_id)  # the receiving transaction's early read: 5 boxes
+            # hold the object: the identity map is weak, so an unreferenced read is garbage-collected and the
+            # pour silently sees the fresh row, hiding the race this test pins
+            s1._stale_batch = s1.get(MedicineBatch, dst_id)  # the receiving transaction's early read: 5 boxes
             s2 = SessionLocal()
             try:
                 atomic_deduct_batch(s2, dst_id, 2)  # a POS sale commits on another worker: 5 -> 3
