@@ -446,8 +446,29 @@ def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> 
         _quantity_in_tablets(row.quantity, row.unit or "box", med) for row in prior_returns
     )
     returned_value = sum((D(row.amount) for row in prior_returns), Decimal("0"))
-    remaining_quantity = max(0, sold_quantity - returned_quantity)
-    remaining_value = max(Decimal("0"), money_round(sold_value - returned_value))
+    # An invoice refunded in full through the refund flow has no SaleReturn rows, so the subtraction above
+    # misses it: those goods already came back and their money went out. Count them as returned too, or the
+    # same items could be returned once more through the no-invoice flow (paid twice, restocked twice).
+    refunded_rows = (
+        db.query(SaleItem, Sale.total_amount, invoice_line_totals.c.invoice_lines_total)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .join(invoice_line_totals, invoice_line_totals.c.sale_id == Sale.id)
+        .filter(
+            Sale.branch_id == branch_id,
+            Sale.status == "refunded",
+            SaleItem.medicine_id == med.id,
+            ~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists(),
+        )
+        .all()
+    )
+    refunded_quantity = sum(_quantity_in_tablets(item.quantity, item.unit or "box", med) for item, _t, _l in refunded_rows)
+    refunded_value = Decimal("0")
+    for item, sale_total, invoice_lines_total in refunded_rows:
+        lines_value = D(invoice_lines_total or 0)
+        if lines_value > 0:
+            refunded_value += D(sale_total) * D(item.line_total) / lines_value
+    remaining_quantity = max(0, sold_quantity - returned_quantity - refunded_quantity)
+    remaining_value = max(Decimal("0"), money_round(sold_value - returned_value - refunded_value))
     return remaining_quantity, remaining_value
 
 

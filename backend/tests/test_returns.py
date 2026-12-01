@@ -131,6 +131,41 @@ class ReturnTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(self.call("delivery", "GET", "/api/returns").status_code, 403)
 
+    def test_return_after_full_refund_blocked_no_invoice(self):
+        # An invoice refunded in full already brought its goods and money back: the same items cannot come
+        # back once more through the no-invoice flow (that would pay for them twice and restock them twice).
+        if self.call("admin", "GET", "/api/shifts/current").json().get("shift") is None:
+            self.assertEqual(self.call("shift_manager", "POST", "/api/shifts/open", {"opening_cash": 100}).status_code, 200)
+        db = SessionLocal()
+        try:
+            med = Medicine(name_en="Refunded Then Returned", name_ar="اختبار مرتجع بعد استرداد",
+                           barcode="PHC-RET-REFUNDED-01", purchase_price=10.0, selling_price=50.0, min_stock=0)
+            db.add(med)
+            db.flush()
+            db.add(MedicineBatch(medicine_id=med.id, branch_id=self.branch, batch_number="RET-REFUNDED-01",
+                                 expiry_date=clock_today() + timedelta(days=30), quantity=10, loose_units=0,
+                                 initial_quantity=10, purchase_price=10.0, status="active"))
+            db.commit()
+            med_id = med.id
+        finally:
+            db.close()
+        sale = self.call("admin", "POST", "/api/sales", {"branch_id": self.branch,
+                                                           "items": [{"medicine_id": med_id, "quantity": 2}],
+                                                           "payment_method": "cash", "amount_paid": 10000})
+        self.assertEqual(sale.status_code, 200, sale.text)
+        r = self.call("admin", "POST", f"/api/sales/{sale.json()['id']}/refund", {})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            bid = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med_id,
+                                                 MedicineBatch.branch_id == self.branch).first().id
+        finally:
+            db.close()
+        r = self.call("admin", "POST", "/api/returns", {"items": [{"medicine_id": med_id, "quantity": 1, "batch_id": bid}],
+                                                          "refund_method": "cash", "reason": "customer came back without the invoice"})
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["code"], "return_quantity_exceeds_sales")
+
     def test_return_invoice_without_old_sale(self):
         # This is a stand-alone return (no invoice link), bounded by actual branch sales.
         if self.call("admin", "GET", "/api/shifts/current").json().get("shift") is None:

@@ -6,7 +6,7 @@ import urllib.parse
 from datetime import timedelta
 from typing import Optional
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
@@ -262,19 +262,29 @@ def list_refills_due(db: Session, current_user: User, days: int, branch_id: Opti
     cust_ids = [c.id for c in customers]
     latest_sales: dict[int, Sale] = {}
     for i in range(0, len(cust_ids), 500):
-        sq = (
-            db.query(Sale)
-            .options(joinedload(Sale.items))
+        # pick the latest completed sale per customer IN SQL: loading every historical sale with its
+        # items just to keep the newest row grows without bound for chronic customers (row_number window,
+        # same pattern as the controlled register's running balance)
+        ranked = (
+            db.query(
+                Sale.id.label("sid"),
+                func.row_number()
+                .over(partition_by=Sale.customer_id, order_by=(Sale.created_at.desc(), Sale.id.desc()))
+                .label("rn"),
+            )
             .filter(
                 Sale.customer_id.in_(cust_ids[i : i + 500]),
                 Sale.status == "completed",
             )
         )
         if eff_branch_id is not None:
-            sq = sq.filter(Sale.branch_id == eff_branch_id)
-        for s in sq.order_by(Sale.created_at.desc(), Sale.id.desc()).all():
-            if s.customer_id and s.customer_id not in latest_sales:
-                latest_sales[s.customer_id] = s
+            ranked = ranked.filter(Sale.branch_id == eff_branch_id)
+        sub = ranked.subquery()
+        ids = [r[0] for r in db.query(sub.c.sid).filter(sub.c.rn == 1).all()]
+        if ids:
+            for s in db.query(Sale).options(joinedload(Sale.items)).filter(Sale.id.in_(ids)).all():
+                if s.customer_id:
+                    latest_sales[s.customer_id] = s
 
     can_view_clinical = has_role(current_user, "admin", "pharmacist")
     items = []
