@@ -16,7 +16,7 @@ router = APIRouter()
 
 @router.get("/api/insurance/companies")
 def list_companies(include_inactive: bool = False, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return insurance_service.list_companies(db, include_inactive)
+    return insurance_service.list_companies(db, include_inactive, current_user)
 
 
 @router.post("/api/insurance/companies")
