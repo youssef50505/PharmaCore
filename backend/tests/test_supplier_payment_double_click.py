@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Supplier, SupplierPayment  # noqa: E402
+from app.models import MedicineBatch, Supplier, SupplierCreditNote, SupplierPayment  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -59,6 +59,20 @@ class SupplierPaymentDoubleClickTests(unittest.TestCase):
         self.assertEqual(self.pay(30).status_code, 200)
         self.assertEqual(self.pay(20).status_code, 200)
         self.assertEqual(self.rows(), (n0 + 2, 50.0))
+
+    def test_double_click_on_a_supplier_return_makes_one_credit_note(self):
+        with SessionLocal() as db:
+            b = db.query(MedicineBatch).filter(MedicineBatch.quantity >= 5, MedicineBatch.status == "active").first()
+            b.supplier_id, bid, q0 = self.sid, b.id, b.quantity
+            db.commit()
+        body = {"batch_id": bid, "quantity": 2, "reason": "damaged"}
+        a = self.c.post(f"/api/suppliers/{self.sid}/returns", headers=self.h, json=body)
+        b2 = self.c.post(f"/api/suppliers/{self.sid}/returns", headers=self.h, json=body)
+        self.assertEqual((a.status_code, b2.status_code), (200, 200), (a.text, b2.text))
+        self.assertEqual(a.json()["credit_number"], b2.json()["credit_number"])
+        with SessionLocal() as db:
+            self.assertEqual(db.query(SupplierCreditNote).filter(SupplierCreditNote.supplier_id == self.sid).count(), 1)
+            self.assertEqual(db.get(MedicineBatch, bid).quantity, q0 - 2)
 
 
 if __name__ == "__main__":

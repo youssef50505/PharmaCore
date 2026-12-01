@@ -191,6 +191,22 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
         sup = db.query(Supplier).filter(Supplier.id == supplier_id).with_for_update().populate_existing().first()
         if not sup:
             raise ApiError(404, "supplier_not_found", "Supplier not found.")
+        pg_serialize(db, f"supplier-return:{current_user.id}:{sup.id}")
+        # A double-click or a retry within a few seconds returns the credit note the first request made: one return, one note
+        dup = (db.query(SupplierCreditNote)
+               .filter(SupplierCreditNote.supplier_id == sup.id, SupplierCreditNote.batch_id == payload.batch_id,
+                       SupplierCreditNote.quantity == payload.quantity, SupplierCreditNote.reason == payload.reason.strip(),
+                       SupplierCreditNote.created_by == current_user.id, SupplierCreditNote.created_at >= window_start())
+               .order_by(SupplierCreditNote.id.desc()).first())
+        if dup:
+            return {
+                "credit_number": dup.credit_number,
+                "amount": money_float(D(dup.amount)),
+                "applied_to_balance": money_float(D(dup.applied_amount)),
+                "unapplied_credit": money_float(D(dup.amount) - D(dup.applied_amount)),
+                "new_balance_due": sup.balance_due,
+                "credit_available": money_float(unapplied_credit(db, sup.id)),
+            }
         batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).with_for_update().first()
         if not batch:
             raise ApiError(404, "batch_not_found", "Batch not found.")
