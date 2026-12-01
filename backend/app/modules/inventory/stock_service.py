@@ -626,6 +626,24 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                 user_id=current_user.id,
             )
         )
+        if loose > 0:
+            # the conditional UPDATE cleared the loose tablets too; book them like a tablet sale does
+            # (per-tablet cost), or the ledger loses them while the expense books their value
+            tpb = tablets_per_box(batch.medicine) if batch.medicine is not None else 1
+            db.add(
+                StockMovement(
+                    medicine_id=batch.medicine_id,
+                    batch_id=batch.id,
+                    branch_id=batch.branch_id,
+                    movement_type="disposal" if action == "dispose" else "return_supplier",
+                    quantity_change=-loose,
+                    unit_cost=float(round(D(batch.purchase_price or 0) / D(tpb), 4)),
+                    reference_type="SUPPLIER_RETURN" if sup else None,
+                    reference_id=sup.id if sup else None,
+                    reason=(reason or f"Expired batch {action}") + f" ({loose} loose tablets)",
+                    user_id=current_user.id,
+                )
+            )
         if action == "dispose":
             db.add(
                 Expense(

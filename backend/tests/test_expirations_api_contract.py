@@ -224,6 +224,51 @@ class ExpirationsApiContractTests(unittest.TestCase):
         self.assertEqual(r2.status_code, 400)
         self.assertEqual(r2.json()["code"], "batch_empty")
 
+    def _loose_batch(self, qty, loose):
+        db = SessionLocal()
+        try:
+            b = db.query(MedicineBatch).filter(MedicineBatch.quantity > 0).first()
+            b.quantity = qty
+            b.loose_units = loose
+            db.commit()
+            med = b.medicine
+            tpb = max(1, med.strips_per_box or 1) * max(1, med.tablets_per_strip or 1)
+            return b.id, float(b.purchase_price or 0), tpb
+        finally:
+            db.close()
+
+    def test_dispose_with_loose_tablets_books_both_movements(self):
+        bid, cost, tpb = self._loose_batch(qty=2, loose=7)
+        r = self.c.post(f"/api/expirations/{bid}/action?action=dispose&reason=expired", headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            b = db.query(MedicineBatch).get(bid)
+            self.assertEqual((b.quantity, b.loose_units, b.status), (0, 0, "disposed"))
+            mvs = (db.query(StockMovement).filter(StockMovement.batch_id == bid, StockMovement.movement_type == "disposal")
+                   .order_by(StockMovement.id).all())
+            self.assertEqual(len(mvs), 2, "boxes and loose tablets each leave a ledger row")
+            self.assertEqual(mvs[0].quantity_change, -2)
+            self.assertEqual(mvs[0].unit_cost, cost)
+            self.assertEqual(mvs[1].quantity_change, -7)
+            self.assertAlmostEqual(mvs[1].unit_cost, round(cost / tpb, 4), places=4)
+            self.assertIn("loose", mvs[1].reason)
+        finally:
+            db.close()
+
+    def test_dispose_loose_only_batch_is_not_a_zero_ledger_row(self):
+        bid, cost, tpb = self._loose_batch(qty=0, loose=7)
+        r = self.c.post(f"/api/expirations/{bid}/action?action=dispose&reason=expired", headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            mvs = (db.query(StockMovement).filter(StockMovement.batch_id == bid, StockMovement.movement_type == "disposal")
+                   .order_by(StockMovement.id).all())
+            self.assertEqual(len(mvs), 2)
+            self.assertEqual(mvs[1].quantity_change, -7)
+        finally:
+            db.close()
+
     def test_return_to_supplier_marks_returned(self):
         bid = self._batch()
         r = self.c.post(f"/api/expirations/{bid}/action?action=return_supplier", headers=self.h["admin"])
