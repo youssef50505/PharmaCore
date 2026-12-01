@@ -290,11 +290,11 @@ jobs:
       # the union of the shards is the whole suite on PostgreSQL.
       - name: Suite shards, migration drill, API smoke and POS soak (concurrent streams)
         working-directory: backend
-        env:
-          PGPASSWORD: pharmacore
         run: |
           set -e
-          psql() { command psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 "$@"; }
+          # PGPASSWORD stays out of the step env on purpose: the suite asserts a passwordless
+          # connection leaves the environment untouched (tests/test_backup_pg_password.py).
+          psql() { PGPASSWORD=pharmacore command psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 "$@"; }
 
           ls tests/test_*.py | sort | awk 'NR%3==1' > /tmp/pg_shard_a.txt
           ls tests/test_*.py | sort | awk 'NR%3==2' > /tmp/pg_shard_b.txt
