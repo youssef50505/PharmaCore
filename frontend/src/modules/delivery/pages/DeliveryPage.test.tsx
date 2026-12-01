@@ -145,3 +145,34 @@ describe('DeliveryPage i18n and RTL', () => {
     expect(screen.queryByText('نص من السيرفر')).toBeNull();
   });
 });
+
+describe('DeliveryPage cash at delivery time', () => {
+  beforeEach(() => { localStorage.clear(); localStorage.setItem('pharmacore_token', 'tok'); localStorage.setItem('pharmacore_lang', 'en'); });
+  const OUT = { ...ORDER('out_for_delivery'), cash_at_door: true, delivery_collected: 0, delivery_unremitted: 0 };
+
+  it('sends the full bill by default when the driver delivers a door order', async () => {
+    const posts = setup('delivery', OUT);
+    await screen.findByText('INV-9');
+    expect((screen.getByLabelText('Cash collected at the door') as HTMLInputElement).value).toBe('150');
+    expect(screen.queryByTestId('door-shortfall')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Delivered' }));
+    await waitFor(() => expect(posts[0]?.body).toEqual({ collected_amount: 150 }));
+  });
+
+  it('warns about the shortfall and sends the smaller amount, Arabic digits included', async () => {
+    const posts = setup('delivery', OUT);
+    const input = (await screen.findByLabelText('Cash collected at the door')) as HTMLInputElement;
+    await userEvent.clear(input); await userEvent.type(input, '١٢٠');
+    expect(screen.getByTestId('door-shortfall')).toHaveTextContent('debt');
+    await userEvent.click(screen.getByRole('button', { name: 'Delivered' }));
+    await waitFor(() => expect(posts[0]?.body).toEqual({ collected_amount: 120 }));
+  });
+
+  it('does not ask for door cash on an order paid at the register', async () => {
+    const posts = setup('delivery', ORDER('out_for_delivery'));
+    await screen.findByText('INV-9');
+    expect(screen.queryByLabelText('Cash collected at the door')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Delivered' }));
+    await waitFor(() => expect(posts[0]?.body).toEqual({}));
+  });
+});
