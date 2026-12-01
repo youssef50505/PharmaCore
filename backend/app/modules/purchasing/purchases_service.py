@@ -39,9 +39,13 @@ from app.modules.purchasing.supplier_credit import give_back_credit, use_credit_
 BUCKET_KEYS = ("current", "1-30", "31-60", "61-90", "90+")
 
 
-def po_received_value(po) -> Decimal:
-    """What the pharmacy actually owes for a PO: received quantity x unit cost, never the ordered quantity."""
-    return sum((money_round(D(i.quantity_received) * D(i.unit_cost)) for i in po.items), Decimal("0"))
+def po_received_value(po, items=None) -> Decimal:
+    """What the pharmacy actually owes for a PO: received quantity x unit cost, never the ordered quantity.
+    Callers holding a row lock pass the freshly locked item rows so a relationship cached before the
+    lock cannot understate the value (a receipt committed during the lock wait would be invisible)."""
+    if items is None:
+        items = po.items
+    return sum((money_round(D(i.quantity_received) * D(i.unit_cost)) for i in items), Decimal("0"))
 
 
 def compute_payables_aging(db: Session) -> list:
@@ -313,7 +317,7 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
     if not payload.items:
         raise ApiError(400, "po_receive_empty", "Nothing to receive: add at least one item.")
     with WRITE_LOCK:
-        po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == po_id).with_for_update(of=PurchaseOrder).first()
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).with_for_update().populate_existing().first()
         if not po:
             raise ApiError(404, "purchase_order_not_found", "Purchase order not found.")
         require_own_branch(current_user, po.branch_id)
@@ -322,8 +326,18 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         if po.approval_status == "awaiting_approval":
             raise ApiError(400, "po_awaiting_approval", f"Purchase order {po.po_number} is above the approval limit and must be approved by the owner before goods are received.")
 
+        # Re-read the item rows under their own locks AFTER the PO lock is held: a receipt another worker
+        # committed while this transaction waited on the PO lock is invisible to the join's snapshot (and to a
+        # cached copy in this session), and quantity_received += from that stale base would silently drop it.
+        items = (
+            db.query(PurchaseOrderItem)
+            .filter(PurchaseOrderItem.purchase_order_id == po.id)
+            .with_for_update()
+            .populate_existing()
+            .all()
+        )
         may_set_default_price = has_role(current_user, "admin", "pharmacist")  # others cannot change selling prices
-        items_map = {it.id: it for it in po.items}
+        items_map = {it.id: it for it in items}
         received_total_value = Decimal("0")
         price_changes = []
 
@@ -438,7 +452,9 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                     }
                 )
 
-        all_fully_received = all(it.quantity_received >= it.quantity_ordered for it in po.items)
+        # use the freshly locked item rows, not po.items - a relationship cached before the lock would
+        # hide the receipt that landed during the wait and flip the status back to 'received' wrongly
+        all_fully_received = all(it.quantity_received >= it.quantity_ordered for it in items)
         po.status = "received" if all_fully_received else "partial"
         # the first receipt day wins: payables aging runs the payment terms from the first delivery (a later partial
         # must not push an older debt out of overdue) and the ledger books "goods received" on it. A partial PO
