@@ -10,12 +10,14 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_shiftwin_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'rx.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import Branch, Shift, ShiftMember, User  # noqa: E402
 from app.modules.analytics.dashboard_service import my_shift_dashboard, own_shift_ids  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
-NOW = datetime.now().replace(microsecond=0)
+NOW = clock.now().replace(microsecond=0)
 
 
 class OwnShiftIdsWindowTests(unittest.TestCase):
