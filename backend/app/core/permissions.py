@@ -73,7 +73,7 @@ def can_see_profit(user_or_role) -> bool:
 def can_see_cost(user_or_role) -> bool:
     """Assistants and cashiers sell without seeing what stock costs; pharmacist and owner see it
     (the owner can still grant see_profit to a single assistant)."""
-    return not has_role(user_or_role, "assistant") or can_see_profit(user_or_role)
+    return (role_of(user_or_role) not in ("assistant", "cashier", "delivery")) or can_see_profit(user_or_role)
 
 
 def can_close_shift(user_or_role) -> bool:
