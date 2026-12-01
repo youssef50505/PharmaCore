@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import AuditLog, User  # noqa: E402
+from app.models import AuditLog, PayrollMonthLock, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
 
@@ -42,6 +42,22 @@ class AdvanceTests(unittest.TestCase):
                                                "installments": installments, "note": note}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
+
+    def test_advance_into_a_locked_payroll_month_is_refused(self):
+        db = SessionLocal()
+        try:
+            db.add(PayrollMonthLock(month="2025-05", locked_by=self.pharm, note="t"))
+            db.commit()
+        finally:
+            db.close()
+        for day, n in (("2025-05-10", 1), ("2025-04-20", 3)):  # first installment, or a later one, lands in the locked month
+            r = self.c.post("/api/advances", json={"user_id": self.cashier, "amount": 300, "advance_date": day,
+                                                   "installments": n, "note": "locked"}, headers=self.h["admin"])
+            self.assertEqual(r.status_code, 409, r.text)
+            self.assertEqual(r.json()["code"], "payroll_month_locked")
+        r = self.c.post("/api/advances", json={"user_id": self.cashier, "amount": 300, "advance_date": "2025-06-10",
+                                               "installments": 2, "note": "after"}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
 
     def test_owner_only(self):
         body = {"user_id": self.cashier, "amount": 100, "advance_date": "2026-03-10", "installments": 1}

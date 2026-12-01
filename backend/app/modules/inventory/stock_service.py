@@ -385,12 +385,15 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
     items = list(seen.values())
     with WRITE_LOCK:
         # FOR UPDATE on PostgreSQL: without it a sale committed between this read and the write below is
-        # overwritten by the counted number (SQLite serialises writers through WRITE_LOCK already)
+        # overwritten by the counted number (SQLite serialises writers through WRITE_LOCK already).
+        # populate_existing: the count flow already read these batches (the approval check touches l.batch),
+        # so the row lock alone returns the STALE cached object and the drift rule below keeps nothing.
         found = {
             b.id: b
             for b in db.query(MedicineBatch)
             .filter(MedicineBatch.id.in_({i.batch_id for i in items}))
             .with_for_update()
+            .populate_existing()
             .all()
         }
         for item in items:  # check everything first so a bad row does not leave a half-applied count

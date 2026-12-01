@@ -3,7 +3,9 @@ import { HandCoins } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
-import { formatEGP } from '@/shared/i18n/i18n';
+import { formatEGP, formatNum } from '@/shared/i18n/i18n';
+import { formatMonthKey } from '@/shared/i18n/dateFormat';
+import { parseMoney } from '@/shared/lib/countInput';
 import { localIsoDate } from '@/shared/i18n/localDate';
 
 interface Installment { id: number; period: string; amount: number; status: 'due' | 'paid' | 'skipped'; skip_reason: string }
@@ -62,9 +64,11 @@ export const AdvancesPage: React.FC = () => {
     }
   };
 
+  const amountN = parseMoney(String(form.amount)) ?? 0;  // Arabic-Indic digits and Arabic separators are fine
+  const installmentsN = parseMoney(String(form.installments)) ?? 0;
   const create = () =>
     act(
-      () => apiRequest('/api/advances', { method: 'POST', body: JSON.stringify({ user_id: Number(form.user_id), amount: Number(form.amount), installments: Number(form.installments), advance_date: form.advance_date, note: form.note }) })
+      () => apiRequest('/api/advances', { method: 'POST', body: JSON.stringify({ user_id: Number(form.user_id), amount: amountN, installments: installmentsN, advance_date: form.advance_date, note: form.note }) })
         .then(() => setForm({ ...form, amount: '', note: '' })),
       ar ? 'تم تسجيل السلفة' : 'Advance recorded',
     );
@@ -77,7 +81,7 @@ export const AdvancesPage: React.FC = () => {
     return act(() => apiRequest(`/api/advances/${a.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: '' }) }), ar ? 'تم إلغاء السلفة' : 'Advance cancelled');
   };
 
-  const valid = Number(form.user_id) > 0 && Number(form.amount) > 0 && Number(form.installments) >= 1;
+  const valid = Number(form.user_id) > 0 && amountN > 0 && amountN <= 10_000_000 && Number.isInteger(installmentsN) && installmentsN >= 1 && installmentsN <= 60;
   const name = (a: { user_name_ar: string; user_name_en: string }) => (ar ? a.user_name_ar : a.user_name_en);
 
   return (
@@ -95,10 +99,10 @@ export const AdvancesPage: React.FC = () => {
           </select>
         </label>
         <label className="text-xs text-slate-500">{ar ? 'المبلغ' : 'Amount'}
-          <input max={10000000} inputMode="decimal" aria-label={ar ? 'المبلغ' : 'Amount'} type="number" min={1} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+          <input dir="ltr" inputMode="decimal" aria-label={ar ? 'المبلغ' : 'Amount'} type="text" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </label>
         <label className="text-xs text-slate-500">{ar ? 'عدد الأقساط' : 'Installments'}
-          <input aria-label={ar ? 'عدد الأقساط' : 'Installments'} type="number" min={1} max={60} value={form.installments} onChange={(e) => setForm({ ...form, installments: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+          <input dir="ltr" inputMode="numeric" aria-label={ar ? 'عدد الأقساط' : 'Installments'} type="text" value={form.installments} onChange={(e) => setForm({ ...form, installments: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </label>
         <label className="text-xs text-slate-500">{ar ? 'التاريخ' : 'Date'}
           <input aria-label={ar ? 'التاريخ' : 'Date'} type="date" value={form.advance_date} onChange={(e) => setForm({ ...form, advance_date: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
@@ -117,7 +121,7 @@ export const AdvancesPage: React.FC = () => {
         {balances.length === 0 ? <div className="text-xs text-slate-500">{ar ? 'مفيش سلف جارية' : 'No active advances'}</div> : (
           <table className="w-full text-sm"><tbody>
             {balances.map((b) => (
-              <tr key={b.user_id} className="border-t border-slate-100"><td className="py-2">{ar ? b.name_ar : b.name_en}</td><td className="text-slate-500 text-xs">{b.advances} {ar ? 'سلفة' : 'advance(s)'}</td><td className="font-bold text-end">{formatEGP(b.outstanding, lang)}</td></tr>
+              <tr key={b.user_id} className="border-t border-slate-100"><td className="py-2">{ar ? b.name_ar : b.name_en}</td><td className="text-slate-500 text-xs">{formatNum(b.advances, lang)} {ar ? 'سلفة' : 'advance(s)'}</td><td className="font-bold text-end">{formatEGP(b.outstanding, lang)}</td></tr>
             ))}
           </tbody></table>
         )}
@@ -132,7 +136,7 @@ export const AdvancesPage: React.FC = () => {
           <div className="flex flex-wrap gap-2 mt-3">
             {a.schedule.map((i) => (
               <div key={i.id} className="text-xs border border-slate-200 rounded-xl px-3 py-2">
-                <div className="font-bold">{i.period}</div>
+                <div className="font-bold">{formatMonthKey(i.period, lang)}</div>
                 <div>{formatEGP(i.amount, lang)} <span className="text-slate-500">{st(i.status)}</span></div>
                 {a.status === 'active' && i.status === 'due' && (
                   <button disabled={busy} onClick={() => skip(a, i.period)} className="mt-1 text-amber-700 underline cursor-pointer">{ar ? 'تخطي الشهر' : 'Skip month'}</button>
