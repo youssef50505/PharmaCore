@@ -465,7 +465,7 @@ async function run() {
 
       const openBtn = page.locator('#main-content button').filter({ hasText: /^(فتح الشفت|Open shift)$/ });
       if ((await openBtn.count()) > 0) {
-        const openingInput = page.locator('#main-content input[type="number"]').first();
+        const openingInput = page.locator('#main-content input[inputmode="decimal"]').first();
         await openingInput.fill('500');
         await openBtn.first().click();
         await page

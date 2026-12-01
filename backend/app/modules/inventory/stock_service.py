@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK
-from app.models import Expense, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, StocktakeLine, StocktakeSession, Supplier, User
+from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, StocktakeLine, StocktakeSession, Supplier, User
 from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
@@ -218,6 +218,8 @@ def inventory_overview(
     batch_status: str = "all",
 ):
     """Valuation and reorder suggestions always cover every batch; only the `batches` list is paged."""
+    if branch_id is not None and db.query(Branch.id).filter(Branch.id == branch_id).first() is None:
+        raise ApiError(404, "branch_not_found", "Branch not found.")
     today = clock.today()
     live = (
         db.query(MedicineBatch)
@@ -353,7 +355,15 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
         seen.setdefault(i.batch_id, i)
     items = list(seen.values())
     with WRITE_LOCK:
-        found = {b.id: b for b in db.query(MedicineBatch).filter(MedicineBatch.id.in_({i.batch_id for i in items})).all()}
+        # FOR UPDATE on PostgreSQL: without it a sale committed between this read and the write below is
+        # overwritten by the counted number (SQLite serialises writers through WRITE_LOCK already)
+        found = {
+            b.id: b
+            for b in db.query(MedicineBatch)
+            .filter(MedicineBatch.id.in_({i.batch_id for i in items}))
+            .with_for_update()
+            .all()
+        }
         for item in items:  # check everything first so a bad row does not leave a half-applied count
             if item.batch_id not in found:
                 raise ApiError(404, "batch_not_found", f"Batch #{item.batch_id} not found.")
