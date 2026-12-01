@@ -208,12 +208,12 @@ class StockLedgerReportTests(_Base):
         self.assertEqual(self.call("cashier", "GET", "/api/inventory/stock-ledger").status_code, 403)
 
     def test_totals_include_on_hand_now_when_the_period_ends_today(self):
-        a = self.build("SL5", shelf=12)
-        b = self.build("SL6", shelf=15)
-        res = self.call("admin", "GET", f"/api/inventory/stock-ledger?q=SL&limit=100").json()
-        rows = [r for r in res["rows"] if r["medicine_id"] in (a, b)]
+        a = self.build("SLTOT5", shelf=12)
+        b = self.build("SLTOT6", shelf=15)
+        res = self.call("admin", "GET", "/api/inventory/stock-ledger?q=SLTOT&limit=100").json()
+        self.assertEqual(sorted(r["medicine_id"] for r in res["rows"]), sorted([a, b]))
+        self.assertEqual(res["totals"]["on_hand_now"], 27)
         self.assertEqual(res["totals"]["on_hand_now"], sum(r["on_hand_now"] for r in res["rows"]))
-        self.assertEqual(sum(r["on_hand_now"] for r in rows), 27)
 
     def test_totals_omit_on_hand_now_for_a_past_period(self):
         self.build("SL7", shelf=12)
