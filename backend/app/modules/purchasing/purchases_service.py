@@ -49,7 +49,8 @@ def compute_payables_aging(db: Session) -> list:
     On-account payments are allocated to the oldest open POs first (FIFO)."""
     today = clock.today()
     out = []
-    for sup in db.query(Supplier).filter(Supplier.is_active == True).all():
+    # inactive suppliers stay in: a PO ordered before deactivation can still be received and then owes money
+    for sup in db.query(Supplier).all():
         bal = D(sup.balance_due)
         if bal <= Decimal("0"):
             continue
@@ -236,7 +237,8 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
         _check_po_references(db, payload)
         seq_val = next_sequence_number(db, "po", start_at=102)
         po_number = f"PO-{clock.today().year}-{seq_val:04d}"
-        total = money_float(sum((D(i.quantity_ordered) * D(i.unit_cost) for i in payload.items), Decimal("0")))
+        # price the order at the same 2-decimal cost that is stored on each line and owed on receipt
+        total = money_float(sum((D(i.quantity_ordered) * money_round(D(i.unit_cost)) for i in payload.items), Decimal("0")))
         needs = approval_needed(db, total, current_user)
 
         po = PurchaseOrder(
@@ -334,6 +336,8 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                 raise ApiError(400, "po_receive_exceeds_remaining", f"Cannot receive {rec.quantity_received} units; only {remaining} remaining on order.")
             if rec.expiry_date <= today:
                 raise ApiError(400, "batch_expired", "Cannot receive an already-expired medicine batch.")
+            if rec.manufacture_date and rec.manufacture_date > today:
+                raise ApiError(400, "batch_dates_invalid", "Manufacture date cannot be in the future.")
             if rec.manufacture_date and rec.expiry_date <= rec.manufacture_date:
                 raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
             bn = rec.batch_number.strip()

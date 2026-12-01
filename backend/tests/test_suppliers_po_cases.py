@@ -377,6 +377,15 @@ class SuppliersPoCases(unittest.TestCase):
         e = next(x for x in self.call("admin", "GET", "/api/purchases/payables-aging").json()["suppliers"] if x["supplier_id"] == sid)
         self.assertEqual((e["buckets"]["current"], e["overdue_total"]), (40.0, 0))
 
+    def test_41_balance_owed_to_an_inactive_supplier_still_shows_in_aging(self):
+        sid = self.mk_supplier()
+        po = self.mk_po(sid, qty=1, cost=40.0)
+        self.call("admin", "POST", f"/api/suppliers/{sid}/deactivate")  # allowed: balance is 0 and the PO is still pending
+        self.assertEqual(self.receive(po, 1, "CASE-G2").status_code, 200)
+        self.assertEqual(self.supplier(sid)["balance_due"], 40.0)
+        ids = [x["supplier_id"] for x in self.call("admin", "GET", "/api/purchases/payables-aging").json()["suppliers"]]
+        self.assertIn(sid, ids, "money still owed must not disappear from payables aging")
+
     # ---- i18n ----
     def test_50_errors_answer_in_arabic_when_asked(self):
         r = self.call("admin", "GET", "/api/suppliers/999999/statement", extra=AR)
