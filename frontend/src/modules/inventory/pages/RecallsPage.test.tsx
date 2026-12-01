@@ -47,6 +47,32 @@ describe('RecallsPage', () => {
     expect(JSON.parse(calls.find((x) => x.url.includes('/close'))!.init.body)).toEqual({ action: 'release' });
   });
 
+  it('shows an Open badge on open recalls and Released/Kept badges on closed ones', async () => {
+    stub([HEAD]);
+    expect(await screen.findByText('Open')).toBeInTheDocument();
+  });
+
+  it('shows the close outcome badge and date on a closed recall detail', async () => {
+    const closed = { ...HEAD, id: 5, status: 'closed', close_action: 'keep', closed_at: '2026-11-30T18:00:00' };
+    const closedDetail = { ...DETAIL, id: 5, status: 'closed', close_action: 'keep', closed_at: '2026-11-30T18:00:00' };
+    const calls: { url: string; init?: any }[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      calls.push({ url, init });
+      if (url.includes('/api/auth/me')) return Promise.resolve(res(200, user));
+      if (/\/api\/recalls\/\d+/.test(url)) return Promise.resolve(res(200, closedDetail));
+      if (url.includes('/api/recalls')) return Promise.resolve(res(200, [closed]));
+      if (url.includes('/api/medicines')) return Promise.resolve(res(200, [{ id: 3, name_en: 'Panadol', name_ar: 'بنادول' }]));
+      return Promise.resolve(res(200, []));
+    }));
+    render(<AppProvider><RecallsPage /></AppProvider>);
+    expect(await screen.findAllByText('Kept quarantined')).not.toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }));
+    expect(await screen.findByText('INV-7')).toBeInTheDocument();
+    expect(screen.getByText(/Kept quarantined for return or disposal/)).toBeInTheDocument();
+    expect(screen.getByText(/2026-11-30 18:00/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Release back to sale' })).not.toBeInTheDocument();
+  });
+
   it('shows the empty state', async () => {
     stub([]);
     expect(await screen.findByText('No open recalls.')).toBeInTheDocument();

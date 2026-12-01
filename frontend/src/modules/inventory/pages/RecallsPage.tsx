@@ -62,6 +62,13 @@ export const RecallsPage: React.FC = () => {
     } catch (e2: any) { notify(e2.message, 'error'); }
   });
 
+  const badge = (r: Recall) => {
+    const base = 'px-2 py-1 rounded-full text-[11px] font-bold whitespace-nowrap';
+    if (r.status === 'open') return <span className={`${base} bg-rose-50 text-rose-700`}>{pick('Open', 'مفتوح')}</span>;
+    return r.close_action === 'release'
+      ? <span className={`${base} bg-emerald-50 text-emerald-700`}>{pick('Released to sale', 'رجعت للبيع')}</span>
+      : <span className={`${base} bg-slate-100 text-slate-600`}>{pick('Kept quarantined', 'في الحجر')}</span>;
+  };
   const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
   const td = 'px-3 py-2.5 text-xs';
   const inp = 'block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
@@ -93,7 +100,7 @@ export const RecallsPage: React.FC = () => {
           <table className="w-full">
             <thead className="bg-slate-50"><tr>
               <th className={th}>{pick('Medicine', 'الدواء')}</th><th className={th}>{pick('Lot', 'التشغيلة')}</th><th className={th}>{pick('Units held', 'وحدات محجوزة')}</th>
-              <th className={th}>{pick('Reason', 'السبب')}</th><th className={th}>{pick('Opened', 'تاريخ الفتح')}</th><th className={th}></th>
+              <th className={th}>{pick('Reason', 'السبب')}</th><th className={th}>{pick('Status', 'الحالة')}</th><th className={th}>{pick('Opened', 'تاريخ الفتح')}</th><th className={th}></th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100">
               {rows.map((r) => (
@@ -102,6 +109,7 @@ export const RecallsPage: React.FC = () => {
                   <td className={`${td} font-mono`}>{r.batch_number}</td>
                   <td className={`${td} tabular-nums`}>{r.units_quarantined}</td>
                   <td className={td}>{r.reason}</td>
+                  <td className={td}>{badge(r)}</td>
                   <td className={`${td} tabular-nums whitespace-nowrap`}>{day(r.created_at)}</td>
                   <td className="px-3 py-2.5"><button type="button" onClick={() => show(r)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Details', 'التفاصيل')}</button></td>
                 </tr>
@@ -112,7 +120,13 @@ export const RecallsPage: React.FC = () => {
       )}
       {detail && (
         <section aria-label={pick('Recall details', 'تفاصيل السحب')} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-          <h2 className="text-sm font-bold text-slate-800">{pick(detail.medicine_name_en, detail.medicine_name_ar)} · <span className="font-mono">{detail.batch_number}</span></h2>
+          <h2 className="text-sm font-bold text-slate-800">{pick(detail.medicine_name_en, detail.medicine_name_ar)} · <span className="font-mono">{detail.batch_number}</span> {badge(detail)}</h2>
+          {detail.status === 'closed' && (
+            <p className="text-xs text-slate-500">
+              {detail.close_action === 'release' ? pick('Released back to sale', 'رجعت للبيع') : pick('Kept quarantined for return or disposal', 'اتحتفظ بيها في الحجر للإرجاع أو الإتلاف')}
+              {detail.closed_at ? ` · ${pick('Closed', 'تاريخ الإغلاق')}: ${day(detail.closed_at)}` : ''}
+            </p>
+          )}
           <div>
             <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Stock by branch', 'المخزون في كل فرع')}</h3>
             <table className="w-full"><tbody>
@@ -125,8 +139,8 @@ export const RecallsPage: React.FC = () => {
             <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Sold from this lot', 'اتباع من التشغيلة دي')} ({detail.sold_from_lot.length})</h3>
             {detail.sold_from_lot.length === 0 ? <p className="text-xs text-slate-500">{pick('No sales from this lot.', 'مفيش مبيعات من التشغيلة دي.')}</p> : (
               <table className="w-full"><tbody>
-                {detail.sold_from_lot.map((s) => (
-                  <tr key={`${s.sale_id}-${s.unit}`}>
+                {detail.sold_from_lot.map((s, ix) => (
+                  <tr key={`${s.sale_id}-${s.unit}-${ix}`}>
                     <td className={`${td} font-mono`}>{s.invoice_number}</td>
                     <td className={`${td} tabular-nums whitespace-nowrap`}>{day(s.sold_at)}</td>
                     <td className={`${td} tabular-nums`}>{s.quantity} {s.unit}</td>
