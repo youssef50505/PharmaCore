@@ -102,4 +102,14 @@ describe('NotificationsPage actions (Arabic)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'مقروء' }));
     await waitFor(() => expect(calls.some((c) => c.includes('/api/notifications/7/read'))).toBe(true));
   });
+
+  it('shows relative times and counts with Arabic-Indic digits', async () => {
+    const old = { ...mk(1, 'low_stock', 'warning', false, 'نقص أ'), created_at: new Date(Date.now() - 45 * 60000).toISOString() };
+    setupList([old, mk(2, 'low_stock', 'info', true, 'مقروء ب')], []);
+    await screen.findByText('نقص أ');
+    const strip = (x: string) => x.replace(/[\u200E\u200F]/g, '');
+    expect(strip(screen.getByText(/^من /).textContent || '')).toContain('من ٤٥ دقيقة');
+    expect(strip(screen.getByText(/غير مقروء$/).textContent || '')).toContain('١ غير مقروء');
+    expect(strip(screen.getByText(/^\(٢\)$/).textContent || '')).toBe('(٢)');
+  });
 });

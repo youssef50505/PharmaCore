@@ -53,4 +53,18 @@ describe('NotificationBell', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByText('عرض كل التنبيهات')).toBeNull();
   });
+
+  it('shows the unread badge with Arabic-Indic digits', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(USER));
+      if (url.includes('/api/notifications')) return Promise.resolve(json(ALERTS));
+      return Promise.resolve(json([]));
+    }));
+    render(<AppProvider><NotificationBell /></AppProvider>);
+    await screen.findByRole('button', { name: 'التنبيهات' });
+    const bell = await screen.findByRole('button', { name: 'التنبيهات' });
+    const badges = await screen.findAllByText((_, el) => (el?.textContent || '').replace(/[\u200E\u200F]/g, '') === '١' && el?.tagName === 'SPAN');
+    expect(badges.length).toBeGreaterThan(0);
+    expect(bell).toBeInTheDocument();
+  });
 });

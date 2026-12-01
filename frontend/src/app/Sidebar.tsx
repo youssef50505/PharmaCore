@@ -32,6 +32,7 @@ import {
   HeartHandshake,
 } from 'lucide-react';
 import { AuthUser, PageId } from '@/shared/types';
+import { localizeDigits } from '@/shared/i18n/i18n';
 
 export interface NavItem {
   id: PageId;
@@ -318,7 +319,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : 'px-2 py-0.5'
                         } text-[10px] font-bold rounded-full bg-rose-500 text-white leading-tight shrink-0`}
                       >
-                        {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                        {localizeDigits(unreadNotifications > 99 ? '99+' : String(unreadNotifications), lang)}
                       </span>
                     )}
                   </button>
