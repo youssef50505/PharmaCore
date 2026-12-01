@@ -4,6 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy.orm import Session
 
+from app.core.access import require_page_roles
 from app.core.database import get_db
 from app.core.security import get_current_user, require_roles
 from app.models import User
@@ -66,7 +67,7 @@ def list_transfers(
     limit: int = Query(default=40, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_page_roles("transfers", ["admin", "inventory_manager", "pharmacist"])),
 ):
     return branch_service.list_transfers(db, current_user, limit, offset)
 
@@ -75,6 +76,6 @@ def list_transfers(
 def create_stock_transfer(
     payload: StockTransferCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager", "pharmacist"])),
+    current_user: User = Depends(require_page_roles("transfers", ["admin", "inventory_manager", "pharmacist"])),
 ):
     return branch_service.create_stock_transfer(db, current_user, payload)
