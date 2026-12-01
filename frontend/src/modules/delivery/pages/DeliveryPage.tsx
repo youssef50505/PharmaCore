@@ -32,6 +32,7 @@ export const DeliveryPage: React.FC = () => {
   const [tick, setTick] = useState(0);
   const [drawer, setDrawer] = useState('');
   const [amt, setAmt] = useState<Record<number, string>>({});
+  const [got, setGot] = useState<Record<number, string>>({}); // cash the driver says he took at the door, per order
   const keys = useRef<Record<number, string>>({}); // one key per remit attempt, so a retried tap cannot take the cash twice
 
   useEffect(() => {
@@ -50,6 +51,18 @@ export const DeliveryPage: React.FC = () => {
     if (!branch || (user && user.role === 'delivery')) return;
     apiRequest<any>(`/api/shifts/current?branch_id=${branch}`).then((c) => setDrawer(c?.shift?.register_name || '')).catch(() => setDrawer(''));
   }, [branch, user]);
+
+  const collectedValue = (o: Order): number => {
+    const raw = (got[o.id] ?? String(o.total_amount)).trim();
+    return Number(digitsToAscii(raw).replace(/[٫,]/g, '.'));
+  };
+
+  const deliver = (o: Order) => {
+    if (!o.cash_at_door) return act(o, 'deliver');
+    const value = collectedValue(o);
+    if (!Number.isFinite(value) || value < 0) { notify(pick('Type the cash the driver took at the door.', 'اكتب الكاش اللي السائق خده عند الباب.'), 'error'); return Promise.resolve(); }
+    return act(o, 'deliver', { collected_amount: value });
+  };
 
   const act = (o: Order, step: 'assign' | 'start' | 'deliver' | 'fail' | 'cancel', body: Record<string, unknown> = {}) => guard(async () => {
     if (step === 'cancel' && !window.confirm(pick('Cancel this delivery order? The invoice stays; refund it from Returns if needed.', 'إلغاء طلب التوصيل؟ الفاتورة بتفضل، والاسترجاع من المرتجعات لو لزم.'))) return;
@@ -132,9 +145,24 @@ export const DeliveryPage: React.FC = () => {
                     </>
                   )}
                   {canDrive && st === 'assigned' && <button type="button" onClick={() => act(o, 'start')} className={`${btn} bg-teal-700 text-white`}>{pick('Start delivery', 'بدء التوصيل')}</button>}
+                  {st === 'out_for_delivery' && o.cash_at_door && (
+                    <div className="w-full space-y-1">
+                      <label className="text-xs text-slate-600">{pick('Cash collected at the door', 'الكاش المحصّل عند الباب')}
+                        <input dir="ltr" inputMode="decimal" autoComplete="off" value={got[o.id] ?? String(o.total_amount)} onFocus={(e) => e.target.select()}
+                          onChange={(e) => setGot({ ...got, [o.id]: digitsToAscii(e.target.value) })}
+                          className="block w-28 mt-1 px-2 py-1.5 rounded-lg border border-slate-200 text-xs tabular-nums" />
+                      </label>
+                      {collectedValue(o) < o.total_amount && (
+                        <p data-testid="door-shortfall" className="text-[11px] text-rose-700">
+                          {pick(`Short by ${money(Math.max(0, o.total_amount - (Number.isFinite(collectedValue(o)) ? collectedValue(o) : 0)))}. The difference is added to the customer's debt.`,
+                            `ناقص ${money(Math.max(0, o.total_amount - (Number.isFinite(collectedValue(o)) ? collectedValue(o) : 0)))}. الفرق بيتسجل دين على العميل.`)}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   {canDrive && st === 'out_for_delivery' && (
                     <>
-                      <button type="button" onClick={() => act(o, 'deliver')} className={`${btn} bg-emerald-700 text-white`}>{pick('Delivered', 'تم التسليم')}</button>
+                      <button type="button" onClick={() => deliver(o)} className={`${btn} bg-emerald-700 text-white`}>{pick('Delivered', 'تم التسليم')}</button>
                       <button type="button" onClick={() => act(o, 'fail')} className={`${btn} border border-rose-300 text-rose-700`}>{pick('Failed', 'فشل')}</button>
                     </>
                   )}
