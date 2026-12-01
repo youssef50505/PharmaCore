@@ -66,6 +66,8 @@ export interface DesktopEngineStatus {
   lastError?: string;
   /** Set together with `state: 'error'` when the cause is understood. */
   failure?: DesktopEngineFailure;
+  /** Which part of a start is in progress: pre-start database upgrade, or the engine itself. */
+  phase?: 'upgrade' | 'engine';
   version: string;
   isPackaged: boolean;
 }

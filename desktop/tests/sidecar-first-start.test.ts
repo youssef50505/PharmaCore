@@ -81,7 +81,10 @@ describe('first engine start health budget', () => {
   });
 
   it('without the override the same slow engine times out, and the message says how long it waited', async () => {
-    const mgr = slowEngineManager(makeDirs(), 5);
+    const dirs = makeDirs();
+    // Same-version restart (marker already written): the default budget applies, no first-start grace.
+    fs.writeFileSync(path.join(dirs.userData, 'engine-version.json'), JSON.stringify({ version: '2.0.0' }));
+    const mgr = slowEngineManager(dirs, 5);
     await expect(mgr.start(DEFAULT_CONFIG)).rejects.toThrow(/did not respond on http:\/\/127\.0\.0\.1:\d+\/api\/health within \d+s\. Check logs at /);
     await mgr.stop({ silentStatus: true });
   });
