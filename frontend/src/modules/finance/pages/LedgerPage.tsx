@@ -126,7 +126,7 @@ export const LedgerPage: React.FC = () => {
     const note = window.prompt(pick(`Close ${month}? Expenses in that month will be frozen. Optional note:`, `قفل شهر ${month}؟ المصروفات في الشهر ده هتتجمد. ملاحظة (اختياري):`));
     if (note === null) return;
     setBusy(true); setMsg('');
-    try { await apiRequest(`/api/ledger/periods/${month}/close`, { method: 'POST', body: JSON.stringify({ note }) }); setTick((t) => t + 1); }
+    try { await apiRequest(`/api/ledger/periods/${month}/close`, { method: 'POST', body: JSON.stringify({ note }) }); setMsg(pick(`Month ${month} closed.`, `تم قفل شهر ${month}.`)); setTick((t) => t + 1); }
     catch (e2: any) { setMsg(e2?.message || pick('Could not close the month.', 'تعذر قفل الشهر.')); } finally { setBusy(false); }
   };
   const reopenMonth = async (month: string) => {
@@ -134,7 +134,7 @@ export const LedgerPage: React.FC = () => {
     if (reason === null) return;
     if (!reason.trim()) { setMsg(pick('Give a reason for reopening the month.', 'اكتب سبب إعادة فتح الشهر.')); return; }
     setBusy(true); setMsg('');
-    try { await apiRequest(`/api/ledger/periods/${month}/reopen`, { method: 'POST', body: JSON.stringify({ reason }) }); setTick((t) => t + 1); }
+    try { await apiRequest(`/api/ledger/periods/${month}/reopen`, { method: 'POST', body: JSON.stringify({ reason }) }); setMsg(pick(`Month ${month} reopened.`, `تم إعادة فتح شهر ${month}.`)); setTick((t) => t + 1); }
     catch (e2: any) { setMsg(e2?.message || pick('Could not reopen the month.', 'تعذر إعادة فتح الشهر.')); } finally { setBusy(false); }
   };
   const tabBtn = (id: Tab, en: string, ar: string) => (
@@ -264,7 +264,7 @@ export const LedgerPage: React.FC = () => {
                     </div>
                     <table className="w-full"><tbody>
                       {e.lines.map((l, j) => (
-                        <tr key={j}><td className={td}>{l.account} {acctName(l.account)}</td><td className={td}>{l.debit ? money(l.debit) : ''}</td><td className={td}>{l.credit ? money(l.credit) : ''}</td></tr>
+                        <tr key={j}><td className={td}>{l.account} {acctName(l.account)}</td><td className={`${td} text-end`}>{l.debit ? money(l.debit) : ''}</td><td className={`${td} text-end`}>{l.credit ? money(l.credit) : ''}</td></tr>
                       ))}
                     </tbody></table>
                   </div>
@@ -274,6 +274,11 @@ export const LedgerPage: React.FC = () => {
           )}
           {tab === 'balance' && bs && (
             <div className="space-y-3">
+              {selectedBranchId && (
+                <p role="note" className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  {pick('The balance sheet and the comparison below cover the whole shop, not only the selected branch.', 'الميزانية والمقارنة اللي تحتها بتغطي المحل كله، مش الفرع المختار بس.')}
+                </p>
+              )}
               {!bs.opening_balances_recorded && (
                 <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
                   {pick('No opening balances yet: the sheet starts from nothing. Enter them in the Opening balances tab.', 'مفيش أرصدة افتتاحية لسه: الميزانية بتبدأ من صفر. سجلها من تبويب الأرصدة الافتتاحية.')}
