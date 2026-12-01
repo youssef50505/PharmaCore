@@ -2,7 +2,7 @@ import re
 from datetime import date, datetime
 from typing import List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
+from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required, _ascii_digits_id
 
 
 MAX_UNITS = 100_000_000  # units on one stock line; inside a 32-bit column, above the load test stock (10M)
@@ -141,9 +141,11 @@ class ControlledDispensingIn(_Base):
     medicine_id: int
     prescription_no: str = Field(min_length=1, max_length=60)
     patient_name: str = Field(min_length=1, max_length=140)
-    patient_national_id: str = Field(min_length=14, max_length=14, pattern=r"^\d{14}$")
+    patient_national_id: str = Field(min_length=14, max_length=14, pattern=r"^[0-9]{14}$")
     prescriber_name: str = Field(min_length=1, max_length=140)
     prescriber_license: str = Field(default="", max_length=60)
+    _trim = field_validator("prescription_no", "patient_name", "prescriber_name", mode="after")(_strip_required)
+    _digits = field_validator("patient_national_id", mode="before")(_ascii_digits_id)
 
 
 class RecallCreate(_Base):
