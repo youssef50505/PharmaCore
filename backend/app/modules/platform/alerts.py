@@ -115,6 +115,10 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
     if not (want_low or want_exp):
         return 0
     branches = {b.id: b for b in db.query(Branch).all()}
+    # #188 (kept): medicines with no batch rows never alert. A catalog import of tens of thousands of
+    # items must not flood the bell, and batches are never hard-deleted, so a medicine that ever had
+    # stock keeps its emptied rows and still alerts at zero. Reversal: also scan batch-less medicines
+    # behind a had_stock marker (e.g. StockMovement history).
     # Columns of active medicines' batches in one joined query: no Medicine/batch objects and no IN list of
     # medicine ids (SQLite refuses more than 32,766 bound values; the scan used to fail at 100k medicines).
     rows = (
