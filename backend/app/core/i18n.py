@@ -72,6 +72,7 @@ EXACT: dict[str, str] = {
         "بيانات الروشتة لعملية البيع دي والدواء ده متسجلة بالفعل.",
     "Concurrent stock change detected: insufficient non-expired batch quantity.":
         "المخزون اتغيّر في نفس اللحظة والكمية الصالحة ما بقتش كفاية. جرب تاني.",
+    "A number in the request is out of range.": "فيه رقم في الطلب خارج الحد المسموح.",
     "Another request changed this at the same time (duplicate or already used). Refresh and try again.":
         "حد تاني غيّر ده في نفس اللحظة (مكرر أو مستخدم بالفعل). حدّث الصفحة وجرب تاني.",
     "Another export is running right now. Try again in a moment.":
