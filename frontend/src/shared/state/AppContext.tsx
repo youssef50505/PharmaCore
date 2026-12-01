@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { apiRequest, clearEtags, getStoredToken, setActiveUserId, setStoredToken } from '@/shared/api/api';
 import { formatEGP, Lang, pickLang, translate } from '@/shared/i18n/i18n';
 import { AuthUser, BranchItem, PageId } from '@/shared/types';
@@ -306,36 +306,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const pick = useCallback((en?: string | null, ar?: string | null) => pickLang(lang, en, ar), [lang]);
   const money = useCallback((val?: number | null) => formatEGP(val, lang), [lang]);
 
+  // Memoized: a fresh value object per provider render would re-render every useApp() consumer
+  // (e.g. all POS cart rows) on unrelated state changes like toasts. Consumers now only re-render
+  // when one of these values actually changes.
+  const value = useMemo(
+    () => ({
+      user, authLoading, lang, setLang, toggleLang, theme, setTheme, toggleTheme, accent, setAccent,
+      t, pick, money, page, setPage, branches, selectedBranchId, setSelectedBranchId,
+      unreadNotifications, refreshGlobal, loginSuccess, logout, switchUser, notify,
+      posQuickBarcode, setPosQuickBarcode,
+    }),
+    [
+      user, authLoading, lang, setLang, toggleLang, theme, setTheme, toggleTheme, accent, setAccent,
+      t, pick, money, page, setPage, branches, selectedBranchId, setSelectedBranchId,
+      unreadNotifications, refreshGlobal, loginSuccess, logout, switchUser, notify,
+      posQuickBarcode, setPosQuickBarcode,
+    ]
+  );
+
   return (
     <AppContext.Provider
-      value={{
-        user,
-        authLoading,
-        lang,
-        setLang,
-        toggleLang,
-        theme,
-        setTheme,
-        toggleTheme,
-        accent,
-        setAccent,
-        t,
-        pick,
-        money,
-        page,
-        setPage,
-        branches,
-        selectedBranchId,
-        setSelectedBranchId,
-        unreadNotifications,
-        refreshGlobal,
-        loginSuccess,
-        logout,
-        switchUser,
-        notify,
-        posQuickBarcode,
-        setPosQuickBarcode,
-      }}
+      value={value}
     >
       {children}
       {/* Global Toast Stack */}
