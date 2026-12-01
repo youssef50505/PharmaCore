@@ -1,0 +1,90 @@
+"""Customer return after the recalled lot already went back to the supplier: the batch it was sold from is closed
+('returned'), and pouring the units into it would hide live stock in a dead row - not sellable, not returnable
+again, invisible to counts and to the recall page. The units must land in a sibling row of the same lot, back in
+quarantine while the recall is open, with the refund movement naming the batch that really received them.
+Isolated temporary SQLite database."""
+import sys
+from datetime import timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_purchases_hunt as _hunt  # noqa: E402
+from test_purchases_hunt import SessionLocal, Medicine, MedicineBatch, Supplier, clock  # noqa: E402
+from app.models import BatchRecallItem, Branch, Shift, ShiftMember, StockMovement  # noqa: E402
+
+_Base = _hunt.PurchaseHuntTests
+_INHERITED = {n: None for n in dir(_Base) if n.startswith("test_")}
+
+
+class RecallClosedBatchReturnTests(_Base):
+    locals().update(_INHERITED)
+
+    def setUp(self):
+        db = SessionLocal()
+        try:
+            db.query(ShiftMember).delete()
+            db.query(Shift).delete()
+            db.commit()
+        finally:
+            db.close()
+
+    def batches(self, med):
+        db = SessionLocal()
+        try:
+            return sorted((b.id, b.branch_id, b.status, b.quantity) for b in db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med))
+        finally:
+            db.close()
+
+    def test_return_after_supplier_takeback_requarantines_in_a_sibling_batch(self):
+        db = SessionLocal()
+        try:
+            br = [b.id for b in db.query(Branch).order_by(Branch.id).all()][:2]
+            sup = Supplier(name_en="SCB", name_ar="مورد", is_active=True)
+            m = Medicine(name_en="CB1", name_ar="دواء", barcode="CB1", category="x", dosage_form="Tablet", purchase_price=3, selling_price=6, min_stock=1)
+            db.add_all([sup, m])
+            db.flush()
+            b0 = MedicineBatch(medicine_id=m.id, branch_id=br[0], supplier_id=sup.id, batch_number="CB1-LOT",
+                               expiry_date=clock.today() + timedelta(days=200), quantity=6, initial_quantity=6,
+                               purchase_price=3, selling_price=6, status="active")
+            db.add(b0)
+            db.commit()
+            med, lot_batch, branch = m.id, b0.id, br[0]
+            supplier = sup.id
+        finally:
+            db.close()
+
+        self.call("admin", "POST", "/api/shifts/open", {"branch_id": branch, "opening_cash": 0})
+        sale = self.call("admin", "POST", "/api/sales", {"branch_id": branch, "items": [{"medicine_id": med, "quantity": 2}], "payment_method": "cash", "amount_paid": 100})
+        self.assertEqual(sale.status_code, 200, sale.text)
+        sale_id = sale.json()["id"]
+        sale_item_id = sale.json()["items"][0]["id"]
+
+        rec = self.call("admin", "POST", "/api/recalls", {"medicine_id": med, "batch_number": "CB1-LOT", "reason": "supplier notice"})
+        self.assertEqual(rec.status_code, 200, rec.text)
+        recall_id = rec.json()["id"]
+        ret = self.call("admin", "POST", f"/api/suppliers/{supplier}/returns", {"batch_id": lot_batch, "quantity": 4, "reason": "recall"})
+        self.assertEqual(ret.status_code, 200, ret.text)
+        self.assertEqual(self.batches(med), [(lot_batch, branch, "returned", 0)])
+
+        back = self.call("admin", "POST", f"/api/sales/{sale_id}/returns", {"items": [{"sale_item_id": sale_item_id, "quantity": 2}]})
+        self.assertEqual(back.status_code, 200, back.text)
+
+        rows = self.batches(med)
+        self.assertEqual(len(rows), 2, rows)  # the closed batch was not revived; a sibling holds the units
+        sibling = next(r for r in rows if r[0] != lot_batch)
+        self.assertEqual(sibling[2:], ("recalled", 2))  # back in quarantine, not on sale
+        self.assertIn((lot_batch, branch, "returned", 0), rows)
+
+        db = SessionLocal()
+        try:
+            mv = db.query(StockMovement).filter(StockMovement.movement_type == "refund").one()
+            self.assertEqual(mv.batch_id, sibling[0])  # the movement names the batch that really received the units
+            item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall_id, BatchRecallItem.batch_id == sibling[0]).one()
+            self.assertIsNotNone(item)
+        finally:
+            db.close()
+
+        close = self.call("admin", "POST", f"/api/recalls/{recall_id}/close", {"action": "release"})
+        self.assertEqual((close.status_code, close.json()["units_released"]), (200, 2), close.text)
+        self.assertEqual(self.batches(med), [(lot_batch, branch, "returned", 0), (sibling[0], branch, "active", 2)])
