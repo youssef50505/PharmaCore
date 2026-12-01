@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
+from app.core.permissions import role_of
 from app.core.security import in_own_branch, log_audit
 from app.models import ControlledDispensing, Medicine, Sale, SaleItem, StockMovement, User
 
@@ -50,6 +51,13 @@ def record_dispensing(payload, db: Session, current_user: User) -> dict:
         db.rollback()
         raise ApiError(400, "dispensing_already_recorded", "The prescription details for this sale and medicine are already recorded.")
     return {"id": row.id, "sale_id": sale.id, "medicine_id": med.id}
+
+
+def _mask_national_id(value: Optional[str]) -> Optional[str]:
+    """Last four digits only: enough to tell two patients apart, not enough to identify one."""
+    if not value:
+        return value
+    return "*" * max(len(value) - 4, 0) + value[-4:]
 
 
 def register(db: Session, current_user: User, medicine_id: Optional[int], branch_id: Optional[int],
@@ -106,6 +114,8 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
     if sale_ids:
         for d in db.query(ControlledDispensing).filter(ControlledDispensing.sale_id.in_(sale_ids)).all():
             disp[(d.sale_id, d.medicine_id)] = d
+    # the inventory manager counts stock and does not dispense: he sees the movements, not the patient's full national ID
+    mask_id = role_of(current_user) == "inventory_manager"
     out = []
     for mv, bal in page:
         med = meds[mv.medicine_id]
@@ -127,7 +137,7 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
             "reason": mv.reason,
             "prescription_no": d.prescription_no if d else None,
             "patient_name": d.patient_name if d else None,
-            "patient_national_id": d.patient_national_id if d else None,
+            "patient_national_id": (_mask_national_id(d.patient_national_id) if mask_id else d.patient_national_id) if d else None,
             "prescriber_name": d.prescriber_name if d else None,
             "prescriber_license": d.prescriber_license if d else None,
             "missing_prescription": bool(mv.reference_type == "SALE" and mv.quantity_change < 0 and d is None),
