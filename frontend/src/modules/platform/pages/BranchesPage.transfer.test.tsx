@@ -44,4 +44,38 @@ describe('BranchesPage stock transfer form', () => {
     await waitFor(() => expect(screen.getByLabelText('Medicine')).toHaveValue(''));
     expect(screen.getByPlaceholderText('Transfer notes')).toHaveValue('');
   });
+
+  it('accepts the transfer quantity in Arabic-Indic digits and rejects junk', async () => {
+    const posted: any[] = [];
+    localStorage.setItem('pharmacore_lang', 'ar');
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/branches/transfers')) {
+        if (init?.method === 'POST') { posted.push(JSON.parse(String(init.body))); return Promise.resolve(json(200, { transfer_number: 'T-2' })); }
+        return Promise.resolve(json(200, []));
+      }
+      if (url.includes('/api/branches')) return Promise.resolve(json(200, BRANCHES));
+      if (url.includes('/api/medicines')) return Promise.resolve(json(200, [{ id: 3, name_en: 'Panadol', name_ar: 'بنادول' }]));
+      return Promise.resolve(json(200, []));
+    }));
+    const user = userEvent.setup();
+    render(<AppProvider><BranchesPage /></AppProvider>);
+    const med = await screen.findByLabelText('الدواء');
+    await screen.findByRole('option', { name: 'بنادول' });
+    await user.selectOptions(med, '3');
+    const qty = screen.getByLabelText('الكمية');
+    await user.clear(qty);
+    await user.type(qty, '١٢');
+    await user.click(screen.getByRole('button', { name: /تنفيذ التحويل/ }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].quantity).toBe(12);
+
+    // junk never reaches the server
+    await user.clear(screen.getByLabelText('الكمية'));
+    await user.type(screen.getByLabelText('الكمية'), 'abc');
+    await user.selectOptions(screen.getByLabelText('الدواء'), '3');
+    await user.click(screen.getByRole('button', { name: /تنفيذ التحويل/ }));
+    expect(await screen.findByText('اكتب رقم، زي 12.')).toBeInTheDocument();
+    expect(posted).toHaveLength(1);
+  });
 });
