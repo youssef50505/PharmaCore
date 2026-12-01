@@ -8,8 +8,8 @@ from app.models import (
     User,
 )
 from app.schemas import SupplierCreate, SupplierPaymentIn, SupplierReturnIn, SupplierUpdate
+from app.core.access import require_page, require_page_roles
 from app.core.security import require_roles
-from app.core.access import require_page
 from app.modules.purchasing import suppliers_service
 
 
@@ -35,7 +35,7 @@ def list_suppliers(
 def create_supplier(
     payload: SupplierCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    current_user: User = Depends(require_page_roles("suppliers", ["admin", "inventory_manager"])),
 ):
     return suppliers_service.create_supplier(payload=payload, db=db, current_user=current_user)
 
@@ -45,7 +45,7 @@ def update_supplier(
     supplier_id: int,
     payload: SupplierUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    current_user: User = Depends(require_page_roles("suppliers", ["admin", "inventory_manager"])),
     if_match: Optional[str] = Header(default=None),
 ):
     return suppliers_service.update_supplier(supplier_id=supplier_id, payload=payload, db=db, current_user=current_user, if_match=if_match)
@@ -55,7 +55,7 @@ def update_supplier(
 def deactivate_supplier(
     supplier_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    current_user: User = Depends(require_page_roles("suppliers", ["admin", "inventory_manager"])),
 ):
     return suppliers_service.deactivate_supplier(supplier_id=supplier_id, db=db, current_user=current_user)
 
@@ -64,7 +64,7 @@ def deactivate_supplier(
 def reactivate_supplier(
     supplier_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    current_user: User = Depends(require_page_roles("suppliers", ["admin", "inventory_manager"])),
 ):
     return suppliers_service.reactivate_supplier(supplier_id=supplier_id, db=db, current_user=current_user)
 
@@ -93,7 +93,7 @@ def return_to_supplier(
 def returnable_batches(
     supplier_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    current_user: User = Depends(require_page_roles("suppliers", ["admin", "inventory_manager"])),
 ):
     return suppliers_service.returnable_batches(supplier_id=supplier_id, db=db, current_user=current_user)
 
