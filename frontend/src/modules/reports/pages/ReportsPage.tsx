@@ -243,7 +243,7 @@ export const ReportsPage: React.FC = () => {
         )}
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs text-slate-500">{lang === 'ar' ? 'الفواتير المكتملة' : 'Completed Invoices'}</div>
-          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{Math.max(0, sum.total_transactions || 0)}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{formatNum(Math.max(0, sum.total_transactions || 0), lang)}</div>
           {delta('total_transactions')}
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
@@ -322,7 +322,7 @@ export const ReportsPage: React.FC = () => {
                   <td></td>
                   {branchCmp.totals.total_profit !== undefined && <td className="px-4 py-3 text-end text-indigo-700">{money(branchCmp.totals.total_profit)}</td>}
                   {branchCmp.totals.total_profit !== undefined && <td></td>}
-                  <td className="px-4 py-3 text-end">{Math.max(0, branchCmp.totals.invoices)}</td>
+                  <td className="px-4 py-3 text-end">{formatNum(Math.max(0, branchCmp.totals.invoices), lang)}</td>
                   <td></td>
                   <td></td>
                 </tr>
@@ -429,7 +429,7 @@ export const ReportsPage: React.FC = () => {
                       <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
                       <div className="text-[11px] text-slate-500 uppercase">{t(`role_${e.role}`)}</div>
                     </td>
-                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{e.transactions}</td>
+                    <td className="px-4 py-3 text-end text-xs font-bold text-slate-700">{formatNum(e.transactions, lang)}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-slate-600 whitespace-nowrap">{money(e.avg_ticket)}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-amber-700 whitespace-nowrap">{money(e.discounts)}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-rose-700">
@@ -446,7 +446,7 @@ export const ReportsPage: React.FC = () => {
                 <tfoot className="bg-slate-50 text-xs font-bold">
                   <tr>
                     <td className="px-4 py-3">{lang === 'ar' ? 'الإجمالي' : 'Total'}</td>
-                    <td className="px-4 py-3 text-end">{empData.totals.transactions}</td>
+                    <td className="px-4 py-3 text-end">{formatNum(empData.totals.transactions, lang)}</td>
                     <td className="px-4 py-3 text-end"></td>
                     <td className="px-4 py-3 text-end text-amber-700">{money(empData.totals.discounts)}</td>
                     <td className="px-4 py-3 text-end text-rose-700">{empData.totals.refunds_count} ({money(empData.totals.refunds_total)})</td>
@@ -468,7 +468,7 @@ export const ReportsPage: React.FC = () => {
               <div key={m.medicine_id} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(m.name_en, m.name_ar)}</div>
-                  <div className="text-slate-500">{m.units_sold} {m.unit === 'tablet' ? (lang === 'ar' ? 'قرص' : 'tablets') : (lang === 'ar' ? 'علبة' : 'boxes')} • {lang === 'ar' ? 'الإيراد:' : 'Rev:'} {money(m.revenue)}</div>
+                  <div className="text-slate-500">{formatNum(m.units_sold, lang)} {m.unit === 'tablet' ? (lang === 'ar' ? 'قرص' : 'tablets') : (lang === 'ar' ? 'علبة' : 'boxes')} • {lang === 'ar' ? 'الإيراد:' : 'Rev:'} {money(m.revenue)}</div>
                 </div>
                 <div className="font-extrabold text-emerald-700">{money(m.profit)}</div>
               </div>
@@ -483,7 +483,7 @@ export const ReportsPage: React.FC = () => {
               <div key={idx} className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 text-xs">
                 <div>
                   <div className="font-bold text-slate-900">{pick(e.name_en, e.name_ar)}</div>
-                  <div className="text-slate-500 uppercase">{t(`role_${e.role}`)} • {e.transactions} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
+                  <div className="text-slate-500 uppercase">{t(`role_${e.role}`)} • {formatNum(e.transactions, lang)} {lang === 'ar' ? 'فاتورة' : 'invoices'}</div>
                 </div>
                 <div className="font-extrabold text-teal-700">{money(e.revenue)}</div>
               </div>

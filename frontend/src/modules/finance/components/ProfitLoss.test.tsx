@@ -40,6 +40,15 @@ describe('ProfitLoss', () => {
     expect(screen.getByText(/مرتبات الشهر لسه ما اتسجلتش/)).toBeInTheDocument();
   });
 
+  it('shows counts and the month headers in Arabic-Indic digits, like the money cells', async () => {
+    setup('admin');
+    expect(await screen.findByText(/الإيرادات \(٢ فاتورة\)/)).toBeInTheDocument();
+    expect(screen.getByText('٢٠٢٦-١١')).toBeInTheDocument();
+    expect(screen.getByText('عن ٢٠٢٦-١٠')).toBeInTheDocument();
+    expect(screen.getByText(/١ فاتورة مرتجعة/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\(2 فاتورة\)|عن 2026/);
+  });
+
   it('never calls the endpoint for a non-owner', async () => {
     const urls = setup('pharmacist');
     await new Promise((r) => setTimeout(r, 50));

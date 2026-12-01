@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { formatNum } from '@/shared/i18n/i18n';
 
 /** Best sellers and slow movers for the last N days. Read only. */
 export const ProductMovement: React.FC = () => {
@@ -57,7 +58,7 @@ export const ProductMovement: React.FC = () => {
               {d.top.map((r: any) => (
                 <tr key={r.medicine_id}>
                   <td className="px-4 py-2.5 font-bold text-slate-800">{nm(r)}</td>
-                  <td className="px-4 py-2.5 text-end">{r.boxes_sold}{r.loose_units_sold ? ` + ${r.loose_units_sold}` : ''}</td>
+                  <td className="px-4 py-2.5 text-end">{formatNum(r.boxes_sold, lang)}{r.loose_units_sold ? ` + ${formatNum(r.loose_units_sold, lang)}` : ''}</td>
                   <td className="px-4 py-2.5 text-end text-teal-700">{money(r.revenue)}</td>
                   {showCost && <td className="px-4 py-2.5 text-end text-indigo-700">{money(r.profit)}</td>}
                 </tr>
@@ -71,7 +72,7 @@ export const ProductMovement: React.FC = () => {
         <div className="p-5 border-b border-slate-100">
           <h3 className="font-bold text-slate-900">{ar ? 'بطيء الحركة' : 'Slow movers'}</h3>
           <p className="text-xs text-slate-500">
-            {ar ? `أصناف في المخزون ومبيعتش في آخر ${d.days} يوم (${d.slow_total})` : `Stocked products with no sales in the last ${d.days} days (${d.slow_total})`}
+            {ar ? `أصناف في المخزون ومبيعتش في آخر ${formatNum(d.days, lang)} يوم (${formatNum(d.slow_total, lang)})` : `Stocked products with no sales in the last ${d.days} days (${d.slow_total})`}
             {showCost && ` | ${ar ? 'قيمة المخزون الراكد بالتكلفة' : 'Tied-up stock at cost'}: ${money(d.slow_stock_cost_value)}`}
           </p>
         </div>
@@ -90,8 +91,8 @@ export const ProductMovement: React.FC = () => {
               {d.slow.map((r: any) => (
                 <tr key={r.medicine_id}>
                   <td className="px-4 py-2.5 font-bold text-slate-800">{nm(r)}</td>
-                  <td className="px-4 py-2.5 text-end">{r.stock_boxes}</td>
-                  <td className="px-4 py-2.5 text-end text-slate-600">{r.days_since_last_sale === null ? (ar ? 'ما اتباعش' : 'never sold') : (ar ? `من ${r.days_since_last_sale} يوم` : `${r.days_since_last_sale}d ago`)}</td>
+                  <td className="px-4 py-2.5 text-end">{formatNum(r.stock_boxes, lang)}</td>
+                  <td className="px-4 py-2.5 text-end text-slate-600">{r.days_since_last_sale === null ? (ar ? 'ما اتباعش' : 'never sold') : (ar ? `من ${formatNum(r.days_since_last_sale, lang)} يوم` : `${r.days_since_last_sale}d ago`)}</td>
                   {showCost && <td className="px-4 py-2.5 text-end text-amber-700">{money(r.stock_cost_value)}</td>}
                 </tr>
               ))}

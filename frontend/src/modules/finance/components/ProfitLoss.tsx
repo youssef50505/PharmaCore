@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { FileDown } from 'lucide-react';
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatPct } from '@/shared/i18n/i18n';
+import { formatNum, formatPct } from '@/shared/i18n/i18n';
+import { formatMonthKey } from '@/shared/i18n/dateFormat';
 
 const EXP_AR: Record<string, string> = { salaries: 'المرتبات', rent: 'الإيجار', utilities: 'المرافق', marketing: 'التسويق', maintenance: 'الصيانة', other: 'أخرى' };
 
@@ -71,12 +72,12 @@ export const ProfitLoss: React.FC = () => {
           <thead className="bg-slate-50 text-slate-500 text-xs">
             <tr>
               <th scope="col" className="px-4 py-3 text-start">{ar ? 'البند' : 'Item'}</th>
-              <th scope="col" className="px-4 py-3 text-end">{d.month}</th>
-              <th scope="col" className="px-4 py-3 text-end">{ar ? `عن ${p.month}` : `vs ${p.month}`}</th>
+              <th scope="col" className="px-4 py-3 text-end">{formatMonthKey(d.month, lang)}</th>
+              <th scope="col" className="px-4 py-3 text-end">{ar ? `عن ${formatMonthKey(p.month, lang)}` : `vs ${p.month}`}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {line(`${ar ? 'الإيرادات' : 'Revenue'} (${d.invoices} ${ar ? 'فاتورة' : 'invoices'})`, d.revenue, { bold: true, tone: 'text-teal-700', cmp: change(p.revenue_change_pct) })}
+            {line(`${ar ? 'الإيرادات' : 'Revenue'} (${formatNum(d.invoices, lang)} ${ar ? 'فاتورة' : 'invoices'})`, d.revenue, { bold: true, tone: 'text-teal-700', cmp: change(p.revenue_change_pct) })}
             {line(ar ? 'تكلفة البضاعة المباعة' : 'Cost of goods sold', d.cogs, { indent: true })}
             {line(`${ar ? 'إجمالي الربح' : 'Gross profit'} (${formatPct(d.gross_margin_pct, lang)})`, d.gross_profit, { bold: true, cmp: change(p.gross_profit_change_pct) })}
             {d.expenses.map((e: any) => <React.Fragment key={e.category}>{line(ar ? EXP_AR[e.category] || e.category : e.category, e.amount, { indent: true })}</React.Fragment>)}
@@ -91,7 +92,7 @@ export const ProfitLoss: React.FC = () => {
           <li className="text-amber-800">{ar ? `تنبيه: مرتبات الشهر لسه ما اتسجلتش. المحسوب تقدير من المرتبات الأساسية (${money(d.info.payroll_estimate_deducted)}) والصافي قبل التقدير ${money(d.info.net_profit_before_estimated_payroll)}` : `Warning: payroll for this month is not recorded. The deducted amount is an estimate from base salaries (${money(d.info.payroll_estimate_deducted)}); net profit before the estimate is ${money(d.info.net_profit_before_estimated_payroll)}`}</li>
         )}
         <li>{ar ? `الإيرادات بدون الضريبة. الضريبة المحصلة ${money(d.info.tax_collected)} مستحقة للدولة وليست إيرادا` : `Revenue excludes tax. Tax collected ${money(d.info.tax_collected)} is owed to the tax authority, not revenue`}</li>
-        {d.info.refunded_count > 0 && <li>{ar ? `${d.info.refunded_count} فاتورة مرتجعة (${money(d.info.refunds_total)}) اتخصمت من إيرادات يوم المرتجع` : `${d.info.refunded_count} invoice(s) refunded this month (${money(d.info.refunds_total)}) deducted on the refund day`}</li>}
+        {d.info.refunded_count > 0 && <li>{ar ? `${formatNum(d.info.refunded_count, lang)} فاتورة مرتجعة (${money(d.info.refunds_total)}) اتخصمت من إيرادات يوم المرتجع` : `${d.info.refunded_count} invoice(s) refunded this month (${money(d.info.refunds_total)}) deducted on the refund day`}</li>}
       </ul>
     </section>
   );
