@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -105,27 +105,34 @@ def _low_stock_count(db: Session, branch_id: Optional[int], today) -> int:
     # A medicine with sellable stock of zero (active, unexpired batches all empty) is low too: it matches the
     # low-stock alert and the dashboard card. Expired batches are not stock, so a medicine left with only expired
     # batches does not count (the digest reports those separately).
+    # whole tablets on both sides, same rule as the dashboard card and serialize_medicine: the loose tablets
+    # of an opened box count, and no float division can flip a boundary
+    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
+        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+    tablets = func.sum(MedicineBatch.quantity * tpb + MedicineBatch.loose_units)
     q = (
-        db.query(MedicineBatch.branch_id, MedicineBatch.medicine_id, func.sum(MedicineBatch.quantity), Medicine.min_stock)
+        db.query(MedicineBatch.branch_id, MedicineBatch.medicine_id, tablets, Medicine.min_stock)
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
         .filter(
             Medicine.is_active == True,  # noqa: E712
             MedicineBatch.status == "active",
             MedicineBatch.expiry_date > today,
+            # no quantity filter: a medicine whose batches are all empty is low too (sum 0); loose tablets add in
         )
     )
     if branch_id:
         q = q.filter(MedicineBatch.branch_id == branch_id)
     # HAVING does the comparison inside the database: no per-row Python at 200k batch rows
     grouped = q.group_by(MedicineBatch.branch_id, MedicineBatch.medicine_id, Medicine.min_stock).having(
-        func.sum(MedicineBatch.quantity) <= Medicine.min_stock
+        tablets <= Medicine.min_stock * tpb
     )
     return int(db.query(func.count()).select_from(grouped.with_entities(MedicineBatch.medicine_id).subquery()).scalar() or 0)
 
 
 def _expiry_counts(db: Session, branch_id: Optional[int], today, near_days: int) -> dict:
     q = db.query(func.count(MedicineBatch.id)).filter(
-        MedicineBatch.quantity > 0, MedicineBatch.status == "active")
+        # a loose-only batch still holds stock that can expire
+        or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0), MedicineBatch.status == "active")
     if branch_id:
         q = q.filter(MedicineBatch.branch_id == branch_id)
     near = q.filter(MedicineBatch.expiry_date > today,
