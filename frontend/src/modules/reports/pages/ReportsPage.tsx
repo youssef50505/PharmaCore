@@ -274,8 +274,8 @@ export const ReportsPage: React.FC = () => {
             <LineChart data={data?.daily || []}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(v: string) => formatDayMonth(v, lang)} />
-              <YAxis tick={{ fontSize: 11 }} />
-              <Tooltip />
+              <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => formatNum(v, lang)} />
+              <Tooltip formatter={(v: any) => formatNum(Number(v), lang, 2)} labelFormatter={(l: any) => formatDate(String(l), lang)} />
               <Line type="monotone" dataKey="sales" name={lang === 'ar' ? 'المبيعات' : 'Sales'} stroke="#0d9488" strokeWidth={2} dot={false} />
               {sum.total_profit !== undefined && (
                 <Line type="monotone" dataKey="profit" name={lang === 'ar' ? 'الربح' : 'Profit'} stroke="#4f46e5" strokeWidth={2} dot={false} />
@@ -350,7 +350,7 @@ export const ReportsPage: React.FC = () => {
           <div className="p-5 border-b border-slate-100">
             <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'قيمة الصلاحية المعرضة للخسارة حسب الفرع' : 'Expiry Value at Risk by Branch'}</h3>
             <p className="text-xs text-slate-500">
-              {lang === 'ar' ? `بسعر التكلفة: المنتهي وما ينتهي خلال ${expiryBr.near_expiry_days} يوم` : `At cost: expired stock and stock expiring within ${expiryBr.near_expiry_days} days`}
+              {lang === 'ar' ? `بسعر التكلفة: المنتهي وما ينتهي خلال ${formatNum(expiryBr.near_expiry_days, lang)} يوم` : `At cost: expired stock and stock expiring within ${expiryBr.near_expiry_days} days`}
             </p>
           </div>
           <div className="overflow-x-auto">
@@ -367,8 +367,8 @@ export const ReportsPage: React.FC = () => {
                 {expiryBr.branches.map((b: any) => (
                   <tr key={b.branch_id}>
                     <td className="px-4 py-3 font-bold text-slate-800">{lang === 'ar' ? b.name_ar || b.name_en : b.name_en}</td>
-                    <td className="px-4 py-3 text-end text-rose-700">{money(b.expired_value)} <span className="text-slate-500 text-xs">({b.expired_batches})</span></td>
-                    <td className="px-4 py-3 text-end text-amber-700">{money(b.near_value)} <span className="text-slate-500 text-xs">({b.near_batches})</span></td>
+                    <td className="px-4 py-3 text-end text-rose-700">{money(b.expired_value)} <span className="text-slate-500 text-xs">({formatNum(b.expired_batches, lang)})</span></td>
+                    <td className="px-4 py-3 text-end text-amber-700">{money(b.near_value)} <span className="text-slate-500 text-xs">({formatNum(b.near_batches, lang)})</span></td>
                     <td className="px-4 py-3 text-end font-bold">{money(b.total_at_risk)}</td>
                   </tr>
                 ))}
@@ -397,8 +397,8 @@ export const ReportsPage: React.FC = () => {
             <BarChart data={catData}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} />
-              <Tooltip />
+              <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => formatNum(v, lang)} />
+              <Tooltip formatter={(v: any) => formatNum(Number(v), lang, 2)} />
               <Bar dataKey="revenue" name={lang === 'ar' ? 'الإيراد' : 'Revenue'} fill="#0d9488" radius={[8, 8, 0, 0]} />
               {sum.total_profit !== undefined && <Bar dataKey="profit" name={lang === 'ar' ? 'الربح' : 'Profit'} fill="#4f46e5" radius={[8, 8, 0, 0]} />}
             </BarChart>
@@ -447,7 +447,7 @@ export const ReportsPage: React.FC = () => {
                     <td className="px-4 py-3 text-end text-xs font-semibold text-slate-600 whitespace-nowrap">{money(e.avg_ticket)}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-amber-700 whitespace-nowrap">{money(e.discounts)}</td>
                     <td className="px-4 py-3 text-end text-xs font-semibold text-rose-700">
-                      {e.refunds_count} ({money(e.refunds_total)})
+                      {formatNum(e.refunds_count, lang)} ({money(e.refunds_total)})
                     </td>
                     <td className="px-4 py-3 text-end font-bold text-teal-700 whitespace-nowrap">{money(e.total)}</td>
                   </tr>
@@ -463,7 +463,7 @@ export const ReportsPage: React.FC = () => {
                     <td className="px-4 py-3 text-end">{formatNum(empData.totals.transactions, lang)}</td>
                     <td className="px-4 py-3 text-end"></td>
                     <td className="px-4 py-3 text-end text-amber-700">{money(empData.totals.discounts)}</td>
-                    <td className="px-4 py-3 text-end text-rose-700">{empData.totals.refunds_count} ({money(empData.totals.refunds_total)})</td>
+                    <td className="px-4 py-3 text-end text-rose-700">{formatNum(empData.totals.refunds_count, lang)} ({money(empData.totals.refunds_total)})</td>
                     <td className="px-4 py-3 text-end text-teal-700">{money(empData.totals.total)}</td>
                   </tr>
                 </tfoot>
