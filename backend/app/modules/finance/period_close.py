@@ -55,7 +55,7 @@ def close_month(db: Session, user: User, month: str, note: str) -> dict:
     with WRITE_LOCK:  # one close at a time: the loser of a race gets period_already_closed, never a 500
         first, next_first = month_bounds(month)
         if next_first > clock.today():  # the month is over once the 1st of the next month has come
-            raise ApiError(409, "month_not_finished", "month_not_finished")
+            raise ApiError(409, "month_not_finished", "This month is not over yet. Close it after its last day.")
         if db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == month).first():
             raise ApiError(409, "period_already_closed", "This month is already closed.")
         row = AccountingPeriodClose(month=month, closed_by=user.id, note=(note or "")[:255], summary=json.dumps(_summary(db, first, next_first)))
