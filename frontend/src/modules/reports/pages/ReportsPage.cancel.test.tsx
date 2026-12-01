@@ -59,4 +59,20 @@ describe('ReportsPage request cancellation', () => {
     const { findByText } = render(<AppProvider><ReportsPage /></AppProvider>);
     expect(await findByText(/١٢٫٥٪/, undefined, { timeout: 5000 })).toBeInTheDocument();
   });
+
+  it('writes the previous-period range as formatted dates (Arabic digits), not raw ISO text that RTL scrambles', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/reports/analytics')) {
+        return Promise.resolve(json(200, {
+          summary: { total_sales: 10 }, change_pct: { total_sales: 1 }, daily: [],
+          previous_period: { date_from: '2026-10-03', date_to: '2026-11-01', total_sales: 0, total_profit: 0, total_transactions: 0, avg_ticket: 0 },
+        }));
+      }
+      return Promise.resolve(json(200, []));
+    }));
+    const { findByText, queryByText } = render(<AppProvider><ReportsPage /></AppProvider>);
+    expect(await findByText(/٠٣.{1,3}١٠.{1,3}٢٠٢٦ → ٠١.{1,3}١١.{1,3}٢٠٢٦/, undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(queryByText(/2026-10-03/)).toBeNull();
+  });
 });

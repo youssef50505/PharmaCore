@@ -3,7 +3,7 @@ import { FileDown, FileSpreadsheet } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line } from 'recharts';
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDayMonth, formatNum, formatPct } from '@/shared/i18n/i18n';
+import { formatDate, formatDayMonth, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { ProfitLoss } from '@/modules/finance/components/ProfitLoss';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
@@ -211,7 +211,7 @@ export const ReportsPage: React.FC = () => {
           <h3 className="font-bold text-slate-900 text-sm">{lang === 'ar' ? 'تحليلات المبيعات' : 'Sales Analytics'}</h3>
           {data?.previous_period && (
             <p className="text-[11px] text-slate-500">
-              {lang === 'ar' ? 'المقارنة مع الفترة السابقة:' : 'Compared with:'} {data.previous_period.date_from} → {data.previous_period.date_to}
+              {lang === 'ar' ? 'المقارنة مع الفترة السابقة:' : 'Compared with:'} <bdi>{formatDate(data.previous_period.date_from, lang)} → {formatDate(data.previous_period.date_to, lang)}</bdi>
             </p>
           )}
         </div>
