@@ -150,7 +150,11 @@ class BatchRecallTests(_Base):
     def test_lot_lookup_index_exists_after_migration(self):
         db = SessionLocal()
         try:
-            names = {r[0] for r in db.execute(text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='sale_items'"))}
+            if db.bind.dialect.name == "sqlite":
+                rows = db.execute(text("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='sale_items'"))
+            else:
+                rows = db.execute(text("SELECT indexname FROM pg_indexes WHERE tablename='sale_items'"))
+            names = {r[0] for r in rows}
         finally:
             db.close()
         self.assertIn("ix_sale_items_medicine_lower_batch", names)
