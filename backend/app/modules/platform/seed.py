@@ -468,11 +468,9 @@ def seed_database(db: Session):
 
             discount = round(subtotal * 0.05, 2) if subtotal > 300 else 0.0
             total_amount = round(subtotal - discount, 2)
-            created_ts = (
-                now - timedelta(minutes=(s_idx + 1) * 5)
-                if days_ago == 0
-                else sale_day.replace(hour=9 + (s_idx * 2) % 12, minute=rng.randint(5, 55), second=0, microsecond=0)
-            )
+            # fixed daytime hours, never "minutes before now": a database created just after
+            # midnight would otherwise backdate today's first sales into yesterday
+            created_ts = sale_day.replace(hour=9 + (s_idx * 2) % 12, minute=rng.randint(5, 55), second=0, microsecond=0)
 
             sale = Sale(
                 invoice_number=f"INV-{today.year}-{inv_counter}",

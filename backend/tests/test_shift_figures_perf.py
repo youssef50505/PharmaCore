@@ -115,7 +115,7 @@ class ShiftFiguresPerfTests(unittest.TestCase):
 
     def test_TC_SHIFT_PERF_05_daily_closing_flat(self):
         from datetime import date
-        day = date.today().isoformat()
+        day = clock.today().isoformat()
 
         def closing():
             n = {"v": 0}
