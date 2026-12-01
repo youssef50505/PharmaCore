@@ -479,7 +479,8 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         # the first receipt day wins: payables aging runs the payment terms from the first delivery (a later partial
         # must not push an older debt out of overdue) and the ledger books "goods received" on it. A partial PO
         # used to keep no receipt date and fell back to its order date.
-        if po.received_date is None:
+        first_receipt = po.received_date is None
+        if first_receipt:
             po.received_date = today
 
         credit_used = Decimal("0")
@@ -487,7 +488,10 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         # the one read under the lock, or a payment/return on another worker is silently overwritten
         sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().populate_existing().first()
         if sup:
-            sup.balance_due = money_float(D(sup.balance_due) + received_total_value)
+            # the supplier is owed the goods PLUS the invoice's VAT; the tax lands with the first receipt,
+            # the same day the ledger books it (issue 242)
+            tax_due = D(po.tax_amount) if first_receipt and po.tax_amount else Decimal("0")
+            sup.balance_due = money_float(D(sup.balance_due) + received_total_value + tax_due)
             credit_used = use_credit_for_balance(db, sup)
 
         log_audit(

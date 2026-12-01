@@ -123,13 +123,13 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
         day = po.received_date or po.order_date
         if day and first <= day <= last:
             v = _dec(po_received_value(po))
-            # Input VAT (issue 242): the tax from the supplier invoice is a 2100 debit (it nets against the
-            # output VAT credit), inventory is booked net of it, and the payable stays gross - the supplier is
-            # owed net + tax. Capped at the received value so the inventory line never goes negative; the rest
-            # lands as more is received (po_received_value grows), keeping ledger and VAT report identical.
-            tax = min(_dec(po.tax_amount), v) if po.tax_amount else ZERO
+            # Input VAT (issue 242): unit costs are NET of the supplier invoice's VAT, so the payable is the
+            # received value PLUS the tax (matching what receive adds to the supplier balance). The tax is a
+            # 2100 debit - it nets against the output VAT credit - booked in full on the first receipt day,
+            # the same day rule this entry already uses for the goods.
+            tax = _dec(po.tax_amount) if po.tax_amount else ZERO
             out.append(_entry(day, "purchases", f"Goods received {po.po_number}",
-                              [("1200", v - tax, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v)] if tax else
+                              [("1200", v, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v + tax)] if tax else
                               [("1200", v, ZERO), ("2000", ZERO, v)]))
 
     payq = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi)

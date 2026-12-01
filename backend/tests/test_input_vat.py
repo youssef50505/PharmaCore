@@ -38,7 +38,7 @@ class InputVatTests(unittest.TestCase):
             cls.ids = {}
             specs = [
                 ("IV-PO-1", "received", date(2019, 5, 10), 20, 20, 8, 16),   # 160 owed, 16 input VAT
-                ("IV-PO-2", "received", date(2019, 5, 11), 30, 10, 5, 80),   # 50 received: tax capped at 50
+                ("IV-PO-2", "received", date(2019, 5, 11), 30, 10, 5, 80),   # 50 of 150 received: the 80 tax lands in full
                 ("IV-PO-3", "received", date(2019, 5, 12), 5, 5, 9, None),   # no tax: exactly like before
                 ("IV-PO-4", "received", date(2019, 6, 2), 7, 7, 10, 14),     # June: outside the May report
                 ("IV-PO-5", "pending", date(2019, 5, 3), 5, 0, 9, 9),        # not received: nothing booked
@@ -71,15 +71,17 @@ class InputVatTests(unittest.TestCase):
         finally:
             db.close()
 
-    def test_ledger_books_input_vat_as_a_2100_debit_and_payable_stays_gross(self):
+    def test_ledger_books_input_vat_as_a_2100_debit_and_the_payable_is_gross(self):
+        # unit costs are net of the invoice VAT: inventory at the received value, payable = value + tax
         e = self._purchases()["Goods received IV-PO-1"]
         self.assertEqual({a: (float(d), float(c)) for a, d, c in e["lines"]},
-                         {"1200": (144.0, 0.0), "2100": (16.0, 0.0), "2000": (0.0, 160.0)})
+                         {"1200": (160.0, 0.0), "2100": (16.0, 0.0), "2000": (0.0, 176.0)})
 
-    def test_tax_is_capped_at_the_received_value(self):
+    def test_tax_lands_in_full_on_the_first_receipt_day(self):
+        # only 50 of 150 received, but the whole 80 of tax is owed from the first delivery
         e = self._purchases()["Goods received IV-PO-2"]
         self.assertEqual({a: (float(d), float(c)) for a, d, c in e["lines"]},
-                         {"2100": (50.0, 0.0), "2000": (0.0, 50.0)})  # 1200 line is zero and drops out
+                         {"1200": (50.0, 0.0), "2100": (80.0, 0.0), "2000": (0.0, 130.0)})
 
     def test_order_without_tax_books_exactly_like_before(self):
         e = self._purchases()["Goods received IV-PO-3"]
@@ -91,13 +93,36 @@ class InputVatTests(unittest.TestCase):
         r = self.c.get("/api/reports/vat?month=2019-05", headers=self.h)
         self.assertEqual(r.status_code, 200, r.text)
         v = r.json()
-        self.assertEqual(v["input_vat"], 66.0)  # 16 + the capped 50; June's 14 is outside
+        self.assertEqual(v["input_vat"], 96.0)  # 16 + 80; June's 14 is outside
         self.assertTrue(v["input_vat_recorded"])
         self.assertEqual(v["net_tax_due"], 0.0)  # no May sales in this database: unchanged, output-only
-        self.assertEqual(v["net_vat_payable"], -66.0)
+        self.assertEqual(v["net_vat_payable"], -96.0)
         r = self.c.get("/api/reports/vat?month=2019-04", headers=self.h)
         v = r.json()
         self.assertEqual((v["input_vat"], v["input_vat_recorded"], v["net_vat_payable"]), (0.0, False, 0.0))
+
+    def test_receive_adds_the_tax_to_the_supplier_balance_on_the_first_receipt(self):
+        db = SessionLocal()
+        try:
+            sup = db.query(Supplier).order_by(Supplier.id).first()
+            before = float(sup.balance_due or 0)
+        finally:
+            db.close()
+        po = self.c.post("/api/purchases", headers=self.h, json={
+            "supplier_id": sup.id, "branch_id": self.branch_id, "tax_amount": 14,
+            "items": [{"medicine_id": self.med_id, "quantity_ordered": 10, "unit_cost": 10}]}).json()
+        items = self.c.get(f"/api/purchases?limit=200", headers=self.h).json()
+        po_row = next(x for x in items if x["id"] == po["id"])
+        item_id = po_row["items"][0]["id"]
+        r = self.c.post(f"/api/purchases/{po['id']}/receive", headers=self.h, json={
+            "items": [{"item_id": item_id, "quantity_received": 10, "batch_number": "VATT1", "expiry_date": "2030-01-01"}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            sup = db.query(Supplier).order_by(Supplier.id).first()
+            self.assertEqual(round(float(sup.balance_due) - before, 2), 114.0)  # 100 goods + 14 tax
+        finally:
+            db.close()
 
     def test_create_validates_tax_against_the_total(self):
         med = self.med_id

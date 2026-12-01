@@ -12,7 +12,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy import case, func, or_
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.modules.analytics.report_export import pct_of
 from app.core.monthcheck import check_year_month
@@ -27,7 +27,6 @@ from app.shared.services import D, build_excel_report, build_pdf_report, money_f
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
 from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY
-from app.modules.purchasing.purchases_service import po_received_value
 
 router = APIRouter()
 
@@ -157,13 +156,13 @@ def vat_report(
                      "net_tax": money_float(dt["tax"])})
     # input VAT: same source and day rule as the ledger's "Goods received" entry (finance/ledger.py)
     input_vat = Decimal("0")
-    pq = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.status.in_(("received", "partial")))
+    pq = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(("received", "partial")))
     if branch_id:
         pq = pq.filter(PurchaseOrder.branch_id == branch_id)
     for po in pq.all():
         day = po.received_date or po.order_date
         if day and first <= day <= last and po.tax_amount:
-            input_vat += min(D(po.tax_amount), po_received_value(po))
+            input_vat += D(po.tax_amount)
     days_total = money_float(input_vat)
     return {
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),

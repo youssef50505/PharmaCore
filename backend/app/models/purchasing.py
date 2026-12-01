@@ -56,9 +56,8 @@ class PurchaseOrder(Base):
     total_amount = Column(Money, default=0.0)
     paid_amount = Column(Money, default=0.0)
     # Input VAT from the supplier invoice (owner-entered, optional). NULL/0 = no input VAT, the common case
-    # (many medicines are zero-rated or exempt). Unit costs are entered NET of this tax. Booked as a 2100
-    # debit on the first receipt day, capped at the received value so the inventory line never goes negative;
-    # as more is received the rest lands (issue 242).
+    # (many medicines are zero-rated or exempt). Unit costs are entered NET of this tax, so the supplier is
+    # owed the received value PLUS the tax. Booked as a 2100 debit on the first receipt day (issue 242).
     tax_amount = Column(Money, nullable=True)
     order_date = Column(Date, default=clock.today)
     expected_date = Column(Date, nullable=True)
