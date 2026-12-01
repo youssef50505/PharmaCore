@@ -412,6 +412,11 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
             )
             received_total_value += money_round(D(rec.quantity_received) * new_purchase_price)
 
+            # The owner asked to update the default selling price: do it even when the cost did not change
+            # (below, a cost change handles it together with the suggestion).
+            if med and new_purchase_price == old_purchase_price and rec.update_default_selling_price and may_set_default_price and rec.new_default_selling_price is not None:
+                med.selling_price = money_float(D(rec.new_default_selling_price))
+
             # Detect purchase price change and preserve audit/decision metadata
             if med and new_purchase_price != old_purchase_price:
                 margin_ratio = (old_selling_price / old_purchase_price) if old_purchase_price > Decimal("0") else Decimal("1.25")
