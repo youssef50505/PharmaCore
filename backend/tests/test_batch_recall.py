@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_purchases_hunt as _hunt  # noqa: E402
 from test_purchases_hunt import SessionLocal, Medicine, MedicineBatch, Supplier, clock, EXPIRY  # noqa: E402
-from app.models import Branch, Sale, SaleItem, User  # noqa: E402
+from app.models import Branch, BatchRecallItem, Sale, SaleItem, User  # noqa: E402
 from app.modules.inventory import recall_service  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from app.models.base import local_now  # noqa: E402
@@ -48,6 +48,10 @@ class BatchRecallTests(_Base):
             return b.status, b.quantity
         finally:
             db.close()
+
+    def inv_headers(self):
+        login = self.c.post("/api/auth/login", json={"username": "inventory", "password": "inv123"})
+        return {"Authorization": f"Bearer {login.json()['access_token']}"}
 
     def open_recall(self, med, lot="LOT-A", role="admin"):
         return self.call(role, "POST", "/api/recalls", {"medicine_id": med, "batch_number": lot, "reason": "supplier notice"})
@@ -146,6 +150,70 @@ class BatchRecallTests(_Base):
             self.assertEqual(len(admin["sold_from_lot"]), 2)  # the owner sees all branches, capped
         finally:
             recall_service.SOLD_LIMIT = old
+
+    def test_branch_user_close_releases_only_their_branch_and_the_recall_stays_open(self):
+        med, ids, br, sup = self.lot("RCB")
+        recall_id = self.open_recall(med).json()["id"]
+        self.assertEqual([self.status(i) for i in ids], [("recalled", 6), ("recalled", 4)])
+        r = self.c.post(f"/api/recalls/{recall_id}/close", json={"action": "release"}, headers=self.inv_headers())
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["units_released"], r.json()["closed"]), (4, False), r.text)  # only the user's own branch
+        self.assertEqual(self.status(ids[0]), ("recalled", 6))  # the other branch stays quarantined
+        self.assertEqual(self.status(ids[1]), ("active", 4))
+        again = self.call("admin", "POST", f"/api/recalls/{recall_id}/close", {"action": "release"})
+        self.assertEqual((again.json()["units_released"], again.json()["closed"]), (6, True), again.text)
+        self.assertEqual(self.status(ids[0]), ("active", 6))
+
+    def test_branch_release_closes_the_recall_when_nothing_stays_quarantined(self):
+        med, ids, br, sup = self.lot("RCD")
+        recall_id = self.open_recall(med).json()["id"]
+        ret = self.call("admin", "POST", f"/api/suppliers/{sup}/returns", {"batch_id": ids[0], "quantity": 6, "reason": "recall"})
+        self.assertEqual(ret.status_code, 200, ret.text)  # the other branch's stock already went back to the supplier
+        r = self.c.post(f"/api/recalls/{recall_id}/close", json={"action": "release"}, headers=self.inv_headers())
+        self.assertEqual((r.json()["units_released"], r.json()["closed"], r.json()["status"]), (4, True, "closed"), r.text)
+
+    def test_branch_user_keep_records_the_intent_and_the_recall_stays_open(self):
+        med, ids, br, sup = self.lot("RCK")
+        recall_id = self.open_recall(med).json()["id"]
+        r = self.c.post(f"/api/recalls/{recall_id}/close", json={"action": "keep"}, headers=self.inv_headers())
+        self.assertEqual((r.status_code, r.json()["closed"]), (200, False), r.text)
+        self.assertEqual([self.status(i) for i in ids], [("recalled", 6), ("recalled", 4)])  # a branch keep moves nothing
+
+    def test_list_reports_the_full_count_in_a_header(self):
+        self.open_recall(self.lot("RCH")[0])
+        r = self.call("admin", "GET", "/api/recalls?limit=1")
+        self.assertEqual(r.status_code, 200, r.text)
+        total = int(r.headers["x-total-count"])
+        self.assertGreaterEqual(total, 1)
+        self.assertEqual(len(r.json()), 1)  # the body stays a plain array of one page
+        past = self.call("admin", "GET", f"/api/recalls?offset={total}")
+        self.assertEqual(past.json(), [])
+        self.assertEqual(int(past.headers["x-total-count"]), total)
+
+    def test_sold_from_lot_reports_when_the_list_is_capped(self):
+        med, ids, br, sup = self.lot("RCT")
+        db = SessionLocal()
+        try:
+            cashier = db.query(User).first().id
+            for n in range(2):
+                sl = Sale(invoice_number=f"RCT-{n}", branch_id=br[0], cashier_id=cashier, subtotal=6, total_amount=6, status="completed")
+                db.add(sl)
+                db.flush()
+                db.add(SaleItem(sale_id=sl.id, medicine_id=med, batch_id=ids[0], medicine_name_en="RCT", batch_number="Lot-A", quantity=1, unit="box", unit_price=6, line_total=6))
+            db.commit()
+        finally:
+            db.close()
+        rid = self.open_recall(med).json()["id"]
+        old = recall_service.SOLD_LIMIT
+        recall_service.SOLD_LIMIT = 1
+        try:
+            d = self.call("admin", "GET", f"/api/recalls/{rid}").json()
+            self.assertEqual(len(d["sold_from_lot"]), 1)
+            self.assertTrue(d["sold_from_lot_truncated"])  # the page can say "and more" instead of hiding them
+        finally:
+            recall_service.SOLD_LIMIT = old
+        d = self.call("admin", "GET", f"/api/recalls/{rid}").json()
+        self.assertFalse(d["sold_from_lot_truncated"])
 
     def test_lot_lookup_index_exists_after_migration(self):
         db = SessionLocal()

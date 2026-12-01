@@ -1,5 +1,5 @@
 """Batch recall routes: the logic lives in `app.modules.inventory.recall_service`."""
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from app.core.access import require_page_roles
@@ -20,8 +20,11 @@ def open_recall(payload: RecallCreate, db: Session = Depends(get_db), current_us
 
 @router.get("/api/recalls")
 def list_recalls(status: str = Query(default="", pattern="^(|open|closed)$"), limit: int = Query(default=100, ge=1, le=MAX_LIMIT),
-                 offset: int = Query(default=0, ge=0), db: Session = Depends(get_db), current_user: User = Depends(require_page_roles("recalls", _ROLES))):
-    return svc.list_recalls(db, status, limit, offset)
+                 offset: int = Query(default=0, ge=0), response: Response = None, db: Session = Depends(get_db),
+                 current_user: User = Depends(require_page_roles("recalls", _ROLES))):
+    rows, total = svc.list_recalls(db, status, limit, offset)
+    response.headers["X-Total-Count"] = str(total)  # the list body stays a plain array; the header carries the full count
+    return rows
 
 
 @router.get("/api/recalls/{recall_id}")
