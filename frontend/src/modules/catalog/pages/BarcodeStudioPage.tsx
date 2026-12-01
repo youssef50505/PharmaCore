@@ -6,6 +6,7 @@ import { ScanBarcode, Printer, ShoppingCart, Search } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
+import { hasValidGs1CheckDigit } from '@/shared/lib/barcodeCheck';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 
@@ -158,7 +159,14 @@ export const BarcodeStudioPage: React.FC = () => {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="text-lg font-extrabold text-slate-900">{pick(selected.name_en, selected.name_ar)}</h3>
-                <p className="text-xs text-slate-500">{selected.active_ingredient} • {selected.strength} • {selected.dosage_form}</p>
+                <p className="text-xs text-slate-500" data-testid="medicine-subtitle">
+                  {[selected.active_ingredient, selected.strength, selected.dosage_form].filter(Boolean).map((part, i) => (
+                    <React.Fragment key={i}>
+                      {i > 0 && ' • '}
+                      <bdi>{part}</bdi>
+                    </React.Fragment>
+                  ))}
+                </p>
               </div>
               <button
                 onClick={() => {
@@ -176,6 +184,11 @@ export const BarcodeStudioPage: React.FC = () => {
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200 min-w-0 overflow-hidden">
                 <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'باركود CODE-128' : 'CODE-128 BARCODE'}</div>
                 <svg ref={barcodeSvgRef} className="max-w-full h-auto" />
+                {hasValidGs1CheckDigit(selected.barcode) === false && (
+                  <p role="alert" className="text-xs font-bold text-amber-700 text-center">
+                    {lang === 'ar' ? 'رقم التحقق (آخر خانة) في هذا الباركود غير صحيح. راجع الكود قبل الطباعة.' : 'The check digit (last digit) of this barcode is wrong. Verify the code before printing labels.'}
+                  </p>
+                )}
               </div>
               <div className="flex flex-col items-center bg-white p-3 rounded-xl border border-slate-200 min-w-0 overflow-hidden">
                 <div className="text-[11px] font-bold text-slate-500 mb-1">{lang === 'ar' ? 'رمز QR الداخلي' : 'INTERNAL QR CODE'}</div>
