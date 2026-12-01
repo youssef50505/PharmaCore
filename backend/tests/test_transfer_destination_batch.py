@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Medicine, MedicineBatch  # noqa: E402
+from app.models import Branch, Medicine, MedicineBatch, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -68,6 +68,43 @@ class TransferDestinationBatch(unittest.TestCase):
         try:
             return [(b.id, b.status, b.quantity) for b in db.query(MedicineBatch).filter(
                 MedicineBatch.medicine_id == mid, MedicineBatch.branch_id == self.dst).order_by(MedicineBatch.id)]
+        finally:
+            db.close()
+
+    def test_a_sale_committed_while_receiving_is_kept_not_overwritten(self):
+        # the receive read the destination batch, then another worker's sale committed before the pour wrote:
+        # the pour must add in SQL so the sale survives instead of a stale absolute number overwriting it
+        from app.modules.inventory import transit_service
+        from app.shared.services import atomic_deduct_batch
+
+        m_id, dst_id = self._setup("RACE1", "active")
+        db = SessionLocal()
+        try:
+            db.query(MedicineBatch).filter(MedicineBatch.id == dst_id).update({"quantity": 5, "initial_quantity": 5})
+            db.commit()
+        finally:
+            db.close()
+        r = self.c.post("/api/transfers/ship", headers=self.h,
+                        json={"from_branch_id": self.src, "to_branch_id": self.dst, "medicine_id": m_id, "quantity": 3})
+        self.assertEqual(r.status_code, 200, r.text)
+        tid = r.json()["id"]
+
+        s1 = SessionLocal()
+        try:
+            s1.get(MedicineBatch, dst_id)  # the receiving transaction's early read: 5 boxes
+            s2 = SessionLocal()
+            try:
+                atomic_deduct_batch(s2, dst_id, 2)  # a POS sale commits on another worker: 5 -> 3
+                s2.commit()
+            finally:
+                s2.close()
+            admin = s1.query(User).filter(User.username == "admin").first()
+            self.assertEqual(transit_service.receive(s1, admin, tid)["status"], "completed")
+        finally:
+            s1.close()
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.get(MedicineBatch, dst_id).quantity, 6)  # 5 - 2 sold + 3 received
         finally:
             db.close()
 
