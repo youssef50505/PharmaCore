@@ -149,6 +149,7 @@ All pharmacy data lives in the Windows user profile outside the program install 
    - Assign a **static LAN IP** (or router DHCP reservation), e.g., `192.168.1.100`.
    - Allow inbound **TCP port `8000`** in Windows Defender Firewall scoped to the **Private** network profile only (never expose raw port `8000` to Public networks).
    - Ensure Windows Time (NTP) is synchronized across the server and all POS terminals so shift and invoice timestamps match (`PHARMACORE_TZ=Africa/Cairo`; see [env-vars.md](../env-vars.md)).
+   - Set the Windows timezone of the server and every POS terminal to the pharmacy's timezone. The backend takes its business day from `PHARMACORE_TZ`, but date pickers and report filters in the app use the terminal's calendar day, so a terminal left on UTC or another zone disagrees with the server for the first two to three hours after local midnight.
 2. **Connect Each POS Counter Terminal**:
    - Install `PharmaCore-ERP-Setup-*.exe` on each cashier PC.
    - Open **Desktop Settings -> Connection Mode -> LAN Multi-POS**.
