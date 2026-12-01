@@ -100,3 +100,16 @@ def _run_dict(run: CatalogImportRun) -> dict:
             "rows_total": run.rows_total, "created": run.created_count, "skipped": run.skipped_count,
             "existing": run.unchanged_count, "source_label": run.source_label, "username": run.username,
             "created_at": run.created_at.isoformat() if run.created_at else None}
+
+
+@router.post("/import/runs/{run_id}/undo", dependencies=[Depends(export_guard_dependency)])
+def undo_import_run(
+    run_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """Delete the rows this run created, unless something now references them (those are listed, not touched)."""
+    try:
+        return service.undo_run(db, run_id, current_user)
+    except service.ApplyRefused as e:
+        raise HTTPException(status_code=404 if e.code == "unknown_run" else 409, detail={"code": e.code, "message": e.message})
