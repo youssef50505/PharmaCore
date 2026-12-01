@@ -455,7 +455,11 @@
 | `credit_needs_customer` | A credit sale needs a registered customer (400). |
 | `customer_not_found` | No such customer (404). |
 | `customer_phone_taken` | A customer with this phone number already exists (400). |
+| `customer_address_required` | Customer address cannot be empty (400). |
+| `payment_amount_invalid` | Payment amount must be at least 0.01 (400). |
 | `customer_create_forbidden` | This role cannot add customers (403). |
+| `customer_list_forbidden` | This role cannot see the customers list (403). |
+| `customer_update_forbidden` | This role cannot edit customers (403). |
 | `customer_name_required` | The customer name is empty (400). |
 | `customer_phone_invalid` | The customer phone is not 4 to 40 characters of digits, spaces, + - ( ) (400). |
 | `customer_history_forbidden` | This role cannot see customer purchase history (403). |

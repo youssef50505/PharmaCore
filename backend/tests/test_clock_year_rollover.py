@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core import clock  # noqa: E402
+
+REAL_CLOCK = True  # conftest: this suite drives the real clock with a mocked datetime
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Medicine, MedicineBatch, Supplier  # noqa: E402

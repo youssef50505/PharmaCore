@@ -9,7 +9,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import in_own_branch, log_audit
-from app.models import AuditLog, Customer, CustomerPayment, Sale, SaleReturn, Shift, User
+from app.models import AuditLog, Branch, Customer, CustomerPayment, Sale, SaleReturn, Shift, User
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
 from app.shared.services import D, money_float, money_round
@@ -42,6 +42,10 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
         raise ApiError(400, "payment_method_invalid", "Payment method must be cash, card, instapay or wallet.")
     if not in_own_branch(user, payload.branch_id):
         raise ApiError(403, "branch_forbidden", "The user may only take payments in their own branch.")
+    if money_round(D(payload.amount)) <= 0:
+        raise ApiError(400, "payment_amount_invalid", "Payment amount must be at least 0.01.")
+    if not db.get(Branch, payload.branch_id):
+        raise ApiError(404, "branch_not_found", "Branch not found.")
     key = (payload.idempotency_key or "").strip() or None
     with WRITE_LOCK:
         if key:
@@ -150,6 +154,8 @@ def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: 
     _require_staff(user)
     c = _customer(db, customer_id)
     df, dt = _date(date_from, "from"), _date(date_to, "to")
+    if df and dt and df > dt:
+        raise ApiError(400, "date_range_invalid", "The 'from' date is after the 'to' date.")
     lo = datetime.combine(df, time.min) if df else None
     hi = datetime.combine(dt, time.max) if dt else None
     balance, opening, lines = Decimal("0"), Decimal("0"), []

@@ -12,6 +12,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_catimp_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'catimp.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core import security as sec  # noqa: E402
@@ -270,7 +272,7 @@ class CatalogImportApiTests(unittest.TestCase):
 
     def test_price_list_updates_official_and_selling_with_history_and_audit(self):
         self.load_prices()
-        data = f"gtin,official_price,old_official_price,effective_date\n{gtin13(1)},11,10,{date.today().isoformat()}\n"
+        data = f"gtin,official_price,old_official_price,effective_date\n{gtin13(1)},11,10,{clock.today().isoformat()}\n"
         r = self.apply(data, kind="price_list", source_label="EDA Nov 2026")
         self.assertEqual(r.status_code, 200, r.text)
         m = self.med(gtin13(1))
@@ -303,7 +305,7 @@ class CatalogImportApiTests(unittest.TestCase):
             med = db.query(Medicine).filter(Medicine.barcode == gtin13(1)).one()
             branch = db.query(Branch).first()
             for number, price, status in (("B1", 10.0, "active"), ("B2", 7.0, "active"), ("B3", 10.0, "expired")):
-                db.add(MedicineBatch(medicine_id=med.id, branch_id=branch.id, batch_number=number, expiry_date=date.today() + timedelta(days=300),
+                db.add(MedicineBatch(medicine_id=med.id, branch_id=branch.id, batch_number=number, expiry_date=clock.today() + timedelta(days=300),
                                      quantity=5, initial_quantity=5, purchase_price=6.0, selling_price=price, status=status))
             db.commit()
         finally:
@@ -334,7 +336,7 @@ class CatalogImportApiTests(unittest.TestCase):
 
     def test_price_list_unknown_product_future_date_and_old_price_mismatch(self):
         self.load_prices()
-        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        tomorrow = (clock.today() + timedelta(days=1)).isoformat()
         data = (f"gtin,name_en,official_price,old_official_price,effective_date\n"
                 f",Unknown X,5,4,\n{gtin13(1)},Panadol,11,3,\n{gtin13(2)},Brufen,21,20,{tomorrow}\n")
         rep = self.preview(data, kind="price_list")
