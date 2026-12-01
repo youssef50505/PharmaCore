@@ -57,7 +57,7 @@ _AR_HEADERS = {
     "Total (EGP)": "الإجمالي (ج.م)", "Profit (EGP)": "الربح (ج.م)", "Status": "الحالة",
     "Net of returns (EGP)": "صافي بعد المرتجعات (ج.م)",
     "Medicine": "الدواء", "Branch": "الفرع", "Batch": "التشغيلة", "Expiry": "الصلاحية",
-    "Qty": "الكمية", "Cost (EGP)": "التكلفة (ج.م)", "Total Cost (EGP)": "إجمالي التكلفة (ج.م)",
+    "Qty": "الكمية", "Loose Tablets": "أقراص سائبة", "Cost (EGP)": "التكلفة (ج.م)", "Total Cost (EGP)": "إجمالي التكلفة (ج.م)",
     "Barcode": "الباركود", "Category": "التصنيف", "Available Qty": "الكمية المتاحة",
     "Min Stock": "حد الطلب", "Purchase Price": "سعر الشراء (ج.م)",
     "Expiry Date": "تاريخ الصلاحية", "Days Left": "الأيام المتبقية", "Cost Value (EGP)": "قيمة التكلفة (ج.م)",
@@ -381,18 +381,22 @@ def _inventory_sheet(req: ExportRequest) -> Sheet:
     query = req.db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch))
     if req.branch_id:
         query = query.filter(MedicineBatch.branch_id == req.branch_id)
-    headers = ["Medicine", "Branch", "Batch", "Expiry", "Qty", "Cost (EGP)", "Total Cost (EGP)"]
-    rows = [
-        [
+    headers = ["Medicine", "Branch", "Batch", "Expiry", "Qty", "Loose Tablets", "Cost (EGP)", "Total Cost (EGP)"]
+
+    def row(b: MedicineBatch) -> list:
+        # an opened box leaves loose tablets with quantity 0: they are still stock on hand and still worth
+        # money (same rule as valuation_summary and the expiry reports), priced pro-rata as a share of a box
+        loose = b.loose_units or 0
+        tpb = max(1, b.medicine.strips_per_box or 1) * max(1, b.medicine.tablets_per_strip or 1) if b.medicine else 1
+        return [
             req.name(b.medicine), req.name(b.branch), b.batch_number, b.expiry_date.isoformat(), str(b.quantity),
-            f"{b.purchase_price:.2f}", _money(D(b.quantity) * D(b.purchase_price)),
+            str(loose), f"{b.purchase_price:.2f}", _money((D(b.quantity) + D(loose) / D(tpb)) * D(b.purchase_price)),
         ]
-        for b in query.all()
-        if b.quantity > 0
-    ]
+
+    rows = [row(b) for b in query.all() if b.quantity > 0 or (b.loose_units or 0) > 0]
     if not can_see_profit(req.user):
-        return Sheet(headers[:5], [r[:5] for r in rows], text_cols=[2, 3])
-    return Sheet(headers, rows, money_cols=[5, 6], text_cols=[2, 3])
+        return Sheet(headers[:6], [r[:6] for r in rows], text_cols=[2, 3])
+    return Sheet(headers, rows, money_cols=[6, 7], text_cols=[2, 3])
 
 
 def _low_stock_sheet(req: ExportRequest) -> Sheet:

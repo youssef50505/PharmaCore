@@ -83,6 +83,39 @@ class ExportTests(unittest.TestCase):
         r = self.get("admin", "/api/reports/export?report_type=sales&fmt=xlsx")
         self.assertEqual(len(next(iter(load_workbook(io.BytesIO(r.content)).active.iter_rows(max_row=1)))), 8)
 
+    def test_inventory_export_counts_the_loose_tablets_of_an_opened_box(self):
+        # An opened box leaves quantity 0 with loose tablets: still stock on hand and still worth money
+        # (same rule as valuation_summary and the expiry reports). The export must list the batch and
+        # price the loose tablets pro-rata, not drop the row.
+        from datetime import timedelta
+
+        from app.models import Medicine, MedicineBatch
+
+        db = SessionLocal()
+        try:
+            med = Medicine(name_en="Loose Tabs", name_ar="أقراص سائبة", barcode="LOOSE-TABS-1",
+                           strips_per_box=3, tablets_per_strip=10, purchase_price=50, selling_price=70)
+            db.add(med)
+            db.flush()
+            tpb = med.strips_per_box * med.tablets_per_strip
+            loose = tpb - 1
+            db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="LOOSE-X1",
+                                 quantity=0, loose_units=loose, purchase_price=60, selling_price=70,
+                                 expiry_date=clock.today() + timedelta(days=365)))
+            db.commit()
+        finally:
+            db.close()
+        r = self.get("admin", "/api/reports/export?report_type=inventory&fmt=xlsx")
+        self.assertEqual(r.status_code, 200)
+        rows = list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        heads = [str(h) for h in rows[0]]
+        li, qi, ci = heads.index("Loose Tablets"), heads.index("Qty"), heads.index("Total Cost (EGP)")
+        row = next((x for x in rows[1:] if x and "LOOSE-X1" in [str(c) for c in x]), None)
+        self.assertIsNotNone(row, "an opened box with only loose tablets is still stock on hand")
+        self.assertEqual(int(row[qi]), 0)
+        self.assertEqual(int(row[li]), loose)
+        self.assertAlmostEqual(float(row[ci]), loose / tpb * 60, places=2)
+
     def test_negative_numbers_stay_numeric_and_formulas_are_escaped(self):
         data = build_excel_report("t", ["a", "b"], [["-5.50", "=SUM(A1)"]], money_cols=[0])
         ws = load_workbook(io.BytesIO(data)).active
