@@ -102,12 +102,14 @@ def owner_kpi(
 def _low_stock_count(db: Session, branch_id: Optional[int], today) -> int:
     """Medicines at or below their minimum stock (same rule as the low-stock alert)."""
     # One joined query on (id, min_stock) pairs: no Medicine objects and no 50k-item IN list.
+    # A medicine with sellable stock of zero (active, unexpired batches all empty) is low too: it matches the
+    # low-stock alert and the dashboard card. Expired batches are not stock, so a medicine left with only expired
+    # batches does not count (the digest reports those separately).
     q = (
         db.query(MedicineBatch.branch_id, MedicineBatch.medicine_id, func.sum(MedicineBatch.quantity), Medicine.min_stock)
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
         .filter(
             Medicine.is_active == True,  # noqa: E712
-            MedicineBatch.quantity > 0,
             MedicineBatch.status == "active",
             MedicineBatch.expiry_date > today,
         )
