@@ -405,8 +405,10 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
                   user=current_user, severity="warning")
     log_audit(db, "MEDICINES_IMPORTED", "medicine", details=f"CSV import: {created} created, {updated} updated, {reactivated} reactivated.", user=current_user)
     db.commit()
-    return {"created": created, "updated": updated, "reactivated": reactivated,
-            "stock_batches": len(lots), "stock_units": stock_units, "stock_skipped_existing": stock_skipped}
+    result = {"created": created, "updated": updated, "reactivated": reactivated}
+    if lots or stock_skipped:  # the answer keeps its old shape unless the file had opening-stock columns with quantities
+        result.update({"stock_batches": len(lots), "stock_units": stock_units, "stock_skipped_existing": stock_skipped})
+    return result
 
 
 GTIN_LENGTHS = (8, 12, 13, 14)
