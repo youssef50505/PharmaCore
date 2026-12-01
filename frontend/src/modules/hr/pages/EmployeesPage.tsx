@@ -1,4 +1,5 @@
-import { formatNum } from '@/shared/i18n/i18n';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { digitsToAscii, parseMoney, countErrorText } from '@/shared/lib/countInput';
 import React, { useEffect, useState } from 'react';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { LoadError } from '@/shared/ui/LoadError';
@@ -87,7 +88,7 @@ export const EmployeesPage: React.FC = () => {
     phone: '',
     role: 'pharmacist',
     branch_id: branches[0]?.id || 1,
-    salary: 10000,
+    salary: '10000',
     shift_schedule: 'Morning (09:00 - 17:00)',
     weekly_off: 'Friday',
   });
@@ -115,10 +116,12 @@ export const EmployeesPage: React.FC = () => {
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
+      const salary = parseMoney(String(form.salary));
+      if (salary == null || salary < 0) { notify(countErrorText('invalid', pick), 'error'); return; }
       try {
         await apiRequest('/api/users', {
           method: 'POST',
-          body: JSON.stringify({ ...form, branch_id: Number(form.branch_id), salary: Number(form.salary) }),
+          body: JSON.stringify({ ...form, branch_id: Number(form.branch_id), salary }),
         });
         notify(ar ? 'تم إنشاء حساب الموظف' : 'Employee account created');
         setModalOpen(false);
@@ -157,8 +160,10 @@ export const EmployeesPage: React.FC = () => {
   const saveSalary = () => {
     return guard(async () => {
       if (!empUser || salaryForm.salary === '') return;
+      const newSalary = parseMoney(salaryForm.salary);
+      if (newSalary == null || newSalary < 0) { notify(countErrorText('invalid', pick), 'error'); return; }
       try {
-        await apiRequest(`/api/users/${empUser.id}`, { method: 'PUT', body: JSON.stringify({ salary: Number(salaryForm.salary), salary_reason: salaryForm.reason }) });
+        await apiRequest(`/api/users/${empUser.id}`, { method: 'PUT', body: JSON.stringify({ salary: newSalary, salary_reason: salaryForm.reason }) });
         notify(ar ? 'تم تسجيل تغيير المرتب' : 'Salary change recorded');
         setSalaryForm({ salary: '', reason: '' });
         loadSalaryHist(empUser.id);
@@ -200,12 +205,12 @@ export const EmployeesPage: React.FC = () => {
   const [leaveUser, setLeaveUser] = useState<any>(null);
   const [leaves, setLeaves] = useState<any[]>([]);
   const today = localIsoDate();
-  const [leaveForm, setLeaveForm] = useState({ date_from: today, date_to: today, kind: 'vacation', hours: 2, note: '' });
+  const [leaveForm, setLeaveForm] = useState({ date_from: today, date_to: today, kind: 'vacation', hours: '2', note: '' });
 
   const openLeaveModal = async (u: any) => {
     setLeaveUser(u);
     setLeaves([]);
-    setLeaveForm({ date_from: today, date_to: today, kind: 'vacation', hours: 2, note: '' });
+    setLeaveForm({ date_from: today, date_to: today, kind: 'vacation', hours: '2', note: '' });
     try {
       setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${u.id}`));
     } catch (err: any) {
@@ -219,7 +224,11 @@ export const EmployeesPage: React.FC = () => {
       if (!leaveUser) return;
       try {
         const body: any = { ...leaveForm, user_id: leaveUser.id };
-        if (body.kind !== 'permission') delete body.hours;
+        if (body.kind === 'permission') {
+          const hours = parseMoney(String(body.hours));
+          if (hours == null || hours < 0.5 || hours > 16) { notify(countErrorText('invalid', pick), 'error'); return; }
+          body.hours = hours;
+        } else delete body.hours;
         await apiRequest('/api/leaves', { method: 'POST', body: JSON.stringify(body) });
         notify(ar ? 'تم تسجيل الإجازة' : 'Leave saved');
         setLeaves(await apiRequest<any[]>(`/api/leaves?user_id=${leaveUser.id}`));
@@ -442,25 +451,29 @@ export const EmployeesPage: React.FC = () => {
                           <div className="whitespace-nowrap tabular-nums">{money(u.salary)}</div>
                           <div className="flex flex-wrap items-center justify-end gap-1 mt-1 font-normal max-lg:justify-start">
                             <input
-                              type="number" min={0} step={1}
+                              type="text" inputMode="numeric"
                               aria-label={`${ar ? 'حد الساعات قبل الإضافي' : 'Overtime limit'} ${u.username}`}
                               defaultValue={u.overtime_limit_hours ?? ''}
                               placeholder={ar ? 'حد الإضافي' : 'OT limit'}
                               title={ar ? 'حد الساعات الشهري قبل احتساب الإضافي' : 'Monthly hours before overtime counts'}
                               onBlur={(e) => {
-                                const v = e.target.value === '' ? null : Number(e.target.value);
+                                const raw = digitsToAscii(e.target.value.trim());
+                                if (raw !== '' && !/^\d+$/.test(raw)) { e.target.value = String(u.overtime_limit_hours ?? ''); notify(countErrorText('invalid', pick), 'error'); return; }
+                                const v = raw === '' ? null : Number(raw);
                                 if (v !== (u.overtime_limit_hours ?? null)) update(u, { overtime_limit_hours: v }, ar ? 'تم تحديث حد الإضافي' : 'Overtime limit updated');
                               }}
                               className="w-20 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
                             />
                             <input
-                              type="number" min={0} step={0.05}
+                              type="text" inputMode="decimal"
                               aria-label={`${ar ? 'مضاعف الإضافي' : 'Overtime multiplier'} ${u.username}`}
                               defaultValue={u.overtime_multiplier ?? ''}
                               placeholder={ar ? 'المضاعف' : 'OT mult'}
                               title={ar ? 'مضاعف ساعة الإضافي (فاضي = الافتراضي نهاري/ليلي)' : 'Overtime multiplier (empty = day/night default)'}
                               onBlur={(e) => {
-                                const v = e.target.value === '' ? null : Number(e.target.value);
+                                const raw = digitsToAscii(e.target.value.trim());
+                                if (raw !== '' && !/^\d+(\.\d+)?$/.test(raw)) { e.target.value = String(u.overtime_multiplier ?? ''); notify(countErrorText('invalid', pick), 'error'); return; }
+                                const v = raw === '' ? null : Number(raw);
                                 if (v !== (u.overtime_multiplier ?? null)) update(u, { overtime_multiplier: v }, ar ? 'تم تحديث مضاعف الإضافي' : 'Overtime multiplier updated');
                               }}
                               className="w-20 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
@@ -643,7 +656,7 @@ export const EmployeesPage: React.FC = () => {
             <div className="mt-5 pt-4 border-t border-slate-100">
               <h4 className="font-bold text-sm mb-2">{ar ? 'تاريخ المرتب (للمالك فقط)' : 'Salary history (owner only)'}</h4>
               <div className="grid grid-cols-[1fr_1fr_auto] gap-2 mb-3 text-sm">
-                <input max={100000000} inputMode="decimal" type="number" min={0} step={50} aria-label={ar ? 'المرتب الجديد' : 'New salary'} placeholder={ar ? 'المرتب الجديد' : 'New salary'} value={salaryForm.salary} onChange={(e) => setSalaryForm({ ...salaryForm, salary: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
+                <input max={100000000} inputMode="decimal" type="text" aria-label={ar ? 'المرتب الجديد' : 'New salary'} placeholder={ar ? 'المرتب الجديد' : 'New salary'} value={salaryForm.salary} onChange={(e) => setSalaryForm({ ...salaryForm, salary: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
                 <input maxLength={255} aria-label={ar ? 'السبب' : 'Reason'} placeholder={ar ? 'السبب' : 'Reason'} value={salaryForm.reason} onChange={(e) => setSalaryForm({ ...salaryForm, reason: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
                 <button type="button" onClick={saveSalary} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل' : 'Record'}</button>
               </div>
@@ -682,7 +695,7 @@ export const EmployeesPage: React.FC = () => {
               </select>
               {leaveForm.kind === 'permission' ? (
                 <div className="flex items-center gap-1.5">
-                  <input type="number" min={0.5} max={16} step={0.5} required aria-label={ar ? 'عدد الساعات' : 'Hours'} value={leaveForm.hours} onChange={(e) => setLeaveForm({ ...leaveForm, hours: Number(e.target.value) })} className="w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
+                  <input type="text" inputMode="decimal" required aria-label={ar ? 'عدد الساعات' : 'Hours'} value={leaveForm.hours} onChange={(e) => setLeaveForm({ ...leaveForm, hours: e.target.value })} className="w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
                   <span className="text-[11px] text-slate-500 shrink-0">{ar ? 'ساعة' : 'hrs'}</span>
                 </div>
               ) : (
@@ -761,7 +774,7 @@ export const EmployeesPage: React.FC = () => {
               <select value={form.branch_id} onChange={(e) => setForm({ ...form, branch_id: Number(e.target.value) })} aria-label={ar ? 'الفرع' : 'Branch'} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 bg-white">
                 {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
-              <input max={100000000} inputMode="decimal" type="number" min={0} aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: Number(e.target.value) })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
+              <input max={100000000} inputMode="decimal" type="text" aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)': 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <input maxLength={40} inputMode="tel" aria-label={ar ? 'التليفون' : 'Phone'} placeholder={ar ? 'التليفون' : 'Phone'} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <input maxLength={120} aria-label={ar ? 'مواعيد الشفت' : 'Shift Schedule'} placeholder={ar ? 'مواعيد الشفت' : 'Shift Schedule'} value={form.shift_schedule} onChange={(e) => setForm({ ...form, shift_schedule: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <select value={form.weekly_off} onChange={(e) => setForm({ ...form, weekly_off: e.target.value })} title={ar ? 'الإجازة الأسبوعية' : 'Weekly day off'} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white">
