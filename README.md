@@ -221,8 +221,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1
 
 <table>
 <tr>
-<td align="center" width="50%"><a href="https://github.com/youssef50505"><img src="https://github.com/youssef50505.png?size=96" width="72" alt="Youssef Hassan"><br><b>Youssef Hassan</b></a><br>Product owner, logic and backend</td>
-<td align="center" width="50%"><a href="https://github.com/kerolosmichelle"><img src="https://github.com/kerolosmichelle.png?size=96" width="72" alt="Kerolos"><br><b>Kerolos</b></a><br>Medicines, stock, customers and sales</td>
+<td align="center" width="33%"><a href="https://github.com/youssef50505"><img src="https://github.com/youssef50505.png?size=96" width="72" alt="Youssef Hassan"><br><b>Youssef Hassan</b></a><br>Product owner, logic and backend</td>
+<td align="center" width="33%"><a href="https://github.com/kerolosmichelle"><img src="https://github.com/kerolosmichelle.png?size=96" width="72" alt="Kerolos"><br><b>Kerolos</b></a><br>Medicines, stock, customers and sales</td>
+<td align="center" width="33%"><img src="docs/readme-assets/t-branches.svg" width="72" height="78" alt="Instinct"><br><b>Instinct</b><br>Orchestrator, coordinates the build</td>
 </tr>
 </table>
 
