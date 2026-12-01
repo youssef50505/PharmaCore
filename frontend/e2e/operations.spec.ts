@@ -89,7 +89,7 @@ test('admin can create an employee account and deactivate it', async ({ page }) 
   await modal.locator('input[placeholder="Username *"]').fill(username);
   await modal.locator('input[placeholder="Password *"]').fill('e2e-pass-123');
   await modal.locator('input[placeholder="Full Name (EN) *"]').fill('E2E Temp User');
-  await modal.locator('input[placeholder="الاسم بالكامل (AR) *"]').fill('مستخدم اختبار');
+  await modal.locator('input[placeholder="Full Name (AR) *"]').fill('مستخدم اختبار');
   await modal.locator('select').first().selectOption({ label: 'Delivery' });
   await modal.getByRole('button', { name: 'Create Account' }).click();
 
