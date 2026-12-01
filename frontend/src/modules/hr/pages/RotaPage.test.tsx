@@ -94,7 +94,7 @@ describe('Rota', () => {
 
   it('employee view lists own days and hides itself when there are no slots', async () => {
     render(<AppProvider><MyRota /></AppProvider>);
-    expect(await screen.findByTestId('my-rota')).toHaveTextContent('09:00 - 17:00');
+    expect(await screen.findByTestId('my-rota')).toHaveTextContent('٠٩:٠٠ ص - ٠٥:٠٠ م');
     expect(screen.getByTestId('my-rota')).toHaveTextContent('السبت');
   });
 });
