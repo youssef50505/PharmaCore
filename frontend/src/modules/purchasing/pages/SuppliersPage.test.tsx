@@ -69,3 +69,24 @@ describe('SuppliersPage purchase order form', () => {
     expect(branchSelect!.value).toBe('2');
   });
 });
+
+describe('SuppliersPage active suppliers KPI', () => {
+  it('counts only active suppliers, not deactivated ones', async () => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
+    localStorage.setItem('pharmacore_token', 'tok');
+    mockFetch([
+      { id: 1, name_en: 'A', name_ar: 'أ', is_active: true },
+      { id: 2, name_en: 'B', name_ar: 'ب', is_active: false },
+      { id: 3, name_en: 'C', name_ar: 'ج', is_active: false },
+    ]);
+    render(
+      <AppProvider>
+        <SuppliersPage />
+      </AppProvider>
+    );
+    const label = await screen.findByText('Active Suppliers');
+    const value = label.nextElementSibling as HTMLElement;
+    expect(value.textContent).toBe('1');
+  });
+});

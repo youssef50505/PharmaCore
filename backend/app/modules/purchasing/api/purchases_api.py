@@ -1,7 +1,7 @@
 """HTTP routes only: the logic lives in `app.modules.purchasing.purchases_service`."""
 
 from typing import Optional
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
 from app.core.errors import ApiError
 from app.shared.pagination import MAX_LIMIT
@@ -9,13 +9,13 @@ from app.core.database import get_db
 from app.models import (
     User,
 )
-from app.core.permissions import can_purchase
+from app.core.permissions import can_purchase, permissions_for
 from app.schemas import PurchaseOrderCreate, ReceivePORequest
-from app.core.security import get_current_user, require_roles
+from app.core.security import get_current_user, log_denied, require_roles
 from app.shared.services import (
     get_settings_dict,
 )
-from app.core.access import require_page
+from app.core.access import require_page, require_page_roles
 from app.modules.purchasing import purchases_service
 
 
@@ -29,12 +29,18 @@ router = APIRouter()
 
 
 def require_purchase_access(
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> User:
     """Create and receive purchase orders: purchasing staff, plus assistants when the owner enables it in settings."""
-    if not can_purchase(current_user, get_settings_dict(db)):
+    settings = get_settings_dict(db)
+    if not can_purchase(current_user, settings):
+        log_denied(current_user, request, "purchasing")
         raise ApiError(403, "purchasing_forbidden", "Permission denied. You do not have purchasing access.")
+    if "suppliers" not in permissions_for(current_user, settings)["pages"]:
+        log_denied(current_user, request, "page suppliers")
+        raise ApiError(403, "page_forbidden", "Permission denied. No access to the suppliers page.")
     return current_user
 
 
@@ -84,7 +90,7 @@ def receive_purchase_order(
 def cancel_purchase_order(
     po_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "inventory_manager"])),
+    current_user: User = Depends(require_page_roles("suppliers", ["admin", "inventory_manager"])),
 ):
     return purchases_service.cancel_purchase_order(po_id=po_id, db=db, current_user=current_user)
 

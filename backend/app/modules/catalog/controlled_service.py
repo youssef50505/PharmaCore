@@ -60,24 +60,30 @@ def _mask_national_id(value: Optional[str]) -> Optional[str]:
     return "*" * max(len(value) - 4, 0) + value[-4:]
 
 
-def register(db: Session, current_user: User, medicine_id: Optional[int], branch_id: Optional[int],
-             date_from: Optional[date], date_to: Optional[date], limit: int, offset: int, missing_only: bool = False) -> dict:
-    """Entries oldest first with the balance after each one (per medicine and branch, from the start of history)."""
+def _register_query(db: Session, current_user: User, medicine_id: Optional[int], branch_id: Optional[int],
+                    date_from: Optional[date], date_to: Optional[date], missing_only: bool):
+    """The period's controlled movements with running balances as one query, oldest first (viewer and export share it).
+
+    Returns (meds by id, base query of (movement_id, balance_after), the windowed subquery); meds is empty when no
+    controlled medicine exists.
+    """
     if date_from and date_to and date_from > date_to:
         raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
+    if date_from and date_to and (date_to - date_from).days > 731:
+        raise ApiError(400, "date_range_too_long", "Period too long (max 2 years)")
     meds = db.query(Medicine).filter(Medicine.controlled_class != "")
     if medicine_id:
         meds = meds.filter(Medicine.id == medicine_id)
     meds = {m.id: m for m in meds.all()}
     if not meds:
-        return {"total": 0, "entries": []}
+        return {}, None, None
     q = db.query(StockMovement).filter(StockMovement.medicine_id.in_(meds))
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
     if not in_own_branch(current_user, None):
         # everyone but the owner sees his own branch only; an account tied to no branch sees nothing (never every branch)
         if current_user.branch_id is None:
-            return {"total": 0, "entries": []}
+            return {}, None, None
         q = q.filter(StockMovement.branch_id == current_user.branch_id)
     # The running balance is a window sum over the whole history of each (medicine, branch); the date filter, the
     # count and the page are applied on top of it in SQL so only one page of rows is ever loaded.
@@ -104,8 +110,37 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
         ).exists()
         base = (base.join(StockMovement, StockMovement.id == inner.c.mid)
                     .filter(StockMovement.reference_type == "SALE", StockMovement.quantity_change < 0, ~disp_exists))
-    total = base.count()
-    keys = (base.order_by(inner.c.cat.asc(), inner.c.mid.asc()).offset(offset).limit(limit).all())
+    return meds, base, inner
+
+
+def _entry_dict(mv, bal, med, d, mask_id: bool) -> dict:
+    """One register row. `mask_id` hides the patient's full national ID from roles that count stock but never dispense."""
+    return {
+        "movement_id": mv.id,
+        "at": mv.created_at.isoformat() if mv.created_at else None,
+        "medicine_id": med.id,
+        "medicine_name_en": med.name_en,
+        "medicine_name_ar": med.name_ar,
+        "controlled_class": med.controlled_class,
+        "branch_id": mv.branch_id,
+        "batch_id": mv.batch_id,
+        "kind": MOVEMENT_LABELS.get(mv.movement_type, mv.movement_type),
+        "quantity_change": mv.quantity_change,
+        "balance_after": bal,
+        "reference_type": mv.reference_type,
+        "reference_id": mv.reference_id,
+        "reason": mv.reason,
+        "prescription_no": d.prescription_no if d else None,
+        "patient_name": d.patient_name if d else None,
+        "patient_national_id": (_mask_national_id(d.patient_national_id) if mask_id else d.patient_national_id) if d else None,
+        "prescriber_name": d.prescriber_name if d else None,
+        "prescriber_license": d.prescriber_license if d else None,
+        "missing_prescription": bool(mv.reference_type == "SALE" and mv.quantity_change < 0 and d is None),
+    }
+
+
+def _entries_for_keys(db: Session, current_user: User, meds: dict, keys: list) -> list:
+    """Resolve (movement_id, balance) keys into full register rows, dispensing details included."""
     bal_by_id = {k: b for k, b in keys}
     mvs = {m.id: m for m in db.query(StockMovement).filter(StockMovement.id.in_(list(bal_by_id))).all()} if bal_by_id else {}
     page = [(mvs[k], int(bal_by_id[k])) for k, _ in keys if k in mvs]
@@ -118,28 +153,27 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
     mask_id = role_of(current_user) == "inventory_manager"
     out = []
     for mv, bal in page:
-        med = meds[mv.medicine_id]
         d = disp.get((mv.reference_id, mv.medicine_id)) if mv.reference_type == "SALE" else None
-        out.append({
-            "movement_id": mv.id,
-            "at": mv.created_at.isoformat() if mv.created_at else None,
-            "medicine_id": med.id,
-            "medicine_name_en": med.name_en,
-            "medicine_name_ar": med.name_ar,
-            "controlled_class": med.controlled_class,
-            "branch_id": mv.branch_id,
-            "batch_id": mv.batch_id,
-            "kind": MOVEMENT_LABELS.get(mv.movement_type, mv.movement_type),
-            "quantity_change": mv.quantity_change,
-            "balance_after": bal,
-            "reference_type": mv.reference_type,
-            "reference_id": mv.reference_id,
-            "reason": mv.reason,
-            "prescription_no": d.prescription_no if d else None,
-            "patient_name": d.patient_name if d else None,
-            "patient_national_id": (_mask_national_id(d.patient_national_id) if mask_id else d.patient_national_id) if d else None,
-            "prescriber_name": d.prescriber_name if d else None,
-            "prescriber_license": d.prescriber_license if d else None,
-            "missing_prescription": bool(mv.reference_type == "SALE" and mv.quantity_change < 0 and d is None),
-        })
-    return {"total": total, "entries": out}
+        out.append(_entry_dict(mv, bal, meds[mv.medicine_id], d, mask_id))
+    return out
+
+
+def register(db: Session, current_user: User, medicine_id: Optional[int], branch_id: Optional[int],
+             date_from: Optional[date], date_to: Optional[date], limit: int, offset: int, missing_only: bool = False) -> dict:
+    """Entries oldest first with the balance after each one (per medicine and branch, from the start of history)."""
+    meds, base, inner = _register_query(db, current_user, medicine_id, branch_id, date_from, date_to, missing_only)
+    if not meds:
+        return {"total": 0, "entries": []}
+    total = base.count()
+    keys = (base.order_by(inner.c.cat.asc(), inner.c.mid.asc()).offset(offset).limit(limit).all())
+    return {"total": total, "entries": _entries_for_keys(db, current_user, meds, keys)}
+
+
+def register_export_rows(db: Session, current_user: User, medicine_id: Optional[int], branch_id: Optional[int],
+                         date_from: Optional[date], date_to: Optional[date], missing_only: bool = False) -> list:
+    """Every filtered register entry without pagination, for the CSV export inspectors ask for."""
+    meds, base, inner = _register_query(db, current_user, medicine_id, branch_id, date_from, date_to, missing_only)
+    if not meds:
+        return []
+    keys = (base.order_by(inner.c.cat.asc(), inner.c.mid.asc()).all())
+    return _entries_for_keys(db, current_user, meds, keys)

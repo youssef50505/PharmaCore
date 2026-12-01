@@ -83,7 +83,7 @@ def create_supplier(payload: SupplierCreate, db: Session, current_user: User):
     log_audit(db, "SUPPLIER_CREATED", "supplier", str(sup.id), f"Added supplier {sup.name_en}", user=current_user)
     db.commit()
     db.refresh(sup)
-    return sup
+    return row_with_etag(sup, supplier_etag(sup))  # same shape as the update response and the list rows
 
 
 def update_supplier(supplier_id: int, payload: SupplierUpdate, db: Session, current_user: User, if_match: Optional[str]):
@@ -162,10 +162,12 @@ def list_supplier_payments(supplier_id: int, db: Session, current_user: User):
 
 def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session, current_user: User):
     with WRITE_LOCK:
-        sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
+        # row locks (not only the process-local WRITE_LOCK): two workers returning the same lot, or a return racing a
+        # receipt/payment on the same supplier, must not both pass the quantity check or lose a balance update
+        sup = db.query(Supplier).filter(Supplier.id == supplier_id).with_for_update().first()
         if not sup:
             raise ApiError(404, "supplier_not_found", "Supplier not found.")
-        batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).first()
+        batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).with_for_update().first()
         if not batch:
             raise ApiError(404, "batch_not_found", "Batch not found.")
         if batch.supplier_id != sup.id:

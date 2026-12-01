@@ -370,7 +370,7 @@ export const SuppliersPage: React.FC = () => {
             {lang === 'ar' ? 'الموردون النشطون' : 'Active Suppliers'}
           </div>
           <div className="text-xl xl:text-2xl font-extrabold text-teal-700 mt-1 tabular-nums">
-            {formatNum(suppliers.length, lang)}
+            {formatNum(suppliers.filter((s) => s.is_active !== false).length, lang)}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
             {lang === 'ar' ? `${formatNum(ordersTotal, lang)} أمر شراء مسجل` : `${formatNum(ordersTotal, lang)} total orders`}

@@ -81,3 +81,14 @@ class SupplierCreditBalanceTests(_Base):
         self.assertEqual(r.json()["credit_used"], 0.0)
         st = self.credit(sid)
         self.assertEqual((st["balance_due"], st["credit_available"]), (100.0, 0.0))
+
+    def test_second_return_cannot_exceed_remaining_stock(self):
+        sid = self.mk_supplier()
+        po = self.mk_po(sid, qty=5, cost=10.0)
+        self.assertEqual(self.receive(po, 5, batch="RR1").status_code, 200)
+        bid = self.batch_id(sid, "RR1")
+        body = {"batch_id": bid, "quantity": 3, "reason": "damaged"}
+        self.assertEqual(self.call("admin", "POST", f"/api/suppliers/{sid}/returns", body).status_code, 200)
+        again = self.call("admin", "POST", f"/api/suppliers/{sid}/returns", body)
+        self.assertEqual((again.status_code, again.json()["code"]), (400, "batch_quantity_insufficient"))
+        self.assertEqual(self.call("admin", "GET", f"/api/suppliers/{sid}/returnable-batches").json()[0]["quantity"], 2)
