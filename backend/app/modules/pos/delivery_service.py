@@ -106,6 +106,9 @@ def assign(db: Session, sale_id: int, driver_id: int, note: str, current_user: U
             raise ApiError(409, "delivery_cancelled", "الطلب ده اتلغى.")
         if sale.delivery_status == "assigned" and sale.driver_id == driver.id:
             return _serialize_order(db, sale)  # retried submit: already assigned to this driver
+        if sale.delivery_status == "out_for_delivery":
+            # the goods are with the driver: reassigning now would strand them and the cash. Mark the run failed first.
+            raise ApiError(409, "delivery_state_invalid", "الطلب خرج للتوصيل. سجّله فاشل الأول وبعدها اسنده لسائق تاني.")
         sale.driver_id = driver.id
         sale.driver_name = driver.name[:140]
         sale.delivery_status = "assigned"
