@@ -3,6 +3,7 @@ every known key is checked before anything is saved. Unknown keys stay allowed (
 their own flags) but must have a safe name and a bounded size."""
 from __future__ import annotations
 
+import json
 import re
 from decimal import Decimal, InvalidOperation
 from typing import Callable
@@ -58,6 +59,49 @@ def _choice(*options: str) -> Callable[[str], str]:
 
 _flag = _choice("0", "1")
 
+
+def _brackets(v: str) -> str:
+    """Monthly income-tax brackets as JSON: [{"up_to": number|null, "pct": 0-100}], ascending, last open-ended."""
+    v = v.strip()
+    if not v:
+        return "[]"
+    try:
+        rows = json.loads(v)
+    except ValueError:
+        raise ValueError("must be a JSON list of tax brackets")
+    if not isinstance(rows, list) or len(rows) > 20:
+        raise ValueError("must be a JSON list of up to 20 brackets")
+    out = []
+    last = Decimal("0")
+    for i, r in enumerate(rows):
+        if not isinstance(r, dict):
+            raise ValueError("each bracket must be an object")
+        try:
+            pct = Decimal(str(r.get("pct")))
+        except InvalidOperation:
+            raise ValueError("bracket pct must be a number")
+        if not pct.is_finite() or not Decimal("0") <= pct <= Decimal("100"):
+            raise ValueError("bracket pct must be between 0 and 100")
+        up_to = r.get("up_to")
+        if up_to is None:
+            if i != len(rows) - 1:
+                raise ValueError("only the last bracket can be open-ended (up_to null)")
+            upper = None
+        else:
+            try:
+                upper = Decimal(str(up_to))
+            except InvalidOperation:
+                raise ValueError("bracket up_to must be a number or null")
+            if not upper.is_finite() or not Decimal("0") < upper <= Decimal("100000000"):
+                raise ValueError("bracket up_to must be between 0 and 100000000")
+            if upper <= last:
+                raise ValueError("brackets must ascend")
+            last = upper
+        out.append({"up_to": (format(upper.normalize(), "f") if upper is not None else None), "pct": format(pct.normalize(), "f")})
+    if out and out[-1]["up_to"] is not None:
+        raise ValueError("the last bracket must be open-ended (up_to null)")
+    return json.dumps(out, separators=(",", ":"))
+
 VALIDATORS: dict[str, Callable[[str], str]] = {
     "pharmacy_name_en": _text(120, required=True),
     "pharmacy_name_ar": _text(120, required=True),
@@ -88,6 +132,13 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "clinical_alerts_enabled": _flag,
     # Payroll and scheduled backups read these; a negative divisor or a text value used to slip through.
     "payroll_hours_divisor": _decimal(Decimal("1"), Decimal("744")),
+    # Statutory payroll deductions (issue 241): owner-entered legal rates; everything 0/empty deducts nothing
+    "payroll_insurance_employee_pct": _decimal(Decimal("0"), Decimal("100")),
+    "payroll_insurance_employer_pct": _decimal(Decimal("0"), Decimal("100")),
+    "payroll_insurance_floor": _decimal(Decimal("0"), Decimal("100000000")),
+    "payroll_insurance_ceiling": _decimal(Decimal("0"), Decimal("100000000")),  # 0 = no ceiling
+    "payroll_tax_exempt_monthly": _decimal(Decimal("0"), Decimal("100000000")),
+    "payroll_tax_brackets": _brackets,
     "overtime_multiplier_day": _decimal(Decimal("0"), Decimal("10")),
     "overtime_multiplier_night": _decimal(Decimal("0"), Decimal("10")),
     "backup_auto_enabled": _choice("true", "false"),

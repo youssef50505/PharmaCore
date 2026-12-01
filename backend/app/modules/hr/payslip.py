@@ -14,7 +14,9 @@ ROLE_AR = {"admin": "المدير", "pharmacist": "صيدلي", "assistant": "م
 
 
 def net_pay(e: dict) -> float:
-    return round(float(e.get("total_pay", 0)) + float(e.get("bonus_amount", 0)) - float(e.get("advance_deduction", 0)), 2)
+    # statutory fields are absent in rows frozen before they existed: .get(..., 0) keeps those payslips unchanged
+    return round(float(e.get("total_pay", 0)) + float(e.get("bonus_amount", 0)) - float(e.get("advance_deduction", 0))
+                 - float(e.get("insurance_employee", 0)) - float(e.get("income_tax", 0)), 2)
 
 
 def _money(v: float, ar: bool) -> str:
@@ -65,6 +67,10 @@ def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, st
             row(("مكافأة" + (f" ({e['bonus_note']})" if e.get("bonus_note") else "")) if ar else "Bonus" + (f" ({e['bonus_note']})" if e.get("bonus_note") else ""), _money(e.get("bonus_amount", 0), ar)),
         ]
         ded = []
+        if e.get("insurance_employee"):
+            ded.append(row("تأمينات اجتماعية (حصة الموظف)" if ar else "Social insurance (employee share)", "- " + _money(e["insurance_employee"], ar)))
+        if e.get("income_tax"):
+            ded.append(row("ضريبة الدخل" if ar else "Income tax", "- " + _money(e["income_tax"], ar)))
         for ln in e.get("advance_lines", []):
             if ln["status"] == "skipped":
                 continue
@@ -106,19 +112,20 @@ def build_payslips_xlsx(employees: list[dict], month: str, lang: str = "ar") -> 
     from app.shared.services import build_excel_report
     ar = lang == "ar"
     headers = (["الموظف", "الوظيفة", "أيام العمل", "الساعات", "المرتب الأساسي", "سعر الساعة", "أجر الساعات العادية", "ساعات إضافي", "أجر الإضافي",
-                "المكافأة", "خصم السلف", "صافي المرتب", "تأخير (مرات)", "خروج بدري (مرات)", "غياب (أيام)"] if ar else
+                "المكافأة", "خصم السلف", "التأمينات", "ضريبة الدخل", "صافي المرتب", "تأخير (مرات)", "خروج بدري (مرات)", "غياب (أيام)"] if ar else
                ["Employee", "Role", "Days", "Hours", "Base salary", "Hourly rate", "Regular pay", "Overtime hours", "Overtime pay",
-                "Bonus", "Advance deduction", "Net pay", "Late (times)", "Early leave (times)", "Absent (days)"])
+                "Bonus", "Advance deduction", "Insurance", "Income tax", "Net pay", "Late (times)", "Early leave (times)", "Absent (days)"])
     rows = []
     for e in employees:
         rows.append([
             (e.get("name_ar") or e["name_en"]) if ar else e["name_en"],
             ROLE_AR.get(e.get("role", ""), e.get("role", "")) if ar else e.get("role", ""),
             e["days_worked"], round(e["hours"], 2), e["salary"], e["hourly_rate"], e["regular_pay"], e.get("overtime_paid_hours", 0), e["overtime_pay"],
-            e.get("bonus_amount", 0.0), e.get("advance_deduction", 0.0), net_pay(e), e["late_count"], e["early_leave_count"], e["absent_count"],
+            e.get("bonus_amount", 0.0), e.get("advance_deduction", 0.0), e.get("insurance_employee", 0.0), e.get("income_tax", 0.0),
+            net_pay(e), e["late_count"], e["early_leave_count"], e["absent_count"],
         ])
     if rows:
         tot = lambda i: round(sum(r[i] for r in rows), 2)  # noqa: E731
-        rows.append(["الإجمالي" if ar else "TOTAL", "", tot(2), tot(3), tot(4), "", tot(6), tot(7), tot(8), tot(9), tot(10), tot(11), tot(12), tot(13), tot(14)])
+        rows.append(["الإجمالي" if ar else "TOTAL", "", tot(2), tot(3), tot(4), "", tot(6), tot(7), tot(8), tot(9), tot(10), tot(11), tot(12), tot(13), tot(14), tot(15), tot(16)])
     title = (f"مرتبات {month}" if ar else f"Payroll {month}")
-    return build_excel_report(title, headers, rows, lang=lang, money_cols=[4, 5, 6, 8, 9, 10, 11], text_cols=[0, 1])
+    return build_excel_report(title, headers, rows, lang=lang, money_cols=[4, 5, 6, 8, 9, 10, 11, 12, 13], text_cols=[0, 1])

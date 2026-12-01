@@ -97,11 +97,13 @@ def setting_float(db, key, default, lo=None, hi=None):
     return _bounded_float(row.value if row is not None else None, default, lo, hi)
 
 
-def pay_settings(db) -> dict:
+def pay_settings(db, values=None) -> dict:
     """All three pay settings in one query. The monthly report reads them once and passes them
-    to pay_block for every employee, instead of two queries per employee."""
-    rows = db.query(SystemSetting).filter(SystemSetting.key.in_((PAYROLL_DIVISOR_KEY, OT_DAY_KEY, OT_NIGHT_KEY))).all()
-    values = {r.key: r.value for r in rows}
+    to pay_block for every employee, instead of two queries per employee. `values` is a prefetched
+    key->value map so the report can fold this into a single settings read with the statutory ones."""
+    if values is None:
+        rows = db.query(SystemSetting).filter(SystemSetting.key.in_((PAYROLL_DIVISOR_KEY, OT_DAY_KEY, OT_NIGHT_KEY))).all()
+        values = {r.key: r.value for r in rows}
     return {
         "divisor": _bounded_float(values.get(PAYROLL_DIVISOR_KEY), 208.0, 1, 744),
         "day": _bounded_float(values.get(OT_DAY_KEY), 1.35, 1, 10),
@@ -199,7 +201,13 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         }
 
     out = []
-    pays = pay_settings(db) if is_owner(current_user) else None  # one read for the whole report, not two per employee
+    if is_owner(current_user):
+        from app.modules.hr.statutory import DEFAULTS as STATUTORY_DEFAULTS, statutory_settings  # owner only: statutory rates too
+        keys = (PAYROLL_DIVISOR_KEY, OT_DAY_KEY, OT_NIGHT_KEY) + tuple(STATUTORY_DEFAULTS)
+        setting_values = {r.key: r.value for r in db.query(SystemSetting).filter(SystemSetting.key.in_(keys)).all()}  # ONE settings read for the whole report
+        pays, stat = pay_settings(db, setting_values), statutory_settings(db, setting_values)
+    else:
+        pays = stat = None
     for u in users:
         sched = parse_schedule(u.shift_schedule)
         weekly_off = parse_weekly_off(u.weekly_off)
@@ -309,6 +317,8 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         })
     if is_owner(current_user) and out:
         from app.modules.hr.advance_service import month_deductions  # owner only: advances are never shown to a shift manager
+        from app.modules.hr.statutory import statutory_deductions
+        from app.shared.services import D, money_float
         ded = month_deductions(db, [e["user_id"] for e in out], f"{y:04d}-{m:02d}")
         for e in out:
             d = ded[e["user_id"]]
@@ -316,8 +326,13 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             e["advance_outstanding"] = float(d["outstanding"])
             e["advance_lines"] = d["lines"]
             if "total_pay" in e:
+                gross = D(str(e["total_pay"])) + D(str(e.get("bonus_amount", 0)))
+                st = statutory_deductions(stat, gross)
+                e["insurance_employee"] = money_float(st["insurance_employee"])
+                e["insurance_employer"] = money_float(st["insurance_employer"])  # shown for visibility, not deducted
+                e["income_tax"] = money_float(st["income_tax"])
                 e["pay_after_advances"] = round(e["total_pay"] - float(d["deduction"]), 2)
-                e["net_pay"] = round(e["total_pay"] + float(e.get("bonus_amount", 0)) - float(d["deduction"]), 2)
+                e["net_pay"] = money_float(gross - D(str(d["deduction"])) - st["insurance_employee"] - st["income_tax"])
         from app.modules.hr.rota_service import compare_rows  # owner only: scheduled-vs-actual from the weekly rota
         rota = {r["user_id"]: r for r in compare_rows(db, f"{y:04d}-{m:02d}", grace)["employees"]}
         for e in out:
