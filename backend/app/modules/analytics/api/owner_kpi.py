@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.errors import ApiError
-from app.models import Branch, CashOutRequest, Medicine, MedicineBatch, Sale, Shift, User
+from app.models import Branch, CashOutRequest, Medicine, MedicineBatch, Sale, Shift, StockMovement, User
 from app.shared.services import get_settings_dict
 from app.core.security import require_roles
 from app.core import clock
@@ -84,13 +84,26 @@ def owner_kpi(
     shift_variance = _drawer_variance(db, today0 - timedelta(days=7), today0 + timedelta(days=1), branch_id)
     trend = [{"date": (today0 - timedelta(days=n)).date().isoformat(), "revenue": _day_sales(db, today0 - timedelta(days=n), branch_id)["revenue"]}
              for n in range(6, -1, -1)]
-    rq = db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0)).filter(
-        Sale.status == "refunded", Sale.created_at >= today0, Sale.created_at < today0 + timedelta(days=1))
-    wq = db.query(func.count(Sale.id)).filter(Sale.status == "refunded", Sale.created_at >= today0 - timedelta(days=6))
-    if branch_id:
-        rq, wq = rq.filter(Sale.branch_id == branch_id), wq.filter(Sale.branch_id == branch_id)
-    rc, ra = rq.one()
-    refunds = {"today_count": int(rc), "today_amount": round(float(ra), 2), "week_count": int(wq.scalar() or 0)}
+    # Refunds count on the day they were made (accounting rule): a fully refunded invoice's refund day is its
+    # first REFUND stock movement, falling back to the sale day when no movement was recorded (same day rule as
+    # accounting.sale_effects). Keying the card on the sale day hid yesterday's invoices refunded today.
+    first_refund = (
+        db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
+        .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery()
+    )
+    rday = func.coalesce(first_refund.c.at, Sale.created_at)
+
+    def refunded_between(lo: datetime, hi: datetime):
+        q = (db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
+             .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
+             .filter(Sale.status == "refunded", rday >= lo, rday < hi))
+        if branch_id:
+            q = q.filter(Sale.branch_id == branch_id)
+        return q.one()
+
+    rc, ra = refunded_between(today0, today0 + timedelta(days=1))
+    wc = refunded_between(today0 - timedelta(days=6), today0 + timedelta(days=1))[0]
+    refunds = {"today_count": int(rc), "today_amount": round(float(ra), 2), "week_count": int(wc or 0)}
     return {
         "today": today, "yesterday": yest, "last_week": week,
         "vs_yesterday_pct": _pct(today["revenue"], yest["revenue"]),

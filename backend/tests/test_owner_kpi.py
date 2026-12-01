@@ -94,6 +94,37 @@ class OwnerKpiTests(unittest.TestCase):
         self.assertEqual(d["refunds"]["today_count"], 1)
         self.assertEqual(d["refunds"]["today_amount"], 999.0)
 
+    def test_refunds_count_on_the_refund_day(self):
+        """A refund counts on the day it was made, not the sale day (accounting rule): an invoice created
+        yesterday but refunded today shows in today's refunds card."""
+        from app.models import Medicine, StockMovement
+        before = self.c.get("/api/kpi/owner", headers=self.h["admin"]).json()["refunds"]
+        db = SessionLocal()
+        try:
+            ph = db.query(User).filter(User.username == "pharmacist").first()
+            med = db.query(Medicine).first()
+            now = clock.now().replace(hour=13, minute=0, second=0, microsecond=0)
+            s = Sale(invoice_number="K-R1", branch_id=ph.branch_id, cashier_id=ph.id, subtotal=70, total_amount=70,
+                     total_cost=42, amount_paid=70, payment_method="cash", status="refunded",
+                     created_at=now - timedelta(days=1))
+            db.add(s)
+            db.flush()
+            mv = StockMovement(medicine_id=med.id, branch_id=ph.branch_id, movement_type="refund",
+                               quantity_change=1, unit_cost=42, reference_type="REFUND", reference_id=s.id,
+                               reason="Authorized refund of K-R1", user_id=ph.id, created_at=now)
+            db.add(mv)
+            db.commit()
+            after = self.c.get("/api/kpi/owner", headers=self.h["admin"]).json()["refunds"]
+            # the class shares one database: take the fixture back out so later tests keep their pinned numbers
+            db.delete(mv)
+            db.delete(s)
+            db.commit()
+        finally:
+            db.close()
+        self.assertEqual(after["today_count"] - before["today_count"], 1)
+        self.assertAlmostEqual(after["today_amount"] - before["today_amount"], 70.0, places=2)
+        self.assertEqual(after["week_count"] - before["week_count"], 1)
+
     def test_zero_baseline_has_no_percent(self):
         from app.models import Branch
         db = SessionLocal()
