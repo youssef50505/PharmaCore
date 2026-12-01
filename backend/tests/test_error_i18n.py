@@ -44,7 +44,9 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    # stock transfers that travel: ship / receive / cancel
                    "transit_service.py",
                    # lot recalls: open / close quarantine
-                   "recall_service.py"]
+                   "recall_service.py",
+                   # controlled-drug register and dispensing
+                   "controlled_service.py"]
 
 
 def _has_arabic(s: str) -> bool:
@@ -132,6 +134,15 @@ class ErrorI18nTests(unittest.TestCase):
         # raised by the recall flow too, already cataloged for the batch flow
         self.assertTrue(_has_arabic(translate_detail("Batch number cannot be empty.")))
         self.assertTrue(_has_arabic(translate_detail("Medicine not found.")))
+
+    def test_controlled_details_translated(self):
+        self.assertEqual(translate_detail("Sale not found."), "عملية البيع مش موجودة.")
+        self.assertEqual(translate_detail("This medicine is not marked as a controlled drug."), "الدواء ده مش مسجل كمادة خاضعة للرقابة.")
+        self.assertEqual(translate_detail("This medicine is not on that sale."), "الدواء ده مش موجود في عملية البيع دي.")
+        self.assertEqual(
+            translate_detail("The prescription details for this sale and medicine are already recorded."),
+            "بيانات الروشتة لعملية البيع دي والدواء ده متسجلة بالفعل.",
+        )
 
     def test_machine_codes_pass_through(self):
         for code in ("session_locked", "active_user_mismatch", "attendance_managed_by_sessions"):

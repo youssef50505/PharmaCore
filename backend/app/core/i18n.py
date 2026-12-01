@@ -11,7 +11,8 @@ passes through untouched, so machine codes the frontend pattern-matches
 
 Scope: owner-owned routers (shifts, advances, leaves, rota, and the owner
 sections of admin: employees/branches/expenses/security/attendance) plus the customers
-module (customer list, debt account, insurance policies, drivers). The rest of the
+module (customer list, debt account, insurance policies, drivers) and the controlled-drug
+register/dispensing service. The rest of the
 teammate-owned routers (medicines, stock, POS/sales) are not covered here yet; their
 strings simply never match the catalog.
 """
@@ -56,6 +57,12 @@ EXACT: dict[str, str] = {
     "This lot already has an open recall.": "التشغيلة دي عليها سحب مفتوح بالفعل.",
     "Recall not found.": "السحب مش موجود.",
     "This recall is already closed.": "السحب ده مقفول بالفعل.",
+    # controlled-drug register and dispensing (controlled_service.py)
+    "Sale not found.": "عملية البيع مش موجودة.",
+    "This medicine is not marked as a controlled drug.": "الدواء ده مش مسجل كمادة خاضعة للرقابة.",
+    "This medicine is not on that sale.": "الدواء ده مش موجود في عملية البيع دي.",
+    "The prescription details for this sale and medicine are already recorded.":
+        "بيانات الروشتة لعملية البيع دي والدواء ده متسجلة بالفعل.",
     "Concurrent stock change detected: insufficient non-expired batch quantity.":
         "المخزون اتغيّر في نفس اللحظة والكمية الصالحة ما بقتش كفاية. جرب تاني.",
     "Another request changed this at the same time (duplicate or already used). Refresh and try again.":
