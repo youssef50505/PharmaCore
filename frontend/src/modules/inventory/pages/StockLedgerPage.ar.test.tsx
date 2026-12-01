@@ -40,7 +40,7 @@ describe('StockLedgerPage (Arabic)', () => {
     setup([row]);
     await screen.findByText('بنادول');
     const mark = screen.getByRole('img', { name: 'مش مطابق للكارت' });
-    expect(mark).toHaveAttribute('title', 'فرق -2');
+    expect((mark.getAttribute('title') || '').replace(/[\u061C\u200E\u200F\u2066-\u2069]/g, '')).toBe('فرق -٢');
     expect(screen.getByText(/رصيد الكارت مش مطابق للموجود فعلا دلوقتي/)).toBeInTheDocument();
   });
 
@@ -59,7 +59,7 @@ describe('StockLedgerPage (Arabic)', () => {
   it('shows the Arabic count and paging buttons', async () => {
     setup([row], 250);
     await screen.findByText('بنادول');
-    expect(screen.getByText('250 دواء')).toBeInTheDocument();
+    expect(screen.getByText((_, el) => (el?.textContent || '').replace(/[\u200E\u200F]/g, '') === '٢٥٠ دواء')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'السابق' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'التالي' })).toBeEnabled();
   });
