@@ -77,6 +77,21 @@ class ControlledSaleCaptureTests(unittest.TestCase):
         bad = dict(RX, patient_national_id="123")
         self.assertEqual(self.sell([self.ctrl_id], controlled_dispensing={str(self.ctrl_id): bad}).status_code, 422)
 
+    def test_blank_text_fields_are_rejected(self):
+        for field in ("prescription_no", "patient_name", "prescriber_name"):
+            bad = dict(RX, **{field: "   "})
+            r = self.sell([self.ctrl_id], controlled_dispensing={str(self.ctrl_id): bad})
+            self.assertEqual(r.status_code, 422, field)
+
+    def test_arabic_digit_national_id_is_stored_as_latin_digits(self):
+        arabic = dict(RX, patient_national_id="٢٩٠٠١٠١٠١٠١٠١٠", prescription_no=" RX-ar ")
+        r = self.sell([self.ctrl_id], controlled_dispensing={str(self.ctrl_id): arabic})
+        self.assertEqual(r.status_code, 200, r.text)
+        row = r.json()["controlled_dispensing"][0]
+        self.assertEqual((row["patient_national_id"], row["prescription_no"]), ("29001010101010", "RX-ar"))
+        mixed = dict(RX, patient_national_id="2900101010101x")
+        self.assertEqual(self.sell([self.ctrl_id], controlled_dispensing={str(self.ctrl_id): mixed}).status_code, 422)
+
     def test_capture_for_non_controlled_or_absent_medicine_is_rejected(self):
         r = self.sell([self.plain_id], controlled_dispensing={str(self.plain_id): RX})
         self.assertEqual(r.json()["code"], "medicine_not_controlled")

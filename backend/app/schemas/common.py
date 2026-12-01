@@ -36,6 +36,17 @@ def _strip_required(cls, v):
     return v
 
 
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def _clean_national_id(cls, v):
+    """Arabic-Indic digits (Arabic keyboard) become Latin digits; exactly 14 digits remain, so the register stores one form."""
+    v = v.strip().translate(_ARABIC_DIGITS)
+    if not re.fullmatch(r"[0-9]{14}", v):
+        raise ValueError("national id must be 14 digits")
+    return v
+
+
 def _check_phone(cls, v):
     """Digits (Arabic-Indic or Latin), spaces, + - ( ) only, up to 40 characters; blank is fine."""
     if v is None or v.strip() == "":
