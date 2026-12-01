@@ -31,6 +31,15 @@ class EngineOptionsTests(unittest.TestCase):
         finally:
             del os.environ["PHARMACORE_DB_POOL_RECYCLE"]
 
+    def test_request_threads_never_outnumber_what_the_pool_can_serve_nested(self):
+        o = database.engine_options(False)
+        total = o["pool_size"] + o["max_overflow"]
+        budget = database.worker_thread_budget(o["pool_size"], o["max_overflow"])
+        self.assertGreaterEqual(total, 3 * budget - 2)  # up to three connections per thread, pool never starved
+        self.assertLessEqual(total, 90)  # stays under PostgreSQL's default max_connections of 100
+        self.assertEqual(database.worker_thread_budget(10, 20), 10)
+        self.assertEqual(database.worker_thread_budget(1, 0), 4)  # never starves the server of threads
+
     def test_sqlite_options_unchanged(self):
         o = database.engine_options(True)
         self.assertEqual(o["connect_args"], {"check_same_thread": False, "timeout": 30})

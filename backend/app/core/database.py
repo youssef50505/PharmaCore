@@ -37,10 +37,21 @@ def engine_options(is_sqlite: bool) -> dict:
         "connect_args": {"connect_timeout": env_int("PHARMACORE_DB_CONNECT_TIMEOUT", 10, minimum=1)},
         "pool_pre_ping": True,
         "pool_recycle": env_int("PHARMACORE_DB_POOL_RECYCLE", 1800, minimum=1),
-        "pool_size": env_int("PHARMACORE_DB_POOL_SIZE", 10, minimum=1),
-        "max_overflow": env_int("PHARMACORE_DB_MAX_OVERFLOW", 20, minimum=0),
-        "pool_timeout": env_int("PHARMACORE_DB_POOL_TIMEOUT", 30, minimum=1),
+        "pool_size": env_int("PHARMACORE_DB_POOL_SIZE", 20, minimum=1),
+        "max_overflow": env_int("PHARMACORE_DB_MAX_OVERFLOW", 40, minimum=0),
+        "pool_timeout": env_int("PHARMACORE_DB_POOL_TIMEOUT", 15, minimum=1),
     }
+
+
+def worker_thread_budget(pool_size: int, max_overflow: int) -> int:
+    """How many request threads may run at once so the connection pool can never deadlock.
+
+    A request holds its own connection and some paths open a second short session while still holding it
+    (login throttle, idempotency, session checks). With more threads than the pool can serve twice, every
+    pool slot is held by a thread waiting for a second one: nothing moves until pool_timeout, health checks
+    queue behind them and a PostgreSQL restart under ~30 busy terminals froze the engine for 30 to 60 seconds
+    (found by the 50-terminal drill). Three connections per thread leaves room for a request that nests twice."""
+    return max(4, (pool_size + max_overflow) // 3)
 
 
 engine = create_engine(DATABASE_URL, future=True, **engine_options(IS_SQLITE))
