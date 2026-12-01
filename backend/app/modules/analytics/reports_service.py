@@ -310,10 +310,9 @@ def check_branch(db: Session, branch_id: Optional[int]) -> None:
 def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date], user_id: Optional[int], db: Session, current_user: User):
     check_branch(db, branch_id)
     start, end = report_period(30, date_from, date_to)
-    q = db.query(Sale).filter(
-        Sale.created_at >= datetime.combine(start, datetime.min.time()),
-        Sale.created_at < datetime.combine(end + timedelta(days=1), datetime.min.time()),
-    )
+    lo = datetime.combine(start, datetime.min.time())
+    hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
+    q = db.query(Sale).filter(Sale.created_at >= lo, Sale.created_at < hi)
     if branch_id:
         q = q.filter(Sale.branch_id == branch_id)
     if user_id:
@@ -331,18 +330,52 @@ def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], d
             r["transactions"] += 1
             r["total"] += D(s.total_amount)
             r["discounts"] += D(s.discount_amount)
-        elif s.status == "refunded":
-            r["refunds_count"] += 1
-            r["refunds_total"] += D(s.total_amount)
 
-    # partial returns on invoices that are still open count as refunds too
-    # Joined to the same sales filter instead of an IN list of every sale id: SQLite refuses more than
-    # 32,766 bound values, and a busy month has more completed invoices than that.
-    open_q = q.filter(Sale.status == "completed").with_entities(Sale.id.label("sid"), Sale.cashier_id.label("cid")).subquery()
-    for refund_amount, cid in (
-        db.query(SaleReturn.refund_amount, open_q.c.cid).join(open_q, open_q.c.sid == SaleReturn.sale_id).all()
-    ):
-        r = rows[cid]
+    # Refunds count on the refund day, not the invoice day (docs/accounting-rules.md), credited to the cashier
+    # who made the sale. A whole-invoice refund counts once on the day the refund happened (its REFUND stock
+    # movement, falling back to the invoice day for old rows); an invoice settled through returns is booked per
+    # return on each return's day instead. Same keying as finance.accounting.
+    first_refund = (
+        db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
+        .filter(StockMovement.reference_type == "REFUND")
+        .group_by(StockMovement.reference_id)
+        .subquery()
+    )
+    whole_q = (
+        db.query(Sale.cashier_id, Sale.total_amount)
+        .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
+        .filter(Sale.status == "refunded",
+                func.coalesce(first_refund.c.at, Sale.created_at) >= lo,
+                func.coalesce(first_refund.c.at, Sale.created_at) < hi)
+        # an invoice settled through returns is booked per return below (refund day = the day of each return)
+        .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists())
+    )
+    if branch_id:
+        whole_q = whole_q.filter(Sale.branch_id == branch_id)
+    if user_id:
+        whole_q = whole_q.filter(Sale.cashier_id == user_id)
+    for cid, total in whole_q.all():
+        r = rows.setdefault(
+            cid,
+            {"transactions": 0, "total": Decimal("0"), "discounts": Decimal("0"), "refunds_count": 0, "refunds_total": Decimal("0")},
+        )
+        r["refunds_count"] += 1
+        r["refunds_total"] += D(total)
+
+    ret_q = (
+        db.query(Sale.cashier_id, SaleReturn.refund_amount)
+        .join(Sale, Sale.id == SaleReturn.sale_id)
+        .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
+    )
+    if branch_id:
+        ret_q = ret_q.filter(Sale.branch_id == branch_id)
+    if user_id:
+        ret_q = ret_q.filter(Sale.cashier_id == user_id)
+    for cid, refund_amount in ret_q.all():
+        r = rows.setdefault(
+            cid,
+            {"transactions": 0, "total": Decimal("0"), "discounts": Decimal("0"), "refunds_count": 0, "refunds_total": Decimal("0")},
+        )
         r["refunds_count"] += 1
         r["refunds_total"] += D(refund_amount)
 
