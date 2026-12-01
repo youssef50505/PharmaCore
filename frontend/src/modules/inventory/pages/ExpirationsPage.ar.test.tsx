@@ -17,7 +17,7 @@ const CRITICAL = [batch(12, 'بنادول', 'Panadol', 'B-2', 12)];
 function setup() {
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
-    if (url.includes('/api/expirations')) return Promise.resolve(json(200, { counts: { expired: 1, critical_30: 1, warning_90: 0, safe: 0 }, buckets: { expired: EXPIRED, critical_30: CRITICAL, warning_90: [], safe: [] } }));
+    if (url.includes('/api/expirations')) return Promise.resolve(json(200, { counts: { expired: 1, critical_30: 1, warning_90: 0, safe: 0, expired_value: 10, near_expiry_value: 0 }, buckets: { expired: EXPIRED, critical_30: CRITICAL, warning_90: [], safe: [] } }));
     return Promise.resolve(json(200, []));
   }));
   render(<AppProvider><ExpirationsPage /></AppProvider>);
@@ -42,10 +42,10 @@ describe('ExpirationsPage (Arabic)', () => {
 
   it('writes days left and days ago in Arabic and switches bucket', async () => {
     setup();
-    expect(await screen.findByText(/منذ 30 يوم/)).toBeInTheDocument();
+    expect(await screen.findByText(/منذ ٣٠ يوم/)).toBeInTheDocument();
     await userEvent.click(screen.getByText('حرج (خلال 30 يوم)'));
     expect(await screen.findByText('بنادول')).toBeInTheDocument();
-    expect(screen.getByText(/باقي 12 يوم/)).toBeInTheDocument();
+    expect(screen.getByText(/باقي ١٢ يوم/)).toBeInTheDocument();
     expect(screen.queryByText('أسبرين')).not.toBeInTheDocument();
   });
 
