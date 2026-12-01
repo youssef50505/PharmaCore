@@ -177,13 +177,28 @@ def _run_pg_restore(cmd: list[str], timeout: int, env: Optional[dict]) -> None:
 
 
 def pg_dump_to(dest: Path) -> None:
-    """Consistent snapshot of the live PostgreSQL database (pg_dump custom format)."""
+    """Consistent snapshot of the live PostgreSQL database (pg_dump custom format).
+
+    Written to a side file and moved into place only when pg_dump succeeded, like the SQLite snapshot: a
+    failed or killed dump (server restart, full disk) used to leave a truncated file that listed as the
+    newest backup, hid the failure from the scheduler for a whole interval and pushed real backups out
+    of the retention window."""
     url, env = _pg_conn()
-    _run_pg(["pg_dump", "--format=custom", "--file", str(dest), url], env=env)
+    dest = Path(dest)
+    tmp = dest.with_name(dest.name + ".partial")
     try:
-        os.chmod(dest, 0o600)  # a dump holds every record: server user only
-    except OSError:
-        pass
+        _run_pg(["pg_dump", "--format=custom", "--file", str(tmp), url], env=env)
+        try:
+            os.chmod(tmp, 0o600)  # a dump holds every record: server user only
+        except OSError:
+            pass
+        os.replace(tmp, dest)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def pg_restore_from(source: Path) -> None:

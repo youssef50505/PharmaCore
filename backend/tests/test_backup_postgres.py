@@ -50,7 +50,10 @@ class PgBackupUnitTests(unittest.TestCase):
             out = backups.create_backup_file()
         self.assertTrue(out.name.endswith(".dump"), out.name)
         self.assertTrue(out.name.startswith(backups.BACKUP_PREFIX))
-        self.assertEqual(out, dest_holder["path"])
+        # pg_dump writes a side file that is moved into place only after it succeeded
+        self.assertEqual(dest_holder["path"], out.with_name(out.name + ".partial"))
+        self.assertTrue(out.exists())
+        self.assertFalse(dest_holder["path"].exists())
         out.unlink()
 
     def test_pg_conn_drops_driver_suffix_and_keeps_password_out_of_the_url(self):
@@ -113,8 +116,9 @@ class PgBackupUnitTests(unittest.TestCase):
         dest = TMP / "dump_perm.dump"
 
         def fake_run(cmd, **kw):
-            dest.write_bytes(b"PGDMP")
-            dest.chmod(0o644)  # what pg_dump leaves under a normal umask
+            side = Path(cmd[cmd.index("--file") + 1])
+            side.write_bytes(b"PGDMP")
+            side.chmod(0o644)  # what pg_dump leaves under a normal umask
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         with mock.patch.object(backups.subprocess, "run", side_effect=fake_run):
@@ -122,6 +126,19 @@ class PgBackupUnitTests(unittest.TestCase):
         if sys.platform == "win32":
             self.skipTest("POSIX 0o077 mode bits not enforced on Windows NTFS")
         self.assertEqual(stat.S_IMODE(dest.stat().st_mode) & 0o077, 0)
+
+    def test_failed_pg_dump_leaves_no_truncated_file_behind(self):
+        dest = TMP / "dump_fail.dump"
+
+        def fake_run(cmd, **kw):
+            Path(cmd[cmd.index("--file") + 1]).write_bytes(b"PGDMP half")  # pg_dump died mid-way
+            return subprocess.CompletedProcess(cmd, 1, "", "server closed the connection unexpectedly")
+
+        with mock.patch.object(backups.subprocess, "run", side_effect=fake_run):
+            with self.assertRaises(RuntimeError):
+                backups.pg_dump_to(dest)
+        self.assertFalse(dest.exists())
+        self.assertEqual(list(TMP.glob("dump_fail*")), [])
 
     def test_pg_inspect_reads_the_table_of_contents(self):
         with mock.patch.object(backups.subprocess, "run",
