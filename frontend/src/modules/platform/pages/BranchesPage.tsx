@@ -3,7 +3,8 @@ import { Building2, ArrowLeftRight, Plus, X } from 'lucide-react';
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
-import { formatNum } from '@/shared/i18n/i18n';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { countErrorText, parseCount } from '@/shared/lib/countInput';
 import { BranchItem, MedicineItem } from '@/shared/types';
 import { Skeleton } from '@/shared/ui/Skeleton';
 import { DialogBox } from '@/shared/ui/DialogBox';
@@ -11,7 +12,7 @@ import { BranchOwnerPanel } from '@/modules/platform/components/BranchOwnerPanel
 import { BranchDeleteDialog } from '@/modules/platform/components/BranchDeleteDialog';
 
 const EMPTY_BRANCH_FORM = { name_en: '', name_ar: '', code: '', address: '', phone: '', manager_name: '' };
-const EMPTY_TRANSFER_FORM = { from_branch_id: 0, to_branch_id: 0, medicine_id: '', quantity: 5, notes: '' };
+const EMPTY_TRANSFER_FORM = { from_branch_id: 0, to_branch_id: 0, medicine_id: '', quantity: '5', notes: '' };
 
 export const BranchesPage: React.FC = () => {
   const { user, lang, pick, money, branches, refreshGlobal, notify } = useApp();
@@ -71,6 +72,11 @@ export const BranchesPage: React.FC = () => {
 
   const handleTransfer = (e: React.FormEvent) => {
     e.preventDefault();
+    // the quantity field is plain text so an Arabic keyboard works (٥); parse what was typed here
+    const qty = parseCount(trForm.quantity);
+    if ('error' in qty) { notify(countErrorText(qty.error, pick), 'error'); return; }
+    const qtyValue = 'value' in qty ? qty.value : 0;
+    if (qtyValue < 1) { notify(pick('The quantity must be at least 1.', 'الكمية لازم تكون 1 على الأقل.'), 'error'); return; }
     return guard(async () => {
       try {
         const res = await apiRequest<{ transfer_number: string }>('/api/branches/transfers', {
@@ -79,7 +85,7 @@ export const BranchesPage: React.FC = () => {
             from_branch_id: fromBranchId,
             to_branch_id: toBranchId,
             medicine_id: Number(trForm.medicine_id),
-            quantity: Number(trForm.quantity),
+            quantity: qtyValue,
             notes: trForm.notes,
           }),
         });
@@ -183,7 +189,7 @@ export const BranchesPage: React.FC = () => {
                 {medicines.map((m) => <option key={m.id} value={m.id}>{pick(m.name_en, m.name_ar)}</option>)}
               </select>
             </div>
-            <input type="number" min={1} required value={trForm.quantity} onChange={(e) => setTrForm({ ...trForm, quantity: Number(e.target.value) })} placeholder={lang === 'ar' ? 'الكمية' : 'Quantity'} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+            <input type="text" inputMode="numeric" dir="ltr" required value={trForm.quantity} onChange={(e) => setTrForm({ ...trForm, quantity: e.target.value })} placeholder={lang === 'ar' ? 'الكمية' : 'Quantity'} aria-label={lang === 'ar' ? 'الكمية' : 'Quantity'} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
             <input value={trForm.notes} onChange={(e) => setTrForm({ ...trForm, notes: e.target.value })} placeholder={lang === 'ar' ? 'ملاحظات التحويل' : 'Transfer notes'} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
             {sameBranch && <p role="alert" className="text-xs text-rose-700">{lang === 'ar' ? 'اختار فرعين مختلفين للتحويل.' : 'Pick two different branches.'}</p>}
             <button type="submit" disabled={sameBranch} className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold cursor-pointer">
@@ -211,7 +217,7 @@ export const BranchesPage: React.FC = () => {
                   <td className="px-4 py-2.5 font-semibold">{pick(tr.medicine_name_en, tr.medicine_name_ar)}</td>
                   <td className="px-4 py-2.5">{pick(tr.from_branch_en, tr.from_branch_ar)} {lang === 'ar' ? '←' : '→'} {pick(tr.to_branch_en, tr.to_branch_ar)}</td>
                   <td className="px-4 py-2.5 text-center font-bold">{formatNum(tr.quantity, lang)}</td>
-                  <td className="px-4 py-2.5 text-end text-slate-400"><span dir="ltr">{new Date(tr.created_at).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></td>
+                  <td className="px-4 py-2.5 text-end text-slate-400">{formatDate(tr.created_at, lang)}</td>
                 </tr>
               ))}
               {loading && [0, 1, 2].map((i) => (
@@ -246,7 +252,7 @@ export const BranchesPage: React.FC = () => {
             </div>
             <form onSubmit={handleAddBranch} className="space-y-3 text-sm">
               <input maxLength={120} required placeholder={lang === 'ar' ? 'اسم الفرع (إنجليزي)' : 'Branch Name (EN)'} value={branchForm.name_en} onChange={(e) => setBranchForm({ ...branchForm, name_en: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-              <input maxLength={120} required placeholder="اسم الفرع (AR)" value={branchForm.name_ar} onChange={(e) => setBranchForm({ ...branchForm, name_ar: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input maxLength={120} required placeholder={lang === 'ar' ? 'اسم الفرع (عربي)' : 'Branch Name (AR)'} value={branchForm.name_ar} onChange={(e) => setBranchForm({ ...branchForm, name_ar: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <input maxLength={30} required placeholder={lang === 'ar' ? 'الكود (مثال: BR-ALEX-04)' : 'Code (e.g. BR-ALEX-04)'} value={branchForm.code} onChange={(e) => setBranchForm({ ...branchForm, code: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
               <input maxLength={255} placeholder={lang === 'ar' ? 'العنوان' : 'Address'} value={branchForm.address} onChange={(e) => setBranchForm({ ...branchForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <input maxLength={40} inputMode="tel" placeholder={lang === 'ar' ? 'التليفون' : 'Phone'} value={branchForm.phone} onChange={(e) => setBranchForm({ ...branchForm, phone: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
