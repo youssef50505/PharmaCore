@@ -25,3 +25,5 @@ Payables aging (`/api/purchases/payables-aging`): a supplier's balance due is bu
 Reconciliation (`/api/ledger/reconciliation`): ledger payables (2000) against the sum of supplier balances due. A difference is shown, not hidden; it points at a record the ledger does not see.
 
 The shift manager's own dashboard is net of refunds made inside his shifts today (accounting.sale_effects per shift window), tested in test_my_shift_dashboard_net.
+
+Payment terms: the number in a supplier's payment terms is capped at 3650 days, so a typo cannot break the payables aging page. Tested in test_payment_terms_cap.
