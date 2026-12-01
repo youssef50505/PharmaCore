@@ -156,7 +156,8 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
 def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) -> MedicineBatch:
     """The batch the item was sold from went back to the supplier or to disposal since the sale: it stays
     closed (pouring into it would hide live stock in a dead row), so the returned units land in a sibling
-    row of the same lot - quarantined when an open recall covers the lot, sellable stock otherwise."""
+    row of the same lot - quarantined when an open recall covers the lot or the lot's latest closed recall
+    kept it in quarantine, sellable stock otherwise."""
     from app.modules.inventory.recall_service import is_recalled
     recall = None
     if is_recalled(db, rb.medicine_id, rb.batch_number):
@@ -164,6 +165,15 @@ def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) ->
             BatchRecall.status == "open", BatchRecall.medicine_id == rb.medicine_id,
             func.lower(BatchRecall.batch_number) == (rb.batch_number or "").strip().lower(),
         ).first()
+    if recall is None:
+        # A recall closed with "keep" leaves the lot in quarantine, so units that come back later join that
+        # quarantine too, documented on the recall that holds the lot. A later "release" makes the lot sellable.
+        closed = db.query(BatchRecall).filter(
+            BatchRecall.status == "closed", BatchRecall.medicine_id == rb.medicine_id,
+            func.lower(BatchRecall.batch_number) == (rb.batch_number or "").strip().lower(),
+        ).order_by(BatchRecall.id.desc()).first()
+        if closed is not None and closed.close_action == "keep":
+            recall = closed
     status = "recalled" if recall else "active"
     target = (
         db.query(MedicineBatch)

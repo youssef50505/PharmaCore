@@ -2,6 +2,7 @@
 normal 'active' filters stop selling, transferring and valuing it), lists where it is and who bought from it, and
 closing it either releases the units back to sale or keeps them quarantined for return to the supplier or disposal.
 Nothing is deleted and no quantity changes; returning or disposing uses the existing supplier return and expiry actions."""
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
@@ -55,7 +56,11 @@ def create_recall(db: Session, current_user: User, payload) -> dict:
         ).with_for_update().all()
         recall = BatchRecall(medicine_id=med.id, batch_number=number, reason=payload.reason.strip(), status="open", created_by=current_user.id)
         db.add(recall)
-        db.flush()
+        try:
+            db.flush()
+        except IntegrityError:  # a second worker opened the same lot first (the unique open-recall index fired)
+            db.rollback()
+            raise ApiError(400, "recall_already_open", "This lot already has an open recall.")
         for b in batches:
             db.add(BatchRecallItem(recall_id=recall.id, batch_id=b.id, branch_id=b.branch_id, quantity=b.quantity))
             b.status = "recalled"
