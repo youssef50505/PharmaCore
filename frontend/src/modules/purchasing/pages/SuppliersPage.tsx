@@ -239,15 +239,18 @@ export const SuppliersPage: React.FC = () => {
     setReceivePO(po);
     setReceiveScan('');
     setReceiveScanFeedback(null);
+    // only what is still outstanding: a partly received order must not offer the full ordered quantity again
+    const remainingOf = (it: any): number =>
+      Math.max(0, Number(it.quantity_remaining ?? (Number(it.quantity_ordered) - Number(it.quantity_received || 0))));
     setReceiveLines(
-      po.items.map((it: any) => {
+      po.items.filter((it: any) => remainingOf(it) > 0).map((it: any) => {
         const med = medicines.find((m) => m.id === it.medicine_id);
         return {
           item_id: it.id,
           medicine_id: it.medicine_id,
           barcode: String(it.barcode || med?.barcode || '').trim(),
           name: pick(it.medicine_name_en, it.medicine_name_ar),
-          quantity_received: it.quantity_ordered,
+          quantity_received: remainingOf(it),
           batch_number: `B${new Date().getFullYear()}-${it.medicine_id}${Math.floor(10 + Math.random() * 89)}`,
           // left empty on purpose: the date printed on the pack must be typed or scanned via GS1, never guessed
           expiry_date: '',
