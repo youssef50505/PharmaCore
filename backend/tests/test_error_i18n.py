@@ -42,7 +42,9 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    # customers and patients: list, debt account, insurance policies, drivers
                    "customers_service.py", "account_service.py", "customers_api.py",
                    # stock transfers that travel: ship / receive / cancel
-                   "transit_service.py"]
+                   "transit_service.py",
+                   # lot recalls: open / close quarantine
+                   "recall_service.py"]
 
 
 def _has_arabic(s: str) -> bool:
@@ -122,6 +124,14 @@ class ErrorI18nTests(unittest.TestCase):
         self.assertTrue(_has_arabic(out), out)
         self.assertIn("10", out)
         self.assertIn("4", out)
+
+    def test_recall_details_translated(self):
+        self.assertEqual(translate_detail("This lot already has an open recall."), "التشغيلة دي عليها سحب مفتوح بالفعل.")
+        self.assertEqual(translate_detail("Recall not found."), "السحب مش موجود.")
+        self.assertEqual(translate_detail("This recall is already closed."), "السحب ده مقفول بالفعل.")
+        # raised by the recall flow too, already cataloged for the batch flow
+        self.assertTrue(_has_arabic(translate_detail("Batch number cannot be empty.")))
+        self.assertTrue(_has_arabic(translate_detail("Medicine not found.")))
 
     def test_machine_codes_pass_through(self):
         for code in ("session_locked", "active_user_mismatch", "attendance_managed_by_sessions"):
