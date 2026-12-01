@@ -222,6 +222,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "csv_encoding_invalid": "Medicine CSV must be UTF-8 encoded (400).",
     "csv_duplicate_barcode": "A barcode appears more than once in the CSV (400).",
     "csv_numeric_invalid": "A CSV numeric value is invalid (400).",
+    "csv_columns_missing": "The medicines CSV has no barcode and name_en columns in its first row (400).",
     "csv_negative_values": "Negative prices and stock values are not allowed in the CSV (400).",
     "csv_price_too_large": "A CSV medicine price exceeds the supported money limit (400).",
     "medicine_barcode_taken": "Another medicine already uses this barcode (400).",
