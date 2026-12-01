@@ -43,8 +43,8 @@ describe('ProfitLoss', () => {
   it('shows counts and the month headers in Arabic-Indic digits, like the money cells', async () => {
     setup('admin');
     expect(await screen.findByText(/الإيرادات \(٢ فاتورة\)/)).toBeInTheDocument();
-    expect(screen.getByText('٢٠٢٦-١١')).toBeInTheDocument();
-    expect(screen.getByText('عن ٢٠٢٦-١٠')).toBeInTheDocument();
+    expect(screen.getByText(/٢٠٢٦-١١/)).toBeInTheDocument();
+    expect(screen.getByText(/عن .*٢٠٢٦-١٠/)).toBeInTheDocument();
     expect(screen.getByText(/١ فاتورة مرتجعة/)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/\(2 فاتورة\)|عن 2026/);
   });

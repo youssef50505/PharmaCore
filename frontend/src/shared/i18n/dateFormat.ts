@@ -35,7 +35,8 @@ const toArabicDigits = (s: string) => s.replace(/\d/g, (d) => ARABIC_DIGITS[Numb
 
 /** A report month key ("2026-11") in the UI digit style: Arabic-Indic digits in the Arabic UI. */
 export function formatMonthKey(month: string, lang: Lang = 'en'): string {
-  return lang === 'ar' ? toArabicDigits(month) : month;
+  // isolated left-to-right so the year stays before the month inside RTL text
+  return lang === 'ar' ? `\u2066${toArabicDigits(month)}\u2069` : month;
 }
 
 /** Worked time as "7h 05m" / "٧س ٠٥د". Rounds to whole minutes first, so 1.9999 hours is "2h 00m", never "1h 60m". */
