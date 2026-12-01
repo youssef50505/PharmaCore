@@ -135,6 +135,12 @@ Every release publishes a ready Windows installer on the **[Releases page](https
 
 تحميل نسخة الويندوز: افتح صفحة **[Releases](https://github.com/youssef50505/PharmaCore/releases)** وحمّل أحدث ملف `PharmaCore-ERP-Setup-*.exe` وشغّله. البرنامج بيحدّث نفسه تلقائياً مع كل نسخة جديدة.
 
+> **ملاحظة SmartScreen:** المثبّت غير موقّع رقمياً حالياً (التوقيع المجاني عبر SignPath قيد التجهيز)، فويندوز ممكن يعرض "Windows protected your PC" عند أول تشغيل. دوس **More info** ثم **Run anyway** بعد ما تتأكد إن الملف من صفحة الإصدارات الرسمية وتقارن بصمة SHA-256 في ملاحظات الإصدار.
+>
+> **SmartScreen note:** the installer is currently unsigned (free SignPath signing is being set up), so Windows may warn on first run. Choose **More info** then **Run anyway** after confirming the file came from the official Releases page and matches the SHA-256 in the release notes.
+
+Older installers stay on the Releases page. To go back to a previous version see [docs/reinstall-old-version.md](docs/reinstall-old-version.md) (عربي + English).
+
 Free code signing provided by SignPath.io, certificate by SignPath Foundation
 
 <p align="center"><img src="docs/readme-assets/divider.svg" width="720" alt=""></p>
