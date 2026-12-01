@@ -81,8 +81,12 @@ def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
     )
     if scope.branch_id:
         rq = rq.filter(SaleReturn.branch_id == scope.branch_id)
-    meds = {m.id: m for m in db.query(Medicine).all()} if rq.count() else {}
-    for mid, unit, qty, amount, unit_cost, en, ar in rq.all():
+    ret_rows = rq.all()
+    ret_ids = sorted({r[0] for r in ret_rows if r[0] is not None})
+    meds: dict = {}
+    for i in range(0, len(ret_ids), 500):  # only the refunded medicines, not the whole catalog
+        meds.update({m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(ret_ids[i:i + 500])).all()})
+    for mid, unit, qty, amount, unit_cost, en, ar in ret_rows:
         med = meds.get(mid)
         if unit_cost is None:  # not tied to an invoice line: the medicine's purchase price
             per = D(med.purchase_price or 0) if med else Decimal("0")
@@ -189,9 +193,14 @@ def employee_performance(db: Session, scope: _Scope) -> list[dict]:
 
 def category_breakdown(db: Session, scope: _Scope) -> list[dict]:
     """Revenue, units (tablets when the medicine splits) and profit per category, net of refunds."""
-    cat = {m.id: (m.category, max(1, m.strips_per_box or 1) * max(1, m.tablets_per_strip or 1)) for m in db.query(Medicine).all()}
+    totals = _medicine_totals(db, scope)
+    cat: dict = {}
+    ids = sorted(i for i in totals if i is not None)
+    for i in range(0, len(ids), 500):  # only medicines sold in the window
+        for m in db.query(Medicine.id, Medicine.category, Medicine.strips_per_box, Medicine.tablets_per_strip).filter(Medicine.id.in_(ids[i:i + 500])):
+            cat[m.id] = (m.category, max(1, m.strips_per_box or 1) * max(1, m.tablets_per_strip or 1))
     out: dict = {}
-    for mid, t in _medicine_totals(db, scope).items():
+    for mid, t in totals.items():
         if mid not in cat:
             continue
         category, per_box = cat[mid]
