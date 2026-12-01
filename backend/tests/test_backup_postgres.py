@@ -26,6 +26,13 @@ TOC = """;
 
 
 class PgBackupUnitTests(unittest.TestCase):
+    def setUp(self):
+        # these tests assert plain .dump snapshots: never inherit a backup key from another module in the same process
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        os.environ.pop("PHARMACORE_BACKUP_KEY", None)
+        self.addCleanup(patcher.stop)
+
     def test_create_backup_uses_pg_dump_custom_format(self):
         dest_holder = {}
 
@@ -142,6 +149,13 @@ class PgBackupUnitTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("PHARMACORE_TEST_PG"), "set PHARMACORE_TEST_PG to a scratch postgres URL")
 class PgBackupIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        # these tests assert plain .dump snapshots: never inherit a backup key from another module in the same process
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        os.environ.pop("PHARMACORE_BACKUP_KEY", None)
+        self.addCleanup(patcher.stop)
+
     """Real end-to-end: backup, mutate, restore on a scratch PostgreSQL database."""
 
     def test_backup_and_restore_roundtrip(self):

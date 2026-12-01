@@ -70,6 +70,7 @@ class Sale(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     shift_id = Column(Integer, nullable=True, index=True)  # the drawer that took the money (NULL on rows written before registers)
     refund_shift_id = Column(Integer, nullable=True, index=True)  # drawer that paid a whole-invoice refund (NULL on older rows)
+    refund_debt_cancelled = Column(Money, nullable=True)  # debt a whole-invoice refund cancelled (credit unpaid / door shortfall; NULL on older rows)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
     cashier_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True, index=True)  # work session (shared device) that made the sale
@@ -211,6 +212,7 @@ class SaleReturn(Base):
     refund_method = Column(String(40), default="cash")  # how the money went back (same as the sale payment)
     refund_amount = Column(Money, default=0.0)
     company_part = Column(Money, nullable=False, default=0.0, server_default="0")  # of refund_amount, the insurer's share (not drawer cash)
+    debt_part = Column(Money, nullable=True)  # of refund_amount, the part that cancelled debt (credit unpaid / door shortfall; NULL on older rows)
     reason = Column(String(255), default="")
     idempotency_key = Column(String(120), unique=True, nullable=True, index=True)  # a retried submit replays, never refunds twice
     created_at = Column(DateTime, default=local_now, index=True)

@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { DesktopControlPanel } from '@/modules/platform/components/DesktopControlPanel';
@@ -134,6 +134,22 @@ describe('DesktopControlPanel', () => {
       </AppProvider>
     );
     expect(screen.queryByTestId('desktop-control-panel')).not.toBeInTheDocument();
+  });
+
+  it('accepts Arabic-Indic digits in the engine port field', async () => {
+    const bridge = createDesktopMock();
+    window.pharmacoreDesktop = bridge;
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    const port = await screen.findByDisplayValue('18420');
+    fireEvent.change(port, { target: { value: '١٨٤٢١' } });
+    expect(screen.getByDisplayValue('18421')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Save Desktop Settings|حفظ إعدادات الديسكتوب/ }));
+    await waitFor(() => expect(bridge.saveConfig).toHaveBeenCalled());
+    expect((bridge.saveConfig as ReturnType<typeof vi.fn>).mock.calls[0][0].localPort).toBe(18421);
   });
 
   it('supports LAN auto-discovery, connection test, thermal test print, cash drawer kick, live log viewer, backup export, and update check', async () => {

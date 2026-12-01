@@ -55,11 +55,11 @@ async function refundWholeSale(page: Page) {
 
   await page.getByTitle('Authorized Return').first().click();
   // the dialog lists every line; give everything back so the invoice becomes refunded
-  const qtyInputs = page.locator('input[type=number][max]');
+  // (text inputs clamped to what is left: filling a big number returns the whole line)
+  const qtyInputs = page.getByRole('dialog', { name: /Return items/ }).locator('input[inputmode=numeric]');
   const n = await qtyInputs.count();
   for (let i = 0; i < n; i++) {
-    const max = await qtyInputs.nth(i).getAttribute('max');
-    await qtyInputs.nth(i).fill(max || '1');
+    await qtyInputs.nth(i).fill('99999');
   }
   await page.screenshot({ path: '/tmp/e2e-shots/return-dialog.png' });
   await page.getByRole('button', { name: 'Confirm return' }).click();
