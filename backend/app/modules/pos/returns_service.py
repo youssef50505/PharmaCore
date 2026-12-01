@@ -14,6 +14,8 @@ from app.core.errors import ApiError, clean_idempotency_key
 from app.modules.eptts import service as eptts_service
 from app.core.database import WRITE_LOCK
 from app.models import (
+    BatchRecall,
+    BatchRecallItem,
     Customer,
     Medicine,
     MedicineBatch,
@@ -151,17 +153,62 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
     return plan
 
 
-def _put_sale_item_back(db: Session, it, qty: int) -> None:
-    """Return the quantity to the batch the item was sold from (tablets go back as loose units)."""
+def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) -> MedicineBatch:
+    """The batch the item was sold from went back to the supplier or to disposal since the sale: it stays
+    closed (pouring into it would hide live stock in a dead row), so the returned units land in a sibling
+    row of the same lot - quarantined when an open recall covers the lot, sellable stock otherwise."""
+    from app.modules.inventory.recall_service import is_recalled
+    recall = None
+    if is_recalled(db, rb.medicine_id, rb.batch_number):
+        recall = db.query(BatchRecall).filter(
+            BatchRecall.status == "open", BatchRecall.medicine_id == rb.medicine_id,
+            func.lower(BatchRecall.batch_number) == (rb.batch_number or "").strip().lower(),
+        ).first()
+    status = "recalled" if recall else "active"
+    target = (
+        db.query(MedicineBatch)
+        .filter(
+            MedicineBatch.medicine_id == rb.medicine_id, MedicineBatch.branch_id == rb.branch_id,
+            MedicineBatch.batch_number == rb.batch_number, MedicineBatch.expiry_date == rb.expiry_date,
+            MedicineBatch.status == status,  # never pour stock into the closed batch itself
+        )
+        .first()
+    )
+    if target is None:
+        target = MedicineBatch(
+            medicine_id=rb.medicine_id, branch_id=rb.branch_id, supplier_id=rb.supplier_id,
+            purchase_order_id=rb.purchase_order_id, batch_number=rb.batch_number,
+            manufacture_date=rb.manufacture_date, expiry_date=rb.expiry_date,
+            quantity=0, loose_units=0, initial_quantity=0,
+            purchase_price=rb.purchase_price, selling_price=rb.selling_price, status=status,
+        )
+        db.add(target)
+        db.flush()
+    if recall:
+        item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall.id, BatchRecallItem.batch_id == target.id).first()
+        if item is None:
+            db.add(BatchRecallItem(recall_id=recall.id, batch_id=target.id, branch_id=target.branch_id, quantity=qty))
+        else:
+            item.quantity += qty
+    return target
+
+
+def _put_sale_item_back(db: Session, it, qty: int) -> Optional[int]:
+    """Return the quantity to the batch the item was sold from (tablets go back as loose units).
+    Returns the batch that actually received the units, so the refund movement names the right row."""
     if not it.batch_id:
-        return
+        return None
+    rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).first()
+    if rb is None:
+        return None
+    target = rb if rb.status not in ("disposed", "returned") else _receiving_batch_for_closed_lot(db, rb, qty)
     if (it.unit or "box") == "tablet":
-        rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).first()
         rm = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
-        if rb and rm:
-            restore_tablets(rb, qty, tablets_per_box(rm))
+        if rm:
+            restore_tablets(target, qty, tablets_per_box(rm))
     else:
-        db.execute(update(MedicineBatch).where(MedicineBatch.id == it.batch_id).values(quantity=MedicineBatch.quantity + qty))
+        db.execute(update(MedicineBatch).where(MedicineBatch.id == target.id).values(quantity=MedicineBatch.quantity + qty))
+    return target.id
 
 
 def _points_share(points, before: Decimal, after: Decimal, total: Decimal) -> int:
@@ -246,11 +293,11 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         for it, qty, amount in plan:
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=it.id, medicine_id=it.medicine_id, batch_id=it.batch_id,
                                   unit=it.unit or "box", unit_price=it.unit_price, quantity=qty, amount=money_float(amount)))
-            _put_sale_item_back(db, it, qty)
+            receiving_batch_id = _put_sale_item_back(db, it, qty)
             db.add(
                 StockMovement(
                     medicine_id=it.medicine_id,
-                    batch_id=it.batch_id,
+                    batch_id=receiving_batch_id or it.batch_id,
                     branch_id=sale.branch_id,
                     movement_type="refund",
                     quantity_change=qty,
