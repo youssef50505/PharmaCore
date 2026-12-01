@@ -136,6 +136,11 @@ EXACT: dict[str, str] = {
     # admin: employees / branches / expenses / security / attendance
     "Branch not found.": "الفرع غير موجود.",
     "Branch not found": "الفرع غير موجود.",
+    # stock transfers that travel (transit_service.py: ship / receive / cancel)
+    "Transfer not found.": "التحويل غير موجود.",
+    "Source and destination branch must be different.": "فرع المصدر وفرع الوجهة لازم يكونوا مختلفين.",
+    "Cannot transfer from or to an inactive branch.": "مينفعش التحويل من أو لفرع موقوف.",
+    "Permission denied. This belongs to another branch.": "مش مسموح. ده تابع لفرع تاني.",
     "Branch code already exists.": "كود الفرع مستخدم بالفعل.",
     "No branch exists yet. Ask the owner to create a branch first.": "مفيش فرع لسه. اطلب من المالك ينشئ فرع الأول.",
     "Source and destination branches must be different.": "فرع المصدر وفرع الوجهة لازم يكونوا مختلفين.",
@@ -269,6 +274,9 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^(.+): This medicine is not sold by tablet\.$"), "{0}: الدواء ده ما بيتباعش بالحبة."),
     (re.compile(r"^(.+): This medicine is not sold by strip\.$"), "{0}: الدواء ده ما بيتباعش بالشريط."),
     (re.compile(r"^(.+): Unknown unit\.$"), "{0}: وحدة البيع غير معروفة."),
+    # stock transfers: status check on receive/cancel, and the FEFO shortage without the POS medicine-name prefix
+    (re.compile(r"^This transfer is '(\w+)', not in transit\.$"), "التحويل ده حالته '{0}'، مش في الطريق."),
+    (re.compile(r"^Insufficient non-expired stock \(requested (\d+), available (\d+)\)\. Expired batches are blocked\.$"), "المخزون الصالح مش كفاية (المطلوب {0}، المتاح {1}). التشغيلات المنتهية مش متاحة."),
     (re.compile(r"^Duplicate barcode (.+) in CSV rows (\d+) and (\d+)\.$"), "الباركود {0} مكرر في صفوف CSV {1} و {2}."),
     (re.compile(r"^Invalid numeric value in CSV row (\d+)\.$"), "قيمة رقمية غير صالحة في صف CSV رقم {0}."),
     (re.compile(r"^Negative price or stock not allowed in CSV row (\d+)\.$"), "السعر أو المخزون لا يمكن أن يكون سالب في صف CSV رقم {0}."),
