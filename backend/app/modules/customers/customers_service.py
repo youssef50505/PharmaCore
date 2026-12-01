@@ -43,7 +43,7 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
                  fold_arabic_column(Customer.name_ar).ilike(like_ar, escape="\\"), fold_arabic_column(Customer.address).ilike(like_ar, escape="\\")]
         # Customer code = sequential number (the id: 1, 2, 3...): searching "7" finds customer #7 exactly
         m_code = re.match(r"^\s*#?0*(\d+)\s*$", term, re.I)
-        if m_code:
+        if m_code and len(m_code.group(1)) <= 9:
             conds.append(Customer.id == int(m_code.group(1)))
         q = q.filter(or_(*conds))
     # id as the tie-breaker keeps pages stable when two customers share a name
@@ -107,13 +107,39 @@ def _clean_phone(value: Optional[str]) -> str:
     return phone
 
 
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def phone_key(phone: str) -> str:
+    """The number itself, whatever the spelling: Arabic digits, spaces, dashes, +20 / 0020 all give the same key."""
+    d = re.sub(r"\D", "", (phone or "").translate(_DIGITS))
+    if d.startswith("00"):
+        d = d[2:]
+    if d.startswith("20") and len(d) == 12:  # +20 1xx xxx xxxx is the same line as 01xx xxx xxxx
+        d = "0" + d[2:]
+    return d
+
+
+def _phone_taken(db: Session, phone: str, own_id: Optional[int] = None) -> bool:
+    key = phone_key(phone)
+    return any(phone_key(p) == key for cid, p in db.query(Customer.id, Customer.phone).all() if cid != own_id)
+
+
+def _clean_address(value: Optional[str], min_len: int = 2) -> str:
+    addr = (value or "").strip()
+    if len(addr) < min_len:
+        raise ApiError(400, "customer_address_required", "Customer address cannot be empty.")
+    return addr
+
+
 def create_customer(db: Session, current_user: User, payload: CustomerCreate):
     if not has_role(current_user, "admin", "pharmacist", "cashier"):
         raise ApiError(403, "customer_create_forbidden", "Your role cannot add customers.")
     data = payload.model_dump()
     data["name_en"] = _clean_name(data["name_en"])
     data["phone"] = _clean_phone(data["phone"])
-    if db.query(Customer).filter(Customer.phone == data["phone"]).first():
+    data["address"] = _clean_address(data["address"])
+    if _phone_taken(db, data["phone"]):
         raise ApiError(400, "customer_phone_taken", "A customer with this phone number already exists.")
     cust = Customer(**data)
     db.add(cust)
@@ -146,8 +172,10 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
         data["name_en"] = _clean_name(data["name_en"])
     if "phone" in data:
         data["phone"] = _clean_phone(data["phone"])
-        if db.query(Customer.id).filter(Customer.phone == data["phone"], Customer.id != cust.id).first():
+        if _phone_taken(db, data["phone"], cust.id):
             raise ApiError(400, "customer_phone_taken", "A customer with this phone number already exists.")
+    if "address" in data and data["address"] is not None:
+        data["address"] = _clean_address(data["address"], 1)
     for k, v in data.items():
         setattr(cust, k, v)
     log_audit(db, "CUSTOMER_UPDATED", "customer", str(cust.id), f"Updated fields: {', '.join(data.keys())}", user=current_user)

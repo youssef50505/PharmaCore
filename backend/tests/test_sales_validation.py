@@ -10,6 +10,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_salesval_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'salesval.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core import security as sec  # noqa: E402
@@ -36,7 +38,7 @@ class SalesValidationTests(unittest.TestCase):
             db.flush()
             for i in range(3):  # three one-box batches, so one box line is split across three batches
                 db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number=f"S{i}", quantity=1, purchase_price=5.0,
-                                     expiry_date=date.today() + timedelta(days=100 + i), status="active"))
+                                     expiry_date=clock.today() + timedelta(days=100 + i), status="active"))
             db.commit()
             cls.cust_id, cls.split_med = cust.id, med.id
             cls.plain_med = db.query(Medicine).filter(Medicine.id != med.id, Medicine.requires_prescription == False).first().id  # noqa: E712

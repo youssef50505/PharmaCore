@@ -10,6 +10,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_posunits_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'posunits.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core import security as sec  # noqa: E402
@@ -34,7 +36,7 @@ class PosUnitsCreditReturns(unittest.TestCase):
             db.add(m)
             db.flush()
             db.add(MedicineBatch(medicine_id=m.id, branch_id=1, batch_number="U-1", quantity=2, purchase_price=30.0,
-                                 expiry_date=date.today() + timedelta(days=200), status="active"))
+                                 expiry_date=clock.today() + timedelta(days=200), status="active"))
             c = Customer(name_en="Debt", name_ar="دين", phone="01000000055")
             db.add(c)
             db.commit()
