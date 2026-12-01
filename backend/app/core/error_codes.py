@@ -62,6 +62,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "branch_delete_backup_failed": "No backup could be written before the delete, nothing was deleted (500).",
     "branch_last_active": "The last active branch cannot be deactivated (400).",
     "branch_has_staff": "The branch still has active staff (400).",
+    "branch_has_in_transit": "The branch still has in-transit transfers (400).",
     "branch_has_stock": "The branch still has stock (400).",
     "transfer_same_branch": "A transfer needs two different branches (400).",
     "transfer_branch_inactive": "A transfer cannot start or end at a deactivated branch (400).",
