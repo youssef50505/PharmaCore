@@ -18,6 +18,7 @@ from app.modules.analytics.report_export import (
     pct_of,
     report_period,
 )
+from app.core.monthcheck import check_year_month
 from app.core.security import in_own_branch
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float
 from app.core.errors import ApiError
@@ -527,6 +528,8 @@ def expiry_by_branch(db: Session, current_user: User):
 
 def export_report(report_type: str, fmt: str, branch_id: Optional[int], month: Optional[str], date_from: Optional[date], date_to: Optional[date], lang: str, db: Session, current_user: User, _guard: None):
     check_export_access(report_type, current_user)
+    if month:  # only the attendance sheet reads it, but a bad month must never fall back to another period
+        check_year_month(int(month[:4]), int(month[5:]))
     check_branch(db, branch_id)
     ar = lang == "ar"
     req = ExportRequest(db=db, user=current_user, ar=ar, branch_id=branch_id, month=month, date_from=date_from, date_to=date_to)
