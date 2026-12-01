@@ -5,6 +5,19 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required, _ascii_digits_id
 
 
+_BARCODE_OK = re.compile(r"[\x21-\x7e]+")
+
+
+def _barcode_printable_ascii(v):
+    """A barcode is what a scanner sends: visible ASCII only. Zero-width characters, inner spaces, fullwidth or
+    other non-ASCII symbols saved a code no scanner can type, so the medicine was unfindable and its twin with the
+    real digits passed the unique index. Arabic-Indic digits are fine (the service stores them as ASCII)."""
+    from app.shared.search import normalize_digits
+    if v is not None and not _BARCODE_OK.fullmatch(normalize_digits(v)):
+        raise ValueError("barcode must be visible ASCII characters without spaces")
+    return v
+
+
 MAX_UNITS = 100_000_000  # units on one stock line; inside a 32-bit column, above the load test stock (10M)
 
 
@@ -35,6 +48,7 @@ class MedicineCreate(_Base):
     branch_id: Optional[int] = None
 
     _trim = field_validator("name_en", "name_ar", "barcode", mode="after")(_strip_required)
+    _barcode_ascii = field_validator("barcode", mode="after")(_barcode_printable_ascii)
 
 
 class MedicineUpdate(_Base):
@@ -63,6 +77,8 @@ class MedicineUpdate(_Base):
     @classmethod
     def _trim_present(cls, v):
         return _strip_required(cls, v) if v is not None else v
+
+    _barcode_ascii = field_validator("barcode", mode="after")(_barcode_printable_ascii)
 
     @model_validator(mode="after")
     def _no_explicit_null(self):
