@@ -5,6 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { SaleRecord } from '@/shared/types';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { digitsToAscii } from '@/shared/lib/countInput';
 
 export interface POSReturnModalProps {
   sale: SaleRecord | null;
@@ -94,13 +95,15 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
                   </div>
                 </div>
                 <input
-                  type="number"
-                  min={0}
-                  max={left}
+                  type="text"
+                  inputMode="numeric"
+                  dir="ltr"
                   disabled={left === 0}
                   value={returnQty[it.id] || 0}
                   onChange={(e) => {
-                    const v = Math.max(0, Math.min(left, Number(e.target.value) || 0));
+                    // text so an Arabic keyboard works (٣); clamp to what is left to return
+                    const raw = digitsToAscii(e.target.value).replace(/[^0-9]/g, '');
+                    const v = Math.max(0, Math.min(left, Number(raw) || 0));
                     setReturnQty({ ...returnQty, [it.id]: v });
                   }}
                   className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-center text-sm"

@@ -6,6 +6,7 @@ import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { na } from '@/shared/i18n/na';
 import { SaleRecord } from '@/shared/types';
 import { buildThermalReceiptDocument, getDesktopBridge, isDesktopApp } from '@/shared/lib/desktop';
+import { digitsToAscii } from '@/shared/lib/countInput';
 
 const RECEIPT_PAY_LABELS: Record<string, { ar: string; en: string }> = {
   cash: { ar: 'نقدي', en: 'Cash' },
@@ -233,12 +234,16 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 shrink-0">
             {L('عدد النسخ', 'Copies')}
             <input
-              type="number"
-              min={1}
-              max={10}
+              type="text"
+              inputMode="numeric"
+              dir="ltr"
               value={copies}
               onFocus={(e) => e.target.select()}
-              onChange={(e) => setCopies(Math.min(10, Math.max(1, Math.floor(Number(e.target.value) || 1))))}
+              onChange={(e) => {
+                // text so an Arabic keyboard works (٣); keep it a whole number 1-10
+                const raw = digitsToAscii(e.target.value).replace(/[^0-9]/g, '');
+                if (raw !== '') setCopies(Math.min(10, Math.max(1, Math.floor(Number(raw) || 1))));
+              }}
               className="w-14 text-center py-1.5 rounded-lg border border-slate-300 font-bold"
             />
           </label>

@@ -41,7 +41,7 @@ export const POSSplitPayments: React.FC<{ legs: PayLeg[]; setLegs: (l: PayLeg[])
             {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => <option key={pm} value={pm}>{L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}</option>)}
           </select>
           <input
-            type="number" min={0} step="0.5"
+            type="text" inputMode="decimal" dir="ltr"
             aria-label={L(`مبلغ الدفعة ${i + 1}`, `Payment ${i + 1} amount`)}
             value={l.amount}
             placeholder={i === legs.length - 1 && remaining > 0 ? String(remaining) : '0'}
