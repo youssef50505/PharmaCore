@@ -32,6 +32,11 @@ export const TransfersPage: React.FC = () => {
   const [notes, setNotes] = useState('');
 
   const active = branches.filter((b) => b.is_active !== false);
+  // The backend lets only the destination branch (or the owner) confirm receipt and only the sender
+  // (or the owner) cancel; render the matching buttons so nobody is offered an action that must fail.
+  const isAdmin = !!user && ['admin', 'owner'].includes(user.role); // mirrors OWNER_ROLES in permissions.py
+  const canReceive = (t: Transfer) => isAdmin || (user?.branch_id != null && user.branch_id === t.to_branch_id);
+  const canCancel = (t: Transfer) => isAdmin || (user?.branch_id != null && user.branch_id === t.from_branch_id);
   const fromId = active.some((b) => b.id === from) ? from : (user?.branch_id && active.some((b) => b.id === user.branch_id) ? user.branch_id : active[0]?.id ?? 0);
   const toId = active.some((b) => b.id === to) && to !== fromId ? to : active.find((b) => b.id !== fromId)?.id ?? 0;
   const shownMeds = meds.filter((m) => !filter || matchesSearch(`${m.name_en} ${m.name_ar} ${m.barcode || ''}`, filter)).slice(0, 200);
@@ -119,8 +124,13 @@ export const TransfersPage: React.FC = () => {
                   <td className={td}>{pick(t.to_branch_en, t.to_branch_ar)}</td>
                   <td className={`${td} tabular-nums whitespace-nowrap`}>{formatDate(t.created_at, lang, true)}</td>
                   <td className="px-3 py-2.5 whitespace-nowrap space-x-2 rtl:space-x-reverse">
-                    <button type="button" onClick={() => act(t, 'receive')} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-bold cursor-pointer">{pick('Confirm receipt', 'تأكيد الاستلام')}</button>
-                    <button type="button" onClick={() => act(t, 'cancel')} className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 text-xs font-bold cursor-pointer">{pick('Cancel', 'إلغاء')}</button>
+                    {canReceive(t) && (
+                      <button type="button" onClick={() => act(t, 'receive')} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-bold cursor-pointer">{pick('Confirm receipt', 'تأكيد الاستلام')}</button>
+                    )}
+                    {canCancel(t) && (
+                      <button type="button" onClick={() => act(t, 'cancel')} className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 text-xs font-bold cursor-pointer">{pick('Cancel', 'إلغاء')}</button>
+                    )}
+                    {!canReceive(t) && !canCancel(t) && <span className="text-xs text-slate-400">—</span>}
                   </td>
                 </tr>
               ))}
