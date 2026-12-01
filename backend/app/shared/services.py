@@ -121,15 +121,22 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
     else:
         batches = list(all_batches)
 
+    # a batch's stock is its boxes PLUS the loose tablets of an opened one (same rule as
+    # available_tablets below): loose-only batches are sellable through FEFO and count here
     sellable_batches = [
-        b for b in batches if b.status == "active" and b.quantity > 0 and b.expiry_date > today
+        b for b in batches
+        if b.status == "active" and (b.quantity > 0 or (b.loose_units or 0) > 0) and b.expiry_date > today
     ]
     sellable_batches.sort(key=lambda b: b.expiry_date)
 
     expired_qty = sum(
         b.quantity for b in batches if b.quantity > 0 and (b.expiry_date <= today or b.status == "expired")
     )
-    available_qty = sum(b.quantity for b in sellable_batches)
+    # whole-tablet math (no float): the box count floors the tablet total, the low-stock flag
+    # compares tablets to tablets so a boundary like 2.5 boxes vs a minimum of 2 is exact
+    tpb = tablets_per_box(med)
+    available_tablets_total = sum(b.quantity * tpb + (b.loose_units or 0) for b in sellable_batches)
+    available_qty = available_tablets_total // tpb
     nearest_expiry = sellable_batches[0].expiry_date.isoformat() if sellable_batches else None
     nearest_batch_no = sellable_batches[0].batch_number if sellable_batches else None
 
@@ -175,7 +182,7 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "is_active": med.is_active,
         "available_quantity": available_qty,
         "expired_quantity": expired_qty,
-        "is_low_stock": available_qty <= med.min_stock,
+        "is_low_stock": available_tablets_total <= med.min_stock * tpb,
         "nearest_expiry": nearest_expiry,
         "nearest_batch_number": nearest_batch_no,
         "days_to_expiry": days_to_expiry,
