@@ -88,7 +88,7 @@ def tail(path: str, n: int = 60) -> None:
         pass
 
 
-def show_request(path: str, rid: str, before: int = 70, after: int = 4) -> None:
+def show_request(path: str, rid: str, before: int = 3, after: int = 70) -> None:
     """Print the engine log around a failed request id (the traceback sits just before its 500 line)."""
     try:
         lines = Path(path).read_text(errors="replace").splitlines()
