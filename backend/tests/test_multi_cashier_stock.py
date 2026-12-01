@@ -16,6 +16,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_tills_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'tills.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core import security as sec  # noqa: E402
@@ -54,7 +56,7 @@ class MultiCashierTests(unittest.TestCase):
                 b.quantity = 0
                 b.loose_units = 0
             db.flush()
-            batch = MedicineBatch(medicine_id=med.id, branch_id=branch, batch_number="TILLS", expiry_date=date.today() + timedelta(days=400),
+            batch = MedicineBatch(medicine_id=med.id, branch_id=branch, batch_number="TILLS", expiry_date=clock.today() + timedelta(days=400),
                                   quantity=START_STOCK, status="active")
             db.add(batch)
             db.commit()

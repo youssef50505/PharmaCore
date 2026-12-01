@@ -26,9 +26,9 @@ describe('ShiftsPage shortage reason', () => {
     const panel = await screen.findByTestId('handover-panel');
     const select = panel.querySelector('select') as HTMLSelectElement;
     fireEvent.change(select, { target: { value: '9' } });
-    fireEvent.change(panel.querySelector('input[type=number]') as HTMLInputElement, { target: { value: '100' } });
+    fireEvent.change(panel.querySelector('input[inputmode=decimal]') as HTMLInputElement, { target: { value: '100' } });
     fireEvent.click(screen.getByRole('button', { name: /Hand over|تسليم الدرج/ }));
-    await waitFor(() => expect(panel.querySelectorAll('input:not([type=number])').length).toBe(1));
+    await waitFor(() => expect(panel.querySelectorAll('input:not([inputmode=decimal])').length).toBe(1));
     expect(screen.getAllByText(/Reason for the shortage|سبب العجز/).length).toBe(1);
   });
 });

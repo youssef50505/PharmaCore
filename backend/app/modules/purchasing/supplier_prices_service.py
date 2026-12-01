@@ -12,14 +12,15 @@ from app.models.base import local_now
 from app.shared.services import D, money_float
 
 
-def _row(p: SupplierPrice) -> dict:
+def _row(p: SupplierPrice, with_medicine: bool = True) -> dict:
     return {
         "supplier_id": p.supplier_id,
         "supplier_name_en": p.supplier.name_en if p.supplier else "",
         "supplier_name_ar": p.supplier.name_ar if p.supplier else "",
         "medicine_id": p.medicine_id,
-        "medicine_name_en": p.medicine.name_en if p.medicine else "",
-        "medicine_name_ar": p.medicine.name_ar if p.medicine else "",
+        # only the price-list screens show the name; asking for it costs one lazy load per row
+        "medicine_name_en": (p.medicine.name_en if p.medicine else "") if with_medicine else "",
+        "medicine_name_ar": (p.medicine.name_ar if p.medicine else "") if with_medicine else "",
         "unit_price": money_float(D(p.unit_price)),
         "lead_days": p.lead_days,
         "min_order_qty": p.min_order_qty,
@@ -100,7 +101,7 @@ def compare(db: Session, medicine_id: int) -> dict:
             "purchase_price": money_float(D(med.purchase_price)), "quotes": quotes}
 
 
-def best_quotes(db: Session, medicine_ids) -> dict:
+def best_quotes(db: Session, medicine_ids, with_medicine: bool = True) -> dict:
     """medicine_id -> cheapest active quote (a dict like a compare row), for reorder suggestions."""
     ids = list(medicine_ids)
     if not ids:
@@ -116,4 +117,4 @@ def best_quotes(db: Session, medicine_ids) -> dict:
         key = (money_float(D(p.unit_price)), p.lead_days, p.supplier_id)
         if p.medicine_id not in best or key < best[p.medicine_id][0]:
             best[p.medicine_id] = (key, p)
-    return {mid: _row(p) for mid, (_, p) in best.items()}
+    return {mid: _row(p, with_medicine) for mid, (_, p) in best.items()}

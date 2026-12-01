@@ -27,6 +27,24 @@ class SaleStockErrorsAr(unittest.TestCase):
         self.assertIn("42", translate_detail(cases[0]))
         self.assertIn("12", translate_detail(cases[2]))
 
+    def test_medicines_page_strings(self):
+        cases = [
+            "A medicine with this barcode already exists.",
+            "Another medicine already uses this barcode.",
+            "No medicine found matching this barcode.",
+            "Medicine not found.",
+            "Expiry date must be after manufacture date.",
+            "Batch number cannot be empty.",
+            "Cannot add stock onto an expired, disposed, or returned batch.",
+            "CSV file exceeds 5 MB limit.",
+            "Image must be JPEG, PNG or WebP.",
+            "This medicine is inactive. Reactivate it before adding a batch.",
+        ]
+        for c in cases:
+            ar = translate_detail(c)
+            self.assertNotEqual(ar, c, c)
+            self.assertTrue(any("؀" <= ch <= "ۿ" for ch in ar), ar)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,11 +9,12 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import in_own_branch, log_audit
-from app.models import AuditLog, Customer, CustomerPayment, Sale, SaleReturn, Shift, User
+from app.models import AuditLog, Branch, Customer, CustomerPayment, Sale, SaleReturn, Shift, User
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
 from app.shared.services import D, money_float, money_round
 
+_CHUNK = 500
 PAYMENT_METHODS = ("cash", "card", "instapay", "wallet")
 
 
@@ -41,13 +42,18 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
         raise ApiError(400, "payment_method_invalid", "Payment method must be cash, card, instapay or wallet.")
     if not in_own_branch(user, payload.branch_id):
         raise ApiError(403, "branch_forbidden", "The user may only take payments in their own branch.")
+    if money_round(D(payload.amount)) <= 0:
+        raise ApiError(400, "payment_amount_invalid", "Payment amount must be at least 0.01.")
+    if not db.get(Branch, payload.branch_id):
+        raise ApiError(404, "branch_not_found", "Branch not found.")
     key = (payload.idempotency_key or "").strip() or None
     with WRITE_LOCK:
         if key:
             prior = db.query(CustomerPayment).filter(CustomerPayment.idempotency_key == key).first()
             if prior:
                 if prior.customer_id != customer_id or money_round(D(prior.amount)) != money_round(D(payload.amount)):
-                    raise ApiError(409, "idempotency_key_reused", "This idempotency key was used for a different payment.")
+                    # 422 like the Idempotency-Key middleware and the sales/returns/delivery endpoints: one code, one status
+                    raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different payment.")
                 now = db.get(Customer, customer_id)
                 return {**payment_out(prior), "debt_balance": money_float(D(now.debt_balance)),
                         "loyalty_points_earned": int(money_round(D(prior.amount)) // Decimal("20")),
@@ -113,7 +119,11 @@ def _movements(db: Session, customer_id: int) -> list:
         if unpaid > 0:
             moves.append((s.created_at, 0, "sale", s.invoice_number, "Credit sale", unpaid, Decimal("0")))
     if by_id:
-        returns = db.query(SaleReturn).filter(SaleReturn.sale_id.in_(list(by_id))).order_by(SaleReturn.id).all()
+        returns = []
+        ids = list(by_id)
+        for i in range(0, len(ids), _CHUNK):  # chunked: a long-standing credit customer must not exceed the database's bind-variable limit
+            returns += db.query(SaleReturn).filter(SaleReturn.sale_id.in_(ids[i:i + _CHUNK])).all()
+        returns.sort(key=lambda r: r.id)
         returned_sale_ids = {r.sale_id for r in returns}
         done: dict = {}
         for r in returns:
@@ -125,8 +135,10 @@ def _movements(db: Session, customer_id: int) -> list:
         refunded = [s for s in sales if s.status == "refunded" and s.id not in returned_sale_ids]
         if refunded:
             when = {}
-            for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.entity_id.in_([str(s.id) for s in refunded])).all():
-                when[a.entity_id] = a.created_at
+            rids = [str(s.id) for s in refunded]
+            for i in range(0, len(rids), _CHUNK):
+                for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.entity_id.in_(rids[i:i + _CHUNK])).all():
+                    when[a.entity_id] = a.created_at
             for s in refunded:
                 unpaid = max(Decimal("0"), D(s.total_amount) - D(s.amount_paid))
                 if unpaid > 0 and str(s.id) in when:
@@ -143,10 +155,13 @@ def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: 
     _require_staff(user)
     c = _customer(db, customer_id)
     df, dt = _date(date_from, "from"), _date(date_to, "to")
+    if df and dt and df > dt:
+        raise ApiError(400, "date_range_invalid", "The 'from' date is after the 'to' date.")
     lo = datetime.combine(df, time.min) if df else None
     hi = datetime.combine(dt, time.max) if dt else None
     balance, opening, lines = Decimal("0"), Decimal("0"), []
-    for when, _o, kind, ref, desc, debit, credit in _movements(db, customer_id):
+    moves = _movements(db, customer_id)  # built once: the reconciliation below reuses it
+    for when, _o, kind, ref, desc, debit, credit in moves:
         if hi and when > hi:
             continue
         balance += debit - credit
@@ -156,7 +171,7 @@ def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: 
         lines.append({"date": when.isoformat(), "type": kind, "reference": ref, "description": desc,
                       "debit": money_float(debit), "credit": money_float(credit), "balance": money_float(balance)})
     total = Decimal("0")
-    for _w, _o, _k, _r, _d, debit, credit in _movements(db, customer_id):
+    for _w, _o, _k, _r, _d, debit, credit in moves:
         total += debit - credit
     return {"customer": {"id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "", "phone": c.phone},
             "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
