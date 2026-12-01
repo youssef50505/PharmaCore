@@ -81,6 +81,32 @@ in-process TestClient, SQLite WAL, 100,000 medicines, 200,000 batches, 200,000 s
 
 The benchmark now also seeds 1M stock movements and 20k customers (database 423 MB). Run to run noise is about 10 percent. Further findings and fixes follow in separate pull requests.
 
+## Delivery queue (page 5)
+
+`GET /api/delivery/queue` builds a full invoice for every open order, so the old code paid about eight queries
+per order on top of the order itself (branch, customer, cashier, insurance claim, payments, controlled
+dispensing, items, return items), plus one for the handovers and one for the event log. A busy branch therefore
+got slower with every delivery it took, on a screen the driver refreshes after each action.
+
+Measured in-process (TestClient) on SQLite, one branch, orders written straight to the database:
+
+| Open orders | Queries before | Queries after | Time before | Time after |
+|---|---|---|---|---|
+| 5 | 40 | 8 | 12 ms | 12 ms |
+| 200, no lines on the invoice | 1405 | 8 | 357 ms | 52 ms |
+| 200, three lines each (600 lines) | 2005 | 10 | 500 ms | 70 ms |
+
+What changed: the queue loads the invoice graph with `joinedload`/`selectinload` up front (without it every order
+lazy-loaded its own branch, customer, cashier, claim, payments, controlled dispensing, items and return items,
+plus a handover query, an event query and a driver query: ten queries per order), sums each order's
+handovers in one grouped query (`SUM` in SQL instead of loading every remittance row into Python), and reads all
+of the orders' delivery events in one query with the driver joined. `GET /api/sales/{id}/delivery` (the history)
+reads its events directly instead of serialising the whole invoice first: 12 queries down to 4.
+
+`backend/tests/test_delivery_queue_perf.py` pins the count (equal at 5 and 200 open orders) and the payload.
+The response shape is unchanged. The queue is still unpaginated: 200 open orders is realistic for a busy branch,
+2,000 is not, and the whole list is what the driver's screen shows.
+
 ## Insurance company statement (page 6)
 
 `GET /api/insurance/companies/{id}/statement` read the sale and then the customer of every claim one by one
