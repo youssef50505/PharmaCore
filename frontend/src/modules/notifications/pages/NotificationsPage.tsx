@@ -5,7 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { NotificationItem } from '@/shared/types';
 import { SkeletonList } from '@/shared/ui/Skeleton';
-import { localizeDigits } from '@/shared/i18n/i18n';
+import { formatNum, localizeDigits } from '@/shared/i18n/i18n';
 
 export const NotificationsPage: React.FC = () => {
   const { lang, pick, refreshGlobal, notify, branches } = useApp();
@@ -42,9 +42,9 @@ export const NotificationsPage: React.FC = () => {
       return new Date(iso).toLocaleString('en-GB');
     }
     if (mins < 1) return 'دلوقتي';
-    if (mins < 60) return `من ${mins} دقيقة`;
+    if (mins < 60) return `من ${formatNum(mins, lang)} دقيقة`;
     const h = Math.floor(mins / 60);
-    if (h < 24) return `من ${h} ساعة`;
+    if (h < 24) return `من ${formatNum(h, lang)} ساعة`;
     return new Date(iso).toLocaleString('ar-EG');
   };
   const FILTER_LABELS = { all: ['All', 'الكل'], unread: ['Unread', 'غير المقروء'], critical: ['Needs attention', 'محتاج متابعة'] } as const;
@@ -99,7 +99,7 @@ export const NotificationsPage: React.FC = () => {
       await Promise.all([load(), refreshGlobal()]);
       notify(
         r.created > 0
-          ? (lang === 'ar' ? `تم إضافة ${r.created} تنبيه جديد` : `${r.created} new alert(s)`)
+          ? (lang === 'ar' ? `تم إضافة ${formatNum(r.created, lang)} تنبيه جديد` : `${r.created} new alert(s)`)
           : (lang === 'ar' ? 'مفيش تنبيهات جديدة' : 'No new alerts'),
       );
     } catch (e: any) {
@@ -181,7 +181,7 @@ export const NotificationsPage: React.FC = () => {
           onClick={() => setShowMute((v) => !v)}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
         >
-          {lang === 'ar' ? 'كتم أنواع لي' : 'Mute types for me'}{muted.length > 0 ? ` (${muted.length})` : ''}
+          {lang === 'ar' ? 'كتم أنواع لي' : 'Mute types for me'}{muted.length > 0 ? ` (${formatNum(muted.length, lang)})` : ''}
         </button>
         {(['xlsx', 'pdf'] as const).map((f) => (
           <button
@@ -246,10 +246,10 @@ export const NotificationsPage: React.FC = () => {
           <div key={g.key}>
             <div className="flex items-center gap-2 mb-2 px-1">
               <span className="text-xs font-bold text-slate-500">{catLabel(g.key)}</span>
-              <span className="text-[11px] text-slate-400">({g.items.length})</span>
+              <span className="text-[11px] text-slate-400">({formatNum(g.items.length, lang)})</span>
               {g.items.some((n) => !n.is_read) && (
                 <span className="text-[11px] font-bold text-rose-600">
-                  {lang === 'ar' ? `${g.items.filter((n) => !n.is_read).length} غير مقروء` : `${g.items.filter((n) => !n.is_read).length} unread`}
+                  {lang === 'ar' ? `${formatNum(g.items.filter((n) => !n.is_read).length, lang)} غير مقروء` : `${g.items.filter((n) => !n.is_read).length} unread`}
                 </span>
               )}
             </div>
