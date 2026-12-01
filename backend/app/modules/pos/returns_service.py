@@ -342,16 +342,19 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                 total = D(sale.total_amount)
                 lost_points = _points_share(sale.loyalty_points_earned, refunded_before, refunded_before + refund_total, total)
                 back_points = _points_share(sale.loyalty_points_redeemed, refunded_before, refunded_before + refund_total, total)
+                is_debt_sale = sale.payment_method == "credit" or getattr(sale, "cash_at_door", False)
+                # one allocation run serves the points clawback and the debt/cash split below
+                alloc = debt_paid_allocation(db, sale, exclude_return_id=ret.id) if is_debt_sale else Decimal("0")
                 paid_points = 0
                 if sale.payment_method == "credit":
-                    paid_points = int(debt_paid_allocation(db, sale, exclude_return_id=ret.id) // Decimal("20"))
+                    paid_points = int(alloc // Decimal("20"))
                 elif getattr(sale, "cash_at_door", False):
-                    paid_points = int((remitted_total(db, sale) + debt_paid_allocation(db, sale, exclude_return_id=ret.id)) // Decimal("20"))
+                    paid_points = int((remitted_total(db, sale) + alloc) // Decimal("20"))
                 if paid_points:
                     # points earned on money actually paid (debt payments, remitted door cash) go back with it
                     lost_points += _points_share(paid_points, refunded_before, refunded_before + refund_total, total)
                 cust.loyalty_points = max(0, cust.loyalty_points - lost_points + back_points)
-                if sale.payment_method == "credit" or getattr(sale, "cash_at_door", False):
+                if is_debt_sale:
                     # paid-then-returned: debt payments the customer already made come back as cash; only the
                     # still-unpaid remainder cancels debt. The split is stored on the return so later payments
                     # cannot move past drawer figures.
@@ -360,7 +363,6 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                     else:
                         open_debt = max(Decimal("0"), expected_cash(sale) - D(sale.delivery_collected or 0))
                     open_debt = max(Decimal("0"), open_debt - debt_cancelled(db, sale, exclude_return_id=ret.id))
-                    alloc = debt_paid_allocation(db, sale, exclude_return_id=ret.id)
                     debt_part = min(refund_total, max(Decimal("0"), open_debt - alloc))
                     ret.debt_part = money_float(debt_part)
                     if debt_part > 0:
