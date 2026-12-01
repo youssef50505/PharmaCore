@@ -48,7 +48,8 @@ def compute_payables_aging(db: Session) -> list:
     On-account payments are allocated to the oldest open POs first (FIFO)."""
     today = clock.today()
     out = []
-    for sup in db.query(Supplier).filter(Supplier.is_active == True).all():
+    # inactive suppliers stay in: a PO ordered before deactivation can still be received and then owes money
+    for sup in db.query(Supplier).all():
         bal = D(sup.balance_due)
         if bal <= Decimal("0"):
             continue
