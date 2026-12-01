@@ -111,6 +111,14 @@ describe('FinancePage expenses (Arabic)', () => {
     expect(await screen.findByText('تم تسجيل المصروف')).toBeInTheDocument();
   });
 
+  it('shows the expense date localized instead of raw ISO', async () => {
+    setup([EXP]);
+    const row = (await screen.findByText('إيجار نوفمبر')).closest('tr')!;
+    // ar-EG formats with RLM marks around the slashes; strip them for the comparison
+    expect(row.textContent!.replace(/[‎‏‎]/g, '')).toContain('٢٧/١١/٢٠٢٦');
+    expect(row.textContent).not.toContain('2026-11-27');
+  });
+
   it('offers purchase and backup in the ledger filter', async () => {
     setup([EXP]);
     await screen.findByText('إيجار نوفمبر');
