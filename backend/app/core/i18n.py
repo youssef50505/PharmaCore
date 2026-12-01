@@ -315,7 +315,7 @@ EXACT: dict[str, str] = {
     "Invalid shortage status filter.": "فلتر حالة النواقص مش صحيح.",
     "Invalid shortage status.": "حالة النواقص مش صحيحة.",
     # catalog import and clinical
-    "Unknown import kind. Use catalog or price-list.": "نوع الاستيراد مش معروف. استخدم كتالوج أو قائمة أسعار.",
+    "Unknown import kind. Use catalog, price-list, or eda-catalog.": "نوع الاستيراد مش معروف. استخدم كتالوج أو قائمة أسعار أو كتالوج هيئة الدواء.",
     "Import run not found.": "عملية الاستيراد دي مش موجودة.",
     "User is not assigned to a branch.": "المستخدم ده مش مربوط بفرع.",
 }
