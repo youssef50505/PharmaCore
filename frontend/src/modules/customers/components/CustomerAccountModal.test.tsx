@@ -54,4 +54,36 @@ describe('CustomerAccountModal', () => {
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0].body.amount).toBe(50);
   });
+
+  it('builds an A4 print sheet of the statement and calls window.print', async () => {
+    setup();
+    await screen.findByText('INV-3');
+    await userEvent.click(screen.getByTestId('print-statement'));
+    const sheet = await screen.findByTestId('statement-print');
+    expect(sheet.textContent).toContain('Customer statement of account');
+    expect(sheet.textContent).toContain('Mona');
+    expect(sheet.textContent).toContain('INV-3');
+    expect(sheet.textContent).toContain('PAY-1');
+    expect(sheet.textContent).toContain('Closing balance');
+    expect(sheet.textContent).toContain('Customer signature');
+    // the pay form must not be part of the print sheet
+    expect(sheet.querySelector('form')).toBeNull();
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+    await userEvent.click(screen.getByRole('button', { name: 'Print' }));
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    printSpy.mockRestore();
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.queryByTestId('statement-print')).toBeNull();
+    expect(screen.getByText('PAY-1')).toBeInTheDocument();
+  });
+
+  it('prints right-to-left in the Arabic UI', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup();
+    await screen.findByText('INV-3');
+    await userEvent.click(screen.getByTestId('print-statement'));
+    const sheet = await screen.findByTestId('statement-print');
+    expect(sheet.getAttribute('dir')).toBe('rtl');
+    expect(sheet.textContent).toContain('كشف حساب عميل');
+  });
 });

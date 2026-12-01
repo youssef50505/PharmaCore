@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { parseMoney } from '@/shared/lib/countInput';
-import { X } from 'lucide-react';
+import { Printer, X } from 'lucide-react';
+import { printPage } from '@/shared/lib/print';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
@@ -17,6 +18,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
   const guard = useSubmitGuard();
   const [st, setSt] = useState<Statement | null>(null);
   const [tick, setTick] = useState(0);
+  const [printing, setPrinting] = useState(false);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('cash');
   const [note, setNote] = useState('');
@@ -57,9 +59,59 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
       <div role="dialog" aria-label={pick('Customer account', 'حساب العميل')} className="bg-white rounded-3xl w-full max-w-3xl max-h-[85vh] overflow-y-auto p-6 shadow-2xl space-y-4">
         <div className="flex justify-between items-center">
           <h3 className="font-bold">{pick(customer.name_en || customer.name_ar || '', customer.name_ar || customer.name_en || '')} · {pick('Account', 'الحساب')}</h3>
-          <button type="button" onClick={onClose} aria-label={pick('Close', 'إغلاق')}><X className="w-5 h-5" /></button>
+          <div className="flex items-center gap-2">
+            <button type="button" disabled={!st} onClick={() => setPrinting(true)} className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1 disabled:opacity-50" data-testid="print-statement">
+              <Printer className="w-3.5 h-3.5" />{pick('Print statement', 'طباعة كشف الحساب')}
+            </button>
+            <button type="button" onClick={onClose} aria-label={pick('Close', 'إغلاق')}><X className="w-5 h-5" /></button>
+          </div>
         </div>
-        {st && (
+        {st && printing && (
+          <div className="space-y-3" data-testid="statement-print-view">
+            <div className="flex items-center justify-between">
+              <div className="font-bold text-sm text-emerald-700">{pick('Statement ready to print', 'كشف الحساب جاهز للطباعة')}</div>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => printPage(lang)} className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" />{pick('Print', 'طباعة')}</button>
+                <button type="button" onClick={() => setPrinting(false)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Back', 'رجوع')}</button>
+              </div>
+            </div>
+            <div className="print-area a4-slip mx-auto w-full max-w-3xl bg-white border border-dashed border-slate-300 rounded-lg p-5 text-xs space-y-3 text-slate-800" dir={lang === 'ar' ? 'rtl' : 'ltr'} data-testid="statement-print">
+              <div className="text-center font-extrabold text-sm">{pick('Customer statement of account', 'كشف حساب عميل')}</div>
+              <div className="text-center text-slate-600 font-bold">{pick(customer.name_en || customer.name_ar || '', customer.name_ar || customer.name_en || '')}</div>
+              <div className="text-center text-slate-500">{pick(user?.branch_name_en || '', user?.branch_name_ar || '')}</div>
+              <div className="text-center text-slate-400">{pick('Printed', 'طُبع')}: {formatDate(new Date().toISOString(), lang)}</div>
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
+                <div className="flex justify-between"><span>{pick('Opening balance', 'الرصيد الافتتاحي')}</span><span className="tabular-nums">{money(st.opening_balance)}</span></div>
+              </div>
+              <table className="w-full border-t border-dashed border-slate-300 pt-1">
+                <thead><tr><th className={th}>{pick('Date', 'التاريخ')}</th><th className={th}>{pick('Type', 'النوع')}</th><th className={th}>{pick('Reference', 'المرجع')}</th><th className={th}>{pick('Details', 'البيان')}</th><th className={th}>{pick('Owed', 'عليه')}</th><th className={th}>{pick('Paid', 'له')}</th><th className={th}>{pick('Balance', 'الرصيد')}</th></tr></thead>
+                <tbody className="divide-y divide-slate-100">
+                  {st.lines.map((l, i) => (
+                    <tr key={i}>
+                      <td className={`${td} whitespace-nowrap`}>{l.date ? formatDate(l.date, lang) : ''}</td>
+                      <td className="px-2 py-2 text-xs">{typeLabel(l.type)}</td>
+                      <td className={`${td} font-mono`}>{l.reference}</td>
+                      <td className="px-2 py-2 text-xs">{l.description}</td>
+                      <td className={td}>{l.debit ? money(l.debit) : ''}</td>
+                      <td className={td}>{l.credit ? money(l.credit) : ''}</td>
+                      <td className={`${td} font-bold`}>{money(l.balance)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
+                <div className="flex justify-between font-bold"><span>{pick('Closing balance', 'الرصيد الختامي')}</span><span className="tabular-nums">{money(st.closing_balance)}</span></div>
+                <div className="flex justify-between font-extrabold text-sm"><span>{pick('Owes now', 'المديونية الحالية')}</span><span className="tabular-nums">{money(st.current_debt_balance)}</span></div>
+                {st.unreconciled !== 0 && <div className="text-amber-800">{pick('Includes an unexplained older balance or manual edit of', 'يشمل رصيدًا قديمًا أو تعديلًا يدويًا غير موضح بقيمة')} <b className="tabular-nums">{money(st.unreconciled)}</b></div>}
+              </div>
+              <div className="border-t border-dashed border-slate-300 pt-6 flex justify-between text-slate-500">
+                <span>{pick('Customer signature', 'توقيع العميل')}: ................</span>
+                <span>{pick('Pharmacist', 'الصيدلي')}: ................</span>
+              </div>
+            </div>
+          </div>
+        )}
+        {st && !printing && (
           <>
             <div className="grid grid-cols-3 gap-2 text-xs">
               <div className="rounded-xl bg-slate-50 p-3">{pick('Opening', 'الرصيد الافتتاحي')}<div className="font-extrabold tabular-nums text-sm">{money(st.opening_balance)}</div></div>
