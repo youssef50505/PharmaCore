@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { BarcodeStudioPage } from '@/modules/catalog/pages/BarcodeStudioPage';
 import { json } from '@/test/helpers';
+import { formatDate } from '@/shared/i18n/i18n';
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: {} };
 const MED = { id: 3, name_en: 'Panadol', name_ar: 'بنادول', barcode: '6221234567890', selling_price: 25, available_quantity: 12, nearest_expiry: '2027-03-15', nearest_batch_number: 'B1' };
@@ -27,7 +28,7 @@ describe('BarcodeStudioPage', () => {
   it('shows the quantity and expiry in Arabic digits', async () => {
     setup();
     expect(await screen.findByText('١٢')).toBeInTheDocument();
-    expect(screen.getByText(/٢٠٢٧/)).toBeInTheDocument();
+    expect(screen.getAllByText(/٢٠٢٧/).length).toBeGreaterThan(0);
   });
 
   it('keeps the label sheet valid when the copies field is cleared', async () => {
@@ -41,5 +42,15 @@ describe('BarcodeStudioPage', () => {
   it('tells the user when the medicine list fails to load', async () => {
     setup(500);
     expect(await screen.findByText(/Medicines are unavailable/)).toBeInTheDocument();
+  });
+
+  it('writes the label expiry date in Arabic digits like the rest of the page', async () => {
+    setup();
+    await screen.findByText('١٢');
+    const label = document.querySelector('.print-area > div') as HTMLElement;
+    expect(label.textContent).toContain('الصلاحية');
+    expect(label.textContent).toContain(formatDate('2027-03-15', 'ar'));
+    expect(label.textContent).not.toMatch(/2027/);
+    expect(label.textContent).not.toMatch(/27-03/);
   });
 });
