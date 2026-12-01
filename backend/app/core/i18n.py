@@ -52,6 +52,10 @@ EXACT: dict[str, str] = {
     "Batch number cannot be empty.": "رقم التشغيلة مطلوب.",
     "Cannot add stock onto an expired, disposed, or returned batch.": "مينفعش تضيف مخزون على تشغيلة منتهية أو متلفة أو مرتجعة.",
     "Batch not found.": "التشغيلة مش موجودة.",
+    # lot recalls (recall_service.py: open / close)
+    "This lot already has an open recall.": "التشغيلة دي عليها سحب مفتوح بالفعل.",
+    "Recall not found.": "السحب مش موجود.",
+    "This recall is already closed.": "السحب ده مقفول بالفعل.",
     "Concurrent stock change detected: insufficient non-expired batch quantity.":
         "المخزون اتغيّر في نفس اللحظة والكمية الصالحة ما بقتش كفاية. جرب تاني.",
     "Another request changed this at the same time (duplicate or already used). Refresh and try again.":
