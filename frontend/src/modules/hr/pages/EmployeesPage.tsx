@@ -73,6 +73,8 @@ export const EmployeesPage: React.FC = () => {
   });
   const [users, setUsers] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
+  const [attTotal, setAttTotal] = useState(0);
+  const [attLoadingMore, setAttLoadingMore] = useState(false);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [modalOpen, setModalOpen] = useState(false);
   const [permUser, setPermUser] = useState<any>(null);
@@ -93,14 +95,34 @@ export const EmployeesPage: React.FC = () => {
   });
 
   const load = async () => {
+    const attMeta: { total?: number } = {};
     const [u, att, st] = await Promise.all([
       apiRequest<any[]>('/api/users'),
-      apiRequest<any[]>('/api/attendance'),
+      apiRequest<any[]>('/api/attendance', {}, attMeta),
       apiRequest<Record<string, string>>('/api/settings'),
     ]);
     setUsers(u);
     setAttendance(att);
+    setAttTotal(attMeta.total ?? att.length);
     setSettings(st);
+  };
+
+  // the list endpoint pages at 60 rows; the header says how many exist in total
+  const loadMoreAtt = async () => {
+    setAttLoadingMore(true);
+    try {
+      const meta: { total?: number } = {};
+      const data = await apiRequest<any[]>(`/api/attendance?offset=${attendance.length}`, {}, meta);
+      setAttendance((prev) => {
+        const seen = new Set(prev.map((a) => a.id));
+        return [...prev, ...data.filter((a) => !seen.has(a.id))];
+      });
+      if (meta.total != null) setAttTotal(meta.total);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setAttLoadingMore(false);
+    }
   };
 
   const [err, setErr] = useState('');
@@ -584,6 +606,16 @@ export const EmployeesPage: React.FC = () => {
             ))}
           </tbody>
         </table>
+        {attendance.length > 0 && (
+          <div className="flex items-center justify-between gap-3 px-4 py-3 border-t border-slate-100 text-xs text-slate-500">
+            <span>{ar ? `عرض ${formatNum(attendance.length, lang)} من ${formatNum(Math.max(attTotal, attendance.length), lang)}` : `Showing ${attendance.length} of ${Math.max(attTotal, attendance.length)}`}</span>
+            {attendance.length < attTotal && (
+              <button type="button" onClick={loadMoreAtt} disabled={attLoadingMore} className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer">
+                {attLoadingMore ? (ar ? 'جاري التحميل...' : 'Loading...') : (ar ? 'عرض المزيد' : 'Load more')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {editAtt && (

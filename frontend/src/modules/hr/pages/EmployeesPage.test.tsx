@@ -199,3 +199,39 @@ describe('EmployeesPage staff management', () => {
     expect(screen.queryByRole('button', { name: 'Clear PIN cashier' })).not.toBeInTheDocument();
   });
 });
+
+describe('EmployeesPage attendance paging', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('shows the X-Total-Count total and loads the next page on demand', async () => {
+    const user = {
+      id: 1, username: 'admin', full_name_en: 'Boss', full_name_ar: 'المدير', role: 'admin',
+      branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '',
+      permissions: { pages: ['employees'], manage_staff: true, view_staff: true },
+    };
+    const row = (id: number, name: string) => ({
+      id, user_id: id, user_name_en: name, user_name_ar: name, role: 'cashier', branch_name_en: 'Main',
+      work_date: '2026-11-27', check_in: '2026-11-27T09:00:00', check_out: '2026-11-27T17:00:00',
+      hours: 8, open: false, shift_name: 'Morning', status: 'present',
+    });
+    const attRes = (rows: any[]) => new Response(JSON.stringify(rows), { status: 200, headers: { 'content-type': 'application/json', 'X-Total-Count': '3' } });
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, staff));
+      if (url.includes('/api/branches')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+      if (url.includes('/api/attendance')) return Promise.resolve(url.includes('offset=2') ? attRes([row(3, 'Third')]) : attRes([row(1, 'First'), row(2, 'Second')]));
+      return Promise.resolve(json(200, []));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'en');
+    render(<AppProvider><EmployeesPage /></AppProvider>);
+    await waitFor(() => expect(screen.getByText('Showing 2 of 3')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(screen.getByText('Showing 3 of 3')).toBeInTheDocument());
+    expect(screen.getByText(/Third/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/api/attendance?offset=2'))).toBe(true);
+  });
+});
