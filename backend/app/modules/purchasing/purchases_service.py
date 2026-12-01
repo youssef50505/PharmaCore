@@ -63,13 +63,19 @@ def compute_payables_aging(db: Session) -> list:
         buckets = {k: Decimal("0") for k in BUCKET_KEYS}
         overdue_pos = []
         max_overdue = 0
+        # On-account money settles the oldest open PO first (FIFO), so what is still owed
+        # belongs to the newest POs: allocate the remaining balance from newest to oldest.
+        owed_by_po = {}
         remaining = bal
-        for p in pos:
+        for p in sorted(pos, key=lambda x: (x.order_date or today, x.id), reverse=True):
             po_outstanding = max(po_received_value(p) - D(p.paid_amount), Decimal("0"))
-            if po_outstanding <= Decimal("0") or remaining <= Decimal("0"):
-                continue
-            owed = min(po_outstanding, remaining)
+            owed = min(po_outstanding, remaining) if remaining > Decimal("0") else Decimal("0")
+            owed_by_po[p.id] = owed
             remaining -= owed
+        for p in pos:
+            owed = owed_by_po[p.id]
+            if owed <= Decimal("0"):
+                continue
             base = p.received_date or p.order_date or today
             due = base + timedelta(days=days)
             od = (today - due).days
