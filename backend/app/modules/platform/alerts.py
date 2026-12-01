@@ -119,34 +119,38 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
     # medicine ids (SQLite refuses more than 32,766 bound values; the scan used to fail at 100k medicines).
     rows = (
         db.query(MedicineBatch.branch_id, MedicineBatch.medicine_id, MedicineBatch.quantity, MedicineBatch.status,
-                 MedicineBatch.expiry_date, MedicineBatch.purchase_price, Medicine.min_stock, MedicineBatch.loose_units)
+                 MedicineBatch.expiry_date, MedicineBatch.purchase_price, Medicine.min_stock, MedicineBatch.loose_units,
+                 Medicine.strips_per_box, Medicine.tablets_per_strip)
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
         .filter(Medicine.is_active == True)  # noqa: E712
         .all()
     )
 
-    avail: dict[tuple[int, int], int] = {}
+    avail: dict[tuple[int, int], int] = {}  # sellable tablets, the same rule as serialize_medicine
     min_stock: dict[int, int] = {}
+    tpb_of: dict[int, int] = {}
     expired: dict[int, list] = {}
     near: dict[int, list] = {}
-    for bid_, mid_, qty, status, expiry, cost, mn, loose in rows:
+    for bid_, mid_, qty, status, expiry, cost, mn, loose, spb, tps in rows:
         key = (bid_, mid_)
         avail.setdefault(key, 0)
         min_stock[mid_] = mn
+        tpb = max(1, spb or 1) * max(1, tps or 1)
+        tpb_of[mid_] = tpb
         if status in ("disposed", "returned") or (qty <= 0 and not (loose or 0) > 0):
             continue
+        # loose tablets of an opened box are stock too, a pro-rata share of a box for the value
+        share = D(qty) + D(loose or 0) / D(tpb)
         if expiry <= today:
-            if qty > 0:
-                expired.setdefault(bid_, []).append((qty, cost))
+            expired.setdefault(bid_, []).append((share, cost))
         else:
             if status == "active":
-                # a batch with only an opened box left (qty 0, loose tablets) is still stock: count it as one box
-                avail[key] += qty if qty > 0 else 1
-            if qty > 0 and expiry <= today + timedelta(days=near_days):
-                near.setdefault(bid_, []).append((qty, cost))
+                avail[key] += qty * tpb + (loose or 0)
+            if expiry <= today + timedelta(days=near_days):
+                near.setdefault(bid_, []).append((share, cost))
 
     # names only for the medicines that are actually low (the alert lists five and counts the rest)
-    low_ids = sorted({mid for (_b, mid), q in avail.items() if q <= min_stock[mid]})
+    low_ids = sorted({mid for (_b, mid), q in avail.items() if q <= min_stock[mid] * tpb_of[mid]})
     meds: dict[int, tuple] = {}
     for i in range(0, len(low_ids), 500):
         for mid, ne, na in db.query(Medicine.id, Medicine.name_en, Medicine.name_ar).filter(Medicine.id.in_(low_ids[i:i + 500])).all():
@@ -156,7 +160,8 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
         bn_en, bn_ar = br.name_en, (br.name_ar or br.name_en)
         if want_low:
             low = sorted(
-                ((meds[mid], q) for (b2, mid), q in avail.items() if b2 == bid and q <= min_stock[mid]),
+                # the message shows whole boxes down, like available_quantity on the medicines page
+                ((meds[mid], q // tpb_of[mid]) for (b2, mid), q in avail.items() if b2 == bid and q <= min_stock[mid] * tpb_of[mid]),
                 key=lambda t: (t[1], t[0][0]),
             )
             if low:
