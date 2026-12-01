@@ -1,8 +1,12 @@
 import re
 from datetime import date, datetime
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
+
+
+def _strip_text(cls, v):
+    return v.strip() if isinstance(v, str) else v
 
 
 class LoginRequest(_Base):
@@ -29,6 +33,8 @@ class UserCreate(_Base):
     weekly_off: str = Field(default="Friday", max_length=120)
 
     _trim = field_validator("full_name_en", "full_name_ar", mode="after")(_strip_required)
+    _phone = field_validator("phone", mode="after")(_check_phone)
+    _email = field_validator("email", mode="after")(_strip_text)
 
     @field_validator("weekly_off")
     @classmethod
@@ -37,6 +43,10 @@ class UserCreate(_Base):
 
 
 CONTRACT_TYPES = ("", "permanent", "fixed_term", "probation", "part_time")
+
+
+_USER_NOT_NULLABLE = ("full_name_en", "full_name_ar", "email", "phone", "role", "salary", "shift_schedule", "weekly_off",
+                      "is_active", "contract_type", "contract_notes", "password")
 
 
 class UserUpdate(_Base):
@@ -63,6 +73,19 @@ class UserUpdate(_Base):
     @classmethod
     def _v_names(cls, v):
         return _strip_required(cls, v) if v is not None else v
+
+    _phone = field_validator("phone", mode="after")(_check_phone)
+    _email = field_validator("email", mode="after")(_strip_text)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_null_on_required(cls, data):
+        """An explicit null would be stored into a column that cannot be empty. Only these may be cleared with null."""
+        if isinstance(data, dict):
+            bad = [k for k, v in data.items() if v is None and k in _USER_NOT_NULLABLE]
+            if bad:
+                raise ValueError(f"{', '.join(sorted(bad))} cannot be null")
+        return data
 
     @field_validator("contract_type")
     @classmethod
