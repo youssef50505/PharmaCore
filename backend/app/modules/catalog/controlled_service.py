@@ -53,7 +53,7 @@ def record_dispensing(payload, db: Session, current_user: User) -> dict:
 
 
 def register(db: Session, current_user: User, medicine_id: Optional[int], branch_id: Optional[int],
-             date_from: Optional[date], date_to: Optional[date], limit: int, offset: int) -> dict:
+             date_from: Optional[date], date_to: Optional[date], limit: int, offset: int, missing_only: bool = False) -> dict:
     """Entries oldest first with the balance after each one (per medicine and branch, from the start of history)."""
     if date_from and date_to and date_from > date_to:
         raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
@@ -83,9 +83,18 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
         flt.append(inner.c.cat >= lo)
     if hi is not None:
         flt.append(inner.c.cat < hi)
-    total = db.query(func.count()).select_from(inner).filter(*flt).scalar() or 0
-    keys = (db.query(inner.c.mid, inner.c.balance_after).filter(*flt)
-            .order_by(inner.c.cat.asc(), inner.c.mid.asc()).offset(offset).limit(limit).all())
+    base = db.query(inner.c.mid, inner.c.balance_after).filter(*flt)
+    if missing_only:
+        # Sale rows that left stock with no dispensing recorded. Filtered OUTSIDE the windowed subquery: the
+        # running balance must accumulate over full history before any row is dropped.
+        disp_exists = db.query(ControlledDispensing.id).filter(
+            ControlledDispensing.sale_id == StockMovement.reference_id,
+            ControlledDispensing.medicine_id == StockMovement.medicine_id,
+        ).exists()
+        base = (base.join(StockMovement, StockMovement.id == inner.c.mid)
+                    .filter(StockMovement.reference_type == "SALE", StockMovement.quantity_change < 0, ~disp_exists))
+    total = base.count()
+    keys = (base.order_by(inner.c.cat.asc(), inner.c.mid.asc()).offset(offset).limit(limit).all())
     bal_by_id = {k: b for k, b in keys}
     mvs = {m.id: m for m in db.query(StockMovement).filter(StockMovement.id.in_(list(bal_by_id))).all()} if bal_by_id else {}
     page = [(mvs[k], int(bal_by_id[k])) for k, _ in keys if k in mvs]

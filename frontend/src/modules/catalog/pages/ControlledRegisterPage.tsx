@@ -50,6 +50,7 @@ export const ControlledRegisterPage: React.FC = () => {
     if (dFrom) qs.set('date_from', dFrom);
     if (dTo) qs.set('date_to', dTo);
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+    if (onlyMissing) qs.set('missing_only', 'true');
     (async () => {
       try {
         setLoading(true); setErr('');
@@ -63,9 +64,9 @@ export const ControlledRegisterPage: React.FC = () => {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dFrom, dTo, selectedBranchId, offset, tick]);
+  }, [dFrom, dTo, selectedBranchId, offset, tick, onlyMissing]);
 
-  const shown = onlyMissing ? rows.filter((r) => r.missing_prescription) : rows;
+  const shown = rows;
   const missingHere = rows.filter((r) => r.missing_prescription).length;
   const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
   const td = 'px-3 py-2.5 text-xs';
@@ -89,7 +90,7 @@ export const ControlledRegisterPage: React.FC = () => {
         </div>
       )}
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={6} label={pick('Loading register', 'جاري تحميل السجل')} /> : shown.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{onlyMissing ? pick('No sales without a prescription record on this page.', 'مفيش مبيعات من غير بيانات روشتة في الصفحة دي.') : pick('No controlled-drug movements in this period.', 'مفيش حركات مواد خاضعة للرقابة في الفترة دي.')}</p>
+        <p className="text-sm text-slate-500 p-6 text-center">{onlyMissing ? pick('No sales without a prescription record in this period.', 'مفيش مبيعات من غير بيانات روشتة في الفترة دي.') : pick('No controlled-drug movements in this period.', 'مفيش حركات مواد خاضعة للرقابة في الفترة دي.')}</p>
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full">

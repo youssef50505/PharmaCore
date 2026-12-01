@@ -14,12 +14,12 @@ const ENTRIES = [
   { ...base, movement_id: 3, at: '2026-11-22T12:00:00', kind: 'Sale', quantity_change: -1, balance_after: 8, prescription_no: null, patient_name: null, patient_national_id: null, prescriber_name: null, prescriber_license: null, missing_prescription: true },
 ];
 
-function setup(res: () => Response) {
+function setup(res: (url: string) => Response) {
   const calls: string[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     calls.push(url);
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
-    if (url.includes('/api/controlled/register')) return Promise.resolve(res());
+    if (url.includes('/api/controlled/register')) return Promise.resolve(res(url));
     return Promise.resolve(json(200, []));
   }));
   render(<AppProvider><ControlledRegisterPage /></AppProvider>);
@@ -42,12 +42,17 @@ describe('ControlledRegisterPage', () => {
     expect(screen.getByText(/1 sale entries on this page/)).toBeInTheDocument();
   });
 
-  it('filters to sales without a prescription record', async () => {
-    setup(() => json(200, { total: 3, entries: ENTRIES }));
+  it('filters to sales without a prescription record by asking the server, so it spans every page', async () => {
+    const calls = setup((url) =>
+      url.includes('missing_only=true')
+        ? json(200, { total: 1, entries: [ENTRIES[2]] })
+        : json(200, { total: 3, entries: ENTRIES }),
+    );
     await screen.findByText('RX-77');
     await userEvent.click(screen.getByLabelText('Only sales without a prescription record'));
+    await screen.findByText('Missing');
     expect(screen.queryByText('RX-77')).not.toBeInTheDocument();
-    expect(screen.getByText('Missing')).toBeInTheDocument();
+    expect(calls.some((c) => c.includes('missing_only=true') && c.includes('offset=0'))).toBe(true);
   });
 
   it('shows an empty state and a retry on failure', async () => {
