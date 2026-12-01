@@ -211,18 +211,21 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
         raise ApiError(400, "expense_date_future", "Expense date is in the future")
 
 
-def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exclude_id: Optional[int] = None) -> None:
+def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exclude_id: Optional[int] = None,
+                            fallback_day: Optional[date] = None) -> None:
     """Staff with the finance capability follow the same cash-out approval limit as the shift drawer.
 
     Cash above the limit (this person's cash expenses on that date plus this one) must go through the shift
     cash-out request so the owner approves it. The owner, who sees the expected cash, is never limited.
+    An edit that omits the date keeps the expense's own date, so the limit is checked against that day
+    (`fallback_day`), not today.
     """
     if payload.payment_method != "cash" or payload.category == "supplier_payment" or can_see_expected_cash(user):
         return
     limit = _cash_out_threshold(db)
     if limit <= 0:
         return
-    day = payload.expense_date or clock.today()
+    day = payload.expense_date or fallback_day or clock.today()
     q = db.query(Expense).filter(Expense.recorded_by == user.id, Expense.payment_method == "cash",
                                  Expense.category != "supplier_payment", Expense.expense_date == day)
     if exclude_id:
@@ -299,7 +302,7 @@ def _update_expense_locked(expense_id, payload, db, current_user, if_match):
     _check_expense(db, payload, keep_branch_id=exp.branch_id)
     assert_expense_day_open(db, exp.expense_date)  # the old date and the new one must both be in open months
     assert_expense_day_open(db, payload.expense_date)
-    _enforce_cash_threshold(db, payload, current_user, exclude_id=exp.id)
+    _enforce_cash_threshold(db, payload, current_user, exclude_id=exp.id, fallback_day=exp.expense_date)
     before = f"{exp.category} {exp.amount:.2f} {exp.expense_date}"
     exp.branch_id = payload.branch_id
     exp.category = payload.category
