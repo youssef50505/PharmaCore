@@ -131,3 +131,40 @@ describe('insured totals', () => {
     expect(t.walletFee).toBe(Math.round(20 * WALLET_FEE_PCT) / 100);
   });
 });
+
+describe('tax and wallet fee settings', () => {
+  const base = { invoiceDiscount: 0, redeemPoints: 0, cap: 10, paymentMethod: 'cash', amountPaid: '' };
+
+  it('adds the shop tax on the discounted net, like the server does', () => {
+    const t = computeTotals([line()], { ...base, taxRatePct: 14 });
+    expect(t.taxable).toBe(100);
+    expect(t.taxAmount).toBe(14);
+    expect(t.totalDue).toBe(114);
+    expect(t.amountDue).toBe(114);
+  });
+
+  it('rounds the tax like the server (money_round of net * pct / 100)', () => {
+    // 33.33 * 14% = 4.6662 -> 4.67
+    const t = computeTotals([line()], { ...base, invoiceDiscount: 66.67, taxRatePct: 14 });
+    expect(t.taxable).toBe(33.33);
+    expect(t.taxAmount).toBe(4.67);
+  });
+
+  it('charges tax before the wallet fee, on the customer share of the taxed total', () => {
+    const t = computeTotals([line()], { ...base, taxRatePct: 10, paymentMethod: 'wallet', insuranceShare: 55 });
+    expect(t.totalDue).toBe(110);
+    expect(t.walletFee).toBe(Math.round(55 * WALLET_FEE_PCT) / 100);
+    expect(t.amountDue).toBe(55.55);
+  });
+
+  it('honours a custom wallet fee percent from settings', () => {
+    const t = computeTotals([line()], { ...base, paymentMethod: 'wallet', walletFeePct: 2.5 });
+    expect(t.walletFee).toBe(2.5);
+  });
+
+  it('stays tax-free by default', () => {
+    const t = computeTotals([line()], base);
+    expect(t.taxAmount).toBe(0);
+    expect(t.totalDue).toBe(100);
+  });
+});

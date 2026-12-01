@@ -173,13 +173,15 @@ def cancel(db: Session, user: User, count_id: int) -> dict:
 
 
 def _items(c: StockCount) -> list:
-    return [StocktakeItemIn(batch_id=l.batch_id, physical_quantity=max(0, l.counted_quantity + l.batch.quantity - l.system_snapshot),
+    # send the raw count with its snapshot: apply_stocktake re-reads each batch FOR UPDATE and keeps any
+    # sale committed between the read here and the write there; adjusting here would bake a pre-lock read
+    return [StocktakeItemIn(batch_id=l.batch_id, physical_quantity=l.counted_quantity, expected_quantity=l.system_snapshot,
                             reason=f"Stock count #{c.id}") for l in c.lines]
 
 
-def _assess(db: Session, user: User, c: StockCount, items: list) -> dict:
-    by_batch = {l.batch_id: l.batch for l in c.lines}
-    return stocktake_approval.requires_owner(db, user, [(by_batch[i.batch_id].quantity, i.physical_quantity, by_batch[i.batch_id].purchase_price) for i in items])
+def _assess(db: Session, user: User, c: StockCount) -> dict:
+    return stocktake_approval.requires_owner(
+        db, user, [(l.batch.quantity, max(0, l.counted_quantity + l.batch.quantity - l.system_snapshot), l.batch.purchase_price) for l in c.lines])
 
 
 def _run_apply(db: Session, user: User, count_id: int, from_status: str, items: list) -> dict:
@@ -209,7 +211,7 @@ def apply(db: Session, user: User, count_id: int) -> dict:
         if not c.lines:
             raise ApiError(400, "count_empty", "Scan at least one item before applying the count.")
         items = _items(c)
-        a = _assess(db, user, c, items)
+        a = _assess(db, user, c)
         if a["needs_approval"]:
             c.status = "awaiting_approval"
             c.variance_gross_value = a["gross_value"]

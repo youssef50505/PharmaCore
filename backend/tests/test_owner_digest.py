@@ -72,11 +72,12 @@ class OwnerDigestTests(unittest.TestCase):
             batch(med("ok", 5), 50, 200)
             batch(med("expiredstock", 5), 40, -10)
             batch(med("inactive", 5, active=False), 1, 200)
+            batch(med("outofstock", 5), 0, 200)  # empty but sellable batches: out of stock is at or below the minimum
             db.commit()
         finally:
             db.close()
         after = self.c.get("/api/kpi/owner-digest", headers=self.h["admin"]).json()["low_stock_count"]
-        self.assertEqual(after - before, 1)
+        self.assertEqual(after - before, 2)
 
     def test_weekly_period_and_branch_filter(self):
         r = self.c.get("/api/kpi/owner-digest?period=weekly&branch_id=1", headers=self.h["admin"])

@@ -145,7 +145,11 @@ export class SidecarManager extends EventEmitter {
       sleepFn: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
       backoffMs: DEFAULT_BACKOFF_MS,
       maxRestarts: DEFAULT_MAX_RESTARTS,
-      healthPollAttempts: 60,
+      // A daily start on a slow pharmacy PC (spinning disk, antivirus scanning the onedir engine tree,
+      // schema check and seed in the engine's lifespan) can outlast 30 s even though nothing is wrong;
+      // the failure screen on a healthy-but-slow engine is how pharmacies lose a morning. A genuinely dead
+      // engine still fails fast: an early exit is reported as soon as it happens, not after the budget.
+      healthPollAttempts: 120,
       healthPollIntervalMs: 500,
       stopGraceMs: 3000,
       upgradeTimeoutMs: DEFAULT_UPGRADE_TIMEOUT_MS,

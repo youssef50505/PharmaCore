@@ -125,6 +125,9 @@ class RotaTests(unittest.TestCase):
         self.assertEqual(rows, [])  # admin has no slots of their own
         rows = self.c.get(f"/api/rota?user_id={self.pharm}", headers=self.h["admin"]).json()["entries"]
         self.assertTrue(all(any(w["code"] == "week_hours" for w in e["warnings"]) for e in rows))
+        w = next(w for e in rows for w in e["warnings"] if w["code"] == "week_hours")
+        self.assertIn("٧٢", w["message_ar"])  # the Arabic message carries Arabic-Indic digits
+        self.assertIn("72", w["message_en"])  # the English one stays Latin
 
     def test_copy_employee_and_day(self):
         self.add(self.cashier, 5, "09:00", "17:00")

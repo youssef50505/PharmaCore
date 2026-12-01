@@ -17,6 +17,15 @@ export function formatDate(v: string | number | Date | null | undefined, lang: L
   return withTime ? `${day} ${formatTime(d, lang)}` : day;
 }
 
+/** Clock times stored as bare "HH:MM" strings (rota slots). Same locales as formatTime; unparseable input passes through. */
+export function formatHM(v: string, lang: Lang = 'en'): string {
+  const m = /^(\d{1,2}):(\d{2})/.exec(v || '');
+  if (!m) return v || '-';
+  const d = new Date();
+  d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+  return formatTime(d, lang);
+}
+
 export function formatTime(v: string | number | Date | null | undefined, lang: Lang = 'en'): string {
   const d = toDate(v);
   return d ? d.toLocaleTimeString(loc(lang), { hour: '2-digit', minute: '2-digit' }) : '-';

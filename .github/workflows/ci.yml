@@ -77,12 +77,21 @@ jobs:
         run: |
           pip install ruff==0.17.6
           ruff check .
-      # One process for the whole suite. tests/conftest.py binds one throwaway database, resets the backup
-      # folder, the login throttle and the export limiter before every module, so files do not leak into each other.
-      # This also saves ~200 interpreter and app start-ups compared with the old one-process-per-file loop.
-      - name: Backend tests (one pytest process, isolated per module by tests/conftest.py)
+      # Two pytest processes in parallel on the same runner, each on its own throwaway database
+      # (tests/conftest.py isolates per module, so interleaved halves of the suite do not interfere).
+      # One job per Python version keeps the required check names stable; the in-runner split roughly
+      # halves the wall time at zero extra runner minutes.
+      - name: Backend tests (two parallel half-suites, isolated per module by tests/conftest.py)
         working-directory: backend
-        run: python -m pytest tests -q --durations=10
+        run: |
+          set -e
+          ls tests/test_*.py | sort | awk 'NR%2==1' > /tmp/shard_a.txt
+          ls tests/test_*.py | sort | awk 'NR%2==0' > /tmp/shard_b.txt
+          python -m pytest $(cat /tmp/shard_a.txt) -q --durations=10 > /tmp/shard_a.log 2>&1 & pa=$!
+          python -m pytest $(cat /tmp/shard_b.txt) -q --durations=10 > /tmp/shard_b.log 2>&1 & pb=$!
+          rc=0; wait $pa || rc=1; wait $pb || rc=1
+          cat /tmp/shard_a.log; cat /tmp/shard_b.log
+          exit $rc
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -178,7 +187,12 @@ jobs:
         env:
           PHARMACORE_E2E_NO_SANDBOX: "1"
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgbm1 libasound2t64 libgtk-3-0t64 libnss3
+          for attempt in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgbm1 libasound2t64 libgtk-3-0t64 libnss3; then break; fi
+            echo "apt attempt $attempt failed; retrying in 20s"
+            sleep 20
+          done
+          sudo apt-get install -y -qq xvfb libgbm1 libasound2t64 libgtk-3-0t64 libnss3
           xvfb-run -a node e2e/resilience.spec.mjs
       - name: Full 20-screen Electron e2e (xvfb)
         working-directory: desktop
@@ -204,8 +218,24 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
-      - run: npx playwright install --with-deps chromium
+      # The browser binary (~180 MB) survives across runs; only a cache miss pays the download.
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+      # apt flakes on the Ubuntu archive ("Could not wait for server fd") take this step down;
+      # retry like the compose build does.
+      - name: Install Playwright browsers (retry on apt flakes)
         working-directory: frontend
+        run: |
+          for attempt in 1 2 3; do
+            if npx playwright install --with-deps chromium; then exit 0; fi
+            echo "playwright install attempt $attempt failed; retrying in 20s"
+            sleep 20
+          done
+          echo "playwright install failed after 3 attempts"
+          exit 1
       # The visual baselines are the pages as seeded. Run the screenshots first, on a fresh demo
       # database, so the specs that sell, refund and correct things cannot change what they show.
       - name: Visual screenshots (fresh demo database)
@@ -251,58 +281,75 @@ jobs:
             backend/requirements-dev.txt
       # This job runs pytest, so it needs the test dependencies too (pytest is not in requirements.txt).
       - run: pip install -r backend/requirements-dev.txt
-      - name: Create scratch database for the test suite
-        run: PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -c "CREATE DATABASE pharmacore_suite"
-      - name: Full backend suite on PostgreSQL (PHARMACORE_TEST_PG)
-        working-directory: backend
-        env:
-          PHARMACORE_TEST_PG: postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite
-        run: python -m pytest tests -q
-      - name: Alembic upgrade head on PostgreSQL (fresh database, then a populated one with a bad row)
-        working-directory: backend
-        env:
-          PGPASSWORD: pharmacore
-        run: |
-          set -e
-          psql() { command psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 "$@"; }
-          psql -d postgres -c "CREATE DATABASE mig_fresh" -c "CREATE DATABASE mig_old"
-          DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_fresh python -m alembic upgrade head
-          # existing-style: stop one step before the value checks, plant a bad row, the upgrade must refuse and change nothing
-          export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_old
-          python -m alembic upgrade 0022_payroll_snapshots
-          # the baseline revision builds tables from the current models, so remove the check to mimic an old database
-          psql -d mig_old -c "ALTER TABLE customers DROP CONSTRAINT ck_customers_debt_non_negative"
-          psql -d mig_old -c "INSERT INTO customers (name_en, phone, debt_balance) VALUES ('bad', '01000000000', -5)"
-          if python -m alembic upgrade head > /tmp/mig.log 2>&1; then echo "upgrade should have refused"; exit 1; fi
-          grep -q "stopped and changed nothing" /tmp/mig.log
-          test "$(psql -d mig_old -tAc "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_customers_debt_non_negative'")" = "0"
-          psql -d mig_old -c "DELETE FROM customers WHERE name_en = 'bad'"
-          python -m alembic upgrade head
-          test "$(psql -d mig_old -tAc "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_customers_debt_non_negative'")" = "1"
-          # v2.0.1 upgrade drill: a database stamped at the v2.0.1 head (0023) with real rows upgrades cleanly
-          psql -d postgres -c "CREATE DATABASE mig_v201"
-          export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_v201
-          python -m alembic upgrade 0023_value_check_constraints
-          psql -d mig_v201 -c "INSERT INTO customers (name_en, phone, debt_balance) VALUES ('v201', '01000000001', 12.5)"
-          python -m alembic upgrade head
-          test "$(psql -d mig_v201 -tAc "SELECT count(*) FROM customers WHERE name_en = 'v201' AND debt_balance = 12.5")" = "1"
-      - name: Start the API on PostgreSQL and run the smoke script
-        working-directory: backend
-        env:
-          DATABASE_URL: postgresql://postgres:pharmacore@127.0.0.1:5432/pharmacore
-          PHARMACORE_SECRET_KEY: ci-only-secret-key-not-for-production
-          PHARMACORE_DEMO_DATA: "1"
-        run: |
-          set -e
-          python -m uvicorn app.main:app --port 8001 > /tmp/api.log 2>&1 &
-          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:8001/api/health && break; sleep 1; done
-          python scripts/pg_smoke.py http://127.0.0.1:8001 || { cat /tmp/api.log; exit 1; }
-      - name: POS load test on PostgreSQL (concurrent terminals, oversell and idempotency gates)
+      - name: Create scratch databases for the test suite (one per parallel shard)
+        run: PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -c "CREATE DATABASE pharmacore_suite_a" -c "CREATE DATABASE pharmacore_suite_b" -c "CREATE DATABASE pharmacore_suite_c"
+      # Five concurrent streams in one job: three interleaved thirds of the suite (one scratch database
+      # each), the alembic drill on its own mig_* databases, and the API smoke + POS soak against the
+      # service's `pharmacore` database. Nothing shares a database or a port, so the streams cannot
+      # interfere; the job's wall time is the slowest stream, not their sum. Coverage is unchanged:
+      # the union of the shards is the whole suite on PostgreSQL.
+      - name: Suite shards, migration drill, API smoke and POS soak (concurrent streams)
         working-directory: backend
         run: |
           set -e
-          for i in $(seq 1 10); do curl -fsS http://127.0.0.1:8001/api/health >/dev/null 2>&1 && break; sleep 1; done
-          python ../deploy/loadtest/pos_load_test.py --base-url http://127.0.0.1:8001 --terminals 10 --soak-minutes 2 || { tail -80 /tmp/api.log; exit 1; }
+          # PGPASSWORD stays out of the step env on purpose: the suite asserts a passwordless
+          # connection leaves the environment untouched (tests/test_backup_pg_password.py).
+          psql() { PGPASSWORD=pharmacore command psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 "$@"; }
+
+          ls tests/test_*.py | sort | awk 'NR%3==1' > /tmp/pg_shard_a.txt
+          ls tests/test_*.py | sort | awk 'NR%3==2' > /tmp/pg_shard_b.txt
+          ls tests/test_*.py | sort | awk 'NR%3==0' > /tmp/pg_shard_c.txt
+          PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_a \
+            python -m pytest $(cat /tmp/pg_shard_a.txt) -q > /tmp/pg_shard_a.log 2>&1 & pa=$!
+          PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_b \
+            python -m pytest $(cat /tmp/pg_shard_b.txt) -q > /tmp/pg_shard_b.log 2>&1 & pb=$!
+          PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_c \
+            python -m pytest $(cat /tmp/pg_shard_c.txt) -q > /tmp/pg_shard_c.log 2>&1 & pc=$!
+
+          ( # alembic drill: fresh database, then a populated one with a bad row
+            set -e
+            psql -d postgres -c "CREATE DATABASE mig_fresh" -c "CREATE DATABASE mig_old"
+            DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_fresh python -m alembic upgrade head
+            # existing-style: stop one step before the value checks, plant a bad row, the upgrade must refuse and change nothing
+            export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_old
+            python -m alembic upgrade 0022_payroll_snapshots
+            # the baseline revision builds tables from the current models, so remove the check to mimic an old database
+            psql -d mig_old -c "ALTER TABLE customers DROP CONSTRAINT ck_customers_debt_non_negative"
+            psql -d mig_old -c "INSERT INTO customers (name_en, phone, debt_balance) VALUES ('bad', '01000000000', -5)"
+            if python -m alembic upgrade head > /tmp/mig.log 2>&1; then echo "upgrade should have refused"; exit 1; fi
+            grep -q "stopped and changed nothing" /tmp/mig.log
+            test "$(psql -d mig_old -tAc "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_customers_debt_non_negative'")" = "0"
+            psql -d mig_old -c "DELETE FROM customers WHERE name_en = 'bad'"
+            python -m alembic upgrade head
+            test "$(psql -d mig_old -tAc "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_customers_debt_non_negative'")" = "1"
+            # v2.0.1 upgrade drill: a database stamped at the v2.0.1 head (0023) with real rows upgrades cleanly
+            psql -d postgres -c "CREATE DATABASE mig_v201"
+            export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_v201
+            python -m alembic upgrade 0023_value_check_constraints
+            psql -d mig_v201 -c "INSERT INTO customers (name_en, phone, debt_balance) VALUES ('v201', '01000000001', 12.5)"
+            python -m alembic upgrade head
+            test "$(psql -d mig_v201 -tAc "SELECT count(*) FROM customers WHERE name_en = 'v201' AND debt_balance = 12.5")" = "1"
+          ) > /tmp/pg_drill.log 2>&1 & pd=$!
+
+          ( # API smoke on PostgreSQL, then the POS load test (concurrent terminals, oversell and idempotency gates)
+            set -e
+            export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/pharmacore
+            export PHARMACORE_SECRET_KEY=ci-only-secret-key-not-for-production
+            export PHARMACORE_DEMO_DATA=1
+            python -m uvicorn app.main:app --port 8001 > /tmp/api.log 2>&1 &
+            api_pid=$!
+            for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8001/api/health >/dev/null 2>&1 && break; sleep 1; done
+            python scripts/pg_smoke.py http://127.0.0.1:8001 || { cat /tmp/api.log; exit 1; }
+            python ../deploy/loadtest/pos_load_test.py --base-url http://127.0.0.1:8001 --terminals 10 --soak-minutes 2 || { tail -80 /tmp/api.log; exit 1; }
+            kill $api_pid 2>/dev/null || true
+          ) > /tmp/pg_smoke.log 2>&1 & pm=$!
+
+          rc=0
+          wait $pa || rc=1; wait $pb || rc=1; wait $pc || rc=1; wait $pd || rc=1; wait $pm || rc=1
+          for f in /tmp/pg_shard_a.log /tmp/pg_shard_b.log /tmp/pg_shard_c.log /tmp/pg_drill.log /tmp/pg_smoke.log; do
+            echo "===== $f"; cat "$f"
+          done
+          exit $rc
 
   compose-smoke:
     # Builds the production-style stack (docker-compose.yml) and runs deploy/smoke.sh against it.
