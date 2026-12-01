@@ -71,3 +71,27 @@ class StockLedgerReportTests(_Base):
         self.assertEqual(res["totals"]["closing"], res["rows"][0]["closing"])
         self.assertEqual(self.call("cashier", "GET", "/api/inventory/stock-ledger").status_code, 403)
         self.assertEqual(self.call("admin", "GET", "/api/inventory/stock-ledger?date_from=2026-13-01").status_code, 422)
+
+    def test_long_medicine_list_pages_in_name_order_with_full_totals(self):
+        """More than 500 medicines with movements take the no-IN-list path: same order, paging, search and totals."""
+        today = clock.today()
+        when = datetime.combine(today.replace(day=1), datetime.min.time()) + timedelta(hours=8)
+        db = SessionLocal()
+        try:
+            for i in range(520):
+                m = Medicine(name_en=f"SLBulk{i:04d}", name_ar="دواء", barcode=f"SLB{i:04d}", category="x", dosage_form="Tablet",
+                             purchase_price=2, selling_price=5, min_stock=1)
+                db.add(m)
+                db.flush()
+                db.add(StockMovement(medicine_id=m.id, branch_id=self.branch_id, movement_type="purchase", quantity_change=2, created_at=when))
+            db.commit()
+        finally:
+            db.close()
+        first = self.call("admin", "GET", f"/api/inventory/stock-ledger?q=SLBulk&branch_id={self.branch_id}&limit=3&offset=0").json()
+        self.assertEqual(first["total"], 520)
+        self.assertEqual([r["medicine_name_en"] for r in first["rows"]], ["SLBulk0000", "SLBulk0001", "SLBulk0002"])
+        self.assertEqual(first["totals"]["received"], 1040)
+        last = self.call("admin", "GET", f"/api/inventory/stock-ledger?q=SLBulk&branch_id={self.branch_id}&limit=3&offset=518").json()
+        self.assertEqual([r["medicine_name_en"] for r in last["rows"]], ["SLBulk0518", "SLBulk0519"])
+        one = self.call("admin", "GET", f"/api/inventory/stock-ledger?q=SLB0007&branch_id={self.branch_id}").json()
+        self.assertEqual((one["total"], one["rows"][0]["medicine_name_en"]), (1, "SLBulk0007"))
