@@ -10,7 +10,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Callable, Optional
 
 from app.core.errors import ApiError
-from sqlalchemy import func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
@@ -387,30 +387,38 @@ def _inventory_sheet(req: ExportRequest) -> Sheet:
 
 def _low_stock_sheet(req: ExportRequest) -> Sheet:
     # Sellable quantity per medicine decided in SQL (same rule as serialize_medicine and the medicines list:
-    # active, unexpired batches with units left), so the export no longer loads every medicine and batch row.
+    # active, unexpired batches, whole tablets on both sides so the loose tablets of opened boxes count and
+    # no float division can flip a boundary), so the export no longer loads every medicine and batch row.
+    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
+        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
     sellable = req.db.query(
         MedicineBatch.medicine_id.label("mid"),
-        func.coalesce(func.sum(MedicineBatch.quantity), 0).label("qty"),
+        func.coalesce(func.sum(MedicineBatch.quantity * tpb + MedicineBatch.loose_units), 0).label("tablets"),
+    ).join(
+        Medicine, Medicine.id == MedicineBatch.medicine_id
     ).filter(
         MedicineBatch.status == "active",
-        MedicineBatch.quantity > 0,
+        or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
         MedicineBatch.expiry_date > req.today,
     )
     if req.branch_id:
         sellable = sellable.filter(MedicineBatch.branch_id == req.branch_id)
     sellable = sellable.group_by(MedicineBatch.medicine_id).subquery()
     meds = (
-        req.db.query(Medicine, func.coalesce(sellable.c.qty, 0))
+        req.db.query(Medicine, func.coalesce(sellable.c.tablets, 0))
         .outerjoin(sellable, sellable.c.mid == Medicine.id)
         .filter(Medicine.is_active == True)  # noqa: E712
-        .filter(func.coalesce(sellable.c.qty, 0) <= Medicine.min_stock)
+        .filter(func.coalesce(sellable.c.tablets, 0) <= Medicine.min_stock * tpb)
         .order_by(Medicine.name_en.asc(), Medicine.id.asc())
         .all()
     )
     headers = ["Barcode", "Medicine", "Category", "Available Qty", "Min Stock", "Purchase Price"]
     rows = [
-        [m.barcode, req.name(m), req.medicine_category(m.category), str(available), str(m.min_stock), f"{m.purchase_price:.2f}"]
-        for m, available in meds
+        # the SQL compares whole tablets; the column shows box-equivalents (whole boxes down) as before
+        [m.barcode, req.name(m), req.medicine_category(m.category),
+         str(int(tablets or 0) // (max(1, m.strips_per_box or 1) * max(1, m.tablets_per_strip or 1))),
+         str(m.min_stock), f"{m.purchase_price:.2f}"]
+        for m, tablets in meds
     ]
     if not can_see_profit(req.user):
         return Sheet(headers[:5], [r[:5] for r in rows], text_cols=[0])
