@@ -2,6 +2,7 @@
 (argv is readable by every process on the host via ps / /proc)."""
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,8 +19,13 @@ SECRET = "s3cr3t/pa:ss@word"
 class PgPasswordTests(unittest.TestCase):
     def _run(self, fn, *a):
         fake = mock.Mock(url=make_url("postgresql+psycopg2://u:" + "s3cr3t%2Fpa%3Ass%40word" + "@db:5432/x"))
+        def fake_run(cmd, **kw):
+            if "--file" in cmd:  # pg_dump writes its side file, which is then moved into place
+                Path(cmd[cmd.index("--file") + 1]).write_bytes(b"PGDMP")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
         with mock.patch.object(backups, "engine", fake), \
-             mock.patch.object(backups.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+             mock.patch.object(backups.subprocess, "run", side_effect=fake_run) as run:
             fn(*a)
         return run.call_args
 
@@ -30,7 +36,7 @@ class PgPasswordTests(unittest.TestCase):
         self.assertIn("postgresql://u@db:5432/x", cmd)
 
     def test_dump_keeps_password_off_argv(self):
-        self._check(self._run(backups.pg_dump_to, Path("/tmp/x.dump")))
+        self._check(self._run(backups.pg_dump_to, Path(tempfile.mkdtemp()) / "x.dump"))
 
     def test_restore_keeps_password_off_argv(self):
         self._check(self._run(backups.pg_restore_from, Path("/tmp/x.dump")))
