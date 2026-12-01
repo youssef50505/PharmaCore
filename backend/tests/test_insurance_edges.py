@@ -120,6 +120,39 @@ class InsuranceEdgeTests(unittest.TestCase):
         st = self.c.get(f"/api/insurance/companies/{co}/statement", headers=self.h).json()
         self.assertEqual(st["totals"]["outstanding"], 0)
 
+    def test_a_retried_settlement_with_the_same_key_is_recorded_once(self):
+        co, cu, pol = self.setup_policy(100)
+        a = self.sell(cu, pol, amount_paid=0)
+        b = self.sell(cu, pol, amount_paid=0)
+        each = a["insurance"]["company_share"]
+        hdr = {**self.h, "Idempotency-Key": f"settle-{co}-1"}
+        first = self.c.post(f"/api/insurance/companies/{co}/settlements", headers=hdr, json={"amount": each, "reference": "TRX"})
+        again = self.c.post(f"/api/insurance/companies/{co}/settlements", headers=hdr, json={"amount": each, "reference": "TRX"})
+        self.assertEqual((first.status_code, again.status_code), (200, 200), again.text)
+        self.assertEqual(again.headers.get("Idempotent-Replayed"), "true")
+        self.assertEqual(again.json()["id"], first.json()["id"])
+        st = self.c.get(f"/api/insurance/companies/{co}/statement", headers=self.h).json()
+        self.assertEqual(len(st["settlements"]), 1)
+        self.assertAlmostEqual(st["totals"]["settled"], each, places=2)
+        self.assertAlmostEqual(st["totals"]["outstanding"], b["insurance"]["company_share"], places=2)
+        other = self.c.post(f"/api/insurance/companies/{co}/settlements", headers=hdr, json={"amount": each + 1})
+        self.assertEqual(other.status_code, 422)
+        self.assertEqual(other.json()["code"], "idempotency_key_reused")
+
+    def test_an_amount_that_rounds_to_zero_or_an_unknown_method_is_refused(self):
+        co, cu, pol = self.setup_policy(100)
+        self.sell(cu, pol, amount_paid=0)
+        tiny = self.c.post(f"/api/insurance/companies/{co}/settlements", headers=self.h, json={"amount": 0.004})
+        self.assertEqual(tiny.status_code, 400, tiny.text)
+        self.assertEqual(tiny.json()["code"], "settlement_amount_invalid")
+        odd = self.c.post(f"/api/insurance/companies/{co}/settlements", headers=self.h, json={"amount": 1, "method": "barter"})
+        self.assertEqual(odd.status_code, 400, odd.text)
+        self.assertEqual(odd.json()["code"], "settlement_method_invalid")
+        st = self.c.get(f"/api/insurance/companies/{co}/statement", headers=self.h).json()
+        self.assertEqual(st["settlements"], [])
+        for m in ("cash", "bank", "cheque"):
+            self.assertEqual(self.c.post(f"/api/insurance/companies/{co}/settlements", headers=self.h, json={"amount": 1, "method": m}).status_code, 200, m)
+
     def test_concurrent_debt_payments_never_take_more_than_the_debt(self):
         cu = self.c.post("/api/customers", headers=self.h, json={"name_en": "Debtor", "phone": "01599990000", "address": "12 Nile Street"}).json()["id"]
         sale = self.c.post("/api/sales", headers=self.h, json={"branch_id": 1, "customer_id": cu, "payment_method": "credit", "amount_paid": 0,

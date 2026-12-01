@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { formatDate } from '@/shared/i18n/i18n';
 
 interface Line { date: string | null; type: 'sale' | 'return' | 'refund' | 'payment'; reference: string; description: string; debit: number; credit: number; balance: number }
 interface Statement { opening_balance: number; lines: Line[]; closing_balance: number; current_debt_balance: number; unreconciled: number }
@@ -11,7 +12,7 @@ const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? 
 
 /** A customer's debt account: the statement, and taking a payment against the debt. */
 export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: string; name_ar?: string }; onClose: () => void; onChanged?: () => void }> = ({ customer, onClose, onChanged }) => {
-  const { user, pick, money, selectedBranchId, notify } = useApp();
+  const { user, pick, money, selectedBranchId, notify, lang } = useApp();
   const guard = useSubmitGuard();
   const [st, setSt] = useState<Statement | null>(null);
   const [tick, setTick] = useState(0);
@@ -75,7 +76,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
                 <tbody className="divide-y divide-slate-100">
                   {st.lines.map((l, i) => (
                     <tr key={i}>
-                      <td className={`${td} whitespace-nowrap`}>{l.date ? l.date.slice(0, 10) : ''}</td>
+                      <td className={`${td} whitespace-nowrap`}>{l.date ? formatDate(l.date, lang) : ''}</td>
                       <td className="px-2 py-2 text-xs">{typeLabel(l.type)}</td>
                       <td className={`${td} font-mono`}>{l.reference}</td>
                       <td className={td}>{l.debit ? money(l.debit) : ''}</td>

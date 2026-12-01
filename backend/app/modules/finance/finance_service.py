@@ -17,7 +17,10 @@ from app.shared.dedupe import pg_serialize, window_start
 from app.models import (
     Branch,
     CashOutRequest,
+    ClaimSettlement,
     Customer,
+    CustomerPayment,
+    DeliveryRemittance,
     Expense,
     PurchaseOrder,
     Shift,
@@ -33,6 +36,30 @@ from app.shared.services import D, money_float, money_round
 
 EXPENSE_CATEGORIES = {"rent", "utilities", "salaries", "maintenance", "marketing", "other", "purchase", "backup"}
 EXPENSE_PAYMENT_METHODS = {"cash", "bank_transfer", "instapay", "card", "wallet"}
+
+
+def _cash_received(db: Session, effects: list, since: datetime, until: datetime, branch_id: Optional[int]) -> Decimal:
+    """Money that actually came in (cash and bank), the same split the ledger journal uses: an invoice brings in its
+    total minus the customer's debt, the insurer's share and what the driver still holds at the door; refunds give
+    back the same part. Driver remittances, customer debt payments and company settlements are money in too."""
+    zero = Decimal("0")
+    total = zero
+    for r in effects:
+        paid = r["total"] - D(r.get("debt") or 0) - D(r.get("insured") or 0)
+        if r["sign"] > 0:
+            total += paid - D(r.get("door") or 0)
+        else:
+            total -= paid - D(r.get("door_out") or 0)
+    rem = db.query(func.coalesce(func.sum(DeliveryRemittance.amount), 0.0)).filter(DeliveryRemittance.created_at >= since, DeliveryRemittance.created_at < until)
+    pay = db.query(func.coalesce(func.sum(CustomerPayment.amount), 0.0)).filter(CustomerPayment.created_at >= since, CustomerPayment.created_at < until)
+    if branch_id:
+        rem = rem.filter(DeliveryRemittance.branch_id == branch_id)
+        pay = pay.filter(CustomerPayment.branch_id == branch_id)
+    total += D(str(rem.scalar() or 0)) + D(str(pay.scalar() or 0))
+    if not branch_id:  # a company settlement carries no branch (same rule as the ledger)
+        stl = db.query(func.coalesce(func.sum(ClaimSettlement.amount), 0.0)).filter(ClaimSettlement.created_at >= since, ClaimSettlement.created_at < until)
+        total += D(str(stl.scalar() or 0))
+    return total
 
 
 def finance_summary(db: Session, current_user: User, branch_id: Optional[int], days: int,
@@ -60,7 +87,7 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
     salaries_recorded = sum((D(e.amount) for e in expenses if e.category == "salaries"), Decimal("0"))
     supplier_payments_out = sum((D(p.amount) for p in pay_q.all()), Decimal("0"))
     # Cash view: what actually came in (tax included, refunds paid back) and went out in the period.
-    cash_in = sum((r["sign"] * r["total"] for r in effects if r["payment_method"] != "credit"), Decimal("0"))
+    cash_in = _cash_received(db, effects, since, until, branch_id)
     cash_net = cash_in - operating_expenses - supplier_payments_out
 
     users_q = db.query(User).filter(User.is_active == True)  # noqa: E712

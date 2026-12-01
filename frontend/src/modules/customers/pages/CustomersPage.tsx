@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Search, Plus, Award, Shield, Calendar, History, X, MapPin } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDate } from '@/shared/i18n/i18n';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { CustomerAccountModal } from '@/modules/customers/components/CustomerAccountModal';
@@ -70,6 +70,8 @@ export const CustomersPage: React.FC = () => {
     });
   };
 
+  const methodLabel = (m: string) => ({ cash: pick('Cash', 'كاش'), card: pick('Card', 'كارت'), instapay: pick('InstaPay', 'إنستا باي'), wallet: pick('Wallet', 'محفظة') } as Record<string, string>)[m] || m;
+
   const openHistory = async (c: any) => {
     setHistoryCust(c);
     setPurchases([]);
@@ -127,7 +129,7 @@ export const CustomersPage: React.FC = () => {
                 </div>
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold whitespace-nowrap shrink-0">
                   <Award className="w-3.5 h-3.5" />
-                  {c.loyalty_points} {lang === 'ar' ? 'نقطة' : 'pts'}
+                  {formatNum(c.loyalty_points, lang)} {lang === 'ar' ? 'نقطة' : 'pts'}
                 </span>
               </div>
               <div className="mt-2 flex items-start gap-1.5 text-xs font-semibold text-slate-700" dir="auto">
@@ -150,14 +152,14 @@ export const CustomersPage: React.FC = () => {
               </div>
               <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 text-xs font-semibold">
                 <Calendar className="w-3.5 h-3.5" />
-                {lang === 'ar' ? `موعد إعادة الصرف: ${na(c.next_refill_date)}` : `Next Refill: ${na(c.next_refill_date)}`}
+                {lang === 'ar' ? `موعد إعادة الصرف: ${na(c.next_refill_date && formatDate(c.next_refill_date, lang))}` : `Next Refill: ${na(c.next_refill_date && formatDate(c.next_refill_date, lang))}`}
               </div>
             </div>
 
             <div className="pt-3 border-t border-slate-100 space-y-2 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
                 <div className="text-slate-400 whitespace-nowrap">
-                  {c.total_orders} {lang === 'ar' ? 'فاتورة' : 'orders'} • <bdi dir="ltr">{money(c.total_spent)}</bdi>
+                  {formatNum(c.total_orders, lang)} {lang === 'ar' ? 'فاتورة' : 'orders'} • <bdi dir="ltr">{money(c.total_spent)}</bdi>
                 </div>
                 {c.debt_balance > 0 && (
                   <div className="text-rose-600 font-bold whitespace-nowrap">
@@ -206,9 +208,9 @@ export const CustomersPage: React.FC = () => {
               <button onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-              <input required dir="auto" placeholder="اسم العميل (بالعربي) *" value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required dir="auto" placeholder={pick('Customer name (Arabic or English) *', 'اسم العميل (بالعربي) *')} value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required placeholder={pick('Phone Number *', 'رقم الموبايل *')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input required dir="auto" placeholder="العنوان بالتفصيل (الشارع، المنطقة، المدينة) *" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="sm:col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
+              <input required dir="auto" placeholder={pick('Full address (street, area, city) *', 'العنوان بالتفصيل (الشارع، المنطقة، المدينة) *')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="sm:col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
               <input placeholder={pick('Email', 'البريد الإلكتروني')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder={pick('Allergies (e.g. Penicillin)', 'الحساسية (مثال: بنسلين)')} value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder={pick('Chronic Conditions', 'الأمراض المزمنة')} value={form.chronic_conditions} onChange={(e) => setForm({ ...form, chronic_conditions: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
@@ -242,11 +244,11 @@ export const CustomersPage: React.FC = () => {
                     <span className="font-mono text-teal-700">{p.invoice_number}</span>
                     <span>{money(p.total_amount)}</span>
                   </div>
-                  <div className="text-slate-400 mt-0.5">{formatDate(p.created_at, lang, true)} • {p.payment_method.toUpperCase()}</div>
+                  <div className="text-slate-400 mt-0.5">{formatDate(p.created_at, lang, true)} • {methodLabel(p.payment_method)}</div>
                   <div className="mt-2 space-y-1">
                     {p.items.map((it: any, i: number) => (
                       <div key={i} className="flex justify-between text-slate-600">
-                        <span>{pick(it.name_en, it.name_ar)} × {it.quantity}</span>
+                        <span>{pick(it.name_en, it.name_ar)} × {formatNum(it.quantity, lang)}</span>
                         <span>{money(it.line_total)}</span>
                       </div>
                     ))}

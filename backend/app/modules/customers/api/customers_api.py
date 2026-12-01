@@ -6,6 +6,7 @@ from app.shared.pagination import MAX_LIMIT
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.errors import ApiError
 from app.core.security import get_current_user
 from app.models import User
 from app.modules.customers import account_service, customers_service as svc
@@ -78,12 +79,14 @@ def customer_statement(
 
 @router.get("/api/drivers")
 def list_drivers(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    if current_user.role == "delivery":  # a driver has his own queue; the other drivers' names and phones are not his to read
+        raise ApiError(403, "role_forbidden", "Permission denied.")
     return svc.list_drivers(db)
 
 
 @router.post("/api/drivers/sync")
 def sync_drivers(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return svc.sync_drivers(db)
+    return svc.sync_drivers(db, current_user)
 
 
 @router.post("/api/drivers")

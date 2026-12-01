@@ -45,6 +45,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_posedge_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'posedge.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import clock  # noqa: E402
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
@@ -119,7 +121,7 @@ class PosEdgeCaseTests(unittest.TestCase):
         body.update(over)
         return self.c.post("/api/sales", headers=headers or self.h, json=body)
 
-    FUTURE = date.today() + timedelta(days=200)
+    FUTURE = clock.today() + timedelta(days=200)
 
     def test_e01_empty_cart(self):
         before = self.sales_count()
@@ -145,7 +147,7 @@ class PosEdgeCaseTests(unittest.TestCase):
         self.assertEqual(self.stock(m), 3)
 
     def test_e04_e05_e06_expiry_boundary(self):
-        today = date.today()
+        today = clock.today()
         for exp, ok in ((today - timedelta(days=1), False), (today, False), (today + timedelta(days=1), True)):
             m = self.make_med([(5, exp, "active")])
             r = self.sell(m, 1)
@@ -311,7 +313,7 @@ class PosEdgeCaseTests(unittest.TestCase):
         finally:
             db.close()
         # expiring today is already not sellable, so it cannot go back to the shelf
-        r = post(batch_number="NEW-1", expiry_date=str(date.today()))
+        r = post(batch_number="NEW-1", expiry_date=str(clock.today()))
         self.assertEqual(r.status_code, 400, r.text)
         self.assertEqual(r.json()["code"], "batch_expired")
         self.assertEqual(self.stock(m), 6)
