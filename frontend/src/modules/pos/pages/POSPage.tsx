@@ -448,6 +448,51 @@ export const POSPage: React.FC = () => {
     custRef.current?.blur();
   };
 
+  // Repeat a chronic customer's last purchase: load the newest history invoice into the cart at today's prices/stock.
+  // Box-unit lines map to whole boxes; tablet-unit lines decompose to boxes/strips/tabs. Lines that no longer map to
+  // sellable stock in this branch (unknown medicine, nothing non-expired, tablet unit without a strip price) are skipped
+  // and named in a notice, never silently added.
+  const repeatLastPurchase = async () => {
+    if (!customerId) return;
+    try {
+      const purchases = await apiRequest<any[]>(`/api/customers/${customerId}/purchases`);
+      const last = (purchases || []).find((p: any) => p.status === 'completed' && (p.items || []).length > 0);
+      if (!last) { notify(L('مفيش مشتريات سابقة للعميل ده', 'No previous purchases for this customer'), 'error'); return; }
+      const skipped: string[] = [];
+      // Eager update (not a functional setCart): the skip notice below must know what actually landed.
+      {
+        let next = [...cart];
+        for (const it of last.items as any[]) {
+          const qty = Math.max(1, Math.floor(Number(it.quantity) || 0));
+          const name = (lang === 'ar' ? it.name_ar || it.name_en : it.name_en || it.name_ar) || `#${it.medicine_id}`;
+          const med = medicines.find((m) => m.id === it.medicine_id);
+          if (!med || (med.available_quantity <= 0 && (med.available_tablets || 0) <= 0)) { skipped.push(name); continue; }
+          const tps = Math.max(1, med.tablets_per_strip || 1);
+          const spb = Math.max(1, med.strips_per_box || 1);
+          let boxes = 0; let strips = 0; let tabs = 0;
+          if (it.unit === 'tablet') {
+            if (!stripsOk(med)) { skipped.push(name); continue; }
+            boxes = Math.floor(qty / (tps * spb));
+            strips = Math.floor((qty % (tps * spb)) / tps);
+            tabs = qty % tps;
+            if (boxes + strips + tabs === 0) tabs = qty;
+          } else {
+            boxes = qty;
+          }
+          const existing = next.find((l) => l.medicine.id === med.id);
+          const nl: CartLine = existing
+            ? { ...existing, boxes: existing.boxes + boxes, strips: existing.strips + strips, tabs: existing.tabs + tabs }
+            : { lid: newLid(), medicine: med, boxes, strips, tabs, discount: 0 };
+          if (overStock(nl)) { skipped.push(name); continue; }
+          next = existing ? next.map((l) => (l.lid === existing.lid ? nl : l)) : [...next, nl];
+        }
+        setCart(next);
+      }
+      if (skipped.length) notify(L(`اتضافت الفاتورة، واتخطّى: ${skipped.join('، ')}`, `Invoice loaded; skipped: ${skipped.join(', ')}`), 'error');
+      else notify(L('اتضافت آخر فاتورة للسلة', 'Last purchase added to the cart'));
+    } catch (e: any) { notify(e.message, 'error'); }
+  };
+
   const [insertAt, setInsertAt] = useState<number | null>(null);
   const insertBelow = (idx?: number) => {
     const i = idx !== undefined ? idx : selRow >= 0 && selRow < cart.length ? selRow : cart.length - 1;
@@ -837,7 +882,10 @@ export const POSPage: React.FC = () => {
                 className="w-full sm:w-56 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
               />
               {selectedCustomer && (
-                <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setCustomerId(''); setCustQuery(''); setRedeemPoints(0); setAddr(''); }} className="absolute end-1.5 top-1 text-slate-400 hover:text-rose-600 cursor-pointer text-xs">✕</button>
+                <>
+                  <button data-testid="repeat-last" title={L('كرر آخر شراء', 'Repeat last purchase')} onMouseDown={(e) => e.preventDefault()} onClick={repeatLastPurchase} className="absolute end-6 top-0.5 px-1 text-teal-600 hover:text-teal-800 cursor-pointer text-sm font-bold">↻</button>
+                  <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setCustomerId(''); setCustQuery(''); setRedeemPoints(0); setAddr(''); }} className="absolute end-1.5 top-1 text-slate-400 hover:text-rose-600 cursor-pointer text-xs">✕</button>
+                </>
               )}
               {custOpen && !selectedCustomer && custQuery.trim() !== '' && (
                 <div className="absolute z-40 mt-1 w-72 max-h-64 overflow-y-auto bg-white rounded-xl border border-slate-200 shadow-xl">
