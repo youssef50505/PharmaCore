@@ -30,6 +30,12 @@ _AR_DAY_NAMES = {
     "Sunday": "الأحد",
 }
 
+# PO and batch status words that appear inside purchasing error details.
+_AR_STATUS_NAMES = {
+    "pending": "معلق", "ordered": "مطلوب", "partial": "استلام جزئي", "received": "مستلم", "cancelled": "ملغي",
+    "active": "نشطة", "recalled": "مسحوبة", "disposed": "متلفة", "returned": "مرتجعة", "expired": "منتهية", "depleted": "منتهية الكمية",
+}
+
 # Exact-match catalog: English detail -> Arabic detail.
 # Keys must stay byte-identical to the routers' English strings (including a missing
 # trailing period where the router omits one). tests/test_error_i18n.py scans the
@@ -258,6 +264,24 @@ EXACT: dict[str, str] = {
     "Your role cannot see insurance companies.": "دورك مش مسموح له يشوف شركات التأمين.",
     "The amount must be at least 0.01.": "المبلغ لازم يكون 0.01 على الأقل.",
     "Method must be bank, cash or cheque.": "طريقة الدفع لازم تكون تحويل بنكي أو كاش أو شيك.",
+    # suppliers, purchase orders, supplier prices (purchasing module)
+    "Permission denied. You do not have purchasing access.": "مش مسموح. مفيش عندك صلاحية المشتريات.",
+    "Purchase order not found.": "أمر الشراء غير موجود.",
+    "Purchase order is already cancelled.": "أمر الشراء ده ملغي بالفعل.",
+    "This purchase order is not waiting for approval.": "أمر الشراء ده مش في انتظار موافقة.",
+    "Purchase order must contain at least one item.": "أمر الشراء لازم يحتوي على صنف واحد على الأقل.",
+    "Nothing to receive: add at least one item.": "مفيش حاجة تستلمها: أضف صنف واحد على الأقل.",
+    "This supplier is inactive. Reactivate it before ordering from it.": "المورد ده موقوف. شغّله الأول قبل ما تطلب منه.",
+    "This supplier is inactive. Reactivate it before changing its prices.": "المورد ده موقوف. شغّله الأول قبل ما تغيّر أسعاره.",
+    "The same medicine appears twice in the price list.": "نفس الدواء ظاهر مرتين في قائمة الأسعار.",
+    "This supplier has no price for that medicine.": "المورد ده ماله سعر للدواء ده.",
+    "Cannot receive an already-expired medicine batch.": "مينفعش تستلم تشغيلة دواء منتهية الصلاحية.",
+    "Supplier is already active.": "المورد ده شغال بالفعل.",
+    "Supplier is already deactivated.": "المورد ده موقوف بالفعل.",
+    "This batch was not supplied by this supplier.": "التشغيلة دي مش من المورد ده.",
+    "Payment amount must be at least 0.01 EGP.": "مبلغ الدفعة لازم يكون 0.01 جنيه على الأقل.",
+    "This supplier has no outstanding balance to pay.": "المورد ده مفيش عليه رصيد مستحق للسداد.",
+    "This purchase order belongs to a different supplier.": "أمر الشراء ده تابع لمورد تاني.",
 }
 
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
@@ -299,6 +323,22 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^The company owes ([\d.]+); cannot settle more\.$"), "الشركة عليها {0}؛ مش ممكن تسجل دفعة أكبر من كده."),
     (re.compile(r"^(from|to) must be YYYY-MM-DD\.$"), "{0} لازم يكون بالصيغة YYYY-MM-DD."),
     (re.compile(r"^limit must be between 1 and (\d+)\.$"), "الحد لازم يكون بين 1 و{0}."),
+    # suppliers, purchase orders (purchasing module); {st0} is a PO or batch status word in Arabic
+    (re.compile(r"^Medicine #(\d+) is inactive and cannot be ordered\.$"), "الدواء رقم {0} موقوف ومينفعش يتطلب."),
+    (re.compile(r"^Cannot receive purchase order with status '(\w+)'\.$"), "مينفعش تستلم أمر شراء حالته '{st0}'."),
+    (re.compile(r"^Purchase order (\S+) is above the approval limit and must be approved by the owner before goods are received\.$"), "أمر الشراء {0} فوق حد الموافقة ولازم المالك يوافق عليه قبل استلام البضاعة."),
+    (re.compile(r"^Cannot cancel PO (\S+): ([\d.]+) EGP was already paid to the supplier\. Return the goods to the supplier instead so the credit is recorded\.$"), "مينفعش تلغي أمر الشراء {0}: اتدفع منه {1} جنيه للمورد. رجّع البضاعة للمورد بدل كده عشان الإشعار الدائن يتسجل."),
+    (re.compile(r"^Cannot cancel PO (\S+): batch (.+) already has sold/moved stock\.$"), "مينفعش تلغي أمر الشراء {0}: التشغيلة {1} اتباع منها أو اتحرك مخزونها."),
+    (re.compile(r"^PO item #(\d+) not found\.$"), "صنف أمر الشراء رقم {0} مش موجود."),
+    (re.compile(r"^Cannot receive (\d+) units; only (\d+) remaining on order\.$"), "مينفعش تستلم {0} وحدة؛ المتبقي في الأمر {1} بس."),
+    (re.compile(r"^Lot (.+) is under an open recall and cannot be received\.$"), "التشغيلة {0} عليها سحب مفتوح ومينفعش تتستلم."),
+    (re.compile(r"^Batch '(.+)' already exists for this medicine at this branch\. Use the supplier's exact batch number or correct the existing batch\.$"), "التشغيلة '{0}' موجودة بالفعل لنفس الدواء في الفرع ده. استخدم رقم التشغيلة بالظبط زي ما هو عند المورد أو صحّح التشغيلة الموجودة."),
+    (re.compile(r"^Settle the outstanding balance \(([\d.]+) EGP\) before deactivating this supplier\.$"), "سدّد الرصيد المستحق ({0} جنيه) قبل إيقاف المورد ده."),
+    (re.compile(r"^Batch is (\w+); only active or recalled batches can be returned\.$"), "التشغيلة حالتها {st0}؛ مينفعش يترجع غير التشغيلات النشطة أو المسحوبة."),
+    (re.compile(r"^Only (\d+) units are in stock for this batch\.$"), "المتاح في المخزون من التشغيلة دي {0} وحدة بس."),
+    (re.compile(r"^Payment exceeds supplier balance due \(([\d.]+) EGP\)\.$"), "الدفعة أكبر من الرصيد المستحق للمورد ({0} جنيه)."),
+    (re.compile(r"^Cannot pay against purchase order (\S+): nothing was received on it \(status '(\w+)'\)\.$"), "مينفعش تدفع على أمر الشراء {0}: لسه ما اتستلمش منه حاجة (الحالة '{st1}')."),
+    (re.compile(r"^Payment exceeds what is still owed on (\S+) \(([\d.]+) EGP\)\. Pay on account without a PO for the rest\.$"), "الدفعة أكبر من المتبقي على {0} ({1} جنيه). ادفع الباقي على الحساب من غير أمر شراء."),
 ]
 
 
@@ -324,6 +364,7 @@ def translate_detail(detail: str) -> str:
             for i, g in enumerate(groups):
                 out = out.replace("{" + str(i) + "}", g)
                 out = out.replace("{day" + str(i) + "}", _AR_DAY_NAMES.get(g, g))
+                out = out.replace("{st" + str(i) + "}", _AR_STATUS_NAMES.get(g, g))
             return out
     return detail
 
