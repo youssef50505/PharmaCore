@@ -21,8 +21,20 @@ from app.shared.services import D, money_float
 SALES_EXPORT_CAP = 5000
 
 
+REPORT_MIN_YEAR, REPORT_MAX_YEAR = 2000, 2100  # same year bounds as ?month= (app.core.monthcheck)
+
+
+def check_report_dates(*dates: Optional[date]) -> None:
+    """A date typed into a report must be a year the reports can compute. 0001-01-01 and 9999-12-31 reached
+    `end + 1 day` / `end - N days` arithmetic and answered 500 instead of a clear 400."""
+    for d in dates:
+        if d is not None and not REPORT_MIN_YEAR <= d.year <= REPORT_MAX_YEAR:
+            raise ApiError(400, "date_range_invalid", f"Dates must be between {REPORT_MIN_YEAR} and {REPORT_MAX_YEAR}")
+
+
 def report_period(days: int, date_from: Optional[date], date_to: Optional[date]) -> tuple[date, date]:
     """Inclusive date range for a report; defaults to the last `days` days ending today."""
+    check_report_dates(date_from, date_to)
     end = date_to or clock.today()
     start = date_from or (end - timedelta(days=days - 1))
     if start > end:
@@ -119,6 +131,7 @@ class ExportRequest:
 
 def _open_range(date_from: Optional[date], date_to: Optional[date]) -> tuple[date, date]:
     """Range where either end may be missing (no start = since ever, no end = today); no length cap."""
+    check_report_dates(date_from, date_to)
     start, end = date_from or date.min, date_to or clock.today()
     if start > end:
         raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
