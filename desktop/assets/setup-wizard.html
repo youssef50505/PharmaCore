@@ -1,7 +1,7 @@
 <!doctype html>
 <html dir="rtl" lang="ar">
 <head>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ii+GuUBirDwni2g2/lvEMJpGM8AtwJT1IGcFo7PfsD4='; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SUUMdSICyE4GrdoWbd/dlZhmsJpQow5h+l3pmZAj8Jk='; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PharmaCore ERP</title>
@@ -178,6 +178,8 @@
       };
       function friendlyError(e) {
         var raw = String(e && e.message || e);
+        var slow = raw.match(/did not respond on .+?\. Check logs at (.+)$/);
+        if (slow) return 'المحرك احتاج وقتًا أطول من المعتاد لأول تشغيل. اضغط "ابدأ التشغيل" للمحاولة مرة أخرى؛ إن تكرر، افتح السجل: ' + slow[1] + ' / The engine took too long on its first start. Press Finish to retry; if it repeats, see the log: ' + slow[1];
         var m = raw.match(/InvalidIpcArgument: (.+)$/);
         if (!m) return raw;
         var detail = m[1];

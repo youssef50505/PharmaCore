@@ -385,7 +385,7 @@ export class SidecarManager extends EventEmitter {
     return { ok: false, code: result.code, error: msg };
   }
 
-  async start(cfg: DesktopConfig, options: { resetRestarts?: boolean } = {}): Promise<void> {
+  async start(cfg: DesktopConfig, options: { resetRestarts?: boolean; healthAttempts?: number } = {}): Promise<void> {
     const resetRestarts = options.resetRestarts ?? true;
     await this.stop({ silentStatus: true });
     const generation = ++this.generation;
@@ -418,7 +418,7 @@ export class SidecarManager extends EventEmitter {
       failure: undefined,
     });
 
-    await this.launchLocalProcess(cfg, generation);
+    await this.launchLocalProcess(cfg, generation, options.healthAttempts);
   }
 
   /** True when a newer start() or a stop() replaced the run this launch belongs to. */
@@ -426,16 +426,16 @@ export class SidecarManager extends EventEmitter {
     return this.stopping || generation !== this.generation;
   }
 
-  private async launchLocalProcess(cfg: DesktopConfig, generation: number): Promise<void> {
+  private async launchLocalProcess(cfg: DesktopConfig, generation: number, healthAttempts?: number): Promise<void> {
     this.launching = true;
     try {
-      await this.launchLocalProcessInner(cfg, generation);
+      await this.launchLocalProcessInner(cfg, generation, healthAttempts);
     } finally {
       this.launching = false;
     }
   }
 
-  private async launchLocalProcessInner(cfg: DesktopConfig, generation: number): Promise<void> {
+  private async launchLocalProcessInner(cfg: DesktopConfig, generation: number, healthAttempts?: number): Promise<void> {
     this.output.clear();
     const spec = this.resolveLaunchSpec(cfg);
     const env = this.buildEnv(cfg);
@@ -505,7 +505,10 @@ export class SidecarManager extends EventEmitter {
       this.handleProcessExit(proc, code, signal);
     });
 
-    for (let attempt = 0; attempt < this.opts.healthPollAttempts; attempt++) {
+    // First engine start on a real PC includes the frozen exe unpack, antivirus scanning and the
+    // initial schema build; the wizard passes a wider budget for it (healthAttempts).
+    const maxAttempts = healthAttempts ?? this.opts.healthPollAttempts;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (this.isSuperseded(generation)) return;
       if (spawnError) {
         const msg = `Failed to start backend process: ${(spawnError as Error).message}`;
@@ -537,7 +540,8 @@ export class SidecarManager extends EventEmitter {
       await this.opts.sleepFn(this.opts.healthPollIntervalMs);
     }
 
-    const timeoutMsg = `FastAPI local engine did not respond on ${localUrl}/api/health. Check logs at ${this.opts.backendLogger.filePath}`;
+    const waitedSec = Math.round((maxAttempts * this.opts.healthPollIntervalMs) / 1000);
+    const timeoutMsg = `FastAPI local engine did not respond on ${localUrl}/api/health within ${waitedSec}s. Check logs at ${this.opts.backendLogger.filePath}`;
     this.opts.logger.error(timeoutMsg);
     this.failWith('start', timeoutMsg, { apiUrl: localUrl, pid: proc.pid });
     throw new Error(timeoutMsg);
