@@ -22,7 +22,7 @@ from app.core.concurrency import advisory_write_lock
 from app.core import clock
 import app.core.database as _dbm
 from app.core.database import SessionLocal, WRITE_LOCK, Base, get_db
-from app.modules.platform.backups import backup_kind, inspect_backup, list_backup_files
+from app.modules.platform.backups import ENC_SUFFIX, backup_kind, inspect_backup, list_backup_files
 from app.modules.platform.api.backup_api import restore_snapshot_file, _schema_behind
 from app.models import Branch, SystemSetting, User
 from app.core.security import hash_password, log_audit, require_roles
@@ -153,12 +153,12 @@ def setup_restore_upload(file: UploadFile = File(...), db: Session = Depends(get
     """Store a backup file from the old machine, deep-checked before it is kept. Never overwrites."""
     _setup_open(db)
     name = Path(file.filename or "").name
-    if backup_kind(name) is None:
+    kind = backup_kind(name)
+    if kind is None:
         raise ApiError(400, "unsupported_backup", "Upload a PharmaCore backup file (.db or .dump, optionally encrypted .enc).")
     # Stored under a fresh name with a timestamp: an upload can never replace an existing backup.
-    suffix = name[name.index(".db"):] if ".db" in name else name[name.index(".dump"):]
-    if name.endswith(".enc"):
-        suffix = suffix  # keeps the .enc wrapper as part of the suffix
+    # The suffix comes from the detected kind (a fixed allowlist), never from the uploaded name.
+    suffix = kind + (ENC_SUFFIX if name.endswith(ENC_SUFFIX) else "")
     dest = _dbm.BACKUP_DIR / f"first_run_upload_{clock.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}{suffix}"
     written = 0
     try:

@@ -91,6 +91,8 @@ class FirstRunRestoreTests(unittest.TestCase):
         r = self.c.post("/api/setup/restore/nope.db", json={"confirm": "nope.db"})
         self.assertEqual(r.status_code, 404)
 
+    @unittest.skipIf(_dbm.engine.dialect.name != "sqlite",
+                     "the fixture is a SQLite backup; the engine-mismatch refusal and the pg restore path are covered elsewhere")
     def test_08_restore_replaces_the_empty_database_and_closes_setup(self):
         r = self.c.post(f"/api/setup/restore/{self.uploaded}", json={"confirm": self.uploaded})
         self.assertEqual(r.status_code, 200, r.text)
@@ -104,6 +106,7 @@ class FirstRunRestoreTests(unittest.TestCase):
         r = self.c.post("/api/auth/login", json={"username": "oldowner", "password": "oldowner123"})
         self.assertEqual(r.status_code, 200, r.text)
 
+    @unittest.skipIf(_dbm.engine.dialect.name != "sqlite", "depends on test_08's restored database")
     def test_09_bootstrap_is_locked_after_restore(self):
         r = self.c.post("/api/setup/bootstrap", json={
             "pharmacy_name_ar": "ص", "pharmacy_name_en": "P", "branch_name_ar": "ف", "branch_name_en": "B",
