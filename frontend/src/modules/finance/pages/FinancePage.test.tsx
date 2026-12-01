@@ -98,6 +98,27 @@ describe('FinancePage expenses (Arabic)', () => {
     expect(await screen.findByText(/الشهر المحاسبي ده مقفول/)).toBeInTheDocument();
   });
 
+  it('accepts an amount typed with Arabic-Indic digits', async () => {
+    const calls = setup([EXP], (url, init) => (url.includes('/api/finance/expenses') && init?.method === 'POST' ? json(200, { id: 3 }) : undefined));
+    await screen.findByText('إيجار نوفمبر');
+    const desc = screen.getByLabelText('الوصف');
+    fireEvent.change(desc, { target: { value: 'مياه' } });
+    fireEvent.change(screen.getByLabelText('المبلغ'), { target: { value: '٤٥٠٫٥' } });
+    fireEvent.submit(desc.closest('form')!);
+    await waitFor(() => expect(calls.some((c) => c.init?.method === 'POST')).toBe(true));
+    const post = calls.find((c) => c.init?.method === 'POST');
+    expect(JSON.parse(post!.init.body)).toMatchObject({ amount: 450.5 });
+    expect(await screen.findByText('تم تسجيل المصروف')).toBeInTheDocument();
+  });
+
+  it('shows the expense date localized instead of raw ISO', async () => {
+    setup([EXP]);
+    const row = (await screen.findByText('إيجار نوفمبر')).closest('tr')!;
+    // ar-EG formats with RLM marks around the slashes; strip them for the comparison
+    expect(row.textContent!.replace(/[‎‏‎]/g, '')).toContain('٢٧/١١/٢٠٢٦');
+    expect(row.textContent).not.toContain('2026-11-27');
+  });
+
   it('offers purchase and backup in the ledger filter', async () => {
     setup([EXP]);
     await screen.findByText('إيجار نوفمبر');

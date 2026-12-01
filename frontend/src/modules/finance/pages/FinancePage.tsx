@@ -8,7 +8,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGri
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
-import { formatPct } from '@/shared/i18n/i18n';
+import { formatDate, formatPct } from '@/shared/i18n/i18n';
 import { DailyClosing } from '@/modules/shifts/components/DailyClosing';
 import { LoadError } from '@/shared/ui/LoadError';
 import { EInvoicePanel } from '@/modules/finance/components/EInvoicePanel';
@@ -398,7 +398,7 @@ export const FinancePage: React.FC = () => {
             )}
             {shownExpenses.map((e: any) => (
               <tr key={e.id}>
-                <td className="px-4 py-2.5 text-xs text-slate-500 whitespace-nowrap">{e.expense_date}</td>
+                <td className="px-4 py-2.5 text-xs text-slate-500 whitespace-nowrap">{formatDate(e.expense_date, lang)}</td>
                 <td className="px-4 py-2.5 text-xs whitespace-nowrap">{ar ? (branches.find((b) => b.id === e.branch_id)?.name_ar || e.branch_name_en) : e.branch_name_en}</td>
                 <td className="px-4 py-2.5"><span className="px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-bold uppercase">{lab(catLabel, e.category)}</span></td>
                 <td className="px-4 py-2.5 text-xs font-medium">{e.description}</td>
