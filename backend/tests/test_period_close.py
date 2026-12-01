@@ -90,5 +90,39 @@ class PeriodCloseTests(unittest.TestCase):
         self.assertEqual(self.c.post("/api/ledger/periods/2026-13/close", headers=self.h, json={}).status_code, 400)
 
 
+    def test_close_refused_while_a_shift_from_the_month_is_still_open(self):
+        from datetime import datetime
+        from app.models import Shift, User
+        db = SessionLocal()
+        try:
+            admin = db.query(User).filter(User.username == "admin").first()
+            y, m = int(self.month[:4]), int(self.month[5:7])
+            db.add(Shift(branch_id=self.branch, opened_by=admin.id, opened_at=datetime(y, m, 12, 8, 0),
+                         opening_cash=100.0, status="open"))
+            db.commit()
+            sid = db.query(Shift).filter(Shift.status == "open").first().id
+        finally:
+            db.close()
+        r = self.c.post(f"/api/ledger/periods/{self.month}/close", headers=self.h, json={"note": "x"})
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["code"], "period_close_open_shift")
+        self.assertIn(f"#{sid}", r.json()["detail"])
+        self.assertTrue(any("\u0600" <= ch <= "\u06ff" for ch in r.json()["detail"]))
+        # closing the shift frees the month
+        db = SessionLocal()
+        try:
+            sh = db.get(Shift, sid)
+            sh.status = "closed"
+            from app.core import clock as _c
+            sh.closed_at = _c.now() if hasattr(_c, "now") else datetime.now()
+            db.commit()
+        finally:
+            db.close()
+        r = self.c.post(f"/api/ledger/periods/{self.month}/close", headers=self.h, json={"note": "x"})
+        self.assertEqual(r.status_code, 200, r.text)
+        # cleanup for the other tests: reopen deletes the close row
+        self.c.post(f"/api/ledger/periods/{self.month}/reopen", headers=self.h, json={"reason": "test cleanup"})
+
+
 if __name__ == "__main__":
     unittest.main()

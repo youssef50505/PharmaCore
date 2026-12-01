@@ -280,6 +280,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "period_not_closed": "The month is not closed (404).",
     "period_reopen_reason_required": "A reason is required to reopen a closed month (400).",
     "month_not_finished": "The month is not over yet (409).",
+    "period_close_open_shift": "A shift opened in the closing month is still open; close it first (409).",
     "not_locked": "The payroll month is not locked (404).",
     "employee_not_found": "No such employee (404).",
     "month_invalid": "Month is not YYYY-MM (422, or 400 on the report extras).",
