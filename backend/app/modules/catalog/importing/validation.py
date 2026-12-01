@@ -117,7 +117,9 @@ def _int(row: CleanRow, raw, fld: str, lo: int, hi: int) -> Optional[int]:
 
 
 def validate_row(raw: RawRow, kind: str = "catalog") -> CleanRow:
-    """kind='catalog' needs a name; kind='price_list' needs a price and any way to find the medicine."""
+    """kind='catalog'/'eda_catalog' needs a name; kind='price_list' needs a price and any way to find the medicine."""
+    if kind == "eda_catalog":
+        kind = "catalog"  # EDA registry rows are catalog rows; the registry has no stock columns.
     row = CleanRow(line=raw.line, columns_present=frozenset(raw.values))
     v = raw.values
     d = row.data

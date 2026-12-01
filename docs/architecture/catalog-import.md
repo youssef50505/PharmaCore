@@ -10,10 +10,18 @@ Two jobs, one pipeline:
 |---|---|---|---|
 | `catalog` | the product list (names, codes, form, strength, maker, prices) | yes | master data, official price |
 | `price_list` | an official price list (code or name + new public price) | never | official price, selling price, shelf batches |
+| `eda_catalog` | an Egyptian Drug Authority registry export (Arabic-first registry columns, no stock columns) | yes | master data, official price |
+
+`eda_catalog` is planned and applied exactly like `catalog`; it exists so the run history and
+undo notes say the data came from the registry. Header aliases cover the registry's spellings
+(اسم المستحضر, المادة الفعالة, التركيز, العبوة, سعر الجمهور الجديد, ...). Registry-only columns
+(registration number) are ignored and listed as unrecognized. Registry files carry no barcodes:
+run with **generate in-store barcodes** or every row is a `missing_barcode` error that says so.
+Template: `GET /api/catalog/import/template/eda-catalog`. Fixture: `tests/fixtures/eda_registry_sample.csv`.
 
 ## Flow
 
-1. **Preview** (`POST /api/catalog/import/{catalog|price-list}/preview`): reads the file, validates, plans. Writes nothing.
+1. **Preview** (`POST /api/catalog/import/{catalog|price-list|eda-catalog}/preview`): reads the file, validates, plans. Writes nothing.
    Returns counts, every problem row first, and `file_sha256`.
 2. **Apply** (`.../apply`): same file plus `expected_sha256` from the preview. A different file is refused (409
    `file_changed`). One transaction: all planned rows or none. Rows with problems are skipped and reported, the rest apply.
