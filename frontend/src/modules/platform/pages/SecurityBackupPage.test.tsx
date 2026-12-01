@@ -49,6 +49,27 @@ describe('SecurityBackupPage', () => {
     expect(await screen.findByText(/Download refused/)).toBeInTheDocument();
   });
 
+  it('renders backup and audit times with Arabic-Indic digits in AR mode', async () => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'ar');
+    localStorage.setItem('pharmacore_token', 'tok');
+    const LOG = { id: 7, created_at: '2026-11-27T10:00:00', username: 'admin', action: 'LOGIN_SUCCESS', severity: 'info', branch_id: 1, details: '', session_id: null, ip_address: '1.2.3.4' };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/security/backups')) return Promise.resolve(json(200, [BACKUP]));
+      if (url.includes('/api/security/audit-logs')) return Promise.resolve(json(200, [LOG]));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><SecurityBackupPage /></AppProvider>);
+    // the shared date helper localizes digits: 27/11/2026 shows as Arabic-Indic
+    const strip = (t: string) => t.replace(/[؜‎‏⁦-⁩]/g, '');
+    await waitFor(() => {
+      const txt = strip(document.body.textContent || '');
+      expect((txt.match(/٢٧\/١١\/٢٠٢٦/g) || []).length).toBeGreaterThanOrEqual(2); // backup card + audit row
+    });
+    expect(strip(document.body.textContent || '')).not.toContain('27/11/2026');
+  });
+
   it('shows the error when the backups list fails to load', async () => {
     const errors: unknown[] = [];
     const onRej = (e: PromiseRejectionEvent) => { errors.push(e.reason); e.preventDefault(); };

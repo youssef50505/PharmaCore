@@ -3,7 +3,7 @@ import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, F
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
-import { formatNum } from '@/shared/i18n/i18n';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import SystemHealthPanel from '@/modules/platform/components/SystemHealthPanel';
 import { FirstDayChecklist } from '@/modules/dashboard/components/FirstDayChecklist';
 
@@ -143,7 +143,7 @@ export const SecurityBackupPage: React.FC = () => {
       try {
         const res = await apiRequest<{ filename: string; size_kb: number }>('/api/security/backup', { method: 'POST' });
         notify(lang === 'ar'
-          ? `تم إنشاء نسخة احتياطية: ${res.filename} (${formatNum(res.size_kb, lang)} ك.ب)`
+          ? `تم إنشاء نسخة احتياطية: \u2066${res.filename}\u2069 (${formatNum(res.size_kb, lang)} ك.ب)`
           : `Database backup created: ${res.filename} (${formatNum(res.size_kb, lang)} KB)`);
         load();
       } catch (err: any) {
@@ -168,7 +168,7 @@ export const SecurityBackupPage: React.FC = () => {
 
   const restoreBackup = (filename: string) => {
     if (!window.confirm(lang === 'ar'
-      ? `استعادة من ${filename}؟ هيتبدل كل قاعدة البيانات الحالية (بيتحفظ نسخة أمان).`
+      ? `استعادة من \u2066${filename}\u2069؟ هيتبدل كل قاعدة البيانات الحالية (بيتحفظ نسخة أمان).`
       : `Restore ${filename}? The whole current database will be replaced (a safety copy is kept).`)) return;
     return guard(async () => {
       try {
@@ -177,7 +177,7 @@ export const SecurityBackupPage: React.FC = () => {
           method: 'POST',
           body: JSON.stringify({ confirm: filename }),
         });
-        notify(lang === 'ar' ? `تمت الاستعادة من ${filename}. جارٍ التحديث...` : `Restored ${filename}. Refreshing...`, 'info');
+        notify(lang === 'ar' ? `تمت الاستعادة من \u2066${filename}\u2069. جارٍ التحديث...` : `Restored ${filename}. Refreshing...`, 'info');
         setTimeout(() => window.location.reload(), 1000);
       } catch (err: any) {
         notify(err.message, 'error');
@@ -245,7 +245,7 @@ export const SecurityBackupPage: React.FC = () => {
               <div key={b.filename} className="p-3 rounded-xl bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
                   <div className="font-mono font-bold text-slate-800">{b.filename}</div>
-                  <div className="text-slate-400">{formatNum(b.size_kb, lang)} {lang === 'ar' ? 'ك.ب' : 'KB'} • <span dir="ltr">{new Date(b.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></div>
+                  <div className="text-slate-400">{formatNum(b.size_kb, lang)} {lang === 'ar' ? 'ك.ب' : 'KB'} • {formatDate(b.created_at, lang, true)}</div>
                 </div>
                 <div className="flex gap-2">
                   <button
@@ -336,7 +336,7 @@ export const SecurityBackupPage: React.FC = () => {
           <tbody className="divide-y divide-slate-100">
             {logs.map((l) => (
               <tr key={l.id} onClick={() => setDetail(l)} className="hover:bg-slate-50 cursor-pointer">
-                <td className="px-4 py-2.5 text-slate-400 whitespace-nowrap"><span dir="ltr">{new Date(l.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}</span></td>
+                <td className="px-4 py-2.5 text-slate-400 whitespace-nowrap">{formatDate(l.created_at, lang, true)}</td>
                 <td className="px-4 py-2.5 font-mono font-bold text-slate-700 whitespace-nowrap">{l.username}</td>
                 <td className="px-4 py-2.5 whitespace-nowrap">
                   <span className={`px-2 py-0.5 rounded-full font-bold ${sevBadge(l.severity)}`}>
@@ -376,7 +376,7 @@ export const SecurityBackupPage: React.FC = () => {
             <dl className="space-y-3 text-sm">
               <div>
                 <dt className="text-[11px] font-bold text-slate-400">{lang === 'ar' ? 'الوقت' : 'Time'}</dt>
-                <dd dir="ltr" className="font-semibold text-slate-800">{new Date(detail.created_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US')}</dd>
+                <dd className="font-semibold text-slate-800">{formatDate(detail.created_at, lang, true)}</dd>
               </div>
               <div>
                 <dt className="text-[11px] font-bold text-slate-400">{lang === 'ar' ? 'المستخدم' : 'User'}</dt>
