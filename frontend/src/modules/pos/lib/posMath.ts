@@ -48,6 +48,10 @@ export interface TotalsInput {
   cap: number; // max combined discount, % of the invoice
   /** estimated insurance company share of the invoice; the customer pays the rest */
   insuranceShare?: number;
+  /** shop tax rate % (setting tax_rate); 0 or omitted means no tax */
+  taxRatePct?: number;
+  /** wallet fee % (setting wallet_fee_pct); omitted uses the server default 1% */
+  walletFeePct?: number;
 }
 
 /** Everything the payment panel shows and the sale button checks, from the cart and the payment inputs. */
@@ -60,16 +64,19 @@ export function computeTotals(cart: PosLine[], i: TotalsInput) {
   const discountPct = grossSubtotal > 0 ? (manualDiscount / grossSubtotal) * 100 : 0;
   const overCap = discountPct > i.cap + 0.0001;
   const overSubtotal = i.invoiceDiscount + loyaltyDiscount > netLines + 0.0001;
-  const totalDue = Math.max(0, fixed2(netLines - i.invoiceDiscount - loyaltyDiscount));
+  // Same order as the server: tax on the discounted net, then the wallet fee on the customer's share of the taxed total.
+  const taxable = Math.max(0, fixed2(netLines - i.invoiceDiscount - loyaltyDiscount));
+  const taxAmount = fixed2((taxable * (i.taxRatePct ?? 0)) / 100);
+  const totalDue = fixed2(taxable + taxAmount);
   const hasCart = cart.length > 0;
   const customerPart = Math.max(0, fixed2(totalDue - Math.min(i.insuranceShare ?? 0, totalDue)));
-  const walletFee = i.paymentMethod === 'wallet' && hasCart ? Math.round(customerPart * WALLET_FEE_PCT) / 100 : 0;
+  const walletFee = i.paymentMethod === 'wallet' && hasCart ? Math.round(customerPart * (i.walletFeePct ?? WALLET_FEE_PCT)) / 100 : 0;
   const amountDue = fixed2(customerPart + walletFee);
   const paidNum = i.amountPaid.trim() === '' ? amountDue : (parseMoney(i.amountPaid) ?? amountDue);
   const diff = fixed2(paidNum - amountDue);
   const changeDue = hasCart ? Math.max(0, diff) : 0;
   const underpaid = hasCart && diff < 0;
-  return { grossSubtotal, lineDiscounts, netLines, loyaltyDiscount, manualDiscount, discountPct, overCap, overSubtotal, totalDue, hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid };
+  return { grossSubtotal, lineDiscounts, netLines, loyaltyDiscount, manualDiscount, discountPct, overCap, overSubtotal, taxable, taxAmount, totalDue, hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid };
 }
 
 /** One API row per unit typed on the line. The line discount is split by value; the last row takes the remainder. */
