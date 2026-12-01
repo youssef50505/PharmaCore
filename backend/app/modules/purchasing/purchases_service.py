@@ -4,7 +4,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 from fastapi import Response
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.database import WRITE_LOCK
@@ -490,8 +490,16 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
         for b in linked_batches:
             reversed_val += money_round(D(b.quantity) * D(b.purchase_price))
             qty = b.quantity
-            b.quantity = 0
-            b.status = "returned"
+            # clear exactly the stock read above: without this guard a sale committed on another worker
+            # between the check and this write is silently wiped by the absolute zero
+            res = db.execute(
+                update(MedicineBatch)
+                .where(MedicineBatch.id == b.id, MedicineBatch.quantity == qty, MedicineBatch.loose_units == (b.loose_units or 0))
+                .values(quantity=0, loose_units=0, status="returned")
+            )
+            if res.rowcount != 1:
+                db.rollback()
+                raise ApiError(409, "batch_changed", "Batch stock changed while handling it; refresh and retry.")
             if qty > 0:
                 db.add(
                     StockMovement(
