@@ -304,6 +304,7 @@
 | `code` | المعنى |
 | --- | --- |
 | `validation_error` | Request body, query or path failed validation (see `errors`). |
+| `value_out_of_range` | A number in the request is too large for the database, such as a huge id or offset (400). |
 | `conflict_concurrent_change` | A unique/foreign-key conflict from two racing requests (409). |
 | `database_unavailable` | The database cannot be reached (503, Retry-After set). |
 | `internal_error` | Unhandled server error (500). The traceback stays in the server log. |

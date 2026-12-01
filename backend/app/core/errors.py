@@ -22,7 +22,7 @@ import logging
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.error_codes import code_for
@@ -121,6 +121,14 @@ async def integrity_exception_handler(request: Request, exc: IntegrityError):
     return JSONResponse(status_code=409, content=error_body(409, detail, "conflict_concurrent_change", request))
 
 
+async def out_of_range_exception_handler(request: Request, exc: Exception):
+    """A number too big for the database column (an id, offset or limit like 99999999999999999999) used to surface as a
+    500. It is a bad request, not a server fault: the client gets a clean 400 and the driver text stays in the log."""
+    logging.getLogger("pharmacore").warning("value out of range on %s %s: %s", request.method, request.url.path,
+                                            str(getattr(exc, "orig", exc))[:200])
+    return JSONResponse(status_code=400, content=error_body(400, "A number in the request is out of range.", "value_out_of_range", request))
+
+
 # Documented on every owner-router include in main.py (FastAPI additional-responses docs). Every
 # endpoint behind those routers requires a bearer token (401) and most are role/capability gated
 # (403); the JSON error body is always {"detail", "code", "request_id"} (+ "errors" on 422).
@@ -145,6 +153,8 @@ AUTH_ERROR_RESPONSES = {
 
 def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(IntegrityError, integrity_exception_handler)
+    app.add_exception_handler(OverflowError, out_of_range_exception_handler)
+    app.add_exception_handler(DataError, out_of_range_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
 
