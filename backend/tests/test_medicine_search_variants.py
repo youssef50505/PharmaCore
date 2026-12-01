@@ -23,6 +23,7 @@ NAMES = {
     "vit": "فيتامين ج",
     "volt": "ڤولتارين",
     "aug": "اوجمنتين ١ جم",
+    "ffv": "فلاجيل ڤيتا",
 }
 
 
@@ -63,12 +64,31 @@ class MedicineSearchVariants(unittest.TestCase):
         self.assertIn(self.ids["volt"], self.found("فولتارين"))
         self.assertIn(self.ids["volt"], self.found("ڤولتارين"))
 
+    def test_mixed_ve_spellings_in_one_term(self):
+        for q in ("فلاجيل فيتا", "ڤلاجيل ڤيتا", "فلاجيل ڤيتا", "ڤلاجيل فيتا"):
+            self.assertIn(self.ids["ffv"], self.found(q), q)
+
+    def test_marks_pasted_into_a_saved_name_are_stripped_on_create_and_update(self):
+        r = self.api.call("admin", "POST", "/api/medicines", {"name_en": "Marks one", "name_ar": "\u200fبنادول\u200b إكسترا", "brand_name": "\u200eبانادول", "barcode": "VAR-marks", "purchase_price": 1, "selling_price": 2})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["name_ar"], "بنادول إكسترا")
+        self.assertEqual(r.json()["brand_name"], "بانادول")
+        self.assertIn(r.json()["id"], self.found("بنادول اكسترا"))
+        r2 = self.api.call("admin", "PUT", f"/api/medicines/{r.json()['id']}", {"name_ar": "\u200fبنادول\u200b ادفانس"})
+        self.assertEqual(r2.status_code, 200, r2.text)
+        self.assertEqual(r2.json()["name_ar"], "بنادول ادفانس")
+
     def test_invisible_direction_marks_in_the_search_text_are_ignored(self):
         self.assertIn(self.ids["vit"], self.found("فيتامين \u200fج"))
         self.assertIn(self.ids["vit"], self.found("\u200eفيتامين ج\u200b"))
 
     def test_helpers(self):
-        self.assertEqual(fold_like_patterns("فولتارين 500"), ["%فولتارين 500%", "%فولتارين ٥٠٠%", "%ڤولتارين 500%", "%ڤولتارين ٥٠٠%"])
+        self.assertEqual(
+            sorted(fold_like_patterns("فولتارين 500")),
+            sorted(["%فولتارين 500%", "%فولتارين ٥٠٠%", "%ڤولتارين 500%", "%ڤولتارين ٥٠٠%"]),
+        )
+        self.assertEqual(len(fold_like_patterns("فف")), 4)  # every ف/ڤ mix
+        self.assertIn("%فيتا%", fold_like_patterns("ڤيتا"))  # typed ڤ also finds ف
         self.assertEqual(normalize_query("  فيتامين \u200f ج  \ufeff"), "فيتامين ج")
         self.assertEqual(normalize_query("١٢٣"), "123")
 
