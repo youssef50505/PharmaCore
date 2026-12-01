@@ -9,7 +9,10 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
 from app.models import User
-from app.core.security import get_current_user, require_capability, require_roles
+from app.core.access import require_page_roles
+from app.core.permissions import permissions_for
+from app.core.errors import ApiError
+from app.core.security import get_current_user, require_capability
 from app.modules.analytics import reports_service
 
 
@@ -26,7 +29,17 @@ from app.modules.analytics.reports_service import (  # noqa: F401  (names other 
     ANALYTICS_DEFAULT_DAYS,
 )
 
+_PAGE = "reports"
 router = APIRouter()
+
+_view_staff = require_capability("view_staff")
+
+
+def employee_sales_guard(current_user: User = Depends(_view_staff)) -> User:
+    """view_staff plus the Reports page: taking the page away from an employee closes this API too."""
+    if "reports" not in permissions_for(current_user)["pages"]:
+        raise ApiError(403, "page_forbidden", f"Permission denied. No access to the {_PAGE} page.")
+    return current_user
 
 
 @router.get("/api/reports/employee-sales")
@@ -36,7 +49,7 @@ def employee_sales_report(
     date_to: Optional[date] = Query(default=None),
     user_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_capability("view_staff")),
+    current_user: User = Depends(employee_sales_guard),
 ):
     """Per-employee sales report: invoices, net sales, discounts and refunds for a period."""
     return reports_service.employee_sales_report(branch_id=branch_id, date_from=date_from, date_to=date_to, user_id=user_id, db=db, current_user=current_user)
@@ -49,7 +62,7 @@ def reports_analytics(
     date_to: Optional[date] = Query(default=None),
     all_time: bool = Query(default=False),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
+    current_user: User = Depends(require_page_roles("reports", ["admin", "pharmacist", "inventory_manager"])),
 ):
     """Sales analytics for a period, compared with the previous period of the same length, with a daily series.
     Without dates it covers the last ANALYTICS_DEFAULT_DAYS days (all-time scanned every sale: 1.6 s at 200k sales).
@@ -62,7 +75,7 @@ def branch_comparison(
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(["admin"])),
+    current_user: User = Depends(require_page_roles("reports", ["admin"])),
 ):
     """Sales, profit and invoices per branch for a period, with the change against the previous
     period of the same length. Owner only (it compares branches)."""
@@ -72,7 +85,7 @@ def branch_comparison(
 @router.get("/api/reports/expiry-by-branch")
 def expiry_by_branch(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_page_roles("reports", ["admin", "pharmacist", "inventory_manager"])),
 ):
     """Cost value of expired and soon-to-expire stock per branch. The window follows the
     near_expiry_days setting. Cost data, so owner and inventory manager only."""
