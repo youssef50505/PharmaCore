@@ -2,6 +2,7 @@
 import base64
 import csv
 import io
+import re
 import math
 from datetime import timedelta
 from typing import Optional
@@ -266,6 +267,9 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes) -
             raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.") from exc
         if not (math.isfinite(p_price) and math.isfinite(s_price)):
             raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.")
+        if not re.fullmatch(r"[\x21-\x7e]+", barcode):
+            # same rule as the create/update schema: a scanner types visible ASCII only
+            raise ApiError(400, "csv_numeric_invalid", f"Barcode in CSV row {idx} has spaces or non-ASCII characters.")
         if m_stock > MAX_UNITS or len(barcode) > 80 or len(name_en) > 160:
             raise ApiError(400, "csv_numeric_invalid", f"Value out of range in CSV row {idx} (stock above {MAX_UNITS}, barcode over 80 or name over 160 characters).")
         if p_price < 0 or s_price < 0 or m_stock < 0:
