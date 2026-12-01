@@ -88,6 +88,19 @@ def tail(path: str, n: int = 60) -> None:
         pass
 
 
+def show_request(path: str, rid: str, before: int = 70, after: int = 4) -> None:
+    """Print the engine log around a failed request id (the traceback sits just before its 500 line)."""
+    try:
+        lines = Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return
+    hits = [i for i, ln in enumerate(lines) if rid in ln]
+    print(f"---- engine log around request {rid} ({len(hits)} matching lines) ----")
+    if hits:
+        i = hits[0]
+        print("\n".join(lines[max(0, i - before): i + after]))
+
+
 def restart_drill(a) -> None:
     log = "/tmp/engine_restart.log"
     proc = start_engine(a.pg_port, log)
@@ -110,6 +123,7 @@ def restart_drill(a) -> None:
     stats = {"ok": 0, "retries": 0, "refused_503": 0, "bad5xx": 0, "conn0": 0, "other4xx": 0, "gave_up": 0}
     samples: list[str] = []
     invoices: list[str] = []
+    bad_rids: list[str] = []
 
     def terminal(i: int):
         t = plt.Api(f"http://127.0.0.1:{API_PORT}")
@@ -132,6 +146,9 @@ def restart_drill(a) -> None:
                         stats["bad5xx"] += 1
                         if len(samples) < 5:
                             samples.append(f"{status} {str(body)[:160]}")
+                        rid = body.get("request_id") if isinstance(body, dict) else None
+                        if rid:
+                            bad_rids.append(rid)
                     elif 400 <= status < 500:
                         stats["other4xx"] += 1
                         if len(samples) < 5:
@@ -190,6 +207,8 @@ def restart_drill(a) -> None:
         proc.wait(30)
     except subprocess.TimeoutExpired:
         proc.kill()
+    for rid in bad_rids[:5]:
+        show_request(log, rid)
     if FAILS:
         tail(log)
 
