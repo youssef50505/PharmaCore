@@ -183,9 +183,9 @@ def _run_pg(cmd: list[str], timeout: int = 600, env: Optional[dict] = None) -> N
         raise RuntimeError(f"{Path(cmd[0]).name} failed: {tail[0]}")
 
 
-def _run_pg_restore(cmd: list[str], timeout: int, env: Optional[dict]) -> None:
+def _run_pg_restore(cmd: list[str], timeout: int, env: Optional[dict], stdin=None) -> None:
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env, stdin=stdin)
     except FileNotFoundError:
         raise RuntimeError("pg_dump/pg_restore are not installed on this server.")
     for e in restore_errors(proc.stderr or ""):
@@ -221,11 +221,15 @@ def pg_dump_to(dest: Path) -> None:
 
 
 def pg_restore_from(source: Path) -> None:
-    """Replace the live PostgreSQL database with a snapshot. Drops existing objects first."""
+    """Replace the live PostgreSQL database with a snapshot. Drops existing objects first.
+
+    The archive (pg_dump custom format) is piped to pg_restore's standard input instead of being
+    named on the command line, so a snapshot path is never a command-line argument at all and
+    neither option injection nor argument-list taint is possible."""
     url, env = _pg_conn()
-    src = os.path.abspath(str(source))  # absolute, so it can never be read as an option
-    _run_pg_restore(["pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges",
-                     "--dbname", url, "--", src], timeout=900, env=env)
+    with open(source, "rb") as fh:
+        _run_pg_restore(["pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges",
+                         "--dbname", url], timeout=900, env=env, stdin=fh)
 
 
 def _backup_dir() -> Path:

@@ -39,7 +39,13 @@ class PgPasswordTests(unittest.TestCase):
         self._check(self._run(backups.pg_dump_to, Path(tempfile.mkdtemp()) / "x.dump"))
 
     def test_restore_keeps_password_off_argv(self):
-        self._check(self._run(backups.pg_restore_from, Path("/tmp/x.dump")))
+        src = Path(tempfile.mkdtemp()) / "x.dump"
+        src.write_bytes(b"PGDMP")
+        call = self._run(backups.pg_restore_from, src)
+        self._check(call)
+        # the archive goes to pg_restore's stdin, never onto the command line
+        self.assertFalse(any(str(src) in c for c in call[0][0]), call[0][0])
+        self.assertIsNotNone(call[1].get("stdin"))
 
     def test_no_password_url_sets_no_env_password(self):
         fake = mock.Mock(url=make_url("postgresql://u@db/x"))

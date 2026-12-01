@@ -65,16 +65,23 @@ class PgBackupUnitTests(unittest.TestCase):
         self.assertEqual(env["PGPASSWORD"], "p")
 
     def test_pg_restore_drops_existing_objects(self):
+        src = Path(tempfile.mkdtemp()) / "x.dump"
+        src.write_bytes(b"PGDMP")
         with mock.patch.object(backups.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
-            backups.pg_restore_from(Path("/tmp/x.dump"))
+            backups.pg_restore_from(src)
         cmd = run.call_args[0][0]
         self.assertEqual(cmd[0], "pg_restore")
         for flag in ("--clean", "--if-exists", "--no-owner"):
             self.assertIn(flag, cmd)
+        # the archive is piped to stdin and never appears on the command line
+        self.assertFalse(any(str(src) in c for c in cmd), cmd)
+        self.assertIsNotNone(run.call_args[1].get("stdin"))
 
     def _restore_with(self, code, stderr):
+        src = Path(tempfile.mkdtemp()) / "x.dump"
+        src.write_bytes(b"PGDMP")
         with mock.patch.object(backups.subprocess, "run", return_value=subprocess.CompletedProcess([], code, "", stderr)):
-            backups.pg_restore_from(Path("/tmp/x.dump"))
+            backups.pg_restore_from(src)
 
     def test_pg_restore_ignores_only_a_harmless_extension_comment_error(self):
         err = ("pg_restore: error: could not execute query: ERROR:  must be owner of extension plpgsql\n"
