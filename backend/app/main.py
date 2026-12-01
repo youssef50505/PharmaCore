@@ -13,6 +13,7 @@ from app.core.requestctx import RequestContextMiddleware, current_request_id
 from app.core.concurrency import bootstrap_lock
 from app.core.database import IS_SQLITE, Base, SessionLocal, engine
 from app.core.db_availability import RETRY_AFTER_SECONDS, UNAVAILABLE_BODY, is_database_unavailable
+from app.core.db_startup import wait_for_database
 from app.core.attribution import SessionAttributionMiddleware
 from app.core.idempotency import IdempotencyMiddleware
 from app.api.router_registry import register_routers
@@ -77,6 +78,7 @@ async def lifespan(app: FastAPI):
         for p_ in problems:
             logger.error("CONFIG ERROR: %s", p_)
         raise RuntimeError("Refusing to start (PHARMACORE_STRICT_CONFIG=1): " + " | ".join(problems))
+    await run_in_threadpool(wait_for_database, engine)  # PostgreSQL still booting: wait, do not exit
     with bootstrap_lock(engine):  # N uvicorn workers boot at once: take turns (LAN multi-POS server)
         Base.metadata.create_all(bind=engine)
         assert_schema_current()  # never alters the schema: `python -m app.safe_upgrade` does, see docs/migrations.md

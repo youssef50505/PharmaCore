@@ -1,0 +1,241 @@
+"""PostgreSQL connection-layer drills against a real uvicorn engine and a PostgreSQL in a docker container.
+
+  restart     POS terminals sell continuously (retrying a refused sale with the SAME idempotency key, like the real
+              POS), PostgreSQL is restarted in the middle (`docker restart`) once or several times. Asserts: the
+              engine process stays alive, the API answers 503 (never a bare 500) while the database is away, it
+              serves again without restarting the engine, no invoice is duplicated, and stock fell by exactly the
+              number of sales that succeeded.
+  late-start  PostgreSQL is stopped, the engine is started, PostgreSQL is started a few seconds later. Asserts: the
+              engine does not exit while waiting and answers /api/health 200 and logs in once the database is up.
+
+Usage (from backend/, API deps installed, the container already running with password pharmacore):
+  python scripts/pg_resilience_drill.py restart --container pgres --pg-port 5433 --soak-seconds 120 --terminals 10 --restarts 1
+  python scripts/pg_resilience_drill.py late-start --container pgres --pg-port 5433
+Exit code 0 only when every assertion holds.
+"""
+import argparse
+import http.client
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+BACKEND = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BACKEND.parent / "deploy" / "loadtest"))
+import pos_load_test as plt  # noqa: E402
+
+API_PORT = 8002
+FAILS: list[str] = []
+
+
+def check(name: str, ok: bool, detail: str = ""):
+    print(("PASS " if ok else "FAIL ") + name + (f": {detail}" if detail else ""))
+    if not ok:
+        FAILS.append(name)
+
+
+def docker(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=180)
+
+
+def wait_pg_ready(container: str, timeout: int = 90) -> float:
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if docker("exec", container, "pg_isready", "-U", "postgres").returncode == 0:
+            return time.time() - t0
+        time.sleep(0.5)
+    raise SystemExit(f"FAIL postgres in {container} not ready in {timeout}s")
+
+
+def start_engine(pg_port: int, log_path: str) -> subprocess.Popen:
+    env = dict(os.environ, DATABASE_URL=f"postgresql://postgres:pharmacore@127.0.0.1:{pg_port}/pharmacore",
+               PHARMACORE_SECRET_KEY="ci-only-secret-key-not-for-production", PHARMACORE_DEMO_DATA="1")
+    env.pop("PHARMACORE_STRICT_CONFIG", None)
+    log = open(log_path, "ab")
+    return subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(API_PORT)],
+                            cwd=str(BACKEND), env=env, stdout=log, stderr=subprocess.STDOUT)
+
+
+def health(timeout: float = 3.0) -> int:
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", API_PORT, timeout=timeout)
+        c.request("GET", "/api/health")
+        return c.getresponse().status
+    except OSError:
+        return 0
+
+
+def wait_health(proc: subprocess.Popen, timeout: int = 120) -> float:
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if proc.poll() is not None:
+            return -1.0
+        if health() == 200:
+            return time.time() - t0
+        time.sleep(0.5)
+    return -2.0
+
+
+def tail(path: str, n: int = 60) -> None:
+    try:
+        print("---- engine log tail ----")
+        print("\n".join(Path(path).read_text(errors="replace").splitlines()[-n:]))
+    except OSError:
+        pass
+
+
+def restart_drill(a) -> None:
+    log = "/tmp/engine_restart.log"
+    proc = start_engine(a.pg_port, log)
+    up = wait_health(proc)
+    check("engine boots on PostgreSQL", up >= 0, f"{up:.1f}s")
+    if up < 0:
+        tail(log)
+        return
+    api = plt.Api(f"http://127.0.0.1:{API_PORT}")
+    api.login("admin", "admin123")
+    st, shift = api.call("GET", "/api/shifts/current?branch_id=1")
+    if st == 200 and shift.get("shift") is None:
+        api.call("POST", "/api/shifts/open", {"branch_id": 1, "opening_cash": 0})
+    run_id = uuid.uuid4().hex[:8]
+    med_id, _ = plt.create_medicine(api, 1, run_id, "R", boxes=500000)
+    stock0, _ = plt.get_stock(api, med_id, 1)
+
+    deadline = time.time() + a.soak_seconds
+    lock = threading.Lock()
+    stats = {"ok": 0, "retries": 0, "refused_503": 0, "bad5xx": 0, "conn0": 0, "other4xx": 0, "gave_up": 0}
+    samples: list[str] = []
+    invoices: list[str] = []
+
+    def terminal(i: int):
+        t = plt.Api(f"http://127.0.0.1:{API_PORT}")
+        t.token = api.token
+        while time.time() < deadline:
+            key = f"rd-{run_id}-{i}-{uuid.uuid4().hex[:10]}"
+            give_up = time.time() + 180
+            while True:
+                status, body = t.call("POST", "/api/sales", plt.sale_body(1, med_id, 1, "box", key))
+                with lock:
+                    if status == 200:
+                        stats["ok"] += 1
+                        invoices.append(body.get("invoice_number", ""))
+                        break
+                    if status == 503:
+                        stats["refused_503"] += 1
+                    elif status == 0:
+                        stats["conn0"] += 1
+                    elif status >= 500:
+                        stats["bad5xx"] += 1
+                        if len(samples) < 5:
+                            samples.append(f"{status} {str(body)[:160]}")
+                    elif 400 <= status < 500:
+                        stats["other4xx"] += 1
+                        if len(samples) < 5:
+                            samples.append(f"{status} {str(body)[:160]}")
+                        break
+                    stats["retries"] += 1
+                if time.time() > give_up:
+                    with lock:
+                        stats["gave_up"] += 1
+                    return
+                time.sleep(1)
+
+    outage: list[tuple[float, float]] = []
+
+    def chaos():
+        for n in range(a.restarts):
+            when = time.time() + (deadline - time.time()) * 1.0 / (a.restarts + 1 - n)
+            while time.time() < when:
+                time.sleep(0.5)
+            t0 = time.time()
+            r = docker("restart", a.container)
+            print(f"docker restart #{n + 1}: rc={r.returncode} {time.time() - t0:.1f}s")
+            down_since = time.time()
+            recovered = None
+            while time.time() - down_since < 120:
+                if health() == 200:
+                    recovered = time.time() - t0
+                    break
+                time.sleep(0.25)
+            outage.append((t0, recovered if recovered is not None else -1.0))
+
+    ts = [threading.Thread(target=terminal, args=(i,)) for i in range(a.terminals)]
+    ch = threading.Thread(target=chaos)
+    t_start = time.time()
+    [t.start() for t in ts]
+    ch.start()
+    [t.join() for t in ts]
+    ch.join()
+    elapsed = time.time() - t_start
+
+    print(f"soak: {elapsed:.0f}s, {a.terminals} terminals, {stats}, {stats['ok'] / elapsed:.1f} sales/s")
+    for i, (t0, rec) in enumerate(outage, 1):
+        print(f"restart #{i}: /api/health 200 again {rec:.1f}s after docker restart began")
+    check("engine process survived every restart", proc.poll() is None)
+    check("health returned 200 after every restart without restarting the engine", len(outage) == a.restarts and all(r >= 0 for _, r in outage))
+    check("no bare 5xx or dropped connection while the database was away", stats["bad5xx"] == 0 and stats["conn0"] == 0, f"{stats['bad5xx']} x 5xx, {stats['conn0']} x conn; {samples}")
+    check("no unexpected 4xx", stats["other4xx"] == 0, str(samples))
+    check("every terminal finished (none gave up waiting)", stats["gave_up"] == 0)
+    check("sales kept completing", stats["ok"] > 0, str(stats["ok"]))
+    check("invoice numbers unique", len(set(invoices)) == len(invoices), f"{len(invoices) - len(set(invoices))} duplicates")
+    stock1, _ = plt.get_stock(api, med_id, 1)
+    check("stock fell by exactly the successful sales", stock0 is not None and stock1 is not None and stock0 - stock1 == stats["ok"],
+          f"stock {stock0} -> {stock1}, sales ok {stats['ok']}")
+    proc.terminate()
+    try:
+        proc.wait(30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    if FAILS:
+        tail(log)
+
+
+def late_start_drill(a) -> None:
+    log = "/tmp/engine_late.log"
+    r = docker("stop", a.container)
+    check("postgres stopped", r.returncode == 0, r.stderr.strip()[:120])
+    proc = start_engine(a.pg_port, log)
+    time.sleep(a.delay)
+    check("engine is still alive while the database is down", proc.poll() is None, f"exit code {proc.poll()}")
+    check("nothing is served yet (no half-started engine)", health() in (0, 503), str(health()))
+    t0 = time.time()
+    r = docker("start", a.container)
+    check("postgres started", r.returncode == 0, r.stderr.strip()[:120])
+    wait_pg_ready(a.container)
+    up = wait_health(proc)
+    check("engine comes up on its own once the database is up", up >= 0, f"{up:.1f}s after docker start" if up >= 0 else f"code {up}")
+    if up >= 0:
+        api = plt.Api(f"http://127.0.0.1:{API_PORT}")
+        status, _ = api.call("POST", "/api/auth/login", {"username": "admin", "password": "admin123"})
+        check("login works after the late start", status == 200, str(status))
+        print(f"time from docker start to a serving engine: {time.time() - t0:.1f}s")
+    proc.terminate()
+    try:
+        proc.wait(30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    if FAILS:
+        tail(log)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mode", choices=["restart", "late-start"])
+    ap.add_argument("--container", default="pgres")
+    ap.add_argument("--pg-port", type=int, default=5433)
+    ap.add_argument("--soak-seconds", type=int, default=120)
+    ap.add_argument("--terminals", type=int, default=10)
+    ap.add_argument("--restarts", type=int, default=1)
+    ap.add_argument("--delay", type=float, default=12.0, help="late-start: seconds the engine runs before the database returns")
+    a = ap.parse_args()
+    (restart_drill if a.mode == "restart" else late_start_drill)(a)
+    print("RESULT " + ("PASS" if not FAILS else "FAIL " + ", ".join(FAILS)))
+    return 0 if not FAILS else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
