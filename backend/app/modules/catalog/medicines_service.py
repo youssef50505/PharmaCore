@@ -16,6 +16,7 @@ from app.core.errors import ApiError
 from app.models import Branch, Medicine, MedicineBatch, MedicineImage, StockMovement, Supplier, User
 from app.core.permissions import can_see_cost
 from app.schemas import MAX_MONEY, BatchCreate, MedicineCreate, MedicineUpdate
+from app.schemas.catalog_inventory import MAX_UNITS
 from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query
 from app.core.security import log_audit
 from app.shared.services import (
@@ -229,6 +230,8 @@ def import_medicines_csv(db: Session, current_user: User, data: bytes) -> dict:
             raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.") from exc
         if not (math.isfinite(p_price) and math.isfinite(s_price)):
             raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.")
+        if m_stock > MAX_UNITS or len(barcode) > 80 or len(name_en) > 160:
+            raise ApiError(400, "csv_numeric_invalid", f"Value out of range in CSV row {idx} (stock above {MAX_UNITS}, barcode over 80 or name over 160 characters).")
         if p_price < 0 or s_price < 0 or m_stock < 0:
             raise ApiError(400, "csv_negative_values", f"Negative price or stock not allowed in CSV row {idx}.")
         if p_price > MAX_MONEY or s_price > MAX_MONEY:

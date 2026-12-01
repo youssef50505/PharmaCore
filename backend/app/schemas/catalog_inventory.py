@@ -1,7 +1,7 @@
 import re
 from datetime import date, datetime
 from typing import List, Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
 
 
@@ -63,6 +63,15 @@ class MedicineUpdate(_Base):
     @classmethod
     def _trim_present(cls, v):
         return _strip_required(cls, v) if v is not None else v
+
+    @model_validator(mode="after")
+    def _no_explicit_null(self):
+        """Every medicine column is required in practice: a JSON null would be stored as NULL (min_stock breaks the whole
+        list with a 500, is_active hides the medicine, a null price silently becomes 0). Leave a field out to keep it."""
+        nulls = sorted(f for f in self.model_fields_set if getattr(self, f) is None)
+        if nulls:
+            raise ValueError(f"null is not allowed for: {', '.join(nulls)}")
+        return self
 
 
 class BatchCreate(_Base):
