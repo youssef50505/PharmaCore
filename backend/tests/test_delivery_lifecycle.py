@@ -142,6 +142,10 @@ class DeliveryLifecycleTests(unittest.TestCase):
         self.assertEqual(r.json()["delivery_status"], "")
         self.assertEqual(self.post(r.json(), "start").status_code, 400)
 
+    def test_driver_list_is_closed_to_the_delivery_role(self):
+        self.assertEqual(self.c.get("/api/drivers", headers=self.drv1).status_code, 403)
+        self.assertEqual(self.c.get("/api/drivers", headers=self.admin).status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()
