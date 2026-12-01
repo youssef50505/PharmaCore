@@ -37,6 +37,7 @@ class SupplierIndexTests(unittest.TestCase):
         for table, name in WANTED.items():
             self.assertIn(name, {i["name"] for i in insp.get_indexes(table)}, table)
 
+    @unittest.skipUnless(engine.dialect.name == "sqlite", "EXPLAIN QUERY PLAN is SQLite syntax; Postgres is covered by test_indexes_exist")
     def test_supplier_queries_use_the_indexes(self):
         with engine.connect() as c:
             for table, name in WANTED.items():
