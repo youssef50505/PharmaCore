@@ -9,14 +9,21 @@ itself (409) forever.
 POST /api/admin/reset-demo-data restores the demo dataset, and exists only while demo mode is
 on (PHARMACORE_DEMO_DATA). On a real pharmacy database it answers 403 and does nothing.
 """
-from fastapi import APIRouter, Depends
+from pathlib import Path
+import uuid
+
+from fastapi import APIRouter, Depends, UploadFile, File
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.modules.platform import seed as seed_mod
 from app.core.errors import ApiError
 from app.core.concurrency import advisory_write_lock
-from app.core.database import WRITE_LOCK, Base, get_db
+from app.core import clock
+import app.core.database as _dbm
+from app.core.database import SessionLocal, WRITE_LOCK, Base, get_db
+from app.modules.platform.backups import backup_kind, inspect_backup, list_backup_files
+from app.modules.platform.api.backup_api import restore_snapshot_file, _schema_behind
 from app.models import Branch, SystemSetting, User
 from app.core.security import hash_password, log_audit, require_roles
 from app.modules.platform.settings_rules import validate_settings
@@ -109,3 +116,101 @@ def reset_demo_data(
         log_audit(db, "DEMO_DATA_RESET", "settings", details="demo dataset restored", user=actor, username=actor_name)
         db.commit()
     return {"status": "ok"}
+
+
+# ---- First-run restore: bring a backup from the old machine instead of starting empty ----
+# Every endpoint here locks itself (409 setup_already_done) the moment any user row exists,
+# same as /api/setup/bootstrap, so the pre-auth restore window closes with setup.
+MAX_RESTORE_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
+
+
+def _setup_open(db: Session) -> None:
+    if db.query(User).count() > 0:
+        raise ApiError(409, "setup_already_done", "setup_already_done")
+
+
+class SetupRestoreConfirm(BaseModel):
+    """Restoring replaces the whole database, so the client must send the exact filename back."""
+    confirm: str = ""
+
+
+@router.get("/api/setup/backups")
+def setup_list_backups(db: Session = Depends(get_db)):
+    """Snapshot files already on this machine, listed only while no account exists yet."""
+    _setup_open(db)
+    return [
+        {
+            "filename": f.name,
+            "size_kb": round(f.stat().st_size / 1024, 1),
+            "created_at": clock.from_timestamp(f.stat().st_mtime).isoformat(),
+        }
+        for f in list_backup_files()
+    ]
+
+
+@router.post("/api/setup/restore-upload")
+def setup_restore_upload(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Store a backup file from the old machine, deep-checked before it is kept. Never overwrites."""
+    _setup_open(db)
+    name = Path(file.filename or "").name
+    if backup_kind(name) is None:
+        raise ApiError(400, "unsupported_backup", "Upload a PharmaCore backup file (.db or .dump, optionally encrypted .enc).")
+    # Stored under a fresh name with a timestamp: an upload can never replace an existing backup.
+    suffix = name[name.index(".db"):] if ".db" in name else name[name.index(".dump"):]
+    if name.endswith(".enc"):
+        suffix = suffix  # keeps the .enc wrapper as part of the suffix
+    dest = _dbm.BACKUP_DIR / f"first_run_upload_{clock.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}{suffix}"
+    written = 0
+    try:
+        with dest.open("xb") as out:
+            while True:
+                chunk = file.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > MAX_RESTORE_UPLOAD_BYTES:
+                    raise ApiError(413, "backup_too_large", "The backup file is larger than 2 GB.")
+                out.write(chunk)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    try:
+        report = inspect_backup(dest)
+    except ValueError as exc:
+        dest.unlink(missing_ok=True)
+        raise ApiError(400, "backup_invalid", str(exc))
+    return {"filename": dest.name, **report}
+
+
+@router.post("/api/setup/restore/{filename}")
+def setup_restore(filename: str, payload: SetupRestoreConfirm, db: Session = Depends(get_db)):
+    """First-run restore: replace the empty database with a backup, then end setup for good.
+    Same typed-filename confirmation as the admin restore."""
+    safe_name = Path(filename).name
+    if not payload or payload.confirm != safe_name:
+        raise ApiError(
+            409, "confirmation_required",
+            f'confirmation_required: restoring replaces the whole database. Send {{"confirm": "{safe_name}"}} to proceed.',
+        )
+    with advisory_write_lock(db, SETUP_LOCK_KEY):
+        _setup_open(db)
+        safety_path = restore_snapshot_file(db, safe_name)
+    # End every session inside the restored database and audit there, as the admin restore does.
+    fresh = SessionLocal()
+    try:
+        try:
+            fresh.execute(User.__table__.update().values(token_version=User.__table__.c.token_version + 1))
+        except Exception:
+            fresh.rollback()
+        log_audit(fresh, "DATABASE_RESTORED", "system", safe_name,
+                  f"first-run restore of {safe_name}; previous (empty) database kept as {safety_path.name}",
+                  username="setup", severity="critical")
+        fresh.commit()
+    finally:
+        fresh.close()
+    return {
+        "status": "restored",
+        "filename": safe_name,
+        "safety_backup": safety_path.name,
+        "schema_needs_upgrade": _schema_behind(),
+    }

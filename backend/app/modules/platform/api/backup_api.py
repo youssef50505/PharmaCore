@@ -138,7 +138,25 @@ def restore_backup(
             409, "confirmation_required",
             f"confirmation_required: restoring replaces the whole database. Send {{\"confirm\": \"{safe_name}\"}} to proceed.",
         )
-    kind = backup_kind(safe_name)
+    safety_path = restore_snapshot_file(db, safe_name)
+    _record_restore(safe_name, safety_path, current_user)
+    return {
+        "status": "restored",
+        "filename": safe_name,
+        "safety_backup": safety_path.name,
+        # An older backup can predate columns the running code needs: say so, instead of failing on the first request.
+        "schema_needs_upgrade": _schema_behind(),
+    }
+
+
+def restore_snapshot_file(db: Session, safe_name: str) -> Path:
+    """Deep-check a BACKUP_DIR file and replace the live database with it; returns the
+    pre-restore safety copy. Shared by the admin restore and the first-run restore
+    (no account exists yet there), so both paths validate and fail the same way."""
+    source = _backup_file_or_404(safe_name)
+    kind = backup_kind(source.name)
+    if kind is None:
+        raise ApiError(404, "backup_not_found", "Backup file not found.")
 
     # Deep-check the file before overwriting the live database (header, integrity, core tables)
     try:
@@ -150,23 +168,14 @@ def restore_backup(
     plain_source, is_temp = materialize_backup(source)  # already validated above, cannot raise
     try:
         if kind == DUMP_SUFFIX:
-            safety_path = _restore_postgres(db, plain_source, live_path)
-        else:
-            safety_path = _restore_sqlite(db, plain_source, live_path)
+            return _restore_postgres(db, plain_source, live_path)
+        return _restore_sqlite(db, plain_source, live_path)
     finally:
         if is_temp:
             try:
                 plain_source.unlink()
             except OSError:
                 pass
-    _record_restore(safe_name, safety_path, current_user)
-    return {
-        "status": "restored",
-        "filename": safe_name,
-        "safety_backup": safety_path.name,
-        # An older backup can predate columns the running code needs: say so, instead of failing on the first request.
-        "schema_needs_upgrade": _schema_behind(),
-    }
 
 
 def _schema_behind() -> bool:
