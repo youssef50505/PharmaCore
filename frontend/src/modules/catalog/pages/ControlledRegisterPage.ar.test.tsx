@@ -65,10 +65,10 @@ describe('ControlledRegisterPage (Arabic)', () => {
     const { calls } = setup(() => json(200, { total: 250, entries: ENTRIES }));
     await screen.findByText('RX-77');
     await userEvent.click(screen.getByRole('button', { name: 'التالي' }));
-    await screen.findByText(/101-200 \/ 250/);
+    await screen.findByText(/١٠١-٢٠٠ \/ ٢٥٠/);
     expect(calls.some((c) => c.includes('offset=100'))).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: 'السابق' }));
-    await screen.findByText(/1-100 \/ 250/);
+    await screen.findByText(/١-١٠٠ \/ ٢٥٠/);
   });
 
   it('shows the reversed-range warning in Arabic without calling the server again', async () => {
