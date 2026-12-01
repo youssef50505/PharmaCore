@@ -340,7 +340,9 @@ def dashboard_data(branch_id, period, db, current_user):
         func.coalesce(func.sum(case((or_(MedicineBatch.expiry_date <= today, MedicineBatch.status == "expired"), 1), else_=0)), 0),
         func.coalesce(func.sum(case((and_(MedicineBatch.status == "active", MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= near_cutoff), 1), else_=0)), 0),
         func.coalesce(func.sum(case((and_(MedicineBatch.status == "active", MedicineBatch.expiry_date > today), MedicineBatch.quantity * MedicineBatch.purchase_price), else_=0)), 0.0),
-    ).filter(MedicineBatch.quantity > 0)
+    ).select_from(MedicineBatch).join(Medicine, Medicine.id == MedicineBatch.medicine_id).filter(
+        MedicineBatch.quantity > 0, Medicine.is_active == True  # noqa: E712  (a deleted medicine is not stock on hand)
+    )
     if branch_id:
         cnt_q = cnt_q.filter(MedicineBatch.branch_id == branch_id)
     expired_batches_count, near_expiry_batches_count, inv_value = cnt_q.one()

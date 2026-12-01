@@ -28,7 +28,8 @@ def batch_sell_price(b: MedicineBatch):
 def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: User) -> dict:
     """Same numbers as `stock_valuation`, aggregated in SQL: the overview used to load every live batch
     into Python (45k ORM objects, ~1 s at 50k batches) only to sum four numbers."""
-    conditions = [MedicineBatch.status == "active", MedicineBatch.quantity > 0, MedicineBatch.expiry_date > today]
+    # A deleted medicine (is_active False) keeps its batches and history, but is not counted as stock on hand.
+    conditions = [MedicineBatch.status == "active", MedicineBatch.quantity > 0, MedicineBatch.expiry_date > today, Medicine.is_active == True]  # noqa: E712
     if branch_id:
         conditions.append(MedicineBatch.branch_id == branch_id)
     units, batches, cost, retail = (
@@ -40,7 +41,7 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
             func.coalesce(func.sum(MedicineBatch.quantity * func.coalesce(MedicineBatch.selling_price, Medicine.selling_price, 0)), 0),
         )
         .select_from(MedicineBatch)
-        .outerjoin(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
         .filter(*conditions)
         .one()
     )
@@ -221,10 +222,12 @@ def _batch_filters(q, today: date, branch_id: Optional[int], search: str, status
     """Branch, text and status filters for the batch list (status follows the row's own `status` field)."""
     if branch_id:
         q = q.filter(MedicineBatch.branch_id == branch_id)
+    # A deleted medicine (is_active False) disappears from the inventory list; its batches and movements stay in the database.
+    q = q.join(Medicine, Medicine.id == MedicineBatch.medicine_id).filter(Medicine.is_active == True)  # noqa: E712
     term = normalize_query(search)
     if term:
         like = f"%{escape_like(term)}%"
-        q = q.join(Medicine, Medicine.id == MedicineBatch.medicine_id).filter(
+        q = q.filter(
             or_(
                 Medicine.name_en.ilike(like, escape="\\"),
                 fold_match(Medicine.name_ar, term),
