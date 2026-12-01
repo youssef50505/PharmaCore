@@ -1,0 +1,56 @@
+# Dependency update PRs, kept quiet on purpose: weekly, grouped, at most 3 open PRs per
+# ecosystem so the CI queue stays flat. Security fixes do not wait for this schedule -
+# Dependabot security updates are enabled on the repo and open their own PRs.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Cairo
+    open-pull-requests-limit: 3
+    labels: [dependencies]
+    groups:
+      backend-minor-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Cairo
+    open-pull-requests-limit: 3
+    labels: [dependencies]
+    groups:
+      frontend-minor-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: npm
+    directory: /desktop
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Cairo
+    open-pull-requests-limit: 3
+    labels: [dependencies]
+    groups:
+      desktop-minor-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Cairo
+    open-pull-requests-limit: 3
+    labels: [dependencies, ci]
+    groups:
+      actions-minor-patch:
+        update-types: ["minor", "patch"]
