@@ -284,28 +284,38 @@ def dashboard_data(branch_id, period, db, current_user):
 
     sellable_cond = and_(
         MedicineBatch.status == "active",
-        MedicineBatch.quantity > 0,
+        # an opened box leaves loose tablets with quantity 0: they are still sellable stock
+        or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
         MedicineBatch.expiry_date > today,
         *([MedicineBatch.branch_id == branch_id] if branch_id else []),
     )
-    total_stock_units = int(
-        db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+    # A batch's stock is its whole boxes PLUS loose tablets (same rule as serialize_medicine and the overview
+    # valuation): loose tablets are a share of a box, tpb never below 1 on either factor.
+    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
+        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+    loose_boxes = MedicineBatch.loose_units * 1.0 / tpb
+    units, loose_share = (
+        db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0), func.coalesce(func.sum(loose_boxes), 0.0))
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
         .filter(Medicine.is_active == True, sellable_cond)
-        .scalar()
-        or 0
+        .one()
     )
+    # round before flooring: the per-row float division can sit one ulp under a whole box
+    # (7 + 3 loose of 10 sums to 0.9999999999999999) and int() would drop the unit
+    total_stock_units = int(D(units or 0) + D(round(float(loose_share or 0), 6)))
 
-    avail_expr = func.coalesce(func.sum(MedicineBatch.quantity), 0)
+    # the low-stock rule in whole tablets on both sides, like serialize_medicine: loose tablets count, and no
+    # float division can flip a boundary
+    avail_expr = func.coalesce(func.sum(MedicineBatch.quantity * tpb + MedicineBatch.loose_units), 0)
     low_q = (
         db.query(Medicine.id.label("med_id"), avail_expr.label("avail"))
         .outerjoin(MedicineBatch, and_(MedicineBatch.medicine_id == Medicine.id, sellable_cond))
         .filter(Medicine.is_active == True)
         .group_by(Medicine.id, Medicine.min_stock)
-        .having(avail_expr <= Medicine.min_stock)
+        .having(avail_expr <= Medicine.min_stock * tpb)
     )
     low_stock_count = int(db.query(func.count()).select_from(low_q.subquery()).scalar() or 0)
-    top_low_ids = [r.med_id for r in low_q.order_by(avail_expr.asc(), Medicine.id.asc()).limit(8).all()]
+    top_low_ids = [r.med_id for r in low_q.order_by((avail_expr * 1.0 / tpb).asc(), Medicine.id.asc()).limit(8).all()]
 
     near_cutoff = today + timedelta(days=_near_days(db))  # the owner's near_expiry_days setting, like the alerts and reports
     near_med_ids = [
@@ -339,9 +349,9 @@ def dashboard_data(branch_id, period, db, current_user):
     cnt_q = db.query(
         func.coalesce(func.sum(case((or_(MedicineBatch.expiry_date <= today, MedicineBatch.status == "expired"), 1), else_=0)), 0),
         func.coalesce(func.sum(case((and_(MedicineBatch.status == "active", MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= near_cutoff), 1), else_=0)), 0),
-        func.coalesce(func.sum(case((and_(MedicineBatch.status == "active", MedicineBatch.expiry_date > today), MedicineBatch.quantity * MedicineBatch.purchase_price), else_=0)), 0.0),
+        func.coalesce(func.sum(case((and_(MedicineBatch.status == "active", MedicineBatch.expiry_date > today), (MedicineBatch.quantity + loose_boxes) * MedicineBatch.purchase_price), else_=0)), 0.0),
     ).select_from(MedicineBatch).join(Medicine, Medicine.id == MedicineBatch.medicine_id).filter(
-        MedicineBatch.quantity > 0, Medicine.is_active == True  # noqa: E712  (a deleted medicine is not stock on hand)
+        or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0), Medicine.is_active == True  # noqa: E712  (a deleted medicine is not stock on hand)
     )
     if branch_id:
         cnt_q = cnt_q.filter(MedicineBatch.branch_id == branch_id)
