@@ -40,9 +40,10 @@ class SupplierPaymentMethodTests(unittest.TestCase):
         expiry = (clock.today() + timedelta(days=400)).isoformat()
         r = c.post(f"/api/purchases/{po}/receive", json={"items": [{"item_id": item, "quantity_received": 10, "batch_number": "PM-1", "expiry_date": expiry}]}, headers=h)
         self.assertEqual(r.status_code, 200, r.text)
-        for sent in ("CASH", "  Cash ", "", "bank_transfer"):
-            r = c.post("/api/suppliers/payments", json={"supplier_id": sid, "amount": 1, "payment_method": sent}, headers=h)
-            self.assertEqual(r.status_code, 200, (sent, r.text))
+        # distinct amounts: the same payment repeated within seconds is a double-click and counts once
+        for amount, sent in enumerate(("CASH", "  Cash ", "", "bank_transfer"), start=1):
+            r = c.post("/api/suppliers/payments", json={"supplier_id": sid, "amount": amount, "payment_method": sent}, headers=h)
+            self.assertEqual(r.status_code, 200, (amount, sent, r.text))
         r = c.post("/api/suppliers/payments", json={"supplier_id": sid, "amount": 1, "payment_method": "x" * 41}, headers=h)
         self.assertEqual(r.status_code, 422)
         db = SessionLocal()

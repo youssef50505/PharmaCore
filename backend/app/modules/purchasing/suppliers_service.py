@@ -23,6 +23,7 @@ from app.models import (
 from app.core.permissions import has_role
 from app.schemas import SupplierCreate, SupplierPaymentIn, SupplierReturnIn, SupplierUpdate
 from app.core.security import log_audit
+from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import D, money_float, money_round, next_sequence_number
 from app.modules.purchasing.supplier_credit import unapplied_credit
 from app.modules.purchasing.purchases_service import po_received_value as _po_received_value
@@ -398,6 +399,17 @@ def record_supplier_payment(payload: SupplierPaymentIn, db: Session, current_use
         amt = money_round(D(payload.amount))
         if amt <= Decimal("0"):
             raise ApiError(400, "payment_amount_too_small", "Payment amount must be at least 0.01 EGP.")
+        pg_serialize(db, f"supplier-payment:{current_user.id}:{sup.id}")
+        # A double-click or a retry within a few seconds returns the payment the first request made, instead of paying twice
+        # (and, once the first payment cleared the balance, instead of a confusing "no outstanding balance" error).
+        dup = (db.query(SupplierPayment)
+               .filter(SupplierPayment.supplier_id == sup.id, SupplierPayment.purchase_order_id == payload.purchase_order_id,
+                       SupplierPayment.amount == money_float(amt), SupplierPayment.payment_method == payload.payment_method,
+                       SupplierPayment.reference_no == payload.reference_no, SupplierPayment.notes == payload.notes,
+                       SupplierPayment.paid_by == current_user.id, SupplierPayment.paid_at >= window_start())
+               .first())
+        if dup:
+            return {"status": "paid", "new_balance_due": sup.balance_due}
         bal = D(sup.balance_due)
         if bal <= Decimal("0"):
             raise ApiError(400, "supplier_no_balance", "This supplier has no outstanding balance to pay.")
