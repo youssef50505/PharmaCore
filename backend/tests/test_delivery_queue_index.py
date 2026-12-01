@@ -39,6 +39,8 @@ def cfg() -> Config:
 class DeliveryQueueIndexTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if engine.dialect.name != "sqlite":  # the plan check is SQLite-specific; CI's postgres job covers the migration itself
+            raise unittest.SkipTest("sqlite-only: EXPLAIN QUERY PLAN and the scratch migration database")
         Base.metadata.drop_all(bind=engine)
         Base.metadata.create_all(bind=engine)
 
