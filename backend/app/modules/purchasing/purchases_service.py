@@ -502,7 +502,10 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
 
         linked_batches = db.query(MedicineBatch).filter(MedicineBatch.purchase_order_id == po.id).all()
         for b in linked_batches:
-            if b.quantity < b.initial_quantity:
+            # a received batch starts with loose_units 0, so loose tablets mean stock moved (a customer
+            # tablet return can restore loose units to an otherwise unopened batch) - the reversal below
+            # zeroes loose_units, so cancelling here would silently destroy them
+            if b.quantity < b.initial_quantity or (b.loose_units or 0) > 0:
                 raise ApiError(400, "po_stock_moved", f"Cannot cancel PO {po.po_number}: batch {b.batch_number} already has sold/moved stock.")
         reversed_val = Decimal("0")
         for b in linked_batches:
