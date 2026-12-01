@@ -1,0 +1,39 @@
+"""The refunded-sale receipt shows the paid-then-refunded split: cash handed back and debt cancelled (no database)."""
+import sys
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.shared.services import _sale_receipt_rows  # noqa: E402
+
+
+def sale(**kw):
+    base = dict(items=[], subtotal=100.0, discount_amount=0.0, tax_amount=0.0, total_amount=100.0,
+                amount_paid=20.0, change_amount=0.0, payment_method="credit", status="refunded",
+                refund_debt_cancelled=None, invoice_number="INV-2026-0001",
+                created_at=datetime(2026, 12, 1, 12, 0))
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+class ReceiptRefundSplitTests:
+
+    def test_refunded_sale_with_a_stored_split_shows_cash_back_and_debt_cancelled(self):
+        rows = _sale_receipt_rows(sale(refund_debt_cancelled=30.0))
+        assert ["", "", "", "Refunded in cash", "70.00"] in rows
+        assert ["", "", "", "Debt cancelled", "30.00"] in rows
+
+    def test_fully_paid_refund_shows_only_the_cash_row(self):
+        rows = _sale_receipt_rows(sale(refund_debt_cancelled=0.0))
+        assert ["", "", "", "Refunded in cash", "100.00"] in rows
+        assert not any(r[3] == "Debt cancelled" for r in rows)
+
+    def test_older_refunded_sale_without_a_stored_split_stays_as_before(self):
+        rows = _sale_receipt_rows(sale(refund_debt_cancelled=None))
+        assert not any(r[3] in ("Refunded in cash", "Debt cancelled") for r in rows)
+
+    def test_completed_sale_has_no_refund_rows(self):
+        rows = _sale_receipt_rows(sale(status="completed", refund_debt_cancelled=None))
+        assert not any(r[3] in ("Refunded in cash", "Debt cancelled") for r in rows)
