@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Optional
 from fastapi import Response
 from sqlalchemy import func, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.database import WRITE_LOCK
@@ -409,7 +410,13 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                 status="active",
             )
             db.add(batch)
-            db.flush()
+            try:
+                with db.begin_nested():  # savepoint: the rest of this receive is unaffected by the answer below
+                    db.flush()
+            except IntegrityError:
+                # another worker received the same lot for a different PO at the same moment (the unique
+                # active-lot index fired): give the operator the same duplicate answer as the check above
+                raise ApiError(400, "batch_duplicate", f"Batch '{bn}' already exists for this medicine at this branch. Use the supplier's exact batch number or correct the existing batch.")
             db.add(
                 StockMovement(
                     medicine_id=it.medicine_id,
