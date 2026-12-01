@@ -1,0 +1,114 @@
+import { test, expect, Page, APIRequestContext } from '@playwright/test';
+
+// POS sale in progress when the connection or the database goes away (PostgreSQL restart, engine restart, a LAN
+// blip). The real page, the real Idempotency-Key middleware, the real database. The cashier keeps the cart, sees an
+// error instead of a receipt, and taps Complete Sale again: ONE invoice, stock down once, whatever happened to the
+// first attempt. Test cases: POS-CONN-01 (answer lost after the sale committed), POS-CONN-02 (database unavailable, 503).
+
+let ownerHeaders: Record<string, string> = {};
+let openedShiftId: number | null = null;
+
+async function prepare(request: APIRequestContext) {
+  const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
+  ownerHeaders = { Authorization: `Bearer ${adm.access_token}` };
+  const cur = await (await request.get('/api/shifts/current', { headers: ownerHeaders })).json();
+  if (!cur.shift) {
+    const r = await request.post('/api/shifts/open', { headers: ownerHeaders, data: { branch_id: adm.user.branch_id, opening_cash: 500 } });
+    expect(r.ok()).toBeTruthy();
+    openedShiftId = (await r.json()).id;
+  }
+}
+
+async function salesCount(request: APIRequestContext): Promise<number> {
+  const r = await request.get('/api/sales?limit=1', { headers: ownerHeaders });
+  expect(r.ok()).toBeTruthy();
+  return Number(r.headers()['x-total-count'] ?? -1);
+}
+
+async function openPosWithOneItem(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('pharmacore_lang', 'en'));
+  await page.goto('/');
+  await page.locator('input[type="text"]').first().fill('admin');
+  await page.locator('input[type="password"]').first().fill('admin123');
+  await page.locator('form button[type="submit"]').click();
+  await expect(page.getByRole('navigation')).toBeVisible({ timeout: 30_000 });
+  const nudge = page.getByRole('button', { name: /Later|بعدين/ });
+  if (await nudge.isVisible({ timeout: 2000 }).catch(() => false)) await nudge.click();
+  await page.getByRole('navigation').getByText('Point of Sale (POS)', { exact: true }).click();
+  await expect(page.getByText('Invoice items (0)')).toBeVisible();
+  await page.keyboard.press('F2');
+  await page.locator('div.fixed input[type=text]').fill('Panadol');
+  const first = page.locator('div.divide-y > div > button.flex-1').first();
+  await expect(first).toBeVisible({ timeout: 10_000 });
+  await first.click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('Invoice items (1)')).toBeVisible();
+}
+
+test.describe('POS sale and a lost connection', () => {
+  test.beforeEach(async ({ request }) => { await prepare(request); });
+  test.afterAll(async ({ request }) => {
+    if (openedShiftId === null) return;
+    const fig = await (await request.get('/api/shifts/current', { headers: ownerHeaders })).json();
+    const expected = fig.shift?.expected_cash ?? fig.shift?.figures?.expected_cash ?? 500;
+    await request.post(`/api/shifts/${openedShiftId}/close`, { headers: ownerHeaders, data: { counted_cash: expected, difference_reason: '', notes: 'e2e' } });
+    openedShiftId = null;
+  });
+
+  test('POS-CONN-01 the sale committed but its answer was lost: retry gives one invoice, not two', async ({ page, request }) => {
+    const before = await salesCount(request);
+    await openPosWithOneItem(page);
+    const keys: string[] = [];
+    let attempt = 0;
+    await page.route('**/api/sales', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      keys.push(route.request().headers()['idempotency-key'] || '');
+      attempt += 1;
+      if (attempt === 1) {
+        await route.fetch(); // the server books the sale ...
+        await route.abort('connectionreset'); // ... and the cashier never hears about it
+        return;
+      }
+      await route.continue();
+    });
+    await page.keyboard.press('F9');
+    await expect.poll(() => attempt).toBe(1);
+    await expect(page.getByRole('button', { name: /Complete Sale/ })).toBeEnabled(); // the failed attempt is over
+    await expect(page.getByText(/INV-/)).toHaveCount(0);
+    await expect(page.getByText('Invoice items (1)')).toBeVisible(); // cart kept
+    expect(await salesCount(request)).toBe(before + 1); // it really was booked
+    await page.keyboard.press('F9'); // the cashier taps again
+    await expect(page.getByText(/INV-/).first()).toBeVisible({ timeout: 15_000 });
+    expect(keys.length).toBe(2);
+    expect(keys[0]).not.toBe('');
+    expect(keys[1]).toBe(keys[0]); // same key, so the server replays instead of selling twice
+    expect(await salesCount(request)).toBe(before + 1);
+  });
+
+  test('POS-CONN-02 database unavailable (503): cart kept, nothing booked, retry sells once', async ({ page, request }) => {
+    const before = await salesCount(request);
+    await openPosWithOneItem(page);
+    let attempt = 0;
+    await page.route('**/api/sales', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      attempt += 1;
+      if (attempt === 1) {
+        await route.fulfill({
+          status: 503, contentType: 'application/json', headers: { 'Retry-After': '5' },
+          body: JSON.stringify({ code: 'database_unavailable', detail: 'Database temporarily unavailable', request_id: 'e2e' }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page.keyboard.press('F9');
+    await expect.poll(() => attempt).toBe(1);
+    await expect(page.getByRole('button', { name: /Complete Sale/ })).toBeEnabled(); // the failed attempt is over
+    await expect(page.getByText(/INV-/)).toHaveCount(0);
+    await expect(page.getByText('Invoice items (1)')).toBeVisible();
+    expect(await salesCount(request)).toBe(before);
+    await page.keyboard.press('F9');
+    await expect(page.getByText(/INV-/).first()).toBeVisible({ timeout: 15_000 });
+    expect(await salesCount(request)).toBe(before + 1);
+  });
+});
