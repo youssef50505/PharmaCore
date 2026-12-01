@@ -50,8 +50,8 @@ export const StockLedgerPage: React.FC = () => {
     return () => ctl.abort();
   }, [from, to, q, offset, tick, selectedBranchId]);
 
-  const th = 'px-2 py-2 text-xs font-bold text-slate-500 whitespace-nowrap text-end';
-  const td = 'px-2 py-2 text-xs tabular-nums text-end';
+  const th = 'px-1.5 2xl:px-2 py-2 text-xs font-bold text-slate-500 whitespace-nowrap text-end';
+  const td = 'px-1.5 2xl:px-2 py-2 text-xs tabular-nums text-end';
   const fmt = (n: number) => (n > 0 ? `+${formatNum(n, lang)}` : formatNum(n, lang));
   const num = (n: number | undefined | null) => (n == null ? '' : <bdi dir="ltr">{formatNum(n, lang)}</bdi>);
   const inp = 'px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
