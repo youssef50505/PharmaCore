@@ -90,3 +90,34 @@ describe('SuppliersPage active suppliers KPI', () => {
     expect(value.textContent).toBe('1');
   });
 });
+
+describe('SuppliersPage purchase order form reset', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_lang', 'en');
+    localStorage.setItem('pharmacore_token', 'tok');
+    mockFetch();
+  });
+
+  it('opens a blank form each time instead of keeping the previous order lines and notes', async () => {
+    const user = userEvent.setup();
+    render(
+      <AppProvider>
+        <SuppliersPage />
+      </AppProvider>
+    );
+    const label = await screen.findByText('Active Suppliers');
+    const value = label.nextElementSibling as HTMLElement;
+    expect(value.textContent).toBe('1');
+
+    await user.click(await screen.findByRole('button', { name: /New Purchase Order/i }));
+    await user.type(await screen.findByLabelText('Order Notes'), 'urgent');
+    await user.click(screen.getByRole('button', { name: '+ Add another item' }));
+    expect(screen.getAllByLabelText('Quantity')).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await user.click(screen.getByRole('button', { name: /New Purchase Order/i }));
+    expect(await screen.findByLabelText('Order Notes')).toHaveValue('');
+    expect(screen.getAllByLabelText('Quantity')).toHaveLength(1);
+  });
+});
