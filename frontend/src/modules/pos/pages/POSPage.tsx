@@ -217,7 +217,7 @@ export const POSPage: React.FC = () => {
     try {
       const [meds, custs, sales] = await Promise.all([
         fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`),
-        apiRequest<any[]>('/api/customers'),
+        apiRequest<any[]>('/api/customers?limit=1000'),
         apiRequest<SaleRecord[]>(`/api/sales?branch_id=${activeBranchId}&limit=40`),
       ]);
       if (mine !== loadSeq.current) return;
