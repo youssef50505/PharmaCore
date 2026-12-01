@@ -131,7 +131,7 @@ export const ExpirationsPage: React.FC = () => {
           />
         </div>
         <button
-          onClick={() => apiDownload('/api/reports/export?report_type=expired&fmt=pdf', 'expiration_report.pdf')}
+          onClick={() => apiDownload(`/api/reports/export?report_type=expired&fmt=pdf${selectedBranchId ? `&branch_id=${selectedBranchId}` : ''}`, 'expiration_report.pdf')}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
         >
           <FileDown className="w-4 h-4 shrink-0" />
