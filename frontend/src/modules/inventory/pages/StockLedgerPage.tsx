@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { formatNum } from '@/shared/i18n/i18n';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 
@@ -25,7 +26,7 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 
 /** Per-medicine movement summary: opening, each kind of movement, closing, and a check against what is on the shelf now. */
 export const StockLedgerPage: React.FC = () => {
-  const { pick, selectedBranchId } = useApp();
+  const { pick, lang, selectedBranchId } = useApp();
   const now = new Date();
   const [from, setFrom] = useState(iso(new Date(now.getFullYear(), now.getMonth(), 1)));
   const [to, setTo] = useState(iso(now));
@@ -51,7 +52,8 @@ export const StockLedgerPage: React.FC = () => {
 
   const th = 'px-2 py-2 text-xs font-bold text-slate-500 whitespace-nowrap text-end';
   const td = 'px-2 py-2 text-xs tabular-nums text-end';
-  const fmt = (n: number) => (n > 0 ? `+${n}` : String(n));
+  const fmt = (n: number) => (n > 0 ? `+${formatNum(n, lang)}` : formatNum(n, lang));
+  const num = (n: number | undefined | null) => (n == null ? '' : <bdi dir="ltr">{formatNum(n, lang)}</bdi>);
   const inp = 'px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
   return (
     <div className="space-y-4">
@@ -80,28 +82,28 @@ export const StockLedgerPage: React.FC = () => {
                   {data.rows.map((r, i) => (
                     <tr key={r.medicine_id ?? i}>
                       <td className="px-2 py-2 text-xs font-medium">{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
-                      <td className={td}>{r.opening}</td>
-                      {KINDS.map(([k]) => <td key={k} className={`${td} ${r[k] < 0 ? 'text-rose-700' : r[k] > 0 ? 'text-emerald-700' : 'text-slate-400'}`}><bdi dir="ltr">{r[k] ? fmt(r[k]) : '0'}</bdi></td>)}
-                      <td className={`${td} font-bold`}><bdi dir="ltr">{r.closing}</bdi></td>
+                      <td className={td}>{num(r.opening)}</td>
+                      {KINDS.map(([k]) => <td key={k} className={`${td} ${r[k] < 0 ? 'text-rose-700' : r[k] > 0 ? 'text-emerald-700' : 'text-slate-400'}`}><bdi dir="ltr">{r[k] ? fmt(r[k]) : formatNum(0, lang)}</bdi></td>)}
+                      <td className={`${td} font-bold`}>{num(r.closing)}</td>
                       <td className={td}>
-                        {r.on_hand_now ?? ''}
-                        {r.difference ? <span role="img" aria-label={pick('Does not match the ledger', 'مش مطابق للكارت')} className="ms-1 text-rose-700 font-bold" title={pick(`Differs by ${r.difference}`, `فرق ${r.difference}`)}>!</span> : null}
+                        {num(r.on_hand_now)}
+                        {r.difference ? <span role="img" aria-label={pick('Does not match the ledger', 'مش مطابق للكارت')} className="ms-1 text-rose-700 font-bold" title={pick(`Differs by ${formatNum(r.difference, lang)}`, `فرق \u2066${formatNum(r.difference, lang)}\u2069`)}>!</span> : null}
                       </td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot className="bg-slate-50 font-bold"><tr>
                   <td className="px-2 py-2 text-xs">{pick('Totals', 'الإجمالي')}</td>
-                  <td className={td}>{data.totals.opening ?? ''}</td>
-                  {KINDS.map(([k]) => <td key={k} className={td}>{data.totals[k] ?? ''}</td>)}
-                  <td className={td}>{data.totals.closing ?? ''}</td>
-                  <td className={td}>{data.totals.on_hand_now ?? ''}</td>
+                  <td className={td}>{num(data.totals.opening)}</td>
+                  {KINDS.map(([k]) => <td key={k} className={td}>{num(data.totals[k])}</td>)}
+                  <td className={td}>{num(data.totals.closing)}</td>
+                  <td className={td}>{num(data.totals.on_hand_now)}</td>
                 </tr></tfoot>
               </table>
             </div>
             <p className="text-xs text-slate-500"><span className="font-bold text-rose-700">!</span> {pick('The ledger closing does not match what is on the shelf now. Stock that was loaded without a movement record causes this.', 'رصيد الكارت مش مطابق للموجود فعلا دلوقتي. السبب غالبا مخزون اتحمل من غير تسجيل حركة.')}</p>
             <div className="flex items-center justify-between text-xs text-slate-600">
-              <span>{pick(`${data.total} medicines`, `${data.total} دواء`)}</span>
+              <span>{pick(`${formatNum(data.total, lang)} ${data.total === 1 ? 'medicine' : 'medicines'}`, `${formatNum(data.total, lang)} دواء`)}</span>
               <span className="space-x-2 rtl:space-x-reverse">
                 <button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))} className="px-3 py-1.5 rounded-lg border border-slate-200 disabled:opacity-40 cursor-pointer">{pick('Previous', 'السابق')}</button>
                 <button type="button" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)} className="px-3 py-1.5 rounded-lg border border-slate-200 disabled:opacity-40 cursor-pointer">{pick('Next', 'التالي')}</button>
