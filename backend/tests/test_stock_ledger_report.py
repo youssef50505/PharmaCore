@@ -265,9 +265,10 @@ class StockLedgerReportTests(_Base):
 
 
     def test_a_multi_year_range_aggregates_everything(self):
-        mid = self.build_at("SLY1", [("purchase", 10, datetime(2022, 3, 15, 9)),
-                                     ("sale", -3, datetime(2026, 10, 10, 12))])
-        r = self.row(mid, date_from="2021-01-01", date_to=(clock.today() - timedelta(days=1)).isoformat())
+        today = clock.today()  # inside the 731-day cap, relative to the test clock
+        mid = self.build_at("SLY1", [("purchase", 10, datetime.combine(today - timedelta(days=700), datetime.min.time())),
+                                     ("sale", -3, datetime.combine(today - timedelta(days=100), datetime.min.time()))])
+        r = self.row(mid, date_from=(today - timedelta(days=729)).isoformat(), date_to=(today - timedelta(days=1)).isoformat())
         self.assertEqual((r["opening"], r["received"], r["sold"], r["closing"]), (0, 10, -3, 7))
 
     def test_an_empty_result_is_zeroed_not_an_error(self):
@@ -346,3 +347,32 @@ class StockLedgerReportTests(_Base):
         r = self.call("admin", "GET", "/api/inventory/stock-ledger?date_from=2026-02-10&date_to=2026-02-01")
         self.assertEqual(r.status_code, 400, r.text)
         self.assertEqual(r.json()["code"], "date_range_invalid", r.text)
+
+    def test_period_over_two_years_is_rejected_and_two_years_is_allowed(self):
+        mid = self.build("SLY")
+        r = self.call("admin", "GET", f"/api/inventory/stock-ledger?medicine_id={mid}&date_from=2020-01-01&date_to=2022-01-02")
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "date_range_too_long", r.text)
+        ok = self.call("admin", "GET", f"/api/inventory/stock-ledger?medicine_id={mid}&date_from=2020-01-01&date_to=2021-12-31")
+        self.assertEqual(ok.status_code, 200, ok.text)  # 730 days is inside the cap
+        ex = self.call("admin", "GET", f"/api/inventory/stock-ledger/export?medicine_id={mid}&date_from=2020-01-01&date_to=2022-01-02")
+        self.assertEqual(ex.status_code, 400, ex.text)  # the export is capped too
+
+    def test_export_is_a_bom_csv_with_arabic_headers_and_the_same_numbers(self):
+        mid = self.build("SLX", shelf=12)  # opening 17 this month, sold -4, disposed -1, closing 12, on hand 12
+        r = self.call("admin", "GET", f"/api/inventory/stock-ledger/export?medicine_id={mid}")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("attachment", r.headers["content-disposition"])
+        self.assertIn("text/csv", r.headers["content-type"])
+        self.assertTrue(r.text.startswith("\ufeff"), "CSV must start with a BOM so Excel reads the Arabic")
+        lines = r.text.splitlines()
+        header, row = lines[0], lines[1]
+        for h in ("الدواء", "أول المدة", "وارد", "مبيعات", "إتلاف", "آخر المدة", "الموجود الآن", "الفرق"):
+            self.assertIn(h, header)
+        self.assertIn('"دواء"', row)
+        self.assertIn('"SLX"', row)
+        cells = [c.strip('"') for c in row.split(",")]
+        self.assertEqual(cells[2], "17")   # opening (last month's 20 - 3)
+        self.assertEqual(cells[-3], "12")  # closing
+        self.assertEqual(cells[-2], "12")  # on hand now
+        self.assertEqual(cells[-1], "0")   # difference

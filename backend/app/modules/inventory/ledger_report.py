@@ -35,6 +35,8 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
     date_from = date_from or date_to.replace(day=1)
     if date_from > date_to:
         raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
+    if (date_to - date_from).days > 731:
+        raise ApiError(400, "date_range_too_long", "Period too long (max 2 years)")  # same cap as the finance ledger
     lo = datetime.combine(date_from, time.min)
     hi = datetime.combine(date_to + timedelta(days=1), time.min)
     if not in_own_branch(current_user, None) and current_user.branch_id is not None:
