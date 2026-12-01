@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { formatMonth } from '@/shared/i18n/dateFormat';
+import { localIsoDate, localIsoMonth } from '@/shared/i18n/localDate';
+import { parseMoney } from '@/shared/lib/countInput';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
@@ -19,7 +23,7 @@ interface Reconciliation { payables: RecPart & { suppliers: number }; receivable
 interface PeriodClose { month: string; closed_at: string | null; note: string; summary: { revenue?: number; tax_net?: number; cogs?: number; net_income?: number } }
 interface Account { code: string; name_en: string; name_ar: string; type: string }
 
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const iso = localIsoDate;
 const monthStart = () => { const d = new Date(); return iso(new Date(d.getFullYear(), d.getMonth(), 1)); };
 
 const SOURCES: Record<string, [string, string]> = {
@@ -112,29 +116,31 @@ export const LedgerPage: React.FC = () => {
 
   const saveOpening = async (e: React.FormEvent) => {
     e.preventDefault();
-    const nums = [opForm.cash, opForm.bank, opForm.inventory, opForm.payables, opForm.receivables, opForm.insurance_receivables].map((v) => Number(v));
-    if (nums.some((n) => !Number.isFinite(n) || n < 0)) { setMsg(pick('Amounts must be zero or more.', 'المبالغ لازم تكون صفر أو أكتر.')); return; }
+    // plain-text fields: parseMoney understands Arabic-Indic digits; an empty field means 0, anything unparseable is refused
+    const nums = [opForm.cash, opForm.bank, opForm.inventory, opForm.payables, opForm.receivables, opForm.insurance_receivables].map((v) => (v.trim() === '' ? 0 : parseMoney(v)));
+    if (nums.some((n) => n === null || n < 0)) { setMsg(pick('Amounts must be zero or more.', 'المبالغ لازم تكون صفر أو أكتر.')); return; }
+    const vals = nums as number[];
     setBusy(true); setMsg('');
     try {
-      await apiRequest('/api/ledger/opening-balances', { method: 'PUT', body: JSON.stringify({ as_of: opForm.as_of, cash: nums[0], bank: nums[1], inventory: nums[2], payables: nums[3], receivables: nums[4], insurance_receivables: nums[5], note: opForm.note }) });
+      await apiRequest('/api/ledger/opening-balances', { method: 'PUT', body: JSON.stringify({ as_of: opForm.as_of, cash: vals[0], bank: vals[1], inventory: vals[2], payables: vals[3], receivables: vals[4], insurance_receivables: vals[5], note: opForm.note }) });
       setMsg(pick('Opening balances saved. Earlier versions are kept.', 'تم حفظ الأرصدة الافتتاحية. النسخ القديمة محفوظة.'));
       setTick((t) => t + 1);
     } catch (e2: any) { setMsg(e2?.message || pick('Could not save.', 'تعذر الحفظ.')); } finally { setBusy(false); }
   };
-  const lastClosedMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+  const lastClosedMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return localIsoMonth(d); };
   const closeMonth = async (month: string) => {
-    const note = window.prompt(pick(`Close ${month}? Expenses in that month will be frozen. Optional note:`, `قفل شهر ${month}؟ المصروفات في الشهر ده هتتجمد. ملاحظة (اختياري):`));
+    const note = window.prompt(pick(`Close ${formatMonth(month, lang)}? Expenses in that month will be frozen. Optional note:`, `قفل شهر ${formatMonth(month, lang)}؟ المصروفات في الشهر ده هتتجمد. ملاحظة (اختياري):`));
     if (note === null) return;
     setBusy(true); setMsg('');
-    try { await apiRequest(`/api/ledger/periods/${month}/close`, { method: 'POST', body: JSON.stringify({ note }) }); setMsg(pick(`Month ${month} closed.`, `تم قفل شهر ${month}.`)); setTick((t) => t + 1); }
+    try { await apiRequest(`/api/ledger/periods/${month}/close`, { method: 'POST', body: JSON.stringify({ note }) }); setMsg(pick(`Month ${formatMonth(month, lang)} closed.`, `تم قفل شهر ${formatMonth(month, lang)}.`)); setTick((t) => t + 1); }
     catch (e2: any) { setMsg(e2?.message || pick('Could not close the month.', 'تعذر قفل الشهر.')); } finally { setBusy(false); }
   };
   const reopenMonth = async (month: string) => {
-    const reason = window.prompt(pick(`Reason for reopening ${month} (required):`, `سبب إعادة فتح شهر ${month} (مطلوب):`));
+    const reason = window.prompt(pick(`Reason for reopening ${formatMonth(month, lang)} (required):`, `سبب إعادة فتح شهر ${formatMonth(month, lang)} (مطلوب):`));
     if (reason === null) return;
     if (!reason.trim()) { setMsg(pick('Give a reason for reopening the month.', 'اكتب سبب إعادة فتح الشهر.')); return; }
     setBusy(true); setMsg('');
-    try { await apiRequest(`/api/ledger/periods/${month}/reopen`, { method: 'POST', body: JSON.stringify({ reason }) }); setMsg(pick(`Month ${month} reopened.`, `تم إعادة فتح شهر ${month}.`)); setTick((t) => t + 1); }
+    try { await apiRequest(`/api/ledger/periods/${month}/reopen`, { method: 'POST', body: JSON.stringify({ reason }) }); setMsg(pick(`Month ${formatMonth(month, lang)} reopened.`, `تم إعادة فتح شهر ${formatMonth(month, lang)}.`)); setTick((t) => t + 1); }
     catch (e2: any) { setMsg(e2?.message || pick('Could not reopen the month.', 'تعذر إعادة فتح الشهر.')); } finally { setBusy(false); }
   };
   const tabBtn = (id: Tab, en: string, ar: string) => (
@@ -260,7 +266,7 @@ export const LedgerPage: React.FC = () => {
                 {entries.map((e, i) => (
                   <div key={`${e.date}-${e.source}-${i}`} className="bg-white rounded-2xl border border-slate-200 p-3">
                     <div className="flex justify-between text-xs font-bold text-slate-700 mb-2">
-                      <span>{e.date} · {pick(...(SOURCES[e.source] || [e.source, e.source]))}</span><span className="font-medium text-slate-500">{e.memo}</span>
+                      <span>{formatDate(e.date, lang)} · {pick(...(SOURCES[e.source] || [e.source, e.source]))}</span><span className="font-medium text-slate-500">{e.memo}</span>
                     </div>
                     <table className="w-full"><tbody>
                       {e.lines.map((l, j) => (
@@ -323,12 +329,12 @@ export const LedgerPage: React.FC = () => {
           )}
           {tab === 'opening' && opening && (
             <form onSubmit={saveOpening} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 max-w-xl">
-              <p className="text-xs text-slate-600">{opening.recorded ? pick(`Version ${opening.version}, as of ${opening.as_of}. Saving creates a new version; older ones are kept.`, `النسخة ${opening.version} بتاريخ ${opening.as_of}. الحفظ بيعمل نسخة جديدة والقديمة بتتحفظ.`) : pick('Not recorded yet. Enter what the shop had on the opening date.', 'لسه متسجلتش. اكتب اللي كان موجود في المحل يوم الافتتاح.')}</p>
+              <p className="text-xs text-slate-600">{opening.recorded ? pick(`Version ${opening.version}, as of ${formatDate(opening.as_of, lang)}. Saving creates a new version; older ones are kept.`, `النسخة ${formatNum(opening.version, lang)} بتاريخ ${formatDate(opening.as_of, lang)}. الحفظ بيعمل نسخة جديدة والقديمة بتتحفظ.`) : pick('Not recorded yet. Enter what the shop had on the opening date.', 'لسه متسجلتش. اكتب اللي كان موجود في المحل يوم الافتتاح.')}</p>
               <label className="block text-xs text-slate-600">{pick('As of date', 'بتاريخ')}
                 <input type="date" required value={opForm.as_of} onChange={(e) => setOpForm({ ...opForm, as_of: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               {([['cash', 'Cash in drawer and safe', 'النقدية'], ['bank', 'Bank and cards', 'البنك والبطاقات'], ['inventory', 'Stock value at cost', 'قيمة المخزون بالتكلفة'], ['payables', 'Owed to suppliers', 'مستحق للموردين'], ['receivables', 'Owed by customers', 'مستحق على العملاء'], ['insurance_receivables', 'Owed by insurers and companies', 'مستحق على شركات التأمين']] as const).map(([k, en, ar]) => (
                 <label key={k} className="block text-xs text-slate-600">{pick(en, ar)}
-                  <input type="number" min="0" step="0.01" value={opForm[k]} onChange={(e) => setOpForm({ ...opForm, [k]: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
+                  <input type="text" inputMode="decimal" value={opForm[k]} onChange={(e) => setOpForm({ ...opForm, [k]: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               ))}
               <label className="block text-xs text-slate-600">{pick('Note', 'ملاحظة')}
                 <input type="text" maxLength={255} value={opForm.note} onChange={(e) => setOpForm({ ...opForm, note: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
@@ -341,7 +347,7 @@ export const LedgerPage: React.FC = () => {
                 <span className="text-xs text-slate-600">{pick('Close a finished month freezes its expenses and keeps its figures.', 'قفل الشهر بيجمّد مصروفاته وبيحفظ أرقامه.')}</span>
                 {!periods.some((p) => p.month === lastClosedMonth()) && (
                   <button type="button" disabled={busy} onClick={() => closeMonth(lastClosedMonth())} className="px-3 py-1.5 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50">
-                    {pick(`Close ${lastClosedMonth()}`, `قفل شهر ${lastClosedMonth()}`)}
+                    {pick(`Close ${formatMonth(lastClosedMonth(), lang)}`, `قفل شهر ${formatMonth(lastClosedMonth(), lang)}`)}
                   </button>
                 )}
               </div>
@@ -351,7 +357,7 @@ export const LedgerPage: React.FC = () => {
                     <thead className="bg-slate-50"><tr><th className={th}>{pick('Month', 'الشهر')}</th><th className={th}>{pick('Revenue', 'الإيرادات')}</th><th className={th}>{pick('Net income', 'صافي الدخل')}</th><th className={th}>{pick('Note', 'ملاحظة')}</th><th className={th}></th></tr></thead>
                     <tbody className="divide-y divide-slate-100">
                       {periods.map((p) => (
-                        <tr key={p.month}><td className={td}>{p.month}</td><td className={td}>{money(p.summary.revenue ?? 0)}</td><td className={td}>{money(p.summary.net_income ?? 0)}</td><td className="px-4 py-2.5 text-xs">{p.note}</td>
+                        <tr key={p.month}><td className={td}>{formatMonth(p.month, lang)}</td><td className={td}>{money(p.summary.revenue ?? 0)}</td><td className={td}>{money(p.summary.net_income ?? 0)}</td><td className="px-4 py-2.5 text-xs">{p.note}</td>
                           <td className="px-4 py-2.5"><button type="button" disabled={busy} onClick={() => reopenMonth(p.month)} className="text-xs font-bold text-rose-700 cursor-pointer disabled:opacity-50">{pick('Reopen', 'إعادة فتح')}</button></td></tr>
                       ))}
                     </tbody>
