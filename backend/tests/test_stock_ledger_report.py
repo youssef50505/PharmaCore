@@ -71,3 +71,8 @@ class StockLedgerReportTests(_Base):
         self.assertEqual(res["totals"]["closing"], res["rows"][0]["closing"])
         self.assertEqual(self.call("cashier", "GET", "/api/inventory/stock-ledger").status_code, 403)
         self.assertEqual(self.call("admin", "GET", "/api/inventory/stock-ledger?date_from=2026-13-01").status_code, 422)
+
+    def test_inverted_date_range_is_rejected(self):
+        r = self.call("admin", "GET", "/api/inventory/stock-ledger?date_from=2026-02-10&date_to=2026-02-01")
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "date_range_invalid", r.text)
