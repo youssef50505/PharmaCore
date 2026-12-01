@@ -23,11 +23,12 @@ def controlled_register(
     date_to: Optional[date] = Query(default=None),
     limit: int = Query(default=200, ge=1, le=MAX_LIMIT),
     offset: int = Query(default=0, ge=0),
+    missing_only: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacist", "inventory_manager"])),
 ):
     """Every movement of controlled medicines with the running balance; sale entries carry the prescription details."""
-    return controlled_service.register(db, current_user, medicine_id, branch_id, date_from, date_to, limit, offset)
+    return controlled_service.register(db, current_user, medicine_id, branch_id, date_from, date_to, limit, offset, missing_only)
 
 
 @router.post("/api/controlled/dispensing")
