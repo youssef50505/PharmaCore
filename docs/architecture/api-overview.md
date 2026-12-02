@@ -649,6 +649,8 @@
 | `backup_failed` | Creating or restoring a backup failed on the server (500). |
 | `backup_not_found` | No such backup file (404). |
 | `backup_invalid` | The backup file failed its checks (400). |
+| `unsupported_backup` | The uploaded file is not a PharmaCore backup (400). |
+| `backup_too_large` | The uploaded backup exceeds the 2 GB restore limit (413). |
 | `confirmation_required` | Restore needs the backup name sent back as confirmation (409). |
 | `backup_engine_mismatch` | The backup was made on a different database engine than the server runs (400). |
 | `pg_restore_missing` | pg_restore is not installed on the server (400). |

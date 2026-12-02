@@ -43,6 +43,9 @@ PUBLIC = {
     ("POST", "/api/sessions/unlock"): "lock screen: verifies the locked session's token plus password/PIN itself",
     ("GET", "/api/setup/state"): "first-run wizard asks whether setup is done; reveals only a boolean",
     ("POST", "/api/setup/bootstrap"): "first-run wizard; refuses once any user exists",
+    ("GET", "/api/setup/backups"): "first-run restore lists local backups; refuses once any user exists",
+    ("POST", "/api/setup/restore-upload"): "first-run restore upload; refuses once any user exists",
+    ("POST", "/api/setup/restore/{filename}"): "first-run restore; typed confirmation, refuses once any user exists",
     ("GET", "/api/medicines/{medicine_id}/image"): "<img> tags send no auth header; serves public product images only",
 }
 
