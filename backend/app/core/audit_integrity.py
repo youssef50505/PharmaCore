@@ -57,6 +57,14 @@ def _seal(mapper, connection, target):
     """before_insert on AuditLog: stamp the chained hash and advance the chain tip."""
     if target.created_at is None:
         target.created_at = local_now()
+    # Column defaults are applied by the INSERT, after this listener runs. Fill them in first, or
+    # the hash covers None while the stored row holds the default and verify reports a mismatch
+    # (a bare AuditLog(...) without ip_address/entity_id, like the demo seed row, hit this).
+    for col in AuditLog.__table__.columns:
+        if col.name in _SEALED_FIELDS and getattr(target, col.name) is None:
+            d = col.default
+            if d is not None and getattr(d, "is_scalar", False):
+                setattr(target, col.name, d.arg)
     state_tbl = AuditChainState.__table__
     tip = connection.execute(
         sa.select(state_tbl.c.tip).where(state_tbl.c.id == CHAIN_STATE_ID).with_for_update()
