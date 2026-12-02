@@ -143,6 +143,26 @@ class DeliveryCashTests(unittest.TestCase):
         self.assertEqual("delivery_sale_not_active", out.json()["code"])
         self.assertAlmostEqual(debt_before, self.debt(), places=2)
 
+    def test_a_part_returned_door_order_only_owes_the_rest_at_the_door(self):
+        sale = self.order(customer=True)
+        sale_id = sale.json()["id"]
+        total = float(sale.json()["total_amount"])
+        item = sale.json()["items"][0]
+        ret = self.c.post(f"/api/sales/{sale_id}/returns", headers=self.h["admin"],
+                          json={"items": [{"sale_item_id": item["id"], "quantity": 1}]})
+        self.assertEqual(200, ret.status_code, ret.text)
+        rest = round(total - float(ret.json().get("refund_total", ret.json().get("total_refund", total / 2))), 2)
+        self.assertAlmostEqual(total / 2, rest, places=2)
+        before = self.expected_cash()
+        self.post(sale_id, "start")
+        delivered = self.post(sale_id, "deliver", collected_amount=rest)
+        self.assertEqual(200, delivered.status_code, delivered.text)
+        # the driver brought exactly what was still owed: no debt appears
+        self.assertAlmostEqual(0.0, self.debt(), places=2)
+        self.assertAlmostEqual(rest, float(delivered.json()["delivery_unremitted"]), places=2)
+        self.assertEqual(200, self.post(sale_id, "remit", amount=rest).status_code)
+        self.assertAlmostEqual(before + rest, self.expected_cash(), places=2)
+
     def test_handing_over_more_than_the_driver_collected_is_refused(self):
         sale = self.order()
         sale_id = sale.json()["id"]

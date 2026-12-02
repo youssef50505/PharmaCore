@@ -135,13 +135,32 @@ def _refuse_if_sale_gone(sale: Sale) -> None:
                        "This invoice was refunded or returned, so there is nothing left to deliver. Cancel the delivery.")
 
 
-def expected_cash(sale: Sale) -> Decimal:
-    """Cash the driver should come back with: the full bill for cash orders, the cash legs of a split, else zero."""
+def _returned_before_delivery(sale: Sale) -> Decimal:
+    """Value returned while the goods were still on the way: the customer is not asked to pay for it at the door."""
+    from sqlalchemy import func, inspect as sa_inspect
+    from app.models import SaleReturn
+    session = sa_inspect(sale).session
+    if session is None or sale.id is None:
+        return Decimal("0")
+    q = session.query(func.coalesce(func.sum(SaleReturn.refund_amount), 0)).filter(SaleReturn.sale_id == sale.id)
+    if sale.delivered_at is not None:
+        q = q.filter(SaleReturn.created_at <= sale.delivered_at)
+    return D(q.scalar() or 0)
+
+
+def expected_cash(sale: Sale, net_returns: bool = True) -> Decimal:
+    """Cash the driver should come back with: the full bill for cash orders, the cash legs of a split, else zero.
+    Goods returned before the delivery came off the bill; a return after it is settled by the return itself.
+    A return being written passes net_returns=False: it already subtracts the debt earlier returns cancelled."""
     if sale.payments:
-        return sum((D(p.amount) for p in sale.payments if p.method == "cash"), Decimal("0")) - D(sale.change_amount or 0)
-    if sale.payment_method == "cash":
-        return D(sale.total_amount) + D(sale.wallet_fee or 0)
-    return Decimal("0")
+        due = sum((D(p.amount) for p in sale.payments if p.method == "cash"), Decimal("0")) - D(sale.change_amount or 0)
+    elif sale.payment_method == "cash":
+        due = D(sale.total_amount) + D(sale.wallet_fee or 0)
+    else:
+        return Decimal("0")
+    if net_returns and sale.cash_at_door:
+        due = max(Decimal("0"), due - _returned_before_delivery(sale))
+    return due
 
 
 def assign(db: Session, sale_id: int, driver_id: int, note: str, current_user: User) -> dict:
