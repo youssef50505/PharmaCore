@@ -18,10 +18,12 @@ cd backend
 python scripts/license_tool.py keygen --out-dir ~/pharmacore-keys            # once; back up license_private.pem offline
 python scripts/license_tool.py issue --key ~/pharmacore-keys/license_private.pem \
     --customer "Pharmacy Name" --machine 1A2B-3C4D-5E6F-7A8B --days 365 --out pharmacy-name.license
-python scripts/license_tool.py inspect pharmacy-name.license --pubkey "$(cat ~/pharmacore-keys/license_public.txt)"
-python scripts/license_tool.py verify  pharmacy-name.license --pubkey "$(cat ~/pharmacore-keys/license_public.txt)" --machine 1A2B-3C4D-5E6F-7A8B
+python scripts/license_tool.py inspect pharmacy-name.license --pubkey-file ~/pharmacore-keys/license_public.txt
+python scripts/license_tool.py verify  pharmacy-name.license --pubkey-file ~/pharmacore-keys/license_public.txt --machine 1A2B-3C4D-5E6F-7A8B
 python scripts/license_tool.py machine-id                                     # this computer's code
 ```
+
+`inspect` and `verify` take the public key as `--pubkey-file PATH` or `--pubkey=KEY` (write the `=`: a key can start with `-`, which a space-separated value would read as a flag).
 
 Use `--perpetual` for no expiry and `--any-machine` for a license not tied to one PC (the tool makes you choose both explicitly). Add `--passphrase-env VAR` to `keygen` and `issue` to protect the private key with a passphrase held in an environment variable.
 
