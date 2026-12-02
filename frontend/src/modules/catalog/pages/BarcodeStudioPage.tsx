@@ -32,6 +32,8 @@ export const BarcodeStudioPage: React.FC = () => {
   const labelCopies = 'value' in copiesParsed ? Math.max(1, Math.min(24, copiesParsed.value)) : 1;
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [barcodeError, setBarcodeError] = useState(false);
+  // The drawn CODE-128 as an image source, so every printed label carries a scannable bar pattern, not only the digits.
+  const [barcodeImg, setBarcodeImg] = useState('');
   const barcodeSvgRef = useRef<SVGSVGElement>(null);
 
   // The picker searches the server (debounced, bounded page) instead of preloading the whole
@@ -67,8 +69,10 @@ export const BarcodeStudioPage: React.FC = () => {
           margin: 4,
         });
         setBarcodeError(false);
+        setBarcodeImg(`data:image/svg+xml,${encodeURIComponent(barcodeSvgRef.current.outerHTML)}`);
       } catch {
         setBarcodeError(true);
+        setBarcodeImg('');
         // invalid barcode format: clear the old drawing so the previous medicine's barcode is not shown for this one
         barcodeSvgRef.current.replaceChildren();
       }
@@ -263,9 +267,13 @@ export const BarcodeStudioPage: React.FC = () => {
               {Array.from({ length: labelCopies }).map((_, i) => (
                 <div key={i} className="bg-white p-2.5 rounded-xl border border-slate-300 text-center space-y-1 min-w-0 overflow-hidden">
                   <div className="text-[11px] font-bold text-slate-900 truncate">{pick(selected.name_en, selected.name_ar)}</div>
-                  <div className="font-mono text-[10px] tracking-normal bg-slate-900 text-white py-1 px-1.5 rounded truncate" dir="ltr">
-                    {selected.barcode}
-                  </div>
+                  {barcodeImg ? (
+                    <img src={barcodeImg} alt={selected.barcode} className="mx-auto max-w-full h-10 object-contain" />
+                  ) : (
+                    <div className="font-mono text-[10px] tracking-normal bg-slate-900 text-white py-1 px-1.5 rounded truncate" dir="ltr">
+                      {selected.barcode}
+                    </div>
+                  )}
                   <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 text-[10px] font-bold text-slate-700 pt-0.5">
                     <span className="whitespace-nowrap">{money(selected.selling_price)}</span>
                     <span className="whitespace-nowrap">{lang === 'ar' ? 'الصلاحية' : 'Exp'}: {selected.nearest_expiry ? formatDate(selected.nearest_expiry, lang) : '-'}</span>
