@@ -65,6 +65,70 @@ class PourRaceTests(_Base):
         finally:
             db.close()
 
+    def test_concurrent_legacy_one_step_transfers_share_one_batch(self):
+        """The legacy one-step transfer's find-or-create recovers the same way: one batch row, both quantities."""
+        from app.models import Branch, StockMovement, User
+        from app.modules.inventory import branch_service
+        from app.schemas import StockTransferCreate
+
+        mid = self.make_med("POUR-LEGACY")
+        expiry = clock.today() + timedelta(days=300)
+        type(self).n += 1  # shared shard database: the branch code must be unique across files
+        db = SessionLocal()
+        try:
+            db.add(Branch(name_en="Legacy Dest", name_ar="فرع", code=f"LEG-{type(self).__name__}-{type(self).n}",
+                          address="", phone="", manager_name="", is_main=False))
+            db.flush()
+            dst = db.query(Branch).filter(Branch.name_en == "Legacy Dest").one().id
+            db.add(MedicineBatch(medicine_id=mid, branch_id=self.branch_id, batch_number="LOT-LEG",
+                                 expiry_date=expiry, quantity=10, initial_quantity=10,
+                                 purchase_price=100, selling_price=150, status="active"))
+            db.commit()
+        finally:
+            db.close()
+
+        loser = SessionLocal()
+        admin = loser.query(User).filter(User.username == "admin").first()
+        real_flush = loser.flush
+
+        def winner_wins(*a, **k):
+            if not any(isinstance(o, MedicineBatch) and o.branch_id == dst for o in loser.new):
+                return real_flush(*a, **k)  # an earlier flush, before the destination batch insert
+            # the batch insert flush: another worker's one-step transfer poured the same lot first. SQLite locks
+            # the whole database once the loser deducted the source batch, so no second connection can play the
+            # winner here (on Postgres only the new row's index probe would block); the row lands through the
+            # loser's own connection, exactly what the recovery read sees after the winner commits
+            from app.models.base import local_now
+            loser.execute(MedicineBatch.__table__.insert().values(
+                medicine_id=mid, branch_id=dst, batch_number="LOT-LEG", expiry_date=expiry, quantity=5,
+                loose_units=0, initial_quantity=5, purchase_price=100, selling_price=150, status="active",
+                created_at=local_now()))
+            raise _unique_violation("uq_batch_active_number")
+
+        try:
+            with mock.patch.object(loser, "flush", side_effect=winner_wins):
+                out = branch_service.create_stock_transfer(
+                    loser, admin,
+                    StockTransferCreate(from_branch_id=self.branch_id, to_branch_id=dst, medicine_id=mid, quantity=3))
+            self.assertEqual(out["status"], "completed")  # the loser did not 500
+        finally:
+            loser.close()
+        rows = [b for b in self.batches_of(mid, "LOT-LEG") if b.branch_id == dst]
+        self.assertEqual(len(rows), 1)  # the loser poured into the winner's row
+        self.assertEqual(rows[0].quantity, 8)  # 5 from the winner + 3 from the loser
+        db = SessionLocal()
+        try:
+            moves = db.query(StockMovement).filter(
+                StockMovement.medicine_id == mid, StockMovement.movement_type == "transfer_in",
+                StockMovement.branch_id == dst).all()
+            self.assertEqual(len(moves), 1)
+            self.assertEqual(moves[0].batch_id, rows[0].id)  # the movement names the winning row
+            src = db.query(MedicineBatch).filter(
+                MedicineBatch.medicine_id == mid, MedicineBatch.branch_id == self.branch_id).one()
+            self.assertEqual(src.quantity, 7)  # 10 - 3 shipped
+        finally:
+            db.close()
+
     def test_concurrent_first_pours_share_one_batch(self):
         """Two receives of the same lot with no destination batch yet: one batch row, both quantities in it."""
         mid = self.make_med("POUR-RACE")
