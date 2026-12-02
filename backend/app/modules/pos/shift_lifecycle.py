@@ -270,9 +270,11 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
 
 
 def shift_summary(db: Session, current_user: User, shift_id: int):
-    """Owner only: the printable close summary of a closed shift, with per-person drawer movements and cash-out requests."""
-    if not can_see_expected_cash(current_user):
-        raise ApiError(403, "shift_owner_only", "Only the owner can print the full shift summary.")
+    """The printable close summary of a closed shift. The owner's copy adds expected cash, the variance and
+    per-person drawer movements; the staff copy (shift-figures roles) shows sales, the payment split, returns,
+    top items and the counted cash, never the owner-only money rows."""
+    if not can_see_shift_figures(current_user):
+        raise ApiError(403, "shift_owner_only", "Only the owner and shift managers can print the shift summary.")
     shift = db.query(Shift).filter(Shift.id == shift_id).first()
     if not shift:
         raise ApiError(404, "shift_not_found", "Shift not found.")
@@ -280,7 +282,7 @@ def shift_summary(db: Session, current_user: User, shift_id: int):
         raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
     if shift.status != "closed":
         raise ApiError(400, "shift_not_closed", "The shift is still open.")
-    return close_slip(db, shift, shift_figures(db, shift), person_name(shift.closer), True)
+    return close_slip(db, shift, shift_figures(db, shift), person_name(shift.closer), can_see_expected_cash(current_user))
 
 
 def list_shift_corrections(db: Session, current_user: User, shift_id: int):

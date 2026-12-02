@@ -455,6 +455,17 @@ export const ShiftsPage: React.FC = () => {
             {slipDoorCash > 0 && (
               <div className="flex justify-between" data-testid="slip-delivery-cash"><span>{ar ? 'تحصيلات التوصيل' : 'Delivery collections'}</span><span>{money(slipDoorCash)}</span></div>
             )}
+            {(slip.returns_total ?? 0) > 0 && (
+              <div className="flex justify-between" data-testid="slip-returns"><span>{ar ? 'مرتجعات الشفت' : 'Returns during the shift'}</span><span>{money(slip.returns_total)}</span></div>
+            )}
+            {slip.top_items && slip.top_items.length > 0 && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-top-items">
+                <div className="font-bold">{ar ? 'الأصناف الأعلى مبيعًا' : 'Top-selling items'}</div>
+                {slip.top_items.map((t: any, i: number) => (
+                  <div key={i} className="flex justify-between gap-2"><span>{pick(t.name_en, t.name_ar)}</span><span className="tabular-nums">{money(t.total)}</span></div>
+                ))}
+              </div>
+            )}
             {slip.opening_cash !== undefined && slip.counted_cash !== null && slip.counted_cash !== undefined && (
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-net-earned">
                 <div className="flex justify-between"><span>{ar ? 'العهدية (أول الشيفت)' : 'Opening float'}</span><span>{money(slip.opening_cash)}</span></div>
@@ -520,6 +531,7 @@ export const ShiftsPage: React.FC = () => {
               <th className="px-4 py-2 text-start">{ar ? 'القفل' : 'Closed'}</th>
               <th className="px-4 py-2 text-start">{ar ? 'قفله' : 'Closed by'}</th>
               {isOwner && <><th className="px-4 py-2 text-end">{ar ? 'المتوقع' : 'Expected'}</th><th className="px-4 py-2 text-end">{ar ? 'المعدود' : 'Counted'}</th><th className="px-4 py-2 text-end">{ar ? 'الفرق' : 'Difference'}</th><th className="px-4 py-2 text-end">{ar ? 'مصروفات الدرج' : 'Drawer payments'}</th><th className="px-4 py-2 text-start">{ar ? 'السبب' : 'Reason'}</th><th className="px-4 py-2"></th></>}
+              {!isOwner && <th className="px-4 py-2"></th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -545,6 +557,11 @@ export const ShiftsPage: React.FC = () => {
                       )}
                     </td>
                   </>
+                )}
+                {!isOwner && (
+                  <td className="px-4 py-2 text-end">
+                    <button disabled={busy} className="max-lg:min-h-[44px] text-[11px] font-bold text-teal-700 disabled:opacity-50 cursor-pointer me-2 min-w-10 min-h-10 inline-flex items-center justify-center" data-testid="print-slip" onClick={() => act(async () => { const r = await apiRequest<any>(`/api/shifts/${h.id}/summary`); setSlip(r); return r; }, ar ? 'ملخص القفل جاهز للطباعة' : 'Close summary ready to print')}>{ar ? 'ملخص' : 'Summary'}</button>
+                  </td>
                 )}
               </tr>
             ))}

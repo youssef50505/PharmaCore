@@ -93,8 +93,11 @@ class ShiftSecurityMatrix(unittest.TestCase):
         self.assertEqual(self.call("admin", "POST", "/api/registers", {"name": "Second"}).status_code, 200)
         r = self.call("pharmacist", "POST", f"/api/shifts/{sid}/close", {"counted_cash": 100})
         self.assertEqual(r.status_code, 200, r.text)
-        for role in ("pharmacist", "assistant", "delivery", "cashier"):
+        # pharmacists print the redacted staff summary; reopen and corrections stay owner-only for them
+        self.assertEqual(self.call("pharmacist", "GET", f"/api/shifts/{sid}/summary").status_code, 200)
+        for role in ("assistant", "delivery", "cashier"):
             self.assertEqual(self.call(role, "GET", f"/api/shifts/{sid}/summary").status_code, 403, role)
+        for role in ("pharmacist", "assistant", "delivery", "cashier"):
             self.assertEqual(self.call(role, "POST", f"/api/shifts/{sid}/reopen", {"reason": "because"}).status_code, 403, role)
             self.assertEqual(self.call(role, "POST", f"/api/shifts/{sid}/corrections",
                                        {"adjustment_amount": 5, "reason": "cheat"}).status_code, 403, role)

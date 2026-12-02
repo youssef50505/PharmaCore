@@ -203,3 +203,32 @@ describe('ShiftsPage Arabic-Indic digits', () => {
     expect(body.opening_cash).toBe(750);
   });
 });
+
+describe('ShiftsPage staff close summary', () => {
+  it('a pharmacist prints the redacted staff summary with returns and top items, never the owner money rows', async () => {
+    const closed = { id: 4, status: 'closed', opened_at: '2026-11-26T08:00:00', closed_at: '2026-11-26T16:00:00', opened_by: { en: 'A', ar: 'أ' }, closed_by: { en: 'A', ar: 'أ' }, cash_outs: [], can_reopen: false };
+    const slip = {
+      shift_id: 4, branch_name_en: 'Main', branch_name_ar: 'ر', opened_at: closed.opened_at, closed_at: closed.closed_at, opened_by: closed.opened_by, closed_by: closed.closed_by,
+      invoices: 3, sales_total: 120, by_method: [{ method: 'cash', amount: 100 }, { method: 'card', amount: 20 }], counted_cash: 90, cash_outs: [],
+      returns_total: 15, top_items: [{ name_en: 'Panadol', name_ar: 'بنادول', total: 60 }],
+    };
+    const user = { id: 2, username: 'pharmacist', full_name_en: 'T', full_name_ar: 'ت', role: 'pharmacist', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/summary')) return Promise.resolve(json(200, slip));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift: null, can_open: true }));
+      if (url.includes('/api/shifts')) return Promise.resolve(json(200, [closed]));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+    fireEvent.click(await screen.findByTestId('print-slip'));
+    await waitFor(() => expect(screen.getByTestId('closing-slip')).toBeTruthy());
+    expect(screen.getByTestId('slip-returns').textContent).toMatch(/15/);
+    expect(screen.getByTestId('slip-top-items').textContent).toMatch(/Panadol/);
+    expect(screen.getByTestId('closing-slip').textContent).toMatch(/90/);
+    expect(screen.queryByTestId('slip-by-person')).toBeNull();
+    expect(screen.queryByText(/Expected|المتوقع/)).toBeNull();
+    expect(screen.queryByText(/Drawer matches|الدرج مضبوط/)).toBeNull();
+  });
+});
