@@ -88,6 +88,7 @@ export const POSPage: React.FC = () => {
   const [tab, setTab] = useState<'register' | 'history' | 'return'>('register');
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
+  const [recentCusts, setRecentCusts] = useState<any[]>([]);
   const [salesHistory, setSalesHistory] = useState<SaleRecord[]>([]);
   const [search, setSearch] = useState('');
   const [hi, setHi] = useState(0); // highlighted search result
@@ -215,15 +216,17 @@ export const POSPage: React.FC = () => {
         if (mine === loadSeq.current) setCurrentShift(undefined);
       });
     try {
-      const [meds, custs, sales] = await Promise.all([
+      const [meds, custs, sales, recent] = await Promise.all([
         fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`),
         apiRequest<any[]>('/api/customers?limit=1000'),
         apiRequest<SaleRecord[]>(`/api/sales?branch_id=${activeBranchId}&limit=40`),
+        apiRequest<any[]>('/api/customers/recent').catch(() => [] as any[]),
       ]);
       if (mine !== loadSeq.current) return;
       setMedicines(meds);
       setCustomers(custs);
       setSalesHistory(sales);
+      setRecentCusts(recent);
     } catch (err: any) {
       if (mine === loadSeq.current) notify(err.message, 'error');
     }
@@ -905,6 +908,21 @@ export const POSPage: React.FC = () => {
                 </div>
               )}
             </div>
+            {!selectedCustomer && recentCusts.length > 0 && (
+              <div className="flex items-center gap-1 max-w-md overflow-x-auto" data-testid="recent-customers">
+                <span className="text-[10px] text-slate-400 whitespace-nowrap">{L('آخر العملاء:', 'Recent:')}</span>
+                {recentCusts.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => chooseCustomer(c)}
+                    className="px-2 py-1 rounded-full bg-teal-50 text-teal-800 text-[11px] font-bold whitespace-nowrap cursor-pointer hover:bg-teal-100"
+                  >
+                    {(c.name_en || c.name_ar)}
+                  </button>
+                ))}
+              </div>
+            )}
             <input
               value={selectedCustomer ? (selectedCustomer.name_en || selectedCustomer.name_ar) : walkName}
               readOnly={!!selectedCustomer}

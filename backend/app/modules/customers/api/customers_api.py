@@ -27,6 +27,15 @@ def list_customers(
     return svc.list_customers(db, current_user, search, limit, offset)
 
 
+@router.get("/api/customers/recent")
+def recent_customers(
+    limit: int = Query(default=8, ge=1, le=20),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return svc.recent_customers(db, current_user, limit)
+
+
 @router.post("/api/customers")
 def create_customer(
     payload: CustomerCreate,

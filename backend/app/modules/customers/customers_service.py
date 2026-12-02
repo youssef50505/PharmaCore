@@ -28,6 +28,27 @@ def customer_etag(c) -> str:
     return make_etag(c, _CUSTOMER_EDITABLE)
 
 
+def recent_customers(db: Session, current_user: User, limit: int = 8) -> list:
+    """The customers who bought most recently, for the POS 'recent customers' strip. Same visibility as the
+    customers list; returns only the light shape the POS picker needs. Scoped to the user's branch when they have one."""
+    if not has_role(current_user, "admin", "pharmacist", "cashier"):
+        raise ApiError(403, "customer_list_forbidden", "Your role cannot see the customers list.")
+    limit = max(1, min(limit, 20))
+    # max(id), not max(created_at): ids are monotonic and never tie, while created_at can tie at second precision
+    q = db.query(Sale.customer_id, func.max(Sale.id).label("last_sale_id")).filter(Sale.status == "completed", Sale.customer_id.isnot(None))
+    if current_user.branch_id:
+        q = q.filter(Sale.branch_id == current_user.branch_id)
+    rows = q.group_by(Sale.customer_id).order_by(func.max(Sale.id).desc()).limit(limit).all()
+    ids = [r[0] for r in rows]
+    if not ids:
+        return []
+    customers = {c.id: c for c in db.query(Customer).filter(Customer.id.in_(ids), Customer.is_active == True).all()}  # noqa: E712
+    return [
+        {"id": c.id, "code": str(c.id), "name_en": c.name_en, "name_ar": c.name_ar, "phone": c.phone, "address": c.address}
+        for c in (customers[i] for i in ids if i in customers)
+    ]
+
+
 def list_customers(db: Session, current_user: User, search: str, limit: Optional[int], offset: int) -> list:
     if not has_role(current_user, "admin", "pharmacist", "cashier"):
         raise ApiError(403, "customer_list_forbidden", "Your role cannot see the customers list.")
