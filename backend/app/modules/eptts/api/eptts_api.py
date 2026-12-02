@@ -13,7 +13,7 @@ from app.core.permissions import is_owner
 from app.core.security import in_own_branch, require_roles
 from app.models import EpttsEvent, Sale, User
 from app.modules.eptts import service
-from app.modules.eptts.gs1 import Gs1Error
+from app.modules.eptts.gs1 import Gs1Error, public_reason
 from app.shared.pagination import MAX_LIMIT
 
 router = APIRouter()
@@ -65,7 +65,7 @@ def record(sale_id: int, payload: PacksIn, db: Session = Depends(get_db), curren
         rows = service.record_packs(db, sale_id, [p.model_dump() for p in payload.packs])
     except (Gs1Error, ValueError) as exc:
         db.rollback()
-        raise ApiError(422, "eptts_invalid", str(exc))
+        raise ApiError(422, "eptts_invalid", public_reason(exc))
     return {"recorded": len(rows)}
 
 

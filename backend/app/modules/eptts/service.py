@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core import clock
 from app.models import EpttsEvent, Medicine, Sale, SaleItem, SaleItemSerial
-from app.modules.eptts.gs1 import Gs1Error, PackCode, expiry_problem, parse
+from app.modules.eptts.gs1 import Gs1Error, PackCode, expiry_problem, parse, parse_scan
 
 WARN_HOURS = 24  # EDA's own agent forces a reconnect at 48 hours
 CRITICAL_HOURS = 40
@@ -29,10 +29,9 @@ def pack_state(db: Session, code: PackCode) -> dict[str, Any]:
 
 def check_scan(db: Session, scan: str, today=None) -> dict[str, Any]:
     """Local check only. `ok` means PharmaCore sees no reason to block; it does not mean EDA verified the pack."""
-    try:
-        code = parse(scan)
-    except Gs1Error as exc:
-        return {"ok": False, "reason": "unreadable", "detail": str(exc), "verified_by": "local"}
+    code, unreadable = parse_scan(scan)
+    if unreadable is not None:
+        return {"ok": False, "reason": "unreadable", "detail": unreadable, "verified_by": "local"}
     problem = expiry_problem(code, today)
     state = pack_state(db, code)
     med = db.query(Medicine).filter(Medicine.barcode.in_([code.gtin, code.gtin.lstrip("0")])).first()

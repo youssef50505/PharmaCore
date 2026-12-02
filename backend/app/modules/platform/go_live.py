@@ -11,7 +11,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.modules.platform.backups import _scheduled_settings, list_backup_files
-from app.core.config_checks import WEAK_VALUES, blocking_config_errors, strict_enabled
+from app.core.config_checks import WEAK_VALUES, admin_password_problem, blocking_config_errors, secret_key_problem, strict_enabled
 from app.modules.platform.integrity import build_report
 from app.models import User
 from app.core.permissions import OWNER_ROLES
@@ -43,7 +43,8 @@ def _item(key: str, label: str, status: str, detail: str) -> dict:
 
 def check_strict_config(env: dict, is_sqlite: bool) -> dict:
     problems = blocking_config_errors(
-        is_sqlite, _demo_enabled(), env.get("PHARMACORE_SECRET_KEY", ""), env.get("PHARMACORE_ADMIN_PASSWORD", ""),
+        is_sqlite, _demo_enabled(), secret_key_problem(env.get("PHARMACORE_SECRET_KEY", "")),
+        admin_password_problem(env.get("PHARMACORE_ADMIN_PASSWORD", "")),
         env.get("PHARMACORE_LOG_LEVEL", ""), True,
     )
     if problems:
