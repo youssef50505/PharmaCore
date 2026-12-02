@@ -48,6 +48,7 @@ function stub(purchases: unknown) {
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
     if (url.includes('/purchases')) return Promise.resolve(json(200, purchases));
+    if (url.includes('/api/customers/recent')) return Promise.resolve(json(200, []));
     if (url.includes('/api/customers')) return Promise.resolve(json(200, [CUSTOMER]));
     if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
     if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));

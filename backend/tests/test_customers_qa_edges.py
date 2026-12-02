@@ -114,6 +114,33 @@ class CustomersQaEdges(unittest.TestCase):
         self.assertEqual(stale.status_code, 412)
 
     # TC-CUST-08
+    def test_recent_customers_lists_newest_buyers_first_and_hides_others(self):
+        """The POS recent-customers strip: distinct customers ordered by their newest completed sale, light shape, role-gated."""
+        a = self.mk()
+        b = self.mk()
+        db = SessionLocal()
+        try:
+            med_id = db.query(Medicine).filter(Medicine.requires_prescription == False).first().id  # noqa: E712
+        finally:
+            db.close()
+        for cust in (a, b):
+            r = self.c.post("/api/sales", headers=self.admin, json={"branch_id": 1, "customer_id": cust["id"], "payment_method": "cash",
+                                                                    "items": [{"medicine_id": med_id, "quantity": 1}], "amount_paid": 9999})
+            self.assertEqual(r.status_code, 200, r.text)
+        # b bought last, but a second, newer sale for a puts a on top
+        r = self.c.post("/api/sales", headers=self.admin, json={"branch_id": 1, "customer_id": a["id"], "payment_method": "cash",
+                                                                "items": [{"medicine_id": med_id, "quantity": 1}], "amount_paid": 9999})
+        self.assertEqual(r.status_code, 200, r.text)
+        recent = self.c.get("/api/customers/recent", headers=self.admin)
+        self.assertEqual(recent.status_code, 200, recent.text)
+        ids = [c["id"] for c in recent.json()]
+        self.assertEqual(ids[0], a["id"], "the newest buyer leads the strip")
+        self.assertLess(ids.index(a["id"]), ids.index(b["id"]))
+        self.assertEqual(ids.count(a["id"]), 1, "a customer appears once even with several sales")
+        for row in recent.json():
+            self.assertEqual(set(row.keys()), {"id", "code", "name_en", "name_ar", "phone", "address"})
+        self.assertEqual(self.c.get("/api/customers/recent", headers=self.drv).status_code, 403)
+
     def test_purchase_history_items_carry_medicine_id_unit_and_price(self):
         """Repeat-last-purchase on the POS maps history lines back to sellable stock, so each line needs the medicine id and sold unit."""
         cust = self.mk()
