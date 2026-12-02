@@ -174,6 +174,52 @@ describe('POSReceiptModal desktop thermal print & cash drawer', () => {
     const [, optsArg] = (bridge.printReceiptHtml as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(optsArg.openDrawer).toBe(false);
   });
+  it('opens the drawer for a split sale with a cash leg even when the largest leg is card', async () => {
+    const bridge = makeBridge();
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+    const splitSale: SaleRecord = {
+      ...SAMPLE_SALE,
+      payment_method: 'card', // the largest leg wins the legacy field
+      payments: [
+        { method: 'card', amount: 100 },
+        { method: 'cash', amount: 50 },
+      ],
+    } as SaleRecord;
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={splitSale} shop={{}} onClose={() => {}} />
+      </AppProvider>
+    );
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+    await waitFor(() => expect(bridge.printReceiptHtml).toHaveBeenCalledTimes(1));
+    const [, optsArg] = (bridge.printReceiptHtml as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(optsArg.openDrawer).toBe(true);
+  });
+
+  it('keeps the drawer shut for a split sale with no cash leg', async () => {
+    const bridge = makeBridge();
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+    const splitSale: SaleRecord = {
+      ...SAMPLE_SALE,
+      payment_method: 'card',
+      payments: [
+        { method: 'card', amount: 100 },
+        { method: 'wallet', amount: 50 },
+      ],
+    } as SaleRecord;
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={splitSale} shop={{}} onClose={() => {}} />
+      </AppProvider>
+    );
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+    await waitFor(() => expect(bridge.printReceiptHtml).toHaveBeenCalledTimes(1));
+    const [, optsArg] = (bridge.printReceiptHtml as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(optsArg.openDrawer).toBe(false);
+  });
+
   it('does not send a second silent job when the thermal print fails: it opens the print dialog instead', async () => {
     const bridge = makeBridge({ printReceiptHtml: vi.fn(async () => ({ ok: false, error: 'spooler busy' })) });
     window.pharmacoreDesktop = bridge;

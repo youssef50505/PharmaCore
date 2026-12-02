@@ -59,7 +59,11 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
         const cfg = await bridge.getConfig();
         if (cfg.silentPrint) {
           const paperWidthMm: 80 | 58 = cfg.paperWidthMm === 58 ? 58 : 80;
-          const openDrawer = Boolean(cfg.autoOpenCashDrawer && sale.payment_method === 'cash');
+          // Split sales keep the LARGEST leg in payment_method, so a cash+card sale can
+          // look like a card sale. Open the drawer whenever cash actually changed hands.
+          const cashTendered =
+            sale.payment_method === 'cash' || (sale.payments ?? []).some((p) => p.method === 'cash');
+          const openDrawer = Boolean(cfg.autoOpenCashDrawer && cashTendered);
           const firstCopy = receiptRef.current?.firstElementChild;
           const innerHtml = firstCopy ? firstCopy.outerHTML : receiptRef.current?.innerHTML || '';
           if (innerHtml && typeof bridge.printReceiptHtml === 'function') {
