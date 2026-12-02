@@ -236,7 +236,15 @@ def customer_purchases(db: Session, current_user: User, customer_id: int) -> lis
             "status": s.status,
             "created_at": s.created_at.isoformat(),
             "items": [
-                {"name_en": i.medicine_name_en, "name_ar": i.medicine_name_ar, "quantity": i.quantity, "line_total": i.line_total}
+                {
+                    "medicine_id": i.medicine_id,
+                    "name_en": i.medicine_name_en,
+                    "name_ar": i.medicine_name_ar,
+                    "quantity": i.quantity,
+                    "unit": i.unit,
+                    "unit_price": i.unit_price,
+                    "line_total": i.line_total,
+                }
                 for i in s.items
             ],
         }

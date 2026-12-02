@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Shift, ShiftMember, User  # noqa: E402
+from app.models import Medicine, Shift, ShiftMember, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -114,6 +114,24 @@ class CustomersQaEdges(unittest.TestCase):
         self.assertEqual(stale.status_code, 412)
 
     # TC-CUST-08
+    def test_purchase_history_items_carry_medicine_id_unit_and_price(self):
+        """Repeat-last-purchase on the POS maps history lines back to sellable stock, so each line needs the medicine id and sold unit."""
+        cust = self.mk()
+        db = SessionLocal()
+        try:
+            med_id = db.query(Medicine).filter(Medicine.requires_prescription == False).first().id  # noqa: E712
+        finally:
+            db.close()
+        r = self.c.post("/api/sales", headers=self.admin, json={"branch_id": 1, "customer_id": cust["id"], "payment_method": "cash",
+                                                                "items": [{"medicine_id": med_id, "quantity": 2}], "amount_paid": 9999})
+        self.assertEqual(r.status_code, 200, r.text)
+        hist = self.c.get(f"/api/customers/{cust['id']}/purchases", headers=self.admin).json()
+        self.assertTrue(hist, "a completed sale shows in the history")
+        item = hist[0]["items"][0]
+        self.assertEqual(item["medicine_id"], med_id)
+        self.assertIn(item["unit"], ("box", "tablet"))
+        self.assertGreater(item["unit_price"], 0)
+
     def test_unknown_customer_404s(self):
         for path in ("payments", "statement", "purchases"):
             self.assertEqual(self.c.get(f"/api/customers/999999/{path}", headers=self.admin).status_code, 404, path)
