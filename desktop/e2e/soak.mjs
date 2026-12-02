@@ -446,7 +446,8 @@ async function main() {
     console.log('shared-device mode on (for lock/unlock cycles)');
 
     const items = ['أوجمنتين', 'بنادول', 'كومتريكس'];
-    const navPages = ['dashboard', 'medicines', 'inventory', 'reports', 'settings'];
+    // Page rotation can be narrowed for leak bisection: PHARMACORE_SOAK_NAV_PAGES=pos,reports
+    const navPages = (process.env.PHARMACORE_SOAK_NAV_PAGES || 'dashboard,medicines,inventory,reports,settings').split(',').map((p) => p.trim()).filter(Boolean);
     const deadline = startedAt + SOAK_MINUTES * 60_000;
     let errors = 0;
     let consecErrors = 0;
