@@ -18,6 +18,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { matchesSearch, normalizeSearch } from '@/shared/lib/searchText';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
+import { sameBarcode } from '@/shared/lib/barcodeCheck';
 import { MedicineItem, SaleRecord } from '@/shared/types';
 import { ReturnInvoice } from '@/modules/pos/components/ReturnInvoice';
 import { POSSalesHistoryTable } from '@/modules/pos/components/POSSalesHistoryTable';
@@ -623,6 +624,7 @@ export const POSPage: React.FC = () => {
         (m) =>
           m.barcode === search.trim() ||
           normalizeSearch(m.barcode) === qNorm ||
+          sameBarcode(m.barcode, qNorm) ||
           (gs1.isGs1 && (m.barcode === gs1.ean13 || m.barcode === gs1.gtin))
       );
       if (exact) {

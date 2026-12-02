@@ -164,7 +164,10 @@ def lookup_medicine_by_barcode(db: Session, current_user: User, barcode: str, br
         # Scanners send ASCII digits; a typed or pasted barcode may carry Arabic-Indic digits.
         # Inactive rows stay hidden, same as the medicines list and the parse-gs1 matcher: a scan
         # must not surface a medicine the catalogue has retired.
-        .filter(Medicine.barcode == normalize_digits(barcode).strip(), Medicine.is_active == True)  # noqa: E712
+        # A carton scan (GTIN-14) or a UPC-A/EAN-13 pair is the same GTIN as the stored code: the duplicate guard
+        # already treats them as one barcode, so the scan must find it too. Rows are unique per GTIN, so .first() is safe.
+        .filter(Medicine.barcode.in_(_barcode_forms(normalize_digits(barcode).strip())), Medicine.is_active == True)  # noqa: E712
+        .order_by(Medicine.barcode != normalize_digits(barcode).strip(), Medicine.id)  # an exact code wins over a padded form
         .first()
     )
     if not med:
@@ -425,16 +428,21 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
 GTIN_LENGTHS = (8, 12, 13, 14)
 
 
+def _barcode_forms(barcode: str) -> list:
+    """The barcode plus, for a numeric 8/12/13/14-digit GTIN, its zero-padded and unpadded forms."""
+    forms = {barcode}
+    if barcode.isascii() and barcode.isdigit() and len(barcode) in GTIN_LENGTHS:
+        core = barcode.lstrip("0")
+        forms |= {core.zfill(n) for n in GTIN_LENGTHS if len(core) <= n}
+    return sorted(forms)
+
+
 def _barcode_taken(db: Session, barcode: str, exclude_id: Optional[int] = None) -> bool:
     """True when another medicine already answers to this barcode. A numeric 8/12/13/14-digit code is the same
     GTIN as its zero-padded or unpadded forms (EAN-13 6221001999008 is GTIN-14 06221001999008), so those count
     as one barcode: otherwise a GS1 scan and a plain scan can bill different products. Other barcodes compare
     as exact strings."""
-    forms = {barcode}
-    if barcode.isascii() and barcode.isdigit() and len(barcode) in GTIN_LENGTHS:
-        core = barcode.lstrip("0")
-        forms |= {core.zfill(n) for n in GTIN_LENGTHS if len(core) <= n}
-    q = db.query(Medicine.id).filter(Medicine.barcode.in_(sorted(forms)))
+    q = db.query(Medicine.id).filter(Medicine.barcode.in_(_barcode_forms(barcode)))
     if exclude_id is not None:
         q = q.filter(Medicine.id != exclude_id)
     return q.first() is not None
