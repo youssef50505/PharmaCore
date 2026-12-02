@@ -136,6 +136,10 @@ export interface DesktopBridge {
   getLogs: (target: 'backend' | 'desktop', lines?: number) => Promise<{ ok: boolean; content: string; path: string }>;
   listLocalBackups: () => Promise<DesktopBackupEntry[]>;
   exportBackupToDisk: (filename?: string) => Promise<{ ok: boolean; savedTo?: string; error?: string }>;
+  saveDiagnosticsToDisk?: (
+    json: string,
+    suggestedName?: string
+  ) => Promise<{ ok: boolean; savedTo?: string; canceled?: boolean; error?: string }>;
   checkConnection: (serverUrl: string) => Promise<{ ok: boolean; latencyMs?: number; detail?: string }>;
   discoverLanServers: (port?: number) => Promise<DesktopLanServer[]>;
   restartBackend: () => Promise<{ ok: boolean; error?: string }>;

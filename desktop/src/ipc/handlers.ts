@@ -1,5 +1,6 @@
 import { dialog, ipcMain, shell } from 'electron';
 import { exportBackupToDisk, listLocalBackups } from '../backup/localBackup';
+import { saveDiagnosticsToDisk } from '../diagnostics/shareDiagnostics';
 import { BackupScheduler } from '../backup/scheduler';
 import { ConfigStore } from '../config/store';
 import {
@@ -206,6 +207,20 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     return exportBackupToDisk({
       backupDir: dirs.backupDir,
       filename,
+      parentWindow: windowManager.window,
+    });
+  });
+
+  handle(IPC_CHANNELS.SAVE_DIAGNOSTICS_TO_DISK, async (_event, rawJson?: unknown, rawName?: unknown) => {
+    if (typeof rawJson !== 'string' || !rawJson.trim().startsWith('{')) {
+      return { ok: false, error: 'Invalid diagnostics bundle' };
+    }
+    if (rawName !== undefined && typeof rawName !== 'string') {
+      return { ok: false, error: 'Invalid file name' };
+    }
+    return saveDiagnosticsToDisk({
+      json: rawJson,
+      suggestedName: rawName,
       parentWindow: windowManager.window,
     });
   });

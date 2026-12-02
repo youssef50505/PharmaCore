@@ -46,6 +46,43 @@ def diagnostics_bundle(request: Request, db: Session = Depends(get_db), current_
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
 
+INBOX_MAX_BYTES = 5 * 1024 * 1024
+INBOX_REQUIRED_SECTIONS = {"versions", "config", "database"}
+
+
+@router.post("/api/diagnostics/inbox")
+async def diagnostics_inbox(request: Request):
+    """Receiver for a diagnostics bundle upload. OFF unless PHARMACORE_DIAGNOSTICS_INBOX_DIR is set.
+
+    Pharmacies never send anything on their own; this endpoint exists so a future support
+    deployment (or a troubleshooting laptop on the LAN) can receive the exact bundle the
+    owner saved with 'share diagnostics'. No account, no auth: it only accepts the strict
+    bundle shape (a JSON object with the fixed sections, <= 5 MB), stores it in the inbox
+    directory and returns ok. When the env var is unset it answers 404 like any unknown
+    route, so a normal pharmacy install exposes nothing new.
+    """
+    inbox = (os.getenv("PHARMACORE_DIAGNOSTICS_INBOX_DIR") or "").strip()
+    if not inbox:
+        from app.core.errors import ApiError
+        raise ApiError(404, "not_found", "Not found.")
+    body = await request.body()
+    from app.core.errors import ApiError
+    if len(body) > INBOX_MAX_BYTES:
+        raise ApiError(413, "diagnostics_too_large", "Diagnostics bundle is too large.")
+    try:
+        bundle = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        raise ApiError(400, "diagnostics_invalid", "Not a diagnostics bundle.")
+    if not isinstance(bundle, dict) or not INBOX_REQUIRED_SECTIONS <= set(bundle.keys()):
+        raise ApiError(400, "diagnostics_invalid", "Not a diagnostics bundle.")
+    from pathlib import Path
+    inbox_dir = Path(inbox)
+    inbox_dir.mkdir(parents=True, exist_ok=True)
+    name = f"pharmacore-diagnostics-{clock.now().strftime('%Y%m%d-%H%M%S-%f')}.json"
+    (inbox_dir / name).write_bytes(body)
+    return {"ok": True, "received": name}
+
+
 @router.get("/api/admin/first-day")
 def first_day(db: Session = Depends(get_db), current_user: User = Depends(require_roles(["admin"]))):
     """Owner-only, read-only checklist for a new installation (same checks as scripts/go_live_check.py, plus staff and branches)."""
