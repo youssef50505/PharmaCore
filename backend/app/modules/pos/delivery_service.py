@@ -127,6 +127,14 @@ def _serialize_order(db: Session, sale: Sale, events: Optional[list] = None,
     return data
 
 
+def _refuse_if_sale_gone(sale: Sale) -> None:
+    """An invoice that was refunded or fully returned has nothing left to deliver: letting the driver go out or
+    "deliver" it would ask the customer for the whole bill, or book the unpaid bill as the customer's debt."""
+    if (sale.status or "completed") != "completed":
+        raise ApiError(409, "delivery_sale_not_active",
+                       "This invoice was refunded or returned, so there is nothing left to deliver. Cancel the delivery.")
+
+
 def expected_cash(sale: Sale) -> Decimal:
     """Cash the driver should come back with: the full bill for cash orders, the cash legs of a split, else zero."""
     if sale.payments:
@@ -173,6 +181,7 @@ def start(db: Session, sale_id: int, current_user: User) -> dict:
             return _serialize_order(db, sale)
         if sale.delivery_status != "assigned":
             raise ApiError(409, "delivery_state_invalid", "لازم الطلب يكون مسند الأول.")
+        _refuse_if_sale_gone(sale)
         sale.delivery_status = "out_for_delivery"
         _event(db, sale, "out_for_delivery", current_user, sale.driver_id)
         db.commit()
@@ -190,6 +199,7 @@ def deliver(db: Session, sale_id: int, collected: Optional[float], note: str, cu
             return _serialize_order(db, sale)
         if sale.delivery_status != "out_for_delivery":
             raise ApiError(409, "delivery_state_invalid", "الطلب لازم يكون خارج للتوصيل.")
+        _refuse_if_sale_gone(sale)
         amount = money_round(D(collected)) if collected is not None else expected_cash(sale)
         if sale.cash_at_door:
             due = expected_cash(sale)

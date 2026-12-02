@@ -4,6 +4,7 @@ export const DELIVERY_ERRORS: Record<string, [string, string]> = {
   not_a_delivery_order: ['الفاتورة دي مش طلب توصيل.', 'This sale is not a delivery order.'],
   delivery_already_done: ['التوصيل اتقفل قبل كده.', 'The delivery is already completed.'],
   delivery_cancelled: ['طلب التوصيل ده اتلغى.', 'This delivery was cancelled.'],
+  delivery_sale_not_active: ['الفاتورة دي اتسترجعت أو اتعمل لها استرداد، فمينفعش تتوصل.', 'This invoice was refunded or returned, so it cannot be delivered.'],
   delivery_in_progress: ['البضاعة مع السائق. اقفل التوصيل الأول قبل الاسترجاع.', 'The goods are with the driver. Close the delivery before refunding them.'],
   collect_at_door_not_delivery: ['التحصيل عند الباب لطلبات التوصيل بس.', 'Cash at the door only applies to a delivery order.'],
   remittance_exceeds_collected: ['المبلغ المسلّم أكبر من اللي لسه على السائق في الطلب ده.', 'The handover is more than the driver still owes on this delivery.'],

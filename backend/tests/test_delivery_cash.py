@@ -70,6 +70,13 @@ class DeliveryCashTests(unittest.TestCase):
         finally:
             db.close()
 
+    def debt(self):
+        db = SessionLocal()
+        try:
+            return float(db.get(Customer, self.customer_id).debt_balance)
+        finally:
+            db.close()
+
     def order(self, collect_at_door=True, customer=False):
         body = {"branch_id": 1, "payment_method": "cash", "amount_paid": 0 if collect_at_door else 100000,
                 "order_type": "delivery", "driver_id": self.driver_id, "customer_address": "12 Nile St",
@@ -112,6 +119,29 @@ class DeliveryCashTests(unittest.TestCase):
         self.assertEqual(200, rest.status_code, rest.text)
         self.assertAlmostEqual(before + total, self.expected_cash(), places=2)
         self.assertAlmostEqual(0.0, float(rest.json()["delivery_unremitted"]), places=2)
+
+    def test_a_refunded_or_fully_returned_door_order_cannot_go_out_or_be_delivered(self):
+        # refunded while still waiting for a driver
+        sale = self.order(customer=True)
+        sale_id = sale.json()["id"]
+        refund = self.c.post(f"/api/sales/{sale_id}/refund", headers=self.h["admin"], json={"reason": "customer changed mind"})
+        self.assertEqual(200, refund.status_code, refund.text)
+        out = self.post(sale_id, "start")
+        self.assertEqual(409, out.status_code, out.text)
+        self.assertEqual("delivery_sale_not_active", out.json()["code"])
+        self.assertEqual(200, self.post(sale_id, "cancel").status_code)
+        # every item returned while the order waited, then the driver goes out and "delivers" with nothing collected
+        sale = self.order(customer=True)
+        sale_id = sale.json()["id"]
+        item = sale.json()["items"][0]
+        ret = self.c.post(f"/api/sales/{sale_id}/returns", headers=self.h["admin"],
+                          json={"items": [{"sale_item_id": item["id"], "quantity": item["quantity"]}]})
+        self.assertEqual(200, ret.status_code, ret.text)
+        debt_before = self.debt()
+        out = self.post(sale_id, "start")
+        self.assertEqual(409, out.status_code, out.text)
+        self.assertEqual("delivery_sale_not_active", out.json()["code"])
+        self.assertAlmostEqual(debt_before, self.debt(), places=2)
 
     def test_handing_over_more_than_the_driver_collected_is_refused(self):
         sale = self.order()
