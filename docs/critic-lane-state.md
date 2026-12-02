@@ -8,6 +8,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - PR #879 (53517f2c): D3 (P2). The ledger booked a whole split-tender sale (and its refund) to one account, the stored method of the sale. Each leg now lands on its own account. Found by the drawer-vs-ledger random differential probe.
 - PR #881 (0c5c32a0): D4 (P2). Returns and refunds were only refused while out for delivery; a door order refunded or fully returned while assigned could still go out and be delivered, and a short collection added the whole bill to customer debt. start and deliver now return 409 delivery_sale_not_active.
 - PR #883 (e265ff7d): D5 (P2, money). A door order part-returned before delivery still expected the full bill at the door, so exact collection of the rest was booked short and became debt. expected_cash nets returns made before delivery. Delivery differential probe clean on seeds 1-5 afterwards.
+- PR #886 (D6, P1, money): my own regression from #879. An insured sale's company share (an 'insurance' payment leg) counted as a split, so the ledger moved it from cash to bank on top of the 1110 receivable. Ledger cash was short and bank over by the company share on every insured cash sale. Found by the insurance differential probe, clean on 4 seeds afterwards.
 
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
@@ -17,9 +18,12 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - H7 customer debt: 120 random steps (credit sales with down payments, cash/card debt payments, partial returns, full refunds). The statement always reconciles, debt never goes negative, ledger 1100 moves with debt.
 - H8 settings leak: GET /api/settings is open to any signed-in user, but no secret keys are stored in system settings.
 
+- H10 transfers: ship, receive, cancel random run (300 steps, 3 seeds). Stock conserved across shelves and in transit, the movement log explains every box, nothing goes negative.
 - H9 drawer vs ledger, random ops (cash, card, wallet, split, credit, debt payments, returns, refunds, cash-outs, 300 steps, 4 seeds): clean after #875 and #879.
 
 ## Open owner question
+A CASH settlement from an insurer raises ledger cash (1000) but no drawer figure, because settlements are not tied to a shift. Should it enter the open drawer, or must it be banked (method bank)?
+
 Should a single card/instapay/wallet tender above the bill be allowed (it prints a change amount, no cash moves)? Note: split sales also accept a non-cash overtender; an earlier claim that they reject it was wrong (probe payload error).
 
 ## Page coverage (30 pages)
@@ -27,7 +31,7 @@ Partly covered: POS, Shifts, Delivery (cash at door, refund and return interplay
 Not started: BarcodeStudio, CatalogImport, ControlledRegister, Medicines, Dashboard, OwnerDigest, Finance, Ledger, Advances, Employees, Hours, Rota, Expirations, Inventory, Recalls, Transfers, Notifications, Branches, SecurityBackup, Suppliers, Reports.
 
 ## Queue
-Delivery cash at door is covered by the delivery probe (clean). Extend the probe to transfers, insurance claims and settlements. Transfers between branches, Suppliers and purchase payments, Reports and exports totals vs ledger, Controlled register, Recalls, Expirations, Arabic receipt PDF, Licensing, Backup restore.
+Delivery cash at door is covered by the delivery probe (clean). Transfers and insurance probes are done. Next: Suppliers and purchase payments, Reports and exports totals vs ledger, Controlled register, Recalls, Expirations, Arabic receipt PDF, Licensing, Backup restore.
 
 ## Local test notes
 Python 3.10 box, older fastapi and SQLAlchemy than the pins. test_db_availability needs psycopg2 and only runs in CI.
