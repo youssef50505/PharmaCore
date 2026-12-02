@@ -258,6 +258,7 @@ EXACT: dict[str, str] = {
     "Driver not found.": "السائق مش موجود.",
     # insurance and company accounts (owner only)
     "Only the owner can manage insurance accounts.": "المالك بس هو اللي يقدر يدير حسابات التأمين.",
+    "An insured sale cannot be collected at the door.": "البيع بالتأمين مينفعش يتحصّل عند الباب (An insured sale cannot be collected at the door).",
     "Kind must be insurer or company.": "النوع لازم يكون شركة تأمين أو شركة متعاقدة.",
     "A company with this name already exists.": "في شركة بنفس الاسم ده موجودة بالفعل.",
     "Insurance company not found.": "شركة التأمين مش موجودة.",
