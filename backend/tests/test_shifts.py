@@ -60,10 +60,13 @@ class ShiftTests(unittest.TestCase):
                              MedicineBatch.quantity > 5, MedicineBatch.expiry_date > clock.today(),
                              Medicine.requires_prescription == False).first())
             med_id = batch.medicine_id
+            price = batch.medicine.selling_price
         finally:
             db.close()
+        # a non-cash rail moves the exact due (a card machine charges what is keyed in); tendering a round
+        # number there would print a fictional change the drawer never handed out
         body = {"branch_id": self.branch, "items": [{"medicine_id": med_id, "quantity": 1, "unit": "box"}],
-                "payment_method": method, "amount_paid": 100000}
+                "payment_method": method, "amount_paid": 100000 if method == "cash" else price}
         r = self.call("cashier", "POST", "/api/sales", body)
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()

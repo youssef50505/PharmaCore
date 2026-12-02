@@ -66,6 +66,21 @@ describe('computeTotals', () => {
     expect(u.underpaid).toBe(true);
     expect(u.diff).toBe(-10);
   });
+  it('split tender: the wallet fee is on the bill part the wallet legs settle, not the whole invoice', () => {
+    // a 100 bill paid 90 cash + 10 wallet: the fee is 1% of 10, never 1% of 100
+    const t = computeTotals([line()], { ...base, splitWallet: 10, splitOther: 90, amountPaid: '100.10' });
+    expect(t.walletFee).toBe(0.1);
+    expect(t.amountDue).toBe(100.1);
+    expect(t.underpaid).toBe(false);
+    // the wallet legs cannot settle more than the customer part left by the other legs
+    const over = computeTotals([line()], { ...base, splitWallet: 500, splitOther: 90 });
+    expect(over.walletFee).toBe(0.1);
+    // no wallet leg, no fee, even in split mode
+    expect(computeTotals([line()], { ...base, splitWallet: 0, splitOther: 100 }).walletFee).toBe(0);
+    // an exact split tender with the fee on the leg covers the bill
+    const exact = computeTotals([line()], { ...base, splitWallet: 10.1, splitOther: 90, amountPaid: '100.10' });
+    expect(exact.underpaid).toBe(false);
+  });
 });
 
 const gridBase = { invoiceDiscount: 0, redeemPoints: 0, paymentMethod: 'cash', amountPaid: '', cap: 10 };

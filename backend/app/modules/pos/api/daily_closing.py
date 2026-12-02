@@ -75,6 +75,10 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
     # a pay-at-the-door delivery is not cash at the till; the driver's handover is what reaches a drawer
     cash_sales -= sum((D(s.total_amount) for s in sales if s.cash_at_door and not is_split(s)), Decimal("0"))
+    # change handed back in cash on a single-tender card/instapay/wallet overpay left a drawer but never entered one
+    # (same rule as the shift figures; a cash sale's change is already netted, a split subtracts it per leg)
+    cash_sales -= sum((D(s.change_amount or 0) for s in sales
+                       if not is_split(s) and not s.cash_at_door and s.payment_method in ("card", "instapay", "wallet")), Decimal("0"))
 
     eq = db.query(Expense).filter(Expense.created_at >= lo, Expense.created_at < hi, Expense.category != "supplier_payment")
     if branch_id:

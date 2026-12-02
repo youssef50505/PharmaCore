@@ -371,13 +371,22 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             wallet_present = payload.payment_method == "wallet"
 
         # Vodafone/Orange Cash: the customer pays a fee on top (default 1%, setting wallet_fee_pct), shown as its own line.
+        # The fee is on what the wallet rail settles of the bill, never on the whole invoice: a split sale whose
+        # wallet leg covers 100 of a 272 bill charges 1.00, not 2.72 (an exact split tender is then also enough).
         wallet_fee = Decimal("0")
         if wallet_present:
             try:
                 fee_pct = Decimal(str(settings.get("wallet_fee_pct", "1") or "0"))
             except Exception:
                 fee_pct = Decimal("1")
-            wallet_fee = money_round((total_amount - (claim_plan["company_share"] if claim_plan else Decimal("0"))) * fee_pct / Decimal("100"))
+            insurer_share = claim_plan["company_share"] if claim_plan else Decimal("0")
+            if split_legs is not None:
+                wallet_legs = sum((amt for m, amt in split_legs if m == "wallet"), Decimal("0"))
+                other_own = sum((amt for m, amt in split_legs if m not in ("wallet", "insurance")), Decimal("0"))
+                fee_base = min(wallet_legs, max(Decimal("0"), (total_amount - insurer_share) - other_own))
+            else:
+                fee_base = total_amount - insurer_share
+            wallet_fee = money_round(fee_base * fee_pct / Decimal("100"))
         amount_due = total_amount + wallet_fee
         if collect_at_door:
             # nothing is handed over at the till: the driver brings the bill back when he delivers
