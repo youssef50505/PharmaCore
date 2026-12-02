@@ -654,10 +654,13 @@ export const POSPage: React.FC = () => {
   const selectedCustomer = customers.find((c) => c.id === Number(customerId));
   const taxRatePct = Number(shop.tax_rate) || 0;
   const walletFeePct = Number(shop.wallet_fee_pct) || 1;
+  // the wallet fee is on the bill part the wallet legs settle (server rule), not on the whole invoice
+  const splitWallet = splitOn ? legsTotal(legs.filter((l) => l.method === 'wallet')) : undefined;
+  const splitOther = splitOn ? legsTotal(legs.filter((l) => l.method !== 'wallet')) : undefined;
   const totalsInput = {
     invoiceDiscount, redeemPoints, cap, taxRatePct, walletFeePct,
-    paymentMethod: splitOn && legs.some((l) => l.method === 'wallet') ? 'wallet' : paymentMethod,
-    amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
+    paymentMethod, amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
+    splitWallet, splitOther,
   };
   const policyTotal = computeTotals(cart, totalsInput).totalDue;
   const insuranceShare = policy ? estimateShare(policyTotal, policy) : 0;
@@ -666,8 +669,8 @@ export const POSPage: React.FC = () => {
     hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
   } = computeTotals(cart, {
     invoiceDiscount, redeemPoints, cap, insuranceShare, taxRatePct, walletFeePct,
-    paymentMethod: splitOn && legs.some((l) => l.method === 'wallet') ? 'wallet' : paymentMethod, // the wallet fee applies when any leg is wallet
-    amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
+    paymentMethod, amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
+    splitWallet, splitOther,
   });
   const atDoor = orderType === 'delivery' && collectAtDoor; // the driver takes the cash at the door, so nothing is paid at the till
   const rxMissing = controlledMeds(cart).some((m) => !rxComplete(rx[m.id]));

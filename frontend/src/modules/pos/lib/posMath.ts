@@ -52,6 +52,10 @@ export interface TotalsInput {
   taxRatePct?: number;
   /** wallet fee % (setting wallet_fee_pct); omitted uses the server default 1% */
   walletFeePct?: number;
+  /** split-tender sums: the wallet legs and the other own legs (cash/card/instapay). When splitWallet is set,
+   * the fee is on the bill part the wallet legs settle, never on the whole invoice (server rule). */
+  splitWallet?: number;
+  splitOther?: number;
 }
 
 /** Everything the payment panel shows and the sale button checks, from the cart and the payment inputs. */
@@ -70,7 +74,10 @@ export function computeTotals(cart: PosLine[], i: TotalsInput) {
   const totalDue = fixed2(taxable + taxAmount);
   const hasCart = cart.length > 0;
   const customerPart = Math.max(0, fixed2(totalDue - Math.min(i.insuranceShare ?? 0, totalDue)));
-  const walletFee = i.paymentMethod === 'wallet' && hasCart ? Math.round(customerPart * (i.walletFeePct ?? WALLET_FEE_PCT)) / 100 : 0;
+  const feeBase = i.splitWallet !== undefined
+    ? Math.min(i.splitWallet, Math.max(0, fixed2(customerPart - (i.splitOther ?? 0))))
+    : i.paymentMethod === 'wallet' ? customerPart : 0;
+  const walletFee = hasCart && feeBase > 0 ? Math.round(feeBase * (i.walletFeePct ?? WALLET_FEE_PCT)) / 100 : 0;
   const amountDue = fixed2(customerPart + walletFee);
   const paidNum = i.amountPaid.trim() === '' ? amountDue : (parseMoney(i.amountPaid) ?? amountDue);
   const diff = fixed2(paidNum - amountDue);
