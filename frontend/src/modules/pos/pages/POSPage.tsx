@@ -648,6 +648,27 @@ export const POSPage: React.FC = () => {
   const rxMissing = controlledMeds(cart).some((m) => !rxComplete(rx[m.id]));
   const blocked = !hasCart || rxMissing || submitting || overCap || overSubtotal || (underpaid && !atDoor) || (currentShift !== undefined && !currentShift?.shift) || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
 
+  // F9 while the sale is blocked used to die silently. Say why and put focus where the
+  // fix goes, so a keyboard-only cashier is never stuck (scanner-first flow).
+  const tryCompleteSale = () => {
+    if (!hasCart) { notify(L('الفاتورة فاضية', 'The invoice is empty'), 'error'); return; }
+    if (rxMissing) {
+      const m = controlledMeds(cart).find((x) => !rxComplete(rx[x.id]));
+      notify(L('كمّل بيانات الروشتة للأدوية المخدرة قبل البيع', 'Finish the prescription details for controlled drugs first'), 'error');
+      if (m) setTimeout(() => { (document.querySelector(`fieldset[data-rx-med="${m.id}"] input`) as HTMLInputElement | null)?.focus(); }, 60);
+      return;
+    }
+    if (overCap || overSubtotal) { notify(L('الخصم عدّى الحد المسموح', 'The discount is over the allowed limit'), 'error'); return; }
+    if (underpaid && !atDoor) {
+      notify(L('المدفوع أقل من المطلوب', 'The paid amount is less than the total'), 'error');
+      paidRef.current?.focus(); paidRef.current?.select();
+      return;
+    }
+    if (currentShift !== undefined && !currentShift?.shift) { notify(L('مفيش شفت مفتوح', 'No open shift'), 'error'); return; }
+    if (orderType === 'delivery' && (!driverId || !addr.trim())) { notify(L('اختار الطيار واكتب العنوان للتوصيل', 'Pick a driver and enter the delivery address'), 'error'); return; }
+    handleCompleteSale(); // nothing blocking (or already submitting, which it guards)
+  };
+
   const handleCompleteSale = async () => {
     if (blocked || submittingRef.current) return;
     submittingRef.current = true; // blocks a second tap before React re-renders
@@ -764,7 +785,7 @@ export const POSPage: React.FC = () => {
     else if (e.key === 'F6') { e.preventDefault(); holdCart(); }
     else if (e.key === 'F7') { e.preventDefault(); setShowHeld((s) => !s); }
     else if (e.key === 'F8') { e.preventDefault(); resetDraft(); }
-    else if (e.key === 'F9' || (e.ctrlKey && e.key === 'Enter')) { e.preventDefault(); handleCompleteSale(); }
+    else if (e.key === 'F9' || (e.ctrlKey && e.key === 'Enter')) { e.preventDefault(); tryCompleteSale(); }
     else if (e.key === 'F1') { e.preventDefault(); setPaymentMethod('cash'); }
     else if (e.key === 'F3') { e.preventDefault(); setPaymentMethod('card'); }
     else if (e.key === 'Delete' && selRow >= 0 && selRow < cart.length && (e.target as HTMLElement).tagName !== 'INPUT') {

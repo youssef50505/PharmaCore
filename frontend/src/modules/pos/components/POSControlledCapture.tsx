@@ -48,7 +48,7 @@ export const POSControlledCapture: React.FC<{ cart: CartLine[]; rx: Record<numbe
         const idBad = r.patient_national_id !== '' && !/^\d{14}$/.test(r.patient_national_id);
         const name = pick(m.name_en, m.name_ar);
         return (
-          <fieldset key={m.id} className="grid grid-cols-2 gap-1.5">
+          <fieldset key={m.id} data-rx-med={m.id} className="grid grid-cols-2 gap-1.5">
             <legend className="text-xs font-bold text-slate-800 mb-1">{name}{rxComplete(r) ? '' : ` (${pick('incomplete', 'ناقص')})`}</legend>
             <input aria-label={`${name}: ${pick('Prescription number', 'رقم الروشتة')}`} placeholder={pick('Prescription no.', 'رقم الروشتة')} maxLength={60} value={r.prescription_no} onChange={(e) => set(m.id, { prescription_no: e.target.value })} className={inp} />
             <input aria-label={`${name}: ${pick('Patient name', 'اسم المريض')}`} placeholder={pick('Patient name', 'اسم المريض')} maxLength={140} value={r.patient_name} onChange={(e) => set(m.id, { patient_name: e.target.value })} className={inp} />
