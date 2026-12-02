@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Pill, Store, UserCog, Coins, ArrowRight, ArrowLeft, Loader2, Eye, EyeOff } from 'lucide-react';
+import { Pill, Store, UserCog, Coins, ArrowRight, ArrowLeft, Loader2, Eye, EyeOff, DatabaseBackup } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { AuthUser } from '@/shared/types';
+import { FirstRunRestore } from '@/modules/dashboard/components/FirstRunRestore';
 
 /** Text fields are sent trimmed (the form validates the trimmed value); the password is sent exactly as typed. */
 const trimmedForm = <T extends Record<string, string>>(f: T): T =>
@@ -15,6 +16,7 @@ export const SetupWizard: React.FC = () => {
   const { lang, loginSuccess, notify } = useApp();
   const ar = lang === 'ar';
   const [step, setStep] = useState(0);
+  const [restoreMode, setRestoreMode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -81,9 +83,19 @@ export const SetupWizard: React.FC = () => {
           <div>
             <h1 className="text-xl font-bold">{ar ? 'إعداد الصيدلية لأول مرة' : 'First-run pharmacy setup'}</h1>
             <p className="text-slate-400 text-sm">{ar ? '٣ خطوات وتشتغل' : 'Three quick steps and you are running'}</p>
+            {!restoreMode && (
+              <button onClick={() => setRestoreMode(true)}
+                className="mt-1 inline-flex items-center gap-1 text-xs text-teal-400 hover:text-teal-300"
+                data-testid="first-run-open-restore">
+                <DatabaseBackup size={13} /> {ar ? 'عندك نسخة احتياطية؟ استرجعها من هنا' : 'Have a backup? Restore it here'}
+              </button>
+            )}
           </div>
         </div>
 
+        {restoreMode ? (
+          <div className="mt-5"><FirstRunRestore onBack={() => setRestoreMode(false)} /></div>
+        ) : (<>
         <div className="flex gap-2 my-5" aria-hidden="true">
           {steps.map((s, i) => (
             <div key={i} className={`h-1.5 flex-1 rounded-full ${i <= step ? 'bg-teal-500' : 'bg-slate-700'}`} />
@@ -164,6 +176,7 @@ export const SetupWizard: React.FC = () => {
             </button>
           )}
         </div>
+        </>)}
       </div>
     </div>
   );
