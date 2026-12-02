@@ -13,6 +13,7 @@ import {
   ClipboardList,
 } from 'lucide-react';
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
+import { qrToDataURL } from '@/shared/lib/qrCode';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { matchesSearch, normalizeSearch } from '@/shared/lib/searchText';
@@ -286,8 +287,7 @@ export const POSPage: React.FC = () => {
     apiRequest<{ qr_tlv?: string }>(`/api/einvoice/sales/${receiptSale.id}/payload`, { signal: ctl.signal })
       .then(async (res) => {
         if (!res?.qr_tlv || ctl.signal.aborted) return;
-        const QRCode = (await import('qrcode')).default;
-        const url = await QRCode.toDataURL(res.qr_tlv, { width: 112, margin: 1 });
+        const url = await qrToDataURL(res.qr_tlv, { width: 112, margin: 1 });
         if (!ctl.signal.aborted) setReceiptQrDataUrl(url);
       })
       .catch(() => {
