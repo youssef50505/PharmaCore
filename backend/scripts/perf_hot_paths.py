@@ -107,6 +107,8 @@ def main():
     ap.add_argument("--base", default="http://127.0.0.1:8000")
     ap.add_argument("--scan-users", type=int, default=12, help="parallel terminals scanning barcodes")
     ap.add_argument("--login-users", type=int, default=8, help="parallel workers logging in nonstop")
+    ap.add_argument("--search-users", type=int, default=0, help="parallel workers running /api/medicines?search= text searches")
+    ap.add_argument("--search-p95-ms", type=float, default=1000)
     ap.add_argument("--seconds", type=int, default=60)
     ap.add_argument("--meds", type=int, default=5000, help="PERF barcode range loaded by perf_seed.sql")
     ap.add_argument("--username", default="admin")
@@ -157,6 +159,19 @@ def main():
                 except Exception:
                     record("barcode", (time.perf_counter() - t) * 1000, 999)
 
+    def search_worker(i):
+        rnd = random.Random(1000 + i)
+        terms = ["Perf Med 1", "perf med 4", "ingredient 12", "PERF000012", "cat7", "no such thing"]
+        with httpx.Client(base_url=args.base, timeout=30, headers=headers) as c:
+            while time.monotonic() < stop:
+                term = terms[rnd.randrange(len(terms))]
+                t = time.perf_counter()
+                try:
+                    r = c.get("/api/medicines", params={"search": term, "limit": 50})
+                    record("search", (time.perf_counter() - t) * 1000, r.status_code)
+                except Exception:
+                    record("search", (time.perf_counter() - t) * 1000, 999)
+
     def login_worker(i):
         with httpx.Client(base_url=args.base, timeout=30) as c:
             while time.monotonic() < stop:
@@ -169,15 +184,16 @@ def main():
 
     threads = [threading.Thread(target=scan_worker, args=(i,)) for i in range(args.scan_users)]
     threads += [threading.Thread(target=login_worker, args=(i,)) for i in range(args.login_users)]
+    threads += [threading.Thread(target=search_worker, args=(i,)) for i in range(args.search_users)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
 
-    budgets = {"barcode": args.barcode_p95_ms, "login": args.login_p95_ms}
+    budgets = {"barcode": args.barcode_p95_ms, "login": args.login_p95_ms, "search": args.search_p95_ms}
     ok = True
     print(f"{'endpoint':10} {'reqs':>7} {'5xx/exc':>8} {'rps':>7} {'p50':>8} {'p95':>8} {'p99':>8} {'max':>9}  statuses")
-    for name in ("barcode", "login"):
+    for name in ("barcode", "login", "search"):
         v = lat[name]
         if not v:
             continue
