@@ -130,6 +130,13 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
     from app.modules.pos.shift_read_model import credit_debt_part  # local import: pos imports finance
 
     prior_by_sale: dict[int, Decimal] = {}  # refunds of the same sale made before each return, in id order
+    # pay-at-the-door invoices: the part the driver still holds (1050) is given back out of that account, not out of cash
+    door_sales = [s.id for s in sales.values() if getattr(s, "cash_at_door", False) and s.payment_method == "cash"]
+    door_remitted: dict[int, Decimal] = {}
+    if door_sales:
+        for sid, amt in db.query(DeliveryRemittance.sale_id, func.sum(DeliveryRemittance.amount)).filter(DeliveryRemittance.sale_id.in_(door_sales)).group_by(DeliveryRemittance.sale_id).all():
+            door_remitted[sid] = D(str(amt or 0))
+    door_released: dict[int, Decimal] = {}
     for ret in sorted(returns, key=lambda r: r.id):
         sale = sales.get(ret.sale_id) if ret.sale_id else None
         amount = D(str(ret.refund_amount))
@@ -142,6 +149,15 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
                     SaleReturn.sale_id == ret.sale_id, SaleReturn.id < ret.id).all()), ZERO)
             debt = credit_debt_part(sale, amount, prior_by_sale[ret.sale_id])
             prior_by_sale[ret.sale_id] += amount
+        door_out = ZERO
+        if sale is not None and sale.id in door_sales:
+            total_ = D(str(sale.total_amount))
+            short = max(ZERO, total_ - D(str(sale.delivery_collected or 0))) if sale.delivery_status == "delivered" else ZERO
+            held = max(ZERO, total_ - short - door_remitted.get(sale.id, ZERO) - door_released.get(sale.id, ZERO))
+            if sale.delivery_status != "delivered":
+                debt = ZERO  # nothing was collected and no debt exists: the whole refund leaves custody
+            door_out = min(max(ZERO, amount - debt), held)
+            door_released[sale.id] = door_released.get(sale.id, ZERO) + door_out
         tax = ZERO
         if sale is not None and D(str(sale.total_amount)) > 0:
             tax = D(str(sale.tax_amount)) * amount / D(str(sale.total_amount))
@@ -163,6 +179,8 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
             row["day"] = d_
         row["count"] += 1
         row["debt"] += debt
+        if door_out:
+            row["door_out"] = row.get("door_out", ZERO) + door_out
         row["insured"] += D(str(ret.company_part or 0))
         row["total"] += amount
         row["tax"] += tax

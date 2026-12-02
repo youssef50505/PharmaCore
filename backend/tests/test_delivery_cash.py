@@ -231,6 +231,44 @@ class DeliveryCashTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_returning_a_failed_door_order_releases_the_driver_custody_and_touches_no_debt(self):
+        db = SessionLocal()
+        try:
+            db.query(Customer).filter(Customer.id == self.customer_id).update({"debt_balance": 50})
+            db.commit()
+        finally:
+            db.close()
+        before = self.expected_cash()
+        sale = self.order(customer=True)
+        sale_id = sale.json()["id"]
+        self.assertEqual(200, self.post(sale_id, "start").status_code)
+        self.assertEqual(200, self.post(sale_id, "fail", note="no answer").status_code)
+        db = SessionLocal()
+        try:
+            from app.models import SaleItem
+            item = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).first()
+            item_id, qty = item.id, item.quantity
+        finally:
+            db.close()
+        r = self.c.post(f"/api/sales/{sale_id}/returns", headers=self.h["admin"], json={"items": [{"sale_item_id": item_id, "quantity": qty}], "reason": "failed"})
+        self.assertEqual(200, r.status_code, r.text)
+        db = SessionLocal()
+        try:
+            self.assertAlmostEqual(50.0, float(db.query(Customer).filter(Customer.id == self.customer_id).first().debt_balance), places=2)  # unrelated debt untouched
+        finally:
+            db.close()
+        self.assertAlmostEqual(before, self.expected_cash(), places=2)  # nothing was collected, the drawer pays nothing back
+        from datetime import date
+        day = date.today().isoformat()
+        journal = self.c.get("/api/ledger/journal", params={"date_from": day, "date_to": day}, headers=self.h["admin"])
+        self.assertEqual(200, journal.status_code, journal.text)
+        net = {}
+        for e in journal.json()["entries"]:
+            for l in e["lines"]:
+                net[l["account"]] = net.get(l["account"], 0) + l["debit"] - l["credit"]
+        self.assertAlmostEqual(0.0, net.get("1050", 0), places=2)  # the sale put it in custody, the return takes it out
+        self.assertAlmostEqual(0.0, net.get("1100", 0), places=2)
+
 
 if __name__ == "__main__":
     unittest.main()
