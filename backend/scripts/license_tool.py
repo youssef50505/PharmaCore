@@ -4,8 +4,8 @@
     python scripts/license_tool.py machine-id
     python scripts/license_tool.py issue    --key ~/pharmacore-keys/license_private.pem --customer "Pharmacy X" \
                                             --machine 1A2B-3C4D-5E6F-7A8B --days 365 --out pharmacy-x.license
-    python scripts/license_tool.py inspect  pharmacy-x.license --pubkey <public key>
-    python scripts/license_tool.py verify   pharmacy-x.license --pubkey <public key> [--machine CODE]
+    python scripts/license_tool.py inspect  pharmacy-x.license --pubkey-file ~/pharmacore-keys/license_public.txt
+    python scripts/license_tool.py verify   pharmacy-x.license --pubkey=<public key> [--machine CODE]
 
 Keep the private key off the pharmacy computers and off GitHub. Back it up: without it nobody can issue
 renewals. See docs/licensing.md.
@@ -117,9 +117,16 @@ def _load_doc(path: str) -> dict:
     return doc
 
 
+def _public_key(args):
+    if bool(args.pubkey) == bool(args.pubkey_file):
+        raise SystemExit("Give exactly one of --pubkey=KEY or --pubkey-file PATH.")
+    text = args.pubkey or Path(args.pubkey_file).expanduser().read_text(encoding="ascii")
+    return L.public_key_from_b64(text)
+
+
 def cmd_inspect(args) -> int:
     doc = _load_doc(args.file)
-    pk = L.public_key_from_b64(args.pubkey)
+    pk = _public_key(args)
     try:
         payload = L.verify_document(doc, pk)
     except L.LicenseError as exc:
@@ -133,7 +140,7 @@ def cmd_inspect(args) -> int:
 def cmd_verify(args) -> int:
     doc = _load_doc(args.file)
     machine = L.normalize_machine_id(args.machine) if args.machine else L.machine_fingerprint()
-    st = L.evaluate(doc, L.public_key_from_b64(args.pubkey), date.today(), machine)
+    st = L.evaluate(doc, _public_key(args), date.today(), machine)
     print(f"{st.state}: {st.message}")
     return 0 if st.writable else 1
 
@@ -163,7 +170,9 @@ def build_parser() -> argparse.ArgumentParser:
                                ("verify", cmd_verify, "check a license as the app would")):
         s = sub.add_parser(name, help=helptext)
         s.add_argument("file")
-        s.add_argument("--pubkey", required=True)
+        # a base64url key can start with "-", which argparse reads as a flag: use --pubkey=KEY or --pubkey-file
+        s.add_argument("--pubkey", help="public key text; write it as --pubkey=KEY because a key may start with '-'")
+        s.add_argument("--pubkey-file", help="file holding the public key (license_public.txt from keygen)")
         if name == "verify":
             s.add_argument("--machine", help="check against this machine code instead of this computer")
         s.set_defaults(fn=fn)

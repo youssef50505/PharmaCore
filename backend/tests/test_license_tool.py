@@ -62,7 +62,7 @@ def test_perpetual_and_any_machine(keys, tmp_path):
     priv, pub = keys
     out = tmp_path / "p.license"
     assert tool.main(["issue", "--key", str(priv), "--customer", "X", "--any-machine", "--perpetual", "--out", str(out)]) == 0
-    assert tool.main(["verify", str(out), "--pubkey", pub]) == 0
+    assert tool.main(["verify", str(out), f"--pubkey={pub}"]) == 0
 
 
 def test_verify_and_inspect_reject_other_key(keys, tmp_path, capsys):
@@ -72,10 +72,10 @@ def test_verify_and_inspect_reject_other_key(keys, tmp_path, capsys):
     other = tmp_path / "other"
     tool.main(["keygen", "--out-dir", str(other)])
     other_pub = (other / "license_public.txt").read_text().strip()
-    assert tool.main(["inspect", str(out), "--pubkey", other_pub]) == 1
-    assert tool.main(["verify", str(out), "--pubkey", other_pub, "--machine", MACHINE]) == 1
-    assert tool.main(["inspect", str(out), "--pubkey", pub]) == 0
-    assert tool.main(["verify", str(out), "--pubkey", pub, "--machine", MACHINE]) == 0
+    assert tool.main(["inspect", str(out), f"--pubkey={other_pub}"]) == 1
+    assert tool.main(["verify", str(out), f"--pubkey={other_pub}", "--machine", MACHINE]) == 1
+    assert tool.main(["inspect", str(out), f"--pubkey={pub}"]) == 0
+    assert tool.main(["verify", str(out), f"--pubkey={pub}", "--machine", MACHINE]) == 0
 
 
 def test_passphrase_protected_key(tmp_path, monkeypatch):
@@ -90,3 +90,36 @@ def test_passphrase_protected_key(tmp_path, monkeypatch):
 def test_machine_id_command_prints_code(capsys):
     assert tool.main(["machine-id"]) == 0
     assert L.normalize_machine_id(capsys.readouterr().out.strip())
+
+
+def test_public_key_starting_with_dash_is_accepted(tmp_path):
+    """base64url keys can start with '-': that used to be read as a flag and failed CI at random.
+    Search for a key that does (about 1 in 64), then check both ways of passing it."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    while True:
+        key = Ed25519PrivateKey.generate()
+        pub = tool.public_b64(key)
+        if pub.startswith("-"):
+            break
+    priv = tmp_path / "dash.pem"
+    tool.save_private_key(key, priv, None)
+    out = tmp_path / "d.license"
+    assert tool.main(["issue", "--key", str(priv), "--customer", "X", "--machine", MACHINE, "--days", "30", "--out", str(out)]) == 0
+    assert tool.main(["inspect", str(out), f"--pubkey={pub}"]) == 0
+    assert tool.main(["verify", str(out), f"--pubkey={pub}", "--machine", MACHINE]) == 0
+    keyfile = tmp_path / "pub.txt"
+    keyfile.write_text(pub + "\n")
+    assert tool.main(["inspect", str(out), "--pubkey-file", str(keyfile)]) == 0
+
+
+def test_pubkey_needs_exactly_one_source(keys, tmp_path):
+    priv, pub = keys
+    out = tmp_path / "o.license"
+    tool.main(["issue", "--key", str(priv), "--customer", "X", "--any-machine", "--days", "5", "--out", str(out)])
+    with pytest.raises(SystemExit):
+        tool.main(["inspect", str(out)])
+    keyfile = tmp_path / "k.txt"
+    keyfile.write_text(pub)
+    with pytest.raises(SystemExit):
+        tool.main(["inspect", str(out), f"--pubkey={pub}", "--pubkey-file", str(keyfile)])
+    assert tool.main(["inspect", str(out), "--pubkey-file", str(keyfile)]) == 0
