@@ -193,6 +193,24 @@ def test_per_receipt_rejection_in_response(db):
     assert row.status == "invalid" and "nope" in row.last_error
 
 
+def test_reply_that_omits_a_receipt_keeps_it_queued(db):
+    # ETA (or a proxy) answered 200 but mentioned only one of the two receipts: the unmentioned one
+    # was not submitted and must stay queued with a backoff, not poll for a verdict forever.
+    make_sale(db, 1)
+    make_sale(db, 2)
+    q.ingest(db, NOW)
+    rows = db.query(EtaOutbox).order_by(EtaOutbox.id).all()
+    mentioned = rows[0].uuid
+    c = FakeClient([lambda d: SubmitResult("s", accepted=[{"uuid": mentioned, "longId": "L"}])])
+    stats = run(db, c)
+    assert stats == {"sent": 1, "rejected": 0, "retry": 1}
+    db.expire_all()
+    done, pending = db.query(EtaOutbox).order_by(EtaOutbox.id).all()
+    assert done.status == "submitted" and done.submission_uuid == "s"
+    assert pending.status == "queued" and pending.submission_uuid in (None, "")
+    assert pending.next_attempt_at is not None and "did not mention" in pending.last_error
+
+
 def test_reissue_links_old_uuid_and_keeps_chain(db):
     make_sale(db, 1)
     make_sale(db, 2)
