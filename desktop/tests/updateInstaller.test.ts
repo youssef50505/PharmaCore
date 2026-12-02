@@ -106,6 +106,11 @@ describe('UpdateInstaller', () => {
     expect(isNewerVersion('2.0.4', '2.0.4-rc.1')).toBe(true);
     expect(isNewerVersion('2.0.4-rc.1', '2.0.4')).toBe(false);
     expect(isNewerVersion('v2.1', '2.0.9')).toBe(true);
+    // prerelease ordering matches the menu check (compareSemver): rc10 is newer than rc2
+    expect(isNewerVersion('2.0.4-rc10', '2.0.4-rc2')).toBe(true);
+    expect(isNewerVersion('2.0.4-rc2', '2.0.4-rc10')).toBe(false);
+    expect(isNewerVersion('2.0.4-rc.2', '2.0.4-rc.1')).toBe(true);
+    expect(isNewerVersion('2.0.4-beta', '2.0.4-beta')).toBe(false);
   });
 
   it('reports none when the feed answers without an update', async () => {
