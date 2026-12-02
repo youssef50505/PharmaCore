@@ -3,6 +3,7 @@ import { parseMoney } from '@/shared/lib/countInput';
 import { X } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { customerRecordName } from '@/shared/lib/customerName';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { formatDate, formatPct } from '@/shared/i18n/i18n';
 
@@ -65,7 +66,7 @@ export const PoliciesModal: React.FC<{ customer: { id: number; name_en?: string;
     <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
       <div role="dialog" aria-label={pick('Insurance policies', 'بوالص التأمين')} className="bg-white rounded-3xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-6 shadow-2xl space-y-4">
         <div className="flex justify-between items-center">
-          <h3 className="font-bold">{pick(customer.name_en || customer.name_ar || '', customer.name_ar || customer.name_en || '')} · {pick('Insurance policies', 'بوالص التأمين')}</h3>
+          <h3 className="font-bold">{customerRecordName(customer, lang)} · {pick('Insurance policies', 'بوالص التأمين')}</h3>
           <button type="button" onClick={onClose} aria-label={pick('Close', 'إغلاق')}><X className="w-5 h-5" /></button>
         </div>
         {policies && policies.length === 0 && <p className="text-xs text-slate-500 text-center py-4">{pick('No policies yet.', 'مفيش بوالص لسه.')}</p>}

@@ -20,3 +20,13 @@ describe('customerDisplayName', () => {
     expect(customerDisplayName({ customer_name: 'John', customer_name_en: 'John', customer_name_ar: '' }, 'ar')).toBe('John');
   });
 });
+
+import { customerRecordName } from '@/shared/lib/customerName';
+describe('customerRecordName', () => {
+  it('follows the UI language and falls back to whichever name exists', () => {
+    expect(customerRecordName({ name_en: 'Mostafa Kamel', name_ar: 'مصطفى كامل' }, 'ar')).toBe('مصطفى كامل');
+    expect(customerRecordName({ name_en: 'Mostafa Kamel', name_ar: 'مصطفى كامل' }, 'en')).toBe('Mostafa Kamel');
+    expect(customerRecordName({ name_en: 'سلمى', name_ar: '' }, 'ar')).toBe('سلمى');
+    expect(customerRecordName({ name_en: '', name_ar: 'سلمى' }, 'en')).toBe('سلمى');
+  });
+});
