@@ -85,12 +85,21 @@ const MED: MedicineItem = {
   batches: [],
 };
 
+const MED_RX: MedicineItem = {
+  ...MED,
+  id: 12,
+  name_en: 'Tramal 100mg',
+  name_ar: 'ترامال ١٠٠ مجم',
+  barcode: '999',
+  controlled_class: 'narcotic',
+} as MedicineItem;
+
 const mockFetch = () =>
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string) => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
-      if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED, MED2]));
+      if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED, MED2, MED_RX]));
       if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
       if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
       return Promise.resolve(json(200, []));
@@ -208,6 +217,42 @@ describe('POS barcode-first scanning', () => {
     await typeEnter('augmentin');
     const qty = (await screen.findByLabelText(/أوجمنتين ١ جم - الشرائط/)) as HTMLInputElement;
     await waitFor(() => expect(qty).toHaveFocus());
+  });
+});
+
+describe('F9 while the sale is blocked explains instead of dying silently', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    mockFetch();
+  });
+
+  it('a controlled med with no prescription: F9 says why and focuses the Rx input', async () => {
+    await renderPOS();
+    fireEvent.keyDown(window, { key: '/' });
+    const input = await screen.findByPlaceholderText(/امسح الباركود/);
+    fireEvent.change(input, { target: { value: '999' } }); // Tramal, controlled
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByLabelText(/ترامال ١٠٠ مجم - العلب/);
+    fireEvent.keyDown(window, { key: 'F9' });
+    await screen.findByText(/كمّل بيانات الروشتة/);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText(/ترامال ١٠٠ مجم: رقم الروشتة/)));
+  });
+
+  it('underpaid cash: F9 says why and focuses the paid field', async () => {
+    await renderPOS();
+    fireEvent.keyDown(window, { key: '/' });
+    const input = await screen.findByPlaceholderText(/امسح الباركود/);
+    fireEvent.change(input, { target: { value: '123' } }); // Ibuprofen 30 EGP
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByLabelText(/إيبوبروفين ٤٠٠ مجم - العلب/);
+    fireEvent.keyDown(window, { key: 'F4' });
+    const paid = document.getElementById('pos-amount-paid') as HTMLInputElement;
+    fireEvent.change(paid, { target: { value: '1' } });
+    fireEvent.keyDown(window, { key: 'F9' });
+    await screen.findByText(/المدفوع أقل من المطلوب/);
+    expect(document.activeElement).toBe(paid);
   });
 });
 
