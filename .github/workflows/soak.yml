@@ -39,7 +39,7 @@ jobs:
           USERS: ${{ inputs.users }}
           MAXG: ${{ inputs.max_growth_pct }}
         run: |
-          export PHARMACORE_SECRET_KEY="$(python -c 'import secrets;print(secrets.token_urlsafe(48))')"
+          export PHARMACORE_SECRET_KEY=ci-only-secret-key-not-for-production
           python -m uvicorn app.main:app --port 8765 > "$RUNNER_TEMP/server.log" 2>&1 &
           PID=$!
           for i in $(seq 1 60); do curl -sf localhost:8765/api/health >/dev/null && break; sleep 1; done

@@ -267,3 +267,34 @@ def scan_if_due(db: Session) -> int:
         return 0
     _last_scan = now
     return scan_alerts(db)
+
+
+NOTIFICATION_RETENTION_DAYS = 90
+NOTIFICATION_PRUNE_BATCH = 5000
+
+
+def prune_old_notifications(db=None, now=None) -> int:
+    """Delete notifications older than 90 days (one batch of at most 5000 rows per call, so the
+    write lock is never held long; the hourly tick finishes a backlog over a few ticks).
+    Audit logs and business records are never touched. Returns the number of rows deleted."""
+    from datetime import timedelta
+    from app.core import clock
+    from app.core.database import SessionLocal, WRITE_LOCK
+    cutoff = (now or clock.now()) - timedelta(days=NOTIFICATION_RETENTION_DAYS)
+    own = db is None
+    db = db or SessionLocal()
+    try:
+        with WRITE_LOCK:
+            ids = [r[0] for r in db.query(Notification.id).filter(Notification.created_at < cutoff)
+                   .order_by(Notification.id).limit(NOTIFICATION_PRUNE_BATCH).all()]
+            if not ids:
+                return 0
+            db.query(Notification).filter(Notification.id.in_(ids)).delete(synchronize_session=False)
+            db.commit()
+            return len(ids)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        if own:
+            db.close()
