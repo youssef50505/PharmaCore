@@ -144,6 +144,8 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "backup_auto_enabled": _choice("true", "false"),
     "backup_interval_hours": _decimal(Decimal("0"), Decimal("8760")),
     "backup_keep_last": _int(1, 1000),
+    # Optional second copy of every backup (external drive or LAN path to a second PC). Empty = off.
+    "backup_second_dir": _text(500),
     # Shared single-device mode (docs/shared-device-sessions-contract.md)
     "shared_device_mode": _choice("true", "false"),
     "session_pin_required": _choice("true", "false"),

@@ -278,8 +278,34 @@ def consistent_backup(src_path: Path, dst_path: Path) -> None:
         src_conn.close()
 
 
+def _mirror_to_second_destination(dest: Path) -> Optional[str]:
+    """Copy the new snapshot to the owner's second destination (backup_second_dir setting).
+
+    Never raises: a second copy that cannot be written must not fail the local backup.
+    Returns a short status string for the log/audit line, or None when the setting is off.
+    """
+    from app.modules.platform.backup_destinations import mirror_snapshot, second_destination
+    from app.shared.services import get_settings_dict
+
+    db = SessionLocal()
+    try:
+        s = get_settings_dict(db)
+    finally:
+        db.close()
+    target = second_destination(str(s.get("backup_second_dir", "")), BACKUP_PREFIX, _backup_dir())
+    if target is None:
+        return None
+    try:
+        keep_last = max(int(s.get("backup_keep_last", "14") or 14), 1)
+    except ValueError:
+        keep_last = 14
+    return mirror_snapshot(dest, target, keep_last)
+
+
 def create_backup_file() -> Path:
-    """Snapshot the live database into BACKUP_DIR and return the new file's path."""
+    """Snapshot the live database into BACKUP_DIR and return the new file's path.
+
+    Also mirrors the snapshot to the optional second destination (backup_second_dir)."""
     ts = clock.now().strftime("%Y%m%d_%H%M%S_%f")
     if IS_SQLITE:
         src = live_sqlite_path()
@@ -289,11 +315,14 @@ def create_backup_file() -> Path:
         consistent_backup(src, dest)
         dest = encrypt_backup(dest)
         logger.info("Backup created: %s (SQLite, %s bytes)", dest.name, dest.stat().st_size)
-        return dest
-    dest = _backup_dir() / f"{BACKUP_PREFIX}{ts}{DUMP_SUFFIX}"
-    pg_dump_to(dest)
-    dest = encrypt_backup(dest)
-    logger.info("Backup created: %s (PostgreSQL, %s bytes)", dest.name, dest.stat().st_size)
+    else:
+        dest = _backup_dir() / f"{BACKUP_PREFIX}{ts}{DUMP_SUFFIX}"
+        pg_dump_to(dest)
+        dest = encrypt_backup(dest)
+        logger.info("Backup created: %s (PostgreSQL, %s bytes)", dest.name, dest.stat().st_size)
+    mirror_status = _mirror_to_second_destination(dest)
+    if mirror_status:
+        logger.info("Backup second destination: %s", mirror_status)
     return dest
 
 
