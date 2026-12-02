@@ -403,6 +403,7 @@ export const POSPage: React.FC = () => {
     if (posQuickBarcode && medicines.length > 0) {
       const found = medicines.find((m) => m.barcode === posQuickBarcode);
       if (found) addToCart(found);
+      else notify(L('الباركود ده مش مسجل عندك', 'Barcode not registered'), 'error'); // was a silent no-op
       setPosQuickBarcode(null);
     }
   }, [posQuickBarcode, medicines]);
@@ -571,7 +572,18 @@ export const POSPage: React.FC = () => {
           normalizeSearch(m.barcode) === qNorm ||
           (gs1.isGs1 && (m.barcode === gs1.ean13 || m.barcode === gs1.gtin))
       );
-      const pickMed = exact || filteredMeds[hi] || filteredMeds[0];
+      if (exact) {
+        pickMedicine(exact);
+        return;
+      }
+      // A scanned barcode must never fall back to a fuzzy substring match: scanners can drop a
+      // digit and a substring of another medicine's barcode would silently add the WRONG item.
+      const looksBarcode = gs1.isGs1 || /^\d{6,}$/.test(qNorm.replace(/\s+/g, ''));
+      if (looksBarcode) {
+        notify(L('الباركود ده مش مسجل عندك', 'Barcode not registered'), 'error');
+        return;
+      }
+      const pickMed = filteredMeds[hi] || filteredMeds[0];
       if (pickMed) {
         pickMedicine(pickMed);
       } else {

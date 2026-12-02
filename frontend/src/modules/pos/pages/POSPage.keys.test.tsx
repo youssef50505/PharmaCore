@@ -19,6 +19,39 @@ const ADMIN = {
   permissions: { pages: ['pos'] },
 };
 
+const MED2: MedicineItem = {
+  id: 11,
+  name_en: 'Augmentin 1g',
+  name_ar: 'أوجمنتين ١ جم',
+  brand_name: 'Augmentin',
+  active_ingredient: 'Amoxicillin',
+  barcode: '62210012345678', // the scanner-dropped-digit case below is a substring of this
+  category: 'Antibiotics',
+  manufacturer: 'GSK',
+  dosage_form: 'Tablet',
+  strength: '1g',
+  package_size: '14 Tablets',
+  purchase_price: 40,
+  selling_price: 60,
+  margin_percent: 33.3,
+  min_stock: 5,
+  storage_requirements: 'Room temp',
+  image_url: '',
+  strips_per_box: 2,
+  tablets_per_strip: 7,
+  available_tablets: 100,
+  requires_prescription: false,
+  is_active: true,
+  available_quantity: 20,
+  expired_quantity: 0,
+  is_low_stock: false,
+  nearest_expiry: '2027-12-01',
+  nearest_batch_number: 'B200',
+  days_to_expiry: 365,
+  is_near_expiry: false,
+  batches: [],
+};
+
 const MED: MedicineItem = {
   id: 10,
   name_en: 'Ibuprofen 400mg',
@@ -57,7 +90,7 @@ const mockFetch = () =>
     'fetch',
     vi.fn((url: string) => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
-      if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
+      if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED, MED2]));
       if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
       if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
       return Promise.resolve(json(200, []));
@@ -118,5 +151,39 @@ describe('POS keyboard shortcuts on an Arabic keyboard layout', () => {
     fireEvent.keyDown(window, { key: '/' });
     const input = await screen.findByPlaceholderText(/امسح الباركود/);
     expect(input).toHaveValue('');
+  });
+});
+
+describe('POS barcode-first scanning', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    mockFetch();
+  });
+
+  const typeEnter = async (text: string) => {
+    await renderPOS();
+    fireEvent.keyDown(window, { key: '/' }); // opens the search, like a cashier reaching for the scanner box
+    const input = await screen.findByPlaceholderText(/امسح الباركود|Scan barcode/);
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+  };
+
+  it('an exact barcode scan adds the medicine to the cart', async () => {
+    await typeEnter('62210012345678');
+    // the cart line's qty inputs carry the med name in their aria-label
+    await screen.findByLabelText(/أوجمنتين ١ جم - الشرائط/);
+  });
+
+  it('a scanner-dropped digit must NOT silently add a fuzzy substring match', async () => {
+    await typeEnter('6221001234567'); // one digit short; substring of MED2's barcode
+    await screen.findByText(/الباركود ده مش مسجل/);
+    expect(screen.queryByLabelText(/أوجمنتين ١ جم -/)).toBeNull(); // no cart line was added
+  });
+
+  it('a fuzzy name search still falls back to the highlighted result', async () => {
+    await typeEnter('augmentin');
+    await screen.findByLabelText(/أوجمنتين ١ جم - الشرائط/);
   });
 });
