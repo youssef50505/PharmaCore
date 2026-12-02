@@ -125,7 +125,7 @@ flowchart TD
 |---|---|---|
 | Use | Server / multi-branch / Docker deployment | Single-PC desktop and local development |
 | Concurrency | Real multi-writer, `NUMERIC` money, `pg_trgm` search indexes | Single writer, WAL for concurrent readers |
-| Tuning | Pooling, indexes via migrations | `journal_mode=WAL`, `synchronous=NORMAL`, busy timeout, FK enforcement on |
+| Tuning | Pooling, indexes via migrations | `journal_mode=WAL`, `synchronous=FULL` (env `PHARMACORE_SQLITE_SYNCHRONOUS`), busy timeout, FK enforcement on |
 
 One SQLAlchemy model set and one Alembic history serve both; migrations guard dialect-specific steps. See
 [database-load-and-search](database-load-and-search.md), [migrations](../migrations.md), and

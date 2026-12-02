@@ -84,6 +84,16 @@ class _NoopLock:
 
 PROCESS_WRITE_LOCK = WRITE_LOCK if IS_SQLITE else _NoopLock()
 
+def sqlite_synchronous_mode() -> str:
+    """FULL by default. In WAL mode synchronous=NORMAL cannot corrupt the file on a power cut, but it
+    can lose the last committed transactions (a sale already printed and paid is gone after restart),
+    because the WAL is not fsynced at commit. A pharmacy till on a cheap PC with no UPS will see power
+    cuts, so durability wins over the few ms per commit. PHARMACORE_SQLITE_SYNCHRONOUS=NORMAL restores
+    the old behaviour for slow disks."""
+    mode = os.getenv("PHARMACORE_SQLITE_SYNCHRONOUS", "FULL").strip().upper()
+    return mode if mode in {"OFF", "NORMAL", "FULL", "EXTRA"} else "FULL"
+
+
 def set_sqlite_pragma(dbapi_connection, connection_record):
     """Per-connection SQLite tuning. Defined on every backend so tests can import it; it is only
     attached to the engine when the database is SQLite."""
@@ -91,7 +101,7 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA busy_timeout=15000")
-    cursor.execute("PRAGMA synchronous=NORMAL")
+    cursor.execute(f"PRAGMA synchronous={sqlite_synchronous_mode()}")
     cursor.execute("PRAGMA cache_size=-64000")
     cursor.execute("PRAGMA temp_store=MEMORY")
     cursor.execute("PRAGMA mmap_size=268435456")
