@@ -98,7 +98,7 @@ def _split_to_cash(sale) -> Decimal:
     sale stores its largest leg's method). The drawer and the bank rails really got the legs net of change and fee."""
     from app.modules.pos.shift_read_model import split_method_amounts  # local import: pos imports finance
 
-    legs = split_method_amounts(sale)
+    legs = {m: v for m, v in split_method_amounts(sale).items() if m != "insurance"}  # the company's share is 1110, not a rail
     cash = _dec(legs.get("cash", ZERO))
     noncash = _dec(sum((v for m, v in legs.items() if m != "cash"), ZERO))
     return -noncash if (sale.payment_method or "cash") == "cash" else cash
