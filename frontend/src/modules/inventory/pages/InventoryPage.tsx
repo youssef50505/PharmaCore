@@ -406,7 +406,7 @@ export const InventoryPage: React.FC = () => {
                       <>
                         <span className="font-bold text-slate-800">{pick(r.best_supplier_name_en, r.best_supplier_name_ar)}</span>
                         {r.best_unit_price != null && <span className="text-slate-600"> · {money(r.best_unit_price)}</span>}
-                        {r.estimated_cost_best != null && <span className="block text-slate-500">{pick('Est.', 'تقدير')} {money(r.estimated_cost_best)} · {pick(`${r.best_lead_days} days`, `${formatNum(r.best_lead_days, lang)} يوم`)}</span>}
+                        {r.estimated_cost_best != null && <span className="block text-slate-500">{pick('Est.', 'تقدير')} {money(r.estimated_cost_best)} · {pick(`${r.best_lead_days} days`, `${formatNum(r.best_lead_days, lang)} يوم`)}{r.best_min_order_qty > 1 ? pick(` · min ${r.best_min_order_qty}`, ` · حد أدنى ${formatNum(r.best_min_order_qty, lang)}`) : ''}</span>}
                       </>
                     ) : <span className="text-slate-400">{pick('No quote', 'مفيش عرض')}</span>}
                   </td>

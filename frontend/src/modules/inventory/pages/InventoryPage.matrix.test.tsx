@@ -44,7 +44,7 @@ const REORDER_ROW = {
   available_quantity: 3, min_stock: 20, avg_daily_sales: 1.5, days_of_cover: 2,
   on_order_qty: 12, suggested_order_qty: 45, estimated_cost: 450,
   best_supplier_id: 7, best_supplier_name_en: 'Ibnsina Pharma', best_supplier_name_ar: 'ابن سينا',
-  best_unit_price: 10, best_lead_days: 3, estimated_cost_best: 450,
+  best_unit_price: 10, best_lead_days: 3, best_min_order_qty: 25, estimated_cost_best: 450,
 };
 
 const MOVEMENTS = [
@@ -167,6 +167,7 @@ describe('Inventory page — reorder, movements', () => {
     expect(screen.getByText('12')).toBeInTheDocument(); // open PO stock is visible so nobody double-orders
     expect(screen.getByText('Ibnsina Pharma')).toBeInTheDocument();
     expect(screen.getByText(/3 days/)).toBeInTheDocument();
+    expect(screen.getByText(/min 25/)).toBeInTheDocument(); // the supplier's minimum order explains the estimate
   });
 
   it('Create Purchase Order moves to the suppliers page', async () => {
