@@ -119,6 +119,10 @@ def _trgm_search_ddl(target, connection, **kw):
         names = set(sa_inspect(connection).get_table_names())
         if set(search_indexes.TRGM_COLUMNS) <= names:
             search_indexes.create_all(connection)
+            # Functional fold indexes too (existing installs get them from migration
+            # 0057_fold_search_indexes); without these the rig and fresh installs
+            # sequential-scan folded Arabic search conditions.
+            search_indexes.create_fold_all(connection)
 
 
 event.listen(Base.metadata, "after_create", _trgm_search_ddl)
