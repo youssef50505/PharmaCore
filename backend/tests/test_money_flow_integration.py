@@ -214,7 +214,16 @@ class MoneyFlowIntegrationTests(unittest.TestCase):
 
     # --- flow 2: purchase -> batch -> FEFO sale -> return to supplier --------
 
+    def ensure_shift_open(self):
+        """Open the branch drawer when no earlier test did: each test owns its own state."""
+        cur = self.call("admin", "GET", f"/api/shifts/current?branch_id={BRANCH}").json().get("shift")
+        if cur:
+            return
+        r = self.call("admin", "POST", "/api/shifts/open", {"branch_id": BRANCH, "opening_cash": 100})
+        self.assertEqual(r.status_code, 200, r.text)
+
     def test_2_purchase_fefo_sale_supplier_return_tie(self):
+        self.ensure_shift_open()
         tb0, fig0 = self.tb(), self.figures()
 
         po1 = self.mk_po(qty=10, cost=20.0)
@@ -278,8 +287,19 @@ class MoneyFlowIntegrationTests(unittest.TestCase):
 
     # --- flow 3: shift close with cash-out -----------------------------------
 
+    def ensure_customer_debt(self, minimum=7.0):
+        """Give the dedicated customer enough debt for a cash collection: earlier flows may not have run."""
+        st = self.call("admin", "GET", f"/api/customers/{self.customer_id}/statement").json()
+        if float(st["closing_balance"]) >= minimum:
+            return
+        r = self.call("cashier", "POST", "/api/sales",
+                      {"branch_id": BRANCH, "customer_id": self.customer_id, "payment_method": "credit",
+                       "items": [{"medicine_id": self.med_a, "quantity": 1, "unit": "box"}], "amount_paid": 0})
+        self.assertEqual(r.status_code, 200, r.text)
+
     def test_3_shift_close_with_cashout_ties(self):
         # close the shift the other flows ran under: exact count, zero variance
+        self.ensure_shift_open()
         cur = self.call("admin", "GET", f"/api/shifts/current?branch_id={BRANCH}").json()["shift"]
         r = self.call("admin", "POST", f"/api/shifts/{cur['id']}/close", {"counted_cash": cur["figures"]["expected_cash"]})
         self.assertEqual(r.status_code, 200, r.text)
@@ -287,6 +307,7 @@ class MoneyFlowIntegrationTests(unittest.TestCase):
         self.call("admin", "PUT", "/api/settings", {"settings": {"cash_out_approval_threshold": "0"}})
         sid = self.call("shift_manager", "POST", "/api/shifts/open",
                         {"branch_id": BRANCH, "opening_cash": 1000}).json()["id"]
+        self.ensure_customer_debt()
         tb0 = self.tb()
 
         r = self.call("cashier", "POST", "/api/sales",

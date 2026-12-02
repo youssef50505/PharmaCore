@@ -87,7 +87,16 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         self.assertEqual(b["equity"]["profit_since_opening"], 100 - 60 - 30)
         self.assertEqual({a["code"]: a["amount"] for a in b["liabilities"]}["2100"], 14.0)
 
+    def _ensure_opening_balances(self):
+        """Record the March 2019 opening balances when an earlier test has not: each test owns its own state."""
+        if self.c.get("/api/ledger/opening-balances", headers=self.h).json().get("recorded"):
+            return
+        r = self.c.put("/api/ledger/opening-balances", headers=self.h,
+                       json={"as_of": "2019-03-01", "cash": 1000, "bank": 500, "inventory": 2000, "payables": 800})
+        self.assertEqual(r.status_code, 200, r.text)
+
     def test_b_zz_cash_flow_matches_the_balance_sheet_cash(self):
+        self._ensure_opening_balances()
         cf = self.c.get("/api/ledger/cash-flow?date_from=2019-03-01&date_to=2019-03-31", headers=self.h).json()
         b = self.c.get("/api/ledger/balance-sheet?as_of=2019-03-31", headers=self.h).json()
         cash = sum(a["amount"] for a in b["assets"] if a["code"] in ("1000", "1010"))
@@ -101,6 +110,7 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         self.assertTrue(apr["opening_known"])
 
     def test_b_zzz_reconciliation_shows_the_payables_difference(self):
+        self._ensure_opening_balances()
         from app.models import Supplier
         db = SessionLocal()
         try:
