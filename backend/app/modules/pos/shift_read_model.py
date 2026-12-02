@@ -86,6 +86,25 @@ def split_cash_in(sale: Sale) -> Decimal:
     return sum((D(p.amount) for p in sale.payments if p.method == "cash"), Decimal("0")) - D(sale.change_amount or 0)
 
 
+def split_method_amounts(sale: Sale) -> dict[str, Decimal]:
+    """What a split-tender sale really brought in, per payment rail: each leg, with the wallet fee left out (as for a
+    single-tender wallet sale) and the change handed back taken off the cash rail (the same rule split_cash_in uses).
+    Counting the legs as tendered would add the change to the day's cash sales and to the gross."""
+    out: dict[str, Decimal] = {}
+    fee_left = D(sale.wallet_fee or 0)
+    for p in sale.payments:
+        amt = D(p.amount)
+        if p.method == "wallet" and fee_left > 0:
+            take = min(amt, fee_left)
+            amt -= take
+            fee_left -= take
+        out[p.method] = out.get(p.method, Decimal("0")) + amt
+    change = D(sale.change_amount or 0)
+    if change > 0:
+        out["cash"] = out.get("cash", Decimal("0")) - change
+    return out
+
+
 def refund_cash_out(sale: Sale) -> Decimal:
     """Cash a whole-invoice refund hands back from the drawer: exactly what the sale put in.
 
@@ -280,15 +299,9 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     for s in sales:
         if s.status == "completed":
             if is_split(s):
-                # count each tender leg on its own rail; the wallet fee stays out, as for single-tender wallet sales
-                fee_left = D(s.wallet_fee or 0)
-                for p in s.payments:
-                    amt = D(p.amount)
-                    if p.method == "wallet" and fee_left > 0:
-                        take = min(amt, fee_left)
-                        amt -= take
-                        fee_left -= take
-                    by_method[p.method] = by_method.get(p.method, Decimal("0")) + amt
+                # count each tender leg on its own rail (wallet fee and change handed back left out)
+                for method, amt in split_method_amounts(s).items():
+                    by_method[method] = by_method.get(method, Decimal("0")) + amt
             else:
                 by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
     # a pay-at-the-door delivery takes no cash at the till: that money arrives later, with the driver's remittance

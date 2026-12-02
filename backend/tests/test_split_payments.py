@@ -76,6 +76,30 @@ class SplitPaymentTests(unittest.TestCase):
         self.assertAlmostEqual(self.figures()["expected_cash"] - expected_before, 100 - change, places=2)
         self.assertAlmostEqual(self.closing_cash() - closing_before, 100 - change, places=2)
 
+    def closing(self):
+        from app.core import clock
+        return self.c.get(f"/api/finance/daily-closing?branch_id=1&day={clock.today().isoformat()}", headers=self.h).json()
+
+    def test_closing_sales_by_method_exclude_the_change_handed_back(self):
+        """The day's gross and cash rail count what the split sale brought in (its total), never the tendered cash."""
+        def shift_cash():
+            fig = self.c.get("/api/shifts/current?branch_id=1", headers=self.h).json()["shift"]["figures"]
+            return {m["method"]: m["amount"] for m in fig.get("by_method", [])}.get("cash", 0.0)
+        shift_before = shift_cash()
+        before = self.closing()
+        cash_before = {m["method"]: m["amount"] for m in before["sales"]["by_method"]}.get("cash", 0.0)
+        sale = self.split_sale([("cash", 500), ("card", 100)])  # tendered 600, change comes back out of the drawer
+        total = sale["total_amount"]
+        self.assertGreater(sale["change_amount"], 0)
+        after = self.closing()
+        cash_after = {m["method"]: m["amount"] for m in after["sales"]["by_method"]}.get("cash", 0.0)
+        self.assertAlmostEqual(after["sales"]["gross"] - before["sales"]["gross"], total, places=2)
+        self.assertAlmostEqual(cash_after - cash_before, 500 - sale["change_amount"], places=2)
+        self.assertAlmostEqual(after["reconciliation"]["net_cash_recorded"] - before["reconciliation"]["net_cash_recorded"],
+                               500 - sale["change_amount"], places=2)
+        # the open shift's figures agree with the closing on the cash rail
+        self.assertAlmostEqual(shift_cash() - shift_before, cash_after - cash_before, places=2)
+
     def test_exact_split_leaves_no_change(self):
         expected_before = self.figures()["expected_cash"]
         # probe the price with a single-tender sale, then split the exact amount
