@@ -23,6 +23,9 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - H12 profit and loss report vs ledger (4000/4900/5000): 120 random steps x 3 seeds (cash, card, credit, split, insured, returns, refunds), agree every step.
 - H13 controlled register: 200 random steps x 3 seeds (captured sales, returns, refunds, transfers, receipts, supplier returns). Movement log sum equals batch stock per branch after every step, nothing negative.
 - H14 FEFO, expiry and recall: 150 random steps x 3 seeds over batches that are expired, near, far and recalled. Sales take the exact FEFO allocation from eligible batches only, transfers never take from expired or recalled batches.
+- H15 expenses: 150 random steps x 3 seeds (add, edit, delete, cash and non-cash). Drawer vs ledger cash and profit-and-loss expenses vs ledger 6xxx agree every step. Payroll run pays through the same expenses, so it is covered by this and by the code read.
+- H16 VAT: 120 random steps x 3 seeds at a 14 percent rate (cash, card, credit, returns, refunds). The VAT report net tax equals ledger 2100, and tax collected equals the sum of invoice tax.
+- H17 stocktake: a sale between the scan and the apply keeps its effect (the count applies the variance, not the counted absolute): 10 counted 7, 2 sold, apply gives 5.
 - H9 drawer vs ledger, random ops (cash, card, wallet, split, credit, debt payments, returns, refunds, cash-outs, 300 steps, 4 seeds): clean after #875 and #879.
 
 ## Open owner question
@@ -35,7 +38,7 @@ Partly covered: POS, Shifts, Delivery (cash at door, refund and return interplay
 Not started: BarcodeStudio, CatalogImport, ControlledRegister, Medicines, Dashboard, OwnerDigest, Finance, Ledger, Advances, Employees, Hours, Rota, Expirations, Inventory, Recalls, Transfers, Notifications, Branches, SecurityBackup, Suppliers, Reports.
 
 ## Queue
-Delivery cash at door is covered by the delivery probe (clean). Probes done: delivery, transfers, insurance, suppliers, reports P&L, controlled register, FEFO and recalls. Next: CSV and PDF exports totals, Arabic receipt PDF, VAT report vs ledger, payroll run vs ledger, advances, stocktake approval, Finance expenses vs drawer, Licensing, Backup restore.
+Delivery cash at door is covered by the delivery probe (clean). Probes done: delivery, transfers, insurance, suppliers, reports P&L, controlled register, FEFO and recalls. Next: CSV and PDF exports totals, Arabic receipt PDF, advances installments vs payroll net, Licensing, Backup restore, Licensing, Backup restore.
 
 ## Local test notes
 Python 3.10 box, older fastapi and SQLAlchemy than the pins. test_db_availability needs psycopg2 and only runs in CI.
