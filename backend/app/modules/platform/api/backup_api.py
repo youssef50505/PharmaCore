@@ -179,9 +179,9 @@ def restore_snapshot_file(db: Session, safe_name: str) -> Path:
 
 
 def _schema_behind() -> bool:
-    from app.core.schema_guard import missing_columns
+    from app.core.schema_guard import schema_is_behind
     try:
-        return bool(missing_columns(engine))
+        return schema_is_behind(engine)
     except Exception:
         return False
 
