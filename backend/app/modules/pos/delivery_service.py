@@ -205,7 +205,8 @@ def deliver(db: Session, sale_id: int, collected: Optional[float], note: str, cu
                                    "Add a customer to the order or take the full amount.")
                 from app.models import Customer
                 short = money_round(due - amount)
-                cust = db.get(Customer, sale.customer_id)
+                # locked, fresh read: the debt write below is absolute and races with debt payments
+                cust = db.get(Customer, sale.customer_id, with_for_update=True, populate_existing=True)
                 if cust is not None and short > 0:
                     cust.debt_balance = money_float(D(cust.debt_balance) + short)
                     log_audit(db, "DELIVERY_SHORTFALL", "sale", str(sale.id),
@@ -254,7 +255,8 @@ def remit(db: Session, sale_id: int, amount: Decimal, note: str, current_user: U
         # points follow money actually paid, like a debt payment
         if sale.customer_id:
             from app.models import Customer
-            cust = db.get(Customer, sale.customer_id)
+            # locked, fresh read: the points write below is absolute and races with sales/returns/payments
+            cust = db.get(Customer, sale.customer_id, with_for_update=True, populate_existing=True)
             points = int((already + value) // Decimal("20")) - int(already // Decimal("20"))  # parts add up to the whole
             if cust is not None and points > 0:
                 cust.loyalty_points = int(cust.loyalty_points or 0) + points
