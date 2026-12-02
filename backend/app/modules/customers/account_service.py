@@ -109,6 +109,9 @@ def _date(value: Optional[str], field: str) -> Optional[date]:
         raise ApiError(400, "date_invalid", f"{field} must be YYYY-MM-DD.")
 
 
+_PAYMENT_METHOD_AR = {"cash": "نقدي", "card": "فيزا", "instapay": "إنستاباي", "wallet": "محفظة", "credit": "آجل"}
+
+
 def _movements(db: Session, customer_id: int) -> list:
     """Every change to the customer's debt, rebuilt from what happened: credit sales, returns, refunds and payments."""
     moves = []
@@ -117,7 +120,7 @@ def _movements(db: Session, customer_id: int) -> list:
     for s in sales:
         unpaid = max(Decimal("0"), D(s.total_amount) - D(s.amount_paid))
         if unpaid > 0:
-            moves.append((s.created_at, 0, "sale", s.invoice_number, "Credit sale", unpaid, Decimal("0")))
+            moves.append((s.created_at, 0, "sale", s.invoice_number, "Credit sale", "بيع آجل", unpaid, Decimal("0")))
     if by_id:
         returns = []
         ids = list(by_id)
@@ -131,7 +134,7 @@ def _movements(db: Session, customer_id: int) -> list:
             part = D(r.debt_part) if r.debt_part is not None else credit_debt_part(s, D(r.refund_amount), done.get(r.sale_id, Decimal("0")))
             done[r.sale_id] = done.get(r.sale_id, Decimal("0")) + D(r.refund_amount)
             if part > 0:
-                moves.append((r.created_at, 1, "return", s.invoice_number, "Return on credit sale", Decimal("0"), part))
+                moves.append((r.created_at, 1, "return", s.invoice_number, "Return on credit sale", "مرتجع على بيع آجل", Decimal("0"), part))
         refunded = [s for s in sales if s.status == "refunded" and s.id not in returned_sale_ids]
         if refunded:
             when = {}
@@ -143,7 +146,7 @@ def _movements(db: Session, customer_id: int) -> list:
                 unpaid = D(s.refund_debt_cancelled) if s.refund_debt_cancelled is not None else (
                     max(Decimal("0"), D(s.total_amount) - D(s.amount_paid)))
                 if unpaid > 0 and str(s.id) in when:
-                    moves.append((when[str(s.id)], 1, "refund", s.invoice_number, "Refund of credit sale", Decimal("0"), unpaid))
+                    moves.append((when[str(s.id)], 1, "refund", s.invoice_number, "Refund of credit sale", "رد قيمة بيع آجل", Decimal("0"), unpaid))
     # a driver who collected less than the bill at the door puts the difference on the customer's debt: the statement
     # has to show that debit, or the debt it created looks like an unexplained manual edit. A later return/refund
     # cancels the still-unpaid part of it (the paid part went back as cash): show that credit too.
@@ -154,7 +157,7 @@ def _movements(db: Session, customer_id: int) -> list:
         short = max(Decimal("0"), expected_cash(s) - D(s.delivery_collected or 0))
         if s.delivery_status == "delivered" and short > 0:
             moves.append((s.delivered_at or s.created_at, 0, "delivery_shortfall", s.invoice_number,
-                          "Short collection at the door", short, Decimal("0")))
+                          "Short collection at the door", "تحصيل ناقص عند الباب", short, Decimal("0")))
     if door_by_id:
         ids = list(door_by_id)
         door_returns = []
@@ -164,7 +167,7 @@ def _movements(db: Session, customer_id: int) -> list:
         for r in door_returns:
             if D(r.debt_part) > 0:
                 moves.append((r.created_at, 1, "return", door_by_id[r.sale_id].invoice_number,
-                              "Return cancels door-collection debt", Decimal("0"), D(r.debt_part)))
+                              "Return cancels door-collection debt", "مرتجع يلغي مديونية التحصيل عند الباب", Decimal("0"), D(r.debt_part)))
         door_returned = {r.sale_id for r in door_returns}
         door_refunded = [s for s in door
                          if s.status == "refunded" and s.id not in door_returned and s.delivery_status == "delivered"]
@@ -179,9 +182,9 @@ def _movements(db: Session, customer_id: int) -> list:
                     max(Decimal("0"), expected_cash(s) - D(s.delivery_collected or 0)))
                 if cancelled > 0 and str(s.id) in when:
                     moves.append((when[str(s.id)], 1, "refund", s.invoice_number,
-                                  "Refund cancels door-collection debt", Decimal("0"), cancelled))
+                                  "Refund cancels door-collection debt", "رد قيمة يلغي مديونية التحصيل عند الباب", Decimal("0"), cancelled))
     for p in db.query(CustomerPayment).filter(CustomerPayment.customer_id == customer_id).order_by(CustomerPayment.id).all():
-        moves.append((p.created_at, 2, "payment", f"PAY-{p.id}", f"Payment ({p.method})", Decimal("0"), D(p.amount)))
+        moves.append((p.created_at, 2, "payment", f"PAY-{p.id}", f"Payment ({p.method})", f"دفعة ({_PAYMENT_METHOD_AR.get(p.method, p.method)})", Decimal("0"), D(p.amount)))
     moves.sort(key=lambda m: (m[0], m[1]))
     return moves
 
@@ -198,17 +201,17 @@ def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: 
     hi = datetime.combine(dt, time.max) if dt else None
     balance, opening, lines = Decimal("0"), Decimal("0"), []
     moves = _movements(db, customer_id)  # built once: the reconciliation below reuses it
-    for when, _o, kind, ref, desc, debit, credit in moves:
+    for when, _o, kind, ref, desc, desc_ar, debit, credit in moves:
         if hi and when > hi:
             continue
         balance += debit - credit
         if lo and when < lo:
             opening = balance
             continue
-        lines.append({"date": when.isoformat(), "type": kind, "reference": ref, "description": desc,
+        lines.append({"date": when.isoformat(), "type": kind, "reference": ref, "description": desc, "description_ar": desc_ar,
                       "debit": money_float(debit), "credit": money_float(credit), "balance": money_float(balance)})
     total = Decimal("0")
-    for _w, _o, _k, _r, _d, debit, credit in moves:
+    for _w, _o, _k, _r, _d, _da, debit, credit in moves:
         total += debit - credit
     return {"customer": {"id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "", "phone": c.phone},
             "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,

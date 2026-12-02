@@ -151,6 +151,16 @@ class CustomerAccountTests(unittest.TestCase):
         self.assertAlmostEqual(data["closing_balance"], data["current_debt_balance"], places=2)
         self.assertEqual(data["unreconciled"], 0)
 
+    def test_statement_lines_carry_arabic_descriptions(self):
+        cu = self.customer()
+        self.credit_sale(cu, qty=2, paid=1.0)
+        self.pay(cu, 2.0)
+        data = self.c.get(f"/api/customers/{cu}/statement", headers=self.admin).json()
+        self.assertEqual(data["lines"][0]["description"], "Credit sale")
+        self.assertEqual(data["lines"][0]["description_ar"], "بيع آجل")
+        self.assertEqual(data["lines"][1]["description"], "Payment (cash)")
+        self.assertEqual(data["lines"][1]["description_ar"], "دفعة (نقدي)")
+
     def test_return_on_a_credit_sale_cancels_debt_first_and_shows_on_the_statement(self):
         cu = self.customer()
         s = self.credit_sale(cu, qty=2)
