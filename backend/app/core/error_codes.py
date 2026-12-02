@@ -194,6 +194,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "medicine_not_controlled": "The medicine is not marked as a controlled drug (400).",
     "payment_exceeds_debt": "The payment is more than the customer owes (400).",
     "date_invalid": "A date is not in YYYY-MM-DD form (400).",
+    "insurance_not_at_door": "An insured sale cannot be collected at the door (400).",
     "insurance_credit_unsupported": "An insured sale cannot also be a credit sale (400).",
     "insurance_kind_invalid": "Insurance company kind must be insurer or company (400).",
     "insurance_needs_customer": "An insured sale needs a registered customer (400).",
