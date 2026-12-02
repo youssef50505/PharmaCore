@@ -337,7 +337,9 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
 
         # customer: take back a share of the points, lower the debt on credit sales and short door collections
         if sale.customer_id:
-            cust = db.query(Customer).filter(Customer.id == sale.customer_id).first()
+            # row lock + fresh read: points/debt are written as absolute values below, and a concurrent
+            # debt payment locks this row too - an unlocked or session-cached read loses its update
+            cust = db.query(Customer).filter(Customer.id == sale.customer_id).with_for_update().populate_existing().first()
             if cust and D(sale.total_amount) > 0:
                 # points follow the money: the earned ones are taken back and the redeemed ones given back in the same proportion
                 total = D(sale.total_amount)

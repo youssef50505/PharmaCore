@@ -318,7 +318,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         loyalty_discount = Decimal("0")
         customer = None
         if payload.customer_id:
-            customer = db.query(Customer).filter(Customer.id == payload.customer_id).first()
+            # row lock + fresh read: loyalty_points/debt_balance are written as absolute values below, and a
+            # concurrent debt payment locks this row too - an unlocked or session-cached read loses its update
+            customer = db.query(Customer).filter(Customer.id == payload.customer_id).with_for_update().populate_existing().first()
             if not customer:
                 raise ApiError(404, "customer_not_found", "Selected customer not found.")
             if payload.redeem_loyalty_points > 0:
@@ -730,7 +732,8 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
             )
 
         if sale.customer_id:
-            cust = db.query(Customer).filter(Customer.id == sale.customer_id).first()
+            # same lost-update guard as create_sale: the writes below are absolute
+            cust = db.query(Customer).filter(Customer.id == sale.customer_id).with_for_update().populate_existing().first()
             if cust:
                 from app.modules.pos.shift_read_model import debt_paid_allocation
                 # one allocation run serves the points clawback and the debt cancellation below

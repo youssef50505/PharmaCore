@@ -59,7 +59,8 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
                         "loyalty_points_earned": int(money_round(D(prior.amount)) // Decimal("20")),
                         "loyalty_points": int(now.loyalty_points or 0)}
         # row lock: with several server processes on PostgreSQL the process-wide lock alone would not stop two payments overdrawing the debt
-        c = db.query(Customer).filter(Customer.id == customer_id).with_for_update().first()
+        # populate_existing: the idempotency probe above may have put a stale copy in the identity map
+        c = db.query(Customer).filter(Customer.id == customer_id).with_for_update().populate_existing().first()
         if not c:
             raise ApiError(404, "customer_not_found", "Customer not found.")
         drawer = None
