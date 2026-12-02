@@ -62,6 +62,18 @@ describe('BarcodeStudioPage', () => {
     expect(await screen.findByText('١٢')).toBeInTheDocument();
   });
 
+  it('draws the CODE-128 bars on every printed label, not only the digits', async () => {
+    setup();
+    const user = userEvent.setup();
+    await searchAndPick(user);
+    await screen.findByText('١٢');
+    await waitFor(() => {
+      const bars = Array.from(document.querySelectorAll('.print-area img')) as HTMLImageElement[];
+      expect(bars).toHaveLength(6);
+      for (const img of bars) expect(img.getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
+    });
+  });
+
   it('shows the quantity and expiry in Arabic digits', async () => {
     setup();
     const user = userEvent.setup();
