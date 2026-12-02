@@ -37,6 +37,36 @@ const SOURCES: Record<string, [string, string]> = {
   expenses: ['Expenses', 'مصروفات'],
   opening: ['Opening balances', 'الأرصدة الافتتاحية'],
   delivery_remittances: ['Delivery collections', 'تحصيلات التوصيل'],
+  shift_variance: ['Drawer variance', 'فرق الدرج'],
+};
+const MEMO_METHODS: Record<string, [string, string]> = {
+  cash: ['Cash', 'كاش'], bank_transfer: ['Bank transfer', 'تحويل بنكي'], instapay: ['InstaPay', 'إنستاباي'],
+  card: ['Card', 'كارت'], wallet: ['Wallet', 'محفظة'], credit: ['Credit', 'آجل'],
+};
+const MEMO_CATEGORIES: Record<string, [string, string]> = {
+  rent: ['Rent', 'إيجار'], utilities: ['Utilities', 'مرافق وكهرباء'], salaries: ['Salaries', 'مرتبات'],
+  maintenance: ['Maintenance', 'صيانة'], marketing: ['Marketing', 'تسويق'], other: ['Other', 'أخرى'],
+  purchase: ['Purchases', 'مشتريات'], backup: ['Backup', 'نسخ احتياطي'], supplies: ['Supplies', 'مستلزمات'],
+  transport: ['Transport', 'مواصلات وتوصيل'],
+};
+
+/** Journal memos are recorded in English (they are accounting records); render an Arabic equivalent in the Arabic UI. */
+export const translateMemo = (memo: string, lang: string): string => {
+  if (lang !== 'ar') return memo;
+  const method = (k: string) => MEMO_METHODS[k]?.[1] || k;
+  const category = (k: string) => MEMO_CATEGORIES[k]?.[1] || k;
+  let m = memo.match(/^(Sales|Refunds) \(([^)]+)\) x(\d+)$/);
+  if (m) return `${m[1] === 'Sales' ? 'مبيعات' : 'مرتجعات'} (${method(m[2])}) ×${m[3]}`;
+  if (memo === 'Opening balances') return 'الأرصدة الافتتاحية';
+  if ((m = memo.match(/^Driver remittance #(\d+)$/))) return `تحصيل مندوب #${m[1]}`;
+  if ((m = memo.match(/^Goods received (.+)$/))) return `استلام بضاعة ${m[1]}`;
+  if ((m = memo.match(/^Supplier payment #(\d+)$/))) return `دفعة مورد #${m[1]}`;
+  if ((m = memo.match(/^Credit note (.+)$/))) return `إشعار دائن ${m[1]}`;
+  if ((m = memo.match(/^Customer payment #(\d+)$/))) return `دفعة عميل #${m[1]}`;
+  if ((m = memo.match(/^Company settlement #(\d+)$/))) return `تسوية شركة تأمين #${m[1]}`;
+  if ((m = memo.match(/^Expense #(\d+) (.+)$/))) return `مصروف #${m[1]} ${category(m[2])}`;
+  if ((m = memo.match(/^Shift #(\d+) drawer (shortage|overage)$/))) return `شفت #${m[1]} ${m[2] === 'shortage' ? 'عجز الدرج' : 'زيادة الدرج'}`;
+  return memo;
 };
 const TYPES: Record<string, [string, string]> = {
   equity: ['Equity', 'حقوق ملكية'], asset: ['Asset', 'أصول'], liability: ['Liability', 'التزامات'], income: ['Income', 'إيرادات'], expense: ['Expense', 'مصروفات'],
@@ -266,7 +296,7 @@ export const LedgerPage: React.FC = () => {
                 {entries.map((e, i) => (
                   <div key={`${e.date}-${e.source}-${i}`} className="bg-white rounded-2xl border border-slate-200 p-3">
                     <div className="flex justify-between text-xs font-bold text-slate-700 mb-2">
-                      <span>{formatDate(e.date, lang)} · {pick(...(SOURCES[e.source] || [e.source, e.source]))}</span><span className="font-medium text-slate-500">{e.memo}</span>
+                      <span>{formatDate(e.date, lang)} · {pick(...(SOURCES[e.source] || [e.source, e.source]))}</span><span className="font-medium text-slate-500">{translateMemo(e.memo, lang)}</span>
                     </div>
                     <table className="w-full"><tbody>
                       {e.lines.map((l, j) => (
