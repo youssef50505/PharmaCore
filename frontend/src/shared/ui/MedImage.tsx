@@ -8,14 +8,32 @@ interface Props {
   className?: string;
 }
 
+// Only sources we expect ever reach the <img>: data URLs from shrinkImage, same-origin
+// paths, or plain http(s) URLs. Anything else (a javascript: or data:text/html URL typed
+// into a medicine's picture field, say) falls back to the placeholder.
+export function safeImageSrc(src: string | null | undefined): string | undefined {
+  if (!src) return undefined;
+  const value = src.trim();
+  if (!value) return undefined;
+  if (value.startsWith('data:image/') || value.startsWith('/')) return value;
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' || url.protocol === 'http:') return value;
+  } catch {
+    /* not a URL: rejected below */
+  }
+  return undefined;
+}
+
 // Box picture of a medicine. Shows a clean placeholder when there is no picture or it fails to load.
 export const MedImage: React.FC<Props> = ({ src, name, size = 40, className = '' }) => {
   const [failed, setFailed] = useState(false);
   const initials = (name || '?').trim().slice(0, 2).toUpperCase();
-  if (src && !failed) {
+  const safeSrc = safeImageSrc(src);
+  if (safeSrc && !failed) {
     return (
       <img
-        src={src}
+        src={safeSrc}
         alt={name}
         loading="lazy"
         onError={() => setFailed(true)}
