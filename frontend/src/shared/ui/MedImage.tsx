@@ -13,7 +13,9 @@ interface Props {
 // into a medicine's picture field, say) falls back to the placeholder.
 export function safeImageSrc(src: string | null | undefined): string | undefined {
   if (!src) return undefined;
-  const value = src.trim();
+  // A URL never needs a raw HTML meta-character; removing them up front keeps an
+  // injected string from ever becoming markup.
+  const value = src.trim().replace(/[<>"']/g, '');
   if (!value) return undefined;
   if (value.startsWith('data:image/') || value.startsWith('/')) return value;
   try {

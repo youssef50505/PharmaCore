@@ -17,6 +17,7 @@ describe('safeImageSrc', () => {
     expect(safeImageSrc('data:text/html,<script>alert(1)</script>')).toBeUndefined();
     expect(safeImageSrc('  data:image/png;base64,ok  ')).toBe('data:image/png;base64,ok');
     expect(safeImageSrc('')).toBeUndefined();
+    expect(safeImageSrc('https://x.example/<b>')).toBe('https://x.example/b');
     expect(safeImageSrc(null)).toBeUndefined();
   });
 });
