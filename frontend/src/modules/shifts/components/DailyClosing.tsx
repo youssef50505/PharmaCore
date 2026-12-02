@@ -84,12 +84,12 @@ export const DailyClosing: React.FC = () => {
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-slate-500 text-xs">
             <tr>
-              <th scope="col" className="px-4 py-3 text-start">{ar ? 'الشيفت' : 'Shift'}</th>
-              <th scope="col" className="px-4 py-3 text-start">{ar ? 'فتح / قفل' : 'Opened / closed'}</th>
-              <th scope="col" className="px-4 py-3 text-start">{ar ? 'قفل بواسطة' : 'Closed by'}</th>
-              <th scope="col" className="px-4 py-3 text-end">{ar ? 'المتوقع' : 'Expected'}</th>
-              <th scope="col" className="px-4 py-3 text-end">{ar ? 'المعدود' : 'Counted'}</th>
-              <th scope="col" className="px-4 py-3 text-end">{ar ? 'الفرق' : 'Variance'}</th>
+              <th scope="col" className="px-4 py-3 text-start whitespace-nowrap">{ar ? 'الشيفت' : 'Shift'}</th>
+              <th scope="col" className="px-4 py-3 text-start whitespace-nowrap">{ar ? 'فتح / قفل' : 'Opened / closed'}</th>
+              <th scope="col" className="px-4 py-3 text-start whitespace-nowrap">{ar ? 'قفل بواسطة' : 'Closed by'}</th>
+              <th scope="col" className="px-4 py-3 text-end whitespace-nowrap">{ar ? 'المتوقع' : 'Expected'}</th>
+              <th scope="col" className="px-4 py-3 text-end whitespace-nowrap">{ar ? 'المعدود' : 'Counted'}</th>
+              <th scope="col" className="px-4 py-3 text-end whitespace-nowrap">{ar ? 'الفرق' : 'Variance'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -98,12 +98,12 @@ export const DailyClosing: React.FC = () => {
             )}
             {d.shifts.map((s: any) => (
               <tr key={s.id}>
-                <td className="px-4 py-3 font-bold text-slate-800">#{localizeDigits(String(s.id), lang)} {ar ? s.branch_name_ar || s.branch_name_en : s.branch_name_en}</td>
-                <td className="px-4 py-3 text-slate-600">{tm(s.opened_at)} - {s.status === 'closed' ? tm(s.closed_at) : (ar ? 'مفتوح' : 'open')}</td>
-                <td className="px-4 py-3">{s.status === 'closed' ? nm(s.closed_by) : '-'}</td>
-                <td className="px-4 py-3 text-end">{money(s.expected_cash)}</td>
-                <td className="px-4 py-3 text-end">{s.counted_cash === null ? '-' : money(s.counted_cash)}</td>
-                <td className={`px-4 py-3 text-end font-bold ${s.difference ? 'text-rose-700' : 'text-emerald-700'}`}>
+                <td className="px-4 py-3 font-bold text-slate-800 whitespace-nowrap">#{localizeDigits(String(s.id), lang)} {ar ? s.branch_name_ar || s.branch_name_en : s.branch_name_en}</td>
+                <td className="px-4 py-3 text-slate-600 whitespace-nowrap">{tm(s.opened_at)} - {s.status === 'closed' ? tm(s.closed_at) : (ar ? 'مفتوح' : 'open')}</td>
+                <td className="px-4 py-3 whitespace-nowrap">{s.status === 'closed' ? nm(s.closed_by) : '-'}</td>
+                <td className="px-4 py-3 text-end whitespace-nowrap">{money(s.expected_cash)}</td>
+                <td className="px-4 py-3 text-end whitespace-nowrap">{s.counted_cash === null ? '-' : money(s.counted_cash)}</td>
+                <td className={`px-4 py-3 text-end font-bold whitespace-nowrap ${s.difference ? 'text-rose-700' : 'text-emerald-700'}`}>
                   {s.difference === null ? '-' : money(s.difference)}
                   {s.reason ? <div className="text-xs font-normal text-slate-500">{s.reason}</div> : null}
                 </td>
