@@ -307,6 +307,14 @@ class DeliveryCashTests(unittest.TestCase):
         self.assertAlmostEqual(round(half - short, 2), float(lines["1000"]["credit"]), places=2)  # the rest is drawer cash
         self.assertNotIn("1050", lines)  # custody was fully remitted before the return: nothing leaves it
 
+    def test_an_insured_order_cannot_be_collected_at_the_door(self):
+        body = {"branch_id": 1, "payment_method": "cash", "amount_paid": 0, "order_type": "delivery", "driver_id": self.driver_id,
+                "customer_address": "12 Nile St", "customer_id": self.customer_id, "collect_at_door": True, "insurance_policy_id": 1,
+                "items": [{"medicine_id": self.med_id, "quantity": 1}]}
+        r = self.c.post("/api/sales", headers=self.h["admin"], json=body)
+        self.assertEqual(400, r.status_code, r.text)
+        self.assertIn("insured", r.json()["detail"].lower() + r.text.lower())
+
 
 if __name__ == "__main__":
     unittest.main()
