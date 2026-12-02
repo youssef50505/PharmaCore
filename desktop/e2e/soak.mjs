@@ -274,21 +274,41 @@ function fdCount(pid) {
   try { return fs.readdirSync(`/proc/${pid}/fd`).length; } catch { return 0; }
 }
 
+// Sum one field of /proc/<pid>/smaps_rollup across pids (kB). Linux-only; 0 on failure.
+function smapsRollupKb(pids, field) {
+  let total = 0;
+  for (const pid of pids) {
+    try {
+      const text = fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf-8');
+      const m = text.match(new RegExp(`^${field}:\\s+(\\d+) kB`, 'm'));
+      if (m) total += Number(m[1]);
+    } catch { /* process may have exited */ }
+  }
+  return total;
+}
+
 function sampleProcesses(mainPid) {
   const rows = psTable();
   const isElectron = (r) => r.args.includes('electron') || r.args.includes('pharmacore-desktop');
   const typeOf = (r, t) => r.args.includes(`--type=${t}`);
   let main = 0, renderer = 0, gpu = 0, sidecar = 0, sidecarPid = 0;
+  const rendererPids = [];
   for (const r of rows) {
     if (r.pid === mainPid) main = r.rssKb;
-    else if (isElectron(r) && typeOf(r, 'renderer')) renderer += r.rssKb;
+    else if (isElectron(r) && typeOf(r, 'renderer')) { renderer += r.rssKb; rendererPids.push(r.pid); }
     else if (isElectron(r) && typeOf(r, 'gpu-process')) gpu += r.rssKb;
     else if ((r.args.includes('uvicorn') || r.args.includes('pharmacore-engine')) && !r.args.includes('grep')) {
       sidecar += r.rssKb;
       sidecarPid = sidecarPid || r.pid;
     }
   }
-  return { mainKb: main, rendererKb: renderer, gpuKb: gpu, sidecarKb: sidecar, mainFd: fdCount(mainPid), sidecarFd: sidecarPid ? fdCount(sidecarPid) : 0 };
+  // Native breakdown of renderer RSS: anonymous (malloc/V8-external/canvas/raster) vs
+  // shared-mem (GPU-shared buffers) vs file-backed (mmap'd assets, code). A leak with flat
+  // JS heap shows up in exactly one of these.
+  const rendAnonKb = smapsRollupKb(rendererPids, 'Anonymous');
+  const rendShmemKb = smapsRollupKb(rendererPids, 'RssShmem');
+  const rendFileKb = smapsRollupKb(rendererPids, 'RssFile');
+  return { mainKb: main, rendererKb: renderer, gpuKb: gpu, sidecarKb: sidecar, mainFd: fdCount(mainPid), sidecarFd: sidecarPid ? fdCount(sidecarPid) : 0, rendAnonKb, rendShmemKb, rendFileKb };
 }
 
 // ---- trend analysis --------------------------------------------------------------------------
@@ -349,7 +369,7 @@ async function main() {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Performance.enable');
 
-  fs.writeFileSync(CSV_PATH, 'elapsed_s,cycle,main_mb,renderer_mb,gpu_mb,sidecar_mb,main_fd,sidecar_fd,js_heap_used_mb,js_heap_total_mb,nodes,js_listeners,documents\n');
+  fs.writeFileSync(CSV_PATH, 'elapsed_s,cycle,main_mb,renderer_mb,gpu_mb,sidecar_mb,main_fd,sidecar_fd,js_heap_used_mb,js_heap_total_mb,nodes,js_listeners,documents,rend_anon_mb,rend_shmem_mb,rend_file_mb\n');
 
   const startedAt = Date.now();
   let cycle = 0;
@@ -364,12 +384,13 @@ async function main() {
         t: Math.round((Date.now() - startedAt) / 1000),
         cycle,
         mainMb: p.mainKb / 1024, rendererMb: p.rendererKb / 1024, gpuMb: p.gpuKb / 1024, sidecarMb: p.sidecarKb / 1024,
+        rendAnonMb: (p.rendAnonKb || 0) / 1024, rendShmemMb: (p.rendShmemKb || 0) / 1024, rendFileMb: (p.rendFileKb || 0) / 1024,
         mainFd: p.mainFd, sidecarFd: p.sidecarFd,
         heapUsedMb: get('JSHeapUsedSize') / 1048576, heapTotalMb: get('JSHeapTotalSize') / 1048576,
         nodes: get('Nodes'), listeners: get('JSEventListeners'), documents: get('Documents'),
       };
       samples.push(row);
-      fs.appendFileSync(CSV_PATH, `${row.t},${row.cycle},${row.mainMb.toFixed(1)},${row.rendererMb.toFixed(1)},${row.gpuMb.toFixed(1)},${row.sidecarMb.toFixed(1)},${row.mainFd},${row.sidecarFd},${row.heapUsedMb.toFixed(2)},${row.heapTotalMb.toFixed(2)},${row.nodes},${row.listeners},${row.documents}\n`);
+      fs.appendFileSync(CSV_PATH, `${row.t},${row.cycle},${row.mainMb.toFixed(1)},${row.rendererMb.toFixed(1)},${row.gpuMb.toFixed(1)},${row.sidecarMb.toFixed(1)},${row.mainFd},${row.sidecarFd},${row.heapUsedMb.toFixed(2)},${row.heapTotalMb.toFixed(2)},${row.nodes},${row.listeners},${row.documents},${(row.rendAnonMb||0).toFixed(1)},${(row.rendShmemMb||0).toFixed(1)},${(row.rendFileMb||0).toFixed(1)}\n`);
       console.log(`[sample] t=${row.t}s cyc=${row.cycle} main=${row.mainMb.toFixed(0)}MB rend=${row.rendererMb.toFixed(0)}MB gpu=${row.gpuMb.toFixed(0)}MB side=${row.sidecarMb.toFixed(0)}MB fd=${row.mainFd}/${row.sidecarFd} heap=${row.heapUsedMb.toFixed(1)}MB nodes=${row.nodes} listeners=${row.listeners}`);
     } catch (err) {
       console.log(`[sample-error] ${String(err).slice(0, 160)}`);
@@ -479,6 +500,9 @@ async function main() {
   console.log('\n=== SOAK TRENDS ===');
   console.log(metric('main RSS', (s) => s.mainMb, 'MB'));
   console.log(metric('renderer RSS', (s) => s.rendererMb, 'MB'));
+  console.log(metric('renderer anon', (s) => s.rendAnonMb, 'MB'));
+  console.log(metric('renderer shmem', (s) => s.rendShmemMb, 'MB'));
+  console.log(metric('renderer file', (s) => s.rendFileMb, 'MB'));
   console.log(metric('gpu RSS', (s) => s.gpuMb, 'MB'));
   console.log(metric('sidecar RSS', (s) => s.sidecarMb, 'MB'));
   console.log(metric('main fds', (s) => s.mainFd, ''));
