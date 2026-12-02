@@ -114,6 +114,7 @@ EXACT: dict[str, str] = {
     "Unknown staff member.": "موظف غير معروف.",
     "Only the owner can reopen a closed shift.": "بس المالك يقدر يعيد فتح شفت مقفول.",
     "Only the owner can print the full shift summary.": "بس المالك يقدر يطبع ملخص الشفت الكامل.",
+    "Only the owner and shift managers can print the shift summary.": "بس المالك ومديرو الشفت يقدروا يطبعوا ملخص الشفت.",
     "Only the owner approves drawer payments.": "بس المالك يوافق على مصروفات الدرج.",
     "Only the owner decides on drawer payments.": "بس المالك يقرر في مصروفات الدرج.",
     "The shift is closed, the request can not be approved.": "الشفت مقفول، مش ممكن الموافقة على الطلب.",

@@ -7,7 +7,7 @@ cash supplier payments in the shift window; handovers restart the window at the 
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core import clock
@@ -18,7 +18,7 @@ from app.core.permissions import (
     can_see_shift_figures,
 )
 from app.models import (
-    AuditLog, Branch, CashOutRequest, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift,
+    AuditLog, Branch, CashOutRequest, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleItem, SaleReturn, Shift,
     ShiftHandover, SupplierPayment, SystemSetting, User,
 )
 from app.shared.services import D, money_float, money_round
@@ -524,6 +524,23 @@ def all_cash_out_requests(db: Session, shift: Shift) -> list:
              "decision_note": r.decision_note or ""} for r in rows]
 
 
+def slip_top_items(db: Session, shift: Shift, limit: int = 5) -> list:
+    """Best-selling medicines of the drawer segment, by kept revenue (completed sales only; refunded invoices
+    are what the returns_total line is for). Names only: the slip is printed and forwarded."""
+    start, _opening = drawer_segment(db, shift)
+    start, end = shift_window(shift, start)
+    rows = (
+        db.query(SaleItem.medicine_name_en, SaleItem.medicine_name_ar, func.sum(SaleItem.line_total))
+        .join(Sale, SaleItem.sale_id == Sale.id)
+        .filter(drawer_condition(Sale, shift, start, end), Sale.status == "completed")
+        .group_by(SaleItem.medicine_name_en, SaleItem.medicine_name_ar)
+        .order_by(func.sum(SaleItem.line_total).desc())
+        .limit(limit)
+        .all()
+    )
+    return [{"name_en": r[0], "name_ar": r[1] or "", "total": money_float(D(r[2]))} for r in rows]
+
+
 def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: bool) -> dict:
     slip = {
         "shift_id": shift.id, "branch_name_en": shift.branch.name_en if shift.branch else "", "branch_name_ar": shift.branch.name_ar if shift.branch else "",
@@ -533,6 +550,8 @@ def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: boo
         "closed_by": closed_by, "invoices": fig["invoices"], "sales_total": fig["sales_total"],
         "by_method": fig["by_method"], "counted_cash": shift.counted_cash, "notes": shift.notes,
         "cash_outs": cash_outs(db, shift),
+        # the staff copy shows what was sold and handed back, never what the drawer should hold
+        "returns_total": fig["cash_refunds"], "top_items": slip_top_items(db, shift),
     }
     if owner:
         slip.update(opening_cash=shift.opening_cash, expected_cash=shift.expected_cash, difference=shift.difference,

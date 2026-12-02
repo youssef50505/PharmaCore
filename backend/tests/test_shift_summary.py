@@ -74,7 +74,16 @@ class ShiftSummaryTests(unittest.TestCase):
         self.assertEqual(closed.status_code, 200, closed.text)
         self.assertNotIn("by_person", closed.json()["slip"])
         self.assertNotIn("cash_out_requests", closed.json()["slip"])
-        self.assertEqual(self.c.get(f"/api/shifts/{sid}/summary", headers=hs).status_code, 403)
+        # the shift manager prints the staff copy: sales, payment split, returns, top items and the counted
+        # cash, but never the owner-only money rows; the cashier is still refused
+        staff = self.c.get(f"/api/shifts/{sid}/summary", headers=hs)
+        self.assertEqual(staff.status_code, 200, staff.text)
+        sj = staff.json()
+        for key in ("expected_cash", "difference", "by_person", "opening_cash", "cash_out_requests", "cash_sales", "cash_refunds"):
+            self.assertNotIn(key, sj, f"staff slip must not carry {key}")
+        for key in ("sales_total", "by_method", "counted_cash", "returns_total", "top_items"):
+            self.assertIn(key, sj, f"staff slip carries {key}")
+        self.assertTrue(sj["top_items"], "the shift's sale shows in the top items")
         self.assertEqual(self.c.get(f"/api/shifts/{sid}/summary", headers=hc).status_code, 403)
         sm = self.c.get(f"/api/shifts/{sid}/summary", headers=ha)
         self.assertEqual(sm.status_code, 200, sm.text)

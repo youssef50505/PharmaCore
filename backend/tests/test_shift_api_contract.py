@@ -185,7 +185,10 @@ class ShiftApiContractTests(unittest.TestCase):
         self.close_ok(shift_id)
         # owner-only operations
         closed = self.closed_shift()
+        # pharmacists print the redacted shift summary (TC-SH-053); cashiers are still refused
         r = self.call("pharmacist", "GET", f"/api/shifts/{closed}/summary")
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.call("cashier", "GET", f"/api/shifts/{closed}/summary")
         self.assert_envelope(r, 403, "shift_owner_only")
         r = self.call("pharmacist", "POST", f"/api/shifts/{closed}/reopen", {"reason": "counted wrong"})
         self.assert_envelope(r, 403, "shift_owner_only")

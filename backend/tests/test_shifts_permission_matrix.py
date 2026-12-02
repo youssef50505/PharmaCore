@@ -103,18 +103,40 @@ class ShiftPermissionMatrixTests(unittest.TestCase):
                     self.assertEqual(r.status_code, 403, r.text)
                     self.assertEqual(r.json()["code"], "drawer_forbidden")
 
-    def test_the_shift_summary_is_owner_only(self):
-        """TC-SH-053: the printable summary answers the owner with shift_not_closed on an open shift and 403 to everybody else."""
+    def test_the_shift_summary_is_redacted_for_staff(self):
+        """TC-SH-053: the printable summary answers shift_not_closed on an open shift to the roles that see shift
+        figures and 403 to everybody else; on a closed shift the staff copy never carries the owner-only money rows."""
         self.reset()
         sid = self.open_shift()
-        self.assertEqual(self.call("admin", "GET", f"/api/shifts/{sid}/summary").json()["code"], "shift_not_closed")
         for role in ROLES:
-            if role == OWNER:
-                continue
             with self.subTest(role=role):
                 r = self.call(role, "GET", f"/api/shifts/{sid}/summary")
-                self.assertEqual(r.status_code, 403, r.text)
-                self.assertEqual(r.json()["code"], "shift_owner_only")
+                if role in SEES_FIGURES:
+                    self.assertEqual(r.json()["code"], "shift_not_closed", role)
+                else:
+                    self.assertEqual(r.status_code, 403, r.text)
+                    self.assertEqual(r.json()["code"], "shift_owner_only")
+        expected = self.call("admin", "GET", "/api/shifts/current").json()["shift"]["figures"]["expected_cash"]
+        r = self.call("admin", "POST", f"/api/shifts/{sid}/close", {"counted_cash": expected})
+        self.assertEqual(r.status_code, 200, r.text)
+        for role in ROLES:
+            with self.subTest(role=role):
+                r = self.call(role, "GET", f"/api/shifts/{sid}/summary")
+                if role not in SEES_FIGURES:
+                    self.assertEqual(r.status_code, 403, r.text)
+                    self.assertEqual(r.json()["code"], "shift_owner_only")
+                    continue
+                self.assertEqual(r.status_code, 200, r.text)
+                slip = r.json()
+                for key in ("sales_total", "by_method", "counted_cash", "returns_total", "top_items"):
+                    self.assertIn(key, slip, f"{role}: {key}")
+                if role == OWNER:
+                    for key in ("expected_cash", "difference", "by_person", "opening_cash"):
+                        self.assertIn(key, slip, f"owner: {key}")
+                else:
+                    for key in ("expected_cash", "difference", "by_person", "opening_cash",
+                                "cash_sales", "cash_refunds", "cash_out_requests"):
+                        self.assertNotIn(key, slip, f"{role} must not see {key}")
 
     def test_corrections_follow_the_shift_figures_permission(self):
         """TC-SH-054: reading corrections is open to the roles that see shift figures; writing them is the owner's."""
