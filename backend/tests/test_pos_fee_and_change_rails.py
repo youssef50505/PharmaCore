@@ -145,6 +145,21 @@ class ChangeAndFeeRails(unittest.TestCase):
             self.assertAlmostEqual(self.tb_move("1000", tb0, tb1), fig1 - fig0, places=2, msg=str(legs))
             self.assertGreater(self.tb_move("1010", tb0, tb1), 0, msg=str(legs))
 
+    def test_an_insured_sale_is_not_a_split_for_the_ledger_rails(self):
+        h = type(self).h
+        co = self.c.post("/api/insurance/companies", headers=h, json={"name_en": "RailsCo", "default_coverage_pct": 70}).json()["id"]
+        cust = self.c.post("/api/customers", headers=h, json={"name_en": "RailsCust", "phone": "01100000991", "address": "12 Nile Street"}).json()["id"]
+        pol = self.c.post(f"/api/customers/{cust}/policies", headers=h, json={"company_id": co}).json()["id"]
+        for method in ("cash",):
+            tb0, fig0 = self.trial(), self.figures()["expected_cash"]
+            r = self.c.post("/api/sales", headers=h, json={"branch_id": 1, "customer_id": cust, "payment_method": method, "amount_paid": 100000,
+                                                          "insurance_policy_id": pol, "items": [{"medicine_id": type(self).med_id, "quantity": 1}]})
+            self.assertEqual(r.status_code, 200, r.text)
+            tb1, fig1 = self.trial(), self.figures()["expected_cash"]
+            self.assertAlmostEqual(self.tb_move("1000", tb0, tb1), fig1 - fig0, places=2, msg=method)
+            # the company's share is owed (1110), never bank money
+            self.assertAlmostEqual(self.tb_move("1010", tb0, tb1), 0.0, places=2, msg=method)
+
     def test_refund_of_a_split_sale_sends_each_leg_back_on_its_rail(self):
         total = self.price_of()
         sale = self.split([("cash", 50), ("card", total - 50 + 10)])
