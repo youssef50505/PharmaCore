@@ -76,3 +76,5 @@ jobs:
           path: |
             ${{ runner.temp }}/desktop-soak.csv
             ${{ runner.temp }}/desktop-soak.log
+            ${{ runner.temp }}/heap-cycle5.heapsnapshot
+            ${{ runner.temp }}/heap-final.heapsnapshot

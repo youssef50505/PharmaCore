@@ -274,6 +274,28 @@ function fdCount(pid) {
   try { return fs.readdirSync(`/proc/${pid}/fd`).length; } catch { return 0; }
 }
 
+// Capture a V8 heap snapshot of the POS page via CDP (after a forced GC, so only RETAINED
+// objects appear). Diffing an early vs late snapshot names whatever the renderer retains:
+// ArrayBuffers show with byteLength and retainers even though JSHeapUsedSize undercounts them.
+const HEAP_SNAPSHOTS = process.env.PHARMACORE_SOAK_HEAP_SNAPSHOTS !== '0';
+async function captureHeapSnapshot(page, outPath) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send('HeapProfiler.enable');
+    const chunks = [];
+    const onChunk = ({ chunk }) => chunks.push(chunk);
+    session.on('HeapProfiler.addHeapSnapshotChunk', onChunk);
+    await session.send('HeapProfiler.collectGarbage');
+    await session.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false });
+    session.off('HeapProfiler.addHeapSnapshotChunk', onChunk);
+    const body = chunks.join('');
+    fs.writeFileSync(outPath, body);
+    console.log(`[heap] snapshot -> ${outPath} (${(body.length / 1048576).toFixed(1)}MB)`);
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}
+
 // Sum one field of /proc/<pid>/smaps_rollup across pids (kB). Linux-only; 0 on failure.
 function smapsRollupKb(pids, field) {
   let total = 0;
@@ -450,6 +472,10 @@ async function main() {
           }
         }
         if (cycle % 5 === 0) console.log(`[cycle ${cycle}] done, t=${Math.round((Date.now() - startedAt) / 1000)}s`);
+        if (cycle === 5 && HEAP_SNAPSHOTS) {
+          try { await captureHeapSnapshot(page, `${SHOT_DIR}/heap-cycle5.heapsnapshot`); }
+          catch (e) { console.log(`[heap] early snapshot failed: ${String(e).slice(0, 120)}`); }
+        }
         consecErrors = 0;
       } catch (err) {
         errors += 1;
@@ -462,6 +488,12 @@ async function main() {
     }
   } finally {
     clearInterval(sampler);
+  }
+
+  // Late heap snapshot: diff against the cycle-5 one to name retained objects
+  if (HEAP_SNAPSHOTS) {
+    try { await captureHeapSnapshot(page, `${SHOT_DIR}/heap-final.heapsnapshot`); }
+    catch (e) { console.log(`[heap] final snapshot failed: ${String(e).slice(0, 120)}`); }
   }
 
   // Final sample after the last cycle
