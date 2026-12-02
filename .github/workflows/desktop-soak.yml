@@ -24,6 +24,10 @@ on:
         description: "Navigation page rotation (comma list) - narrow for per-page leak isolation"
         default: "dashboard,medicines,inventory,reports,settings"
         required: true
+      memtrace:
+        description: "Record memory-infra trace to artifact (1/0)"
+        default: "0"
+        required: true
 
 jobs:
   desktop-soak:
@@ -70,6 +74,7 @@ jobs:
           PHARMACORE_SOAK_CSV: ${{ runner.temp }}/desktop-soak.csv
           PHARMACORE_SOAK_PHASES: ${{ inputs.phases }}
           PHARMACORE_SOAK_NAV_PAGES: ${{ inputs.nav_pages }}
+          PHARMACORE_SOAK_MEMTRACE: ${{ inputs.memtrace }}
         run: |
           set -o pipefail
           xvfb-run -a node e2e/soak.mjs 2>&1 | tee "$RUNNER_TEMP/desktop-soak.log"
@@ -88,3 +93,4 @@ jobs:
             ${{ runner.temp }}/desktop-soak.log
             ${{ runner.temp }}/heap-cycle5.heapsnapshot
             ${{ runner.temp }}/heap-final.heapsnapshot
+            ${{ runner.temp }}/memtrace.json

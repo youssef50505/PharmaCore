@@ -11,6 +11,7 @@ import { createGuardedSenderChecks } from './ipc/senders';
 import { registerIpcHandlers } from './ipc/handlers';
 import { RotatingFileLogger, resolveLogFilePath } from './logging/logger';
 import { installSecurityPolicy } from './security/install';
+import { maybeStartMemoryTrace } from './diagnostics/memtrace';
 import { LoopbackServer } from './server/loopback';
 import { ServerMonitor } from './server/serverMonitor';
 import { SetupStateStore } from './setup/firstRun';
@@ -52,6 +53,7 @@ if (!app.requestSingleInstanceLock()) {
     configStore.loadConfig((message) => desktopLogger.warn(message));
     installProcessGuards(process, (m) => desktopLogger.error(m));
     desktopLogger.info(`Starting PharmaCore ERP Desktop v${appVersion} (packaged=${app.isPackaged})`);
+    maybeStartMemoryTrace((m) => desktopLogger.info(m));
     const trust = { getLoopbackPort: () => loopback?.port ?? 0, assetsDir };
     installSecurityPolicy(app, trust, (m) => desktopLogger.warn(m));
 

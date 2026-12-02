@@ -372,6 +372,10 @@ async function main() {
   env.LOCALAPPDATA = path.join(tmpRoot, 'localappdata');
   env.PHARMACORE_DATA_DIR = path.join(tempUserData, 'data');
   env.PHARMACORE_DEMO_DATA = '1';
+  if (process.env.PHARMACORE_SOAK_MEMTRACE === '1') {
+    env.PHARMACORE_MEMTRACE = `${SHOT_DIR}/memtrace.json`;
+    env.PHARMACORE_MEMTRACE_SECONDS = String(Math.max(60, SOAK_MINUTES * 60 - 90));
+  }
   env.PHARMACORE_PYTHON = pythonExecutable;
 
   const electronApp = await _electron.launch({
