@@ -146,9 +146,22 @@ export const POSPage: React.FC = () => {
   const [shortageSeed, setShortageSeed] = useState<{ itemName?: string; medicineId?: number | null }>({});
   const [receiptQrDataUrl, setReceiptQrDataUrl] = useState('');
   const snapshot = () => ({ cart, customerId, invoiceDiscount, notes, walkName, walkPhone, addr, orderType, driverId, redeemPoints, paymentMethod, amountPaid, legs, collectAtDoor });
+  // Draft tabs and snapshots restore the medicine object from when the line was added. Prices and
+  // stock move on (another till, an owner edit): swap in the latest snapshot so the screen shows
+  // the price the backend will actually charge.
+  const refreshLines = (lines: CartLine[]): { lines: CartLine[]; moved: boolean } => {
+    let moved = false;
+    const out = lines.map((l) => {
+      const fresh = medicines.find((m) => m.id === l.medicine.id);
+      if (!fresh || fresh === l.medicine) return l;
+      if (Number(fresh.selling_price) !== Number(l.medicine.selling_price)) moved = true;
+      return { ...l, medicine: fresh };
+    });
+    return { lines: out, moved };
+  };
   const applySnap = (sn: any) => {
     const d = sn || {};
-    setCart(Array.isArray(d.cart) ? d.cart : []); setCustomerId(d.customerId || ''); setInvoiceDiscount(Number(d.invoiceDiscount) || 0);
+    setCart(Array.isArray(d.cart) ? refreshLines(d.cart).lines : []); setCustomerId(d.customerId || ''); setInvoiceDiscount(Number(d.invoiceDiscount) || 0);
     setNotes(d.notes || ''); setWalkName(d.walkName || ''); setWalkPhone(d.walkPhone || ''); setAddr(d.addr || '');
     setOrderType(d.orderType === 'delivery' ? 'delivery' : 'pickup'); setDriverId(d.driverId || ''); setRedeemPoints(Number(d.redeemPoints) || 0);
     setPaymentMethod(d.paymentMethod || 'cash'); setAmountPaid(d.amountPaid || ''); setLegs(Array.isArray(d.legs) ? d.legs : []); setCollectAtDoor(!!d.collectAtDoor); setCustQuery('');
@@ -242,6 +255,16 @@ export const POSPage: React.FC = () => {
   useEffect(() => {
     apiRequest<Record<string, string>>('/api/settings').then(setShop).catch(() => {});
   }, [receiptSale]);
+
+  useEffect(() => {
+    if (medicines.length === 0 || cart.length === 0) return;
+    const { lines, moved } = refreshLines(cart);
+    if (lines.some((l, i) => l.medicine !== cart[i].medicine)) {
+      setCart(lines);
+      if (moved) notify(L('اتحدّثت أسعار بعض الأصناف من أحدث قائمة أسعار', 'Some prices were refreshed from the latest price list'), 'info');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [medicines]);
 
   // Real-time Clinical Safety Guardrails (DDI, duplicate active ingredient, patient allergy/chronic)
   const cartMedKey = cart.map((l) => l.medicine.id).join(',');
