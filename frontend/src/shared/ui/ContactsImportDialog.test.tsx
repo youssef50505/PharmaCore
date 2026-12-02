@@ -63,8 +63,12 @@ describe('ContactsImportDialog', () => {
     expect(screen.getByText(/favourite_colour/)).toBeTruthy();
     fireEvent.click(screen.getByTestId('contacts-import-apply'));
     fireEvent.click(await screen.findByTestId('contacts-import-confirm-apply'));
+    // the dialog stays open on the done state (run id + counts) until the user closes it
     await waitFor(() => expect(screen.getByTestId('contacts-import-done')).toBeTruthy());
-    expect(onApplied).toHaveBeenCalled();
+    expect(screen.getByText(/Run #9/)).toBeTruthy();
+    expect(onApplied).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('Close'));
+    expect(onApplied).toHaveBeenCalledTimes(1);
     expect(calls.map((c) => c.url)).toEqual([
       expect.stringContaining('/api/contacts/import/customers/preview'),
       expect.stringContaining('/api/contacts/import/customers/apply'),
