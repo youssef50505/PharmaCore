@@ -20,29 +20,46 @@ def strict_enabled(value: str | None) -> bool:
     return (value or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def secret_key_problem(secret_key_env: str) -> str | None:
+    """'missing', 'weak' or None for the configured signing key. Returns a verdict word, never the key itself,
+    so logs and reports built from it can never carry the secret."""
+    key = (secret_key_env or "").strip()
+    if not key:
+        return "missing"
+    if len(key) < 32 or key.lower() in WEAK_VALUES:
+        return "weak"
+    return None
+
+
+def admin_password_problem(admin_password_env: str) -> bool:
+    """True when a configured admin password is weak. Returns only the verdict, never the password."""
+    pwd = (admin_password_env or "").strip()
+    return bool(pwd) and (len(pwd) < 10 or pwd.lower() in WEAK_VALUES)
+
+
 def blocking_config_errors(
     is_sqlite: bool,
     demo_enabled: bool,
-    secret_key_env: str,
-    admin_password_env: str,
+    secret_key_issue: str | None,
+    admin_password_weak: bool,
     log_level: str,
     strict: bool,
 ) -> list[str]:
     """Problems that stop the server from starting when PHARMACORE_STRICT_CONFIG=1.
     Off by default so an existing deployment never fails to boot after an update; switch it on once
-    the checklist in docs/production-checklist.md is satisfied."""
+    the checklist in docs/production-checklist.md is satisfied. Takes verdicts (from secret_key_problem /
+    admin_password_problem), not the secrets themselves: its messages are printed and logged, so no secret
+    value may ever flow through here."""
     if not strict:
         return []
     out: list[str] = []
-    key = (secret_key_env or "").strip()
-    if not key:
+    if secret_key_issue == "missing":
         out.append("PHARMACORE_SECRET_KEY is not set: set a fixed random value (32+ characters) so logins survive restarts and every worker signs with the same key.")
-    elif len(key) < 32 or key.lower() in WEAK_VALUES:
+    elif secret_key_issue == "weak":
         out.append("PHARMACORE_SECRET_KEY is too short or a placeholder: use 32+ random characters.")
     if demo_enabled:
         out.append("PHARMACORE_DEMO_DATA is on: the demo accounts have known passwords. Set PHARMACORE_DEMO_DATA=0.")
-    pwd = (admin_password_env or "").strip()
-    if pwd and (len(pwd) < 10 or pwd.lower() in WEAK_VALUES):
+    if admin_password_weak:
         out.append("PHARMACORE_ADMIN_PASSWORD is weak (under 10 characters or a known default).")
     if (log_level or "").strip().upper() == "DEBUG":
         out.append("PHARMACORE_LOG_LEVEL=DEBUG is on: debug logs can contain request details. Use INFO.")

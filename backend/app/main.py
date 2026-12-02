@@ -18,7 +18,7 @@ from app.core.attribution import SessionAttributionMiddleware
 from app.core.idempotency import IdempotencyMiddleware
 from app.api.router_registry import register_routers
 from app.core.schema_guard import assert_schema_current
-from app.core.config_checks import blocking_config_errors, deployment_warnings, strict_enabled
+from app.core.config_checks import admin_password_problem, blocking_config_errors, deployment_warnings, secret_key_problem, strict_enabled
 from app.core.envvars import env_int
 from app.core.logging_setup import configure_logging
 from app.modules.platform.system_status import record_server_error
@@ -71,7 +71,8 @@ async def _eta_worker():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     problems = blocking_config_errors(
-        IS_SQLITE, _demo_enabled(), os.getenv("PHARMACORE_SECRET_KEY", ""), os.getenv("PHARMACORE_ADMIN_PASSWORD", ""),
+        IS_SQLITE, _demo_enabled(), secret_key_problem(os.getenv("PHARMACORE_SECRET_KEY", "")),
+        admin_password_problem(os.getenv("PHARMACORE_ADMIN_PASSWORD", "")),
         os.getenv("PHARMACORE_LOG_LEVEL", ""), strict_enabled(os.getenv("PHARMACORE_STRICT_CONFIG")),
     )
     if problems:

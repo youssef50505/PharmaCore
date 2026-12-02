@@ -5,7 +5,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.core.config_checks import blocking_config_errors, deployment_warnings, strict_enabled  # noqa: E402
+from app.core.config_checks import (  # noqa: E402
+    admin_password_problem,
+    blocking_config_errors,
+    deployment_warnings,
+    secret_key_problem,
+    strict_enabled,
+)
 
 
 class ConfigChecks(unittest.TestCase):
@@ -26,12 +32,12 @@ class ConfigChecks(unittest.TestCase):
         self.assertEqual(deployment_warnings(False, False, ["https://pharmacy.example.com"]), [])
 
 
-GOOD = dict(is_sqlite=False, demo_enabled=False, secret_key_env="x" * 48, admin_password_env="a-strong-owner-passphrase", log_level="INFO")
+GOOD = dict(is_sqlite=False, demo_enabled=False, secret_key_issue=None, admin_password_weak=False, log_level="INFO")
 
 
 class StrictConfigChecks(unittest.TestCase):
     def test_off_by_default_never_blocks(self):
-        bad = dict(GOOD, demo_enabled=True, secret_key_env="", admin_password_env="admin123", log_level="DEBUG")
+        bad = dict(GOOD, demo_enabled=True, secret_key_issue="missing", admin_password_weak=True, log_level="DEBUG")
         self.assertEqual(blocking_config_errors(strict=False, **bad), [])
         self.assertFalse(strict_enabled(None))
         self.assertFalse(strict_enabled(""))
@@ -43,12 +49,10 @@ class StrictConfigChecks(unittest.TestCase):
 
     def test_each_problem_blocks(self):
         for patch, word in (
-            ({"secret_key_env": ""}, "SECRET_KEY"),
-            ({"secret_key_env": "short"}, "SECRET_KEY"),
-            ({"secret_key_env": "a-long-random-string"}, "SECRET_KEY"),
+            ({"secret_key_issue": "missing"}, "SECRET_KEY"),
+            ({"secret_key_issue": "weak"}, "SECRET_KEY"),
             ({"demo_enabled": True}, "DEMO_DATA"),
-            ({"admin_password_env": "admin123"}, "ADMIN_PASSWORD"),
-            ({"admin_password_env": "short"}, "ADMIN_PASSWORD"),
+            ({"admin_password_weak": True}, "ADMIN_PASSWORD"),
             ({"log_level": "debug"}, "LOG_LEVEL"),
         ):
             errs = blocking_config_errors(strict=True, **dict(GOOD, **patch))
@@ -56,7 +60,24 @@ class StrictConfigChecks(unittest.TestCase):
             self.assertIn(word, errs[0])
 
     def test_unset_admin_password_is_allowed(self):
-        self.assertEqual(blocking_config_errors(strict=True, **dict(GOOD, admin_password_env="")), [])
+        self.assertEqual(blocking_config_errors(strict=True, **dict(GOOD, admin_password_weak=False)), [])
+
+    def test_verdict_helpers_judge_without_keeping_the_secret(self):
+        secret = "x7" * 24
+        password = "sup3r-secret-owner-value"
+        self.assertIsNone(secret_key_problem(secret))
+        self.assertFalse(admin_password_problem(password))
+        self.assertEqual(secret_key_problem(""), "missing")
+        self.assertEqual(secret_key_problem("short"), "weak")
+        self.assertEqual(secret_key_problem("a-long-random-string"), "weak")
+        self.assertTrue(admin_password_problem("admin123"))
+        self.assertTrue(admin_password_problem("short"))
+        self.assertFalse(admin_password_problem(""))  # unset means "keep current", not a problem
+        # a verdict word is all that ever leaves the helpers: the values themselves cannot leak downstream
+        verdicts = {secret_key_problem(secret), secret_key_problem(""), str(admin_password_problem(password)), str(admin_password_problem("admin123"))}
+        for v in verdicts:
+            self.assertNotIn(secret, v or "")
+            self.assertNotIn(password, v or "")
 
 
 class StartupRefusal(unittest.TestCase):

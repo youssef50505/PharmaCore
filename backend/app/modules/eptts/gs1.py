@@ -88,6 +88,24 @@ def _fields_from_raw(text: str) -> dict[str, str]:
     return out
 
 
+def public_reason(exc: Exception) -> str:
+    """The cashier-safe sentence from one of our own validation errors (Gs1Error / ValueError raised with a
+    fixed message). Exception text never crosses into a response any other way: anything unexpected becomes a
+    generic reason, and the full detail stays server-side."""
+    if isinstance(exc, (Gs1Error, ValueError)) and exc.args and isinstance(exc.args[0], str):
+        return exc.args[0]
+    return "invalid pack data"
+
+
+def parse_scan(scan: str) -> "tuple[PackCode | None, str | None]":
+    """Cashier-facing parse: (code, None) on success, (None, reason) on an unreadable scan.
+    The reason is one of our fixed sentences, so the API never returns raw exception text."""
+    try:
+        return parse(scan), None
+    except Gs1Error as exc:
+        return None, public_reason(exc)
+
+
 def parse(scan: str) -> PackCode:
     """Return the pack identity or raise Gs1Error with a reason the cashier can read."""
     text = (scan or "").strip("\r\n\t ")
