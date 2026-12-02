@@ -7,13 +7,11 @@ import { BarcodeStudioPage } from '@/modules/catalog/pages/BarcodeStudioPage';
 import { json } from '@/test/helpers';
 
 const qrPayloads: string[] = [];
-vi.mock('qrcode', () => ({
-  default: {
-    toDataURL: vi.fn((payload: string) => {
-      qrPayloads.push(payload);
-      return Promise.resolve('data:image/png;base64,AAAA');
-    }),
-  },
+vi.mock('@/shared/lib/qrCode', () => ({
+  qrToDataURL: vi.fn((payload: string) => {
+    qrPayloads.push(payload);
+    return Promise.resolve('data:image/png;base64,AAAA');
+  }),
 }));
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: {} };

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { printPage } from '@/shared/lib/print';
 import JsBarcode from 'jsbarcode/src/JsBarcode.js';
-import QRCode from 'qrcode';
+import { qrToDataURL } from '@/shared/lib/qrCode';
 import { ScanBarcode, Printer, ShoppingCart, Search } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
@@ -81,7 +81,7 @@ export const BarcodeStudioPage: React.FC = () => {
       batch: selected.nearest_batch_number,
       exp: selected.nearest_expiry,
     });
-    QRCode.toDataURL(payload, { width: 150, margin: 1 }).then(setQrDataUrl).catch(() => setQrDataUrl(''));
+    qrToDataURL(payload, { width: 150, margin: 1 }).then(setQrDataUrl).catch(() => setQrDataUrl(''));
   }, [selected]);
 
   const handleLookup = async (e: React.FormEvent) => {
