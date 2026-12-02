@@ -113,6 +113,23 @@ class ReorderVelocityTests(_Base):
         s = self.suggestion(mid)  # stock is now 8 boxes and nothing is on the way: need is 2*10 - 8 = 12
         self.assertEqual((s["on_order_qty"], s["suggested_order_qty"]), (0, 12))
 
+    def test_supplier_minimum_order_prices_the_real_order_without_inflating_the_suggestion(self):
+        mid = self.make("VEL-MOQ", stock=2, min_stock=5)  # raw need is the floor: 10
+        db = SessionLocal()
+        try:
+            sup = Supplier(name_en="MoqS", name_ar="مورد", is_active=True)
+            db.add(sup)
+            db.commit()
+            sup_id = sup.id
+        finally:
+            db.close()
+        r = self.call("admin", "PUT", f"/api/suppliers/{sup_id}/prices",
+                      {"prices": [{"medicine_id": mid, "unit_price": 9, "lead_days": 0, "min_order_qty": 25}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        s = self.suggestion(mid)
+        # the suggestion stays the need (10); the supplier will only ship 25, and the estimate prices that
+        self.assertEqual((s["suggested_order_qty"], s["best_min_order_qty"], s["estimated_cost_best"]), (10, 25, 225.0))
+
     def test_no_sales_keeps_the_old_rule(self):
         mid = self.make("VEL-NONE", stock=1, min_stock=20)
         s = self.suggestion(mid)
