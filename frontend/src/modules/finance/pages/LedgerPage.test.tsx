@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider, useApp } from '@/shared/state/AppContext';
-import { LedgerPage } from '@/modules/finance/pages/LedgerPage';
+import { LedgerPage, translateMemo } from '@/modules/finance/pages/LedgerPage';
 import { json } from '@/test/helpers';
 
 const user = { id: 1, username: 'admin', full_name_en: 'A', full_name_ar: 'أ', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: { pages: ['ledger'] } };
@@ -279,7 +279,7 @@ describe('LedgerPage', () => {
     setup();
     await screen.findByText('الخزنة');
     await userEvent.click(screen.getByRole('tab', { name: 'قيود اليومية' }));
-    const memo = await screen.findByText(/Sales \(cash\) x3/);
+    const memo = await screen.findByText(/مبيعات \(كاش\) ×3/);
     const card = memo.closest('div.rounded-2xl')!;
     expect(card.textContent).not.toContain('2026-11-02');
     expect(card.textContent).toContain('٠٢');
@@ -316,5 +316,39 @@ describe('LedgerPage', () => {
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ cash: 500.25, bank: 0 });
     expect(await screen.findByText(/تم حفظ الأرصدة الافتتاحية/)).toBeInTheDocument();
+  });
+});
+
+describe('translateMemo', () => {
+  it('leaves memos untouched in English', () => {
+    expect(translateMemo('Sales (cash) x3', 'en')).toBe('Sales (cash) x3');
+  });
+
+  it('translates every journal memo shape into Arabic', () => {
+    expect(translateMemo('Sales (cash) x3', 'ar')).toBe('مبيعات (كاش) ×3');
+    expect(translateMemo('Refunds (instapay) x2', 'ar')).toBe('مرتجعات (إنستاباي) ×2');
+    expect(translateMemo('Opening balances', 'ar')).toBe('الأرصدة الافتتاحية');
+    expect(translateMemo('Driver remittance #7', 'ar')).toBe('تحصيل مندوب #7');
+    expect(translateMemo('Goods received PO-9', 'ar')).toBe('استلام بضاعة PO-9');
+    expect(translateMemo('Supplier payment #4', 'ar')).toBe('دفعة مورد #4');
+    expect(translateMemo('Credit note CN-2', 'ar')).toBe('إشعار دائن CN-2');
+    expect(translateMemo('Customer payment #5', 'ar')).toBe('دفعة عميل #5');
+    expect(translateMemo('Company settlement #6', 'ar')).toBe('تسوية شركة تأمين #6');
+    expect(translateMemo('Expense #8 rent', 'ar')).toBe('مصروف #8 إيجار');
+    expect(translateMemo('Shift #3 drawer shortage', 'ar')).toBe('شفت #3 عجز الدرج');
+    expect(translateMemo('Shift #3 drawer overage', 'ar')).toBe('شفت #3 زيادة الدرج');
+  });
+
+  it('keeps unknown memo text and unknown methods as-is', () => {
+    expect(translateMemo('Something else entirely', 'ar')).toBe('Something else entirely');
+    expect(translateMemo('Sales (vodafone) x1', 'ar')).toBe('مبيعات (vodafone) ×1');
+  });
+
+  it('renders the journal memo in Arabic when the UI is Arabic', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup();
+    await userEvent.click(await screen.findByRole('tab', { name: 'قيود اليومية' }));
+    expect(await screen.findByText('مبيعات (كاش) ×3')).toBeInTheDocument();
+    expect(screen.queryByText('Sales (cash) x3')).toBeNull();
   });
 });
