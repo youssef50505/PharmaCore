@@ -106,9 +106,18 @@ export function parseLatestYml(text: string): LatestYml | null {
 }
 
 /** True when the configured feed is a JSON document (GitHub API or custom) rather than a latest.yml folder. */
-function isJsonFeed(feedUrl: string): boolean {
+export function isJsonFeed(feedUrl: string): boolean {
   const lower = feedUrl.toLowerCase().split('?')[0];
-  return lower.endsWith('.json') || lower.includes('api.github.com');
+  if (lower.endsWith('.json')) return true;
+  // Hostname must be exactly api.github.com: a substring match would also accept
+  // look-alike hosts (api.github.com.evil.example) or paths on another host.
+  let host: string;
+  try {
+    host = new URL(feedUrl).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return host === 'api.github.com';
 }
 
 function latestYmlUrl(feedUrl: string): string {
