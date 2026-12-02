@@ -23,6 +23,7 @@ import { WhoIsOn } from '@/modules/hr/components/WhoIsOn';
 import { NotificationBell } from '@/modules/notifications/components/NotificationBell';
 import { NAV_ITEMS, Sidebar } from '@/app/Sidebar';
 import { OfflineBanner } from '@/shared/ui/OfflineBanner';
+import { LicenseBanner } from '@/modules/platform/components/LicenseBanner';
 
 const SIDEBAR_COLLAPSE_KEY = 'pharmacore_sidebar_collapsed';
 
@@ -343,6 +344,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         {/* Page Content */}
         <main id="main-content" tabIndex={-1} className="outline-none flex-1 p-4 lg:p-6 overflow-x-hidden max-w-[1600px] w-full mx-auto">
           <OfflineBanner />
+          <LicenseBanner />
           {children}
         </main>
       </div>
