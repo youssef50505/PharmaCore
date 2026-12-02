@@ -35,6 +35,7 @@ const SOAK_MINUTES = Number(process.env.PHARMACORE_SOAK_MINUTES || 27);
 // dense sandbox windows; sampling stays on its own interval.
 const SCALE = Number(process.env.PHARMACORE_SOAK_SCALE || 1);
 const CSV_PATH = process.env.PHARMACORE_SOAK_CSV || '/tmp/pharmacore-soak.csv';
+const SHOT_DIR = process.env.RUNNER_TEMP || '/tmp';
 const SAMPLE_MS = Number(process.env.PHARMACORE_SOAK_SAMPLE_SEC || 30) * 1000;
 const require = createRequire(import.meta.url);
 
@@ -147,7 +148,26 @@ async function doPosSale(page, arabicQuery) {
       break;
     } catch { /* fall back to the broader query */ }
   }
-  if (!picked) throw new Error(`no sellable product found for query: ${arabicQuery}`);
+  if (!picked) {
+    // Diagnostic: what is actually on screen in the picker when nothing matches?
+    const overlayText = await page.locator('.fixed:visible').last().innerText().catch(() => '(no visible .fixed)');
+    const inputVal = await searchInput.inputValue().catch(() => '(no input)');
+    const diag = await page.evaluate(async () => {
+      const token = localStorage.getItem('pharmacore_token');
+      const out = {};
+      try {
+        const st = await fetch('/_pharmacore/server-state');
+        out.serverState = await st.json();
+      } catch (e) { out.serverState = 'ERR ' + String(e).slice(0, 60); }
+      try {
+        const r = await fetch('/api/medicines?branch_id=1&limit=5&offset=0', { headers: { Authorization: `Bearer ${token}` } });
+        out.medsViaProxy = `${r.status} ${(await r.text()).slice(0, 200)}`;
+      } catch (e) { out.medsViaProxy = 'ERR ' + String(e).slice(0, 60); }
+      return out;
+    }).catch((e) => ({ error: String(e).slice(0, 120) }));
+    console.log(`[pick-fail] query=${arabicQuery} input="${inputVal.slice(0, 40)}" overlay=${JSON.stringify(overlayText.slice(0, 300))} diag=${JSON.stringify(diag)}`);
+    throw new Error(`no sellable product found for query: ${arabicQuery}`);
+  }
   await page.waitForTimeout(250);
   // Debug: confirm the pick actually put a row in the cart before completing.
   const cartRows = await page.locator('#main-content tbody tr, #main-content [class*="cart"] [class*="row"]').count();
@@ -414,7 +434,7 @@ async function main() {
         errors += 1;
         consecErrors += 1;
         console.log(`[cycle ${cycle}] error (recovering): ${String(err).slice(0, 160)}`);
-        await page.screenshot({ path: `/tmp/soak-err-${cycle}.png` }).catch(() => {});
+        await page.screenshot({ path: `${SHOT_DIR}/soak-err-${cycle}.png` }).catch(() => {});
         if (consecErrors >= 8) throw new Error(`too many consecutive cycle errors (${consecErrors}, ${errors} total)`);
         await recoverUi(page).catch((e) => console.log(`[recover] failed: ${String(e).slice(0, 120)}`));
       }

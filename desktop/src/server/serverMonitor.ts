@@ -79,6 +79,14 @@ export class ServerMonitor extends EventEmitter {
     this.running = false;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    // A stopped monitor has no opinion: forget any offline verdict it held, or the
+    // loopback proxy keeps short-circuiting every API call to a 503 on stale state.
+    // (Local-engine mode never runs this monitor; only LAN terminals do.)
+    this.snap.state = 'unknown';
+    this.snap.consecutiveFailures = 0;
+    this.snap.detail = '';
+    this.snap.latencyMs = null;
+    this.snap.since = this.now();
   }
 
   /** One check now (joins a check already running). Reschedules the next one when started. */
@@ -92,8 +100,11 @@ export class ServerMonitor extends EventEmitter {
 
   /** Live traffic saw the server fail (connection refused/reset/timeout): count it and re-check at once. */
   reportFailure(detail: string): void {
+    // Not watching (local engine, or LAN watch stopped): live traffic must not build
+    // an offline verdict that no probe will ever clear - that bricks the app with 503s.
+    if (!this.running) return;
     this.applyFailure(detail);
-    if (this.running) void this.checkNow();
+    void this.checkNow();
   }
 
   /** Live traffic got a real answer from the server. */
