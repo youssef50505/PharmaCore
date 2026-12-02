@@ -190,6 +190,24 @@ class OpeningStockTests(unittest.TestCase):
         self.assertEqual(ok.status_code, 200, ok.text)
         self.assertEqual(self.stock("OS-DUP")["batches"], [(100, FUT, "D1", "active")], "confirmed: same lot adds up")
 
+    def test_old_importer_treats_a_padded_gtin_as_the_same_medicine(self):
+        hd = "barcode,name_en,name_ar,purchase_price,selling_price\n"
+        self.assertEqual(self.old(hd + "6221009990017,Gtin Med,جتن,5,8\n").status_code, 200)
+        r = self.old(hd + "06221009990017,Gtin Med Renamed,جتن,6,9\n")  # the carton GTIN-14 of the same pack
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["created"], r.json()["updated"]), (0, 1))
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.query(Medicine).filter(Medicine.barcode.in_(["6221009990017", "06221009990017"])).count(), 1)
+        finally:
+            db.close()
+
+    def test_old_importer_refuses_one_gtin_twice_in_different_forms(self):
+        hd = "barcode,name_en,name_ar,purchase_price,selling_price\n"
+        r = self.old(hd + "6221009990024,A,ا,1,2\n06221009990024,B,ب,1,2\n")
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "csv_duplicate_barcode")
+
     def test_a_file_without_stock_can_be_applied_twice_without_confirmation(self):
         text = "barcode,name_en,name_ar,official_price\nOS-NS,NoStock,بدون,10\n"
         self.assertEqual(self.new_apply(text).status_code, 200)

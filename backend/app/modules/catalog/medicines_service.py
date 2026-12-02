@@ -293,10 +293,12 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
     # Normalize digits up front so a CSV typed on an Arabic keyboard matches stored ASCII barcodes.
     wanted = {normalize_digits(r.get("barcode") or "").strip() for r in rows} - {""}
     known: dict[str, Medicine] = {}
-    wanted_list = list(wanted)
+    # A GTIN in another padded form (carton GTIN-14 vs the stored EAN-13) is the same medicine, as in the create guard.
+    wanted_list = sorted({f for w in wanted for f in _barcode_forms(w)})
     for start in range(0, len(wanted_list), 500):
-        for med in db.query(Medicine).filter(Medicine.barcode.in_(wanted_list[start:start + 500])).all():
-            known[med.barcode] = med
+        for med in db.query(Medicine).filter(Medicine.barcode.in_(wanted_list[start:start + 500])).order_by(Medicine.id.desc()).all():
+            for f in _barcode_forms(med.barcode):
+                known[f] = med
 
     seen_rows: dict[str, int] = {}
     created = 0
@@ -309,12 +311,13 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
         name_en = (row.get("name_en") or "").strip()
         if not barcode or not name_en:
             continue
-        if barcode in seen_rows:
+        gtin_key = _barcode_forms(barcode)[0]  # the same GTIN in any padded form shares one key
+        if gtin_key in seen_rows:
             raise ApiError(
                 400, "csv_duplicate_barcode",
-                f"Duplicate barcode {barcode} in CSV rows {seen_rows[barcode]} and {idx}.",
+                f"Duplicate barcode {barcode} in CSV rows {seen_rows[gtin_key]} and {idx}.",
             )
-        seen_rows[barcode] = idx
+        seen_rows[gtin_key] = idx
         name_en = _unsanitize_csv_cell(name_en)
         existing = known.get(barcode)
         try:
