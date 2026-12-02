@@ -363,8 +363,10 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                     # cannot move past drawer figures.
                     if sale.payment_method == "credit":
                         open_debt = max(Decimal("0"), D(sale.total_amount) - credit_down_payment(sale))
-                    else:
+                    elif sale.delivery_status == "delivered":
                         open_debt = max(Decimal("0"), expected_cash(sale) - D(sale.delivery_collected or 0))
+                    else:  # never delivered: no short collection exists yet, so there is no customer debt to cancel
+                        open_debt = Decimal("0")
                     open_debt = max(Decimal("0"), open_debt - debt_cancelled(db, sale, exclude_return_id=ret.id))
                     debt_part = min(refund_total, max(Decimal("0"), open_debt - alloc))
                     ret.debt_part = money_float(debt_part)
