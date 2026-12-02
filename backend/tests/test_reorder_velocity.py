@@ -74,6 +74,45 @@ class ReorderVelocityTests(_Base):
         s = self.suggestion(mid)
         self.assertEqual((s["cover_target_days"], s["suggested_order_qty"]), (30, 28))
 
+    def _open_po(self, mid, qty, tag):
+        db = SessionLocal()
+        try:
+            sup = Supplier(name_en=f"S-{tag}", name_ar="مورد", is_active=True)
+            db.add(sup)
+            db.commit()
+            sup_id = sup.id
+        finally:
+            db.close()
+        r = self.call("admin", "POST", "/api/purchases",
+                      {"supplier_id": sup_id, "branch_id": self.branch_id,
+                       "items": [{"medicine_id": mid, "quantity_ordered": qty, "unit_cost": 10}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["id"]
+
+    def test_open_order_shrinks_the_suggestion(self):
+        mid = self.make("VEL-PO", stock=2, min_stock=5)  # raw need 10 (the floor)
+        self._open_po(mid, 6, "a")
+        s = self.suggestion(mid)
+        self.assertEqual((s["on_order_qty"], s["suggested_order_qty"]), (6, 4))  # 10 - 6 already coming
+
+    def test_covered_by_open_order_suggests_zero_but_stays_listed(self):
+        mid = self.make("VEL-PO2", stock=2, min_stock=5)
+        self._open_po(mid, 50, "b")
+        s = self.suggestion(mid)
+        self.assertIsNotNone(s, "still under its minimum, so the row stays visible")
+        self.assertEqual((s["on_order_qty"], s["suggested_order_qty"], s["estimated_cost"]), (50, 0, 0.0))
+
+    def test_received_order_does_not_count(self):
+        mid = self.make("VEL-PO3", stock=2, min_stock=10)  # stays low even after the goods land
+        po_id = self._open_po(mid, 6, "c")
+        item = next(p for p in self.call("admin", "GET", "/api/purchases?limit=200").json() if p["id"] == po_id)["items"][0]
+        r = self.call("admin", "POST", f"/api/purchases/{po_id}/receive",
+                      {"items": [{"item_id": item["id"], "quantity_received": 6, "batch_number": "VPO3",
+                                  "expiry_date": (clock.today() + timedelta(days=300)).isoformat()}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        s = self.suggestion(mid)  # stock is now 8 boxes and nothing is on the way: need is 2*10 - 8 = 12
+        self.assertEqual((s["on_order_qty"], s["suggested_order_qty"]), (0, 12))
+
     def test_no_sales_keeps_the_old_rule(self):
         mid = self.make("VEL-NONE", stock=1, min_stock=20)
         s = self.suggestion(mid)

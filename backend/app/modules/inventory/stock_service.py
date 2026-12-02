@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK
-from app.models import Branch, Expense, Medicine, MedicineBatch, Sale, SaleItem, StockMovement, StocktakeLine, StocktakeSession, Supplier, SupplierCreditNote, User
+from app.models import Branch, Expense, Medicine, MedicineBatch, PurchaseOrder, PurchaseOrderItem, Sale, SaleItem, StockMovement, StocktakeLine, StocktakeSession, Supplier, SupplierCreditNote, User
 from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
@@ -146,6 +146,16 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
     daily = _daily_sales(db, branch_id, today)
     from app.modules.purchasing.supplier_prices_service import best_quotes
     quotes = best_quotes(db, [r.id for r in rows], with_medicine=False)  # cheapest supplier quote per medicine, when a price list exists
+    # what is already on its way: approved purchase orders not fully received yet (same branch scope as
+    # the stock sum). Orders still awaiting approval do not count - they may be rejected, so counting
+    # them could suppress a reorder the shelf actually needs.
+    on_q = (db.query(PurchaseOrderItem.medicine_id.label("medicine_id"),
+                     func.sum(PurchaseOrderItem.quantity_ordered - PurchaseOrderItem.quantity_received).label("on_order"))
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id)
+            .filter(PurchaseOrder.status.in_(["pending", "partial"]), PurchaseOrder.approval_status == "approved"))
+    if branch_id:
+        on_q = on_q.filter(PurchaseOrder.branch_id == branch_id)
+    on_order = {mid: max(0, int(q or 0)) for mid, q in on_q.group_by(PurchaseOrderItem.medicine_id).all()}
     for r in rows:
         r_tpb = max(1, r.strips_per_box or 1) * max(1, r.tablets_per_strip or 1)
         available = int(r.available_tablets or 0) // r_tpb  # box-equivalents, whole boxes down
@@ -154,7 +164,10 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
         # through the cover window; the old rules (twice the minimum, at least 10) stay as the floor
         lead = int((quotes.get(r.id) or {}).get("lead_days") or 0)
         by_sales = math.ceil(per_day * (COVER_DAYS + lead)) - available
-        suggested_qty = max(r.min_stock * 2 - available, 10, by_sales)
+        incoming = on_order.get(r.id, 0)
+        # the raw need minus what an open order already brings; never below zero - a covered medicine
+        # stays listed (it is still under its minimum) but suggests ordering nothing more
+        suggested_qty = max(0, max(r.min_stock * 2 - available, 10, by_sales) - incoming)
         suggestions.append(
             {
                 "medicine_id": r.id,
@@ -165,6 +178,7 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
                 "min_stock": r.min_stock,
                 "avg_daily_sales": float(round(per_day, 2)),
                 "days_of_cover": round(available / float(per_day), 1) if per_day > 0 else None,
+                "on_order_qty": incoming,  # boxes an approved open purchase order already brings
                 "suggested_order_qty": suggested_qty,
                 "cover_target_days": COVER_DAYS + lead,  # the window the suggestion covers (cover + lead time)
                 "estimated_cost": money_float(D(suggested_qty) * D(r.purchase_price)),
