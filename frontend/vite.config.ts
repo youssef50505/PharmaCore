@@ -31,9 +31,15 @@ const woff2Only = {
 export default defineConfig({
   plugins: [code128Only, woff2Only, react(), tailwindcss()],
   resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-    },
+    alias: [
+      {
+        // tesseract.js requires this polyfill but never uses it (native async/await everywhere);
+        // shipping it to every till costs ~7 KB gzip in the vendor chunk.
+        find: /^regenerator-runtime\/runtime$/,
+        replacement: fileURLToPath(new URL('./src/shared/lib/emptyModule.js', import.meta.url)),
+      },
+      { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+    ],
   },
   build: {
     rolldownOptions: {
