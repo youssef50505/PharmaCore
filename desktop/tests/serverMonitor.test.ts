@@ -104,11 +104,39 @@ describe('ServerMonitor', () => {
     monitor.stop();
   });
 
-  it('two live failures flip to offline without waiting for the timer', () => {
+  it('two live failures flip to offline without waiting for the timer', async () => {
     const { monitor } = make([OK], { offlineAfter: 2 });
+    monitor.start();
+    await vi.advanceTimersByTimeAsync(0);
     monitor.reportFailure('ECONNRESET');
     monitor.reportFailure('ECONNRESET');
     expect(monitor.snapshot().state).toBe('offline');
+    monitor.stop();
+  });
+
+  it('a stopped monitor ignores live failures and forgets any offline verdict', async () => {
+    const { monitor } = make([OK], { offlineAfter: 2 });
+    monitor.start();
+    await vi.advanceTimersByTimeAsync(0);
+    monitor.reportFailure('ECONNRESET');
+    monitor.reportFailure('ECONNRESET');
+    expect(monitor.snapshot().state).toBe('offline');
+    // Engine switched to local mode: the watch stops and must clear its verdict,
+    // or the loopback proxy 503s every API call forever (soak-found bug).
+    monitor.stop();
+    expect(monitor.snapshot().state).toBe('unknown');
+    expect(monitor.snapshot().consecutiveFailures).toBe(0);
+    monitor.reportFailure('socket hang up');
+    monitor.reportFailure('socket hang up');
+    expect(monitor.snapshot().state).toBe('unknown');
+  });
+
+  it('a never-started monitor ignores live failures (local-engine mode)', () => {
+    const { monitor } = make([OK], { offlineAfter: 2 });
+    monitor.reportFailure('socket hang up');
+    monitor.reportFailure('socket hang up');
+    expect(monitor.snapshot().state).toBe('unknown');
+    expect(monitor.snapshot().consecutiveFailures).toBe(0);
   });
 
   it('joins overlapping checks and stops cleanly', async () => {
