@@ -135,7 +135,7 @@ All pharmacy data lives in the Windows user profile outside the program install 
 %APPDATA%\PharmaCore ERP\
 ├── desktop-config.json      # Mode (local/lan), port, printer, paper width, auto-update settings
 ├── data\
-│   ├── pharmacore.db        # SQLite database (WAL mode, synchronous=NORMAL, 64 MB cache, FK on)
+│   ├── pharmacore.db        # SQLite database (WAL mode, synchronous=FULL, 64 MB cache, FK on)
 │   ├── pharmacore.db-wal    # Write-Ahead Log (do not copy raw while running; use Backups)
 │   └── .secret_key          # Auto-generated 48-byte base64url JWT signing secret (0600)
 ├── backups\                 # Scheduled daily snapshots & pre-upgrade safety backups
