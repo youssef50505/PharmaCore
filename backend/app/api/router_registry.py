@@ -33,6 +33,7 @@ from app.modules.inventory.api import shortages
 from app.modules.platform.api import audit
 from app.modules.platform.api import backup_api
 from app.modules.platform.api import data_export_router
+from app.modules.platform.api import license_api
 from app.modules.platform.api import notifications
 from app.modules.platform.api import settings_api
 from app.modules.platform.api import system_status_router
@@ -56,6 +57,7 @@ ROUTERS = [
     (settings_api.router, True, True),
     (system_status_router.router, True, True),
     (data_export_router.router, True, True),
+    (license_api.router, False, True),
     (returns.router, True, True),
     (shifts.router, True, True),
     (daily_closing.router, True, True),

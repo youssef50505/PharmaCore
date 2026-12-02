@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.modules.platform.backups import run_scheduled_backup_if_due
+from app.modules.platform.license_guard import LicenseGuardMiddleware
 from app.core.errors import AUTH_ERROR_RESPONSES, error_body, register_error_handlers
 from app.core.requestctx import RequestContextMiddleware, current_request_id
 from app.core.concurrency import bootstrap_lock
@@ -171,6 +172,7 @@ class CatchAllMiddleware:
 app.add_middleware(CatchAllMiddleware)  # innermost: its 500 still passes through the layers below
 app.add_middleware(IdempotencyMiddleware)  # inside the attribution check: a stale screen is refused first
 app.add_middleware(SessionAttributionMiddleware)
+app.add_middleware(LicenseGuardMiddleware)  # read-only when PHARMACORE_LICENSE_MODE=enforce and the license lapsed
 # CORS wraps the two middlewares above: their early answers (409 active_user_mismatch, 422/409 idempotency)
 # must carry the CORS headers too, or a cross-origin browser cannot read them.
 app.add_middleware(
