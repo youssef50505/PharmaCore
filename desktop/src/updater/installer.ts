@@ -1,4 +1,5 @@
 import type { DesktopUpdateState, UpdateErrorCode } from '../shared/types';
+import { compareSemver } from './autoUpdater';
 
 /**
  * Download and install updates from inside the app (check, download with progress, restart to update).
@@ -93,22 +94,11 @@ export function classifyUpdateError(message: string): UpdateErrorCode {
   return 'unknown';
 }
 
-/** True when `feed` is a newer release than `current` (dotted numbers; a final release beats its own -rc/-beta). */
+/** True when `feed` is a newer release than `current`. Shares the menu check's comparator (compareSemver):
+ * a final release beats its own pre-releases and rc10 beats rc2 - the naive text compare this used to run
+ * ordered rc2 above rc10, so a till on an -rc build stopped being offered later -rc builds. */
 export function isNewerVersion(feed: string, current: string): boolean {
-  const parse = (v: string) => {
-    const [core, pre] = v.trim().replace(/^v/i, '').split(/-(.+)/);
-    return { nums: core.split('.').map((n) => parseInt(n, 10) || 0), pre: pre ?? '' };
-  };
-  const a = parse(feed);
-  const b = parse(current);
-  for (let i = 0; i < Math.max(a.nums.length, b.nums.length); i++) {
-    const d = (a.nums[i] ?? 0) - (b.nums[i] ?? 0);
-    if (d !== 0) return d > 0;
-  }
-  if (a.pre === b.pre) return false;
-  if (!a.pre) return true; // final beats a pre-release of the same number
-  if (!b.pre) return false;
-  return a.pre > b.pre;
+  return compareSemver(feed, current) > 0;
 }
 
 export class UpdateInstaller {

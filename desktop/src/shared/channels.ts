@@ -11,6 +11,7 @@ export const IPC_CHANNELS = {
   GET_LOGS: 'pharmacore:get-logs',
   LIST_LOCAL_BACKUPS: 'pharmacore:list-local-backups',
   EXPORT_BACKUP_TO_DISK: 'pharmacore:export-backup-to-disk',
+  SAVE_DIAGNOSTICS_TO_DISK: 'pharmacore:save-diagnostics-to-disk',
   CHECK_CONNECTION: 'pharmacore:check-connection',
   DISCOVER_LAN_SERVERS: 'pharmacore:discover-lan-servers',
   RESTART_BACKEND: 'pharmacore:restart-backend',

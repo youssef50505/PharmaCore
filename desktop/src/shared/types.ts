@@ -214,6 +214,10 @@ export interface DesktopBridge {
   getLogs: (target: 'backend' | 'desktop', lines?: number) => Promise<{ ok: boolean; content: string; path: string }>;
   listLocalBackups: () => Promise<DesktopBackupEntry[]>;
   exportBackupToDisk: (filename?: string) => Promise<{ ok: boolean; savedTo?: string; error?: string }>;
+  saveDiagnosticsToDisk: (
+    json: string,
+    suggestedName?: string
+  ) => Promise<{ ok: boolean; savedTo?: string; canceled?: boolean; error?: string }>;
   getBackupStatus: () => Promise<DesktopBackupStatus>;
   backupNow: () => Promise<DesktopBackupRunResult>;
   runSafeUpgrade: () => Promise<{ ok: boolean; error?: string }>;

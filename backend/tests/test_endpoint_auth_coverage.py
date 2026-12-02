@@ -47,6 +47,7 @@ PUBLIC = {
     ("POST", "/api/setup/restore-upload"): "first-run restore upload; refuses once any user exists",
     ("POST", "/api/setup/restore/{filename}"): "first-run restore; typed confirmation, refuses once any user exists",
     ("GET", "/api/medicines/{medicine_id}/image"): "<img> tags send no auth header; serves public product images only",
+    ("POST", "/api/diagnostics/inbox"): "support-drop receiver; 404 unless PHARMACORE_DIAGNOSTICS_INBOX_DIR is set, and then it only stores a fixed-shape bundle, reads nothing",
 }
 
 

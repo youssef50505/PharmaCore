@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, Download, RefreshCw } from 'lucide-react';
 import { apiRequest, apiDownload } from '@/shared/api/api';
+import { getDesktopBridge } from '@/shared/lib/desktop';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum } from '@/shared/i18n/i18n';
 
@@ -64,7 +65,17 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
     setDiagBusy(true);
     setDiagFailed(false);
     try {
-      await apiDownload('/api/admin/diagnostics', 'pharmacore-diagnostics.json');
+      const bridge = getDesktopBridge();
+      if (bridge?.saveDiagnosticsToDisk) {
+        // Desktop: one-click save, then the file manager opens on the saved bundle so the
+        // owner can drag it into WhatsApp/email. Browser path stays a plain download.
+        const bundle = await apiRequest<Record<string, unknown>>('/api/admin/diagnostics');
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        const res = await bridge.saveDiagnosticsToDisk(JSON.stringify(bundle, null, 2), `pharmacore-diagnostics-${stamp}.json`);
+        if (!res.ok && !res.canceled) throw new Error(res.error || 'save failed');
+      } else {
+        await apiDownload('/api/admin/diagnostics', 'pharmacore-diagnostics.json');
+      }
     } catch {
       setDiagFailed(true);
     } finally {
