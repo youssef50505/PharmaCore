@@ -95,11 +95,12 @@ def _best_fields(q: Optional[dict], qty: int) -> dict:
     """Cheapest supplier quote for a reorder line (empty keys when no supplier has a price for it)."""
     if not q:
         return {"best_supplier_id": None, "best_supplier_name_en": None, "best_supplier_name_ar": None,
-                "best_unit_price": None, "best_lead_days": None, "estimated_cost_best": None}
-    qty = max(qty, q["min_order_qty"])
+                "best_unit_price": None, "best_lead_days": None, "best_min_order_qty": None, "estimated_cost_best": None}
+    qty = max(qty, q["min_order_qty"])  # the supplier will not ship less than its minimum, so price the real order
     return {"best_supplier_id": q["supplier_id"], "best_supplier_name_en": q["supplier_name_en"],
             "best_supplier_name_ar": q["supplier_name_ar"], "best_unit_price": q["unit_price"],
-            "best_lead_days": q["lead_days"], "estimated_cost_best": money_float(D(qty) * D(q["unit_price"]))}
+            "best_lead_days": q["lead_days"], "best_min_order_qty": q["min_order_qty"],
+            "estimated_cost_best": money_float(D(qty) * D(q["unit_price"]))}
 
 
 def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> list:
