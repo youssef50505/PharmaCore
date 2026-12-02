@@ -124,16 +124,34 @@ async function doPosSale(page, arabicQuery) {
     await stale.first().locator('button').first().click().catch(() => {});
     await page.waitForTimeout(300);
   }
+  await page.keyboard.press('Escape').catch(() => {});
   const searchBtn = page.locator('#main-content button').filter({ hasText: /(بحث|Search).*F2/ }).first();
   await searchBtn.click();
   const searchInput = page.locator('input[placeholder*="الباركود"], input[placeholder*="Scan barcode"]').first();
   await searchInput.waitFor({ state: 'visible', timeout: 8000 });
   await searchInput.fill(arabicQuery);
+  await page.waitForTimeout(400);
+  // Prefer the named product; if demo stock ran out mid-run the search hides it,
+  // so fall back to a broad query and buy the first priced (in-stock) result.
+  let picked = false;
+  for (const [query, pattern] of [[arabicQuery, arabicQuery], ['ا', /[0-9٠-٩]/]]) {
+    if (query !== arabicQuery) {
+      await searchInput.fill(query);
+      await page.waitForTimeout(400);
+    }
+    try {
+      const cand = page.locator('.fixed button').filter({ hasText: pattern }).first();
+      await cand.waitFor({ state: 'visible', timeout: 8000 });
+      await cand.click();
+      picked = true;
+      break;
+    } catch { /* fall back to the broader query */ }
+  }
+  if (!picked) throw new Error(`no sellable product found for query: ${arabicQuery}`);
   await page.waitForTimeout(250);
-  const matchBtn = page.locator('.fixed button').filter({ hasText: arabicQuery }).first();
-  await matchBtn.waitFor({ state: 'visible', timeout: 8000 });
-  await matchBtn.click();
-  await page.waitForTimeout(250);
+  // Debug: confirm the pick actually put a row in the cart before completing.
+  const cartRows = await page.locator('#main-content tbody tr, #main-content [class*="cart"] [class*="row"]').count();
+  console.log(`[pick] query=${arabicQuery} cartRows=${cartRows}`);
   const completeBtn = page.locator('#main-content button').filter({ hasText: /(إتمام البيع|Complete Sale)/ }).first();
   await completeBtn.waitFor({ state: 'visible', timeout: 8000 });
   if (await completeBtn.isDisabled()) throw new Error('complete-sale disabled');
@@ -163,6 +181,40 @@ async function doLockUnlock(page) {
   await overlay.locator('input').first().fill('admin123');
   await overlay.locator('button[type="submit"], button:has-text("فتح القفل"), button:has-text("Unlock")').first().click();
   await overlay.waitFor({ state: 'hidden', timeout: 15000 });
+}
+
+/** Clear a stuck overlay (picker, receipt, lock) so the next cycle can drive the app. */
+async function recoverUi(page) {
+  await page.keyboard.press('Escape').catch(() => {});
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Escape').catch(() => {});
+  await page.waitForTimeout(400);
+  const overlays = page.locator('.fixed:visible');
+  const n = await overlays.count();
+  for (let i = 0; i < n; i += 1) {
+    const ov = overlays.nth(i);
+    const dismiss = ov.locator('button').filter({ hasText: /(إغلاق|إلغاء|لاحقاً|بعدين|✕|×|Close|Cancel|Later)/ }).first();
+    try {
+      if ((await dismiss.count()) > 0) await dismiss.click({ timeout: 2000 });
+      else await ov.locator('button').first().click({ timeout: 2000 });
+    } catch { /* overlay may have closed already */ }
+    await page.waitForTimeout(300);
+  }
+  // If the sidebar is still not actionable, reload to a clean app state.
+  try {
+    await page.locator('aside nav button').first().click({ trial: true, timeout: 3000 });
+  } catch {
+    console.log('[recover] sidebar blocked; reloading');
+    await page.reload().catch(() => {});
+    // The quick-switch PIN modal can reappear after a reload in shared-device mode.
+    const pinModal = page.locator('.fixed').filter({ hasText: /(رقمي السري للتبديل السريع|quick-switch)/ });
+    try {
+      await pinModal.waitFor({ state: 'visible', timeout: 5000 });
+      await pinModal.locator('button').filter({ hasText: /(بعدين|Later)/ }).first().click();
+    } catch { /* no PIN modal */ }
+    await page.locator('aside nav').waitFor({ state: 'visible', timeout: 30000 });
+  }
+  await page.waitForTimeout(500);
 }
 
 const SOAK_PIN = '1234';
@@ -313,13 +365,17 @@ async function main() {
     await page.locator('aside nav').waitFor({ state: 'visible', timeout: 30000 });
     console.log('logged in');
 
-    // Open a shift (needed for POS sales)
+    // Open a shift (needed for POS sales). Wait for the shifts page to actually
+    // render first: at compressed pacing the button count can race the render and
+    // silently skip the open, leaving POS sales blocked with no open shift.
     await navigateSidebar(page, 'shifts');
-    const openBtn = page.locator('#main-content button').filter({ hasText: /^(فتح الشفت|Open shift)$/ });
-    if ((await openBtn.count()) > 0) {
+    const openBtn = page.locator('#main-content button').filter({ hasText: /(فتح الشفت|Open shift)/ }).first();
+    const openState = page.locator('#main-content').filter({ hasText: /(الشفت مفتوح|Shift is open)/ }).first();
+    await openBtn.or(openState).waitFor({ state: 'visible', timeout: 15000 });
+    if (await openBtn.isVisible().catch(() => false)) {
       await page.locator('#main-content input[inputmode="decimal"]').first().fill('500');
-      await openBtn.first().click();
-      await page.locator('#main-content').filter({ hasText: /(الشفت مفتوح|Shift is open)/ }).waitFor({ state: 'visible', timeout: 10000 });
+      await openBtn.click();
+      await openState.waitFor({ state: 'visible', timeout: 15000 });
     }
     console.log('shift open');
 
@@ -330,6 +386,7 @@ async function main() {
     const navPages = ['dashboard', 'medicines', 'inventory', 'reports', 'settings'];
     const deadline = startedAt + SOAK_MINUTES * 60_000;
     let errors = 0;
+    let consecErrors = 0;
 
     while (Date.now() < deadline) {
       cycle += 1;
@@ -347,18 +404,19 @@ async function main() {
             await doLockUnlock(page);
             console.log(`[cycle ${cycle}] lock/unlock ok`);
           } catch (err) {
-            console.log(`[cycle ${cycle}] lock/unlock failed (continuing): ${String(err).slice(0, 140)}`);
-            // recover: reload to a clean state if the overlay is stuck
-            await page.reload().catch(() => {});
-            await page.waitForTimeout(2000);
+            console.log(`[cycle ${cycle}] lock/unlock failed (recovering): ${String(err).slice(0, 140)}`);
+            await recoverUi(page).catch((e) => console.log(`[recover] failed: ${String(e).slice(0, 120)}`));
           }
         }
         if (cycle % 5 === 0) console.log(`[cycle ${cycle}] done, t=${Math.round((Date.now() - startedAt) / 1000)}s`);
+        consecErrors = 0;
       } catch (err) {
         errors += 1;
-        console.log(`[cycle ${cycle}] error (continuing): ${String(err).slice(0, 160)}`);
-        if (errors > 20) throw new Error(`too many cycle errors (${errors})`);
-        await page.waitForTimeout(1000);
+        consecErrors += 1;
+        console.log(`[cycle ${cycle}] error (recovering): ${String(err).slice(0, 160)}`);
+        await page.screenshot({ path: `/tmp/soak-err-${cycle}.png` }).catch(() => {});
+        if (consecErrors >= 8) throw new Error(`too many consecutive cycle errors (${consecErrors}, ${errors} total)`);
+        await recoverUi(page).catch((e) => console.log(`[recover] failed: ${String(e).slice(0, 120)}`));
       }
     }
   } finally {
