@@ -34,7 +34,7 @@ export function lineProblem(lines: { price: string; batchId: string; batchNumber
   return null;
 }
 
-export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> = ({ branchId, onDone }) => {
+export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) => void }> = ({ branchId, onDone }) => {
   const { lang, notify, money, user } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   const canPrice = !!user && ['admin', 'shift_manager', 'pharmacist'].includes(user.role);
@@ -102,7 +102,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> 
       notify(L(`تم المرتجع ${res.return_number} - رجّع ${money(res.refund_amount)}`, `Return ${res.return_number} saved - refund ${money(res.refund_amount)}`), 'success');
       setLines([]);
       setReason('');
-      onDone && onDone();
+      onDone && onDone(res);
     } catch (err: any) {
       notify(err.message, 'error');
     } finally {
