@@ -316,7 +316,7 @@ class MoneyFlowIntegrationTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         cash_total = r.json()["total_amount"]
         r = self.call("cashier", "POST", "/api/sales",
-                      {"branch_id": BRANCH, "payment_method": "instapay", "amount_paid": 100000,
+                      {"branch_id": BRANCH, "payment_method": "instapay", "amount_paid": cash_total,
                        "items": [{"medicine_id": self.med_a, "quantity": 1, "unit": "box"}]})
         self.assertEqual(r.status_code, 200, r.text)
         instapay_total = r.json()["total_amount"]
