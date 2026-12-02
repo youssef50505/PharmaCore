@@ -384,6 +384,7 @@ export const InventoryPage: React.FC = () => {
                 <th className="px-4 py-3 text-center">{pick('Min Stock', 'الحد الأدنى')}</th>
                 <th className="px-4 py-3 text-center">{pick('Sold / day (30d)', 'المبيع يومياً (٣٠ يوم)')}</th>
                 <th className="px-4 py-3 text-center">{pick('Days left', 'تكفي (يوم)')}</th>
+                <th className="px-4 py-3 text-center">{pick('On order', 'في الطلبيات')}</th>
                 <th className="px-4 py-3 text-center">{pick('Suggested Qty', 'الكمية المقترحة')}</th>
                 <th className="px-4 py-3 text-end">{pick('Est. Cost', 'التكلفة التقديرية')}</th>
                 <th className="px-4 py-3 text-start">{pick('Best supplier', 'أفضل مورد')}</th>
@@ -397,6 +398,7 @@ export const InventoryPage: React.FC = () => {
                   <td className="px-4 py-3 text-center">{formatNum(r.min_stock, lang)}</td>
                   <td className="px-4 py-3 text-center">{formatNum(r.avg_daily_sales ?? 0, lang, 2)}</td>
                   <td className="px-4 py-3 text-center">{r.days_of_cover == null ? '-' : formatNum(r.days_of_cover, lang, 1)}</td>
+                  <td className="px-4 py-3 text-center">{r.on_order_qty ? formatNum(r.on_order_qty, lang) : '-'}</td>
                   <td className="px-4 py-3 text-center font-bold text-teal-700"><bdi dir="ltr">+{formatNum(r.suggested_order_qty, lang)}</bdi></td>
                   <td className="px-4 py-3 text-end font-semibold">{money(r.estimated_cost)}</td>
                   <td className="px-4 py-3 text-xs">

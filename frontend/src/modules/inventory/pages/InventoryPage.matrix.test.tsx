@@ -42,7 +42,7 @@ const payload = (over: Record<string, any> = {}) => ({
 const REORDER_ROW = {
   medicine_id: 501, name_en: 'Augmentin 1g', name_ar: 'أوجمنتين',
   available_quantity: 3, min_stock: 20, avg_daily_sales: 1.5, days_of_cover: 2,
-  suggested_order_qty: 45, estimated_cost: 450,
+  on_order_qty: 12, suggested_order_qty: 45, estimated_cost: 450,
   best_supplier_id: 7, best_supplier_name_en: 'Ibnsina Pharma', best_supplier_name_ar: 'ابن سينا',
   best_unit_price: 10, best_lead_days: 3, estimated_cost_best: 450,
 };
@@ -164,6 +164,7 @@ describe('Inventory page — reorder, movements', () => {
     await tab(/Reorder Suggestions/);
     expect(await screen.findByText('Augmentin 1g')).toBeInTheDocument();
     expect(screen.getByText('+45')).toBeInTheDocument();
+    expect(screen.getByText('12')).toBeInTheDocument(); // open PO stock is visible so nobody double-orders
     expect(screen.getByText('Ibnsina Pharma')).toBeInTheDocument();
     expect(screen.getByText(/3 days/)).toBeInTheDocument();
   });
