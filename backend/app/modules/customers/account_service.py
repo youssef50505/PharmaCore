@@ -58,10 +58,10 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
                 return {**payment_out(prior), "debt_balance": money_float(D(now.debt_balance)),
                         "loyalty_points_earned": int(money_round(D(prior.amount)) // Decimal("20")),
                         "loyalty_points": int(now.loyalty_points or 0)}
-        # row lock: with several server processes on PostgreSQL the process-wide lock alone would not stop two payments overdrawing the debt
-        # populate_existing: the idempotency probe above may have put a stale copy in the identity map
-        c = db.query(Customer).filter(Customer.id == customer_id).with_for_update().populate_existing().first()
-        if not c:
+        # lock order is shift first, then the customer - the same order sales, returns, refunds and
+        # remittances take them. Taking the customer row first here while a return on that customer holds
+        # the shift row and waits on the customer deadlocks both requests on PostgreSQL.
+        if not db.query(Customer.id).filter(Customer.id == customer_id).first():
             raise ApiError(404, "customer_not_found", "Customer not found.")
         drawer = None
         if payload.method == "cash":
@@ -70,6 +70,11 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
             # card and wallet money never touches the drawer; tag the shift only when the branch has exactly one open
             open_rows = db.query(Shift).filter(Shift.branch_id == payload.branch_id, Shift.status == "open").limit(2).all()
             drawer = open_rows[0] if len(open_rows) == 1 else None
+        # row lock: with several server processes on PostgreSQL the process-wide lock alone would not stop two payments overdrawing the debt
+        # populate_existing: the idempotency probe above may have put a stale copy in the identity map
+        c = db.query(Customer).filter(Customer.id == customer_id).with_for_update().populate_existing().first()
+        if not c:  # deleted between the existence check and the lock
+            raise ApiError(404, "customer_not_found", "Customer not found.")
         amount = money_round(D(payload.amount))
         debt = D(c.debt_balance)
         if amount > debt:

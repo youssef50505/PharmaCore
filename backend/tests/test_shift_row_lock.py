@@ -51,3 +51,14 @@ def test_require_open_shift_passes_the_row_lock(monkeypatch):
     except ApiError:
         pass
     assert seen.get("lock") is True
+
+
+def test_debt_payment_locks_shift_before_customer():
+    """Lock order is shift -> customer on every money path. record_payment used to take the customer row
+    FOR UPDATE first, while a return on that customer holds the shift row and then writes the customer:
+    on PostgreSQL the pair deadlocks (reproduced live with two processes against a scratch database).
+    The shift lock must come first."""
+    src = inspect.getsource(account_service.record_payment)
+    shift_pos = src.index("open_shift_for")          # the cash drawer's locked read
+    cust_pos = src.index("with_for_update")          # the customer row lock
+    assert shift_pos < cust_pos, "record_payment must lock the shift row before the customer row"
