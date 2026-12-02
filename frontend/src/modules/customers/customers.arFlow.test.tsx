@@ -34,7 +34,7 @@ describe('CustomersPage Arabic flows', () => {
 
   it('shows the Arabic search box, add button, card wording and the missing-address warning', async () => {
     mount();
-    expect(await screen.findByText('Mona')).toBeInTheDocument();
+    expect(await screen.findByText('منى')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('بحث بكود العميل أو الاسم أو التليفون أو العنوان...')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /عميل جديد/ })).toBeInTheDocument();
     expect(screen.getByText('لا يوجد عنوان، من فضلك أضفه')).toBeInTheDocument();
@@ -46,7 +46,7 @@ describe('CustomersPage Arabic flows', () => {
 
   it('opens the add form with Arabic placeholders and buttons', async () => {
     mount();
-    await screen.findByText('Mona');
+    await screen.findByText('منى');
     await userEvent.click(screen.getByRole('button', { name: /عميل جديد/ }));
     expect(await screen.findByText('إضافة عميل / مريض')).toBeInTheDocument();
     for (const p of ['اسم العميل (بالعربي) *', 'رقم الموبايل *', 'العنوان بالتفصيل (الشارع، المنطقة، المدينة) *', 'البريد الإلكتروني', 'الحساسية (مثال: بنسلين)', 'الأمراض المزمنة']) {
@@ -58,7 +58,7 @@ describe('CustomersPage Arabic flows', () => {
 
   it('saves a new customer from the Arabic form and confirms in Arabic', async () => {
     mount();
-    await screen.findByText('Mona');
+    await screen.findByText('منى');
     await userEvent.click(screen.getByRole('button', { name: /عميل جديد/ }));
     fireEvent.change(await screen.findByPlaceholderText('اسم العميل (بالعربي) *'), { target: { value: 'سارة' } });
     fireEvent.change(screen.getByPlaceholderText('رقم الموبايل *'), { target: { value: '01111111111' } });
@@ -72,7 +72,7 @@ describe('CustomersPage Arabic flows', () => {
 
   it('saves a phone typed in Arabic-Indic digits as ASCII, so lookups keep matching', async () => {
     mount();
-    await screen.findByText('Mona');
+    await screen.findByText('منى');
     await userEvent.click(screen.getByRole('button', { name: /عميل جديد/ }));
     fireEvent.change(await screen.findByPlaceholderText('اسم العميل (بالعربي) *'), { target: { value: 'سارة' } });
     fireEvent.change(screen.getByPlaceholderText('رقم الموبايل *'), { target: { value: '٠١١١١١١١١١١' } });

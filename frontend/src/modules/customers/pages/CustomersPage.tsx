@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Search, Plus, Award, Shield, Calendar, History, Upload, X, MapPin } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { customerRecordName } from '@/shared/lib/customerName';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
@@ -138,7 +139,7 @@ export const CustomersPage: React.FC = () => {
             <div>
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="font-bold text-slate-900">{(c.name_en || c.name_ar)}</h3>
+                  <h3 className="font-bold text-slate-900">{customerRecordName(c, lang)}</h3>
                   <div className="text-xs font-mono text-slate-500 mt-0.5"><span className="inline-block px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 font-bold me-1.5">{c.code}</span>{c.phone}</div>
                 </div>
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold whitespace-nowrap shrink-0">
@@ -255,7 +256,7 @@ export const CustomersPage: React.FC = () => {
           <div className="bg-white rounded-3xl w-full max-w-xl max-h-[80vh] overflow-y-auto p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
               <h3 className="font-bold">
-                {(historyCust.name_en || historyCust.name_ar)} — {lang === 'ar' ? 'سجل المشتريات' : 'Purchases'}
+                {customerRecordName(historyCust, lang)} — {lang === 'ar' ? 'سجل المشتريات' : 'Purchases'}
               </h3>
               <button onClick={() => setHistoryCust(null)} aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}><X className="w-5 h-5" /></button>
             </div>

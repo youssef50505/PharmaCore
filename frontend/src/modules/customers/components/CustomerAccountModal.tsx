@@ -4,6 +4,7 @@ import { Printer, X } from 'lucide-react';
 import { printPage } from '@/shared/lib/print';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { customerRecordName } from '@/shared/lib/customerName';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { formatDate } from '@/shared/i18n/i18n';
 
@@ -75,7 +76,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
     <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
       <div role="dialog" aria-label={pick('Customer account', 'حساب العميل')} className="bg-white rounded-3xl w-full max-w-3xl max-h-[85vh] overflow-y-auto p-6 shadow-2xl space-y-4">
         <div className="flex justify-between items-center">
-          <h3 className="font-bold">{pick(customer.name_en || customer.name_ar || '', customer.name_ar || customer.name_en || '')} · {pick('Account', 'الحساب')}</h3>
+          <h3 className="font-bold">{customerRecordName(customer, lang)} · {pick('Account', 'الحساب')}</h3>
           <div className="flex items-center gap-2">
             <button type="button" disabled={!st} onClick={() => setPrinting(true)} className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1 disabled:opacity-50" data-testid="print-statement">
               <Printer className="w-3.5 h-3.5" />{pick('Print statement', 'طباعة كشف الحساب')}
@@ -94,7 +95,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
             </div>
             <div className="print-area a4-slip mx-auto w-full max-w-3xl bg-white border border-dashed border-slate-300 rounded-lg p-5 text-xs space-y-3 text-slate-800" dir={lang === 'ar' ? 'rtl' : 'ltr'} data-testid="statement-print">
               <div className="text-center font-extrabold text-sm">{pick('Customer statement of account', 'كشف حساب عميل')}</div>
-              <div className="text-center text-slate-600 font-bold">{pick(customer.name_en || customer.name_ar || '', customer.name_ar || customer.name_en || '')}</div>
+              <div className="text-center text-slate-600 font-bold">{customerRecordName(customer, lang)}</div>
               <div className="text-center text-slate-500">{pick(user?.branch_name_en || '', user?.branch_name_ar || '')}</div>
               <div className="text-center text-slate-400">{pick('Printed', 'طُبع')}: {formatDate(new Date().toISOString(), lang)}</div>
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">

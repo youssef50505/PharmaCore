@@ -64,7 +64,7 @@ describe('Customers page i18n (TC-CUST-I18N)', () => {
   it('TC-CUST-I18N-03: counts, the refill date and the payment method are localized', async () => {
     stubFetch({ '/api/customers': [CUSTOMER], '/customers/4/purchases': [{ id: 1, invoice_number: 'INV-9', total_amount: 90, payment_method: 'cash', status: 'completed', created_at: '2026-11-20T09:00:00', items: [{ name_en: 'P', name_ar: 'ب', quantity: 3, line_total: 90 }] }] });
     render(<AppProvider><CustomersPage /></AppProvider>);
-    const card = (await screen.findByText('Mona')).closest('div.bg-white')!;
+    const card = (await screen.findByText('منى')).closest('div.bg-white')!;
     expect(card.textContent).toContain('١٬٢٥٠');
     expect(card.textContent).toContain('١٢');
     expect(card.textContent).toContain('٠٥‏/١٢‏/٢٠٢٦');

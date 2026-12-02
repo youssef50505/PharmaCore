@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { customerDisplayName } from '@/shared/lib/customerName';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
@@ -9,7 +10,7 @@ import { digitsToAscii } from '@/shared/lib/countInput';
 interface Order {
   id: number; invoice_number: string; total_amount: number; payment_method: string; delivery_status: string; driver_id: number | null; driver_name: string;
   cash_at_door?: boolean; delivery_collected?: number; delivery_remitted?: number; delivery_unremitted?: number;
-  customer_name: string; customer_phone: string; customer_address: string; created_at: string;
+  customer_name: string; customer_name_en?: string; customer_name_ar?: string; customer_phone: string; customer_address: string; created_at: string;
   delivery_events: { id: number; event: string; driver_name: string; note: string; amount: number | null; created_at: string | null }[];
 }
 interface Driver { id: number; name: string; is_active: boolean }
@@ -18,7 +19,7 @@ const PAY: Record<string, [string, string]> = { cash: ['cash', 'كاش'], card: 
 
 /** The delivery queue: staff assign and cancel, the driver starts, delivers or fails his own orders. */
 export const DeliveryPage: React.FC = () => {
-  const { user, pick, money, selectedBranchId, notify } = useApp();
+  const { user, lang, pick, money, selectedBranchId, notify } = useApp();
   const guard = useSubmitGuard();
   const staff = !!user && ['admin', 'pharmacist'].includes(user.role);
   // start/deliver/fail are staff-only or the assigned driver's; anyone else would only get a 403
@@ -118,7 +119,7 @@ export const DeliveryPage: React.FC = () => {
                   <bdi dir="ltr" className="font-mono text-xs font-bold">{o.invoice_number}</bdi>
                   <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${color[st] || 'bg-slate-100 text-slate-700'}`}>{pick(en, ar)}</span>
                 </div>
-                <div className="text-sm font-bold text-slate-800">{o.customer_name}</div>
+                <div className="text-sm font-bold text-slate-800">{customerDisplayName(o, lang)}</div>
                 <div className="text-xs text-slate-600"><bdi dir="ltr">{o.customer_phone}</bdi></div>
                 <div className="text-xs text-slate-600">{o.customer_address}</div>
                 <div className="flex items-center justify-between text-xs">
