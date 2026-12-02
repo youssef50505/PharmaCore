@@ -23,6 +23,7 @@ so they stay at the `docs/` root until those references are updated.
 - Desktop & Hardware: [Commercial desktop & hardware operations guide](operations/desktop-guide.md) (Electron modular core, PyInstaller zero-Python installer, Local vs LAN Multi-POS, thermal printers, ESC/POS cash drawer, GS1 2D scanners)
 - Deployment: 📌 [Docker (PostgreSQL + HTTPS)](deployment-docker.md), 📌 [Vercel](deployment-vercel.md), 📌 [Production checklist](production-checklist.md), [Production readiness](operations/production-readiness.md), [Go-live readiness](operations/go-live-readiness.md), [Pilot readiness](operations/pilot-readiness.md)
 - Backup and restore: 📌 [Restore drill](restore-drill.md)
+- Licensing: [Offline signed license](licensing.md)
 - Upgrade: [Changelog](operations/changelog.md), [Upgrade audit](reviews/upgrade-audit.md)
 - Runtime: [System health](operations/system-health.md), [Diagnostics bundle](operations/diagnostics-bundle.md), [CI recovery](operations/ci-recovery.md), [Onboarding E2E](operations/onboarding-e2e.md)
 - 📌 [Teammate handoff](teammate-handoff.md) (read by `backend/app/modules/platform/go_live.py`)
