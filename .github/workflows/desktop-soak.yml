@@ -1,0 +1,78 @@
+name: Desktop soak
+
+# On-demand long-run session-stability check for the Electron app (never runs on PRs, adds no
+# required checks). Drives the packaged app + Python sidecar through repeated navigation, POS cash
+# sales, idle periods and lock/unlock cycles for N minutes while desktop/e2e/soak.mjs samples
+# main/renderer/GPU/sidecar RSS, /proc fd counts and CDP metrics (JS heap, DOM nodes, listeners).
+# Fails when any sampled metric is flagged as growth that does not plateau.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Soak length in minutes"
+        default: "45"
+        required: true
+      sample_sec:
+        description: "Sampling interval in seconds"
+        default: "30"
+        required: true
+
+jobs:
+  desktop-soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run build
+        working-directory: desktop
+      - run: npm run ensure:electron
+        working-directory: desktop
+      - name: Install xvfb and Electron runtime libs
+        run: |
+          for attempt in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgbm1 libasound2t64 libgtk-3-0t64 libnss3; then break; fi
+            echo "apt attempt $attempt failed; retrying in 20s"
+            sleep 20
+          done
+      - name: Soak
+        working-directory: desktop
+        env:
+          PHARMACORE_E2E_NO_SANDBOX: "1"
+          PHARMACORE_SOAK_MINUTES: ${{ inputs.minutes }}
+          PHARMACORE_SOAK_SAMPLE_SEC: ${{ inputs.sample_sec }}
+          PHARMACORE_SOAK_CSV: ${{ runner.temp }}/desktop-soak.csv
+        run: |
+          set -o pipefail
+          xvfb-run -a node e2e/soak.mjs 2>&1 | tee "$RUNNER_TEMP/desktop-soak.log"
+      - name: Fail on growth that does not plateau
+        run: |
+          if grep -q -- "<-- GROWTH" "$RUNNER_TEMP/desktop-soak.log"; then
+            echo "SOAK FAIL: a sampled metric grew without plateau (see trend table above)"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-soak-samples
+          path: |
+            ${{ runner.temp }}/desktop-soak.csv
+            ${{ runner.temp }}/desktop-soak.log
