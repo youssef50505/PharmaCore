@@ -21,3 +21,20 @@ export function sameBarcode(a: string, b: string): boolean {
   const gtin = /^\d{8}$|^\d{12}$|^\d{13}$|^\d{14}$/;
   return gtin.test(a) && gtin.test(b) && a.replace(/^0+/, '') === b.replace(/^0+/, '');
 }
+
+/**
+ * The Barcode Studio's internal QR label encodes a small JSON object ({"id", "barcode", "name", ...}).
+ * A scanner types that text into the POS search box, so pull the medicine barcode back out of it.
+ * Returns the raw input unchanged for anything that is not such a payload.
+ */
+export function unwrapInternalQr(raw: string): string {
+  const s = raw.trim();
+  if (!s.startsWith('{') || !s.endsWith('}')) return raw;
+  try {
+    const o = JSON.parse(s);
+    if (o && typeof o === 'object' && typeof o.barcode === 'string' && o.barcode.trim()) return o.barcode.trim();
+  } catch {
+    /* not JSON: leave as typed */
+  }
+  return raw;
+}

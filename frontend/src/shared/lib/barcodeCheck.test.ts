@@ -29,3 +29,17 @@ describe('sameBarcode', () => {
     expect(sameBarcode('0123', '123')).toBe(false); // not a GTIN length: exact strings only
   });
 });
+
+import { unwrapInternalQr } from './barcodeCheck';
+describe('unwrapInternalQr', () => {
+  it('returns the barcode from the Barcode Studio QR payload', () => {
+    const payload = JSON.stringify({ id: 4, barcode: '6221009990017', name: 'Panadol', price_egp: '35.00', batch: 'B1', exp: '2027-01-31' });
+    expect(unwrapInternalQr(payload)).toBe('6221009990017');
+  });
+  it('leaves plain barcodes, names and broken JSON alone', () => {
+    expect(unwrapInternalQr('6221009990017')).toBe('6221009990017');
+    expect(unwrapInternalQr('باراسيتامول')).toBe('باراسيتامول');
+    expect(unwrapInternalQr('{not json}')).toBe('{not json}');
+    expect(unwrapInternalQr('{"id":1}')).toBe('{"id":1}');
+  });
+});
