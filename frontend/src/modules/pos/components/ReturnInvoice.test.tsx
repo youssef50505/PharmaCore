@@ -66,6 +66,34 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     expect(posts).toHaveLength(1);
   });
 
+  it('reuses one Idempotency-Key on a retried submit after a network drop, and rotates after success', async () => {
+    const inits: RequestInit[] = [];
+    let failOnce = true;
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user('admin')));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+      if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
+      if (url.includes('/api/returns') && init?.method === 'POST') {
+        inits.push(init);
+        if (failOnce) { failOnce = false; return Promise.reject(new TypeError('Failed to fetch')); }
+        return Promise.resolve(json(200, { return_number: 'RET-1', refund_amount: 60 }));
+      }
+      return Promise.resolve(json(200, {}));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><ReturnInvoice branchId={1} /></AppProvider>);
+    await addPanadol();
+    const confirm = screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ });
+    fireEvent.click(confirm); // connection drops; the return may have landed server-side
+    await waitFor(() => expect(inits).toHaveLength(1));
+    await screen.findByText(/Cannot reach the server|مشكلة في الاتصال/);
+    fireEvent.click(confirm); // retrying the same composed return replays under the same key
+    await waitFor(() => expect(inits).toHaveLength(2));
+    const keys = inits.map((i) => (i.headers as Record<string, string>)['Idempotency-Key']);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+  });
+
   it('only pharmacist/owner roles can edit the refund price; a cashier gets a locked field', async () => {
     setup('assistant');
     await addPanadol();

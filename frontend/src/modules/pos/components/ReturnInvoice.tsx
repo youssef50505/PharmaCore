@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Search, Trash2 } from 'lucide-react';
-import { apiRequest } from '@/shared/api/api';
+import { apiRequest, newIdempotencyKey } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate } from '@/shared/i18n/i18n';
 import { digitsToAscii, parseMoney } from '@/shared/lib/countInput';
@@ -44,6 +44,9 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> 
   const [lines, setLines] = useState<Line[]>([]);
   const [method, setMethod] = useState('cash');
   const [reason, setReason] = useState('');
+  // Stable key for the composed return: a retry after a dropped
+  // connection replays it so the backend dedupes the double submit.
+  const idemKeyRef = useRef(newIdempotencyKey());
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -92,8 +95,10 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: () => void }> 
       }));
       const res = await apiRequest('/api/returns', {
         method: 'POST',
+        headers: { 'Idempotency-Key': idemKeyRef.current },
         body: JSON.stringify({ branch_id: branchId, items, refund_method: method, reason }),
       });
+      idemKeyRef.current = newIdempotencyKey();
       notify(L(`تم المرتجع ${res.return_number} - رجّع ${money(res.refund_amount)}`, `Return ${res.return_number} saved - refund ${money(res.refund_amount)}`), 'success');
       setLines([]);
       setReason('');

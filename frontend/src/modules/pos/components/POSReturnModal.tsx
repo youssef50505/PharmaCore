@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { apiRequest } from '@/shared/api/api';
+import { apiRequest, newIdempotencyKey } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { SaleRecord } from '@/shared/types';
@@ -21,10 +21,15 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
   const [returnQty, setReturnQty] = useState<Record<number, number>>({});
   const [returnReason, setReturnReason] = useState('');
   const returnGuard = useSubmitGuard();
+  // One stable key per invoice being returned: a retry after a dropped
+  // connection replays the SAME key so the backend dedupes instead of
+  // recording the return twice.
+  const idemKeyRef = useRef(newIdempotencyKey());
 
   useEffect(() => {
     setReturnQty({});
     setReturnReason('');
+    idemKeyRef.current = newIdempotencyKey();
   }, [sale?.id]);
 
   useEffect(() => {
@@ -54,8 +59,10 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
       try {
         await apiRequest(`/api/sales/${sale.id}/returns`, {
           method: 'POST',
+          headers: { 'Idempotency-Key': idemKeyRef.current },
           body: JSON.stringify({ items: lines, reason: returnReason }),
         });
+        idemKeyRef.current = newIdempotencyKey();
         notify(L('تم تسجيل المرتجع وإرجاع الكميات للمخزون', 'Return saved and stock restored'), 'info');
         onClose();
         onDone();
