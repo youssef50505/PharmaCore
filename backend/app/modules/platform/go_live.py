@@ -23,18 +23,18 @@ DOCS = Path(__file__).resolve().parents[4] / "docs"
 KNOWN_BAD_PASSWORDS = sorted(WEAK_VALUES | {"admin", "admin1234", "123456"})
 
 
-def _on_known_password(users) -> list[str]:
-    """Usernames (sorted) whose password is one of KNOWN_BAD_PASSWORDS. An unreadable hash is skipped."""
-    bad = []
-    for u in users:
-        for pw in KNOWN_BAD_PASSWORDS:
-            try:
-                if verify_password(pw, u.password_hash):
-                    bad.append(u.username)
-                    break
-            except Exception:
-                break
-    return sorted(bad)
+def _uses_known_password(user) -> bool:
+    """True when the user's password is one of KNOWN_BAD_PASSWORDS. An unreadable hash counts as not known.
+
+    A boolean predicate, on purpose: reports and logs only ever receive the USERNAME list the
+    caller builds with it, never a value produced inside password-checking code."""
+    for pw in KNOWN_BAD_PASSWORDS:
+        try:
+            if verify_password(pw, user.password_hash):
+                return True
+        except Exception:
+            return False
+    return False
 
 
 def _item(key: str, label: str, status: str, detail: str) -> dict:
@@ -64,7 +64,7 @@ def check_demo_off(db: Session) -> dict:
 
 
 def check_default_passwords(db: Session) -> dict:
-    bad = _on_known_password(db.query(User).filter(User.is_active.is_(True)).all())
+    bad = sorted(u.username for u in db.query(User).filter(User.is_active.is_(True)).all() if _uses_known_password(u))
     if bad:
         return _item("default_passwords", "No active user has a default password", "FAIL", "users still on a known password: " + ", ".join(bad))
     return _item("default_passwords", "No active user has a default password", "PASS", "checked against %d known defaults" % len(KNOWN_BAD_PASSWORDS))
@@ -125,7 +125,7 @@ def first_day_checklist(db: Session, env: dict) -> dict:
     from app.modules.platform.backups import list_backup_files
 
     admins = db.query(User).filter(User.role.in_(OWNER_ROLES), User.is_active.is_(True)).all()
-    weak = _on_known_password(admins)
+    weak = sorted(u.username for u in admins if _uses_known_password(u))
     key = (env.get("PHARMACORE_SECRET_KEY") or "").strip()
     key_ok = len(key) >= 32 and key.lower() not in WEAK_VALUES
     backups = list_backup_files()
