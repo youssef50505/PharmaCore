@@ -22,6 +22,7 @@ import { MedicineItem, SaleRecord } from '@/shared/types';
 import { ReturnInvoice } from '@/modules/pos/components/ReturnInvoice';
 import { POSSalesHistoryTable } from '@/modules/pos/components/POSSalesHistoryTable';
 import { POSReturnModal } from '@/modules/pos/components/POSReturnModal';
+import { ReturnVoucherModal, ReturnVoucherData } from '@/modules/pos/components/ReturnVoucherModal';
 import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
 import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
 import { POSInsurancePicker, estimateShare, useEligiblePolicies } from '@/modules/pos/components/POSInsurancePicker';
@@ -126,6 +127,7 @@ export const POSPage: React.FC = () => {
   const [checkoutKey, setCheckoutKey] = useState(() => `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [receiptSale, setReceiptSale] = useState<SaleRecord | null>(null);
   const [returnSale, setReturnSale] = useState<SaleRecord | null>(null);
+  const [savedReturn, setSavedReturn] = useState<ReturnVoucherData | null>(null);
   const [currentShift, setCurrentShift] = useState<{ shift?: any } | null | undefined>(undefined);
   const [held, setHeld] = useState<HeldCart[]>(() => {
     try {
@@ -858,7 +860,7 @@ export const POSPage: React.FC = () => {
       )}
 
       {tab === 'return' ? (
-        <ReturnInvoice branchId={activeBranchId} onDone={loadData} />
+        <ReturnInvoice branchId={activeBranchId} onDone={(ret) => { setSavedReturn(ret || null); loadData(); }} />
       ) : tab === 'register' ? (
         <div className="space-y-3">
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
@@ -1081,9 +1083,10 @@ export const POSPage: React.FC = () => {
       )}
 
       {/* Return invoice dialog */}
-      <POSReturnModal sale={returnSale} onClose={() => setReturnSale(null)} onDone={loadData} />
+      <POSReturnModal sale={returnSale} onClose={() => setReturnSale(null)} onDone={(ret) => { if (ret) setSavedReturn(ret); loadData(); }} />
 
       {/* Printable Receipt Modal */}
+      <ReturnVoucherModal ret={savedReturn} shop={shop} onClose={() => setSavedReturn(null)} />
       <POSReceiptModal
         sale={receiptSale}
         shop={shop}

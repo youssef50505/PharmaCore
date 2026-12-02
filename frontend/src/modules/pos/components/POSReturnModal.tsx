@@ -10,7 +10,7 @@ import { digitsToAscii } from '@/shared/lib/countInput';
 export interface POSReturnModalProps {
   sale: SaleRecord | null;
   onClose: () => void;
-  onDone: () => void;
+  onDone: (ret?: any) => void;
 }
 
 export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, onDone }) => {
@@ -57,7 +57,7 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
     }
     return returnGuard(async () => {
       try {
-        await apiRequest(`/api/sales/${sale.id}/returns`, {
+        const res = await apiRequest(`/api/sales/${sale.id}/returns`, {
           method: 'POST',
           headers: { 'Idempotency-Key': idemKeyRef.current },
           body: JSON.stringify({ items: lines, reason: returnReason }),
@@ -65,7 +65,7 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
         idemKeyRef.current = newIdempotencyKey();
         notify(L('تم تسجيل المرتجع وإرجاع الكميات للمخزون', 'Return saved and stock restored'), 'info');
         onClose();
-        onDone();
+        onDone(res);
       } catch (err: any) {
         notify(err.message, 'error');
       }
