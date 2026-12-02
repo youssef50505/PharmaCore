@@ -255,6 +255,15 @@ def test_barcode_lookup_accepts_arabic_indic_digits_and_padding(ctx):
         assert r.status_code == 200 and r.json()["id"] == ids["med"], code
 
 
+def test_barcode_lookup_finds_the_same_gtin_in_padded_forms(ctx):
+    client, heads, ids = ctx
+    for code in (GTIN14, f" {GTIN14} "):  # the carton GTIN-14 of the stored EAN-13
+        r = client.get(f"/api/medicines/barcode/{code}", headers=heads["admin"])
+        assert r.status_code == 200 and r.json()["id"] == ids["med"], code
+    # a different number with the same trailing digits is still not found
+    assert client.get("/api/medicines/barcode/16221001000014", headers=heads["admin"]).status_code == 404
+
+
 # ---------------------------------------------------------------- uniqueness on write
 
 def test_create_with_taken_barcode_is_a_clean_400_not_a_500(ctx):

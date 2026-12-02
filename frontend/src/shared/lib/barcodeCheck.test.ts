@@ -19,3 +19,13 @@ describe('hasValidGs1CheckDigit', () => {
     expect(hasValidGs1CheckDigit('')).toBe(null);
   });
 });
+
+describe('sameBarcode', () => {
+  it('treats zero-padded GTIN forms as one code and keeps different codes apart', async () => {
+    const { sameBarcode } = await import('./barcodeCheck');
+    expect(sameBarcode('6221001000014', '06221001000014')).toBe(true);
+    expect(sameBarcode('6221001000014', '16221001000014')).toBe(false);
+    expect(sameBarcode('ABC-1', 'ABC-1')).toBe(true);
+    expect(sameBarcode('0123', '123')).toBe(false); // not a GTIN length: exact strings only
+  });
+});

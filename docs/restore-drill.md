@@ -5,6 +5,9 @@ Do this once before the first real customer, and again after any change to backu
 
 A backup that was never restored is not a backup. Use a **copy of the system, never the live pharmacy**.
 
+A backup on the same machine is also half a backup: set up the automatic second copy to an external
+drive or a second shop PC first - [operations/offsite-backup.md](operations/offsite-backup.md).
+
 ## Before you start
 - A staging copy with demo or real-like data (sales, shifts, stock, finance entries).
 - Note the current numbers from the app (owner login): today's sales total, medicines count, stock value, drawer expected cash, number of audit entries.

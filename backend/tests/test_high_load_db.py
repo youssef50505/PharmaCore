@@ -182,7 +182,7 @@ class HighLoadDbTests(unittest.TestCase):
             mmap = conn.execute(text("PRAGMA mmap_size")).scalar()
 
         self.assertEqual(str(jm).lower(), "wal")
-        self.assertEqual(int(sync), 1)  # NORMAL == 1
+        self.assertEqual(int(sync), 2)  # FULL == 2: a committed sale must survive a power cut
         self.assertEqual(int(cache), -64000)
         self.assertEqual(int(temp_store), 2)  # MEMORY == 2
         self.assertEqual(int(fk), 1)
