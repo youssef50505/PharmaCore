@@ -312,6 +312,47 @@ class ClinicalAndAlternativesTests(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
+    def test_acknowledge_logs_an_audit_row(self):
+        from app.models import AuditLog
+        body = {"sale_id": 42, "customer_id": None,
+                "alerts": [{"code": "drug_interaction", "rule_id": "ddi_x", "severity": "critical", "medicine_ids": [2, 1]},
+                            {"code": "duplicate_ingredient", "severity": "warning", "medicine_ids": [1]}]}
+        r = self.client.post("/api/clinical/acknowledge", json=body, headers=self.headers["pharmacist"])
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(r.json(), {"logged": True, "alerts": 2})
+        db = SessionLocal()
+        try:
+            row = db.query(AuditLog).filter(AuditLog.action == "CLINICAL_ALERT_ACK").order_by(AuditLog.id.desc()).first()
+            self.assertIsNotNone(row, "the acknowledgement must land in the audit log")
+            self.assertEqual((row.entity_type, row.entity_id, row.severity), ("sale", "42", "warning"))
+            self.assertIn("drug_interaction", row.details)
+            self.assertIn("duplicate_ingredient", row.details)
+            self.assertIn("1,2", row.details)  # medicine ids, sorted and de-duplicated
+        finally:
+            db.close()
+
+    def test_acknowledge_without_a_sale_still_logs_with_info_severity(self):
+        from app.models import AuditLog
+        body = {"context": "customer_profile", "alerts": [{"code": "allergy_match", "severity": "info", "medicine_ids": []}]}
+        r = self.client.post("/api/clinical/acknowledge", json=body, headers=self.headers["assistant"])
+        self.assertEqual(r.status_code, 201, r.text)
+        db = SessionLocal()
+        try:
+            row = db.query(AuditLog).filter(AuditLog.action == "CLINICAL_ALERT_ACK").order_by(AuditLog.id.desc()).first()
+            self.assertEqual((row.entity_type, row.entity_id, row.severity), ("clinical_check", "", "info"))
+            self.assertIn("customer_profile", row.details)
+        finally:
+            db.close()
+
+    def test_acknowledge_validation_and_roles(self):
+        self.assertEqual(
+            self.client.post("/api/clinical/acknowledge", json={"sale_id": 1, "alerts": []}, headers=self.headers["pharmacist"]).status_code, 422)
+        self.assertEqual(
+            self.client.post("/api/clinical/acknowledge", json={"sale_id": 1, "alerts": [{"code": "x", "severity": "info"}]},
+                               headers=self.headers["delivery"]).status_code, 403)
+        self.assertEqual(
+            self.client.post("/api/clinical/acknowledge", json={"sale_id": 1, "alerts": [{"code": "x", "severity": "info"}]}).status_code, 401)
+
     def test_normalization_helpers(self):
         self.assertEqual(
             normalize_ingredient("Amoxicillin + Clavulanic Acid"),

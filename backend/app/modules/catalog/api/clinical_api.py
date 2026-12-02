@@ -25,7 +25,7 @@ from app.shared.search import escape_like
 from app.shared.services import get_settings_dict
 from app.models import Branch, Customer, Medicine, MedicineBatch, User
 from app.core.permissions import can_see_cost, is_owner
-from app.core.security import require_roles
+from app.core.security import log_audit, require_roles
 
 router = APIRouter()
 
@@ -35,6 +35,20 @@ _CLINICAL_ROLES = ("admin", "pharmacist", "assistant")
 class ClinicalCheckRequest(BaseModel):
     medicine_ids: list[int] = Field(default_factory=list, max_length=200)
     customer_id: Optional[int] = None
+
+
+class ClinicalAckItem(BaseModel):
+    code: str = Field(min_length=1, max_length=60)
+    rule_id: str = Field(default="", max_length=80)
+    severity: str = Field(min_length=1, max_length=20)
+    medicine_ids: list[int] = Field(default_factory=list, max_length=20)
+
+
+class ClinicalAckRequest(BaseModel):
+    alerts: list[ClinicalAckItem] = Field(min_length=1, max_length=50)
+    context: str = Field(default="pos_sale", max_length=40)
+    customer_id: Optional[int] = None
+    sale_id: Optional[int] = None
 
 
 def _resolve_branch_id(db: Session, current_user: User, requested_branch_id: Optional[int]) -> Optional[int]:
@@ -232,6 +246,30 @@ def check_clinical_safety(
         "info": sum(1 for a in alerts if a["severity"] == "info"),
     }
     return {"alerts": alerts, "summary": summary, "enabled": True, **notice}
+
+
+@router.post("/api/clinical/acknowledge", status_code=201)
+def acknowledge_clinical_alerts(
+    payload: ClinicalAckRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(_CLINICAL_ROLES)),
+):
+    """The POS reports which clinical alerts the pharmacist saw and sold through: the audit trail for
+    the day someone asks why an interaction was dispensed. This only records - it never blocks a sale."""
+    codes = sorted({a.code for a in payload.alerts})
+    meds = sorted({mid for a in payload.alerts for mid in a.medicine_ids})
+    worst_critical = any(a.severity == "critical" for a in payload.alerts)
+    details = (
+        f"{payload.context}: {len(payload.alerts)} clinical alert(s) acknowledged"
+        + (f" on sale #{payload.sale_id}" if payload.sale_id else "")
+        + (f" for customer #{payload.customer_id}" if payload.customer_id else "")
+        + f"; codes {','.join(codes)}; medicines {','.join(str(m) for m in meds)}"
+    )[:480]
+    log_audit(db, "CLINICAL_ALERT_ACK", "sale" if payload.sale_id else "clinical_check",
+              str(payload.sale_id or ""), details, user=current_user,
+              severity="warning" if worst_critical else "info")
+    db.commit()
+    return {"logged": True, "alerts": len(payload.alerts)}
 
 
 @router.get("/api/clinical/dataset")
