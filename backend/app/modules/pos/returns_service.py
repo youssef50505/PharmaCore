@@ -363,14 +363,15 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                     # cannot move past drawer figures.
                     if sale.payment_method == "credit":
                         open_debt = max(Decimal("0"), D(sale.total_amount) - credit_down_payment(sale))
-                    elif sale.delivery_status == "delivered":
+                    else:
                         open_debt = max(Decimal("0"), expected_cash(sale) - D(sale.delivery_collected or 0))
-                    else:  # never delivered: no short collection exists yet, so there is no customer debt to cancel
-                        open_debt = Decimal("0")
                     open_debt = max(Decimal("0"), open_debt - debt_cancelled(db, sale, exclude_return_id=ret.id))
                     debt_part = min(refund_total, max(Decimal("0"), open_debt - alloc))
                     ret.debt_part = money_float(debt_part)
-                    if debt_part > 0:
+                    # debt_part also marks the door cash that never reached the drawer, but only a delivered-short order
+                    # put a debt on the customer: a failed/cancelled one must not reduce an unrelated debt
+                    owes = sale.payment_method == "credit" or sale.delivery_status == "delivered"
+                    if debt_part > 0 and owes:
                         cust.debt_balance = money_float(max(Decimal("0"), D(cust.debt_balance) - debt_part))
 
         # everything given back: the invoice counts as refunded

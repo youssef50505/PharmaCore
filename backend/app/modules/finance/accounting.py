@@ -154,6 +154,8 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
             total_ = D(str(sale.total_amount))
             short = max(ZERO, total_ - D(str(sale.delivery_collected or 0))) if sale.delivery_status == "delivered" else ZERO
             held = max(ZERO, total_ - short - door_remitted.get(sale.id, ZERO) - door_released.get(sale.id, ZERO))
+            if sale.delivery_status != "delivered":
+                debt = ZERO  # nothing was collected and no debt exists: the whole refund leaves custody
             door_out = min(max(ZERO, amount - debt), held)
             door_released[sale.id] = door_released.get(sale.id, ZERO) + door_out
         tax = ZERO

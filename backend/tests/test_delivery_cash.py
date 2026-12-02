@@ -238,6 +238,7 @@ class DeliveryCashTests(unittest.TestCase):
             db.commit()
         finally:
             db.close()
+        before = self.expected_cash()
         sale = self.order(customer=True)
         sale_id = sale.json()["id"]
         self.assertEqual(200, self.post(sale_id, "start").status_code)
@@ -256,6 +257,7 @@ class DeliveryCashTests(unittest.TestCase):
             self.assertAlmostEqual(50.0, float(db.query(Customer).filter(Customer.id == self.customer_id).first().debt_balance), places=2)  # unrelated debt untouched
         finally:
             db.close()
+        self.assertAlmostEqual(before, self.expected_cash(), places=2)  # nothing was collected, the drawer pays nothing back
         from datetime import date
         day = date.today().isoformat()
         journal = self.c.get("/api/ledger/journal", params={"date_from": day, "date_to": day}, headers=self.h["admin"])
