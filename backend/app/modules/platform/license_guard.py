@@ -10,7 +10,9 @@ from app.core.errors import error_body
 from app.modules.platform import license_service
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-ALWAYS_ALLOWED_PREFIXES = ("/api/auth/", "/api/setup/", "/api/license/", "/api/security/", "/api/sessions/")
+ALWAYS_ALLOWED_PREFIXES = ("/api/auth/", "/api/setup/", "/api/license/", "/api/security/")
+# the sign-in session heartbeat and screen lock only; correcting a session rewrites attendance and payroll hours, so it is a write
+ALWAYS_ALLOWED_PATHS = frozenset({"/api/sessions/heartbeat", "/api/sessions/lock", "/api/sessions/unlock"})
 
 READ_ONLY_DETAIL = (
     "الترخيص منتهي أو غير مفعّل: البرنامج في وضع القراءة فقط. فعّل ترخيصًا ساريًا للمتابعة. "
@@ -21,7 +23,7 @@ READ_ONLY_DETAIL = (
 def blocks_write(method: str, path: str, status) -> bool:
     if method.upper() in SAFE_METHODS or not path.startswith("/api/"):
         return False
-    if path.startswith(ALWAYS_ALLOWED_PREFIXES):
+    if path.startswith(ALWAYS_ALLOWED_PREFIXES) or path in ALWAYS_ALLOWED_PATHS:
         return False
     return not status.writable
 

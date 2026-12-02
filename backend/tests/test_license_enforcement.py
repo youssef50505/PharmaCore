@@ -170,3 +170,7 @@ def test_guard_decision_table():
                    "/api/sessions/heartbeat"):
         assert not blocks_write("POST", exempt, ro)
     assert not blocks_write("POST", "/not-api/x", ro)
+    # a session correction rewrites attendance and payroll hours: blocked while the license is read-only
+    assert blocks_write("POST", "/api/sessions/7/correct", ro) and not blocks_write("POST", "/api/sessions/7/correct", rw)
+    for exempt in ("/api/sessions/lock", "/api/sessions/unlock"):
+        assert not blocks_write("POST", exempt, ro)
