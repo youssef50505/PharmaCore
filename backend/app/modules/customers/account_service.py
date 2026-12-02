@@ -64,7 +64,7 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
             raise ApiError(404, "customer_not_found", "Customer not found.")
         drawer = None
         if payload.method == "cash":
-            drawer = open_shift_for(db, payload.branch_id, user)  # cash goes into a drawer, so one has to be open
+            drawer = open_shift_for(db, payload.branch_id, user, lock=True)  # cash goes into a drawer; the row lock serializes against shift close, like a sale
         else:
             # card and wallet money never touches the drawer; tag the shift only when the branch has exactly one open
             open_rows = db.query(Shift).filter(Shift.branch_id == payload.branch_id, Shift.status == "open").limit(2).all()

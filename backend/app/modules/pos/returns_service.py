@@ -44,7 +44,7 @@ def require_open_shift(db: Session, branch_id: int, current_user: User):
     """Money handed back comes out of a drawer, so a refund or return needs an open shift, like a sale does.
     A branch with several drawers gives the one this user works in."""
     try:
-        return open_shift_for(db, branch_id, current_user)
+        return open_shift_for(db, branch_id, current_user, lock=True)  # same close race as a sale: the row lock serializes against shift close
     except ApiError as exc:
         if exc.code == "shift_required":
             raise ApiError(409, "shift_required", "Open a shift for this branch before recording a refund or return.")
