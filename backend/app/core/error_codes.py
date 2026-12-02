@@ -362,6 +362,8 @@ SPECIFIC_CODES: dict[str, str] = {
     "audit_group_invalid": "Unknown audit log group (400).",
     "backup_source_missing": "The SQLite database file to back up was not found (404).",
     "backup_failed": "Creating or restoring a backup failed on the server (500).",
+    "license_rejected": "The uploaded license file is not usable here: bad signature, other computer, expired or damaged (422).",
+    "license_read_only": "The license is missing or expired, so changes are refused until a valid license is installed (403).",
     "backup_not_found": "No such backup file (404).",
     "backup_invalid": "The backup file failed its checks (400).",
     "unsupported_backup": "The uploaded file is not a PharmaCore backup (400).",
