@@ -1,0 +1,65 @@
+name: Perf Load
+
+# On-demand hot-path measurement (never runs on PRs, so it adds no required checks):
+# a barcode scan storm plus a login storm against the engine on PostgreSQL 16,
+# with the big perf_seed catalogue. Numbers land in the step log and an artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      scan_users:
+        description: "Parallel terminals scanning barcodes"
+        default: "12"
+      login_users:
+        description: "Parallel workers logging in nonstop"
+        default: "8"
+      seconds:
+        description: "Load duration in seconds"
+        default: "60"
+      meds:
+        description: "PERF medicines to seed (perf_seed.sql -v meds)"
+        default: "50000"
+      sales:
+        description: "PERF sales to seed (perf_seed.sql -v sales)"
+        default: "200000"
+
+jobs:
+  hot-paths:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - name: PostgreSQL 16 in its own container
+        run: |
+          docker run -d --name pgres -e POSTGRES_PASSWORD=pharmacore -e POSTGRES_DB=pharmacore -p 5433:5432 postgres:16
+          for i in $(seq 1 60); do docker exec pgres pg_isready -U postgres && break; sleep 1; done
+      - name: Schema and demo data from the engine itself
+        working-directory: backend
+        run: |
+          export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5433/pharmacore PHARMACORE_SECRET_KEY=ci-only-secret-key-not-for-production PHARMACORE_DEMO_DATA=1
+          python -m uvicorn app.main:app --port 8002 > /tmp/engine_seed.log 2>&1 &
+          for i in $(seq 1 90); do curl -fsS http://127.0.0.1:8002/api/health >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8002/api/health
+      - name: Seed the big catalogue
+        working-directory: backend
+        run: |
+          t0=$(date +%s)
+          PGPASSWORD=pharmacore psql -h 127.0.0.1 -p 5433 -U postgres -d pharmacore -v ON_ERROR_STOP=1 -v meds=${{ inputs.meds || '50000' }} -v sales=${{ inputs.sales || '200000' }} -f scripts/perf_seed.sql
+          echo "seeded in $(( $(date +%s) - t0 ))s"
+      - name: Hot-path load (barcode storm + login storm)
+        working-directory: backend
+        run: |
+          python scripts/perf_hot_paths.py --base http://127.0.0.1:8002 \
+            --scan-users ${{ inputs.scan_users || '12' }} --login-users ${{ inputs.login_users || '8' }} \
+            --seconds ${{ inputs.seconds || '60' }} --meds ${{ inputs.meds || '50000' }} | tee /tmp/hot_paths.log
+      - name: Upload the numbers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hot-path-load
+          path: /tmp/hot_paths.log
