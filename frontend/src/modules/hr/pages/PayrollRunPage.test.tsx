@@ -75,4 +75,21 @@ describe('PayrollRunPage', () => {
     setup(() => json(200, { ...RUN, employees: [], total_net: 0, total_paid: 0, unpaid_count: 0, unpaid_total: 0 }));
     expect(await screen.findByText(/No employees/)).toBeInTheDocument();
   });
+
+  it('offers the month payslips once the run is loaded', async () => {
+    setup(() => json(200, RUN));
+    expect(await screen.findByRole('button', { name: /Payslips \(PDF\)/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Payroll \(Excel\)/ })).toBeInTheDocument();
+  });
+
+  it('prints just one employee\'s payslip from their row', async () => {
+    (URL as any).createObjectURL = vi.fn(() => 'blob:x');
+    (URL as any).revokeObjectURL = vi.fn();
+    const calls = setup(() => json(200, RUN));
+    await screen.findByText('Omar');
+    const buttons = screen.getAllByRole('button', { name: 'Payslip (PDF)' });
+    expect(buttons).toHaveLength(2);
+    await userEvent.click(buttons[1]); // Omar, user_id 3
+    expect(calls.some((c) => c.url.includes('/api/payroll/payslips?month=') && c.url.includes('user_id=3') && c.url.includes('fmt=pdf'))).toBe(true);
+  });
 });
