@@ -36,6 +36,10 @@ on:
         description: "spa (default) or reload (full document reload per navigation) - leak bisection"
         default: "spa"
         required: true
+      nav_driver:
+        description: "playwright (default) or stdin (no CDP attached while cycling) - leak bisection"
+        default: "playwright"
+        required: true
 
 jobs:
   desktop-soak:
@@ -85,6 +89,7 @@ jobs:
           PHARMACORE_SOAK_MEMTRACE: ${{ inputs.memtrace }}
           PHARMACORE_SOAK_DISABLE_ANIM: ${{ inputs.disable_anim }}
           PHARMACORE_SOAK_NAV_MODE: ${{ inputs.nav_mode }}
+          PHARMACORE_SOAK_NAV_DRIVER: ${{ inputs.nav_driver }}
         run: |
           set -o pipefail
           xvfb-run -a node e2e/soak.mjs 2>&1 | tee "$RUNNER_TEMP/desktop-soak.log"

@@ -12,6 +12,7 @@ import { registerIpcHandlers } from './ipc/handlers';
 import { RotatingFileLogger, resolveLogFilePath } from './logging/logger';
 import { installSecurityPolicy } from './security/install';
 import { maybeStartMemoryTrace } from './diagnostics/memtrace';
+import { installSoakNavStdin } from './diagnostics/soakNavStdin';
 import { LoopbackServer } from './server/loopback';
 import { ServerMonitor } from './server/serverMonitor';
 import { SetupStateStore } from './setup/firstRun';
@@ -54,12 +55,12 @@ if (!app.requestSingleInstanceLock()) {
     installProcessGuards(process, (m) => desktopLogger.error(m));
     desktopLogger.info(`Starting PharmaCore ERP Desktop v${appVersion} (packaged=${app.isPackaged})`);
     maybeStartMemoryTrace((m) => desktopLogger.info(m));
+    installSoakNavStdin((p) => windowManager?.navigate(p), (m) => desktopLogger.info(m));
     const trust = { getLoopbackPort: () => loopback?.port ?? 0, assetsDir };
     installSecurityPolicy(app, trust, (m) => desktopLogger.warn(m));
 
     const updater = new DesktopUpdater({ defaultFeedUrl: DEFAULT_UPDATE_FEED_URL });
     sidecar = new SidecarManager({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, repoRoot, appVersion, dirs, secretKey, logger: desktopLogger, backendLogger });
-
     // Watches the LAN server only while this PC is a terminal; the proxy answers fast when it is down.
     serverMonitor = new ServerMonitor({ getTarget: () => getActiveApiTarget(configStore.loadConfig()) });
     loopback = new LoopbackServer({
@@ -68,7 +69,6 @@ if (!app.requestSingleInstanceLock()) {
       getApiTarget: () => getActiveApiTarget(configStore.loadConfig()),
       onError: (err) => desktopLogger.error(`Loopback server error: ${err.message}`),
     });
-
     const quitApp = () => {
       isQuitting = true;
       app.quit();
