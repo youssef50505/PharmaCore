@@ -222,6 +222,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "delivery_not_delivered": "The driver's cash is taken after the delivery is marked delivered (409).",
     "remittance_exceeds_collected": "The handover is more than the driver still owes on this delivery (409).",
     "delivery_overcollected": "The driver cannot have collected more than the bill (409).",
+    "delivery_sale_not_active": "An invoice that was refunded or fully returned cannot go out for delivery or be delivered (409).",
     "remittance_amount_invalid": "The amount handed over must be at least 0.01 EGP (422).",
     "delivery_cash_not_remitted": "The driver still holds this delivery's cash; take the handover before refunding (409).",
     "delivery_shortfall_needs_customer": "The driver collected less than the bill and the order has no customer to carry the difference (409).",
