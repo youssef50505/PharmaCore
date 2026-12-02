@@ -1,0 +1,81 @@
+name: Soak
+
+# On-demand long-run check for the SQLite desktop engine (never runs on PRs, adds no required checks).
+# Runs a real uvicorn process under steady cashier load for N minutes and samples RSS, threads, open
+# file descriptors, database and WAL size every 15 s. Fails if RSS in the last third grew more than
+# max_growth_pct over the middle third (a leak shows as a steady slope, warm-up caches do not).
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Soak length in minutes"
+        default: "40"
+      users:
+        description: "Parallel cashier/reader users"
+        default: "6"
+      max_growth_pct:
+        description: "Allowed RSS growth, last third vs middle third"
+        default: "8"
+
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt httpx
+      - name: Soak
+        working-directory: backend
+        env:
+          PHARMACORE_DATA_DIR: ${{ runner.temp }}/soak/data
+          PHARMACORE_BACKUP_DIR: ${{ runner.temp }}/soak/bk
+          PHARMACORE_DEMO_DATA: "1"
+          MINUTES: ${{ inputs.minutes }}
+          USERS: ${{ inputs.users }}
+          MAXG: ${{ inputs.max_growth_pct }}
+        run: |
+          export PHARMACORE_SECRET_KEY="$(python -c 'import secrets;print(secrets.token_urlsafe(48))')"
+          python -m uvicorn app.main:app --port 8765 > "$RUNNER_TEMP/server.log" 2>&1 &
+          PID=$!
+          for i in $(seq 1 60); do curl -sf localhost:8765/api/health >/dev/null && break; sleep 1; done
+          S="$RUNNER_TEMP/samples.csv"; echo "t,rss_kb,threads,fds,db,wal" > "$S"
+          END=$(( $(date +%s) + MINUTES*60 )); T0=$(date +%s)
+          ( while [ "$(date +%s)" -lt "$END" ] && kill -0 $PID 2>/dev/null; do
+              echo "$(( $(date +%s)-T0 )),$(awk '/VmRSS/{print $2}' /proc/$PID/status),$(awk '/Threads/{print $2}' /proc/$PID/status),$(ls /proc/$PID/fd | wc -l),$(stat -c%s $PHARMACORE_DATA_DIR/pharmacore.db),$(stat -c%s $PHARMACORE_DATA_DIR/pharmacore.db-wal 2>/dev/null || echo 0)" >> "$S"
+              sleep 15; done ) &
+          SAMPLER=$!
+          FAILS=0
+          while [ "$(date +%s)" -lt "$END" ]; do
+            python scripts/perf_http_load.py --base http://127.0.0.1:8765 --users "$USERS" --seconds 30 --sales --p95-budget-ms 3000 >> "$RUNNER_TEMP/load.log" 2>&1 || true
+            sleep 2
+          done
+          wait $SAMPLER || true
+          kill -0 $PID 2>/dev/null || { echo "engine died during soak"; tail -50 "$RUNNER_TEMP/server.log"; exit 1; }
+          kill $PID
+          cat "$S"
+          python - "$S" "$MAXG" <<'PY'
+          import csv, sys
+          rows = list(csv.DictReader(open(sys.argv[1])))
+          rss = [int(r["rss_kb"]) for r in rows]
+          n = len(rss); third = max(1, n // 3)
+          mid = sum(rss[third:2*third]) / max(1, len(rss[third:2*third]))
+          last = sum(rss[2*third:]) / max(1, len(rss[2*third:]))
+          growth = (last - mid) / mid * 100
+          fds = [int(r["fds"]) for r in rows]; thr = [int(r["threads"]) for r in rows]
+          print(f"samples={n} rss_mid={mid/1024:.0f}MB rss_last={last/1024:.0f}MB growth={growth:.1f}% fds {min(fds)}..{max(fds)} threads {min(thr)}..{max(thr)} wal_max={max(int(r['wal']) for r in rows)/1e6:.1f}MB")
+          if growth > float(sys.argv[2]) or max(fds) > 2 * fds[n // 3] + 20:
+              print("SOAK FAIL: memory or descriptor growth"); sys.exit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: soak-samples
+          path: |
+            ${{ runner.temp }}/samples.csv
+            ${{ runner.temp }}/load.log
+            ${{ runner.temp }}/server.log
