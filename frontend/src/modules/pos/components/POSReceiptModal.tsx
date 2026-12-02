@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { printPage } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
+import { customerDisplayName } from '@/shared/lib/customerName';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { na } from '@/shared/i18n/na';
@@ -181,7 +182,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   <b>{L('كود العميل', 'Customer code')}:</b> {na(sale.customer_code)}
                 </div>
                 <div>
-                  <b>{L('العميل', 'Customer')}:</b> {na(lang === 'ar' && sale.customer_name_ar && sale.customer_name === sale.customer_name_en ? sale.customer_name_ar : sale.customer_name)}
+                  <b>{L('العميل', 'Customer')}:</b> {na(sale.customer_name ? customerDisplayName(sale, lang) : '')}
                 </div>
                 <div>
                   <b>{L('التليفون', 'Phone')}:</b> <span dir="ltr">{na(sale.customer_phone)}</span>
