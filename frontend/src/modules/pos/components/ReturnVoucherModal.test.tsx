@@ -85,6 +85,13 @@ describe('ReturnVoucherModal', () => {
     expect(screen.getByText(/Of it debt cancelled/)).toBeInTheDocument();
   });
 
+  it('an insured return shows the insurer share and the net cash to the customer', () => {
+    setup({ ...RET, refund_amount: 100, company_part: 30, debt_part: 20 });
+    expect(screen.getByText(/Insurer share/)).toBeInTheDocument();
+    expect(screen.getByText(/Of it debt cancelled/)).toBeInTheDocument();
+    expect(screen.getByText(/Net to customer/)).toBeInTheDocument(); // 100 - 30 - 20 = 50
+  });
+
   it('renders Arabic labels when the UI language is Arabic', () => {
     localStorage.setItem('pharmacore_lang', 'ar');
     setup();

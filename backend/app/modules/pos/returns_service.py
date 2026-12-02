@@ -93,6 +93,7 @@ def _serialize_return(r: SaleReturn) -> dict:
         "refund_method": r.refund_method,
         "refund_amount": r.refund_amount,
         "debt_part": r.debt_part,
+        "company_part": r.company_part or 0,
         "reason": r.reason,
         "created_at": r.created_at.isoformat(),
         "items": [
