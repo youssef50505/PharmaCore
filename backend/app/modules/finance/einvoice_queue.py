@@ -427,13 +427,19 @@ def _send(db: Session, client: EtaClient, signer: Optional[Signer], rows: list[E
             r.status = "invalid"
             r.last_error = f"{err.get('message', '')} {details}".strip()[:ERROR_TEXT_LIMIT]
             stats["rejected"] += 1
-        else:
+        elif r.uuid in accepted:
             r.status = "submitted"
             r.submission_uuid = result.submission_uuid
             r.long_id = str((accepted.get(r.uuid) or {}).get("longId") or "")
             r.last_error = ""
             r.next_attempt_at = None
             stats["sent"] += 1
+        else:
+            # ETA's reply mentioned this receipt in neither accepted nor rejected (truncated or proxied reply):
+            # it was not submitted, so keep it queued with a backoff instead of polling for it forever.
+            r.last_error = "ETA reply did not mention this receipt"
+            r.next_attempt_at = now + timedelta(seconds=_backoff(r.attempts))
+            stats["retry"] += 1
         _set_sale_status(db, r)
     db.commit()
     return stats
