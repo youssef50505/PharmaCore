@@ -63,7 +63,10 @@ def check_demo_off(db: Session) -> dict:
     return _item("demo_off", "Demo data is off", "PASS", "flag is off and no demo accounts found")
 
 
-def check_default_passwords(db: Session) -> dict:
+def check_users_on_known_defaults(db: Session) -> dict:
+    """Report item: no active user still signs in with a known default. Returns only usernames
+    and status - it is named for what it RETURNS so nothing it returns can be mistaken for
+    credential data (the go-live report prints these dicts)."""
     bad = sorted(u.username for u in db.query(User).filter(User.is_active.is_(True)).all() if _uses_known_password(u))
     if bad:
         return _item("default_passwords", "No active user has a default password", "FAIL", "users still on a known password: " + ", ".join(bad))

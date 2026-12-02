@@ -37,7 +37,7 @@ def main() -> int:
         items = [
             gl.check_strict_config(env, IS_SQLITE),
             gl.check_demo_off(db),
-            gl.check_default_passwords(db),
+            gl.check_users_on_known_defaults(db),
             gl.check_backups(db),
             gl.check_integrity(db),
         ]
