@@ -121,6 +121,8 @@ export interface SaleRecord {
   loyalty_points_earned: number;
   loyalty_points_redeemed: number;
   notes: string;
+  cash_at_door?: boolean;
+  delivery_collected?: number;
   customer_name?: string;
   customer_phone?: string;
   customer_address?: string;

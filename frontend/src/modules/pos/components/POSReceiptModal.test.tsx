@@ -266,3 +266,36 @@ describe('POSReceiptModal desktop thermal print & cash drawer', () => {
     expect(bridge.printSilent).not.toHaveBeenCalled();
   });
 });
+
+describe('Arabic receipt wording for door, insured and named customers', () => {
+  beforeEach(() => { localStorage.clear(); localStorage.setItem('pharmacore_lang', 'ar'); });
+
+  const open = (sale: SaleRecord) =>
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={sale} shop={{}} onClose={() => {}} />
+      </AppProvider>
+    );
+
+  it('a registered customer prints with the Arabic name', () => {
+    open({ ...SAMPLE_SALE, customer_id: 1, customer_name: 'Mahmoud El-Gamal', customer_name_en: 'Mahmoud El-Gamal', customer_name_ar: 'محمود الجمل' } as SaleRecord);
+    expect(screen.getAllByText(/محمود الجمل/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Mahmoud El-Gamal/)).toBeNull();
+  });
+
+  it('an insured sale names the insurance leg in Arabic', () => {
+    open({ ...SAMPLE_SALE, payment_method: 'cash', payments: [{ method: 'cash', amount: 66 }, { method: 'insurance', amount: 264 }], amount_paid: 330 } as SaleRecord);
+    expect(screen.getAllByText(/تأمين/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/insurance/i)).toBeNull();
+  });
+
+  it('a collect-at-door order shows what the driver still collects', () => {
+    open({ ...SAMPLE_SALE, total_amount: 46, amount_paid: 0, change_amount: 0, cash_at_door: true, delivery_collected: 0 } as SaleRecord);
+    expect(screen.getByText(/يُحصَّل عند الباب/)).toBeInTheDocument();
+  });
+
+  it('no door line once the driver has collected everything', () => {
+    open({ ...SAMPLE_SALE, total_amount: 46, amount_paid: 0, change_amount: 0, cash_at_door: true, delivery_collected: 46 } as SaleRecord);
+    expect(screen.queryByText(/يُحصَّل عند الباب/)).toBeNull();
+  });
+});

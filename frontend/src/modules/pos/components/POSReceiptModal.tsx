@@ -14,6 +14,7 @@ const RECEIPT_PAY_LABELS: Record<string, { ar: string; en: string }> = {
   instapay: { ar: 'إنستاباي', en: 'InstaPay' },
   wallet: { ar: 'محفظة', en: 'Wallet' },
   credit: { ar: 'آجل', en: 'Credit' },
+  insurance: { ar: 'تأمين', en: 'Insurance' },
 };
 
 export interface POSReceiptModalProps {
@@ -180,7 +181,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   <b>{L('كود العميل', 'Customer code')}:</b> {na(sale.customer_code)}
                 </div>
                 <div>
-                  <b>{L('العميل', 'Customer')}:</b> {na(sale.customer_name)}
+                  <b>{L('العميل', 'Customer')}:</b> {na(lang === 'ar' && sale.customer_name_ar && sale.customer_name === sale.customer_name_en ? sale.customer_name_ar : sale.customer_name)}
                 </div>
                 <div>
                   <b>{L('التليفون', 'Phone')}:</b> <span dir="ltr">{na(sale.customer_phone)}</span>
@@ -243,6 +244,12 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   </span>
                   <span>{money(sale.amount_paid)}</span>
                 </div>
+                {sale.cash_at_door && Number(sale.total_amount) - Number(sale.amount_paid) - Number(sale.delivery_collected ?? 0) > 0.004 && (
+                  <div className="flex justify-between font-bold">
+                    <span>{L('يُحصَّل عند الباب', 'To collect at the door')}</span>
+                    <span>{money(Number(sale.total_amount) - Number(sale.amount_paid) - Number(sale.delivery_collected ?? 0))}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-slate-500">
                   <span>{t('changeDue')}</span>
                   <span>{money(sale.change_amount)}</span>
