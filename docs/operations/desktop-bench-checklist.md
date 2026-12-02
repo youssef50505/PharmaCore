@@ -101,7 +101,36 @@ job on `windows-latest` is the authoritative NSIS validation and has shipped v2.
 | 5.3 | First launch migrates cleanly: the pre-update automatic backup exists and the sale/shift from 5.1 are still there | Backups folder; POS history | ☐ |
 | 5.4 | Rollback path verified once: reinstalling the old version restores service ([reinstall-old-version.md](../reinstall-old-version.md)) | Only on the bench, never on a live till | ☐ |
 
-## 6. Record and close
+## 6. Long-run session soak (45 min)
+
+Run once per release candidate, after sections 1-5 pass. The harness drives the real app
+(renderer + Python sidecar) through repeated page navigation, POS cash sales, idle periods and
+lock/unlock cycles for 45 minutes, sampling main/renderer/GPU/sidecar RSS, file descriptors and
+JS heap / DOM nodes / event listeners every 30 s, then prints a trend table.
+
+From a repo checkout on the bench PC (Linux/macOS, or WSL on the Windows bench machine):
+
+```bash
+pip install -r backend/requirements.txt
+cd frontend && npm ci && npm run build && cd ..
+cd desktop && npm ci && npm run build && npm run ensure:electron
+PHARMACORE_SOAK_MINUTES=45 node e2e/soak.mjs
+```
+
+On Windows cmd.exe outside WSL: `set PHARMACORE_SOAK_MINUTES=45&& node e2e/soak.mjs`
+(PowerShell: `$env:PHARMACORE_SOAK_MINUTES=45; node e2e/soak.mjs`).
+
+| # | Check | Pass |
+| :--- | :--- | :--- |
+| 6.1 | The run completes the full window and prints `=== SOAK TRENDS ===` | ☐ |
+| 6.2 | No trend line is flagged `<-- GROWTH` | ☐ |
+| 6.3 | main/renderer/sidecar RSS plateaus (last5 average within ~10% of first5 after warm-up) | ☐ |
+| 6.4 | JS event listeners and DOM nodes return to baseline between page visits (no per-cycle ratchet) | ☐ |
+
+Record: paste the trend table into the #200 bench post. The same harness runs on demand in CI via
+the `Desktop soak` workflow (Actions tab, 45 min default, CSV uploaded as an artifact).
+
+## 7. Record and close
 
 - [ ] Attach: the signed hardware sheet, the update card screenshot, the before/after version lines.
 - [ ] Post the result on #200 (install, wizard, upgrade, update feed) and #201 (hardware) with the bench table from section 0 filled in.
