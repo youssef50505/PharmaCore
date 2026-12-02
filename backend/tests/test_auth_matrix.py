@@ -33,6 +33,8 @@ PUBLIC = {
     ("GET", "/api/setup/backups"),
     ("POST", "/api/setup/restore-upload"),
     ("POST", "/api/setup/restore/{filename}"),
+    # support-drop receiver: 404 unless the inbox env var is set; enabled, it only stores a bundle
+    ("POST", "/api/diagnostics/inbox"),
 }
 # open on purpose, but only for reading, never for changing data
 PUBLIC_PREFIXES_GET = ("/api/medicines/{medicine_id}/image",)
