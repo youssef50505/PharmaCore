@@ -456,7 +456,23 @@ async function main() {
     const slope = linSlope(vals);
     const slopePerMin = slope * (60_000 / SAMPLE_MS);
     const growth = last - first;
-    const flag = growth > 0 && slopePerMin > 0 && (growth / Math.max(first, 1)) > 0.2 ? '  <-- GROWTH' : '';
+    // A leak rises ~linearly; a bounded cache fills fast then flattens. Split the run into
+    // thirds and compare the mean of each third: flag only when the final third is still
+    // growing at a similar pace to the middle third (no plateau in sight).
+    const thirdLen = Math.floor(vals.length / 3);
+    const thirdMean = (slice) => slice.reduce((a, b) => a + b, 0) / slice.length;
+    const m1 = thirdMean(vals.slice(0, thirdLen));
+    const m2 = thirdMean(vals.slice(thirdLen, thirdLen * 2));
+    const m3 = thirdMean(vals.slice(thirdLen * 2));
+    const dMid = m2 - m1;
+    const dEnd = m3 - m2;
+    const grew = growth > 0 && slopePerMin > 0 && (growth / Math.max(first, 1)) > 0.2;
+    const stillRising = vals.length >= 12 && dEnd > 0.6 * Math.max(dMid, 0) && (dEnd / Math.max(m3, 1)) > 0.02;
+    const flag = grew
+      ? (stillRising
+          ? `  <-- GROWTH (thirds +${dMid.toFixed(1)}${unit} then +${dEnd.toFixed(1)}${unit})`
+          : `  (decelerating: thirds +${dMid.toFixed(1)}${unit} then +${dEnd.toFixed(1)}${unit})`)
+      : '';
     return `${name.padEnd(18)} first5=${first.toFixed(1)}${unit} last5=${last.toFixed(1)}${unit} delta=${growth.toFixed(1)}${unit} slope=${slopePerMin.toFixed(2)}${unit}/min${flag}`;
   };
 
