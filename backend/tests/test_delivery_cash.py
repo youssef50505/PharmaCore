@@ -258,8 +258,8 @@ class DeliveryCashTests(unittest.TestCase):
         finally:
             db.close()
         self.assertAlmostEqual(before, self.expected_cash(), places=2)  # nothing was collected, the drawer pays nothing back
-        from datetime import date
-        day = date.today().isoformat()
+        from app.core import clock  # the conftest freezes the business clock; date.today() would query an empty window
+        day = clock.today().isoformat()
         journal = self.c.get("/api/ledger/journal", params={"date_from": day, "date_to": day}, headers=self.h["admin"])
         self.assertEqual(200, journal.status_code, journal.text)
         net = {}
@@ -268,6 +268,44 @@ class DeliveryCashTests(unittest.TestCase):
                 net[l["account"]] = net.get(l["account"], 0) + l["debit"] - l["credit"]
         self.assertAlmostEqual(0.0, net.get("1050", 0), places=2)  # the sale put it in custody, the return takes it out
         self.assertAlmostEqual(0.0, net.get("1100", 0), places=2)
+    def refund_entries(self, day):
+        j = self.c.get("/api/ledger/journal", params={"date_from": day, "date_to": day}, headers=self.h["admin"])
+        self.assertEqual(200, j.status_code, j.text)
+        return [e for e in j.json()["entries"] if e["source"] == "refunds"]
+
+    def test_a_delivered_short_return_cancels_the_debt_first_and_the_rest_is_drawer_cash(self):
+        """Delivered short, then fully remitted: a return cancels the customer's debt (1100) first and the
+        rest comes out of the drawer (1000) - never out of the driver's custody, which is empty by then."""
+        from app.core import clock  # the conftest freezes the business clock; date.today() would miss the window
+        from app.models import SaleItem
+        sale = self.order(customer=True)
+        sale_id = sale.json()["id"]
+        total = float(sale.json()["total_amount"])
+        short = round(total / 4, 2)
+        collected = round(total - short, 2)
+        self.assertEqual(200, self.post(sale_id, "start").status_code)
+        self.assertEqual(200, self.post(sale_id, "deliver", collected_amount=collected).status_code)
+        db = SessionLocal()
+        try:
+            self.assertAlmostEqual(short, float(db.query(Customer).filter(Customer.id == self.customer_id).first().debt_balance), places=2)
+            item_id = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).first().id
+        finally:
+            db.close()
+        self.assertEqual(200, self.post(sale_id, "remit", amount=collected).status_code)
+        r = self.c.post(f"/api/sales/{sale_id}/returns", headers=self.h["admin"], json={"items": [{"sale_item_id": item_id, "quantity": 1}], "reason": "damaged"})
+        self.assertEqual(200, r.status_code, r.text)
+        db = SessionLocal()
+        try:
+            self.assertAlmostEqual(0.0, float(db.query(Customer).filter(Customer.id == self.customer_id).first().debt_balance), places=2)  # debt cancelled by the return
+        finally:
+            db.close()
+        refunds = self.refund_entries(clock.today().isoformat())
+        self.assertEqual(1, len(refunds))
+        lines = {l["account"]: l for l in refunds[0]["lines"]}
+        half = round(total / 2, 2)
+        self.assertAlmostEqual(short, float(lines["1100"]["credit"]), places=2)  # the cancelled debt
+        self.assertAlmostEqual(round(half - short, 2), float(lines["1000"]["credit"]), places=2)  # the rest is drawer cash
+        self.assertNotIn("1050", lines)  # custody was fully remitted before the return: nothing leaves it
 
 
 if __name__ == "__main__":
