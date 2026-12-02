@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, OpeningBalance, PurchaseOrder, Shift, SupplierCreditNote, SupplierPayment
+from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, SupplierCreditNote, SupplierPayment, StockMovement
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.purchasing.purchases_service import po_received_value
 from app.shared.services import D, money_float, money_round
@@ -85,6 +85,56 @@ def _opening_entry(op: dict) -> Optional[dict]:
     return _entry(op["as_of"], "opening", "Opening balances", lines)
 
 
+def _rail_move(day: date, source: str, memo: str, to_cash: Decimal) -> Optional[dict]:
+    """Move money between the cash drawer (1000) and the bank and card account (1010): to_cash > 0 moves it into cash."""
+    if to_cash > 0:
+        return _entry(day, source, memo, [("1000", to_cash, ZERO), ("1010", ZERO, to_cash)])
+    return _entry(day, source, memo, [("1010", -to_cash, ZERO), ("1000", ZERO, -to_cash)])
+
+
+def _split_to_cash(sale) -> Decimal:
+    """How much of a split-tender sale's booked money must sit in cash instead of where the sales entry put it.
+    The sales and refunds entries book the whole paid amount to the account of the sale's one stored method (a split
+    sale stores its largest leg's method). The drawer and the bank rails really got the legs net of change and fee."""
+    from app.modules.pos.shift_read_model import split_method_amounts  # local import: pos imports finance
+
+    legs = split_method_amounts(sale)
+    cash = _dec(legs.get("cash", ZERO))
+    noncash = _dec(sum((v for m, v in legs.items() if m != "cash"), ZERO))
+    return -noncash if (sale.payment_method or "cash") == "cash" else cash
+
+
+def _split_rail_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[Optional[dict]]:
+    from app.modules.pos.shift_read_model import is_split  # local import: pos imports finance
+
+    q = (db.query(Sale).options(joinedload(Sale.payments))
+         .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi))
+    if branch_id:
+        q = q.filter(Sale.branch_id == branch_id)
+    by_day: dict[date, Decimal] = {}
+    for sale in q.all():
+        if is_split(sale):
+            by_day[sale.created_at.date()] = by_day.get(sale.created_at.date(), ZERO) + _split_to_cash(sale)
+    entries = [_rail_move(day, "sales", "Split-tender sales: cash and non-cash legs", amt) for day, amt in sorted(by_day.items())]
+
+    # a refunded split invoice sends each leg back on its own rail, so the refund entry is corrected the opposite way
+    first_refund = (db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
+                    .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery())
+    day_col = func.coalesce(first_refund.c.at, Sale.created_at)
+    rq = (db.query(Sale, day_col).options(joinedload(Sale.payments)).outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
+          .filter(Sale.status == "refunded", day_col >= lo, day_col < hi)
+          .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists()))
+    if branch_id:
+        rq = rq.filter(Sale.branch_id == branch_id)
+    back: dict[date, Decimal] = {}
+    for sale, rday in rq.all():
+        if is_split(sale):
+            d_ = rday.date() if isinstance(rday, datetime) else date.fromisoformat(str(rday)[:10])
+            back[d_] = back.get(d_, ZERO) - _split_to_cash(sale)
+    entries += [_rail_move(day, "refunds", "Split-tender refunds: cash and non-cash legs", amt) for day, amt in sorted(back.items())]
+    return entries
+
+
 def journal(db: Session, first: date, last: date, branch_id: Optional[int] = None) -> list[dict]:
     """Balanced entries for the days first..last (both included), oldest first."""
     lo = datetime.combine(first, datetime.min.time())
@@ -109,6 +159,11 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
         else:
             out.append(_entry(r["day"], "refunds", f"Refunds ({r['payment_method']}) x{r['count']}",
                               [("4900", net, ZERO), ("2100", tax, ZERO), (cash, ZERO, paid - _dec(r.get("door_out"))), ("1050", ZERO, _dec(r.get("door_out"))), ("1100", ZERO, debt), ("1110", ZERO, insured), ("1200", cost, ZERO), ("5000", ZERO, cost)]))
+
+    # A split-tender sale is stored with payment_method "cash", so the sales entry above books all of it to cash.
+    # Move what the non-cash legs really brought in (net of change and wallet fee, the same helper the drawer uses)
+    # from cash to the bank and card account, on the sale day.
+    out.extend(_split_rail_entries(db, lo, hi, branch_id))
 
     rem = db.query(DeliveryRemittance).filter(DeliveryRemittance.created_at >= lo, DeliveryRemittance.created_at < hi)
     if branch_id:
