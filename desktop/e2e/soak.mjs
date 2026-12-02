@@ -451,18 +451,24 @@ async function main() {
     let errors = 0;
     let consecErrors = 0;
 
+    // Cycle phases can be narrowed for leak bisection: PHARMACORE_SOAK_PHASES=nav,sale,idle,lock
+    const phases = new Set((process.env.PHARMACORE_SOAK_PHASES || 'nav,sale,idle,lock').split(',').map((p) => p.trim()).filter(Boolean));
+    console.log(`soak phases: ${[...phases].join(', ')}`);
+
     while (Date.now() < deadline) {
       cycle += 1;
       try {
         // 2-3 page navigations
-        const pagesThisCycle = [navPages[cycle % navPages.length], navPages[(cycle + 2) % navPages.length]];
-        for (const pid of pagesThisCycle) await navigateSidebar(page, pid);
+        if (phases.has('nav')) {
+          const pagesThisCycle = [navPages[cycle % navPages.length], navPages[(cycle + 2) % navPages.length]];
+          for (const pid of pagesThisCycle) await navigateSidebar(page, pid);
+        }
         // one POS sale
-        await doPosSale(page, items[cycle % items.length]);
+        if (phases.has('sale')) await doPosSale(page, items[cycle % items.length]);
         // idle every 3rd cycle
-        if (cycle % 3 === 0) await sleep(15_000);
+        if (phases.has('idle') && cycle % 3 === 0) await sleep(15_000);
         // lock/unlock every 10th cycle
-        if (cycle % 10 === 0) {
+        if (phases.has('lock') && cycle % 10 === 0) {
           try {
             await doLockUnlock(page);
             console.log(`[cycle ${cycle}] lock/unlock ok`);

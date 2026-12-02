@@ -16,6 +16,10 @@ on:
         description: "Sampling interval in seconds"
         default: "30"
         required: true
+      phases:
+        description: "Cycle phases to run (nav,sale,idle,lock) - narrow for leak bisection"
+        default: "nav,sale,idle,lock"
+        required: true
 
 jobs:
   desktop-soak:
@@ -60,6 +64,7 @@ jobs:
           PHARMACORE_SOAK_MINUTES: ${{ inputs.minutes }}
           PHARMACORE_SOAK_SAMPLE_SEC: ${{ inputs.sample_sec }}
           PHARMACORE_SOAK_CSV: ${{ runner.temp }}/desktop-soak.csv
+          PHARMACORE_SOAK_PHASES: ${{ inputs.phases }}
         run: |
           set -o pipefail
           xvfb-run -a node e2e/soak.mjs 2>&1 | tee "$RUNNER_TEMP/desktop-soak.log"
