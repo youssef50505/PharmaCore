@@ -43,7 +43,7 @@ export function useEligiblePolicies(customerId: number | ''): EligiblePolicy[] {
   return rows;
 }
 
-export const POSInsurancePicker: React.FC<{ policies: EligiblePolicy[]; value: number | ''; onChange: (id: number | '') => void; total: number }> = ({ policies, value, onChange, total }) => {
+export const POSInsurancePicker: React.FC<{ policies: EligiblePolicy[]; value: number | ''; onChange: (id: number | '') => void; total: number; selectRef?: React.RefObject<HTMLSelectElement | null> }> = ({ policies, value, onChange, total, selectRef }) => {
   const { lang, pick, money } = useApp();
   if (policies.length === 0) return null;
   const chosen = policies.find((p) => p.id === value);
@@ -51,7 +51,7 @@ export const POSInsurancePicker: React.FC<{ policies: EligiblePolicy[]; value: n
   return (
     <div className="bg-sky-50 border border-sky-200 rounded-2xl p-3 flex flex-wrap items-center gap-3 text-xs">
       <label className="font-bold text-sky-900 flex items-center gap-2">{pick('Insurance', 'التأمين')}
-        <select value={value} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : '')} className="px-2 py-1.5 rounded-lg border border-sky-200 bg-white text-xs font-normal">
+        <select ref={selectRef} aria-label={pick('Insurance policy', 'البوليصة')} value={value} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : '')} className="px-2 py-1.5 rounded-lg border border-sky-200 bg-white text-xs font-normal">
           <option value="">{pick('No insurance', 'بدون تأمين')}</option>
           {policies.map((p) => <option key={p.id} value={p.id}>{p.label} · {p.member_no} · {formatPct(p.pct, lang)}</option>)}
         </select>
