@@ -7,7 +7,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { formatDate } from '@/shared/i18n/i18n';
 
-interface Line { date: string | null; type: 'sale' | 'return' | 'refund' | 'payment' | 'delivery_shortfall'; reference: string; description: string; debit: number; credit: number; balance: number }
+interface Line { date: string | null; type: 'sale' | 'return' | 'refund' | 'payment' | 'delivery_shortfall'; reference: string; description: string; description_ar?: string; debit: number; credit: number; balance: number }
 interface Statement { opening_balance: number; lines: Line[]; closing_balance: number; current_debt_balance: number; unreconciled: number }
 
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -108,7 +108,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
                       <td className={`${td} whitespace-nowrap`}>{l.date ? formatDate(l.date, lang) : ''}</td>
                       <td className="px-2 py-2 text-xs">{typeLabel(l.type)}</td>
                       <td className={`${td} font-mono`}>{l.reference}</td>
-                      <td className="px-2 py-2 text-xs">{l.description}</td>
+                      <td className="px-2 py-2 text-xs">{lang === 'ar' ? l.description_ar || l.description : l.description}</td>
                       <td className={td}>{l.debit ? money(l.debit) : ''}</td>
                       <td className={td}>{l.credit ? money(l.credit) : ''}</td>
                       <td className={`${td} font-bold`}>{money(l.balance)}</td>
