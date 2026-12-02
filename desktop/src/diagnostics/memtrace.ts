@@ -9,8 +9,9 @@ export function maybeStartMemoryTrace(log: (msg: string) => void): void {
   const seconds = Number(process.env.PHARMACORE_MEMTRACE_SECONDS || 300);
   contentTracing
     .startRecording({
-      included_categories: ['disabled-by-default-memory-infra'],
+      included_categories: ['memory-infra', 'disabled-by-default-memory-infra'],
       memory_dump_config: { triggers: [{ mode: 'detailed', min_time_between_dumps_ms: 10_000, type: 'periodic_interval' }] },
+      nativeHeapProfiling: { samplingInterval: 65_536 },
     } as Parameters<typeof contentTracing.startRecording>[0])
     .then(() => {
       log(`memtrace: recording ${seconds}s -> ${out}`);
