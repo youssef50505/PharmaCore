@@ -63,7 +63,7 @@ class GoLiveTests(unittest.TestCase):
         self._user("admin", "admin123")
         self._user("cashier", "a-strong-unique-pass-9")
         self.assertEqual(status(gl.check_demo_off(self.db)), "FAIL")  # demo-style account present
-        weak = gl.check_default_passwords(self.db)
+        weak = gl.check_users_on_known_defaults(self.db)
         self.assertEqual(status(weak), "FAIL")
         self.assertIn("admin", weak["detail"])
         self.assertNotIn("cashier", weak["detail"])
@@ -71,7 +71,7 @@ class GoLiveTests(unittest.TestCase):
         admin.password_hash = hash_password("Owner-pass-2026-xyz")
         self.db.delete(self.db.query(User).filter_by(username="cashier").one())
         self.db.commit()
-        self.assertEqual(status(gl.check_default_passwords(self.db)), "PASS")
+        self.assertEqual(status(gl.check_users_on_known_defaults(self.db)), "PASS")
         self.assertEqual(status(gl.check_demo_off(self.db)), "PASS")
 
     def test_3_backups(self):
