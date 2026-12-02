@@ -193,7 +193,7 @@
 | `GET /api/ledger/cash-flow?date_from=&date_to=&branch_id=` | حركة الخزنة والبنك في الفترة: سطر لكل مصدر (مبيعات، مرتجعات، دفعات موردين، مصروفات، افتتاحي)، الرصيد الافتتاحي والختامي (`opening_known=false` مع فلتر فرع) | admin |
 | `GET /api/ledger/reconciliation?as_of=` | مطابقة الدفتر مع السجلات: رصيد الموردين في الدفتر مقابل مجموع مستحقات الموردين (`receivables` للعملاء و`insurance` للشركات بنفس الشكل؛ `payables.difference`, `matches`) وهل الميزانية متوازنة | admin |
 | `GET /api/ledger/periods` | الشهور المقفولة محاسبيًا (الأحدث أول) مع أرقام الشهر وقت القفل | admin |
-| `POST /api/ledger/periods/{month}/close` | قفل شهر انتهى (`YYYY-MM`): المصروفات المؤرخة فيه تتجمد (409 `period_closed`). 409 `month_not_finished` قبل ما الشهر يخلص، و409 `period_already_closed` | admin |
+| `POST /api/ledger/periods/{month}/close` | قفل شهر انتهى (`YYYY-MM`): المصروفات المؤرخة فيه تتجمد (409 `period_closed`). 409 `month_not_finished` قبل ما الشهر يخلص، و409 `period_already_closed`، و409 `period_close_open_shift` لو في وردية لسه مفتوحة من الشهر ده أو قبله | admin |
 | `POST /api/ledger/periods/{month}/reopen` | فتح شهر مقفول، السبب مطلوب (400 `period_reopen_reason_required`)، 404 `period_not_closed`، ويتسجل في سجل المراجعة | admin |
 | `GET /api/kpi/owner` | مؤشرات المالك | admin |
 | `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة. التعديل بيقبل `If-Match` ويرجع 412 لو الفرع اتغيّر من حد تاني (`docs/concurrency-lost-updates.md`) | admin |

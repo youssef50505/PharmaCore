@@ -12,7 +12,7 @@ from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.security import log_audit
-from app.models import AccountingPeriodClose, User
+from app.models import AccountingPeriodClose, Shift, User
 from app.modules.finance import ledger
 from app.modules.finance.accounting import sale_effects, totals
 from app.shared.services import money_float
@@ -58,6 +58,21 @@ def close_month(db: Session, user: User, month: str, note: str) -> dict:
             raise ApiError(409, "month_not_finished", "This month is not over yet. Close it after its last day.")
         if db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == month).first():
             raise ApiError(409, "period_already_closed", "This month is already closed.")
+        # a shift that opened in (or before) the closing month and is still open keeps booking into it:
+        # its sales, expenses and drawer variance belong to the month being frozen. Close it first.
+        open_shift = (
+            db.query(Shift)
+            .filter(Shift.status == "open", Shift.opened_at < datetime.combine(next_first, datetime.min.time()))
+            .order_by(Shift.opened_at)
+            .first()
+        )
+        if open_shift:
+            raise ApiError(
+                409,
+                "period_close_open_shift",
+                f"وردية رقم {open_shift.id} لسه مفتوحة من {open_shift.opened_at.date().isoformat()}؛ اقفلها الأول قبل قفل الشهر. "
+                f"(Shift #{open_shift.id} is still open since {open_shift.opened_at.date().isoformat()}; close it before closing the month.)",
+            )
         row = AccountingPeriodClose(month=month, closed_by=user.id, note=(note or "")[:255], summary=json.dumps(_summary(db, first, next_first)))
         db.add(row)
         log_audit(db, "PERIOD_CLOSED", "accounting_period", month, f"closed {month}", user=user)
