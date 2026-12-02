@@ -22,6 +22,7 @@ export interface ReturnVoucherData {
   refund_method: string;
   refund_amount: number;
   debt_part?: number;
+  company_part?: number;
   reason?: string;
   items: ReturnVoucherItem[];
 }
@@ -135,10 +136,22 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
                 <span>{L('المرتجع', 'Refund')} ({methodLabel})</span>
                 <span>{money(ret.refund_amount)}</span>
               </div>
+              {(ret.company_part || 0) > 0 && (
+                <div className="flex justify-between text-sky-800">
+                  <span>{L('حصة التأمين', 'Insurer share')}</span>
+                  <span>-{money(ret.company_part || 0)}</span>
+                </div>
+              )}
               {(ret.debt_part || 0) > 0 && (
                 <div className="flex justify-between text-slate-500">
                   <span>{L('منها إلغاء مديونية', 'Of it debt cancelled')}</span>
                   <span>{money(ret.debt_part || 0)}</span>
+                </div>
+              )}
+              {((ret.company_part || 0) > 0 || (ret.debt_part || 0) > 0) && (
+                <div className="flex justify-between font-bold">
+                  <span>{L('صافي للعميل', 'Net to customer')}</span>
+                  <span>{money(ret.refund_amount - (ret.company_part || 0) - (ret.debt_part || 0))}</span>
                 </div>
               )}
               {ret.reason && (
