@@ -40,6 +40,7 @@ const bridge: DesktopBridge = {
   getLogs: (target, lines) => ipcRenderer.invoke(IPC_CHANNELS.GET_LOGS, target, lines),
   listLocalBackups: () => ipcRenderer.invoke(IPC_CHANNELS.LIST_LOCAL_BACKUPS),
   exportBackupToDisk: (filename) => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_BACKUP_TO_DISK, filename),
+  saveDiagnosticsToDisk: (json, suggestedName) => ipcRenderer.invoke(IPC_CHANNELS.SAVE_DIAGNOSTICS_TO_DISK, json, suggestedName),
   getBackupStatus: () => ipcRenderer.invoke(IPC_CHANNELS.GET_BACKUP_STATUS),
   backupNow: () => ipcRenderer.invoke(IPC_CHANNELS.BACKUP_NOW),
   runSafeUpgrade: () => ipcRenderer.invoke(IPC_CHANNELS.RUN_SAFE_UPGRADE),

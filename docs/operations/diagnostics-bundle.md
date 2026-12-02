@@ -4,6 +4,18 @@
 In the app it is the "تنزيل ملف التشخيص" button on the System Health panel (Security and backups page). Attach the file
 to a support request instead of describing the setup by hand.
 
+On the **desktop app** the same button is one-click share: the owner picks where to save the file, then the file
+manager opens with the saved bundle selected, ready to drag into WhatsApp, email or a USB stick. Nothing is uploaded
+anywhere by the app itself.
+
+## Receiving an upload (later)
+
+`POST /api/diagnostics/inbox` receives a bundle over HTTP, but only when `PHARMACORE_DIAGNOSTICS_INBOX_DIR` is set -
+otherwise it answers 404 like any unknown route and a normal install exposes nothing new. It accepts only the strict
+bundle shape (JSON object with the fixed sections, at most 5 MB), stores the file in the inbox directory and returns
+`{"ok": true}`. This is the receiver a future support deployment (or a troubleshooting laptop on the LAN) enables;
+the pharmacy app never sends anything on its own.
+
 | Section | Content |
 | --- | --- |
 | `versions` | App version, Python, OS, fastapi, starlette, pydantic, SQLAlchemy, alembic, uvicorn, psycopg2 |
