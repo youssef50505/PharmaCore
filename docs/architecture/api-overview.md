@@ -654,6 +654,8 @@
 | `backup_too_large` | The uploaded backup exceeds the 2 GB restore limit (413). |
 | `confirmation_required` | Restore needs the backup name sent back as confirmation (409). |
 | `backup_engine_mismatch` | The backup was made on a different database engine than the server runs (400). |
+| `diagnostics_invalid` | The uploaded file is not a diagnostics bundle (400). |
+| `diagnostics_too_large` | The uploaded diagnostics bundle exceeds the 5 MB limit (413). |
 | `pg_restore_missing` | pg_restore is not installed on the server (400). |
 | `muted_invalid` | Muted alert categories must be a list of known categories (422). |
 | `einvoice_invalid` | The receipt cannot be built, `detail.problems` lists why (422). |

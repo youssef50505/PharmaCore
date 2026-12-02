@@ -63,8 +63,7 @@ async def diagnostics_inbox(request: Request):
     """
     inbox = (os.getenv("PHARMACORE_DIAGNOSTICS_INBOX_DIR") or "").strip()
     if not inbox:
-        from app.core.errors import ApiError
-        raise ApiError(404, "not_found", "Not found.")
+        return Response(status_code=404)
     body = await request.body()
     from app.core.errors import ApiError
     if len(body) > INBOX_MAX_BYTES:
