@@ -56,9 +56,16 @@ export default defineConfig({
               test: /[\\/]src[\\/]shared[\\/]/,
             },
             {
+              // Recharts' internal state libraries (@reduxjs/toolkit, react-redux, redux, redux-thunk,
+              // immer, decimal.js-light, use-sync-external-store): reachable only through the lazy charts
+              // chunk, so keep them out of the always-loaded vendor chunk (~45 KB gzip off every page load).
+              name: 'charts-state',
+              test: /[\\/]node_modules[\\/](?:@reduxjs|redux|redux-thunk|react-redux|immer|decimal\.js-light|use-sync-external-store)[\\/]/,
+            },
+            {
               // Everything else from node_modules (react, router, ...) in one chunk: fewer chunks, less stream overhead (-1.2 KB gzip total).
               name: 'vendor',
-              test: /[\\/]node_modules[\\/](?!(?:recharts|d3-[^\\/]+|victory-vendor|lucide-react)[\\/])/,
+              test: /[\\/]node_modules[\\/](?!(?:recharts|d3-[^\\/]+|victory-vendor|lucide-react|@reduxjs|redux|redux-thunk|react-redux|immer|decimal\.js-light|use-sync-external-store)[\\/])/,
             },
             {
               name: 'charts',
