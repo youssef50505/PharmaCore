@@ -12,6 +12,9 @@ on:
       login_users:
         description: "Parallel workers logging in nonstop"
         default: "8"
+      search_users:
+        description: "Parallel workers running /api/medicines text search"
+        default: "6"
       seconds:
         description: "Load duration in seconds"
         default: "60"
@@ -68,7 +71,7 @@ jobs:
         run: |
           python scripts/perf_hot_paths.py --base http://127.0.0.1:8002 \
             --scan-users ${{ inputs.scan_users || '12' }} --login-users ${{ inputs.login_users || '8' }} \
-            --seconds ${{ inputs.seconds || '60' }} --meds ${{ inputs.meds || '50000' }} | tee /tmp/hot_paths.log
+            --seconds ${{ inputs.seconds || '60' }} --meds ${{ inputs.meds || '50000' }}             --search-users ${{ inputs.search_users || '6' }} | tee /tmp/hot_paths.log
       - name: Oversell probe (concurrent checkouts, limited stock)
         working-directory: backend
         env:
