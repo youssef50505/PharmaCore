@@ -43,16 +43,24 @@ export function releaseNotesToText(notes: unknown): string | undefined {
       .filter(Boolean)
       .join('\n\n');
   }
-  const text = raw
+  // Entities are decoded BEFORE tags are stripped, with &amp; decoded LAST so '&amp;lt;'
+  // stays the literal text '&lt;' and can never double-unescape into '<'. Decoding first
+  // also means encoded tags ('&lt;script&gt;') are stripped, not turned into live markup.
+  let text = raw
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|li|h[1-6])>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .replace(/&amp;/g, '&');
+  // Strip repeatedly until nothing changes so nested fragments ('<<script>...>') cannot
+  // re-form a tag after one removal pass.
+  let previous: string;
+  do {
+    previous = text;
+    text = text.replace(/<[^>]*>/g, '');
+  } while (text !== previous);
+  text = text.replace(/\n{3,}/g, '\n\n').trim();
   return text ? text.slice(0, 4000) : undefined;
 }
 

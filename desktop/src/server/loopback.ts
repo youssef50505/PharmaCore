@@ -336,10 +336,10 @@ export class LoopbackServer {
 
     const rel = decodedPathname === '/' ? 'index.html' : decodedPathname.replace(/^\/+/, '');
     const candidate = path.resolve(this.frontendRoot, rel);
-    const insideRoot =
-      candidate === this.frontendRoot || candidate.startsWith(this.frontendRoot + path.sep);
-
-    if (!insideRoot) {
+    // Containment via path.relative: any escape shows up as a leading '..' (or an
+    // absolute path on another drive), and the request is refused before any fs call.
+    const relativeToRoot = path.relative(this.frontendRoot, candidate);
+    if (relativeToRoot === '..' || relativeToRoot.startsWith('..' + path.sep) || path.isAbsolute(relativeToRoot)) {
       res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Forbidden');
       return;
@@ -347,7 +347,7 @@ export class LoopbackServer {
 
     let filePath = candidate;
     let isFallbackIndex = false;
-    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    if (!fs.existsSync(candidate) || fs.statSync(candidate).isDirectory()) {
       filePath = path.join(this.frontendRoot, 'index.html');
       isFallbackIndex = true;
     }
