@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { printPage } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
@@ -37,6 +37,29 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   const [copies, setCopies] = useState(1);
   const [openingDrawer, setOpeningDrawer] = useState(false);
   const receiptRef = useRef<HTMLDivElement>(null);
+  const printRef = useRef<HTMLButtonElement>(null);
+
+  // Keyboard-first checkout: the sale completes with F9, so the receipt must also be
+  // drivable without a mouse - Enter prints (unless a button already has focus, which
+  // clicks natively), Escape closes. Focus starts on the print button.
+  const triggerPrintRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    printRef.current?.focus();
+  }, [sale?.id]);
+  useEffect(() => {
+    if (!sale) return;
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === 'Enter' && (e.target as HTMLElement)?.tagName !== 'BUTTON') {
+        e.preventDefault();
+        triggerPrintRef.current();
+      }
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [sale, onClose]);
 
   if (!sale) return null;
 
@@ -94,6 +117,8 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
     printPage(lang);
   };
 
+  triggerPrintRef.current = () => void triggerPrint();
+
   const handleOpenDrawer = async () => {
     const bridge = getDesktopBridge();
     if (!bridge || openingDrawer) return;
@@ -114,7 +139,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={L('إيصال البيع', 'Sale receipt')}>
       <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-bold text-slate-900">{L('إيصال البيع', 'Sales Receipt')}</h3>
@@ -253,7 +278,9 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           </label>
           <button
             type="button"
+            ref={printRef}
             onClick={triggerPrint}
+            title={L('طباعة (Enter)', 'Print (Enter)')}
             className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Printer className="w-4 h-4" />

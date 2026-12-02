@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Printer } from 'lucide-react';
 import { printPage } from '@/shared/lib/print';
 import { useApp } from '@/shared/state/AppContext';
@@ -43,6 +43,13 @@ export interface ReturnVoucherModalProps {
 
 export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, shop, onClose }) => {
   const { lang, pick, money, notify } = useApp();
+  // Esc closes, like the return-entry modal, so a keyboard-only cashier is never stuck
+  useEffect(() => {
+    if (!ret) return;
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [ret, onClose]);
   const [printing, setPrinting] = useState(false);
   const voucherRef = useRef<HTMLDivElement>(null);
 

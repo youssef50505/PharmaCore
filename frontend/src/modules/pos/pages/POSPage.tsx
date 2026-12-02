@@ -558,9 +558,17 @@ export const POSPage: React.FC = () => {
     setSearch('');
     setTimeout(() => { const el = document.querySelector('[data-first-qty]') as HTMLInputElement | null; el?.focus(); el?.select(); }, 60);
   };
-  const pickMedicine = (med: MedicineItem) => {
+  const pickMedicine = (med: MedicineItem, viaScan = false) => {
     addToCart(med, insertAt);
     const newPos = insertAt;
+    if (viaScan) {
+      // Rapid scanner loop: keep the search dialog open, cleared, with focus in the input.
+      // Closing it here would drop focus onto the new row's qty cell, and the next scan's
+      // digits would corrupt that quantity instead of adding the next medicine.
+      setInsertAt(null);
+      setSearch('');
+      return;
+    }
     closeSearch();
     if (newPos !== null) setSelRow(newPos);
   };
@@ -596,7 +604,7 @@ export const POSPage: React.FC = () => {
           (gs1.isGs1 && (m.barcode === gs1.ean13 || m.barcode === gs1.gtin))
       );
       if (exact) {
-        pickMedicine(exact);
+        pickMedicine(exact, true);
         return;
       }
       // A scanned barcode must never fall back to a fuzzy substring match: scanners can drop a
@@ -728,7 +736,12 @@ export const POSPage: React.FC = () => {
   const keyRef = useRef<((e: KeyboardEvent) => void) | undefined>(undefined);
   keyRef.current = (e: KeyboardEvent) => {
     if (tab !== 'register' || receiptSale) return;
-    if (searchOpen) { if (e.key === 'Escape') closeSearch(); return; }
+    if (searchOpen) {
+      if (e.key === 'Escape') { closeSearch(); return; }
+      // F-keys (F4 paid, F9 complete, ...) keep working while the search is open:
+      // a scanner-only cashier finishes the sale without reaching for Esc first.
+      if (!/^F\d{1,2}$/.test(e.key)) return;
+    }
     const tag = (e.target as HTMLElement)?.tagName;
     const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
     // match the physical key, not the character the layout types: on an Arabic

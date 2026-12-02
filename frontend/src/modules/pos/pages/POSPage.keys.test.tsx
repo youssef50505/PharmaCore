@@ -186,6 +186,29 @@ describe('POS barcode-first scanning', () => {
     await typeEnter('augmentin');
     await screen.findByLabelText(/أوجمنتين ١ جم - الشرائط/);
   });
+
+  it('back-to-back scans add two lines; the second scan never lands in the first row qty cell', async () => {
+    await renderPOS();
+    fireEvent.keyDown(window, { key: '/' });
+    const input = await screen.findByPlaceholderText(/امسح الباركود/);
+    fireEvent.change(input, { target: { value: '123' } }); // MED's barcode
+    fireEvent.keyDown(input, { key: 'Enter' });
+    // the scanner loop keeps the search open, cleared, for the next scan
+    const again = await screen.findByPlaceholderText(/امسح الباركود/);
+    expect(again).toHaveValue('');
+    fireEvent.change(again, { target: { value: '62210012345678' } }); // MED2's barcode
+    fireEvent.keyDown(again, { key: 'Enter' });
+    // both lines added, and the first row's qty is still 1 strip (not barcode digits)
+    const qty = (await screen.findByLabelText(/إيبوبروفين ٤٠٠ مجم - الشرائط/)) as HTMLInputElement;
+    expect(qty.value).toBe('1');
+    await screen.findByLabelText(/أوجمنتين ١ جم - الشرائط/);
+  });
+
+  it('picking from the list (not scanning) still closes the search into the qty cell', async () => {
+    await typeEnter('augmentin');
+    const qty = (await screen.findByLabelText(/أوجمنتين ١ جم - الشرائط/)) as HTMLInputElement;
+    await waitFor(() => expect(qty).toHaveFocus());
+  });
 });
 
 describe('POS draft restore refreshes stale prices', () => {
