@@ -309,11 +309,6 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     cash_sales = sum((D(s.total_amount) for s in till_sales if s.payment_method == "cash" and not is_split(s)), Decimal("0"))
     cash_sales += sum((credit_down_payment(s) for s in till_sales), Decimal("0"))
     cash_sales += sum((split_cash_in(s) for s in till_sales if is_split(s)), Decimal("0"))
-    # change handed back in cash on a single-tender card/instapay/wallet overpay: no cash leg brought it in,
-    # but it left the drawer. A cash sale's change is already netted (total counted, not the tender), and a
-    # split sale subtracts change inside split_cash_in.
-    cash_sales -= sum((D(s.change_amount or 0) for s in till_sales
-                       if not is_split(s) and s.payment_method in ("card", "instapay", "wallet")), Decimal("0"))
 
     # cash handed back for refunds during this shift (the sale itself may belong to an earlier shift)
     refund_rows = (

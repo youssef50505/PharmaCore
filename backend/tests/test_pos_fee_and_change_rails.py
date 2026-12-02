@@ -67,25 +67,16 @@ class ChangeAndFeeRails(unittest.TestCase):
     def price_of(self, qty=1):
         return self.sale(amount_paid=100000, items=[{"medicine_id": type(self).med_id, "quantity": qty}])["total_amount"]
 
-    def test_card_overpay_change_comes_off_expected_cash(self):
+    def test_non_cash_overtender_leaves_drawer_and_ledger_in_agreement(self):
+        # the ledger books a card/instapay/wallet sale at the bill on the bank rail and nothing on cash,
+        # so the drawer must not move either: no cash leg ever entered it
         total = self.price_of()
-        before_fig = self.figures()["expected_cash"]
-        before_close = self.closing_cash()
-        j = self.sale(payment_method="card", amount_paid=round(total + 50, 2))
-        self.assertAlmostEqual(j["change_amount"], 50.0, places=2)
-        # the drawer received no cash and handed back 50: expected cash drops by the change
-        self.assertAlmostEqual(self.figures()["expected_cash"] - before_fig, -50.0, places=2)
-        self.assertAlmostEqual(self.closing_cash() - before_close, -50.0, places=2)
-
-    def test_instapay_and_wallet_overpay_change_counted_too(self):
-        total = self.price_of()
-        for method in ("instapay", "wallet"):
-            before = self.figures()["expected_cash"]
-            extra = 25 if method == "instapay" else 25 + 1  # wallet tenders the fee on top
-            j = self.sale(payment_method=method, amount_paid=round(total + extra, 2))
-            change = j["change_amount"]
-            self.assertGreater(change, 0)
-            self.assertAlmostEqual(self.figures()["expected_cash"] - before, -change, places=2)
+        for method, extra in (("card", 50), ("instapay", 25), ("wallet", 26)):
+            before_fig = self.figures()["expected_cash"]
+            before_close = self.closing_cash()
+            self.sale(payment_method=method, amount_paid=round(total + extra, 2))
+            self.assertAlmostEqual(self.figures()["expected_cash"] - before_fig, 0.0, places=2)
+            self.assertAlmostEqual(self.closing_cash() - before_close, 0.0, places=2)
 
     def test_exact_card_payment_has_no_change_and_no_drift(self):
         total = self.price_of()
