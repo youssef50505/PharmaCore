@@ -21,7 +21,7 @@ from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
 from app.modules.pos.shift_read_model import (
     person_name as _name, shift_figures as _figures,
-    credit_down_payment, credit_return_cash_parts, is_split, refund_cash_out, split_cash_in,
+    credit_down_payment, credit_return_cash_parts, is_split, refund_cash_out, split_cash_in, split_method_amounts,
 )
 from app.core import clock
 
@@ -45,15 +45,9 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     by_method: dict[str, Decimal] = {}
     for s in sales:
         if is_split(s):
-            # each tender leg on its own rail; the wallet fee stays out, as for single-tender wallet sales
-            fee_left = D(s.wallet_fee or 0)
-            for p in s.payments:
-                amt = D(p.amount)
-                if p.method == "wallet" and fee_left > 0:
-                    take = min(amt, fee_left)
-                    amt -= take
-                    fee_left -= take
-                by_method[p.method] = by_method.get(p.method, Decimal("0")) + amt
+            # each tender leg on its own rail (wallet fee and change handed back left out)
+            for method, amt in split_method_amounts(s).items():
+                by_method[method] = by_method.get(method, Decimal("0")) + amt
         else:
             by_method[s.payment_method] = by_method.get(s.payment_method, Decimal("0")) + D(s.total_amount)
     gross = sum(by_method.values(), Decimal("0"))
@@ -79,8 +73,6 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
                         for r in returns_rows if r.refund_method == "cash"), Decimal("0"))
     refunds_cash += sum(credit_return_cash_parts(db, returns_rows).values(), Decimal("0"))
     cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
-    # by_method cash legs of split sales include the change that went back out of the drawer; take the net instead
-    cash_sales += sum((split_cash_in(s) - sum((D(p.amount) for p in s.payments if p.method == "cash"), Decimal("0")) for s in sales if is_split(s)), Decimal("0"))
     # a pay-at-the-door delivery is not cash at the till; the driver's handover is what reaches a drawer
     cash_sales -= sum((D(s.total_amount) for s in sales if s.cash_at_door and not is_split(s)), Decimal("0"))
 
