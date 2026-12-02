@@ -73,7 +73,9 @@ export const ContactsImportDialog: React.FC<{
       const res = await applyContactsImport(kind, file, report.file_sha256, label);
       setApplied(res);
       setConfirming(false);
-      onApplied();
+      // stay open on the done state (run id + counts) until the user closes;
+      // onApplied (list refresh + close) fires from handleClose below.
+      // Reversal: restore the single `onApplied();` call here and drop the applied branch in handleClose.
     } catch (e: any) {
       // the file changed or a row was taken: the preview is no longer true, start over
       setConfirming(false);
@@ -84,6 +86,12 @@ export const ContactsImportDialog: React.FC<{
     }
   });
 
+  const handleClose = () => {
+    if (busy !== null) return;
+    if (applied) onApplied();
+    else onClose();
+  };
+
   const counts = report?.counts ?? {};
   const createCount = counts.create ?? 0;
   const existingCount = counts.existing ?? 0;
@@ -91,7 +99,7 @@ export const ContactsImportDialog: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" data-testid="contacts-import-dialog">
-      <DialogBox onClose={() => busy === null && onClose()} labelledBy="contacts-import-title"
+      <DialogBox onClose={handleClose} labelledBy="contacts-import-title"
                  className="bg-white rounded-3xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -101,7 +109,7 @@ export const ContactsImportDialog: React.FC<{
                     'انقل قايمتك من إكسل أو النظام القديم. بتراجع كل صف قبل ما يتحفظ أي حاجة؛ والصفوف الموجودة بتتساب زي ما هي.')}
             </p>
           </div>
-          <button onClick={() => busy === null && onClose()} aria-label={pick('Close', 'إغلاق')}
+          <button onClick={handleClose} aria-label={pick('Close', 'إغلاق')}
                   className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer">
             <X className="w-4 h-4 text-slate-500" />
           </button>
