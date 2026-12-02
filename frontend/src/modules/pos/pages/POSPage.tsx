@@ -18,7 +18,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { matchesSearch, normalizeSearch } from '@/shared/lib/searchText';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
-import { sameBarcode } from '@/shared/lib/barcodeCheck';
+import { sameBarcode, unwrapInternalQr } from '@/shared/lib/barcodeCheck';
 import { MedicineItem, SaleRecord } from '@/shared/types';
 import { ReturnInvoice } from '@/modules/pos/components/ReturnInvoice';
 import { POSSalesHistoryTable } from '@/modules/pos/components/POSSalesHistoryTable';
@@ -608,7 +608,8 @@ export const POSPage: React.FC = () => {
       closeSearch();
     } else if (e.key === 'Enter' && search.trim()) {
       e.preventDefault();
-      const gs1 = parseGs1Barcode(search);
+      const scanned = unwrapInternalQr(search);
+      const gs1 = parseGs1Barcode(scanned);
       if (gs1.isGs1 && gs1.isExpired) {
         notify(
           L(
@@ -619,10 +620,10 @@ export const POSPage: React.FC = () => {
         );
         return;
       }
-      const qNorm = normalizeSearch(search);
+      const qNorm = normalizeSearch(scanned);
       const exact = medicines.find(
         (m) =>
-          m.barcode === search.trim() ||
+          m.barcode === scanned.trim() ||
           normalizeSearch(m.barcode) === qNorm ||
           sameBarcode(m.barcode, qNorm) ||
           (gs1.isGs1 && (m.barcode === gs1.ean13 || m.barcode === gs1.gtin))
@@ -633,7 +634,7 @@ export const POSPage: React.FC = () => {
       }
       // A scanned barcode must never fall back to a fuzzy substring match: scanners can drop a
       // digit and a substring of another medicine's barcode would silently add the WRONG item.
-      const looksBarcode = gs1.isGs1 || /^\d{6,}$/.test(qNorm.replace(/\s+/g, ''));
+      const looksBarcode = gs1.isGs1 || scanned !== search || /^\d{6,}$/.test(qNorm.replace(/\s+/g, ''));
       if (looksBarcode) {
         notify(L('الباركود ده مش مسجل عندك', 'Barcode not registered'), 'error');
         return;
