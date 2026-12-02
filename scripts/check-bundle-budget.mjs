@@ -20,7 +20,9 @@ const CHUNK_MAX_KB = 130;
 // with the page-13..17 batches and ~10 frontend PRs still in flight; entry (110) and chunk (130) caps are
 // unchanged so load-time protection does not move. Paired with a slimming pass (font subsetting first);
 // if it lands >10 KB the total cap ratchets back down.
-const TOTAL_MAX_KB = 465;
+// Total raised 465 -> 480 KB on 2026-12-02 (owner decision, option 1): unblocks frontend PRs hitting
+// the 465 wall during the sprint. Entry (110) and chunk (130) caps unchanged.
+const TOTAL_MAX_KB = 480;
 
 const assets = join(dirname(fileURLToPath(import.meta.url)), '..', 'frontend', 'dist', 'assets');
 const files = readdirSync(assets).filter((f) => f.endsWith('.js'));

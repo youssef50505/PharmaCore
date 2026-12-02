@@ -188,6 +188,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             raise ApiError(400, "collect_at_door_not_delivery", "Cash collected at the door only applies to a delivery order.")
         if payload.payment_method != "cash" or payload.payments:
             raise ApiError(400, "collect_at_door_needs_cash", "A delivery order paid at the door is cash only; send no payment legs.")
+    if collect_at_door and payload.insurance_policy_id:
+        # the door ledger model assumes the driver holds the full total; an insurer's share is never in his hands
+        raise ApiError(400, "insurance_not_at_door", "An insured sale cannot be collected at the door.")
     if payload.payment_method == "credit" and not payload.customer_id:
         # an unpaid credit sale is booked as the customer's debt; with no customer the money is simply lost
         raise ApiError(400, "credit_needs_customer", "A credit sale needs a registered customer.")
