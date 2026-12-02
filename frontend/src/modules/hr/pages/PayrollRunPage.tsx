@@ -4,6 +4,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { PayslipButton } from '@/modules/hr/components/PayslipButton';
 
 interface Emp { user_id: number; name_en: string; name_ar: string; net_pay: number; paid: boolean; paid_amount: number | null; paid_at: string | null }
 interface Run { month: string; employees: Emp[]; total_net: number; total_paid: number; unpaid_count: number; unpaid_total: number; no_pay_count?: number; no_pay_employees?: { user_id: number; name_en: string; name_ar: string; net_pay: number }[] }
@@ -79,6 +80,7 @@ export const PayrollRunPage: React.FC = () => {
           className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50">
           {pick('Pay unpaid employees', 'صرف المتبقي')}
         </button>
+        {data && <PayslipButton month={month} />}
       </div>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={5} label={pick('Loading payroll', 'جاري تحميل المرتبات')} /> : notLocked ? (
         <p className="text-sm text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-4">
@@ -102,13 +104,14 @@ export const PayrollRunPage: React.FC = () => {
           )}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
             <table className="w-full">
-              <thead className="bg-slate-50"><tr><th className={th}>{pick('Employee', 'الموظف')}</th><th className={th}>{pick('Net pay', 'صافي المرتب')}</th><th className={th}>{pick('Status', 'الحالة')}</th></tr></thead>
+              <thead className="bg-slate-50"><tr><th className={th}>{pick('Employee', 'الموظف')}</th><th className={th}>{pick('Net pay', 'صافي المرتب')}</th><th className={th}>{pick('Status', 'الحالة')}</th><th className={th}>{pick('Payslip', 'قسيمة المرتب')}</th></tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {data.employees.map((e) => (
                   <tr key={e.user_id}>
                     <td className="px-4 py-2.5 text-xs font-medium">{pick(e.name_en, e.name_ar)}</td>
                     <td className={td}>{money(e.net_pay)}</td>
                     <td className="px-4 py-2.5 text-xs">{e.paid ? pick('Paid', 'اتدفع') : e.net_pay > 0 ? pick('Unpaid', 'لم يُدفع') : pick('Nothing due', 'مفيش مستحقات')}</td>
+                    <td className="px-4 py-2.5 text-xs"><PayslipButton month={month} userId={e.user_id} /></td>
                   </tr>
                 ))}
               </tbody>
