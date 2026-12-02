@@ -26,6 +26,82 @@ def pct(values, p):
     return s[min(len(s) - 1, int(len(s) * p / 100))] if s else 0.0
 
 
+def oversell(args, headers) -> int:
+    """Race N terminals buying the same boxes of one medicine; then audit the stock ledger.
+
+    Proves on live PostgreSQL what SQLite cannot: the FOR UPDATE batch row locks refuse
+    oversell. A run is correct when (a) no request 5xx'd, (b) at most stock//boxes sales
+    succeeded, and (c) the stock delta equals exactly the boxes the successful sales took.
+    perf_seed gives every medicine 1 strip x 10 tablets per box, so one box is 10 tablets.
+    """
+    per_box_tablets = 10
+    want_tablets = args.oversell_boxes * per_box_tablets
+
+    def lookup(c):
+        r = c.get(f"/api/medicines/barcode/{args.barcode}", params={"branch_id": 1})
+        r.raise_for_status()
+        return r.json()
+
+    results = {"ok": 0, "refused": 0, "bad": 0}
+    codes = defaultdict(int)
+    lock = threading.Lock()
+
+    def buyer(i):
+        body = {"branch_id": 1, "payment_method": "cash", "amount_paid": 100000,
+                "items": [{"medicine_id": args.medicine_id, "quantity": args.oversell_boxes}]}
+        with httpx.Client(base_url=args.base, timeout=60, headers=headers) as c:
+            try:
+                r = c.post("/api/sales", json=body)
+                with lock:
+                    codes[r.status_code] += 1
+                    if r.status_code == 200:
+                        results["ok"] += 1
+                    elif r.status_code == 400:
+                        results["refused"] += 1
+                    else:
+                        results["bad"] += 1
+            except Exception:
+                with lock:
+                    codes[999] += 1
+                    results["bad"] += 1
+
+    with httpx.Client(base_url=args.base, timeout=30, headers=headers) as c:
+        c.post("/api/shifts/open", headers=headers, json={"branch_id": 1, "opening_cash": 0})  # already open: fine
+        med = lookup(c)
+        args.medicine_id = med["id"]
+        before = med.get("available_tablets") or 0
+    threads = [threading.Thread(target=buyer, args=(i,)) for i in range(args.oversell_terminals)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    with httpx.Client(base_url=args.base, timeout=30, headers=headers) as c:
+        after = lookup(c).get("available_tablets") or 0
+
+    sold_tablets = before - after
+    expected_sold = results["ok"] * want_tablets
+    max_ok = args.stock // args.oversell_boxes
+    print(f"oversell probe: {args.oversell_terminals} terminals x {args.oversell_boxes} boxes against {args.stock} boxes in stock")
+    print(f"  stock before {before} tablets, after {after} tablets, delta {sold_tablets}")
+    print(f"  sales succeeded {results['ok']} (max possible {max_ok}), refused {results['refused']}, 5xx/errors {results['bad']}")
+    print(f"  status codes: {dict(sorted(codes.items()))}")
+    problems = []
+    if results["bad"]:
+        problems.append(f"{results['bad']} requests 5xx'd or errored")
+    if results["ok"] > max_ok:
+        problems.append(f"OVERSELL: {results['ok']} sales succeeded against stock for {max_ok}")
+    if after < 0:
+        problems.append(f"stock went negative: {after}")
+    if sold_tablets != expected_sold:
+        problems.append(f"ledger mismatch: stock delta {sold_tablets} != successful sales {expected_sold}")
+    if problems:
+        for p in problems:
+            print("  DEFECT:", p)
+        return 1
+    print("  exact-stock accounting holds: every box a sale took is gone from the shelf, no more, no less")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="http://127.0.0.1:8000")
@@ -37,12 +113,21 @@ def main():
     ap.add_argument("--password", default="admin123")
     ap.add_argument("--barcode-p95-ms", type=float, default=500)
     ap.add_argument("--login-p95-ms", type=float, default=3000)
+    # Concurrent-checkout oversell probe: --oversell-terminals N terminals race to buy
+    # --oversell-boxes boxes of --medicine-id whose stock was set to --stock boxes.
+    ap.add_argument("--barcode", default="", help="barcode of the oversell-probe medicine (stock reset by the caller)")
+    ap.add_argument("--oversell-terminals", type=int, default=0)
+    ap.add_argument("--oversell-boxes", type=int, default=2)
+    ap.add_argument("--stock", type=int, default=25, help="boxes the medicine was stocked to before the run")
     args = ap.parse_args()
 
     with httpx.Client(base_url=args.base, timeout=30) as c:
         r = c.post("/api/auth/login", json={"username": args.username, "password": args.password})
         r.raise_for_status()
         headers = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    if args.oversell_terminals:
+        return oversell(args, headers)
 
     lat, errs, codes = defaultdict(list), defaultdict(int), defaultdict(lambda: defaultdict(int))
     lock = threading.Lock()
