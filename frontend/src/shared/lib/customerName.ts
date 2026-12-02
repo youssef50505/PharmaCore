@@ -1,15 +1,9 @@
-/** Name to print for a sale's customer. `customer_name` is the registered English name (or a typed walk-in name);
- *  in Arabic show the registered Arabic name, but never replace a name the cashier typed by hand. */
-export function customerDisplayName(
-  s: { customer_name?: string; customer_name_en?: string; customer_name_ar?: string },
-  lang: string,
-): string {
-  const typed = s.customer_name || '';
-  if (lang === 'ar' && s.customer_name_ar && (!typed || typed === s.customer_name_en)) return s.customer_name_ar;
-  return typed || (lang === 'ar' ? s.customer_name_ar : s.customer_name_en) || s.customer_name_en || s.customer_name_ar || '';
-}
+/** Customer name for the UI language. `typed` is the sale's customer_name: the registered English name or a
+ *  walk-in name the cashier typed, which must never be replaced. Arabic UI shows the registered Arabic name. */
+export const nameFor = (lang: string, en = '', ar = '', typed = ''): string =>
+  lang === 'ar' && ar && (!typed || typed === en) ? ar : typed || (lang === 'ar' ? ar || en : en || ar);
 
-/** Name of a customer record (list cards, modals): the Arabic name in the Arabic UI when one is stored. */
-export function customerRecordName(c: { name_en?: string; name_ar?: string }, lang: string): string {
-  return (lang === 'ar' ? c.name_ar || c.name_en : c.name_en || c.name_ar) || '';
-}
+export const customerDisplayName = (s: { customer_name?: string; customer_name_en?: string; customer_name_ar?: string }, lang: string): string =>
+  nameFor(lang, s.customer_name_en, s.customer_name_ar, s.customer_name);
+
+export const customerRecordName = (c: { name_en?: string; name_ar?: string }, lang: string): string => nameFor(lang, c.name_en, c.name_ar);
