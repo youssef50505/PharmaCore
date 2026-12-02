@@ -37,6 +37,31 @@ describe('estimateShare', () => {
   });
 });
 
+describe('keyboard-first access', () => {
+  it('the policy select carries an accessible label and takes focus through selectRef (Alt+I target)', () => {
+    const ref = React.createRef<HTMLSelectElement>();
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, USER));
+      return Promise.resolve(json(200, []));
+    }));
+    render(
+      <AppProvider>
+        <POSInsurancePicker
+          policies={[{ id: 1, label: 'MedLife', pct: 80, limit: null, member_no: 'M1' }]}
+          value={''}
+          onChange={() => {}}
+          total={200}
+          selectRef={ref}
+        />
+      </AppProvider>,
+    );
+    const select = screen.getByRole('combobox', { name: 'Insurance policy' });
+    expect(select).toBeInTheDocument();
+    (ref.current as HTMLSelectElement | null)?.focus();
+    expect(document.activeElement).toBe(select);
+  });
+});
+
 describe('POSInsurancePicker', () => {
   beforeEach(() => { localStorage.clear(); localStorage.setItem('pharmacore_token', 'tok'); localStorage.setItem('pharmacore_lang', 'en'); });
   it('offers only active, in-date policies and shows the estimated split', async () => {

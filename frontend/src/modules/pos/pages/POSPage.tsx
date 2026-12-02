@@ -137,6 +137,12 @@ export const POSPage: React.FC = () => {
     }
   });
   const [showHeld, setShowHeld] = useState(false);
+  // Keyboard-first held list: F7 opens the panel straight into the first row,
+  // arrows move between rows, Enter resumes, Del removes, Esc closes back to the toggle.
+  const [heldSel, setHeldSel] = useState(0);
+  const heldToggleRef = useRef<HTMLButtonElement>(null);
+  const heldPanelRef = useRef<HTMLDivElement>(null);
+  const insuranceSelRef = useRef<HTMLSelectElement>(null);
   const [altMedicineId, setAltMedicineId] = useState<number | null>(null);
   const [altReplaceLid, setAltReplaceLid] = useState<string | null>(null);
   const [clinicalAlerts, setClinicalAlerts] = useState<ClinicalAlert[]>([]);
@@ -340,6 +346,22 @@ export const POSPage: React.FC = () => {
   useEffect(() => {
     localStorage.setItem('pharmacore_held_carts', JSON.stringify(held));
   }, [held]);
+
+  // Opening the held list drops focus on the first row so F7 -> Enter resumes without a
+  // mouse; after a Del the focus moves to the next row, or onto the panel itself when the
+  // list just emptied, so Escape can still close it.
+  useEffect(() => {
+    if (!showHeld) return;
+    const btns = heldPanelRef.current?.querySelectorAll<HTMLButtonElement>('[data-held-resume]');
+    if (btns && btns.length > 0) {
+      const next = Math.min(heldSel, btns.length - 1);
+      setHeldSel(next);
+      if (!heldPanelRef.current?.contains(document.activeElement)) btns[next]?.focus();
+    } else if (heldPanelRef.current && !heldPanelRef.current.contains(document.activeElement)) {
+      heldPanelRef.current.focus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showHeld, held]);
 
   const overStock = (l: CartLine) => lineTabs(l) > poolFor(l.medicine);
 
@@ -763,6 +785,7 @@ export const POSPage: React.FC = () => {
     else if (e.key === 'F4') { e.preventDefault(); paidRef.current?.focus(); paidRef.current?.select(); }
     else if (e.key === 'F6') { e.preventDefault(); holdCart(); }
     else if (e.key === 'F7') { e.preventDefault(); setShowHeld((s) => !s); }
+    else if (altLetter('KeyI', 'i')) { e.preventDefault(); insuranceSelRef.current?.focus(); }
     else if (e.key === 'F8') { e.preventDefault(); resetDraft(); }
     else if (e.key === 'F9' || (e.ctrlKey && e.key === 'Enter')) { e.preventDefault(); handleCompleteSale(); }
     else if (e.key === 'F1') { e.preventDefault(); setPaymentMethod('cash'); }
@@ -816,7 +839,7 @@ export const POSPage: React.FC = () => {
             <ClipboardList className="w-4 h-4 text-teal-700" />
             {L('سجل النواقص', 'Shortages')}
           </button>
-          <button onClick={() => setShowHeld((s) => !s)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold cursor-pointer">
+          <button ref={heldToggleRef} onClick={() => setShowHeld((s) => !s)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold cursor-pointer">
             <PlayCircle className="w-4 h-4" />
             {L('فواتير معلّقة', 'Held')} ({N(held.length)}) F7
           </button>
@@ -888,6 +911,8 @@ export const POSPage: React.FC = () => {
             ['Alt+W', 'إغلاق الفاتورة', 'Close invoice'],
             ['F6', 'تعليق الفاتورة', 'Hold'],
             ['F7', 'الفواتير المعلّقة', 'Held list'],
+            ['↑↓ Enter Del Esc', 'جوّه المعلّقة', 'Inside held list'],
+            ['Alt+I', 'التأمين', 'Insurance'],
             ['F8', 'تفريغ', 'Clear'],
             ['F9 / Ctrl+Enter', 'إتمام البيع', 'Complete sale'],
             ['Enter', 'الخانة التالية', 'Next cell'],
@@ -899,19 +924,44 @@ export const POSPage: React.FC = () => {
       )}
 
       {showHeld && (
-        <div className="rounded-2xl bg-white border border-amber-200 p-3 space-y-2">
+        <div
+          ref={heldPanelRef}
+          role="group"
+          aria-label={L('الفواتير المعلّقة', 'Held invoices')}
+          data-testid="held-panel"
+          tabIndex={-1}
+          className="rounded-2xl bg-white border border-amber-200 p-3 space-y-2"
+          onKeyDown={(e) => {
+            // stopPropagation keeps the window-level POS keys (Del removes a cart line,
+            // arrows move cells) from firing while the cashier is in the held list
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setShowHeld(false); heldToggleRef.current?.focus(); }
+            else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault(); e.stopPropagation();
+              const btns = heldPanelRef.current?.querySelectorAll<HTMLButtonElement>('[data-held-resume]');
+              if (btns && btns.length > 0) {
+                const next = Math.max(0, Math.min(heldSel + (e.key === 'ArrowDown' ? 1 : -1), btns.length - 1));
+                setHeldSel(next);
+                btns[next]?.focus();
+              }
+            } else if (e.key === 'Delete') {
+              e.preventDefault(); e.stopPropagation();
+              const target = held[heldSel];
+              if (target) setHeld((x) => x.filter((y) => y.id !== target.id));
+            }
+          }}
+        >
           {held.length === 0 ? (
             <div className="text-xs text-slate-400">{L('مفيش فواتير معلّقة', 'No held invoices')}</div>
           ) : (
-            held.map((h) => (
+            held.map((h, idx) => (
               <div key={h.id} className="flex items-center justify-between gap-2 text-xs p-2 rounded-xl bg-amber-50">
                 <span>
                   {formatDate(h.at, lang, true)} • {N(h.cart.reduce((s, l) => s + lineCount(l), 0))} {L('عبوة', 'items')} •{' '}
                   {h.cart.map((l) => pick(l.medicine.name_en, l.medicine.name_ar)).slice(0, 3).join('، ')}
                 </span>
                 <span className="flex gap-1.5">
-                  <button onClick={() => resumeCart(h)} className="px-2.5 py-1 rounded-lg bg-teal-700 text-white font-bold cursor-pointer">{L('استكمال', 'Resume')}</button>
-                  <button onClick={() => setHeld((x) => x.filter((y) => y.id !== h.id))} className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-rose-600 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                  <button data-held-resume={h.id} onFocus={() => setHeldSel(idx)} onClick={() => resumeCart(h)} className="px-2.5 py-1 rounded-lg bg-teal-700 text-white font-bold cursor-pointer">{L('استكمال', 'Resume')}</button>
+                  <button aria-label={L('حذف المعلّقة', 'Delete held invoice')} onClick={() => setHeld((x) => x.filter((y) => y.id !== h.id))} className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-rose-600 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
                 </span>
               </div>
             ))
@@ -1099,7 +1149,7 @@ export const POSPage: React.FC = () => {
 
           <POSControlledCapture cart={cart} rx={rx} setRx={setRx} />
 
-          <POSInsurancePicker policies={eligiblePolicies} value={policyId} onChange={setPolicyId} total={policyTotal} />
+          <POSInsurancePicker policies={eligiblePolicies} value={policyId} onChange={setPolicyId} total={policyTotal} selectRef={insuranceSelRef} />
 
           {/* Totals and payment */}
           <POSTotalsPanel
