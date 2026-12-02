@@ -180,6 +180,11 @@ export const CustomersPage: React.FC = () => {
                     {lang === 'ar' ? 'مديونية:' : 'Debt:'} <bdi dir="ltr">{money(c.debt_balance)}</bdi>
                   </div>
                 )}
+                {c.credit_limit != null && (
+                  <div className="text-slate-500 whitespace-nowrap">
+                    {lang === 'ar' ? 'حد الائتمان:' : 'Limit:'} <bdi dir="ltr">{money(c.credit_limit)}</bdi>
+                  </div>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
               <button

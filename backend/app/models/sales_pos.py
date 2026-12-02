@@ -49,6 +49,7 @@ class Customer(Base):
     notes = Column(Text, default="")
     loyalty_points = Column(Integer, default=0)
     debt_balance = Column(Money, default=0.0)
+    credit_limit = Column(Money, nullable=True)  # NULL = unlimited credit (the default: nothing changes)
     next_refill_date = Column(Date, nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=local_now)

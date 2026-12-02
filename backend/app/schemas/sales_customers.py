@@ -75,6 +75,7 @@ class CustomerUpdate(_Base):
     chronic_conditions: Optional[str] = Field(default=None, max_length=255)
     notes: Optional[str] = None
     debt_balance: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    credit_limit: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # null clears the limit (owner only)
     next_refill_date: Optional[date] = None
 
 
