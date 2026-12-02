@@ -6,6 +6,7 @@ import { formatNum } from '@/shared/i18n/i18n';
 export interface ClinicalAlert {
   severity: 'critical' | 'warning' | 'info';
   code: string;
+  rule_id?: string;
   title_ar: string;
   title_en: string;
   detail_ar: string;

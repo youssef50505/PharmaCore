@@ -633,6 +633,18 @@ export const POSPage: React.FC = () => {
           driver_id: orderType === 'delivery' && driverId ? driverId : null,
         }),
       });
+      if (clinicalAlerts.length) {
+        // the pharmacist saw clinical alerts and sold through them: log that for the audit trail.
+        // Fire-and-forget - logging must never hold up the till.
+        void apiRequest('/api/clinical/acknowledge', {
+          method: 'POST',
+          body: JSON.stringify({
+            sale_id: sale.id,
+            customer_id: customerId ? Number(customerId) : null,
+            alerts: clinicalAlerts.map((a) => ({ code: a.code, rule_id: a.rule_id ?? '', severity: a.severity, medicine_ids: a.medicine_ids })),
+          }),
+        }).catch(() => {});
+      }
       setRx({});
       setPolicyId('');
       setCheckoutKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
