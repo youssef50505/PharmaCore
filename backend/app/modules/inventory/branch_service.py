@@ -233,17 +233,14 @@ def create_stock_transfer(db: Session, current_user: User, payload: StockTransfe
 
         for batch, take_qty in allocs:
             atomic_deduct_batch(db, batch.id, take_qty)
-            dest_batch = (
-                db.query(MedicineBatch)
-                .filter(
-                    MedicineBatch.medicine_id == payload.medicine_id,
-                    MedicineBatch.branch_id == payload.to_branch_id,
-                    MedicineBatch.batch_number == batch.batch_number,
-                    MedicineBatch.expiry_date == batch.expiry_date,
-                    MedicineBatch.status == "active",  # never pour stock into a disposed, returned or expired batch
-                )
-                .first()
+            same_lot = (
+                MedicineBatch.medicine_id == payload.medicine_id,
+                MedicineBatch.branch_id == payload.to_branch_id,
+                MedicineBatch.batch_number == batch.batch_number,
+                MedicineBatch.expiry_date == batch.expiry_date,
+                MedicineBatch.status == "active",  # never pour stock into a disposed, returned or expired batch
             )
+            dest_batch = db.query(MedicineBatch).filter(*same_lot).first()
             if dest_batch:
                 # add in SQL, not on the object: a sale or receipt at the destination committed between this
                 # transaction's read and its write would otherwise be overwritten with an absolute number
@@ -263,7 +260,15 @@ def create_stock_transfer(db: Session, current_user: User, payload: StockTransfe
                     status="active",
                 )
                 db.add(dest_batch)
-                db.flush()
+                try:
+                    with db.begin_nested():  # savepoint: losing this race must not sink the whole transfer
+                        db.flush()
+                except IntegrityError:
+                    # another worker poured the same lot first (the unique active-lot index fired): pour into that row.
+                    # The block means their transaction committed, so the row is visible to a fresh read now.
+                    db.expunge(dest_batch)  # the pending insert stays queued otherwise and re-fails at commit
+                    dest_batch = db.query(MedicineBatch).filter(*same_lot).one()
+                    db.execute(update(MedicineBatch).where(MedicineBatch.id == dest_batch.id).values(quantity=MedicineBatch.quantity + take_qty))
 
             db.add(
                 StockMovement(
