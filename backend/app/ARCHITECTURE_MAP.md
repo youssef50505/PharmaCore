@@ -31,7 +31,7 @@ backend/app/
     finance/      api/{finance_api,einvoice_api}.py + {accounting,einvoice*,finance_service}.py
     hr/           api/{users,attendance,attendance_report,session_hours_router,leaves,advances,rota}.py + {advance_service,attendance_service,attendance_report_service,rota_service,session_hours,payslip}.py
     analytics/    api/{dashboard_api,reports,report_extras,owner_kpi}.py + {dashboard_service,reports_service,report_export}.py
-    platform/     api/{settings_api,notifications,audit,backup_api,system_status_router,data_export_router}.py + {settings_rules,alerts,backups,diagnostics,pg_restore_errors,system_status,data_export,integrity,go_live,safe_upgrade,seed}.py
+    platform/     api/{settings_api,notifications,audit,backup_api,system_status_router,data_export_router}.py + {settings_rules,alerts,backups,diagnostics,pg_restore_errors,system_status,data_export,integrity,go_live,safe_upgrade,seed,licensing}.py
 ```
 
 ## Layers inside a module (routers are thin)
