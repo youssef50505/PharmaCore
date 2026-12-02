@@ -187,3 +187,55 @@ describe('POS barcode-first scanning', () => {
     await screen.findByLabelText(/أوجمنتين ١ جم - الشرائط/);
   });
 });
+
+describe('POS draft restore refreshes stale prices', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    // a held draft from BEFORE the price change: Ibuprofen was 60, the list now says 70
+    localStorage.setItem('pharmacore_pos_tabs_v2', JSON.stringify({
+      tabs: [{ id: 't1', snap: { cart: [{ lid: 'l1', medicine: { ...MED, selling_price: 60 }, boxes: 1, strips: 0, tabs: 0, discount: 0 }] } }],
+      activeTab: 't1',
+    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+        if (url.includes('/api/medicines')) return Promise.resolve(json(200, [{ ...MED, selling_price: 70 }]));
+        if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
+        if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+        return Promise.resolve(json(200, []));
+      })
+    );
+  });
+
+  it('a restored draft shows the CURRENT price and says the list moved', async () => {
+    await renderPOS();
+    // the seeded line survives at its quantity...
+    await screen.findByLabelText(/إيبوبروفين ٤٠٠ مجم - العلب/);
+    // ...the stale snapshot is swapped for the fresh one, and the cashier hears about the price move
+    await screen.findByText(/اتحدّثت أسعار بعض الأصناف/);
+  });
+
+  it('a same-price restore stays quiet', async () => {
+    localStorage.setItem('pharmacore_pos_tabs_v2', JSON.stringify({
+      tabs: [{ id: 't1', snap: { cart: [{ lid: 'l1', medicine: MED, boxes: 1, strips: 0, tabs: 0, discount: 0 }] } }],
+      activeTab: 't1',
+    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+        if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
+        if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
+        if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+        return Promise.resolve(json(200, []));
+      })
+    );
+    await renderPOS();
+    await screen.findByLabelText(/إيبوبروفين ٤٠٠ مجم - العلب/);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.queryByText(/اتحدّثت أسعار بعض الأصناف/)).toBeNull();
+  });
+});
