@@ -69,6 +69,20 @@ async def _eta_worker():
             logger.exception("ETA outbox tick failed")  # never kills the loop
 
 
+HOUSEKEEPING_SECONDS = env_int("PHARMACORE_HOUSEKEEPING_SECONDS", 3600, minimum=0)
+
+
+async def _housekeeping():
+    """Hourly retention: drops notifications older than 90 days so the table cannot grow for years."""
+    from app.modules.platform.alerts import prune_old_notifications
+    while True:
+        await asyncio.sleep(HOUSEKEEPING_SECONDS)
+        try:
+            await run_in_threadpool(prune_old_notifications)
+        except Exception:
+            logger.exception("housekeeping tick failed")  # never kills the loop
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     problems = blocking_config_errors(
@@ -114,13 +128,14 @@ async def lifespan(app: FastAPI):
     scheduler = asyncio.create_task(_backup_scheduler())  # self-gating: PostgreSQL needs pg_dump installed
     sweeper = asyncio.create_task(_session_sweeper()) if SESSION_SWEEP_SECONDS > 0 else None
     eta_worker = asyncio.create_task(_eta_worker()) if ETA_WORKER_SECONDS > 0 else None
+    housekeeper = asyncio.create_task(_housekeeping()) if HOUSEKEEPING_SECONDS > 0 else None
     try:
         yield
     finally:
         # Graceful shutdown: stop the background loops, wait for them to actually finish (a backup
         # tick running in a worker thread is not abandoned half way by the cancel), then release
         # every pooled database connection.
-        background = [t for t in (scheduler, sweeper, eta_worker) if t]
+        background = [t for t in (scheduler, sweeper, eta_worker, housekeeper) if t]
         for task in background:
             task.cancel()
         if background:
