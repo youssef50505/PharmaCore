@@ -6,10 +6,42 @@ SQLite is never touched.
 """
 from sqlalchemy import text
 
+from app.shared.search import _AR_MAP
+
 TRGM_COLUMNS = {
     "medicines": ["name_en", "name_ar", "brand_name", "active_ingredient", "barcode"],
     "customers": ["name_en", "name_ar", "phone", "address"],
 }
+
+# Columns searched through the Arabic fold chain (shared/search.py fold_arabic_column). Plain trgm
+# indexes cannot serve those conditions because the chain is an expression, so each gets a functional
+# index on the exact same expression, built here from the same _AR_MAP so the two can never drift.
+FOLD_COLUMNS = {
+    "medicines": ["name_ar", "brand_name"],
+}
+
+
+def _fold_sql(column: str) -> str:
+    expr = f"coalesce({column}, '')"
+    for src, dst in _AR_MAP.items():
+        expr = f"replace({expr}, '{src}', '{dst}')"
+    return expr
+
+
+def fold_index_name(table: str, column: str) -> str:
+    return f"ix_{table}_{column}_fold_trgm"
+
+
+def create_fold_statements():
+    return [
+        f"CREATE INDEX IF NOT EXISTS {fold_index_name(t, c)} ON {t} USING gin (({_fold_sql(c)}) gin_trgm_ops)"
+        for t, cols in FOLD_COLUMNS.items()
+        for c in cols
+    ]
+
+
+def drop_fold_statements():
+    return [f"DROP INDEX IF EXISTS {fold_index_name(t, c)}" for t, cols in FOLD_COLUMNS.items() for c in cols]
 
 
 def index_name(table: str, column: str) -> str:
@@ -42,4 +74,10 @@ def ensure_extension(connection) -> None:
 def create_all(connection) -> None:
     ensure_extension(connection)
     for stmt in create_statements():
+        connection.exec_driver_sql(stmt)
+
+
+def create_fold_all(connection) -> None:
+    ensure_extension(connection)
+    for stmt in create_fold_statements():
         connection.exec_driver_sql(stmt)
