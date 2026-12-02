@@ -48,6 +48,14 @@ def _revisions(engine):
     return (row[0] if row else None), head
 
 
+def schema_is_behind(engine) -> bool:
+    """True when columns are missing or the stored Alembic revision differs from head (same test as the start-up guard)."""
+    if missing_columns(engine):
+        return True
+    current, head = _revisions(engine)
+    return current is not None and current != head
+
+
 def assert_schema_current() -> None:
     """Check the application's own database. Raise SchemaOutOfDate when columns are missing or the Alembic revision differs from head."""
     from app.core.database import engine
