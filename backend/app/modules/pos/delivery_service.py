@@ -239,7 +239,7 @@ def remit(db: Session, sale_id: int, amount: Decimal, note: str, current_user: U
             raise ApiError(400, "delivery_no_cash_due", "This order's money was taken at the register; there is nothing to hand over.")
         if sale.delivery_status != "delivered":
             raise ApiError(409, "delivery_not_delivered", "The driver hands the cash over after the delivery is marked delivered.")
-        drawer = open_shift_for(db, sale.branch_id, current_user)  # cash goes into a drawer, so one has to be open
+        drawer = open_shift_for(db, sale.branch_id, current_user, lock=True)  # cash goes into a drawer; the row lock serializes against shift close, like a sale
         collected = D(sale.delivery_collected or 0)
         already = remitted_total(db, sale)
         remaining = max(Decimal("0"), collected - already)
