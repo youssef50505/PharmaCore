@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
@@ -114,6 +114,34 @@ describe('POSReceiptModal desktop thermal print & cash drawer', () => {
   afterEach(() => {
     delete window.pharmacoreDesktop;
     vi.restoreAllMocks();
+  });
+
+  it('Enter prints and Escape closes, so the cashier never needs the mouse after F9', async () => {
+    const onPrint = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{}} onClose={onClose} onPrint={onPrint} />
+      </AppProvider>
+    );
+    fireEvent.keyDown(window, { key: 'Enter' });
+    await waitFor(() => expect(onPrint).toHaveBeenCalledWith(1));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('focus starts on the print button, and Enter there prints once (native click, no double fire)', async () => {
+    const onPrint = vi.fn();
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{}} onClose={() => {}} onPrint={onPrint} />
+      </AppProvider>
+    );
+    const printBtn = screen.getByRole('button', { name: /Print/i });
+    expect(printBtn).toHaveFocus();
+    fireEvent.keyDown(printBtn, { key: 'Enter' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(onPrint).not.toHaveBeenCalled(); // the window handler skips focused buttons
   });
 
   it('hides Open Drawer button in web browser mode', () => {

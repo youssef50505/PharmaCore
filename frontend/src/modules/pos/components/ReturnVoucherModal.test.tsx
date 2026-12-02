@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { ReturnVoucherModal, ReturnVoucherData } from '@/modules/pos/components/ReturnVoucherModal';
@@ -98,6 +98,17 @@ describe('ReturnVoucherModal', () => {
     expect(screen.getByText('إيصال مرتجع')).toBeInTheDocument();
     expect(screen.getByText(/توقيع العميل/)).toBeInTheDocument();
     expect(screen.getByText('بنادول إكسترا')).toBeInTheDocument();
+  });
+
+  it('Escape closes the voucher, like the return-entry modal', () => {
+    const onClose = vi.fn();
+    render(
+      <AppProvider>
+        <ReturnVoucherModal ret={RET} shop={{}} onClose={onClose} />
+      </AppProvider>
+    );
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('silent-prints thermally at 58mm and opens the drawer for a cash refund', async () => {
