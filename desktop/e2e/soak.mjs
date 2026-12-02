@@ -100,6 +100,13 @@ const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 async function navigateSidebar(page, pageId) {
   const meta = PAGE_BY_ID[pageId];
+  // Leak-bisect mode: full document reload per navigation instead of SPA swap.
+  // If renderer memory stops growing in this mode, retention happens across SPA
+  // mount/unmount (detached trees), not in rendering itself.
+  if (process.env.PHARMACORE_SOAK_NAV_MODE === 'reload') {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('aside nav').first().waitFor({ state: 'visible', timeout: 30000 });
+  }
   const nav = page.locator('aside nav');
   const labelPattern = new RegExp(`^(${escapeRegex(meta.ar)}|${escapeRegex(meta.en)})(\\s*[0-9٠-٩]+)?$`);
   const btn = nav.locator('button').filter({ hasText: labelPattern }).first();
@@ -459,6 +466,14 @@ async function main() {
     // Cycle phases can be narrowed for leak bisection: PHARMACORE_SOAK_PHASES=nav,sale,idle,lock
     const phases = new Set((process.env.PHARMACORE_SOAK_PHASES || 'nav,sale,idle,lock').split(',').map((p) => p.trim()).filter(Boolean));
     console.log(`soak phases: ${[...phases].join(', ')}`);
+
+    // Leak-bisect knob: kill every CSS animation/transition before cycling.
+    // If growth stops with this on, running animations/transitions are the retainer.
+    if (process.env.PHARMACORE_SOAK_DISABLE_ANIM === '1') {
+      await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;animation:none!important;-webkit-transition:none!important;-webkit-animation:none!important}' });
+      console.log('animations/transitions disabled (PHARMACORE_SOAK_DISABLE_ANIM=1)');
+    }
+    console.log(`nav mode: ${process.env.PHARMACORE_SOAK_NAV_MODE || 'spa'}`);
 
     while (Date.now() < deadline) {
       cycle += 1;

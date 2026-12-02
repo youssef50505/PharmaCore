@@ -28,6 +28,14 @@ on:
         description: "Record memory-infra trace to artifact (1/0)"
         default: "0"
         required: true
+      disable_anim:
+        description: "Disable all CSS animations/transitions before cycling (1/0) - leak bisection"
+        default: "0"
+        required: true
+      nav_mode:
+        description: "spa (default) or reload (full document reload per navigation) - leak bisection"
+        default: "spa"
+        required: true
 
 jobs:
   desktop-soak:
@@ -75,6 +83,8 @@ jobs:
           PHARMACORE_SOAK_PHASES: ${{ inputs.phases }}
           PHARMACORE_SOAK_NAV_PAGES: ${{ inputs.nav_pages }}
           PHARMACORE_SOAK_MEMTRACE: ${{ inputs.memtrace }}
+          PHARMACORE_SOAK_DISABLE_ANIM: ${{ inputs.disable_anim }}
+          PHARMACORE_SOAK_NAV_MODE: ${{ inputs.nav_mode }}
         run: |
           set -o pipefail
           xvfb-run -a node e2e/soak.mjs 2>&1 | tee "$RUNNER_TEMP/desktop-soak.log"
