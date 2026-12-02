@@ -356,6 +356,56 @@ function linSlope(values) {
   return den === 0 ? 0 : num / den;
 }
 
+
+// ---- shared trend reporting (both drivers) -----------------------------------------------------
+
+// A leak rises ~linearly; a bounded cache fills fast then flattens. Split the run into
+// thirds and compare the mean of each third: flag only when the final third is still
+// growing at a similar pace to the middle third (no plateau in sight).
+function fmtMetric(samples, name, pick, unit) {
+  const vals = samples.map(pick);
+  if (vals.length < 6) return `${name}: not enough samples`;
+  const first = vals.slice(0, 5).reduce((a, b) => a + b, 0) / 5;
+  const last = vals.slice(-5).reduce((a, b) => a + b, 0) / 5;
+  const slope = linSlope(vals);
+  const slopePerMin = slope * (60_000 / SAMPLE_MS);
+  const growth = last - first;
+  const thirdLen = Math.floor(vals.length / 3);
+  const thirdMean = (slice) => slice.reduce((a, b) => a + b, 0) / slice.length;
+  const m1 = thirdMean(vals.slice(0, thirdLen));
+  const m2 = thirdMean(vals.slice(thirdLen, thirdLen * 2));
+  const m3 = thirdMean(vals.slice(thirdLen * 2));
+  const dMid = m2 - m1;
+  const dEnd = m3 - m2;
+  const grew = growth > 0 && slopePerMin > 0 && (growth / Math.max(first, 1)) > 0.2;
+  const stillRising = vals.length >= 12 && dEnd > 0.6 * Math.max(dMid, 0) && (dEnd / Math.max(m3, 1)) > 0.02;
+  const flag = grew
+    ? (stillRising
+        ? `  <-- GROWTH (thirds +${dMid.toFixed(1)}${unit} then +${dEnd.toFixed(1)}${unit})`
+        : `  (decelerating: thirds +${dMid.toFixed(1)}${unit} then +${dEnd.toFixed(1)}${unit})`)
+    : '';
+  return `${name.padEnd(18)} first5=${first.toFixed(1)}${unit} last5=${last.toFixed(1)}${unit} delta=${growth.toFixed(1)}${unit} slope=${slopePerMin.toFixed(2)}${unit}/min${flag}`;
+}
+
+function printTrends(samples, finalP) {
+  console.log('\n=== SOAK TRENDS ===');
+  console.log(fmtMetric(samples, 'main RSS', (s) => s.mainMb, 'MB'));
+  console.log(fmtMetric(samples, 'renderer RSS', (s) => s.rendererMb, 'MB'));
+  console.log(fmtMetric(samples, 'renderer anon', (s) => s.rendAnonMb, 'MB'));
+  console.log(fmtMetric(samples, 'renderer shmem', (s) => s.rendShmemMb, 'MB'));
+  console.log(fmtMetric(samples, 'renderer file', (s) => s.rendFileMb, 'MB'));
+  console.log(fmtMetric(samples, 'gpu RSS', (s) => s.gpuMb, 'MB'));
+  console.log(fmtMetric(samples, 'sidecar RSS', (s) => s.sidecarMb, 'MB'));
+  console.log(fmtMetric(samples, 'main fds', (s) => s.mainFd, ''));
+  console.log(fmtMetric(samples, 'sidecar fds', (s) => s.sidecarFd, ''));
+  console.log(fmtMetric(samples, 'JS heap used', (s) => s.heapUsedMb, 'MB'));
+  console.log(fmtMetric(samples, 'DOM nodes', (s) => s.nodes, ''));
+  console.log(fmtMetric(samples, 'JS listeners', (s) => s.listeners, ''));
+  console.log(fmtMetric(samples, 'documents', (s) => s.documents, ''));
+  console.log(`final snapshot: main=${finalP.mainKb / 1024 | 0}MB renderer=${finalP.rendererKb / 1024 | 0}MB sidecar=${finalP.sidecarKb / 1024 | 0}MB`);
+  console.log(`CSV: ${CSV_PATH}`);
+}
+
 async function main() {
   console.log(`PharmaCore Electron soak: ${SOAK_MINUTES} min, sampling every ${SAMPLE_MS / 1000}s -> ${CSV_PATH}`);
   const _electron = loadPlaywrightElectron();
@@ -525,58 +575,151 @@ async function main() {
   // Final sample after the last cycle
   const finalP = sampleProcesses(mainPid);
   console.log(`soak complete: ${cycle} cycles in ${Math.round((Date.now() - startedAt) / 1000)}s`);
-
-  // Trend analysis: slope per sample interval + first/last 5-sample averages
-  const metric = (name, pick, unit) => {
-    const vals = samples.map(pick);
-    if (vals.length < 6) return `${name}: not enough samples`;
-    const first = vals.slice(0, 5).reduce((a, b) => a + b, 0) / 5;
-    const last = vals.slice(-5).reduce((a, b) => a + b, 0) / 5;
-    const slope = linSlope(vals);
-    const slopePerMin = slope * (60_000 / SAMPLE_MS);
-    const growth = last - first;
-    // A leak rises ~linearly; a bounded cache fills fast then flattens. Split the run into
-    // thirds and compare the mean of each third: flag only when the final third is still
-    // growing at a similar pace to the middle third (no plateau in sight).
-    const thirdLen = Math.floor(vals.length / 3);
-    const thirdMean = (slice) => slice.reduce((a, b) => a + b, 0) / slice.length;
-    const m1 = thirdMean(vals.slice(0, thirdLen));
-    const m2 = thirdMean(vals.slice(thirdLen, thirdLen * 2));
-    const m3 = thirdMean(vals.slice(thirdLen * 2));
-    const dMid = m2 - m1;
-    const dEnd = m3 - m2;
-    const grew = growth > 0 && slopePerMin > 0 && (growth / Math.max(first, 1)) > 0.2;
-    const stillRising = vals.length >= 12 && dEnd > 0.6 * Math.max(dMid, 0) && (dEnd / Math.max(m3, 1)) > 0.02;
-    const flag = grew
-      ? (stillRising
-          ? `  <-- GROWTH (thirds +${dMid.toFixed(1)}${unit} then +${dEnd.toFixed(1)}${unit})`
-          : `  (decelerating: thirds +${dMid.toFixed(1)}${unit} then +${dEnd.toFixed(1)}${unit})`)
-      : '';
-    return `${name.padEnd(18)} first5=${first.toFixed(1)}${unit} last5=${last.toFixed(1)}${unit} delta=${growth.toFixed(1)}${unit} slope=${slopePerMin.toFixed(2)}${unit}/min${flag}`;
-  };
-
-  console.log('\n=== SOAK TRENDS ===');
-  console.log(metric('main RSS', (s) => s.mainMb, 'MB'));
-  console.log(metric('renderer RSS', (s) => s.rendererMb, 'MB'));
-  console.log(metric('renderer anon', (s) => s.rendAnonMb, 'MB'));
-  console.log(metric('renderer shmem', (s) => s.rendShmemMb, 'MB'));
-  console.log(metric('renderer file', (s) => s.rendFileMb, 'MB'));
-  console.log(metric('gpu RSS', (s) => s.gpuMb, 'MB'));
-  console.log(metric('sidecar RSS', (s) => s.sidecarMb, 'MB'));
-  console.log(metric('main fds', (s) => s.mainFd, ''));
-  console.log(metric('sidecar fds', (s) => s.sidecarFd, ''));
-  console.log(metric('JS heap used', (s) => s.heapUsedMb, 'MB'));
-  console.log(metric('DOM nodes', (s) => s.nodes, ''));
-  console.log(metric('JS listeners', (s) => s.listeners, ''));
-  console.log(metric('documents', (s) => s.documents, ''));
-  console.log(`final snapshot: main=${finalP.mainKb / 1024 | 0}MB renderer=${finalP.rendererKb / 1024 | 0}MB sidecar=${finalP.sidecarKb / 1024 | 0}MB`);
-  console.log(`CSV: ${CSV_PATH}`);
+  printTrends(samples, finalP);
 
   await electronApp.close().catch(() => {});
   process.exit(0);
 }
 
-main().catch((err) => {
+// ---- no-CDP stdin-driven soak ------------------------------------------------------------------
+// Leak-bisection driver: launches Electron directly, attaches CDP ONLY to log in, detaches,
+// then cycles pages through the app's own pharmacore:navigate channel via stdin lines written
+// to the main process. With zero inspector sessions attached during cycling, any remaining
+// renderer growth is app-side; if growth vanishes, the leak was CDP pinning, not the app.
+
+async function waitForDebugPort(port, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/version`);
+      if (res.ok) return;
+    } catch { /* not up yet */ }
+    await sleep(500);
+  }
+  throw new Error(`debug port ${port} did not come up`);
+}
+
+function loadPlaywrightModule() {
+  const candidates = [
+    () => require('playwright-core'),
+    () => require('playwright'),
+    () => require(path.join(REPO_ROOT, 'frontend', 'node_modules', 'playwright-core')),
+    () => require(path.join(REPO_ROOT, 'frontend', 'node_modules', 'playwright')),
+  ];
+  for (const load of candidates) {
+    try { const mod = load(); if (mod && mod.chromium) return mod; } catch { /* try next */ }
+  }
+  throw new Error('playwright not found');
+}
+
+async function runStdinSoak() {
+  const { spawn } = await import('node:child_process');
+  console.log(`PharmaCore Electron soak [stdin nav driver, no CDP during cycling]: ${SOAK_MINUTES} min, sampling every ${SAMPLE_MS / 1000}s -> ${CSV_PATH}`);
+  const electronBinary = resolveElectronBinary();
+  const pythonExecutable = resolvePythonExecutable();
+  const sidecarPort = await allocateFreePort();
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pharmacore-soak-'));
+  const tempUserData = path.join(tmpRoot, 'userdata');
+  fs.mkdirSync(path.join(tmpRoot, 'appdata'), { recursive: true });
+  fs.mkdirSync(path.join(tempUserData, 'data'), { recursive: true });
+  fs.writeFileSync(
+    path.join(tempUserData, 'desktop-config.json'),
+    JSON.stringify({ mode: 'local', localPort: sidecarPort }, null, 2),
+    'utf-8'
+  );
+
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  env.APPDATA = path.join(tmpRoot, 'appdata');
+  env.LOCALAPPDATA = path.join(tmpRoot, 'localappdata');
+  env.PHARMACORE_DATA_DIR = path.join(tempUserData, 'data');
+  env.PHARMACORE_DEMO_DATA = '1';
+  env.PHARMACORE_PYTHON = pythonExecutable;
+  env.PHARMACORE_SOAK_STDIN_NAV = '1';
+
+  const debugPort = 9333;
+  const child = spawn(
+    electronBinary,
+    [DESKTOP_DIR, `--user-data-dir=${tempUserData}`, `--remote-debugging-port=${debugPort}`, ...(process.env.PHARMACORE_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [])],
+    { cwd: DESKTOP_DIR, env, stdio: ['pipe', 'inherit', 'inherit'] }
+  );
+  const mainPid = child.pid;
+  console.log(`launched: electron main pid=${mainPid} (debug port ${debugPort} for setup only)`);
+
+  try {
+    await waitForDebugPort(debugPort, 60000);
+    const { chromium } = loadPlaywrightModule();
+    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
+    let page = null;
+    const pageDeadline = Date.now() + 30000;
+    while (!page && Date.now() < pageDeadline) {
+      page = browser.contexts()[0]?.pages()[0] || null;
+      if (!page) await sleep(500);
+    }
+    if (!page) throw new Error('no app page target on debug port');
+    await page.locator('#login-username').waitFor({ state: 'visible', timeout: 60000 });
+    await page.locator('#login-username').fill('admin');
+    await page.locator('#login-password').fill('admin123');
+    await page.locator('button[type="submit"]').first().click();
+    await page.locator('aside nav').waitFor({ state: 'visible', timeout: 30000 });
+    console.log('logged in (temporary CDP setup session)');
+    await browser.close();
+    console.log('CDP detached: cycling with zero inspector sessions attached');
+
+    const navPages = (process.env.PHARMACORE_SOAK_NAV_PAGES || 'dashboard,medicines,inventory,reports,settings').split(',').map((p) => p.trim()).filter(Boolean);
+    fs.writeFileSync(CSV_PATH, 'elapsed_s,cycle,main_mb,renderer_mb,gpu_mb,sidecar_mb,main_fd,sidecar_fd,js_heap_used_mb,js_heap_total_mb,nodes,js_listeners,documents,rend_anon_mb,rend_shmem_mb,rend_file_mb\n');
+
+    const startedAt = Date.now();
+    let cycle = 0;
+    const samples = [];
+    const sampler = setInterval(() => {
+      try {
+        const p = sampleProcesses(mainPid);
+        const row = {
+          t: Math.round((Date.now() - startedAt) / 1000),
+          cycle,
+          mainMb: p.mainKb / 1024, rendererMb: p.rendererKb / 1024, gpuMb: p.gpuKb / 1024, sidecarMb: p.sidecarKb / 1024,
+          rendAnonMb: (p.rendAnonKb || 0) / 1024, rendShmemMb: (p.rendShmemKb || 0) / 1024, rendFileMb: (p.rendFileKb || 0) / 1024,
+          mainFd: p.mainFd, sidecarFd: p.sidecarFd,
+          heapUsedMb: 0, heapTotalMb: 0, nodes: 0, listeners: 0, documents: 0,
+        };
+        samples.push(row);
+        fs.appendFileSync(CSV_PATH, `${row.t},${row.cycle},${row.mainMb.toFixed(1)},${row.rendererMb.toFixed(1)},${row.gpuMb.toFixed(1)},${row.sidecarMb.toFixed(1)},${row.mainFd},${row.sidecarFd},0,0,0,0,0,${row.rendAnonMb.toFixed(1)},${row.rendShmemMb.toFixed(1)},${row.rendFileMb.toFixed(1)}\n`);
+        console.log(`[sample] t=${row.t}s cyc=${row.cycle} main=${row.mainMb.toFixed(0)}MB rend=${row.rendererMb.toFixed(0)}MB gpu=${row.gpuMb.toFixed(0)}MB side=${row.sidecarMb.toFixed(0)}MB fd=${row.mainFd}/${row.sidecarFd}`);
+      } catch (err) {
+        console.log(`[sample-error] ${String(err).slice(0, 160)}`);
+      }
+    }, SAMPLE_MS);
+
+    const deadline = startedAt + SOAK_MINUTES * 60_000;
+    try {
+      while (Date.now() < deadline) {
+        cycle += 1;
+        const pagesThisCycle = [navPages[cycle % navPages.length], navPages[(cycle + 2) % navPages.length]];
+        for (const pid of pagesThisCycle) {
+          child.stdin.write(`nav ${pid}\n`);
+          await sleep(900 * SCALE);
+        }
+        if (cycle % 5 === 0) console.log(`[cycle ${cycle}] done, t=${Math.round((Date.now() - startedAt) / 1000)}s`);
+      }
+    } finally {
+      clearInterval(sampler);
+    }
+
+    const finalP = sampleProcesses(mainPid);
+    console.log(`soak complete: ${cycle} cycles in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+    printTrends(samples, finalP);
+  } finally {
+    child.kill('SIGTERM');
+  }
+  process.exit(0);
+}
+
+const NAV_DRIVER = process.env.PHARMACORE_SOAK_NAV_DRIVER || 'playwright';
+console.log(`nav driver: ${NAV_DRIVER}`);
+const boot = NAV_DRIVER === 'stdin' ? runStdinSoak : main;
+boot().catch((err) => {
   console.error(`SOAK FAILED: ${err?.stack || err}`);
   process.exit(1);
 });
