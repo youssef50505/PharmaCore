@@ -10,6 +10,7 @@ const res = (s: number, b: unknown) => new Response(JSON.stringify(b), { status:
 const HEAD = { id: 4, medicine_id: 3, medicine_name_en: 'Panadol', medicine_name_ar: 'بنادول', batch_number: 'LOT9', reason: 'Supplier notice', status: 'open', close_action: null, units_quarantined: 12, created_at: '2026-11-30T10:00:00', closed_at: null };
 const DETAIL = { ...HEAD, batches: [{ batch_id: 1, branch_id: 1, branch_name_en: 'Maadi', branch_name_ar: 'المعادي', quantity_at_recall: 12, quantity_now: 12, batch_status: 'recalled' }], sold_from_lot: [{ sale_id: 7, invoice_number: 'INV-7', status: 'completed', sold_at: '2026-11-29T09:00:00', quantity: 2, unit: 'box', customer_name: 'Mona', customer_phone: '0100' }] };
 
+const LOOKUP = { medicine_name_en: 'Panadol', medicine_name_ar: 'بنادول', recall: { id: 4, status: 'open', reason: 'Supplier notice', created_at: '2026-11-30T10:00:00' }, batches: [{ batch_id: 1, branch_name_en: 'Maadi', branch_name_ar: 'المعادي', quantity: 12, loose_units: 3, status: 'recalled' }] };
 const CLOSED = { ...HEAD, id: 5, status: 'closed', close_action: 'keep', closed_at: '2026-11-30T18:00:00' };
 const CLOSED_DETAIL = { ...DETAIL, id: 5, status: 'closed', close_action: 'keep', closed_at: '2026-11-30T18:00:00' };
 
@@ -19,6 +20,7 @@ function stub(list: any[] = [HEAD], detail: any = DETAIL, failRecalls = false) {
     calls.push({ url, init });
     if (url.includes('/api/auth/me')) return Promise.resolve(res(200, user));
     if (/\/api\/recalls\/\d+\/close/.test(url)) return Promise.resolve(res(200, { ...detail, status: 'closed' }));
+    if (url.includes('/api/recalls/lookup')) return Promise.resolve(res(200, LOOKUP));
     if (/\/api\/recalls\/\d+/.test(url)) return Promise.resolve(res(200, detail));
     if (url.includes('/api/recalls') && init?.method === 'POST') return Promise.resolve(res(200, HEAD));
     if (url.includes('/api/recalls')) return failRecalls ? Promise.reject(new Error('down')) : Promise.resolve(res(200, list));
@@ -45,6 +47,19 @@ describe('RecallsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Release back to sale' }));
     await waitFor(() => expect(calls.some((x) => x.url.includes('/close'))).toBe(true));
     expect(JSON.parse(calls.find((x) => x.url.includes('/close'))!.init.body)).toEqual({ action: 'release' });
+  });
+
+  it('checks a pack by barcode and lot and shows the recall verdict', async () => {
+    const calls = stub();
+    expect(await screen.findByText('LOT9')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Barcode'), '٦٢٢١٠٣');
+    await userEvent.type(screen.getByLabelText('Lot'), 'LOT9');
+    await userEvent.click(screen.getByRole('button', { name: 'Check a pack' }));
+    expect(await screen.findByText(/Under an OPEN recall: Supplier notice/)).toBeInTheDocument();
+    expect(screen.getByText(/batch\(es\) in your branch/)).toBeInTheDocument();
+    const c = calls.find((x) => x.url.includes('/api/recalls/lookup'))!;
+    expect(c.url).toContain('barcode=%D9%A6'); // Arabic-Indic digits go out encoded; the backend normalizes them
+    expect(c.url).toContain('batch_number=LOT9');
   });
 
   it('shows an Open badge on open recalls and Released/Kept badges on closed ones', async () => {
