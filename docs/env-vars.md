@@ -7,6 +7,7 @@
 | `DATABASE_URL` | SQLite في `backend/data/pharmacore.db` | رابط قاعدة البيانات. للإنتاج: `postgresql://user:password@host:5432/pharmacore`. |
 | `PHARMACORE_DATA_DIR` | `backend/data` | مسار حفظ قاعدة البيانات وملف `.secret_key` (يستخدمه تطبيق الديسكتوب للحفظ داخل `userData`). |
 | `PHARMACORE_BACKUP_DIR` | `backend/backups` | مسار حفظ النسخ الاحتياطية (يستخدمه تطبيق الديسكتوب للحفظ خارج مجلد التثبيت). |
+| `PHARMACORE_SQLITE_SYNCHRONOUS` | `FULL` | مستوى الـ fsync في SQLite (وضع WAL). `FULL` يعني أي بيعة اتأكدت ما بتضيعش لو الكهرباء قطعت. `NORMAL` أسرع بس ممكن يضيع آخر كام عملية عند قطع الكهرباء. استخدمه بس لو القرص بطيء جدا. |
 | `PHARMACORE_DEMO_DATA` | `0` | الافتراضي `0`: فرع واحد وحساب مالك بس بدون بيانات تجريبية. حطها `1` للتجربة بس. |
 | `PHARMACORE_ADMIN_PASSWORD` | فاضي | كلمة سر حساب المالك `admin` عند أول تشغيل (تهيئة headless). لو سبتها فاضية: مفيش حساب بيتعمل خالص، والقاعدة تفضل فاضية لحد ما تفتح التطبيق وتكمّل معالج الإعداد الأول (`GET /api/setup/state` ثم `POST /api/setup/bootstrap`). مفيش كلمة سر عشوائية بتتطبع في اللوج. |
 | `PHARMACORE_SECRET_KEY` | مفتاح تطوير ثابت | مفتاح توقيع الجلسات (JWT). **لازم** قيمة عشوائية طويلة في الإنتاج: `python -c "import secrets;print(secrets.token_urlsafe(48))"`. تغييره بيلغي كل الجلسات المفتوحة. |
