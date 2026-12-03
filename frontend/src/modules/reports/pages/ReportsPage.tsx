@@ -69,6 +69,9 @@ export const ReportsPage: React.FC = () => {
   const [branchCmp, setBranchCmp] = useState<any>(null);
   const [expiryBr, setExpiryBr] = useState<any>(null);
   const isOwner = isOwnerRole(user?.role);
+  // Exports the API refuses below the owner: the financial report needs see_profit, the payables aging is
+  // admin/owner only (check_export_access). A card the server answers 403 for is not offered.
+  const canSeeProfit = isOwner || user?.permissions?.see_profit === true;
 
   useEffect(() => {
     if (!anFrom || !anTo || anFrom > anTo) return;
@@ -194,7 +197,7 @@ export const ReportsPage: React.FC = () => {
               </div>
             </div>
           )}
-          {REPORT_EXPORTS.filter((r) => (r.id !== 'daily_profit' || sum.total_profit !== undefined) && (r.id !== 'payables_aging' || hasAnyRole(user?.role, ['admin', 'pharmacist', 'inventory_manager']))).map((r) => (
+          {REPORT_EXPORTS.filter((r) => (r.id !== 'daily_profit' || sum.total_profit !== undefined) && (r.id !== 'financial' || canSeeProfit) && (r.id !== 'payables_aging' || isOwner)).map((r) => (
             <div key={r.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-col justify-between gap-2.5 min-w-0">
               <div className="text-xs font-bold text-slate-800">{lang === 'ar' ? r.ar : r.en}</div>
               <div className="flex items-center justify-end gap-1.5 shrink-0">
