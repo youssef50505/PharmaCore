@@ -12,11 +12,11 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [x] backend/app/modules/finance/einvoice_queue.py (555)
 - [x] backend/app/modules/purchasing/suppliers_service.py (477)
 - [x] backend/app/modules/hr/attendance_report_service.py (476)
-- [ ] frontend/src/modules/finance/pages/FinancePage.tsx (417)
-- [ ] frontend/src/modules/finance/pages/LedgerPage.tsx (413)
-- [ ] backend/app/modules/finance/einvoice.py (400)
+- [x] frontend/src/modules/finance/pages/FinancePage.tsx (417)
+- [x] frontend/src/modules/finance/pages/LedgerPage.tsx (413)
+- [x] backend/app/modules/finance/einvoice.py (400)
 - [x] backend/app/modules/finance/finance_service.py (376)
-- [ ] backend/app/modules/hr/api/users.py (359)
+- [x] backend/app/modules/hr/api/users.py (359)
 - [x] backend/app/modules/finance/ledger.py (352)
 - [x] backend/app/modules/pos/insurance_service.py (308)
 - [x] backend/app/modules/hr/api/advances.py (274)
@@ -398,6 +398,10 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 
 ## Verdicts
 
+- api/users.py: read in full. Clean. Role, branch, salary, employment-date, last-admin and permission-override guards all hold; a non-owner manager cannot promote, move or pay anyone outside his branch, and a password reset ends the sessions and the PIN.
+- finance/einvoice.py: read in full. Clean for the data model it has: line and invoice discounts are allocated with the remainder on the last line, the return receipt nets each line back by the sale's effective rate, and totals are checked against the sale before the document is built. One note, not a defect: the receipt carries one blended VAT rate per line because sales store a single invoice-level tax amount, so a sale mixing 0% and 14% items cannot show each line's own rate.
+- FinancePage.tsx: read in full. Clean. The expense form refuses an unparseable or sub-cent amount, the CSV pulls the uncapped expense list when the page only holds the newest 100, and the PDF period matches what is on screen.
+- LedgerPage.tsx: read in full. Clean. Every tab warns when opening balances are missing or excluded by a branch filter, the balance sheet says it is shop-wide, and month close asks for a reason before reopening.
 - einvoice_queue.py: read in full. One defect (D19 blocked return receipts had no retry path). Chain, batching, bisect and verdict reading clean.
 - attendance_report_service.py: read in full. No confirmed defect. Two open candidates: the branch filter only applies when the user has a branch_id, and pay_after_advances leaves the bonus out while net_pay includes it.
 - ledger.py: read in full. Clean: every entry balances, split-tender rails, refunds, purchases with input VAT, expenses, shift variance and the reconciliation all hold. Expense methods are cash/bank_transfer/instapay, so money_account maps them correctly.
