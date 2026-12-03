@@ -668,6 +668,10 @@ async function runStdinSoak() {
     await page.locator('button[type="submit"]').first().click();
     await page.locator('aside nav').waitFor({ state: 'visible', timeout: 30000 });
     console.log('logged in (temporary CDP setup session)');
+    if (process.env.PHARMACORE_SOAK_DISABLE_ANIM === '1') {
+      await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;animation:none!important;-webkit-transition:none!important;-webkit-animation:none!important}' });
+      console.log('animations/transitions disabled (PHARMACORE_SOAK_DISABLE_ANIM=1)');
+    }
     await browser.close();
     console.log('CDP detached: cycling with zero inspector sessions attached');
 
