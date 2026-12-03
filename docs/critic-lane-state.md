@@ -33,6 +33,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - H18 frontend POS money math (posMath.ts computeTotals/splitLineDiscount) vs POST /api/sales: 400 random mixed box/strip/tablet carts with line and invoice discounts and tax 0/14, total_amount matched on all 400. Tax and per-row discount fields not compared.
 - H19 profit-loss and VAT reports vs ledger trial balance (150 random cash sales with discount and tax 0/5/14, partial returns, refunds, expenses; seeds 1-3): P&L revenue = 4000 less 4900, cogs = 5000, net before payroll estimate = trial-balance net_income, VAT net_tax_due = account 2100, all to the cent.
 - H20 sales export TOTAL "net of returns" = P&L revenue + net tax (150 random ops, seeds 1-3, to the cent). H21 low-stock alert count = medicines page low_stock_only count for medicines that have batches (14 medicines, random min stock, units, expiry, 60 random sales, 3 runs).
+- H22 Arabic PDF exports (sales, inventory, financial, low stock, suppliers): generated with lang=ar, text extracted shows shaped Arabic, inventory page rendered and inspected: right to left, headers and columns aligned, no clipped or reversed text. H23 dashboard and owner KPI vs finance page (100 random ops, 2 seeds, with returns and refunds): sales today equals revenue plus net tax, profit equals gross profit, invoice counts agree.
 - H9 drawer vs ledger, random ops (cash, card, wallet, split, credit, debt payments, returns, refunds, cash-outs, 300 steps, 4 seeds): clean after #875 and #879.
 
 ## Open owner question
