@@ -25,6 +25,11 @@ MERGED_ROLES = {"cashier": "assistant", "shift_manager": "pharmacist", "inventor
 ROLE_ALIASES = {
     "assistant": {"cashier"},
     "pharmacist": {"shift_manager", "inventory_manager"},
+    # The owner account under its older name. is_owner() already treats "owner" as the owner and
+    # pages_for() maps it onto the admin page set, but without this alias every endpoint guarded by
+    # require_roles(["admin"]) answered it 403, so the owner's own account was refused the settings
+    # write and the role matrix.
+    "owner": {"admin"},
 }
 
 SETTING_ASSISTANT_PURCHASES = "assistant_can_purchase"
