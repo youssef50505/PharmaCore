@@ -78,7 +78,10 @@ export const AdvancesPage: React.FC = () => {
   };
   const cancel = (a: Advance) => {
     if (!window.confirm(ar ? 'إلغاء السلفة؟ المتبقي عليها هيتشال.' : 'Cancel this advance? The remaining balance is dropped.')) return;
-    return act(() => apiRequest(`/api/advances/${a.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: '' }) }), ar ? 'تم إلغاء السلفة' : 'Advance cancelled');
+    // The reason is stored on the advance (cancel_reason) and written into the audit log with the
+    // balance that was dropped, so it has to come from the owner, not be sent as an empty string.
+    const reason = window.prompt(ar ? 'سبب الإلغاء (اختياري)' : 'Reason for cancelling (optional)') ?? '';
+    return act(() => apiRequest(`/api/advances/${a.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }), ar ? 'تم إلغاء السلفة' : 'Advance cancelled');
   };
 
   const valid = Number(form.user_id) > 0 && amountN > 0 && amountN <= 10_000_000 && Number.isInteger(installmentsN) && installmentsN >= 1 && installmentsN <= 60;
