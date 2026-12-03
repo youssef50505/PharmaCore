@@ -18,6 +18,18 @@ UNCLOSED_CAP_HOURS = 12  # same cap the payroll report uses for a forgotten chec
 OVERNIGHT_WINDOW_HOURS = 16  # an open check-in younger than this still belongs to the shift in progress
 
 
+def forgotten_checkout_end(a: Attendance, schedule: Optional[str]) -> datetime:
+    """Where a forgotten check-out on a past day is closed for the hours shown: the scheduled shift end, or 12 hours
+    from the check-in when there is no schedule or the check-in is after its end (evening cover). The payroll report
+    uses the same rule, so the list, the hours screen and the payslip agree."""
+    from app.modules.hr.attendance_report_service import day_bounds, parse_schedule  # late import: the report imports this module
+
+    cap = a.check_in + timedelta(hours=UNCLOSED_CAP_HOURS)
+    sched = parse_schedule(schedule or "")
+    sched_end = day_bounds(a.work_date, *sched)[1] if sched else None
+    return min(sched_end, cap) if sched_end and sched_end > a.check_in else cap
+
+
 def hours(a: Attendance) -> float:
     """Worked hours of one attendance record. An open record counts until now, except a forgotten
     check-out on a past day: it is capped at 12 hours, as in the payroll report, so the list and
@@ -30,7 +42,7 @@ def hours(a: Attendance) -> float:
     elif a.work_date >= now.date():
         end = now
     else:
-        end = min(now, a.check_in + timedelta(hours=UNCLOSED_CAP_HOURS))
+        end = min(now, forgotten_checkout_end(a, a.user.shift_schedule if a.user else ""))
     return round(max((end - a.check_in).total_seconds(), 0) / 3600, 2)
 
 

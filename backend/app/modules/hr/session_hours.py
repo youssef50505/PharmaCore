@@ -9,11 +9,12 @@ from sqlalchemy.orm import Session
 
 from app.models import Attendance, User
 from app.core import clock
+from app.modules.hr.attendance_service import forgotten_checkout_end
 
 
-def _span(a: Attendance, today: date, now: datetime) -> Optional[tuple[datetime, datetime]]:
-    """One attendance row as an interval. A forgotten manual checkout on a past day is capped at 12h
-    (same rule as the attendance report), an open row today counts until now."""
+def _span(a: Attendance, today: date, now: datetime, schedule: str = "") -> Optional[tuple[datetime, datetime]]:
+    """One attendance row as an interval. A forgotten manual checkout on a past day is closed at the shift end or the 12h cap
+    (the same rule as the attendance report), an open row today counts until now."""
     if not a.check_in:
         return None
     if a.check_out:
@@ -21,7 +22,7 @@ def _span(a: Attendance, today: date, now: datetime) -> Optional[tuple[datetime,
     elif a.work_date >= today:
         end = now
     else:
-        end = a.check_in + timedelta(hours=12)
+        end = forgotten_checkout_end(a, schedule)
     end = min(end, now)
     return (a.check_in, end) if end > a.check_in else None
 
@@ -57,8 +58,9 @@ def daily_hours(db: Session, users: list[User], first: date, last: date, now: Op
         groups[(a.user_id, a.work_date)].append(a)
     out = []
     for (uid, day), rows in groups.items():
-        sess = [sp for a in rows if a.source == "session" and (sp := _span(a, today, now))]
-        man = [sp for a in rows if a.source != "session" and (sp := _span(a, today, now))]
+        u0 = by_id[uid]
+        sess = [sp for a in rows if a.source == "session" and (sp := _span(a, today, now, u0.shift_schedule or ""))]
+        man = [sp for a in rows if a.source != "session" and (sp := _span(a, today, now, u0.shift_schedule or ""))]
         s_sec, m_sec = _union_seconds(sess), _union_seconds(man)
         all_sec = _union_seconds(sess + man)
         overlap = s_sec + m_sec - all_sec
