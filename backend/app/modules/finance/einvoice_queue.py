@@ -276,7 +276,8 @@ def _store_blocked_return(db: Session, ret: SaleReturn, cfg: EtaConfig, why: str
 
 # --- retry blocked receipts -----------------------------------------------------
 def retry_blocked(db: Session, now: Optional[datetime] = None) -> int:
-    """Rebuild blocked sale receipts after the owner fixed settings or item codes. Returns how many became queued."""
+    """Rebuild blocked sale and return receipts after the owner fixed settings or item codes. Returns how many
+    became queued."""
     from app.shared.services import get_settings_dict
 
     now = now or clock.now()
@@ -297,6 +298,54 @@ def retry_blocked(db: Session, now: Optional[datetime] = None) -> int:
             receipt_number=row.receipt_number,
             build=lambda prev, s=sale, c=cfg: build_sale_receipt(s, c, settings, prev),
             now=now,
+        )
+        if new.status == "queued":
+            db.delete(db.get(EtaOutbox, row.id))
+            db.commit()
+            fixed += 1
+        else:
+            db.delete(db.get(EtaOutbox, new.id))  # still blocked: keep the old row, with the fresh reason
+            row.last_error = new.last_error
+            row.updated_at = now
+            db.commit()
+
+    # Blocked return receipts, once their sale finally has a receipt to reference. A return blocked because the
+    # sale was made before e-receipts started used to stay blocked forever: retry only looked at sales, and a
+    # return is never ingested twice. Moving eta_start_at earlier (or a fixed sale receipt) now brings it back.
+    returns = (
+        db.query(EtaOutbox)
+        .filter(EtaOutbox.status == "blocked", EtaOutbox.doc_kind == "return")
+        .order_by(EtaOutbox.id)
+        .all()
+    )
+    for row in returns:
+        if not row.sale_id:
+            continue  # a return with no invoice can never reference a sale receipt
+        sale = (
+            db.query(Sale)
+            .options(joinedload(Sale.items).joinedload(SaleItem.medicine), joinedload(Sale.branch), joinedload(Sale.customer))
+            .filter(Sale.id == row.sale_id).first()
+        )
+        if sale is None:
+            continue
+        ref = _sale_receipt_uuid(db, sale.id)
+        if not ref:
+            continue  # the sale still has no receipt of its own
+        cfg = load_config(settings, sale.branch)
+        if row.return_id:
+            ret = db.get(SaleReturn, row.return_id)
+            if ret is None:
+                continue
+            build = lambda prev, r=ret, s=sale, c=cfg, u=ref: build_return_receipt(r, s, c, settings, prev, u)
+            receipt_number = f"RET-{ret.id}"
+        else:
+            fake = SimpleNamespace(id=sale.id, created_at=now, refund_method=sale.payment_method)
+            build = lambda prev, s=sale, c=cfg, u=ref, f=fake: build_return_receipt(
+                f, s, c, settings, prev, u, return_items=_full_refund_rows(s), receipt_number=f"REF-{s.id}")
+            receipt_number = f"REF-{sale.id}"
+        new = _store(
+            db, cfg=cfg, branch_id=row.branch_id, kind="return", sale_id=sale.id, return_id=row.return_id,
+            receipt_number=receipt_number, build=build, now=now,
         )
         if new.status == "queued":
             db.delete(db.get(EtaOutbox, row.id))
