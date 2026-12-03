@@ -41,6 +41,8 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - PR (D40, P2): a return invoice (no old sale) that named a recalled lot as a new batch created a fresh ACTIVE batch, so recalled stock came back sellable. It now lands in the lot's quarantine (open recall, or a closed recall kept in quarantine) and is listed on the recall. Found by hypothesis: only the sale-return path had the recall rule. Test: test_return_invoice_recalled_lot.py.
 
+- PR (D41, P3): the Add batch screen (POST /api/medicines/batches) accepted a lot under an open recall and created an active batch; receiving a purchase already refused it. Now 400 batch_recalled. Test: test_add_batch_recalled_lot.py. Not fixed, noted: the catalog importers (importing/executor.py, medicines_service CSV import) can also write opening stock under a recalled lot number for an existing medicine.
+
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
 - H4 stocktake with loose_units: counts boxes, leaves loose tablets alone. No loss, no screen counts loose tablets. By design.

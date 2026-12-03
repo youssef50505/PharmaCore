@@ -618,6 +618,9 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
         raise ApiError(404, "branch_not_found", "Branch not found.")
     if payload.supplier_id is not None and not db.query(Supplier.id).filter(Supplier.id == payload.supplier_id).first():
         raise ApiError(404, "supplier_not_found", "Supplier not found.")
+    from app.modules.inventory.recall_service import is_recalled
+    if is_recalled(db, payload.medicine_id, payload.batch_number):  # same rule as receiving a purchase
+        raise ApiError(400, "batch_recalled", f"Lot {payload.batch_number} is under an open recall and cannot be added.")
     if db.query(MedicineBatch.id).filter(
         MedicineBatch.medicine_id == payload.medicine_id,
         MedicineBatch.branch_id == payload.branch_id,
