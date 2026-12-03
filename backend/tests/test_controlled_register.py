@@ -133,3 +133,19 @@ class ControlledRegisterTests(_Base):
         self.assertEqual([x["movement_id"] for x in page["entries"]], [x["movement_id"] for x in full["entries"][4:]])
         future = self.call("admin", "GET", f"/api/controlled/register?medicine_id={med}&date_from=2999-01-01").json()
         self.assertEqual(future, {"total": 0, "entries": []})
+
+    def test_damage_movement_has_a_known_register_kind(self):
+        """D45: a controlled drug written off as damage showed the raw movement code 'damage' in the register and its CSV."""
+        med, _sale = self.controlled_med("CTL-DMG")
+        db = SessionLocal()
+        try:
+            batch = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med).first().id
+        finally:
+            db.close()
+        r = self.call("admin", "POST", "/api/inventory/adjust", {"medicine_id": med, "branch_id": self.branch_id, "batch_id": batch,
+                                                              "movement_type": "damage", "quantity": 1, "reason": "broken ampoule"})
+        self.assertEqual(r.status_code, 200, r.text)
+        kinds = [x["kind"] for x in self.call("admin", "GET", f"/api/controlled/register?medicine_id={med}").json()["entries"]]
+        self.assertEqual(kinds[-1], "damage")
+        from app.modules.catalog.api.controlled_api import KIND_AR
+        self.assertIn(kinds[-1], KIND_AR)

@@ -17,7 +17,7 @@ from app.shared.services import sanitize_csv_cell
 router = APIRouter()
 
 KIND_AR = {"receipt": "استلام", "supplier_return": "مرتجع مورد", "sale": "بيع", "customer_return": "مرتجع عميل",
-           "count": "جرد", "adjustment": "تسوية", "disposal": "إتلاف", "transfer_in": "تحويل وارد", "transfer_out": "تحويل صادر"}
+           "count": "جرد", "adjustment": "تسوية", "disposal": "إتلاف", "damage": "تالف", "transfer_in": "تحويل وارد", "transfer_out": "تحويل صادر"}
 CLASS_AR = {"narcotic": "مخدر", "psychotropic": "مؤثر عقلي"}
 
 

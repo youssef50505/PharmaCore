@@ -47,6 +47,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - PR (D43, P3, display): the POS totals panel always printed a fixed "Tax (0%) 0.00" row, so with a shop tax of 14% the cashier saw two tax rows, 0% and 14%. The fixed row now shows only when there is no tax. Test: POSTotals.taxrow.test.tsx (failed before).
 - PR (D44, P3, display): the POS sales history showed the raw code "insurance" in the Payment column for a sale billed fully to the insurer (stored as payment_method "insurance"). It now reads "Insurance" / "تأمين". Test: POSSalesHistoryTable.test.tsx (failed before).
+- PR (D45, P3, display): a controlled drug written off as "damage" (stock adjustment) had no register label, so the controlled-drug register and its CSV showed the raw code "damage" (and no Arabic). Added the label to the register screen and the CSV map. Test: test_controlled_register.py::test_damage_movement_has_a_known_register_kind (failed before).
 
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.

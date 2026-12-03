@@ -17,7 +17,7 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 
 const KIND_LABELS: Record<string, [string, string]> = {
   receipt: ['Receipt', 'استلام'], supplier_return: ['Supplier return', 'مرتجع مورد'], sale: ['Sale', 'بيع'], customer_return: ['Customer return', 'مرتجع عميل'],
-  count: ['Stock count', 'جرد'], adjustment: ['Adjustment', 'تسوية'], disposal: ['Disposal', 'إتلاف'], transfer_in: ['Transfer in', 'تحويل وارد'], transfer_out: ['Transfer out', 'تحويل صادر'],
+  count: ['Stock count', 'جرد'], adjustment: ['Adjustment', 'تسوية'], disposal: ['Disposal', 'إتلاف'], damage: ['Damage', 'تالف'], transfer_in: ['Transfer in', 'تحويل وارد'], transfer_out: ['Transfer out', 'تحويل صادر'],
 };
 const CLASS_LABELS: Record<string, [string, string]> = { narcotic: ['Narcotic', 'مخدر'], psychotropic: ['Psychotropic', 'مؤثر عقلي'] };
 
