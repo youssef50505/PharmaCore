@@ -3,6 +3,7 @@ import { KeyRound, X } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 export interface LicenseStatus {
   state: 'off' | 'unlicensed' | 'valid' | 'expiring' | 'grace' | 'expired' | 'invalid' | 'wrong_machine';
@@ -118,7 +119,7 @@ export const LicenseBanner: React.FC = () => {
       <div role="status" data-testid="license-banner" className={`mb-4 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold ${tone}`}>
         <KeyRound className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="flex-1">{licenseText(status, ar)}</span>
-        {user?.role === 'admin' && (
+        {isOwnerRole(user?.role) && (
           <button type="button" onClick={() => setOpen(true)} className="shrink-0 rounded-lg bg-white border border-slate-200 px-3 py-1 text-xs font-bold">{ar ? 'تفعيل ترخيص' : 'Activate license'}</button>
         )}
       </div>

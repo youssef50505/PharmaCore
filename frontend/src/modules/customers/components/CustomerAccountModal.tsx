@@ -7,6 +7,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { customerRecordName } from '@/shared/lib/customerName';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { formatDate } from '@/shared/i18n/i18n';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 interface Line { date: string | null; type: 'sale' | 'return' | 'refund' | 'payment' | 'delivery_shortfall'; reference: string; description: string; description_ar?: string; debit: number; credit: number; balance: number }
 interface Statement { opening_balance: number; lines: Line[]; closing_balance: number; current_debt_balance: number; unreconciled: number }
@@ -36,7 +37,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
 
   const owed = st?.current_debt_balance ?? 0;
   const canPay = !!user && ['admin', 'pharmacist', 'assistant', 'cashier'].includes(user.role);
-  const isOwner = user?.role === 'admin';
+  const isOwner = isOwnerRole(user?.role);
   const [limit, setLimit] = useState(customer.credit_limit != null ? String(customer.credit_limit) : '');
   const saveLimit = (e: React.FormEvent) => {
     e.preventDefault();

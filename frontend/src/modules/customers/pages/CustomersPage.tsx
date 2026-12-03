@@ -13,6 +13,7 @@ import { RefillRadarPanel } from '@/modules/customers/components/RefillRadarPane
 import { digitsToAscii } from '@/shared/lib/countInput';
 import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 export const CustomersPage: React.FC = () => {
   const { user, lang, pick, money, notify } = useApp();
@@ -202,7 +203,7 @@ export const CustomersPage: React.FC = () => {
                 <Calendar className="w-3.5 h-3.5" />
                 {lang === 'ar' ? 'الحساب' : 'Account'}
               </button>
-              {user?.role === 'admin' && (
+              {isOwnerRole(user?.role) && (
                 <button
                   onClick={() => setPolicyCust(c)}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"

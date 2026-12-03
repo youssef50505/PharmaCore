@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Receipt, RefreshCw, AlertTriangle } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 const STATUS_LABEL: Record<string, [string, string]> = {
   blocked: ['Blocked', 'متوقف'], queued: ['Queued', 'في الانتظار'], submitted: ['Sent, waiting for ETA', 'اتبعت وبنستنى ردّ المصلحة'],
@@ -21,7 +22,7 @@ export const EInvoicePanel: React.FC = () => {
   const [status, setStatus] = useState<any>(null);
   const [items, setItems] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
-  const owner = user?.role === 'admin';
+  const owner = isOwnerRole(user?.role);
 
   const load = useCallback(async (isStale: () => boolean = () => false) => {
     const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';

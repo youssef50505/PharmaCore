@@ -13,6 +13,7 @@ import { MyRota } from '@/modules/hr/components/MyRota';
 import { SessionHoursPanel } from '@/modules/hr/components/SessionHoursPanel';
 import { localIsoMonth } from '@/shared/i18n/localDate';
 import { parseMoney } from '@/shared/lib/countInput';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 interface HoursData {
   month: string;
@@ -84,7 +85,7 @@ export const HoursPage: React.FC = () => {
           <p className="text-xs text-slate-500">{user ? `${user.username} • ${t(`role_${user.role}`)}` : ''}</p>
         </div>
 <div className="flex items-center flex-wrap gap-2 max-w-full">
-          {user?.role === 'admin' && <PayslipButton month={month} />}
+          {isOwnerRole(user?.role) && <PayslipButton month={month} />}
                   <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => { setMonth(e.target.value); setLive(false); }} className="min-w-0 max-w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </div>
       </div>
@@ -138,7 +139,7 @@ export const HoursPage: React.FC = () => {
         </table>
       </div>
       {canReport && <SessionHoursPanel month={month} />}
-      {user?.role === 'admin' && <RotaCompare month={month} />}
+      {isOwnerRole(user?.role) && <RotaCompare month={month} />}
       {canReport && report && (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <div className="p-4 border-b border-slate-100">

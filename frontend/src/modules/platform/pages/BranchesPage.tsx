@@ -11,6 +11,7 @@ import { DialogBox } from '@/shared/ui/DialogBox';
 import { BranchOwnerPanel } from '@/modules/platform/components/BranchOwnerPanel';
 import { BranchDeleteDialog } from '@/modules/platform/components/BranchDeleteDialog';
 import { digitsToAscii } from '@/shared/lib/countInput';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 const EMPTY_BRANCH_FORM = { name_en: '', name_ar: '', code: '', address: '', phone: '', manager_name: '' };
 const EMPTY_TRANSFER_FORM = { from_branch_id: 0, to_branch_id: 0, medicine_id: '', quantity: '5', notes: '' };
@@ -106,7 +107,7 @@ export const BranchesPage: React.FC = () => {
           <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'فروع الصيدلية والمقارنة' : 'Pharmacy Branches & Performance'}</h3>
           <p className="text-xs text-slate-500">{lang === 'ar' ? 'قاعدة بيانات مركزية مع مخزون FEFO مستقل لكل فرع' : 'Centralized database with isolated per-branch FEFO inventories'}</p>
         </div>
-        {user?.role === 'admin' && (
+        {isOwnerRole(user?.role) && (
           <button
             onClick={() => setBranchModal(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
@@ -134,7 +135,7 @@ export const BranchesPage: React.FC = () => {
               {b.is_main && <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 text-[10px] font-bold">{lang === 'ar' ? 'الرئيسي' : 'HQ'}</span>}
             </div>
             <div className="text-xs text-slate-500">{b.address} • {b.phone}</div>
-            {user?.role === 'admin' && (
+            {isOwnerRole(user?.role) && (
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" onClick={() => setDetail(b)} className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-teal-700 hover:bg-teal-50 min-h-10 inline-flex items-center">
                   {lang === 'ar' ? 'تعديل' : 'Edit'}

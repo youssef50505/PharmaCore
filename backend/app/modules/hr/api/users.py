@@ -325,8 +325,8 @@ def update_user_permissions(
     unknown = [k for k in allow + deny if k not in OVERRIDE_KEYS]
     if unknown:
         raise ApiError(400, "permission_key_invalid", f"Unknown permission keys: {', '.join(unknown)}")
-    if u.role == "admin" and "manage_staff" in deny:
-        other_admins = db.query(User).filter(User.role == "admin", User.is_active == True, User.id != u.id).count()
+    if is_owner(u) and "manage_staff" in deny:
+        other_admins = db.query(User).filter(User.role.in_(list(OWNER_ROLES)), User.is_active == True, User.id != u.id).count()
         if other_admins == 0:
             raise ApiError(400, "last_admin_required", "The only active admin must keep staff management.")
     if not is_owner(current_user):

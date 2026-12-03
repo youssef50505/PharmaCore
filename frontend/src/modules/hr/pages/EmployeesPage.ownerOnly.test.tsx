@@ -62,13 +62,14 @@ describe('EmployeesPage owner-only controls', () => {
     expect(screen.getByLabelText(/Allow the pharmacist assistant to handle purchases/)).toBeInTheDocument();
   });
 
-  it('an account created with the older owner role still lands in the management section', async () => {
+  it('an account created with the older owner role gets the whole management section', async () => {
     setup('owner');
     // the staff list only holds Nour (assistant); the point is the page renders the owner's view
     expect(await screen.findByText('Nour')).toBeInTheDocument();
     expect(screen.getByLabelText('Overtime limit nour')).toBeInTheDocument();
-    // but the settings toggles follow PUT /api/settings, which checks the literal admin role
-    expect(screen.queryByLabelText('Automatic check-out')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/Allow the pharmacist assistant to handle purchases/)).not.toBeInTheDocument();
+    // the settings toggles follow PUT /api/settings; the owner alias now passes that admin guard
+    // (ROLE_ALIASES owner -> admin), so the page must offer them to the owner account too
+    expect(screen.getByLabelText('Automatic check-out')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Allow the pharmacist assistant to handle purchases/)).toBeInTheDocument();
   });
 });
