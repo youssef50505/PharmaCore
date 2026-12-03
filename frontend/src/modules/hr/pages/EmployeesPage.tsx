@@ -1,5 +1,6 @@
 import { formatNum } from '@/shared/i18n/i18n';
 import { digitsToAscii, parseMoney, countErrorText } from '@/shared/lib/countInput';
+import { isOwnerRole } from '@/shared/lib/roles';
 import React, { useEffect, useState } from 'react';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { LoadError } from '@/shared/ui/LoadError';
@@ -22,7 +23,7 @@ const WEEK_DAYS = [
 ];
 
 const SECTIONS: { id: string; roles: string[]; en: string; ar: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'mgmt', roles: ['admin'], en: 'Management', ar: 'الإدارة', icon: ShieldCheck },
+  { id: 'mgmt', roles: ['admin', 'owner'], en: 'Management', ar: 'الإدارة', icon: ShieldCheck },
   { id: 'pharm', roles: ['pharmacist', 'assistant'], en: 'Pharmacy team', ar: 'فريق الصيدلية', icon: Stethoscope },
   { id: 'delivery', roles: ['delivery'], en: 'Delivery', ar: 'الدليفري', icon: Bike },
 ];
@@ -62,6 +63,14 @@ export const EmployeesPage: React.FC = () => {
   const guard = useSubmitGuard();
   const ar = lang === 'ar';
   const isAdmin = !!user?.permissions?.manage_staff;
+  // Salary, overtime terms, the insured salary, contract terms, the salary history and the two
+  // system settings on this page are the owner's alone: the API answers 403 owner_only to any
+  // other account, so a manager holding manage_staff sees only what he can actually change.
+  const isOwner = isOwnerRole(user?.role);
+  // PUT /api/settings is guarded by require_roles(["admin"]), which is_owner does not satisfy: an
+  // account carrying the older 'owner' role passes the salary and contract guards but not this one.
+  // The two settings toggles below follow the settings guard exactly, not ownership in general.
+  const canEditSettings = user?.role === 'admin';
   const resetPin = (u: any) => guard(async () => {
     if (!window.confirm(ar ? `مسح الرقم السري لـ ${u.full_name_ar}؟ هيحتاج يعمل واحد جديد.` : `Clear the PIN of ${u.full_name_en}? They will need to set a new one.`)) return;
     try {
@@ -138,12 +147,14 @@ export const EmployeesPage: React.FC = () => {
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
-      const salary = parseMoney(String(form.salary));
-      if (salary == null || salary < 0) { notify(countErrorText('invalid', pick), 'error'); return; }
+      // the API refuses a salary from a non-owner manager, so the field is not sent at all in that case
+      const salary = isOwner ? parseMoney(String(form.salary)) : 0;
+      if (isOwner && (salary == null || salary < 0)) { notify(countErrorText('invalid', pick), 'error'); return; }
+      const { salary: _salaryField, ...rest } = form;
       try {
         await apiRequest('/api/users', {
           method: 'POST',
-          body: JSON.stringify({ ...form, branch_id: Number(form.branch_id), salary }),
+          body: JSON.stringify({ ...rest, branch_id: Number(rest.branch_id), ...(isOwner ? { salary } : {}) }),
         });
         notify(ar ? 'تم إنشاء حساب الموظف' : 'Employee account created');
         setModalOpen(false);
@@ -402,7 +413,7 @@ export const EmployeesPage: React.FC = () => {
         onChange={(e) => update(u, { role: e.target.value }, ar ? 'تم تغيير الوظيفة' : 'Role changed')}
         className="max-lg:min-h-[44px] px-2 py-1 min-h-10 rounded-lg border border-slate-200 bg-white text-xs font-bold text-teal-800"
       >
-        {ROLE_ORDER.map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
+        {(isOwner ? ROLE_ORDER : ROLE_ORDER.filter((r) => r !== 'admin')).map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
       </select>
     ) : (
       <span className="inline-block whitespace-nowrap px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 text-xs font-bold">{t(`role_${u.role}`)}</span>
@@ -468,7 +479,7 @@ export const EmployeesPage: React.FC = () => {
                           {WEEK_DAYS.map((d) => <option key={d.en} value={d.en}>{ar ? `الإجازة: ${d.ar}` : `Off: ${d.en}`}</option>)}
                         </select>
                       </td>
-                      {isAdmin && (
+                      {isOwner && (
                         <td className="px-3 py-2.5 text-end text-xs font-semibold max-lg:block max-lg:p-0 max-lg:text-start">
                           <div className="whitespace-nowrap tabular-nums">{money(u.salary)}</div>
                           <div className="flex flex-wrap items-center justify-end gap-1 mt-1 font-normal max-lg:justify-start">
@@ -526,7 +537,7 @@ export const EmployeesPage: React.FC = () => {
                           >
                             {u.is_active ? (ar ? 'شغال' : 'Active') : ar ? 'موقوف' : 'Disabled'}
                           </button>
-                          {user?.role === 'admin' && (
+                          {isOwner && (
                             <button
                               onClick={() => openEmpModal(u)}
                               title={ar ? 'التعيين والعقد' : 'Employment & contract'}
@@ -546,7 +557,7 @@ export const EmployeesPage: React.FC = () => {
                               <CalendarOff className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {user?.role === 'admin' && u.id !== user?.id && u.has_pin && (
+                          {isOwner && u.id !== user?.id && u.has_pin && (
                             <button
                               onClick={() => resetPin(u)}
                               title={ar ? 'مسح الرقم السري (PIN)' : 'Clear PIN'}
@@ -585,10 +596,12 @@ export const EmployeesPage: React.FC = () => {
               <li key={r}><span className="font-bold text-slate-800">{t(`role_${r}`)}:</span> <span className="text-slate-500">{ar ? ROLE_HINT[r].ar : ROLE_HINT[r].en}</span></li>
             ))}
           </ul>
-          <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer pt-1">
-            <input type="checkbox" checked={assistantBuys} onChange={toggleAssistantBuys} />
-            {ar ? 'اسمح لمساعد الصيدلي بالمشتريات' : 'Allow the pharmacist assistant to handle purchases'}
-          </label>
+          {canEditSettings && (
+            <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer pt-1">
+              <input type="checkbox" checked={assistantBuys} onChange={toggleAssistantBuys} />
+              {ar ? 'اسمح لمساعد الصيدلي بالمشتريات' : 'Allow the pharmacist assistant to handle purchases'}
+            </label>
+          )}
         </div>
       )}
 
@@ -596,7 +609,7 @@ export const EmployeesPage: React.FC = () => {
         <div className="p-4 border-b border-slate-100 flex items-center gap-2 font-bold text-sm">
           <Clock className="w-4 h-4 text-teal-700" />
           {ar ? 'الحضور والانصراف وساعات العمل' : 'Attendance & working hours'}
-          {isAdmin && (
+          {canEditSettings && (
             <label className="ms-auto flex items-center gap-2 text-xs font-semibold cursor-pointer" title={ar ? 'أي يوم مفتوح بيتقفل تلقائيًا في نهاية الشفت، وبييجيك إشعار' : 'Any forgotten open day closes automatically at shift end, and you get a notification'}>
               <input type="checkbox" checked={autoCheckout} onChange={toggleAutoCheckout} />
               {ar ? 'قفل الانصراف التلقائي' : 'Automatic check-out'}
@@ -813,14 +826,18 @@ export const EmployeesPage: React.FC = () => {
               <input maxLength={120} required aria-label={ar ? 'الاسم بالكامل (عربي)' : 'Full Name (AR)'} placeholder={ar ? 'الاسم بالكامل (عربي) *' : 'Full Name (AR) *'} value={form.full_name_ar} onChange={(e) => setForm({ ...form, full_name_ar: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <div className="col-span-2">
                 <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} aria-label={ar ? 'الدور' : 'Role'} className="w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 bg-white">
-                  {ROLE_ORDER.map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
+                  {(isOwner ? ROLE_ORDER : ROLE_ORDER.filter((r) => r !== 'admin')).map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
                 </select>
                 <p className="text-[11px] text-slate-500 mt-1">{ar ? ROLE_HINT[form.role].ar : ROLE_HINT[form.role].en}</p>
               </div>
               <select value={form.branch_id} onChange={(e) => setForm({ ...form, branch_id: Number(e.target.value) })} aria-label={ar ? 'الفرع' : 'Branch'} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 bg-white">
                 {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
-              <input max={100000000} inputMode="decimal" type="text" aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)': 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
+              {isOwner ? (
+                <input max={100000000} inputMode="decimal" type="text" aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)': 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
+              ) : (
+                <p className="text-[11px] text-slate-500 px-1 py-2">{ar ? 'المرتب بيحدده المالك بعد إنشاء الحساب.' : 'The owner sets the salary after the account is created.'}</p>
+              )}
               <input maxLength={40} inputMode="tel" aria-label={ar ? 'التليفون' : 'Phone'} placeholder={ar ? 'التليفون' : 'Phone'} value={form.phone} onChange={(e) => setForm({ ...form, phone: digitsToAscii(e.target.value) })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <input maxLength={120} aria-label={ar ? 'مواعيد الشفت' : 'Shift Schedule'} placeholder={ar ? 'مواعيد الشفت' : 'Shift Schedule'} value={form.shift_schedule} onChange={(e) => setForm({ ...form, shift_schedule: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <select value={form.weekly_off} onChange={(e) => setForm({ ...form, weekly_off: e.target.value })} title={ar ? 'الإجازة الأسبوعية' : 'Weekly day off'} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white">
