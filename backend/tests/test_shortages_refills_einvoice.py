@@ -323,6 +323,19 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
     # ------------------------------------------------------------------
     # 3. Chronic Refill Radar & WhatsApp normalization
     # ------------------------------------------------------------------
+    def test_fulfilled_at_follows_the_status(self):
+        """D47: cancelling a fulfilled request kept its fulfilled_at, and saving 'fulfilled' again moved the time."""
+        r = self.call("assistant", "POST", "/api/shortages", {"item_name": "D47 item", "requested_qty": 1})
+        self.assertEqual(r.status_code, 200, r.text)
+        sid = r.json()["id"]
+        first = self.call("pharmacist", "PATCH", f"/api/shortages/{sid}", {"status": "fulfilled"}).json()["fulfilled_at"]
+        self.assertTrue(first)
+        again = self.call("pharmacist", "PATCH", f"/api/shortages/{sid}", {"status": "fulfilled", "notes": "x"}).json()["fulfilled_at"]
+        self.assertEqual(again, first)
+        cancelled = self.call("pharmacist", "PATCH", f"/api/shortages/{sid}", {"status": "cancelled"}).json()
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertIsNone(cancelled["fulfilled_at"])
+
     def test_whatsapp_url_normalization(self):
         self.assertTrue(shortage_service.whatsapp_url("01001234567", "hi").startswith("https://wa.me/201001234567?text="))
         self.assertTrue(shortage_service.whatsapp_url("+20 111-222-3333", "hi").startswith("https://wa.me/201112223333?text="))

@@ -49,6 +49,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - PR (D44, P3, display): the POS sales history showed the raw code "insurance" in the Payment column for a sale billed fully to the insurer (stored as payment_method "insurance"). It now reads "Insurance" / "تأمين". Test: POSSalesHistoryTable.test.tsx (failed before).
 - PR (D45, P3, display): a controlled drug written off as "damage" (stock adjustment) had no register label, so the controlled-drug register and its CSV showed the raw code "damage" (and no Arabic). Added the label to the register screen and the CSV map. Test: test_controlled_register.py::test_damage_movement_has_a_known_register_kind (failed before).
 - PR (D46, P3, display): the catalog import preview printed the opening-stock line (units and batches) in Western digits in the Arabic UI, unlike every other number in the table. It now uses the shared number format. Test: ImportItemsTable.digits.test.tsx (failed before).
+- PR (D47, P3, data): a shortage request keeps its fulfilled_at after it is cancelled, and saving "fulfilled" again (for example when editing the note) moved the fulfilled time to now. The time now follows the status: set once on the change to fulfilled, cleared on any other status. Test: test_shortages_refills_einvoice.py::test_fulfilled_at_follows_the_status (failed before).
 
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
