@@ -15,6 +15,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - PR #901 (d1029297): D10 (P3, display only). The scheduled-vs-actual rota comparison showed 12h for a forgotten check-out where payroll, list and hours screen showed 8h. Same helper now (forgotten_checkout_end).
 - PR #904 (6ce72a8f): D11 (P2, money-adjacent). Advance settle checked an installment only against pay + bonus, ignoring employee insurance and income tax. With insurance on, pay 160, installment 150, insurance 17.60: 150 marked recovered, only 142.40 was left, 7.60 vanished. Limit is now pay + bonus - insurance - tax, the rest carries on.
 - PR #907 (f84dc32e): D12 (P3, money-adjacent). A month before an employee hire date still deducted his full salary as estimated payroll on the P&L report and finance page. Employees hired after the period are left out now.
+- D13 (P3, only with PHARMACORE_LICENSE_MODE=enforce): a PC clock once set far ahead leaves the date guard on the later date, so a valid license showed a bare "expired" and a renewal was refused with no hint of the cause. The status and the install error now name the date the app saw and the remedy (fix the clock, delete .license_clock). Guard logic unchanged. Test: test_license_clock_hint.py.
 
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.

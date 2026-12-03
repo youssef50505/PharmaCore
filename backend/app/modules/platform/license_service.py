@@ -46,6 +46,16 @@ def _clock_marker() -> Path:
     return license_path().with_name(".license_clock")
 
 
+def _clock_hint(real, effective) -> str:
+    """When the guard holds the date ahead of the PC clock, say so: the owner must not read a plain
+    'expired' message and not know that a past wrong clock date is the cause."""
+    if effective <= real:
+        return ""
+    return (f" The app last saw the date {effective.isoformat()} but this PC's clock shows {real.isoformat()}. "
+            "If the PC clock was set wrong at some point, set it right and delete the file .license_clock "
+            "next to the license file (see docs/licensing.md).")
+
+
 def get_status(refresh: bool = False) -> L.LicenseStatus:
     """Cheap enough for every write request: the result is cached until the file, the day or a setting changes."""
     global _warned_unkeyed
@@ -68,7 +78,8 @@ def get_status(refresh: bool = False) -> L.LicenseStatus:
         file_sig = (st.st_mtime_ns, st.st_size)
     except OSError:
         file_sig = None
-    today = L.effective_today(clock.today(), _clock_marker())
+    real_today = clock.today()
+    today = L.effective_today(real_today, _clock_marker())
     key = (file_sig, today, mode, grace, pub_text, str(path))
     with _lock:
         if not refresh and _cache["key"] == key:
@@ -80,7 +91,8 @@ def get_status(refresh: bool = False) -> L.LicenseStatus:
         status = L.LicenseStatus(L.STATE_INVALID, mode=mode, machine_id=machine, grace_days=grace, message=str(exc))
     else:
         status = L.evaluate(doc, public, today, machine, grace)
-        status = L.LicenseStatus(**{**status.__dict__, "mode": mode})
+        hint = _clock_hint(real_today, today) if not status.writable else ""
+        status = L.LicenseStatus(**{**status.__dict__, "mode": mode, "message": status.message + hint})
     with _lock:
         _cache["key"], _cache["status"] = key, status
     return status
@@ -95,10 +107,11 @@ def install_license(text: str) -> L.LicenseStatus:
     doc = L.parse_license_text(text)
     machine = L.machine_fingerprint()
     grace = env_int("PHARMACORE_LICENSE_GRACE_DAYS", L.DEFAULT_GRACE_DAYS, minimum=0)
-    today = L.effective_today(clock.today(), _clock_marker())
+    real_today = clock.today()
+    today = L.effective_today(real_today, _clock_marker())
     candidate = L.evaluate(doc, L.public_key_from_b64(public_key_text()), today, machine, grace)
     if candidate.state not in (L.STATE_VALID, L.STATE_EXPIRING, L.STATE_GRACE):
-        raise L.LicenseError(candidate.message or "This license cannot be used on this computer.")
+        raise L.LicenseError((candidate.message or "This license cannot be used on this computer.") + _clock_hint(real_today, today))
     L.write_license_file(license_path(), doc)
     return get_status(refresh=True)
 
