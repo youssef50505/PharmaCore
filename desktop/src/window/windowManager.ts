@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { BrowserWindow, screen } from 'electron';
+import { BrowserWindow, powerMonitor, screen } from 'electron';
 import { ConfigStore } from '../config/store';
 import { IPC_CHANNELS } from '../shared/channels';
 import { installCrashRecovery } from './crashRecovery';
@@ -26,6 +26,7 @@ export class WindowManager {
   private readonly opts: WindowManagerOptions;
   private showingSplash = true;
   private saveTimer: NodeJS.Timeout | null = null;
+  private selfHealTimer: NodeJS.Timeout | null = null;
 
   constructor(options: WindowManagerOptions) {
     this.opts = options;
@@ -172,7 +173,12 @@ export class WindowManager {
       }
     });
 
+    this.startSelfHealTimer(win);
     win.on('closed', () => {
+      if (this.selfHealTimer) {
+        clearInterval(this.selfHealTimer);
+        this.selfHealTimer = null;
+      }
       if (this.win === win) {
         this.win = null;
       }
@@ -180,6 +186,30 @@ export class WindowManager {
 
     this.win = win;
     return win;
+  }
+
+  /**
+   * Self-healing renderer hygiene. Very long uptimes accumulate straggler-pinned GC pages in
+   * the renderer (measured ~90KB per page mount under synthetic churn, see issue #745); a
+   * reload clears them completely. Once a day during off-hours (02:00-05:00 local), if the
+   * system has been idle for 30+ minutes, reload the renderer. Invisible to staff: the app
+   * re-opens on the login screen of an unused PC. Disable with PHARMACORE_SELFHEAL_RELOAD=0.
+   */
+  private startSelfHealTimer(win: BrowserWindow): void {
+    if (process.env.PHARMACORE_SELFHEAL_RELOAD === '0' || this.selfHealTimer) return;
+    this.selfHealTimer = setInterval(() => {
+      try {
+        const hour = new Date().getHours();
+        const idleSec = powerMonitor.getSystemIdleTime();
+        if (hour >= 2 && hour < 5 && idleSec > 30 * 60 && !win.isDestroyed()) {
+          this.opts.log?.(`self-heal: off-hours renderer reload (idle ${Math.round(idleSec / 60)}min)`);
+          win.webContents.reload();
+        }
+      } catch {
+        // Hygiene must never crash the shell.
+      }
+    }, 15 * 60 * 1000);
+    this.selfHealTimer.unref();
   }
 
   async loadSplash(initialStatus?: DesktopEngineStatus): Promise<void> {
