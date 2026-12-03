@@ -4,6 +4,8 @@ Owner asked for a file-by-file pass (Dec 3, 08:01). Every source file is read wi
 
 Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most room for defects).
 
+Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete: all 73 read in full and ticked, defects D14-D27 came out of it. Tier 2 (medicines, stock, customers, sales) is next.
+
 ## Tier 1: money, purchasing, finance, employees (73 files)
 
 - [x] frontend/src/modules/purchasing/pages/SuppliersPage.tsx (1043)
@@ -42,15 +44,15 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [x] frontend/src/modules/finance/components/EInvoicePanel.tsx (127)
 - [x] frontend/src/modules/hr/pages/PayrollRunPage.tsx (124)
 - [x] backend/app/modules/finance/einvoice_validation.py (121)
-- [ ] backend/app/modules/purchasing/supplier_prices_service.py (120)
-- [ ] frontend/src/modules/inventory/pages/StockLedgerPage.tsx (116)
-- [ ] frontend/src/modules/finance/components/ProfitLoss.tsx (115)
-- [ ] frontend/src/modules/hr/components/SessionHoursPanel.tsx (114)
+- [x] backend/app/modules/purchasing/supplier_prices_service.py (120)
+- [x] frontend/src/modules/inventory/pages/StockLedgerPage.tsx (116)
+- [x] frontend/src/modules/finance/components/ProfitLoss.tsx (115)
+- [x] frontend/src/modules/hr/components/SessionHoursPanel.tsx (114)
 - [x] backend/app/modules/hr/rota_service.py (111)
 - [x] backend/app/modules/purchasing/api/purchases_api.py (104)
-- [ ] backend/app/modules/inventory/ledger_report.py (103)
+- [x] backend/app/modules/inventory/ledger_report.py (103)
 - [x] backend/app/modules/finance/einvoice_serialization.py (101)
-- [ ] backend/app/modules/hr/api/attendance_report.py (95)
+- [x] backend/app/modules/hr/api/attendance_report.py (95)
 - [x] backend/app/modules/hr/statutory.py (95)
 - [x] backend/app/modules/finance/period_close.py (93)
 - [x] backend/app/modules/hr/payroll_run.py (91)
@@ -58,7 +60,7 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [x] backend/app/modules/purchasing/supplier_credit.py (78)
 - [x] backend/app/modules/hr/session_hours.py (77)
 - [x] backend/app/modules/finance/einvoice_signing.py (75)
-- [ ] frontend/src/modules/hr/components/OnNowPanel.tsx (74)
+- [x] frontend/src/modules/hr/components/OnNowPanel.tsx (74)
 - [x] backend/app/modules/finance/api/finance_api.py (70)
 - [x] frontend/src/modules/pos/components/POSSplitPayments.tsx (69)
 - [x] frontend/src/modules/pos/components/POSInsurancePicker.tsx (67)
@@ -66,19 +68,19 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [x] frontend/src/modules/hr/components/WhoIsOn.tsx (63)
 - [x] backend/app/modules/finance/einvoice_codes.py (61)
 - [x] backend/app/modules/pos/api/insurance_api.py (57)
-- [ ] frontend/src/modules/hr/components/RotaCompare.tsx (55)
-- [ ] backend/app/modules/finance/einvoice_worker.py (49)
-- [ ] frontend/src/modules/hr/components/MyRota.tsx (47)
-- [ ] frontend/src/modules/hr/components/PayslipButton.tsx (39)
-- [ ] backend/app/modules/purchasing/api/supplier_prices_api.py (35)
-- [ ] backend/app/modules/finance/payroll_paid.py (34)
-- [ ] backend/app/modules/hr/api/payroll_run.py (31)
-- [ ] backend/app/modules/hr/payroll_lock.py (25)
-- [ ] backend/app/modules/hr/advance_service.py (22)
-- [ ] frontend/src/modules/hr/index.ts (11)
-- [ ] backend/app/modules/hr/attendance_report_schemas.py (7)
-- [ ] frontend/src/modules/finance/index.ts (3)
-- [ ] frontend/src/modules/purchasing/index.ts (1)
+- [x] frontend/src/modules/hr/components/RotaCompare.tsx (55)
+- [x] backend/app/modules/finance/einvoice_worker.py (49)
+- [x] frontend/src/modules/hr/components/MyRota.tsx (47)
+- [x] frontend/src/modules/hr/components/PayslipButton.tsx (39)
+- [x] backend/app/modules/purchasing/api/supplier_prices_api.py (35)
+- [x] backend/app/modules/finance/payroll_paid.py (34)
+- [x] backend/app/modules/hr/api/payroll_run.py (31)
+- [x] backend/app/modules/hr/payroll_lock.py (25)
+- [x] backend/app/modules/hr/advance_service.py (22)
+- [x] frontend/src/modules/hr/index.ts (11)
+- [x] backend/app/modules/hr/attendance_report_schemas.py (7)
+- [x] frontend/src/modules/finance/index.ts (3)
+- [x] frontend/src/modules/purchasing/index.ts (1)
 
 ## Tier 2: medicines, stock, customers, sales (103 files)
 
@@ -454,3 +456,22 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - POSSplitPayments.tsx: read in full. Clean. Each leg is rounded to the piaster before the legs are summed, the same rounding the server applies, so the remaining figure on screen matches what will be charged; junk input counts as zero and empty legs are dropped from the payload.
 - POSInsurancePicker.tsx: read in full. Clean. The company share comes from the policy's coverage (falling back to the company default) and is rounded to the piaster, and the customer share is the remainder, so the two always add back to the total.
 - WhoIsOn.tsx: read in full. Clean. A read-only strip over /api/sessions/current with a guard against the 401 re-dispatch loop; it writes nothing.
+
+- supplier_prices_service.py: read in full. Clean. Duplicate medicines in one payload, an unknown medicine, an inactive supplier and a missing supplier are each refused with their own error; the comparison keeps only active suppliers and orders cheapest first, then shortest lead time. Note: the price is written through money_float, which rounds to the piaster, so a sub-piaster price cannot be stored as typed.
+- StockLedgerPage.tsx: read in full. Clean. A start date after the end date is refused on screen before any request, paging is offset-based with the next button disabled at the end, and the difference marker appears only when the shelf count and the ledger closing disagree.
+- ProfitLoss.tsx: read in full. One defect, fixed in #933 (D27): the panel returned null for anything but the literal admin role, so the owner's older role saw no profit and loss at all. Otherwise clean: revenue is net of tax, the estimated payroll is deducted and labelled, refunds are noted on the refund day, and the comparison column says "no comparison" rather than showing zero.
+- SessionHoursPanel.tsx: read in full. Clean. Sessions, manual hours and their overlap are shown separately so nobody counts a manual entry twice, and a forgotten logout can only be corrected with an end time and a reason of at least three characters. This is the looser path of D24 (view_staff rather than manage_staff).
+- ledger_report.py: read in full. Clean. Opening is every movement before the period, each kind is summed inside it, an unknown movement type lands in "other" instead of vanishing, closing is opening plus all of them, and the shelf count only appears when the period ends today. Long medicine lists are matched in Python rather than bound as parameters.
+- api/attendance_report.py: read in full. Clean on permissions: the report is scoped by the service (a non-owner sees only his branch, pay, advances, rota comparison and statutory rates are owner-only), and the bonus, lock, unlock and payslip routes are owner-only with the lock and unlock audited.
+- OnNowPanel.tsx: read in full. Clean. Read-only, refreshes every 30 seconds, clears the panel when the request fails, and marks a stale check-in by idle minutes.
+- RotaCompare.tsx: read in full. Clean. Scheduled-so-far against actual hours with late, early and absent counts; it empties the table when the month changes so last month's numbers never sit under a new heading.
+- einvoice_worker.py: read in full. Clean. One database session per cycle, a rollback and a logged exception so one bad cycle cannot stop the loop, and a five-second floor on the interval.
+- MyRota.tsx: read in full. Clean. The employee's own week, read-only, with the Egyptian week order and a "today" marker computed from the browser clock; an empty schedule renders nothing rather than an empty grid.
+- PayslipButton.tsx: read in full. Clean. Downloads one employee's payslip or the month's set, month is URL-encoded, and a failed download surfaces as a toast rather than a silent no-op.
+- api/supplier_prices_api.py: read in full. Clean. All four routes need the suppliers page plus an inventory-capable role; the owner reaches them through the owner alias.
+- payroll_paid.py: read in full. Clean. A month paid by a run is dropped from the salary estimate, and the run's own salaries expenses are counted only when they fall inside the range and match the branch.
+- api/payroll_run.py: read in full. Clean. Owner-only, month pattern checked on both routes, and the owner's branch is only a fallback for an employee with no branch, so a multi-branch month is not silently cut in half.
+- payroll_lock.py: read in full. Clean. Month enumeration walks year boundaries correctly and any locked month in the range raises 409 payroll_month_locked.
+- advance_service.py: read in full. Clean. Outstanding counts due installments only, the deduction counts due and paid ones for that period, and skipped or cancelled advances drop out.
+- hr/index.ts, finance/index.ts, purchasing/index.ts: read in full. Clean. Re-exports only, no logic.
+- attendance_report_schemas.py: read in full. Clean. One request body: a month pattern and a 255-character note.
