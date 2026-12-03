@@ -156,27 +156,35 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
     return plan
 
 
-def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) -> MedicineBatch:
-    """The batch the item was sold from went back to the supplier or to disposal since the sale: it stays
-    closed (pouring into it would hide live stock in a dead row), so the returned units land in a sibling
-    row of the same lot - quarantined when an open recall covers the lot or the lot's latest closed recall
-    kept it in quarantine, sellable stock otherwise."""
+def _quarantining_recall(db: Session, medicine_id: int, batch_number: str):
+    """The recall that holds this lot in quarantine, or None: an open recall on the lot, or the lot's latest closed
+    recall when it was closed with "keep". Units that come back under that lot join the quarantine."""
     from app.modules.inventory.recall_service import is_recalled
+    lot = (batch_number or "").strip().lower()
     recall = None
-    if is_recalled(db, rb.medicine_id, rb.batch_number):
+    if is_recalled(db, medicine_id, batch_number):
         recall = db.query(BatchRecall).filter(
-            BatchRecall.status == "open", BatchRecall.medicine_id == rb.medicine_id,
-            func.lower(BatchRecall.batch_number) == (rb.batch_number or "").strip().lower(),
+            BatchRecall.status == "open", BatchRecall.medicine_id == medicine_id,
+            func.lower(BatchRecall.batch_number) == lot,
         ).first()
     if recall is None:
         # A recall closed with "keep" leaves the lot in quarantine, so units that come back later join that
         # quarantine too, documented on the recall that holds the lot. A later "release" makes the lot sellable.
         closed = db.query(BatchRecall).filter(
-            BatchRecall.status == "closed", BatchRecall.medicine_id == rb.medicine_id,
-            func.lower(BatchRecall.batch_number) == (rb.batch_number or "").strip().lower(),
+            BatchRecall.status == "closed", BatchRecall.medicine_id == medicine_id,
+            func.lower(BatchRecall.batch_number) == lot,
         ).order_by(BatchRecall.id.desc()).first()
         if closed is not None and closed.close_action == "keep":
             recall = closed
+    return recall
+
+
+def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) -> MedicineBatch:
+    """The batch the item was sold from went back to the supplier or to disposal since the sale: it stays
+    closed (pouring into it would hide live stock in a dead row), so the returned units land in a sibling
+    row of the same lot - quarantined when an open recall covers the lot or the lot's latest closed recall
+    kept it in quarantine, sellable stock otherwise."""
+    recall = _quarantining_recall(db, rb.medicine_id, rb.batch_number)
     status = "recalled" if recall else "active"
     same_lot = (
         MedicineBatch.medicine_id == rb.medicine_id, MedicineBatch.branch_id == rb.branch_id,
@@ -511,6 +519,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         )
         medicines_by_id = {med.id: med for med in locked_medicines}
         plan = []
+        quarantine: dict = {}  # id(line) -> recall holding that line's new batch in quarantine
         for line in payload.items:
             med = medicines_by_id.get(line.medicine_id)
             if not med:
@@ -536,11 +545,23 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             elif (line.batch_number or "").strip() and line.expiry_date:  # a blank number is no number
                 if line.expiry_date <= clock.today():
                     raise ApiError(400, "batch_expired", f"{med.name_en} is expired, it cannot go back to stock.")
-                batch = MedicineBatch(
-                    medicine_id=med.id, branch_id=branch_id, batch_number=line.batch_number.strip(),
-                    expiry_date=line.expiry_date, quantity=0, loose_units=0, initial_quantity=0,
-                    purchase_price=med.purchase_price or 0.0, status="active",
-                )
+                lot_recall = _quarantining_recall(db, med.id, line.batch_number)
+                if lot_recall is not None:
+                    # a recalled lot comes back quarantined, never as sellable stock (join the lot's quarantine row)
+                    batch = (
+                        db.query(MedicineBatch)
+                        .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
+                                MedicineBatch.batch_number == line.batch_number.strip(),
+                                MedicineBatch.expiry_date == line.expiry_date, MedicineBatch.status == "recalled")
+                        .with_for_update().populate_existing().first()
+                    )
+                    quarantine[id(line)] = lot_recall
+                if batch is None:
+                    batch = MedicineBatch(
+                        medicine_id=med.id, branch_id=branch_id, batch_number=line.batch_number.strip(),
+                        expiry_date=line.expiry_date, quantity=0, loose_units=0, initial_quantity=0,
+                        purchase_price=med.purchase_price or 0.0, status="recalled" if lot_recall is not None else "active",
+                    )
             else:
                 batch = (
                     db.query(MedicineBatch)
@@ -554,12 +575,12 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     raise ApiError(400, "return_batch_required", f"{med.name_en} has no batch here. Give a batch number and expiry date.")
             if batch.expiry_date and batch.expiry_date <= clock.today():
                 raise ApiError(400, "batch_expired", f"Batch {batch.batch_number} of {med.name_en} is expired, choose another batch.")
-            plan.append((med, batch, unit, line.quantity, price, tpb))
+            plan.append((med, batch, unit, line.quantity, price, tpb, quarantine.get(id(line))))
 
         # Pool duplicate request lines by medicine so splitting a large return across
         # multiple lines cannot bypass either the quantity or value allowance.
         requested_by_medicine: dict[int, dict] = {}
-        for med, _batch, unit, quantity, price, tpb in plan:
+        for med, _batch, unit, quantity, price, tpb, _rc in plan:
             request = requested_by_medicine.setdefault(
                 med.id,
                 {"medicine": med, "quantity": 0, "amount": Decimal("0")},
@@ -583,7 +604,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     f"{med.name_en}: refund value exceeds the unrefunded value previously sold by this branch.",
                 )
 
-        total = sum((money_round(p * q) for _, _, _, q, p, _ in plan), Decimal("0"))
+        total = sum((money_round(p * q) for _, _, _, q, p, _, _ in plan), Decimal("0"))
         approval_threshold = cash_out_threshold(db)
         if approval_threshold > 0 and total > approval_threshold and not can_see_expected_cash(current_user):
             raise ApiError(
@@ -604,7 +625,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             if replay is None:
                 raise
             return replay
-        for med, batch, unit, qty, price, tpb in plan:
+        for med, batch, unit, qty, price, tpb, lot_recall in plan:
             if batch.id is None:
                 db.add(batch)
                 try:
@@ -619,9 +640,15 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                         db.query(MedicineBatch)
                         .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
                                 MedicineBatch.batch_number == number, MedicineBatch.expiry_date == expiry,
-                                MedicineBatch.status == "active")
+                                MedicineBatch.status == batch.status)
                         .with_for_update().populate_existing().one()
                     )
+            if lot_recall is not None:
+                item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == lot_recall.id, BatchRecallItem.batch_id == batch.id).first()
+                if item is None:
+                    db.add(BatchRecallItem(recall_id=lot_recall.id, batch_id=batch.id, branch_id=branch_id, quantity=qty))
+                else:
+                    db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(quantity=BatchRecallItem.quantity + qty))
             if unit == "tablet":
                 restore_tablets(batch, qty, tpb)
             else:
