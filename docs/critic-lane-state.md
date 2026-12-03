@@ -43,6 +43,8 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - PR (D41, P3): the Add batch screen (POST /api/medicines/batches) accepted a lot under an open recall and created an active batch; receiving a purchase already refused it. Now 400 batch_recalled. Test: test_add_batch_recalled_lot.py. Not fixed, noted: the catalog importers (importing/executor.py, medicines_service CSV import) can also write opening stock under a recalled lot number for an existing medicine.
 
+- PR (D42, P3): opening stock imported for an existing medicine under a lot with an open recall became active, sellable stock (CSV import with add_stock_to_existing, and the catalog importer's opening lots). Both now refuse with 400 batch_recalled and import nothing, like purchase receiving and the Add batch screen (D41). Test: test_csv_import_recalled_lot.py (the CSV case failed before: active 7).
+
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
 - H4 stocktake with loose_units: counts boxes, leaves loose tablets alone. No loss, no screen counts loose tablets. By design.

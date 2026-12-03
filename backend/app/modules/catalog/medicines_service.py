@@ -363,6 +363,9 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
                 reactivated += 1
             updated += 1
             if lot and add_stock_to_existing:
+                from app.modules.inventory.recall_service import is_recalled
+                if lot[2] and is_recalled(db, existing.id, lot[2]):  # same rule as receiving a purchase
+                    raise ApiError(400, "batch_recalled", f"Row {idx}: lot {lot[2]} is under an open recall and cannot be added. Nothing was imported.")
                 lots.append((existing, *lot, idx))
             elif lot:
                 stock_skipped += 1

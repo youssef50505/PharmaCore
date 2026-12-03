@@ -7,8 +7,10 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.core import clock
+from app.core.errors import ApiError
 from app.models import Branch, CatalogImportRun, Medicine, MedicineBatch, MedicinePriceHistory, StockMovement
 from app.modules.catalog.importing.planner import Plan
+from app.modules.inventory.recall_service import is_recalled
 from app.shared.services import money_float
 
 _MONEY = ("purchase_price", "selling_price", "official_price")
@@ -63,6 +65,8 @@ def _write_lots(db: Session, med: Medicine, lots: list, branch_id: int, run: Cat
     for n, lot in enumerate(lots, start=1):
         qty, expiry = lot["quantity"], lot["expiry_date"]
         number = lot["batch_number"] or f"OPEN-{run.id}-{med.id}-{n}"
+        if lot["batch_number"] and med.id is not None and is_recalled(db, med.id, number):
+            raise ApiError(400, "batch_recalled", f"Lot {number} is under an open recall and cannot be added as opening stock. Nothing was imported.")
         batch = (db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
                                                 MedicineBatch.batch_number == number, MedicineBatch.expiry_date == expiry,
                                                 MedicineBatch.status == "active").first())
