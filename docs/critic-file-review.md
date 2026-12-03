@@ -8,18 +8,18 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 
 - [ ] frontend/src/modules/purchasing/pages/SuppliersPage.tsx (1043)
 - [ ] frontend/src/modules/hr/pages/EmployeesPage.tsx (840)
-- [ ] backend/app/modules/purchasing/purchases_service.py (584)
+- [x] backend/app/modules/purchasing/purchases_service.py (584)
 - [ ] backend/app/modules/finance/einvoice_queue.py (555)
-- [ ] backend/app/modules/purchasing/suppliers_service.py (477)
+- [x] backend/app/modules/purchasing/suppliers_service.py (477)
 - [ ] backend/app/modules/hr/attendance_report_service.py (476)
 - [ ] frontend/src/modules/finance/pages/FinancePage.tsx (417)
 - [ ] frontend/src/modules/finance/pages/LedgerPage.tsx (413)
 - [ ] backend/app/modules/finance/einvoice.py (400)
-- [ ] backend/app/modules/finance/finance_service.py (376)
+- [x] backend/app/modules/finance/finance_service.py (376)
 - [ ] backend/app/modules/hr/api/users.py (359)
 - [ ] backend/app/modules/finance/ledger.py (352)
-- [ ] backend/app/modules/pos/insurance_service.py (308)
-- [ ] backend/app/modules/hr/api/advances.py (274)
+- [x] backend/app/modules/pos/insurance_service.py (308)
+- [x] backend/app/modules/hr/api/advances.py (274)
 - [ ] backend/app/modules/hr/api/rota.py (272)
 - [ ] backend/app/modules/hr/attendance_service.py (259)
 - [ ] backend/app/modules/finance/accounting.py (253)
@@ -398,5 +398,10 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 
 ## Verdicts
 
+- purchases_service.py: read in full. Two defects (D14 export Remaining counted pending and cancelled orders as owed, D15 cancelling a received order left the supplier VAT owed). Rest clean.
+- suppliers_service.py: read in full. One defect (D16 statement Total Purchased used the ordered value). Rest clean; the list field total_purchased keeps the ordered basis and no screen shows it.
+- finance_service.py: read in full. One defect (D17 branch summary dropped on-account supplier payments). Rest clean.
+- insurance_service.py: read in full. Clean (H28).
+- api/advances.py: read in full. One defect (D18 cancelling after a locked payroll month forgave the withheld installment). Rest clean.
 - licensing.py, license_service.py, license_guard.py: read in full. One defect (D13, clock guard message). Rest clean.
 - api/notifications.py: read in full. Clean (H25).
