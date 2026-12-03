@@ -241,6 +241,31 @@ jobs:
           & "$env:INSTALL_DIR\resources\engine\pharmacore-engine.exe" --health-check
           if ($LASTEXITCODE -ne 0) { throw "Engine health check failed ($LASTEXITCODE)" }
 
+      - name: First-run wizard on the installed app (real user path)
+        # The step below skips the setup wizard, but a brand-new customer always sees it. Drive the real wizard on the
+        # installed app (frozen engine, clean profile) and check the owner can log in afterwards.
+        shell: pwsh
+        env:
+          PHARMACORE_E2E_INSTALLED_APP: ${{ env.INSTALL_DIR }}\PharmaCore ERP.exe
+          PHARMACORE_E2E_KEEP_DIR: ${{ runner.temp }}\wizard-artifacts
+        run: |
+          # checkout is needed only for the e2e script; the installer under test comes from the artifact.
+          git init "$env:RUNNER_TEMP\src"
+          git -C "$env:RUNNER_TEMP\src" fetch --depth 1 "https://github.com/${{ github.repository }}.git" ${{ github.sha }}
+          git -C "$env:RUNNER_TEMP\src" checkout FETCH_HEAD
+          Set-Location "$env:RUNNER_TEMP\src\desktop\e2e"
+          npm install --no-save --no-package-lock --prefix "$env:RUNNER_TEMP\src\desktop" playwright-core@1.56
+          node setup-wizard.spec.mjs wizard
+          if ($LASTEXITCODE -ne 0) { throw "First-run wizard flow failed on the installed app ($LASTEXITCODE)" }
+
+      - name: Upload wizard screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wizard-installed-app
+          path: ${{ runner.temp }}\wizard-artifacts
+          if-no-files-found: ignore
+
       - name: Start the installed app and wait for the engine
         shell: pwsh
         env:

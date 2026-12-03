@@ -17,14 +17,17 @@ const REPO = path.resolve(DESKTOP, '..');
 const require = createRequire(import.meta.url);
 const { _electron } = [() => require('playwright-core'), () => require(path.join(REPO, 'frontend/node_modules/playwright-core'))]
   .map((f) => { try { return f(); } catch { return null; } }).find(Boolean);
-const electronBinary = require(path.join(DESKTOP, 'node_modules/electron'));
+// PHARMACORE_E2E_INSTALLED_APP=<path to the installed 'PharmaCore ERP.exe'> runs the wizard flow against the real
+// installed app (frozen engine) instead of the source tree. Used by the release workflow's clean-Windows check.
+const installedApp = process.env.PHARMACORE_E2E_INSTALLED_APP || '';
+const electronBinary = installedApp || require(path.join(DESKTOP, 'node_modules/electron'));
 const python = process.env.PHARMACORE_PYTHON || 'python3';
 
 function launchEnv(root, extra = {}) {
   return { ...process.env, APPDATA: path.join(root, 'a'), LOCALAPPDATA: path.join(root, 'l'), PHARMACORE_DATA_DIR: path.join(root, 'data'), PHARMACORE_PYTHON: python, ...extra };
 }
 async function launch(root, extra) {
-  return _electron.launch({ executablePath: electronBinary, args: [DESKTOP, `--user-data-dir=${path.join(root, 'ud')}`, ...(process.env.PHARMACORE_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [])], env: launchEnv(root, extra), timeout: 60_000 });
+  return _electron.launch({ executablePath: electronBinary, args: [...(installedApp ? [] : [DESKTOP]), `--user-data-dir=${path.join(root, 'ud')}`, ...(process.env.PHARMACORE_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [])], env: launchEnv(root, extra), timeout: 60_000 });
 }
 const step = (m) => console.log(`▶ ${m}`);
 
@@ -73,6 +76,7 @@ async function wizardFlow() {
     step('navigation to a remote site was blocked');
   } finally {
     await app.close().catch(() => {});
+    if (process.env.PHARMACORE_E2E_KEEP_DIR) { try { fs.cpSync(root, process.env.PHARMACORE_E2E_KEEP_DIR, { recursive: true }); } catch {} }
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
@@ -110,7 +114,7 @@ async function errorScreenFlow() {
   }
 }
 
-const only = process.argv[2];
+const only = process.argv[2] || (installedApp ? 'wizard' : '');
 if (!only || only === 'wizard') await wizardFlow();
 if (!only || only === 'error') await errorScreenFlow();
 console.log('SETUP WIZARD + ERROR SCREEN E2E PASSED');
