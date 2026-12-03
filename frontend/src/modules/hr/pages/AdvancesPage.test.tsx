@@ -69,4 +69,18 @@ describe('AdvancesPage', () => {
     await user.type(inst, '61');
     expect(screen.getByRole('button', { name: /Record advance/i })).toBeDisabled();
   });
+
+  it('asks for the reason it cancels with, and sends it so the audit log keeps it', async () => {
+    const user = userEvent.setup();
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const promptSpy = vi.spyOn(window, 'prompt').mockReturnValue('left the company');
+    render(<AppProvider><AdvancesPage /></AppProvider>);
+    await screen.findByTestId('advance-card');
+    await user.click(screen.getByRole('button', { name: /Cancel advance/i }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/api/advances/9/cancel'))).toBe(true));
+    const post = calls.find((c) => c.url.endsWith('/api/advances/9/cancel'))!;
+    expect(JSON.parse(String(post.init!.body))).toMatchObject({ reason: 'left the company' });
+    confirmSpy.mockRestore();
+    promptSpy.mockRestore();
+  });
 });
