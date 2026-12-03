@@ -328,6 +328,17 @@ def _pick_batch(db: Session, payload: StockAdjustmentIn, today: date) -> Optiona
 
 def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User):
     today = clock.today()
+    if payload.movement_type == "return_supplier":
+        # A supplier return is not a shelf correction: it owes a credit note against what we still owe that
+        # supplier, and this screen knows neither the supplier nor the credit. Booked here it took the stock off
+        # the shelf, told the stock ledger it was a supplier return, and left the payable untouched - the owner
+        # then pays for goods that went back. The supplier page books it in full (POST /api/suppliers/{id}/returns).
+        raise ApiError(
+            400,
+            "use_supplier_return",
+            "Return stock to a supplier from that supplier's page: it books the credit note against what you owe them. "
+            "The stock adjustment screen only corrects the shelf.",
+        )
     with WRITE_LOCK:
         if payload.batch_id:
             batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).first()
@@ -348,7 +359,7 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
                 .where(MedicineBatch.id == batch.id)
                 .values(quantity=MedicineBatch.quantity + delta)
             )
-        elif payload.movement_type in ("adjustment_out", "damage", "return_supplier"):
+        elif payload.movement_type in ("adjustment_out", "damage"):
             res = db.execute(
                 update(MedicineBatch)
                 .where(MedicineBatch.id == batch.id, MedicineBatch.quantity >= payload.quantity)
