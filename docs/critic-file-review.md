@@ -28,19 +28,19 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [x] frontend/src/modules/finance/pages/InsurancePage.tsx (219)
 - [x] backend/app/models/finance_shifts.py (212)
 - [x] backend/app/modules/finance/einvoice_client.py (209)
-- [ ] backend/app/modules/hr/api/session_hours_router.py (188)
+- [x] backend/app/modules/hr/api/session_hours_router.py (188)
 - [x] backend/app/modules/finance/api/einvoice_api.py (187)
 - [x] backend/app/modules/finance/api/ledger_api.py (166)
-- [ ] frontend/src/modules/hr/pages/RotaPage.tsx (159)
-- [ ] frontend/src/modules/hr/pages/AdvancesPage.tsx (152)
+- [x] frontend/src/modules/hr/pages/RotaPage.tsx (159)
+- [x] frontend/src/modules/hr/pages/AdvancesPage.tsx (152)
 - [x] backend/app/modules/hr/api/leaves.py (143)
-- [ ] frontend/src/modules/purchasing/components/SupplierPricesPanel.tsx (142)
+- [x] frontend/src/modules/purchasing/components/SupplierPricesPanel.tsx (142)
 - [x] backend/app/modules/finance/einvoice_config.py (138)
 - [x] backend/app/modules/purchasing/api/suppliers_api.py (135)
 - [x] backend/app/modules/hr/payslip.py (131)
-- [ ] backend/app/schemas/purchasing_finance.py (128)
-- [ ] frontend/src/modules/finance/components/EInvoicePanel.tsx (127)
-- [ ] frontend/src/modules/hr/pages/PayrollRunPage.tsx (124)
+- [x] backend/app/schemas/purchasing_finance.py (128)
+- [x] frontend/src/modules/finance/components/EInvoicePanel.tsx (127)
+- [x] frontend/src/modules/hr/pages/PayrollRunPage.tsx (124)
 - [x] backend/app/modules/finance/einvoice_validation.py (121)
 - [ ] backend/app/modules/purchasing/supplier_prices_service.py (120)
 - [ ] frontend/src/modules/inventory/pages/StockLedgerPage.tsx (116)
@@ -49,21 +49,21 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [x] backend/app/modules/hr/rota_service.py (111)
 - [x] backend/app/modules/purchasing/api/purchases_api.py (104)
 - [ ] backend/app/modules/inventory/ledger_report.py (103)
-- [ ] backend/app/modules/finance/einvoice_serialization.py (101)
+- [x] backend/app/modules/finance/einvoice_serialization.py (101)
 - [ ] backend/app/modules/hr/api/attendance_report.py (95)
 - [x] backend/app/modules/hr/statutory.py (95)
 - [x] backend/app/modules/finance/period_close.py (93)
-- [ ] backend/app/modules/hr/payroll_run.py (91)
-- [ ] backend/app/models/insurance.py (86)
+- [x] backend/app/modules/hr/payroll_run.py (91)
+- [x] backend/app/models/insurance.py (86)
 - [x] backend/app/modules/purchasing/supplier_credit.py (78)
 - [x] backend/app/modules/hr/session_hours.py (77)
 - [x] backend/app/modules/finance/einvoice_signing.py (75)
 - [ ] frontend/src/modules/hr/components/OnNowPanel.tsx (74)
 - [x] backend/app/modules/finance/api/finance_api.py (70)
-- [ ] frontend/src/modules/pos/components/POSSplitPayments.tsx (69)
-- [ ] frontend/src/modules/pos/components/POSInsurancePicker.tsx (67)
+- [x] frontend/src/modules/pos/components/POSSplitPayments.tsx (69)
+- [x] frontend/src/modules/pos/components/POSInsurancePicker.tsx (67)
 - [x] backend/app/modules/hr/api/attendance.py (66)
-- [ ] frontend/src/modules/hr/components/WhoIsOn.tsx (63)
+- [x] frontend/src/modules/hr/components/WhoIsOn.tsx (63)
 - [x] backend/app/modules/finance/einvoice_codes.py (61)
 - [x] backend/app/modules/pos/api/insurance_api.py (57)
 - [ ] frontend/src/modules/hr/components/RotaCompare.tsx (55)
@@ -440,3 +440,17 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - api/finance_api.py: read in full. Clean. Every route, read and write, needs the finance capability, which is a grant the owner makes deliberately for expense work.
 - payslip.py: read in full. Clean. Read-only formatting of a report row; net pay subtracts bonus, advance, insurance and tax exactly as the payroll run does. Note: net pay is computed in two places (here and payroll_run._net) with the same formula today, so a future change must touch both.
 - api/insurance_api.py: read in full. Clean. Thin routes over insurance_service, which enforces ownership for company management and settlements and scopes the rest by role.
+
+- api/session_hours_router.py: read in full. One open question, no code change (D24): correcting a work session needs only view_staff while the equivalent attendance edit needs manage_staff, and the correction rebuilds the attendance rows payroll pays on.
+- RotaPage.tsx: read in full. Clean. Week grid with per-day slots, a day-off warning before a slot is added, and copy-previous-week; no money and no write that another screen recomputes.
+- AdvancesPage.tsx: read in full. One defect, fixed in #931 (D26): the cancel button posted an empty reason while the backend stores it on the advance and writes it into the audit log beside the dropped balance, so a cancelled advance with money outstanding had no why. Skip already prompted; cancel now prompts and sends it. Otherwise clean: installments are bounded 1-60, the amount at 10,000,000, and Arabic-Indic digits parse.
+- SupplierPricesPanel.tsx: read in full. Clean. A price must be above zero, delivery days 0-365 and the minimum order at least 1; the quote hint under a PO line marks the cheapest supplier, which is the order the API returns.
+- schemas/purchasing_finance.py: read in full. Clean. Field lengths match the columns, money is bounded by MAX_MONEY, the phone is normalised, supplier payments normalise the method to lower case (the drawer and ledger compare the exact lower-case value) and a supplier price is floored at 0.005. ExpenseCreate does not normalise its method, but finance_service.create_expense rejects anything outside its five lower-case names with a 400, so no value can slip through.
+- EInvoicePanel.tsx: read in full. One defect, fixed in #930 (D25): the panel gated its whole body and both buttons on role === 'admin', so the owner's older role got no e-invoice screen at all. Now isOwnerRole(). Otherwise clean: the at-risk banner uses the server's own count and deadline, the error column is truncated but keeps the full text in the title, and re-issue is offered only for a rejected sale.
+- PayrollRunPage.tsx: read in full. Clean. Pays only what the server reports unpaid, shows the count and total in the confirmation before posting, disables the button when nothing is unpaid, and explains the two server refusals (month not locked, accounting month closed) in words the owner can act on.
+- einvoice_serialization.py: read in full. Clean. The canonical text follows ETA's algorithm (upper-case names, a list's name repeated per item, nulls dropped), numbers keep the text they were written with and never lose a trailing zero of the integer part, the receipt UUID hashes the receipt with a blank header uuid, and the batch hash is what gets signed.
+- payroll_run.py: read in full. Clean. The run refuses an unlocked month, computes net in one place (bonus minus advance, insurance and tax), marks each employee paid with its amount and time, and reports who had nothing to pay because advance installments covered it.
+- models/insurance.py: read in full. Clean. Money columns are Numeric, a policy is unique per member number and company, and coverage and limits are nullable rather than defaulted to a number the UI would have to guess.
+- POSSplitPayments.tsx: read in full. Clean. Each leg is rounded to the piaster before the legs are summed, the same rounding the server applies, so the remaining figure on screen matches what will be charged; junk input counts as zero and empty legs are dropped from the payload.
+- POSInsurancePicker.tsx: read in full. Clean. The company share comes from the policy's coverage (falling back to the company default) and is rounded to the piaster, and the customer share is the remainder, so the two always add back to the total.
+- WhoIsOn.tsx: read in full. Clean. A read-only strip over /api/sessions/current with a guard against the 401 re-dispatch loop; it writes nothing.
