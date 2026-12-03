@@ -89,6 +89,45 @@ _CONDITIONAL_SALT_WORDS = frozenset({
     "hydroxide",
 })
 
+# Dose words never name an ingredient: "Paracetamol 500 mg" and "Paracetamol 500mg" are the same generic.
+# Without this a catalogue row that carries its dose in the ingredient field normalizes to its own ingredient
+# name, and every rule keyed on the bare name (duplicate, interaction, allergy, chronic, LASA) misses it silently.
+_DOSE_UNITS = frozenset({
+    "mg", "mcg", "g", "gm", "kg", "ml", "l", "iu", "u", "units", "unit", "meq", "mmol",
+    "tab", "tabs", "tablet", "tablets", "cap", "caps", "capsule", "capsules",
+    "drop", "drops", "patch", "patches", "supp", "suppository", "sachet", "sachets",
+    "dose", "doses", "puff", "puffs", "spray", "sprays",
+})
+_NUMBER_TOKEN = re.compile(r"^\d+(?:\.\d+)?$")
+_NUMBER_UNIT_TOKEN = re.compile(r"^\d+(?:\.\d+)?(?:mg|mcg|g|gm|kg|ml|iu|meq|mmol|units?|tabs?|caps?)$")
+
+
+def _strip_dose_tokens(tokens: list[str]) -> list[str]:
+    """Drop dose words from a tokenized ingredient name, keeping words that belong to a name.
+
+    A unit counts as a dose only right after a number or another unit, so "Penicillin G" keeps its G while
+    "Paracetamol 500 mg" and "Insulin 100 IU/mL" lose theirs.
+    """
+    out: list[str] = []
+    for i, token in enumerate(tokens):
+        previous = tokens[i - 1] if i > 0 else None
+        if _NUMBER_UNIT_TOKEN.match(token):  # "500mg"
+            continue
+        if _NUMBER_TOKEN.match(token):
+            following = tokens[i + 1] if i + 1 < len(tokens) else None
+            if following is not None and following in _DOSE_UNITS:
+                continue
+            # a multi-digit number ending the name is a dose ("Paracetamol 500"); a single digit is a name ("Omega 3")
+            if following is None and len(token.replace(".", "")) >= 2:
+                continue
+            out.append(token)
+            continue
+        if token in _DOSE_UNITS and previous is not None and (_NUMBER_TOKEN.match(previous) or previous in _DOSE_UNITS):
+            continue
+        out.append(token)
+    return out
+
+
 _SYNONYMS: dict[str, str] = {
     "acetaminophen": "paracetamol",
     "clavulanate": "clavulanic acid",
@@ -145,6 +184,9 @@ def _clean_single_ingredient(part: str) -> str:
     tokens = [t for t in s.split() if t and t not in _PURE_SALT_WORDS]
     if not tokens:
         return ""
+    tokens = _strip_dose_tokens(tokens)
+    if not tokens or (len(tokens) == 1 and tokens[0] in _DOSE_UNITS):
+        return ""  # "IU/mL" splits into "IU" and "mL": a part that is only a unit names no ingredient
 
     non_conditional = [t for t in tokens if t not in _CONDITIONAL_SALT_WORDS]
     if non_conditional:
