@@ -67,6 +67,10 @@ export const EmployeesPage: React.FC = () => {
   // system settings on this page are the owner's alone: the API answers 403 owner_only to any
   // other account, so a manager holding manage_staff sees only what he can actually change.
   const isOwner = isOwnerRole(user?.role);
+  // PUT /api/settings is guarded by require_roles(["admin"]), which is_owner does not satisfy: an
+  // account carrying the older 'owner' role passes the salary and contract guards but not this one.
+  // The two settings toggles below follow the settings guard exactly, not ownership in general.
+  const canEditSettings = user?.role === 'admin';
   const resetPin = (u: any) => guard(async () => {
     if (!window.confirm(ar ? `مسح الرقم السري لـ ${u.full_name_ar}؟ هيحتاج يعمل واحد جديد.` : `Clear the PIN of ${u.full_name_en}? They will need to set a new one.`)) return;
     try {
@@ -592,7 +596,7 @@ export const EmployeesPage: React.FC = () => {
               <li key={r}><span className="font-bold text-slate-800">{t(`role_${r}`)}:</span> <span className="text-slate-500">{ar ? ROLE_HINT[r].ar : ROLE_HINT[r].en}</span></li>
             ))}
           </ul>
-          {isOwner && (
+          {canEditSettings && (
             <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer pt-1">
               <input type="checkbox" checked={assistantBuys} onChange={toggleAssistantBuys} />
               {ar ? 'اسمح لمساعد الصيدلي بالمشتريات' : 'Allow the pharmacist assistant to handle purchases'}
@@ -605,7 +609,7 @@ export const EmployeesPage: React.FC = () => {
         <div className="p-4 border-b border-slate-100 flex items-center gap-2 font-bold text-sm">
           <Clock className="w-4 h-4 text-teal-700" />
           {ar ? 'الحضور والانصراف وساعات العمل' : 'Attendance & working hours'}
-          {isOwner && (
+          {canEditSettings && (
             <label className="ms-auto flex items-center gap-2 text-xs font-semibold cursor-pointer" title={ar ? 'أي يوم مفتوح بيتقفل تلقائيًا في نهاية الشفت، وبييجيك إشعار' : 'Any forgotten open day closes automatically at shift end, and you get a notification'}>
               <input type="checkbox" checked={autoCheckout} onChange={toggleAutoCheckout} />
               {ar ? 'قفل الانصراف التلقائي' : 'Automatic check-out'}

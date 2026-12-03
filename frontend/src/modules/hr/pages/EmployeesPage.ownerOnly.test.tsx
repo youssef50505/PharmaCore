@@ -67,5 +67,8 @@ describe('EmployeesPage owner-only controls', () => {
     // the staff list only holds Nour (assistant); the point is the page renders the owner's view
     expect(await screen.findByText('Nour')).toBeInTheDocument();
     expect(screen.getByLabelText('Overtime limit nour')).toBeInTheDocument();
+    // but the settings toggles follow PUT /api/settings, which checks the literal admin role
+    expect(screen.queryByLabelText('Automatic check-out')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Allow the pharmacist assistant to handle purchases/)).not.toBeInTheDocument();
   });
 });
