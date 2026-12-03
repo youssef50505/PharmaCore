@@ -176,7 +176,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
       <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الإجماليات', 'Totals')}</div>
       <div className="p-3 space-y-1.5 text-xs flex-1">
         <div className="flex justify-between text-slate-600"><span>{L('الإجمالي', 'Gross total')}</span><span>{money(grossSubtotal)}</span></div>
-        <div className="flex justify-between text-slate-600"><span>{L('الضريبة', 'Tax')} ({formatPct(0, lang)})</span><span>{money(0)}</span></div>
+        {!(taxAmount > 0) && <div className="flex justify-between text-slate-600"><span>{L('الضريبة', 'Tax')} ({formatPct(0, lang)})</span><span>{money(0)}</span></div>}
         <div className="flex justify-between text-emerald-700 font-semibold"><span>{t('discount')}</span><span>-{money(lineDiscounts + invoiceDiscount + loyaltyDiscount)}</span></div>
         {taxAmount > 0 && (
           <div data-testid="pos-tax-row" className="flex justify-between text-slate-600 font-semibold"><span>{L(`الضريبة (${formatPct(taxRatePct, lang)})`, `Tax (${formatPct(taxRatePct, lang)})`)}</span><span>+{money(taxAmount)}</span></div>
