@@ -9,15 +9,15 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [ ] frontend/src/modules/purchasing/pages/SuppliersPage.tsx (1043)
 - [ ] frontend/src/modules/hr/pages/EmployeesPage.tsx (840)
 - [x] backend/app/modules/purchasing/purchases_service.py (584)
-- [ ] backend/app/modules/finance/einvoice_queue.py (555)
+- [x] backend/app/modules/finance/einvoice_queue.py (555)
 - [x] backend/app/modules/purchasing/suppliers_service.py (477)
-- [ ] backend/app/modules/hr/attendance_report_service.py (476)
+- [x] backend/app/modules/hr/attendance_report_service.py (476)
 - [ ] frontend/src/modules/finance/pages/FinancePage.tsx (417)
 - [ ] frontend/src/modules/finance/pages/LedgerPage.tsx (413)
 - [ ] backend/app/modules/finance/einvoice.py (400)
 - [x] backend/app/modules/finance/finance_service.py (376)
 - [ ] backend/app/modules/hr/api/users.py (359)
-- [ ] backend/app/modules/finance/ledger.py (352)
+- [x] backend/app/modules/finance/ledger.py (352)
 - [x] backend/app/modules/pos/insurance_service.py (308)
 - [x] backend/app/modules/hr/api/advances.py (274)
 - [ ] backend/app/modules/hr/api/rota.py (272)
@@ -398,6 +398,9 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 
 ## Verdicts
 
+- einvoice_queue.py: read in full. One defect (D19 blocked return receipts had no retry path). Chain, batching, bisect and verdict reading clean.
+- attendance_report_service.py: read in full. No confirmed defect. Two open candidates: the branch filter only applies when the user has a branch_id, and pay_after_advances leaves the bonus out while net_pay includes it.
+- ledger.py: read in full. Clean: every entry balances, split-tender rails, refunds, purchases with input VAT, expenses, shift variance and the reconciliation all hold. Expense methods are cash/bank_transfer/instapay, so money_account maps them correctly.
 - purchases_service.py: read in full. Two defects (D14 export Remaining counted pending and cancelled orders as owed, D15 cancelling a received order left the supplier VAT owed). Rest clean.
 - suppliers_service.py: read in full. One defect (D16 statement Total Purchased used the ordered value). Rest clean; the list field total_purchased keeps the ordered basis and no screen shows it.
 - finance_service.py: read in full. One defect (D17 branch summary dropped on-account supplier payments). Rest clean.
