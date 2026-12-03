@@ -337,6 +337,7 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
         raise ApiError(404, "supplier_not_found", "Supplier not found.")
     pos = (
         db.query(PurchaseOrder)
+        .options(joinedload(PurchaseOrder.items))
         .filter(PurchaseOrder.supplier_id == supplier_id)
         .order_by(PurchaseOrder.created_at.desc())
         .all()
@@ -347,7 +348,9 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
         .order_by(SupplierPayment.paid_at.desc())
         .all()
     )
-    total_purchased = sum((D(p.total_amount) for p in pos if p.status != "cancelled"), Decimal("0"))
+    # purchased = what was actually received (plus the invoice VAT): the same basis as the balance due, so
+    # purchased - paid explains the balance. An order that is still pending or was cancelled bought nothing yet.
+    total_purchased = sum((_po_owed_value(p) for p in pos if p.status in ("received", "partial")), Decimal("0"))
     total_paid = sum((D(p.amount) for p in pays), Decimal("0"))
     return {
         "supplier_id": sup.id,
