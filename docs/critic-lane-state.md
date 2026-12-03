@@ -11,6 +11,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - PR #886 (D6, P1, money): my own regression from #879. An insured sale's company share (an 'insurance' payment leg) counted as a split, so the ledger moved it from cash to bank on top of the 1110 receivable. Ledger cash was short and bank over by the company share on every insured cash sale. Found by the insurance differential probe, clean on 4 seeds afterwards.
 - PR #891 (2ca745b2): D7 (P3). The read-only license guard exempted all of /api/sessions/, so with a lapsed license a work session could still be corrected (rewrites attendance that payroll reads). Only heartbeat, lock and unlock stay exempt.
 - PR #897 (8a31c168): D8 (P2, display only). A forgotten check-out on a past day showed 12h on the attendance list and hours screen but was paid 8h by the payroll report for a 09:00-17:00 employee. One helper, forgotten_checkout_end, now serves all three. Payroll numbers unchanged.
+- PR #899 (0261001c): D9 (P2, money-adjacent). After a payroll run, the P&L report and finance page kept deducting the base-salary estimate for paid employees (salary 4,160, 8 hours, run paid 160, report still deducted 4,000). Paid employees are now settled, unpaid stay estimated (finance/payroll_paid.py).
 
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
