@@ -205,8 +205,11 @@ def settle_month(payload: SettleIn, request: Request, db: Session = Depends(get_
         # option 1). Recover only up to pay + bonus: a boundary installment is split (recovered part marked paid,
         # original amount kept in the audit log) and the rest moves to the end of the schedule, like a skipped
         # month. Reverse by deleting the appended installment and restoring the split installment's amount.
-        budget = ({e["user_id"]: money_round(D(str(e.get("total_pay", 0))) + D(str(e.get("bonus_amount", 0)))) for e in snap}
-                  if snap is not None else None)
+        # Employee insurance and income tax come off the pay first (net = pay + bonus - installments - insurance - tax),
+        # so what is left to recover installments from is pay + bonus - those two, never below zero.
+        budget = ({e["user_id"]: max(money_round(D(str(e.get("total_pay", 0))) + D(str(e.get("bonus_amount", 0)))
+                                                 - D(str(e.get("insurance_employee", 0))) - D(str(e.get("income_tax", 0)))), D(0))
+                   for e in snap} if snap is not None else None)
         total = D(0)
         count = 0
         carried = D(0)
