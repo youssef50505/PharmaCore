@@ -7,7 +7,7 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 ## Tier 1: money, purchasing, finance, employees (73 files)
 
 - [x] frontend/src/modules/purchasing/pages/SuppliersPage.tsx (1043)
-- [ ] frontend/src/modules/hr/pages/EmployeesPage.tsx (840)
+- [x] frontend/src/modules/hr/pages/EmployeesPage.tsx (840)
 - [x] backend/app/modules/purchasing/purchases_service.py (584)
 - [x] backend/app/modules/finance/einvoice_queue.py (555)
 - [x] backend/app/modules/purchasing/suppliers_service.py (477)
@@ -20,10 +20,10 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [x] backend/app/modules/finance/ledger.py (352)
 - [x] backend/app/modules/pos/insurance_service.py (308)
 - [x] backend/app/modules/hr/api/advances.py (274)
-- [ ] backend/app/modules/hr/api/rota.py (272)
-- [ ] backend/app/modules/hr/attendance_service.py (259)
-- [ ] backend/app/modules/finance/accounting.py (253)
-- [ ] frontend/src/modules/hr/pages/HoursPage.tsx (251)
+- [x] backend/app/modules/hr/api/rota.py (272)
+- [x] backend/app/modules/hr/attendance_service.py (259)
+- [x] backend/app/modules/finance/accounting.py (253)
+- [x] frontend/src/modules/hr/pages/HoursPage.tsx (251)
 - [ ] backend/app/models/hr_payroll.py (221)
 - [ ] frontend/src/modules/finance/pages/InsurancePage.tsx (219)
 - [ ] backend/app/models/finance_shifts.py (212)
@@ -33,7 +33,7 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [ ] backend/app/modules/finance/api/ledger_api.py (166)
 - [ ] frontend/src/modules/hr/pages/RotaPage.tsx (159)
 - [ ] frontend/src/modules/hr/pages/AdvancesPage.tsx (152)
-- [ ] backend/app/modules/hr/api/leaves.py (143)
+- [x] backend/app/modules/hr/api/leaves.py (143)
 - [ ] frontend/src/modules/purchasing/components/SupplierPricesPanel.tsx (142)
 - [ ] backend/app/modules/finance/einvoice_config.py (138)
 - [ ] backend/app/modules/purchasing/api/suppliers_api.py (135)
@@ -46,7 +46,7 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [ ] frontend/src/modules/inventory/pages/StockLedgerPage.tsx (116)
 - [ ] frontend/src/modules/finance/components/ProfitLoss.tsx (115)
 - [ ] frontend/src/modules/hr/components/SessionHoursPanel.tsx (114)
-- [ ] backend/app/modules/hr/rota_service.py (111)
+- [x] backend/app/modules/hr/rota_service.py (111)
 - [ ] backend/app/modules/purchasing/api/purchases_api.py (104)
 - [ ] backend/app/modules/inventory/ledger_report.py (103)
 - [ ] backend/app/modules/finance/einvoice_serialization.py (101)
@@ -413,3 +413,10 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - api/advances.py: read in full. One defect (D18 cancelling after a locked payroll month forgave the withheld installment). Rest clean.
 - licensing.py, license_service.py, license_guard.py: read in full. One defect (D13, clock guard message). Rest clean.
 - api/notifications.py: read in full. Clean (H25).
+- EmployeesPage.tsx: read in full. Two defects, both fixed in #924: D21 a manager with manage_staff could not create an account at all (the form always sent a salary the API refuses from a non-owner), and the same page offered him the salary, overtime, insured-salary, contract, PIN-reset and settings controls that all answer 403 owner_only. Rest clean: the permission modal offers exactly the backend's capability and page sets (PAGE_KEYS checked against ALL_PAGES by import), attendance corrections are audited, and leave is stored as a partial day for a permission and a full day otherwise.
+- api/rota.py: read in full. Clean. Overlap is checked under the write lock with the week wrapped both ways, only active employees are schedulable, copy refuses a target that would overlap unless replace is set, and weekly-off sync cannot empty the week.
+- rota_service.py: read in full. Clean. compare_rows judges only days up to now, skips approved full-day leave, treats a shift that ended with no check-in as absent, and caps a forgotten check-out with the same helper payroll uses.
+- attendance_service.py: read in full. One defect, open as D22 and waiting on the owner: the self-service toggle reopens a checked-out day, so two extra taps turn five minutes into nine paid hours, and the toggle skips the payroll lock the owner's correction path enforces. Rest clean: the auto check-out closes at shift end inside its grace window, never before the check-in, notifies and audits, and a stale open record from yesterday does not swallow today's check-in.
+- api/leaves.py: read in full. Clean. Permission leave is forced to a single day with hours, hours are refused on other kinds, overlap is checked under the write lock, a locked payroll month is refused, and a manager is held to his own branch.
+- finance/accounting.py: read in full. Clean. Revenue is net of tax, a refund counts on its first REFUND movement (or the sale day when there is none), pay-at-the-door cash moves through the driver account rather than the drawer, and a stored debt split is used when present so later payments cannot move it. Consistent with the P&L and VAT differential probes (H12, H19).
+- HoursPage.tsx: read in full. Clean. A late answer cannot show the wrong month (abort on change), a locked month says so and the owner can switch to live, and the report block only renders for view_staff. Note, not a defect: the payslip button and the rota comparison are gated on the literal admin role, which matches their owner-only endpoints.
