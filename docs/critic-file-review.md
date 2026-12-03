@@ -86,14 +86,14 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 
 - [ ] frontend/src/modules/pos/pages/POSPage.tsx (1262)
 - [ ] frontend/src/modules/catalog/pages/MedicinesPage.tsx (932)
-- [ ] backend/app/modules/pos/sales_service.py (806)
+- [x] backend/app/modules/pos/sales_service.py (806)
 - [ ] backend/app/modules/inventory/stock_service.py (780)
 - [ ] backend/app/modules/catalog/clinical_dataset.py (758)
 - [ ] backend/app/modules/catalog/medicines_service.py (690)
 - [ ] backend/app/modules/catalog/clinical.py (676)
 - [ ] backend/app/modules/pos/returns_service.py (673)
 - [ ] frontend/src/modules/inventory/pages/InventoryPage.tsx (642)
-- [ ] backend/app/modules/pos/shift_read_model.py (623)
+- [x] backend/app/modules/pos/shift_read_model.py (623)
 - [ ] frontend/src/modules/shifts/pages/ShiftsPage.tsx (574)
 - [ ] backend/app/modules/pos/shift_lifecycle.py (480)
 - [ ] frontend/src/modules/catalog/pages/CatalogImportPage.tsx (475)
@@ -475,3 +475,5 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 - advance_service.py: read in full. Clean. Outstanding counts due installments only, the deduction counts due and paid ones for that period, and skipped or cancelled advances drop out.
 - hr/index.ts, finance/index.ts, purchasing/index.ts: read in full. Clean. Re-exports only, no logic.
 - attendance_report_schemas.py: read in full. Clean. One request body: a month pattern and a 255-character note.
+- sales_service.py: read in full. Clean, with three notes. Money: split tenders must cover the bill in full, change is paid minus due, the wallet fee is charged on the wallet legs only (never on the insurer's share), a credit sale raises the debt by exactly the unpaid part and its down payment is counted as drawer cash by credit_down_payment, and the refund path refuses an insured sale, a sale that already has returns and one whose door cash the driver still holds, then flips the status with a compare-and-swap so a double refund cannot double the stock. Access: list_sales has no branch filter of its own, but core.router is registered with branch_scope in router_registry, so a staff request with another branch's id is refused and a list without one is narrowed to his branch (hypothesis tested and disproven). Discount caps: a cashier (through the cashier alias) is held to 10% of gross and a pharmacist to 20%; notes, no defect filed - the pharmacist cap compares literal role names instead of has_role, so a retired inventory_manager row would escape it if the startup role merge ever missed one, and loyalty redemption is outside the cap by design.
+- shift_read_model.py: read in full. One defect, fixed in #935 (D28): the per-person drawer breakdown read cash supplier payments by branch and time window instead of through drawer_condition, so in a branch with two open registers one payment came out of both drawers' breakdowns while the drawer's own figures counted it once. Otherwise clean and careful: expected cash is opening (or the last handover's count) plus cash sales, credit down payments, debt collections and driver remittances, minus cash refunds, expenses and supplier payments; a split sale counts each leg on its own rail with the wallet fee out and the change off the cash rail; a whole-invoice refund hands back exactly what the sale took on each rail; the owner sees the drawer, staff count it blind; and rows written before registers existed keep the figures they were closed on.
