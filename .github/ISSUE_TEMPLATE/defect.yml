@@ -1,0 +1,27 @@
+name: Defect found by review or audit
+description: A bug found by reading code, testing or auditing
+labels: ["bug", "status: backlog"]
+body:
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What is wrong
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Proof (steps, request, failing test)
+    validations:
+      required: true
+  - type: dropdown
+    id: sev
+    attributes:
+      label: Severity
+      options: ["P1 data loss, wrong money, security", "P2 wrong behaviour, workaround exists", "P3 minor"]
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: Proposed fix (optional)

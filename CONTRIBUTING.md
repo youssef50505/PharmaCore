@@ -2,6 +2,8 @@
 
 شغل الفريق بالـ Pull Requests بس. Work happens in small pull requests.
 
+See [docs/FACTORY.md](docs/FACTORY.md) for how work moves from issue to release, and [AGENTS.md](AGENTS.md) for AI agents.
+
 ## Rules
 
 1. Branch from the latest `main`. Never push to `main`, never force push.

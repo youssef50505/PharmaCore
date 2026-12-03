@@ -1,0 +1,31 @@
+name: Task
+description: A piece of work for a person, teammate or agent
+labels: ["status: backlog"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What and why
+      description: One topic. What should change and why it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Acceptance criteria
+      description: A checklist. How we know it is done, including the test that proves it.
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files or area (optional)
+      description: Helps agents avoid colliding with other work.
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Touches money, roles, stock or the database schema?
+      options: ["No", "Yes (the owner must answer first)"]
+    validations:
+      required: true

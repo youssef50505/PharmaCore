@@ -3,6 +3,8 @@
 Master index. Docs marked 📌 are **pinned**: code, tests, scripts or other root files reference their path,
 so they stay at the `docs/` root until those references are updated.
 
+- [How the factory works](FACTORY.md): issue to release, lanes, checks, releases (plain words)
+
 ## architecture/
 - [System architecture diagram](../ARCHITECTURE.md) & [Overview](architecture/overview.md): modular monolith, frontend layout, layering rules, add-a-module checklists
 - [Backend architecture map](../backend/app/ARCHITECTURE_MAP.md), [Frontend architecture map](../frontend/src/ARCHITECTURE_MAP.md), & [Desktop architecture map](../desktop/src/ARCHITECTURE_MAP.md)
