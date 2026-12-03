@@ -22,7 +22,7 @@ jobs:
   build-windows-installer:
     name: Build Standalone Windows Installer (Zero-Python NSIS .exe)
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 240  # 45 min of build plus up to 3 hours waiting for the manual SignPath approval
     env:
       # Tag pushes use the ref name; an auto-release dispatch carries the tag in the payload.
       TAG: ${{ github.event.client_payload.tag || github.ref_name }}
@@ -154,6 +154,9 @@ jobs:
           signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
           github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
           output-artifact-directory: signed
+          # SignPath Foundation requires a person to approve every signing request. Wait for that approval (up to 3 hours).
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 10800
 
       - name: Replace with the signed installer and refresh the update feed
         if: env.SIGNPATH_READY == 'true'
@@ -324,13 +327,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.client_payload.tag || github.ref_name }}
+          SIGNPATH_READY: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' && secrets.SIGNPATH_PROJECT_SLUG != '' }}
         run: |
           set -euo pipefail
           ls -l dist
           flags=()
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          # SignPath Foundation requires the download page to credit the free signing. Say plainly when this build is unsigned.
+          if [[ "$SIGNPATH_READY" == "true" ]]; then
+            signing_note='Free code signing provided by SignPath.io, certificate by SignPath Foundation. See the [Code signing policy](https://github.com/youssef50505/PharmaCore#code-signing-policy).'
+          else
+            signing_note='This installer is not code signed yet, so Windows may show a SmartScreen warning (More info, then Run anyway). Signed releases will carry: Free code signing provided by SignPath.io, certificate by SignPath Foundation. See the [Code signing policy](https://github.com/youssef50505/PharmaCore#code-signing-policy).'
+          fi
           # latest.yml goes last so a half-uploaded release is never offered to installed apps.
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "PharmaCore ERP $TAG" --generate-notes "${flags[@]}" \
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "PharmaCore ERP $TAG" --notes "$signing_note" --generate-notes "${flags[@]}" \
             dist/*.exe dist/*.exe.blockmap
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/latest.yml
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isPrerelease,assets --jq '{url, isPrerelease, assets: [.assets[].name]}'
