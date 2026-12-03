@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.core.monthcheck import check_year_month
 from app.models import Attendance, Leave, RotaEntry, User
+from app.modules.hr.attendance_service import forgotten_checkout_end
 from app.modules.hr.session_hours import _union_seconds
 
 def _mins(t: str) -> int:
@@ -94,7 +95,7 @@ def compare_rows(db: Session, month: Optional[str], grace: int = 10) -> dict:
             for a in rows:
                 if not a.check_in:
                     continue
-                end = a.check_out or (now if d >= today else a.check_in + timedelta(hours=12))
+                end = a.check_out or (now if d >= today else forgotten_checkout_end(a, u.shift_schedule))
                 if end > a.check_in:
                     spans.append((a.check_in, end))
             actual += _union_seconds(spans) / 3600
