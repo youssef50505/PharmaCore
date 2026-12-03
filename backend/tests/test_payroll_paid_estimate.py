@@ -74,5 +74,33 @@ class PayrollPaidEstimateTests(unittest.TestCase):
         self.assertEqual(self._unrecorded(fin), round(1000.0 * days / 30, 2))
 
 
+class NotHiredYetTests(unittest.TestCase):
+    """A month before an employee's hire date carries no payroll estimate for him (it used to deduct his full salary)."""
+
+    @classmethod
+    def setUpClass(cls):
+        PayrollPaidEstimateTests.setUpClass()
+        cls.c, cls.h = PayrollPaidEstimateTests.c, PayrollPaidEstimateTests.h
+        cls.month, cls.first, cls.last = PayrollPaidEstimateTests.month, PayrollPaidEstimateTests.first, PayrollPaidEstimateTests.last
+
+    def test_hired_after_the_month_is_not_estimated(self):
+        with SessionLocal() as db:
+            for u in db.query(User).all():
+                u.salary = 0.0
+            sh = db.query(User).filter(User.username == "shift").first()
+            sh.salary = 1000.0
+            sh.hire_date = self.last + timedelta(days=1)
+            db.commit()
+        pl = self.c.get(f"/api/reports/profit-loss?month={self.month}", headers=self.h).json()
+        fin = self.c.get(f"/api/finance/summary?date_from={self.first}&date_to={self.last}", headers=self.h).json()
+        self.assertEqual(pl["info"]["payroll_not_recorded"], 0.0)
+        self.assertEqual(fin["pnl"]["payroll_not_recorded"], 0.0)
+        with SessionLocal() as db:
+            db.query(User).filter(User.username == "shift").first().hire_date = self.first
+            db.commit()
+        pl = self.c.get(f"/api/reports/profit-loss?month={self.month}", headers=self.h).json()
+        self.assertEqual(pl["info"]["payroll_not_recorded"], 1000.0)
+
+
 if __name__ == "__main__":
     unittest.main()

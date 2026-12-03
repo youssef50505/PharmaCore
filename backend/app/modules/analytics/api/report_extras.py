@@ -69,7 +69,7 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     by_cat: dict[str, Decimal] = {cat: D(str(amt)) for cat, amt in eq.group_by(Expense.category).all()}
     opex = sum(by_cat.values(), Decimal("0"))
     gross = revenue - cogs
-    users = db.query(User).filter(User.is_active == True)  # noqa: E712
+    users = db.query(User).filter(User.is_active == True, or_(User.hire_date.is_(None), User.hire_date <= last))  # noqa: E712  (not hired yet: no payroll that month)
     if branch_id:
         users = users.filter(User.branch_id == branch_id)
     payroll_monthly = sum((D(u.salary or 0) for u in users.all()), Decimal("0"))

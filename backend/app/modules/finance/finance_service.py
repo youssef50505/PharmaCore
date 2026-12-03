@@ -2,7 +2,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.modules.pos.shift_lifecycle import open_drawer_or_none
@@ -94,7 +94,7 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
     cash_in = _cash_received(db, effects, since, until, branch_id)
     cash_net = cash_in - operating_expenses - supplier_payments_out
 
-    users_q = db.query(User).filter(User.is_active == True)  # noqa: E712
+    users_q = db.query(User).filter(User.is_active == True, or_(User.hire_date.is_(None), User.hire_date <= end))  # noqa: E712  (not hired yet: no payroll in the period)
     if branch_id:
         users_q = users_q.filter(User.branch_id == branch_id)
     payroll_monthly = sum((D(u[0] or 0) for u in users_q.with_entities(User.salary).all()), Decimal("0"))
