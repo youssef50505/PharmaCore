@@ -28,7 +28,9 @@ class SessionCorrection(BaseModel):
 
 def _visible_users(db: Session, me: User, user_id: Optional[int]) -> list[User]:
     q = db.query(User).filter(User.is_active == True)  # noqa: E712
-    if me.role == "admin":
+    if is_owner(me):
+        # both owner names: an "owner"-row account aliases to admin for every require_roles guard, but the
+        # literal compare here skipped it and it fell through to own-hours-only
         pass
     elif has_role(me, "shift_manager") and me.branch_id:
         q = q.filter(User.branch_id == me.branch_id)
