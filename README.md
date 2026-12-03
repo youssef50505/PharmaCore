@@ -141,7 +141,17 @@ Every release publishes a ready Windows installer on the **[Releases page](https
 
 Older installers stay on the Releases page. To go back to a previous version see [docs/reinstall-old-version.md](docs/reinstall-old-version.md) (عربي + English).
 
-Free code signing provided by SignPath.io, certificate by SignPath Foundation
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+
+The Windows installer is built from this repository by the public GitHub Actions workflow `.github/workflows/desktop-release.yml`, and only releases built there are signed.
+
+- **Committers and reviewers:** [Youssef Hassan (@youssef50505)](https://github.com/youssef50505) and [Kerolos (@kerolosmichelle)](https://github.com/kerolosmichelle), plus other [contributors](https://github.com/youssef50505/PharmaCore/graphs/contributors) whose pull requests are reviewed and merged by the owner. Every change goes through a pull request and must pass all required checks.
+- **Approvers:** [Youssef Hassan (@youssef50505)](https://github.com/youssef50505), the repository owner, approves every signing request.
+
+**Privacy policy:** PharmaCore runs on the pharmacy's own computer. Pharmacy data (sales, stock, customers, staff) stays in the local database on that computer and is not sent to the developers or to SignPath. The only network request the installed app makes by itself is the update check, which reads the public release file (`latest.yml`) from this repository's GitHub Releases page. The app collects no usage data and has no telemetry.
+
 
 <p align="center"><img src="docs/readme-assets/divider.svg" width="720" alt=""></p>
 
