@@ -72,8 +72,12 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
     pay_q = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= since, SupplierPayment.paid_at < until)
     if branch_id:
         exp_q = exp_q.filter(Expense.branch_id == branch_id)
-        pay_q = pay_q.join(PurchaseOrder, SupplierPayment.purchase_order_id == PurchaseOrder.id).filter(
-            PurchaseOrder.branch_id == branch_id
+        # a payment belongs to the branch whose drawer or bank paid it (the ledger's rule). The old inner join on the
+        # purchase order dropped every on-account payment (no PO) from a branch view; a legacy row with no branch of
+        # its own still falls back to its purchase order's branch
+        pay_q = pay_q.outerjoin(PurchaseOrder, SupplierPayment.purchase_order_id == PurchaseOrder.id).filter(
+            or_(SupplierPayment.branch_id == branch_id,
+                (SupplierPayment.branch_id.is_(None)) & (PurchaseOrder.branch_id == branch_id))
         )
 
     # Only the three columns the totals need (no ORM entity per row: a year of expenses can be tens of thousands);
