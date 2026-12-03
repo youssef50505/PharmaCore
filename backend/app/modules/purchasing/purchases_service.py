@@ -568,10 +568,13 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
                         user_id=current_user.id,
                     )
                 )
-        if reversed_val > Decimal("0"):
+        # the supplier invoice's VAT landed on the payable with the first receipt (receive_purchase_order), so a
+        # cancelled order must take it off too, or the pharmacy keeps owing VAT on goods it no longer has
+        tax_back = D(po.tax_amount) if po.received_date is not None and po.tax_amount else Decimal("0")
+        if reversed_val > Decimal("0") or tax_back > Decimal("0"):
             sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().populate_existing().first()
             if sup:
-                new_bal = D(sup.balance_due) - reversed_val
+                new_bal = D(sup.balance_due) - reversed_val - tax_back
                 if new_bal < Decimal("0"):
                     # the part of this order that credit had paid for: give the credit back, do not lose it
                     give_back_credit(db, sup.id, -new_bal)
@@ -581,4 +584,4 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
         po.status = "cancelled"
         log_audit(db, "PO_CANCELLED", "purchase_order", str(po.id), f"Cancelled {po.po_number}", user=current_user, severity="warning")
         db.commit()
-        return {"status": "cancelled", "reversed_value": money_float(reversed_val)}
+        return {"status": "cancelled", "reversed_value": money_float(reversed_val), "tax_reversed": money_float(tax_back)}
