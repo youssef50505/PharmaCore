@@ -5,6 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatDate } from '@/shared/i18n/i18n';
 import { digitsToAscii, parseMoney } from '@/shared/lib/countInput';
 import { MedicineItem } from '@/shared/types';
+import { hasAnyRole } from '@/shared/lib/roles';
 
 // Return invoice: the customer brings back any items, no old invoice needed.
 type Line = {
@@ -37,7 +38,7 @@ export function lineProblem(lines: { price: string; batchId: string; batchNumber
 export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) => void }> = ({ branchId, onDone }) => {
   const { lang, notify, money, user } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
-  const canPrice = !!user && ['admin', 'shift_manager', 'pharmacist'].includes(user.role);
+  const canPrice = !!user && hasAnyRole(user.role, ['admin', 'shift_manager', 'pharmacist']);
 
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<MedicineItem[]>([]);

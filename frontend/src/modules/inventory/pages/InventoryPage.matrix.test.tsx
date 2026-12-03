@@ -208,6 +208,14 @@ describe('Inventory page — permissions', () => {
     expect(await screen.findByRole('button', { name: 'Apply Stock Adjustment' })).toBeInTheDocument();
   });
 
+  it('an owner-role account can open the adjust form', async () => {
+    // the API lets an 'owner' row through every 'admin' check (ROLE_ALIASES owner -> admin); the screen must too
+    mount('owner');
+    await screen.findByText('Med 1');
+    await tab(/Adjust \/ Damage \/ Return/);
+    expect(await screen.findByRole('button', { name: 'Apply Stock Adjustment' })).toBeInTheDocument();
+  });
+
   it('the adjust request carries the chosen batch own medicine and branch', async () => {
     const calls = mount('admin');
     await screen.findByText('Med 1');

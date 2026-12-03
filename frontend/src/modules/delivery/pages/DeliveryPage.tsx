@@ -6,6 +6,7 @@ import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { digitsToAscii } from '@/shared/lib/countInput';
+import { hasAnyRole } from '@/shared/lib/roles';
 
 interface Order {
   id: number; invoice_number: string; total_amount: number; payment_method: string; delivery_status: string; driver_id: number | null; driver_name: string;
@@ -21,7 +22,7 @@ const PAY: Record<string, [string, string]> = { cash: ['cash', 'كاش'], card: 
 export const DeliveryPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify } = useApp();
   const guard = useSubmitGuard();
-  const staff = !!user && ['admin', 'pharmacist'].includes(user.role);
+  const staff = !!user && hasAnyRole(user.role, ['admin', 'pharmacist']);
   // start/deliver/fail are staff-only or the assigned driver's; anyone else would only get a 403
   const canDrive = staff || user?.role === 'delivery';
   const branch = selectedBranchId ?? user?.branch_id ?? null;

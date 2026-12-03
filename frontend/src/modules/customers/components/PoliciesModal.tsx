@@ -6,6 +6,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { customerRecordName } from '@/shared/lib/customerName';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { formatDate, formatPct } from '@/shared/i18n/i18n';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 export interface Policy { id: number; customer_id: number; company_id: number; company_name_en: string; company_name_ar: string; member_no: string; coverage_pct: number | null; per_invoice_limit: number | null; valid_from: string | null; valid_to: string | null; is_active: boolean }
 interface Company { id: number; name_en: string; name_ar: string; default_coverage_pct: number; is_active: boolean }
@@ -16,7 +17,7 @@ const EMPTY = { company_id: '', member_no: '', coverage_pct: '', per_invoice_lim
 export const PoliciesModal: React.FC<{ customer: { id: number; name_en?: string; name_ar?: string }; onClose: () => void }> = ({ customer, onClose }) => {
   const { user, pick, money, notify, lang } = useApp();
   const guard = useSubmitGuard();
-  const owner = !!user && ['admin', 'owner'].includes(user.role);
+  const owner = isOwnerRole(user?.role);
   const [policies, setPolicies] = useState<Policy[] | null>(null);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [form, setForm] = useState(EMPTY);

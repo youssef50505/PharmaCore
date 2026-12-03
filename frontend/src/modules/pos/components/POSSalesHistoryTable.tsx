@@ -4,6 +4,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { formatDate } from '@/shared/i18n/i18n';
 import { SaleRecord } from '@/shared/types';
+import { hasAnyRole } from '@/shared/lib/roles';
 
 const HISTORY_PAY_LABELS: Record<string, { ar: string; en: string }> = {
   cash: { ar: 'نقدي', en: 'Cash' },
@@ -34,7 +35,7 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
   const { user, lang, pick, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
 
-  const canReturn = user && ['admin', 'shift_manager', 'pharmacist', 'assistant'].includes(user.role);
+  const canReturn = user && hasAnyRole(user.role, ['admin', 'shift_manager', 'pharmacist', 'assistant']);
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
