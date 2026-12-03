@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core import clock
 from app.core.database import get_db
 from app.core.errors import ApiError
-from app.core.permissions import can_see_profit
+from app.core.permissions import can_see_profit, is_owner
 from app.core.security import get_current_user, log_audit
 from app.models import Branch, OpeningBalance, User
 from app.modules.finance import ledger, period_close
@@ -76,8 +76,16 @@ class OpeningBalancesIn(BaseModel):
 
 
 def _owner(user: User) -> None:
+    """Read gate: profit visibility, which the owner may grant to a single employee."""
     if not can_see_profit(user):
         raise ApiError(403, "report_owner_only", "This report is for the owner only.")
+
+
+def _owner_write(user: User) -> None:
+    """Write gate for the books. see_profit is a read capability the staff page offers as a grant, so it must
+    never open a write: opening balances, closing a month and reopening one are the owner's alone."""
+    if not is_owner(user):
+        raise ApiError(403, "owner_only", "Only the owner can change the books.")
 
 
 def _opening_out(op: Optional[dict]) -> dict:
@@ -100,7 +108,7 @@ def get_opening_balances(db: Session = Depends(get_db), current_user: User = Dep
 def set_opening_balances(body: OpeningBalancesIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Owner enters what the shop had on `as_of` (cash, bank, stock value, owed by customers, owed to suppliers). Each save is a new
     version; earlier versions are kept, so nothing is lost."""
-    _owner(current_user)
+    _owner_write(current_user)
     version = int(db.query(func.max(OpeningBalance.version)).scalar() or 0) + 1
     for code, amount in (("1000", body.cash), ("1010", body.bank), ("1200", body.inventory), ("1100", body.receivables), ("1110", body.insurance_receivables), ("2000", body.payables)):
         db.add(OpeningBalance(version=version, as_of=body.as_of, account=code, amount=money_float(amount), note=body.note,
@@ -138,14 +146,14 @@ def list_periods(db: Session = Depends(get_db), current_user: User = Depends(get
 def close_period(month: str, body: CloseIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Close a finished month (YYYY-MM): its expenses are frozen and its figures kept. 409 month_not_finished before the
     month is over, 409 period_already_closed if it already is."""
-    _owner(current_user)
+    _owner_write(current_user)
     return period_close.close_month(db, current_user, month, body.note)
 
 
 @router.post("/api/ledger/periods/{month}/reopen")
 def reopen_period(month: str, body: ReopenIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Reopen a closed month. A reason is required (400 period_reopen_reason_required); the reopen is audited."""
-    _owner(current_user)
+    _owner_write(current_user)
     return period_close.reopen_month(db, current_user, month, body.reason)
 
 
