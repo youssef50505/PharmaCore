@@ -305,6 +305,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "advance_amount_too_small": "The advance amount rounds to less than 0.01 (422).",
     "advance_installments_too_many": "Too many installments for the amount, each must be at least 0.01 (422).",
     "advance_not_active": "The advance is settled or cancelled (409).",
+    "advance_unsettled_locked_month": "Cancelling an advance whose installment sits in a locked payroll month that is not settled yet (409).",
     "advance_settle_future_month": "Settling an advance month that has not started yet (400).",
     "advance_installment_not_found": "The advance has no installment in that month (404).",
     "advance_month_already_skipped": "That month is already skipped (409).",

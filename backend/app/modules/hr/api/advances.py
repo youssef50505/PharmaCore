@@ -15,7 +15,7 @@ from app.shared import dedupe as _dd
 from app.modules.hr.payroll_lock import assert_months_open
 from app.modules.hr.attendance_report_service import locked_snapshot
 from app.modules.hr.advance_service import month_deductions  # noqa: F401  (kept importable from the router)
-from app.models import AdvanceInstallment, EmployeeAdvance, User
+from app.models import AdvanceInstallment, EmployeeAdvance, PayrollMonthLock, User
 from app.core.security import log_audit, require_roles
 from app.shared.services import D, money_float, money_round
 
@@ -180,6 +180,14 @@ def cancel_advance(advance_id: int, payload: CancelIn, request: Request, db: Ses
         adv = _load(db, advance_id)
         if adv.status != "active":
             raise ApiError(409, "advance_not_active", "Advance is not active.")
+        # A locked month's payroll already withheld that month's installment from the pay. Cancelling now would leave
+        # it 'due' on a cancelled advance, so the withheld money would count as forgiven. Settle the month first
+        # (that records what was really recovered and carries the rest), then cancel what remains.
+        due_months = sorted({i.period for i in adv.schedule if i.status == "due"})
+        locked = [m for m in due_months if db.query(PayrollMonthLock.month).filter(PayrollMonthLock.month == m).first()]
+        if locked:
+            raise ApiError(409, "advance_unsettled_locked_month",
+                           f"Payroll for {locked[0]} is locked and already withheld this advance's installment. Settle that month first, then cancel what remains.")
         left = outstanding(adv)
         adv.status = "cancelled"
         adv.cancel_reason = payload.reason.strip()
