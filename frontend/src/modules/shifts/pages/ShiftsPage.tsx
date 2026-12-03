@@ -9,6 +9,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 const methodLabel: Record<string, { en: string; ar: string }> = {
   cash: { en: 'Cash', ar: 'كاش' },
@@ -162,7 +163,7 @@ export const ShiftsPage: React.FC = () => {
                 <div className="w-full">
                   <div className="text-xs text-slate-500 mb-1">{ar ? 'الموظفين في الشفت (أنت المسؤول)' : 'Staff in this shift (you are responsible)'}</div>
                   <div className="flex flex-wrap gap-2">
-                    {staff.filter((u) => u.role !== 'admin').map((u) => (
+                    {staff.filter((u) => !isOwnerRole(u.role)).map((u) => (
                       <label key={u.id} className={`px-3 py-1.5 rounded-full border text-xs cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-teal-600 has-[:focus-visible]:ring-offset-1 ${members.includes(u.id) ? 'bg-teal-700 text-white border-teal-700' : 'bg-white border-slate-200'}`}>
                         <input type="checkbox" className="sr-only" checked={members.includes(u.id)} onChange={() => setMembers(members.includes(u.id) ? members.filter((x) => x !== u.id) : [...members, u.id])} />
                         {pick(u.full_name_en, u.full_name_ar)}

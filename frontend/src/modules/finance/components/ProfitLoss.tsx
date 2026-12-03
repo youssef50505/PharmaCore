@@ -4,6 +4,7 @@ import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum, formatPct } from '@/shared/i18n/i18n';
 import { formatMonthKey } from '@/shared/i18n/dateFormat';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 // Every category an expense can carry: the picker's set, plus damage_loss which stock damage and expired-batch
 // disposals book automatically. Without a label here the P&L showed the raw key ("damage_loss") in both languages.
@@ -36,7 +37,7 @@ export const ProfitLoss: React.FC = () => {
   const [d, setD] = useState<any>(null);
 
   useEffect(() => {
-    if (user?.role !== 'admin') return;
+    if (!isOwnerRole(user?.role)) return;
     const qs = new URLSearchParams({ month });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
     // ignore the answer of a request that a newer month/branch choice has replaced
@@ -47,7 +48,7 @@ export const ProfitLoss: React.FC = () => {
     return () => { stale = true; };
   }, [user?.role, month, selectedBranchId]);
 
-  if (user?.role !== 'admin' || !d) return null;
+  if (!isOwnerRole(user?.role) || !d) return null;
   const download = (fmt: 'pdf' | 'xlsx') => {
     const qs = new URLSearchParams({ month, fmt, lang });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
