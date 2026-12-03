@@ -146,7 +146,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="PharmaCore — Complete Pharmacy Management System API",
-    version="2.0.4",
+    version="2.0.5",
     lifespan=lifespan,
 )
 
