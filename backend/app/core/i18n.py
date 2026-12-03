@@ -299,6 +299,7 @@ EXACT: dict[str, str] = {
     "Matching batch not found in this branch.": "مفيش تشغيلة مطابقة في الفرع ده.",
     "This batch does not belong to that medicine and branch.": "التشغيلة دي مش تابعة للدواء والفرع المختارين.",
     "Unsupported movement_type.": "نوع الحركة مش مدعوم.",
+    "Return stock to a supplier from that supplier's page: it books the credit note against what you owe them. The stock adjustment screen only corrects the shelf.": "مرتجع المورد بيتسجل من صفحة المورد عشان إشعار الدائن يتخصم من اللي عليك. شاشة تسوية المخزون بتصحّح الرف بس.",
     "Enter a count for at least one batch.": "اكتب كمية لتشغيلة واحدة على الأقل.",
     "The same batch appears twice in the count with different quantities.": "نفس التشغيلة موجودة مرتين في الجرد بكميات مختلفة.",
     "You can only count stock in your own branch.": "تقدر تجرد مخزون فرعك بس.",

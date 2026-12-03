@@ -462,6 +462,7 @@
 | `movement_type_invalid` | Unsupported stock movement type (400). |
 | `stock_insufficient` | Not enough stock for the request (400). |
 | `stock_conflict` | A concurrent sale took the stock first (409). |
+| `use_supplier_return` | A supplier return was sent to the stock adjustment screen; it belongs on the supplier page, which books the credit note (400). |
 
 **sales**
 
