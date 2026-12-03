@@ -77,6 +77,22 @@ class TransferInTransitTests(_Base):
         self.assertEqual((self.qty(med, src), self.qty(med, dst)), (5, 0))
         self.assertEqual(self.call("admin", "POST", f"/api/transfers/{tid}/receive").json()["code"], "transfer_not_in_transit")
 
+    def test_branch_with_a_transfer_on_the_road_cannot_be_deactivated(self):
+        """D48: deleting such a branch is refused (branch_has_in_transit) but deactivating it was not, so the receipt landed in a hidden branch."""
+        med, src, _dst = self.stock("TR-D48", [5])
+        r = self.call("admin", "POST", "/api/branches", {"name_en": "Road Branch", "name_ar": "فرع الطريق", "code": "RD48"})
+        self.assertEqual(r.status_code, 200, r.text)
+        bid = r.json()["id"]
+        shipped = self.ship(med, src, bid, 2)
+        self.assertEqual(shipped.status_code, 200, shipped.text)
+        off = self.call("admin", "PATCH", f"/api/branches/{bid}", {"is_active": False})
+        self.assertEqual(off.status_code, 400, off.text)
+        self.assertEqual(off.json().get("code") or off.json().get("error", {}).get("code"), "branch_has_in_transit", off.text)
+        back = self.call("admin", "POST", f"/api/transfers/{shipped.json()['id']}/cancel")
+        self.assertEqual(back.status_code, 200, back.text)
+        ok = self.call("admin", "PATCH", f"/api/branches/{bid}", {"is_active": False})
+        self.assertEqual(ok.status_code, 200, ok.text)
+
     def test_refusals(self):
         med, src, dst = self.stock("TR3", [3])
         self.assertEqual(self.ship(med, src, src, 1).json()["code"], "transfer_same_branch")
