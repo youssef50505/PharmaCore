@@ -88,20 +88,20 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 - [x] frontend/src/modules/catalog/pages/MedicinesPage.tsx (932)
 - [x] backend/app/modules/pos/sales_service.py (806)
 - [x] backend/app/modules/inventory/stock_service.py (780)
-- [ ] backend/app/modules/catalog/clinical_dataset.py (758)
-- [ ] backend/app/modules/catalog/medicines_service.py (690)
-- [ ] backend/app/modules/catalog/clinical.py (676)
+- [x] backend/app/modules/catalog/clinical_dataset.py (758)
+- [x] backend/app/modules/catalog/medicines_service.py (690)
+- [x] backend/app/modules/catalog/clinical.py (676)
 - [x] backend/app/modules/pos/returns_service.py (673)
 - [x] frontend/src/modules/inventory/pages/InventoryPage.tsx (642)
 - [x] backend/app/modules/pos/shift_read_model.py (623)
 - [x] frontend/src/modules/shifts/pages/ShiftsPage.tsx (574)
 - [x] backend/app/modules/pos/shift_lifecycle.py (480)
-- [ ] frontend/src/modules/catalog/pages/CatalogImportPage.tsx (475)
-- [ ] frontend/src/modules/inventory/components/ShortageModal.tsx (424)
-- [ ] backend/app/modules/inventory/branch_service.py (407)
-- [ ] desktop/src/hardware/escposEmulator.ts (405)
-- [ ] backend/app/modules/pos/delivery_service.py (386)
-- [ ] backend/app/modules/customers/customers_service.py (366)
+- [x] frontend/src/modules/catalog/pages/CatalogImportPage.tsx (475)
+- [x] frontend/src/modules/inventory/components/ShortageModal.tsx (424)
+- [x] backend/app/modules/inventory/branch_service.py (407)
+- [x] desktop/src/hardware/escposEmulator.ts (405)
+- [x] backend/app/modules/pos/delivery_service.py (386)
+- [x] backend/app/modules/customers/customers_service.py (366)
 - [ ] backend/app/modules/catalog/api/clinical_api.py (361)
 - [ ] desktop/src/hardware/escpos.ts (352)
 - [ ] backend/app/modules/inventory/shortage_service.py (326)
@@ -422,6 +422,16 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 - api/leaves.py: read in full. Clean. Permission leave is forced to a single day with hours, hours are refused on other kinds, overlap is checked under the write lock, a locked payroll month is refused, and a manager is held to his own branch.
 - finance/accounting.py: read in full. Clean. Revenue is net of tax, a refund counts on its first REFUND movement (or the sale day when there is none), pay-at-the-door cash moves through the driver account rather than the drawer, and a stored debt split is used when present so later payments cannot move it. Consistent with the P&L and VAT differential probes (H12, H19).
 - HoursPage.tsx: read in full. Clean. A late answer cannot show the wrong month (abort on change), a locked month says so and the owner can switch to live, and the report block only renders for view_staff. Note, not a defect: the payslip button and the rota comparison are gated on the literal admin role, which matches their owner-only endpoints.
+- catalog/pages/CatalogImportPage.tsx: read in full. Clean in the page: preview and apply send the same plan, the file's SHA-256 is compared before apply, a duplicate file asks for confirmation, and held price changes are shown in a banner. Its helper `catalog/lib/catalogImport.ts` held D33 (the importer was gated on a literal admin role, so an owner-role account never saw the page whose API accepts the import).
+- inventory/components/ShortageModal.tsx: read in full. Clean. Arabic-Indic digits are read through parseCount, the status flow only offers a next state the API accepts, and the WhatsApp link appears only once the line is fulfilled.
+- inventory/branch_service.py: read in full. Clean. The hypothesis that a non-owner could transfer stock out of a branch he does not belong to is disproven: the router-level `branch_scope` guard refuses a foreign from_branch_id before the service runs, and tests/test_branch_scope.py passes 5/5. Batch selection, FEFO picking and the movement log hold.
+- hardware/escposEmulator.ts: read in full. Clean, and test-support only (no product path). ESC @/t/a/E/-/!/3/2/J/d/p and GS !/V/H/h/w/k/( k/v are all modelled, an unterminated line and an unprinted QR are reported as warnings, and validateEscPos measures columns per line, which is right for the single-byte Arabic code page.
+- pos/delivery_service.py: read in full. No confirmed defect. Hypothesis tested and disproven (H29): a register-paid delivery that stores a driver's collected amount does not get stuck on the queue, because queue() only takes delivered rows with cash_at_door. The rest holds: remittance is idempotent by key, points follow money actually handed over, a shortfall becomes the customer's debt on a locked fresh read, and a refunded or fully returned order cannot go out or be delivered.
+- customers/customers_service.py: read in full. Clean. Debt edits and credit-limit changes are owner-gated or audited with both figures, phone uniqueness compares the number whatever the spelling, clinical fields are masked for cashiers, and the purchase history is closed to the delivery role. One perf note, not a defect: `_phone_taken` loads every customer's id and phone in Python on each create or phone edit.
+- catalog/medicines_service.py with catalog/api/medicines_api.py: read in full. Clean. The owner alias reaches every require_roles guard, the CSV import is serialized by the advisory lock with SQL-side batch increments so a concurrent sale is not overwritten, a quantity without an expiry is refused rather than defaulted, and prices are rounded to piasters on every write. Notes, not defects: the import updates name, ingredient and prices on an existing medicine but leaves min_stock, category and the prescription flag alone, and a new medicine with no price columns is created at 0.00.
+- catalog/clinical.py: read in full. One defect (D35 a dose inside the ingredient field disabled every rule for that product). Rest clean: negation handling ("NKDA", "no penicillin allergy", the Arabic forms), the distinct-ingredient guard on interaction rules, the LASA index and the severity sort.
+- catalog/clinical_dataset.py: reviewed for structure and audited mechanically rather than read line by line as prose: 46 interaction rules, 103 LASA pairs, 10 allergy classes, 1 cross-reactivity rule, 16 chronic rules, 36 sources. No duplicate rule ids, no rule citing an undefined source, no empty group, the only overlapping group pair is qt_prolongation_pair by design, and every drug name normalizes to itself. The clinical claims themselves await the pharmacist sign-off the file declares (REVIEW_STATUS pending_pharmacist_review).
+
 - models/hr_payroll.py: read in full. Clean as a model layer: one bonus row per employee and month, a payroll snapshot versioned per month and employee, one payment row per month and employee so a repeated run cannot pay twice, and value checks on every money column. Note, not a defect: neither attendance nor advance_installments carries a uniqueness constraint on (user, day) or (advance, period); the routers are expected to hold those, and the toggle router does not take the write lock the rota and leave routers use (recorded under D22 as a candidate).
 - InsurancePage.tsx: read in full. Clean. Coverage is bounded 0-100 on the form, a settlement above what the company owes is refused before it is sent, the payment carries an idempotency key per company and body so a retry cannot record the money twice, and editing keeps a deactivated company's status instead of quietly reactivating it.
 - models/finance_shifts.py: read in full. Clean. One open shift per register and a fallback index for shifts with no register, handover keeps expected and difference owner-only, a cash-out request only becomes an expense on approval, and a shift correction is additive so a closed drawer's own figures are never rewritten.
@@ -443,7 +453,7 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 - payslip.py: read in full. Clean. Read-only formatting of a report row; net pay subtracts bonus, advance, insurance and tax exactly as the payroll run does. Note: net pay is computed in two places (here and payroll_run._net) with the same formula today, so a future change must touch both.
 - api/insurance_api.py: read in full. Clean. Thin routes over insurance_service, which enforces ownership for company management and settlements and scopes the rest by role.
 
-- api/session_hours_router.py: read in full. One open question, no code change (D24): correcting a work session needs only view_staff while the equivalent attendance edit needs manage_staff, and the correction rebuilds the attendance rows payroll pays on.
+- api/session_hours_router.py: read in full. One defect fixed as D36: `_visible_users` compared the role name with "admin" literally, so an owner-role account fell through to own-hours-only on GET /api/attendance/daily while an admin-role account saw the team; it now uses is_owner(). One open question, no code change (D24): correcting a work session needs only view_staff while the equivalent attendance edit needs manage_staff, and the correction rebuilds the attendance rows payroll pays on. D36 changed only the visibility list, not that gate.
 - RotaPage.tsx: read in full. Clean. Week grid with per-day slots, a day-off warning before a slot is added, and copy-previous-week; no money and no write that another screen recomputes.
 - AdvancesPage.tsx: read in full. One defect, fixed in #931 (D26): the cancel button posted an empty reason while the backend stores it on the advance and writes it into the audit log beside the dropped balance, so a cancelled advance with money outstanding had no why. Skip already prompted; cancel now prompts and sends it. Otherwise clean: installments are bounded 1-60, the amount at 10,000,000, and Arabic-Indic digits parse.
 - SupplierPricesPanel.tsx: read in full. Clean. A price must be above zero, delivery days 0-365 and the minimum order at least 1; the quote hint under a PO line marks the cheapest supplier, which is the order the API returns.
