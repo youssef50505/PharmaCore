@@ -14,6 +14,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - PR #899 (0261001c): D9 (P2, money-adjacent). After a payroll run, the P&L report and finance page kept deducting the base-salary estimate for paid employees (salary 4,160, 8 hours, run paid 160, report still deducted 4,000). Paid employees are now settled, unpaid stay estimated (finance/payroll_paid.py).
 - PR #901 (d1029297): D10 (P3, display only). The scheduled-vs-actual rota comparison showed 12h for a forgotten check-out where payroll, list and hours screen showed 8h. Same helper now (forgotten_checkout_end).
 - PR #904 (6ce72a8f): D11 (P2, money-adjacent). Advance settle checked an installment only against pay + bonus, ignoring employee insurance and income tax. With insurance on, pay 160, installment 150, insurance 17.60: 150 marked recovered, only 142.40 was left, 7.60 vanished. Limit is now pay + bonus - insurance - tax, the rest carries on.
+- PR #907 (f84dc32e): D12 (P3, money-adjacent). A month before an employee hire date still deducted his full salary as estimated payroll on the P&L report and finance page. Employees hired after the period are left out now.
 
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
@@ -34,6 +35,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - H18 frontend POS money math (posMath.ts computeTotals/splitLineDiscount) vs POST /api/sales: 400 random mixed box/strip/tablet carts with line and invoice discounts and tax 0/14, total_amount matched on all 400. Tax and per-row discount fields not compared.
 - H19 profit-loss and VAT reports vs ledger trial balance (150 random cash sales with discount and tax 0/5/14, partial returns, refunds, expenses; seeds 1-3): P&L revenue = 4000 less 4900, cogs = 5000, net before payroll estimate = trial-balance net_income, VAT net_tax_due = account 2100, all to the cent.
 - H20 sales export TOTAL "net of returns" = P&L revenue + net tax (150 random ops, seeds 1-3, to the cent). H21 low-stock alert count = medicines page low_stock_only count for medicines that have batches (14 medicines, random min stock, units, expiry, 60 random sales, 3 runs).
+- H24 expired batches: disposing an expired batch moves the dashboard count, the expirations page, the expiry alert and expiry-by-branch together (2 to 1 batches, at-risk value 1064 to 238).
 - H22 Arabic PDF exports (sales, inventory, financial, low stock, suppliers): generated with lang=ar, text extracted shows shaped Arabic, inventory page rendered and inspected: right to left, headers and columns aligned, no clipped or reversed text. H23 dashboard and owner KPI vs finance page (100 random ops, 2 seeds, with returns and refunds): sales today equals revenue plus net tax, profit equals gross profit, invoice counts agree.
 - H9 drawer vs ledger, random ops (cash, card, wallet, split, credit, debt payments, returns, refunds, cash-outs, 300 steps, 4 seeds): clean after #875 and #879.
 
