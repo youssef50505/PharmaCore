@@ -717,6 +717,30 @@ async function runStdinSoak() {
 
     const finalP = sampleProcesses(mainPid);
     console.log(`soak complete: ${cycle} cycles in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+
+    // Optional: re-attach CDP AFTER the soak for a single heap snapshot. The run itself
+    // stays CDP-free, so any detached DOM subtrees in the snapshot are app-side survivors,
+    // not inspector pins. PHARMACORE_SOAK_END_HEAP=1 -> <SHOT_DIR>/end.heapsnapshot
+    if (process.env.PHARMACORE_SOAK_END_HEAP === '1') {
+      try {
+        const { chromium } = loadPlaywrightModule();
+        const browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
+        const endPage = browser.contexts()[0]?.pages()[0];
+        if (endPage) {
+          const session = await endPage.context().newCDPSession(endPage);
+          await session.send('HeapProfiler.enable');
+          const out = `${SHOT_DIR}/end.heapsnapshot`;
+          fs.writeFileSync(out, '');
+          session.on('HeapProfiler.addHeapSnapshotChunk', (c) => fs.appendFileSync(out, c.chunk));
+          await session.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false });
+          console.log(`[end-heap] snapshot -> ${out} (${(fs.statSync(out).size / 1e6).toFixed(1)}MB)`);
+        }
+        await browser.close();
+      } catch (err) {
+        console.log(`[end-heap] failed: ${String(err).slice(0, 160)}`);
+      }
+    }
+
     printTrends(samples, finalP);
   } finally {
     child.kill('SIGTERM');
