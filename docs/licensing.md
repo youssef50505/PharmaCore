@@ -47,7 +47,7 @@ Read-only means every changing API call answers `403 license_read_only`. These a
 Safety defaults, all reversible:
 - **Off by default.** Turn on with `PHARMACORE_LICENSE_MODE=enforce`.
 - **Fails open when unconfigured:** `enforce` with no public key in the build stays `off` and logs a warning.
-- **Clock guard:** the newest date the app has seen wins, so turning the PC clock back does not extend a license.
+- **Clock guard:** the newest date the app has seen wins, so turning the PC clock back does not extend a license. If the PC clock was once set far ahead by mistake, the app stays on that later date: the license screen then says which date it saw. Fix the clock, then delete the file `.license_clock` that sits next to the license file, and the real date counts again.
 - A bad upload can never replace a working license: the new file must be valid for this machine today.
 
 ## Settings
