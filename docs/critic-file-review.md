@@ -6,7 +6,7 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 
 ## Tier 1: money, purchasing, finance, employees (73 files)
 
-- [ ] frontend/src/modules/purchasing/pages/SuppliersPage.tsx (1043)
+- [x] frontend/src/modules/purchasing/pages/SuppliersPage.tsx (1043)
 - [ ] frontend/src/modules/hr/pages/EmployeesPage.tsx (840)
 - [x] backend/app/modules/purchasing/purchases_service.py (584)
 - [x] backend/app/modules/finance/einvoice_queue.py (555)
@@ -398,6 +398,7 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 
 ## Verdicts
 
+- SuppliersPage.tsx: read in full. One defect (D20 a purchase order could not be received line by line). Rest clean: the KPI strip, aging buckets, statement totals on the received basis, payment and credit-note flows, and the GS1 scan guards (expired pack blocked, unmatched barcode refused) all hold.
 - api/users.py: read in full. Clean. Role, branch, salary, employment-date, last-admin and permission-override guards all hold; a non-owner manager cannot promote, move or pay anyone outside his branch, and a password reset ends the sessions and the PIN.
 - finance/einvoice.py: read in full. Clean for the data model it has: line and invoice discounts are allocated with the remainder on the last line, the return receipt nets each line back by the sale's effective rate, and totals are checked against the sale before the document is built. One note, not a defect: the receipt carries one blended VAT rate per line because sales store a single invoice-level tax amount, so a sale mixing 0% and 14% items cannot show each line's own rate.
 - FinancePage.tsx: read in full. Clean. The expense form refuses an unparseable or sub-cent amount, the CSV pulls the uncapped expense list when the page only holds the newest 100, and the PDF period matches what is on screen.
