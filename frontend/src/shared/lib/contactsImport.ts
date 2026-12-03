@@ -1,5 +1,6 @@
 import { apiRequest } from '@/shared/api/api';
 
+import { isOwnerRole } from '@/shared/lib/roles';
 /** Customers / suppliers migration import: types and API calls.
  *  Backend contract mirrors the catalog import: preview writes nothing,
  *  apply sends the same file with the preview's SHA-256. */
@@ -41,7 +42,8 @@ export interface ContactsImportRun {
 }
 
 export const IMPORT_ROLES = ['admin', 'pharmacist'];
-export const canImportContacts = (role?: string | null): boolean => !!role && IMPORT_ROLES.includes(role);
+export const canImportContacts = (role?: string | null): boolean =>
+  isOwnerRole(role) || (!!role && IMPORT_ROLES.includes(role));  // the API lets an owner-role account through every 'admin' check
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 

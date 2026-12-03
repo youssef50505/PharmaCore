@@ -10,6 +10,7 @@ import { movementTypeLabel } from '@/modules/inventory/movementTypes';
 import { StocktakeHistory } from '@/modules/inventory/components/StocktakeHistory';
 import { StockCountPanel } from '@/modules/inventory/components/StockCountPanel';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
+import { hasAnyRole } from '@/shared/lib/roles';
 
 export const InventoryPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify, setPage } = useApp();
@@ -32,7 +33,7 @@ export const InventoryPage: React.FC = () => {
   const guard = useSubmitGuard();
   const nextSignal = useAbortSignal();
 
-  const canEdit = user && ['admin', 'pharmacist', 'inventory_manager'].includes(user.role);
+  const canEdit = user && hasAnyRole(user.role, ['admin', 'pharmacist', 'inventory_manager']);
 
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);

@@ -34,6 +34,7 @@ import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
 import { AlternativesModal, AlternativeMedicine } from '@/modules/catalog/components/AlternativesModal';
 import { ClinicalAlertsBanner, ClinicalAlert } from '@/modules/catalog/components/ClinicalAlertsBanner';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
+import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 import {
   computeTotals,
   lineCount,
@@ -311,7 +312,7 @@ export const POSPage: React.FC = () => {
 
   // Generate ETA / ZATCA TLV QR on receipt view (lazy-loads qrcode only when viewing receipt)
   useEffect(() => {
-    if (!receiptSale || !user || !['admin', 'pharmacist'].includes(user.role)) {
+    if (!receiptSale || !user || !hasAnyRole(user.role, ['admin', 'pharmacist'])) {
       setReceiptQrDataUrl('');
       return;
     }
@@ -650,7 +651,7 @@ export const POSPage: React.FC = () => {
 
   // ---- Totals ----
   const splitOn = legs.length >= 2;
-  const cap = DISCOUNT_CAP[user?.role || 'assistant'] ?? 10;
+  const cap = isOwnerRole(user?.role) ? 100 : (DISCOUNT_CAP[user?.role || 'assistant'] ?? 10);  // the server puts no cap on an owner-role account
   const selectedCustomer = customers.find((c) => c.id === Number(customerId));
   const taxRatePct = Number(shop.tax_rate) || 0;
   const walletFeePct = Number(shop.wallet_fee_pct) || 1;

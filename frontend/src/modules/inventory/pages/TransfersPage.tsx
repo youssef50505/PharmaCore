@@ -8,6 +8,7 @@ import { MedicineItem } from '@/shared/types';
 import { LoadError } from '@/shared/ui/LoadError';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 interface Transfer {
   id: number; transfer_number: string; status: string; from_branch_id: number; from_branch_en: string; from_branch_ar: string;
@@ -34,7 +35,7 @@ export const TransfersPage: React.FC = () => {
   const active = branches.filter((b) => b.is_active !== false);
   // The backend lets only the destination branch (or the owner) confirm receipt and only the sender
   // (or the owner) cancel; render the matching buttons so nobody is offered an action that must fail.
-  const isAdmin = !!user && ['admin', 'owner'].includes(user.role); // mirrors OWNER_ROLES in permissions.py
+  const isAdmin = isOwnerRole(user?.role); // mirrors OWNER_ROLES in permissions.py
   const canReceive = (t: Transfer) => isAdmin || (user?.branch_id != null && user.branch_id === t.to_branch_id);
   const canCancel = (t: Transfer) => isAdmin || (user?.branch_id != null && user.branch_id === t.from_branch_id);
   const fromId = active.some((b) => b.id === from) ? from : (user?.branch_id && active.some((b) => b.id === user.branch_id) ? user.branch_id : active[0]?.id ?? 0);

@@ -7,6 +7,7 @@ import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { ExpiryDiscountsPanel } from '@/modules/inventory/pages/ExpiryDiscountsPanel';
 import { matchesSearch } from '@/shared/lib/searchText';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { hasAnyRole } from '@/shared/lib/roles';
 
 export const ExpirationsPage: React.FC = () => {
   const { user, lang, pick, money, selectedBranchId, notify } = useApp();
@@ -19,7 +20,7 @@ export const ExpirationsPage: React.FC = () => {
   const guard = useSubmitGuard();
   const nextSignal = useAbortSignal();
 
-  const canAct = user && ['admin', 'pharmacist', 'inventory_manager'].includes(user.role);
+  const canAct = user && hasAnyRole(user.role, ['admin', 'pharmacist', 'inventory_manager']);
 
   // the list is paged (500 per request); urgent buckets sort first, and "load more" appends the
   // next page into them - the KPI cards always show whole-set counts from the backend

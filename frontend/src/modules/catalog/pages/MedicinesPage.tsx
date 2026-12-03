@@ -25,6 +25,7 @@ import { CatalogImportPage } from '@/modules/catalog/pages/CatalogImportPage';
 import { PriceHistoryList } from '@/modules/catalog/components/PriceHistoryList';
 import { ScanBox } from '../components/ScanBox';
 import { movementTypeLabel } from '@/modules/inventory/movementTypes';
+import { hasAnyRole } from '@/shared/lib/roles';
 
 const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
 const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel', 'Cream', 'Drops', 'Solution', 'Suppository'];
@@ -52,7 +53,7 @@ export const MedicinesPage: React.FC = () => {
   const photoRef = useRef<HTMLInputElement>(null);
   const [photoData, setPhotoData] = useState<string | null>(null); // new photo chosen (data URL)
 
-  const canManage = user && ['admin', 'pharmacist', 'inventory_manager'].includes(user.role);
+  const canManage = user && hasAnyRole(user.role, ['admin', 'pharmacist', 'inventory_manager']);
 
   const [form, setForm] = useState({
     name_en: '',
@@ -552,7 +553,7 @@ export const MedicinesPage: React.FC = () => {
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
-                          {['admin', 'pharmacist', 'inventory_manager'].includes(user!.role) && (
+                          {hasAnyRole(user?.role, ['admin', 'pharmacist', 'inventory_manager']) && (
                             <button
                               onClick={() => handleDeactivate(m)}
                               title={t('delete')}

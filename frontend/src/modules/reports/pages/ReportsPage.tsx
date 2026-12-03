@@ -9,7 +9,7 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { ProductMovement } from '@/modules/inventory/components/ProductMovement';
 import { localIsoDate, localIsoMonth } from '@/shared/i18n/localDate';
-import { isOwnerRole } from '@/shared/lib/roles';
+import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 
 const REPORT_EXPORTS = [
   { id: 'sales', en: 'Sales & Profit Report', ar: 'تقرير المبيعات والأرباح' },
@@ -94,7 +94,7 @@ export const ReportsPage: React.FC = () => {
     return () => ctl.abort();
   }, [isOwner, anFrom, anTo]);
 
-  const canSeeCost = ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || '');
+  const canSeeCost = hasAnyRole(user?.role, ['admin', 'pharmacist', 'inventory_manager']);
   useEffect(() => {
     if (!canSeeCost) return;
     const ctl = new AbortController();
@@ -194,7 +194,7 @@ export const ReportsPage: React.FC = () => {
               </div>
             </div>
           )}
-          {REPORT_EXPORTS.filter((r) => (r.id !== 'daily_profit' || sum.total_profit !== undefined) && (r.id !== 'payables_aging' || ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || ''))).map((r) => (
+          {REPORT_EXPORTS.filter((r) => (r.id !== 'daily_profit' || sum.total_profit !== undefined) && (r.id !== 'payables_aging' || hasAnyRole(user?.role, ['admin', 'pharmacist', 'inventory_manager']))).map((r) => (
             <div key={r.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-col justify-between gap-2.5 min-w-0">
               <div className="text-xs font-bold text-slate-800">{lang === 'ar' ? r.ar : r.en}</div>
               <div className="flex items-center justify-end gap-1.5 shrink-0">
