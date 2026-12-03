@@ -107,21 +107,21 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 - [x] backend/app/modules/inventory/shortage_service.py (326)
 - [x] frontend/src/modules/pos/components/POSReceiptModal.tsx (324)
 - [x] backend/app/modules/catalog/importing/validation.py (296)
-- [ ] frontend/src/modules/catalog/components/AlternativesModal.tsx (295)
-- [ ] frontend/src/modules/customers/pages/CustomersPage.tsx (289)
-- [ ] frontend/src/modules/catalog/pages/BarcodeStudioPage.tsx (289)
+- [x] frontend/src/modules/catalog/components/AlternativesModal.tsx (295)
+- [x] frontend/src/modules/customers/pages/CustomersPage.tsx (289)
+- [x] frontend/src/modules/catalog/pages/BarcodeStudioPage.tsx (289)
 - [x] frontend/src/modules/catalog/lib/catalogImport.ts (280)
-- [ ] backend/app/modules/catalog/importing/planner.py (279)
-- [ ] backend/app/modules/contacts/importing.py (267)
+- [x] backend/app/modules/catalog/importing/planner.py (279)
+- [x] backend/app/modules/contacts/importing.py (267)
 - [x] backend/app/modules/inventory/count_service.py (249)
 - [x] backend/app/modules/pos/api/daily_closing.py (249)
-- [ ] frontend/src/modules/inventory/components/StockCountPanel.tsx (243)
+- [x] frontend/src/modules/inventory/components/StockCountPanel.tsx (243)
 - [ ] backend/app/models/sales_pos.py (241)
 - [ ] frontend/src/modules/pos/components/POSCartTable.tsx (241)
 - [ ] frontend/src/modules/inventory/pages/ExpirationsPage.tsx (238)
 - [ ] frontend/src/modules/pos/components/ReturnInvoice.tsx (236)
 - [ ] backend/app/modules/catalog/importing/normalize.py (229)
-- [ ] backend/app/modules/customers/account_service.py (226)
+- [x] backend/app/modules/customers/account_service.py (226)
 - [ ] frontend/src/modules/customers/components/RefillRadarPanel.tsx (221)
 - [ ] frontend/src/modules/inventory/pages/RecallsPage.tsx (205)
 - [ ] frontend/src/modules/pos/components/POSTotalsPanel.tsx (202)
@@ -130,7 +130,7 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 - [ ] backend/app/modules/inventory/recall_service.py (198)
 - [ ] backend/app/modules/inventory/transit_service.py (195)
 - [ ] backend/app/modules/pos/cash_out.py (193)
-- [ ] backend/app/modules/contacts/import_service.py (191)
+- [x] backend/app/modules/contacts/import_service.py (191)
 - [ ] frontend/src/modules/customers/components/CustomerAccountModal.tsx (185)
 - [ ] backend/app/modules/catalog/controlled_service.py (179)
 - [ ] backend/app/modules/catalog/importing/service.py (175)
@@ -191,12 +191,12 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 ## Tier 3: remaining backend (84 files)
 
 - [ ] backend/app/modules/platform/seed.py (688)
-- [ ] backend/app/shared/services.py (620)
-- [ ] backend/app/modules/analytics/reports_service.py (598)
-- [ ] backend/app/modules/analytics/report_export.py (573)
-- [ ] backend/app/core/security.py (554)
-- [ ] backend/app/modules/analytics/dashboard_service.py (459)
-- [ ] backend/app/modules/platform/backups.py (455)
+- [x] backend/app/shared/services.py (620)
+- [x] backend/app/modules/analytics/reports_service.py (598)
+- [x] backend/app/modules/analytics/report_export.py (573)
+- [x] backend/app/core/security.py (554)
+- [x] backend/app/modules/analytics/dashboard_service.py (459)
+- [x] backend/app/modules/platform/backups.py (455)
 - [ ] backend/app/core/i18n.py (424)
 - [ ] backend/app/core/error_codes.py (402)
 - [ ] backend/app/models/catalog_inventory.py (369)
@@ -504,3 +504,18 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 - InventoryPage.tsx: read in full. Findings are D30 (the adjust form's return-to-supplier option, fixed in the backend and here) and D31 (the adjust form gate). Rest clean: the paged batch list with debounced search and status filter, the count grid with its keyboard stepping and Arabic digits, and the stocktake summary that sends expected_quantity so sales made during the count survive.
 - ShiftsPage.tsx: read in full. Clean, with one P3 note: the handover target list is ['shift_manager', 'pharmacist', 'admin'], so an owner-role account cannot be named as the person taking the drawer, although the server would accept it (can_close_shift). The rest holds: the blind count for a non-owner, the reason requirement, the drawer-per-cashier display, the cash-out approval flow and the closing slip (owner copy carries expected cash and variance, staff copy never does).
 - shift_lifecycle.py: read in full. Clean. The per-branch advisory lock on open, the reopen guards (owner only, one open shift per drawer, no member already in another shift), the double-click window on close, the pending cash-out requests expired at close instead of counted, the handover blind count, and the correction path that never rewrites the shift figures.
+
+- catalog/components/AlternativesModal.tsx: read in full. Clean. One fetch per medicine with an AbortController so a fast switch cannot show another medicine's alternatives, Escape closes it, a card is only selectable when the branch actually has stock, and the price difference is computed against the source medicine's own price.
+- customers/pages/CustomersPage.tsx: read in full. Clean. The search is debounced through the abort signal, the add form sends the placeholder "N/A" for the optional text fields the API expects non-empty, Arabic-Indic digits are folded on the phone field, and the import button and the insurance button are gated on the shared role helpers (canImportContacts, isOwnerRole) that match their endpoints. A duplicate phone is refused by the API's phone_key check.
+- catalog/pages/BarcodeStudioPage.tsx: read in full. Clean. The picker searches the server instead of loading the catalogue, CODE-128 is drawn from the ASCII-folded barcode with a visible error when the code cannot be encoded, a wrong GS1 check digit is warned before printing, and the label sheet falls back to the plain digits when the bar pattern cannot be drawn. Note, not a defect: the QR image is set from an async promise with no cancel, so a very fast switch could in principle land one image late.
+- catalog/importing/planner.py: read in full. One defect (D37, rows naming the same lot planned two opening batches). Rest clean: plan and apply agree on the SHA-256, an unreadable row is reported rather than dropped, and price changes are held for review instead of written silently.
+- contacts/importing.py: read in full. One defect (D38, the phone was compared as raw text so a stored number in another spelling was created again). Rest clean: the preview writes nothing, apply requires the previewed SHA-256, both Arabic and Latin header spellings are accepted, a row over a length limit is reported per column, and suppliers dedupe by name as their contract says.
+- inventory/components/StockCountPanel.tsx: read in full. Clean. Quantity goes through parseCount with Arabic digits and a 0 is only accepted in "set" mode, a batch-required answer offers the lots with their system quantity, the apply confirmation names how many batches stay untouched, an over-limit count says the stock did not change, and the camera loop stops on unmount.
+- customers/account_service.py: read in full. Clean. A payment cannot exceed the debt, the statement lists sales, payments and returns in one running balance, and a credit-method leg is settled at sale time so it does not reappear as debt.
+- contacts/import_service.py: read in full. Clean after D38. Apply is serialized and writes only the file whose SHA-256 was previewed, the run is recorded for the undo screen, and a failure rolls the whole file back.
+- shared/services.py: read in full. Clean. FEFO allocation and deduction work in whole tablets with no float division, the sequence counter increments atomically, the medicine serializer and the low-stock flag agree with the medicines list, and the PDF/Excel builders escape CSV formulas, keep leading-zero codes as text and never let a sub-mill rounding surface as -0.0. Note, not a defect: expired_quantity counts boxes only, so loose tablets of an expired opened box are not in that figure.
+- analytics/reports_service.py: read in full. Clean. Every export type is behind its own gate (attendance on view_staff, payables aging and profit reports owner-only, the Reports-page exports on the reports page), an unknown branch is a 400 instead of an empty report, refunds count on the refund day with the whole-invoice and per-return keying that matches accounting, and profit is stripped for anyone without see_profit.
+- analytics/report_export.py: read in full. Clean. The sales sheet's totals cover every matching row rather than the capped page, the profit column is dropped with its index so the remaining columns stay aligned, low stock is compared in whole tablets in SQL like the medicines list, and the attendance sheet's ten-minute grace matches what the Hours page asks for (the client never sends another value).
+- core/security.py: read in full. Clean. Tokens require exp and sub, a password change ends older sessions through token_version, revocation is checked on every request, the login throttle is per-username and per-IP with an atomic increment and a purge, an unknown user costs the same time as a wrong password, and the branch guard refuses a foreign branch_id in the query string and in a JSON body.
+- analytics/dashboard_service.py: read in full. Clean. Today's sales, profit and invoice count come from the same ledger rows as the reports page (net of refunds on the refund day), the chart's profit subtracts net tax and net cost so it equals revenue minus cogs, low stock and near-expiry counts use the same rules as the medicines list and the owner's near_expiry_days setting, and cost and profit are stripped for anyone without see_profit. Note, not a defect: an owner-role account is labelled role_view "stock" instead of "owner", which the frontend renders identically.
+- platform/backups.py: read in full. Clean. A client filename is resolved to a path only through one guarded helper (plain name, known suffix, must stay inside the backup folder), snapshots and dumps are written to a side file and moved into place so a crash cannot leave a truncated backup, encryption writes the .enc before unlinking the plain file, restore pipes the archive on stdin so a path is never an argument, and pre-restore safety copies are never pruned.
