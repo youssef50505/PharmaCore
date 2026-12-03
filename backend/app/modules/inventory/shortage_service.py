@@ -204,11 +204,13 @@ def update_shortage(db: Session, current_user: User, shortage_id: int, payload: 
         next_status = payload.status.strip().lower()
         if next_status not in VALID_STATUSES:
             raise ApiError(400, "shortage_status_invalid", "Invalid shortage status.")
+        was_fulfilled = row.status == "fulfilled"
         row.status = next_status
         if next_status == "fulfilled":
-            row.fulfilled_at = clock.now()
-        elif next_status in ("open", "ordered"):
-            row.fulfilled_at = None
+            if not was_fulfilled or row.fulfilled_at is None:  # saving "fulfilled" again keeps the original time
+                row.fulfilled_at = clock.now()
+        else:
+            row.fulfilled_at = None  # open, ordered or cancelled: it is not fulfilled
 
     if payload.notes is not None:
         row.notes = payload.notes.strip()[:255]
