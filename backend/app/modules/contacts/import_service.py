@@ -14,6 +14,7 @@ from app.core.database import WRITE_LOCK
 from app.core.security import log_audit
 from app.models import CatalogImportRun, Customer, Supplier
 from app.modules.contacts.importing import FileProblem, plan_rows, read_table
+from app.modules.customers.customers_service import phone_key
 
 KINDS = ("customers", "suppliers")
 _ITEMS_IN_REPORT = 300
@@ -28,7 +29,8 @@ class ApplyRefused(Exception):
 
 def _existing(db: Session, kind: str) -> tuple[set[str], set[str]]:
     if kind == "customers":
-        phones = {p for (p,) in db.query(Customer.phone).all() if p}
+        # keyed like the file's rows: the same number spelled with spaces, dashes or a +20 prefix is one customer
+        phones = {phone_key(p) for (p,) in db.query(Customer.phone).all() if p}
         return phones, set()
     names: set[str] = set()
     for en, ar in db.query(Supplier.name_en, Supplier.name_ar).all():

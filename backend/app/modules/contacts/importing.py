@@ -12,6 +12,8 @@ import zipfile
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from app.modules.customers.customers_service import phone_key
+
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_ROWS = 50_000
 _HEADER_SCAN_ROWS = 15
@@ -231,6 +233,8 @@ def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names
                                        f"{long_field} أطول من {lim} حرفًا."))
             continue
         phone = clean_phone(v.get("phone", ""))
+        # compare the number itself: a stored "0100 123 4567" or "+201012345678" is the same line as 01001234567
+        phone_id = phone_key(phone)
         if kind == "customers" and not phone:
             outcomes.append(RowOutcome(row.line, "error", "A customer needs a phone number.", "العميل يحتاج رقم هاتف."))
             continue
@@ -239,7 +243,7 @@ def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names
             continue
         name_key = " ".join(name_en.lower().split())
         name_key_ar = " ".join(name_ar.lower().split())
-        if kind == "customers" and (phone in existing_phones or phone in seen_phones):
+        if kind == "customers" and (phone_id in existing_phones or phone_id in seen_phones):
             outcomes.append(RowOutcome(row.line, "existing", f"Phone {phone} already exists; left untouched.",
                                        f"رقم {phone} موجود بالفعل؛ تُرك كما هو.", name_en))
             continue
@@ -248,7 +252,7 @@ def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names
             outcomes.append(RowOutcome(row.line, "existing", "A supplier with this name already exists; left untouched.",
                                        "يوجد مورد بهذا الاسم بالفعل؛ تُرك كما هو.", name_en))
             continue
-        seen_phones.add(phone)
+        seen_phones.add(phone_id)
         seen_names.update((name_key, name_key_ar))
         rec = {"name_en": name_en, "name_ar": name_ar, "phone": phone}
         for f in ("email", "address", "notes"):
