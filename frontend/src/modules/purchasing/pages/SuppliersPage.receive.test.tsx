@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { SuppliersPage } from '@/modules/purchasing/pages/SuppliersPage';
@@ -72,5 +72,46 @@ describe('SuppliersPage receiving a purchase order', () => {
     const qty = await screen.findAllByLabelText('Quantity received');
     expect(qty).toHaveLength(1);
     expect(qty[0]).toHaveValue('6');
+  });
+
+  it('receives only the lines that arrived: a 0 quantity line is left out of the request', async () => {
+    const twoLines = {
+      ...PO,
+      status: 'partial',
+      items: [
+        { id: 11, medicine_id: 3, medicine_name_en: 'Panadol', medicine_name_ar: 'بنادول', quantity_ordered: 10, quantity_received: 4, quantity_remaining: 6, unit_cost: 10 },
+        { id: 12, medicine_id: 4, medicine_name_en: 'Augmentin', medicine_name_ar: 'أوجمنتين', quantity_ordered: 5, quantity_received: 1, quantity_remaining: 4, unit_cost: 20 },
+      ],
+    };
+    const calls: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      calls.push({ url: String(url), init });
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/purchases/5/receive')) return Promise.resolve(json(200, { status: 'partial' }));
+      if (url.includes('/api/purchases')) return Promise.resolve(json(200, [twoLines]));
+      return Promise.resolve(json(200, []));
+    }));
+    const user = userEvent.setup();
+    render(<AppProvider><SuppliersPage /></AppProvider>);
+    await user.click(await screen.findByRole('button', { name: /receive/i }));
+    const qty = await screen.findAllByLabelText('Quantity received');
+    expect(qty).toHaveLength(2);
+    await user.clear(qty[1]);
+    await user.type(qty[1], '0');
+    const batches = screen.getAllByLabelText('Batch number');
+    const expiries = screen.getAllByLabelText('Expiry date');
+    expect(expiries[1]).not.toBeRequired();  // a line that did not arrive needs no batch or expiry
+    await user.type(batches[0], 'LOT-1');
+    fireEvent.change(expiries[0], { target: { value: '2027-12-31' } });
+    await user.click(screen.getByRole('button', { name: /confirm receipt/i }));
+    const post = await waitFor(() => {
+      const p = calls.find((c) => c.url.includes('/api/purchases/5/receive') && c.init?.method === 'POST');
+      expect(p).toBeTruthy();
+      return p;
+    });
+    const body = JSON.parse(post.init.body);
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0].item_id).toBe(11);
+    expect(body.items[0].quantity_received).toBe(6);
   });
 });

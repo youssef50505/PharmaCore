@@ -255,6 +255,13 @@ export const SuppliersPage: React.FC = () => {
 
   const updateReceiveLine = (idx: number, patch: Record<string, unknown>) =>
     setReceiveLines((lines) => lines.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
+  // a line with 0 (or blank) quantity is one the supplier did not deliver this time: it is left out of the receipt
+  const receivingLine = (l: any): boolean => {
+    const raw = String(l.quantity_received ?? '').trim();
+    if (raw === '') return false;
+    const q = parseCount(raw);
+    return 'value' in q && q.value > 0;
+  };
   const updatePoItem = (idx: number, patch: Record<string, unknown>) =>
     setPoForm((f) => ({ ...f, items: f.items.map((it, i) => (i === idx ? { ...it, ...patch } : it)) }));
 
@@ -343,9 +350,20 @@ export const SuppliersPage: React.FC = () => {
       try {
         const items: { item_id: number; quantity_received: number; batch_number: string; expiry_date: string }[] = [];
         for (const l of receiveLines) {
-          const q = parseCount(String(l.quantity_received));
-          if (!('value' in q) || q.value < 1) { notify('error' in q ? countErrorText(q.error, pick) : pick('Type the quantity received.', 'اكتب الكمية المستلمة.'), 'error'); return; }
+          const raw = String(l.quantity_received ?? '').trim();
+          if (raw === '') continue;  // left blank: this line did not arrive
+          const q = parseCount(raw);
+          if (!('value' in q) || q.value < 0) { notify('error' in q ? countErrorText(q.error, pick) : pick('Type the quantity received.', 'اكتب الكمية المستلمة.'), 'error'); return; }
+          if (q.value === 0) continue;  // 0 = the supplier did not deliver this line
+          if (!String(l.batch_number || '').trim() || !l.expiry_date) {
+            notify(pick(`Enter the batch number and expiry date for ${l.name}.`, `اكتب رقم التشغيلة وتاريخ الصلاحية لـ ${l.name}.`), 'error');
+            return;
+          }
           items.push({ item_id: l.item_id, quantity_received: q.value, batch_number: l.batch_number, expiry_date: l.expiry_date });
+        }
+        if (items.length === 0) {
+          notify(pick('Nothing to receive: type a quantity for at least one line.', 'مفيش حاجة للاستلام: اكتب كمية لسطر واحد على الأقل.'), 'error');
+          return;
         }
         await apiRequest(`/api/purchases/${receivePO.id}/receive`, {
           method: 'POST',
@@ -870,7 +888,7 @@ export const SuppliersPage: React.FC = () => {
                     className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white"
                   />
                   <input aria-label={lang === 'ar' ? 'رقم التشغيلة' : 'Batch number'}
-                    required
+                    required={receivingLine(l)}
                     onInvalid={(e) => e.currentTarget.setCustomValidity(pick('Type the batch number.', 'اكتب رقم التشغيلة.'))}
                     onInput={(e) => e.currentTarget.setCustomValidity('')}
                     value={l.batch_number}
@@ -880,7 +898,7 @@ export const SuppliersPage: React.FC = () => {
                   />
                   <input aria-label={lang === 'ar' ? 'تاريخ الانتهاء' : 'Expiry date'}
                     type="date"
-                    required
+                    required={receivingLine(l)}
                     onInvalid={(e) => e.currentTarget.setCustomValidity(pick('Type the expiry date printed on the pack.', 'اكتب تاريخ الصلاحية المكتوب على العبوة.'))}
                     onInput={(e) => e.currentTarget.setCustomValidity('')}
                     value={l.expiry_date}
@@ -889,6 +907,7 @@ export const SuppliersPage: React.FC = () => {
                   />
                 </div>
               ))}
+              <p className="text-[11px] text-slate-500">{lang === 'ar' ? 'اكتب 0 في السطر اللي مجاش مع الاستلام ده، وهيتسجل الباقي بس.' : 'Type 0 on a line the supplier did not deliver this time: only the rest is received.'}</p>
               <div className="flex justify-end gap-2 pt-3">
                 <button type="button" onClick={() => setReceivePO(null)} className="px-4 py-2 rounded-xl border border-slate-200 font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold">{lang === 'ar' ? 'تأكيد الاستلام وإنشاء التشغيلات' : 'Confirm Receipt & Create Batches'}</button>
