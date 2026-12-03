@@ -17,7 +17,7 @@ from openpyxl import load_workbook  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Medicine, PurchaseOrder, Sale, SaleItem, Supplier, User  # noqa: E402
+from app.models import Branch, Medicine, PurchaseOrder, PurchaseOrderItem, Sale, SaleItem, Supplier, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 DAY = datetime(2020, 3, 10, 10)
@@ -50,8 +50,12 @@ class UnitsAndPurchasesTests(unittest.TestCase):
             sale(2, [(cls.box_id, 4, "box")])                               # 4 boxes
             sup = db.query(Supplier).first()
             for i in range(520):  # more than the old 500 cap
-                db.add(PurchaseOrder(po_number=f"PO-U-{i}", supplier_id=sup.id, branch_id=br.id, status="received", total_amount=100.10,
-                                     paid_amount=40.05, order_date=date(2020, 3, 1 + i % 28), created_at=datetime(2020, 3, 1 + i % 28, 9)))
+                po = PurchaseOrder(po_number=f"PO-U-{i}", supplier_id=sup.id, branch_id=br.id, status="received", total_amount=100.10,
+                                   paid_amount=40.05, order_date=date(2020, 3, 1 + i % 28), created_at=datetime(2020, 3, 1 + i % 28, 9))
+                db.add(po)
+                db.flush()
+                # Remaining is the received value less paid, so the order needs its received line
+                db.add(PurchaseOrderItem(purchase_order_id=po.id, medicine_id=cls.box_id, quantity_ordered=1, quantity_received=1, unit_cost=100.10))
             db.add(PurchaseOrder(po_number="PO-U-OUT", supplier_id=sup.id, branch_id=br.id, status="received", total_amount=7,
                                  paid_amount=0, order_date=date(2020, 5, 1), created_at=datetime(2020, 5, 1, 9)))
             db.commit()
