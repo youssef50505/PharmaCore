@@ -38,4 +38,5 @@ Page under test: **Delivery** (`/delivery`, `frontend/src/modules/delivery/pages
 | TC-DL-026 | Collect cash: default is what the driver holds, refuses more, sends Idempotency-Key, no button for drivers | UI | `DeliveryPage.test.tsx` | pass |
 | TC-DL-027 | Drivers carry no branch. A driver login of branch B assigned to branch A's order is accepted at assign and then refused at start (`branch_forbidden`), leaving the order stuck until reassigned. Owner decision: should assign refuse a driver whose login is in another branch? | API | gap: needs the owner's answer | open |
 | TC-DL-028 | Delivery list and cash flow in Arabic RTL and English, no clipped text at 360 px | UI | manual screenshots | open |
+| TC-DL-029 | A register-paid order stores no door cash even when the client sends a collected amount, so it leaves the queue instead of sitting on it for cash the remit step refuses | API | `test_delivery_paid_order_collected.py::test_a_register_paid_order_stores_no_door_cash_whatever_the_client_sends` | pass |
 | TC-DL-029 | The driver cannot record more cash than the bill | API | covered by #424 | tracked |

@@ -219,8 +219,8 @@ def deliver(db: Session, sale_id: int, collected: Optional[float], note: str, cu
         if sale.delivery_status != "out_for_delivery":
             raise ApiError(409, "delivery_state_invalid", "الطلب لازم يكون خارج للتوصيل.")
         _refuse_if_sale_gone(sale)
-        amount = money_round(D(collected)) if collected is not None else expected_cash(sale)
         if sale.cash_at_door:
+            amount = money_round(D(collected)) if collected is not None else expected_cash(sale)
             due = expected_cash(sale)
             if amount > due:
                 raise ApiError(409, "delivery_overcollected",
@@ -241,6 +241,10 @@ def deliver(db: Session, sale_id: int, collected: Optional[float], note: str, cu
                     log_audit(db, "DELIVERY_SHORTFALL", "sale", str(sale.id),
                               f"Invoice {sale.invoice_number}: {money_float(short):.2f} EGP short at the door, added to the customer's debt",
                               user=current_user, severity="warning")
+        else:
+            # money taken at the register leaves nothing to collect at the door. Recording an amount here would put the
+            # order back on the queue for cash the remit step refuses to take, so it is ignored, not stored.
+            amount = Decimal("0")
         sale.delivery_status = "delivered"
         sale.delivered_at = clock.now()
         sale.delivery_collected = money_float(amount)
