@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
@@ -9,6 +9,7 @@ export const StocktakeHistory: React.FC<{ refreshKey: number; branchId?: number 
   const [rows, setRows] = useState<any[]>([]);
   const [open, setOpen] = useState<number | null>(null);
   const [detail, setDetail] = useState<any>(null);
+  const wanted = useRef<number | null>(null); // the count the user opened last: a slower earlier answer must not replace it
 
   useEffect(() => {
     let live = true;
@@ -18,10 +19,14 @@ export const StocktakeHistory: React.FC<{ refreshKey: number; branchId?: number 
   }, [refreshKey, branchId]);
 
   const toggle = async (id: number) => {
-    if (open === id) { setOpen(null); setDetail(null); return; }
+    if (open === id) { wanted.current = null; setOpen(null); setDetail(null); return; }
+    wanted.current = id;
     setOpen(id);
     setDetail(null);
-    try { setDetail(await apiRequest<any>(`/api/inventory/stocktakes/${id}`)); } catch { setDetail(null); }
+    try {
+      const d = await apiRequest<any>(`/api/inventory/stocktakes/${id}`);
+      if (wanted.current === id) setDetail(d);
+    } catch { if (wanted.current === id) setDetail(null); }
   };
 
   if (rows.length === 0) return null;

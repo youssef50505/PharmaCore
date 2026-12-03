@@ -51,6 +51,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - PR (D46, P3, display): the catalog import preview printed the opening-stock line (units and batches) in Western digits in the Arabic UI, unlike every other number in the table. It now uses the shared number format. Test: ImportItemsTable.digits.test.tsx (failed before).
 - PR (D47, P3, data): a shortage request keeps its fulfilled_at after it is cancelled, and saving "fulfilled" again (for example when editing the note) moved the fulfilled time to now. The time now follows the status: set once on the change to fulfilled, cleared on any other status. Test: test_shortages_refills_einvoice.py::test_fulfilled_at_follows_the_status (failed before).
 - PR (D48, P2, stock): a branch with a transfer on the road could be deactivated (deleting it was already refused with branch_has_in_transit). The receipt or cancel then put the stock into a hidden inactive branch. Deactivating now gets the same branch_has_in_transit refusal. Test: test_transfer_in_transit.py::test_branch_with_a_transfer_on_the_road_cannot_be_deactivated (failed before).
+- PR (D49, P3, display): in the previous stock counts list, opening count #1 and then #2 before #1 had loaded let the late answer for #1 fill the panel of #2 (wrong lines under the wrong count). The panel now takes only the answer for the count that is open. Test: StocktakeHistory.race.test.tsx (failed before).
 
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
