@@ -8,6 +8,7 @@ import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { translate } from '@/shared/i18n/i18n';
 import { digitsToAscii } from '@/shared/lib/countInput';
 import { DesktopControlPanel } from '@/modules/platform/components/DesktopControlPanel';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 // Numeric settings stay strings in state, but the API only understands ASCII digits.
 // An Arabic keyboard types ٦٠, so map the digits and drop anything that is not a number.
@@ -109,14 +110,14 @@ export const SettingsPage: React.FC = () => {
 
   const [matrix, setMatrix] = useState<any>(null);
   useEffect(() => {
-    if (user?.role === 'admin') apiRequest('/api/security/role-matrix', { signal: getMountSignal() }).then(setMatrix).catch((e) => { if (e?.name !== 'AbortError') setMatrix(null); });
+    if (isOwnerRole(user?.role)) apiRequest('/api/security/role-matrix', { signal: getMountSignal() }).then(setMatrix).catch((e) => { if (e?.name !== 'AbortError') setMatrix(null); });
   }, [user?.role]);
 
   // Demo deployments only: restore the demo dataset. The server also refuses when demo mode is off.
   const [demoMode, setDemoMode] = useState(false);
   const [resettingDemo, setResettingDemo] = useState(false);
   useEffect(() => {
-    if (user?.role === 'admin') apiRequest<{ demo_mode: boolean }>('/api/setup/state', { signal: getMountSignal() }).then((s) => setDemoMode(!!s.demo_mode)).catch(() => {});
+    if (isOwnerRole(user?.role)) apiRequest<{ demo_mode: boolean }>('/api/setup/state', { signal: getMountSignal() }).then((s) => setDemoMode(!!s.demo_mode)).catch(() => {});
   }, [user?.role]);
   const resetDemo = async () => {
     const sure = window.confirm(lang === 'ar'
@@ -298,7 +299,7 @@ export const SettingsPage: React.FC = () => {
           </button>
         </div>
 
-        {user?.role === 'admin' && (
+        {isOwnerRole(user?.role) && (
           <div className="mb-5 flex flex-wrap items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-dashed border-slate-300">
             <div className="w-20 h-20 rounded-xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden">
               {settings.pharmacy_logo ? <img src={settings.pharmacy_logo} alt="" className="max-w-full max-h-full object-contain" /> : <span className="text-[10px] text-slate-400">LOGO</span>}
@@ -398,7 +399,7 @@ export const SettingsPage: React.FC = () => {
             <input id="set-field-11" value={settings.receipt_footer_ar || ''} onChange={(e) => setField('receipt_footer_ar', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
 
-          {user?.role === 'admin' && (
+          {isOwnerRole(user?.role) && (
             <div className="sm:col-span-2 pt-2">
               <button
                 type="submit"
@@ -413,7 +414,7 @@ export const SettingsPage: React.FC = () => {
         </form>
       </div>
       )}
-      {show('rules') && user?.role === 'admin' && (
+      {show('rules') && isOwnerRole(user?.role) && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6">
           <h3 className="font-bold text-slate-900 mb-1">{lang === 'ar' ? 'قواعد التنبيهات' : 'Alert Rules'}</h3>
           <p className="text-xs text-slate-500 mb-4">
@@ -474,7 +475,7 @@ export const SettingsPage: React.FC = () => {
           </button>
         </div>
       )}
-      {show('rules') && user?.role === 'admin' && matrix && (
+      {show('rules') && isOwnerRole(user?.role) && matrix && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6">
           <div className="flex items-center gap-2 mb-1">
             <ShieldCheck className="w-5 h-5 text-teal-700" />
@@ -509,7 +510,7 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       )}
-      {show('rules') && user?.role === 'admin' && (
+      {show('rules') && isOwnerRole(user?.role) && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6">
           <h3 className="font-bold text-slate-900 mb-1">{lang === 'ar' ? 'الجهاز المشترك (الحضور من تسجيل الدخول)' : 'Shared Device (Session Attendance)'}</h3>
           <p className="text-xs text-slate-500 mb-4">
@@ -558,7 +559,7 @@ export const SettingsPage: React.FC = () => {
           </button>
         </div>
       )}
-      {show('rules') && user?.role === 'admin' && demoMode && (
+      {show('rules') && isOwnerRole(user?.role) && demoMode && (
         <div className="bg-white rounded-2xl border border-red-200 p-6">
           <h3 className="font-bold text-red-700 mb-1">{lang === 'ar' ? 'بيانات العرض التجريبي' : 'Demo data'}</h3>
           <p className="text-xs text-slate-500 mb-4">{lang === 'ar'

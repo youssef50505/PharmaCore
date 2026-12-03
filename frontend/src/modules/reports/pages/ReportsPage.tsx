@@ -9,6 +9,7 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { ProductMovement } from '@/modules/inventory/components/ProductMovement';
 import { localIsoDate, localIsoMonth } from '@/shared/i18n/localDate';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 const REPORT_EXPORTS = [
   { id: 'sales', en: 'Sales & Profit Report', ar: 'تقرير المبيعات والأرباح' },
@@ -67,7 +68,7 @@ export const ReportsPage: React.FC = () => {
   const rangeMsg = lang === 'ar' ? 'تاريخ البداية لازم يكون قبل تاريخ النهاية' : 'The start date must be on or before the end date';
   const [branchCmp, setBranchCmp] = useState<any>(null);
   const [expiryBr, setExpiryBr] = useState<any>(null);
-  const isOwner = user?.role === 'admin';
+  const isOwner = isOwnerRole(user?.role);
 
   useEffect(() => {
     if (!anFrom || !anTo || anFrom > anTo) return;

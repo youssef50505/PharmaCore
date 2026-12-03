@@ -1,4 +1,7 @@
-export type Role = 'admin' | 'pharmacist' | 'assistant' | 'delivery';
+// 'owner' is the older name for the owner account: the API still accepts it as an owner
+// (OWNER_ROLES in backend/app/core/permissions.py) and maps it to the admin page set, so a
+// legacy row can come back from /api/auth/me with it. Owner checks must use isOwnerRole().
+export type Role = 'admin' | 'owner' | 'pharmacist' | 'assistant' | 'delivery';
 
 export interface Permissions {
   pages: string[];

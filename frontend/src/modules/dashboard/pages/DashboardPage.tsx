@@ -27,6 +27,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { OwnerKpiPanel } from '@/modules/dashboard/components/OwnerKpiPanel';
 import { LoadError } from '@/shared/ui/LoadError';
 import { FirstStepsChecklist } from '@/modules/dashboard/components/FirstStepsChecklist';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 export const DashboardPage: React.FC = () => {
   const { user, lang, t, pick, money, selectedBranchId, setPage } = useApp();
@@ -327,8 +328,8 @@ export const DashboardPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {refreshError}
-      {role === 'admin' && <FirstStepsChecklist medicines={kpis.total_medicines ?? 0} />}
-      {role === 'admin' && <OwnerKpiPanel low={kpis.low_stock_count ?? null} />}
+      {isOwnerRole(role) && <FirstStepsChecklist medicines={kpis.total_medicines ?? 0} />}
+      {isOwnerRole(role) && <OwnerKpiPanel low={kpis.low_stock_count ?? null} />}
       {/* KPI Row 1 */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {primaryCards.map((card) => {

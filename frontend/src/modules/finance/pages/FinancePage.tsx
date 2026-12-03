@@ -13,6 +13,7 @@ import { DailyClosing } from '@/modules/shifts/components/DailyClosing';
 import { LoadError } from '@/shared/ui/LoadError';
 import { EInvoicePanel } from '@/modules/finance/components/EInvoicePanel';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 export const FinancePage: React.FC = () => {
   const { lang, pick, money, branches, selectedBranchId, notify, user } = useApp();
@@ -178,7 +179,7 @@ export const FinancePage: React.FC = () => {
           { id: 'pnl', ar: 'الأرباح والخسائر', en: 'P&L & Charts' },
           { id: 'expenses', ar: 'المصروفات', en: 'Expenses' },
           { id: 'einvoice', ar: 'الفاتورة الإلكترونية', en: 'E-invoice' },
-        ] as const).filter((tabItem) => tabItem.id !== 'einvoice' || user?.role === 'admin').map((tabItem) => (
+        ] as const).filter((tabItem) => tabItem.id !== 'einvoice' || isOwnerRole(user?.role)).map((tabItem) => (
           <button
             key={tabItem.id}
             type="button"
@@ -411,7 +412,7 @@ export const FinancePage: React.FC = () => {
         </table>
       </div>
       )}
-      {view === 'einvoice' && user?.role === 'admin' && <EInvoicePanel />}
+      {view === 'einvoice' && isOwnerRole(user?.role) && <EInvoicePanel />}
     </div>
   );
 };

@@ -3,6 +3,7 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { parseCount, countErrorText, digitsToAscii } from '@/shared/lib/countInput';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 interface Head { id: number; branch_id: number; status: 'open' | 'awaiting_approval' | 'applied' | 'cancelled'; note: string; created_at: string | null; applied_at: string | null; lines?: number; approval_reason?: string; variance_gross_value?: number | string | null; review_note?: string }
 interface Row { batch_id: number; medicine_name_en: string; medicine_name_ar: string; barcode: string; batch_number: string; expiry_date: string | null; counted_quantity: number; system_quantity: number; system_at_scan: number; variance: number; variance_value?: number }
@@ -15,7 +16,7 @@ const hasDetector = () => typeof window !== 'undefined' && 'BarcodeDetector' in 
 /** Count shelves by scanning barcodes (scanner, typing, or the phone camera). Stock changes only when the count is applied. */
 export const StockCountPanel: React.FC = () => {
   const { user, pick, money, notify, refreshGlobal, selectedBranchId } = useApp();
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = isOwnerRole(user?.role);
   const guard = useSubmitGuard();
   const [list, setList] = useState<Head[]>([]);
   const [waiting, setWaiting] = useState<Head[]>([]);

@@ -12,6 +12,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
 import { digitsToAscii } from '@/shared/lib/countInput';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 const PAY_METHOD_LABEL: Record<string, [string, string]> = {
   bank_transfer: ['Bank Transfer', 'تحويل بنكي'],
@@ -530,7 +531,7 @@ export const SuppliersPage: React.FC = () => {
                       <div className="text-[11px] whitespace-nowrap text-slate-400">{lang === 'ar' ? 'ضريبة' : 'VAT'}: {money(po.tax_amount)}</div>
                     )}
                   </div>
-                  {po.approval_status === 'awaiting_approval' && po.status !== 'cancelled' && user?.role === 'admin' && (
+                  {po.approval_status === 'awaiting_approval' && po.status !== 'cancelled' && isOwnerRole(user?.role) && (
                     <button
                       onClick={() => handleApprovePO(po)}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"

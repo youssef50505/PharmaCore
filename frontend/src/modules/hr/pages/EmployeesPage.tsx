@@ -70,7 +70,7 @@ export const EmployeesPage: React.FC = () => {
   // PUT /api/settings is guarded by require_roles(["admin"]), which is_owner does not satisfy: an
   // account carrying the older 'owner' role passes the salary and contract guards but not this one.
   // The two settings toggles below follow the settings guard exactly, not ownership in general.
-  const canEditSettings = user?.role === 'admin';
+  const canEditSettings = isOwnerRole(user?.role);
   const resetPin = (u: any) => guard(async () => {
     if (!window.confirm(ar ? `مسح الرقم السري لـ ${u.full_name_ar}؟ هيحتاج يعمل واحد جديد.` : `Clear the PIN of ${u.full_name_en}? They will need to set a new one.`)) return;
     try {
