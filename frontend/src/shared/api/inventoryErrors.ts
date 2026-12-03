@@ -5,6 +5,7 @@ export const INVENTORY_ERRORS: Record<string, [string, string]> = {
   batch_not_found: ['التشغيلة دي مش موجودة.', 'Batch not found.'],
   batch_mismatch: ['التشغيلة دي مش تابعة للدواء والفرع المختارين.', 'This batch does not belong to that medicine and branch.'],
   batch_empty: ['التشغيلة دي رصيدها صفر بالفعل.', 'The batch already has zero stock.'],
+  use_supplier_return: ['مرتجع المورد بيتسجل من صفحة المورد عشان إشعار الدائن يتعمل.', 'Return stock to a supplier from the supplier page, so the credit note is booked.'],
   movement_type_invalid: ['نوع الحركة مش مدعوم.', 'Unsupported movement type.'],
   stocktake_empty: ['اكتب كمية لتشغيلة واحدة على الأقل.', 'Enter a count for at least one batch.'],
   stocktake_duplicate_batch: ['نفس التشغيلة موجودة مرتين في الجرد بكميات مختلفة.', 'The same batch appears twice in the count with different quantities.'],

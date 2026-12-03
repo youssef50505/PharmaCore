@@ -41,7 +41,10 @@ describe('InventoryPage (Arabic)', () => {
     await screen.findByText('بنادول');
     await userEvent.click(screen.getByRole('button', { name: /تسوية/ }));
     expect(await screen.findByRole('option', { name: 'زيادة مخزون (+)' })).toBeInTheDocument();
-    for (const o of ['خفض مخزون (-)', 'تالف / مكسور (-)', 'مرتجع للمورد (-)']) expect(screen.getByRole('option', { name: o })).toBeInTheDocument();
+    for (const o of ['خفض مخزون (-)', 'تالف / مكسور (-)']) expect(screen.getByRole('option', { name: o })).toBeInTheDocument();
+    // a supplier return books a credit note, which this screen cannot do: it points at the supplier page instead
+    expect(screen.queryByRole('option', { name: 'مرتجع للمورد (-)' })).toBeNull();
+    expect(screen.getByText(/اعملها من صفحة المورد/)).toBeInTheDocument();
     expect(screen.getByText('السبب / ملاحظات *')).toBeInTheDocument();
   });
 

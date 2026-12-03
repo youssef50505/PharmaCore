@@ -452,8 +452,13 @@ export const InventoryPage: React.FC = () => {
                     <option value="adjustment_in">{pick('Stock Increase (+)', 'زيادة مخزون (+)')}</option>
                     <option value="adjustment_out">{pick('Stock Decrease (-)', 'خفض مخزون (-)')}</option>
                     <option value="damage">{pick('Damaged / Broken Write-off (-)', 'تالف / مكسور (-)')}</option>
-                    <option value="return_supplier">{pick('Return to Supplier (-)', 'مرتجع للمورد (-)')}</option>
                   </select>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {pick(
+                      'Returning stock to a supplier? Do it from the supplier page, so the credit note is booked too.',
+                      'بترجع مخزون لمورد؟ اعملها من صفحة المورد، عشان إشعار الدائن يتسجل كمان.',
+                    )}
+                  </p>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-600">{pick('Quantity', 'الكمية')}</label>
