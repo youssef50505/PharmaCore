@@ -28,6 +28,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - H16 VAT: 120 random steps x 3 seeds at a 14 percent rate (cash, card, credit, returns, refunds). The VAT report net tax equals ledger 2100, and tax collected equals the sum of invoice tax.
 - H17 stocktake: a sale between the scan and the apply keeps its effect (the count applies the variance, not the counted absolute): 10 counted 7, 2 sold, apply gives 5.
 - H18 frontend POS money math (posMath.ts computeTotals/splitLineDiscount) vs POST /api/sales: 400 random mixed box/strip/tablet carts with line and invoice discounts and tax 0/14, total_amount matched on all 400. Tax and per-row discount fields not compared.
+- H19 profit-loss and VAT reports vs ledger trial balance (150 random cash sales with discount and tax 0/5/14, partial returns, refunds, expenses; seeds 1-3): P&L revenue = 4000 less 4900, cogs = 5000, net before payroll estimate = trial-balance net_income, VAT net_tax_due = account 2100, all to the cent.
 - H9 drawer vs ledger, random ops (cash, card, wallet, split, credit, debt payments, returns, refunds, cash-outs, 300 steps, 4 seeds): clean after #875 and #879.
 
 ## Open owner question
