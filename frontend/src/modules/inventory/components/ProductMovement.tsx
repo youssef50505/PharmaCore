@@ -3,13 +3,14 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum } from '@/shared/i18n/i18n';
 
+import { hasAnyRole } from '@/shared/lib/roles';
 /** Best sellers and slow movers for the last N days. Read only. */
 export const ProductMovement: React.FC = () => {
   const { user, lang, money, selectedBranchId, notify } = useApp();
   const ar = lang === 'ar';
   const [days, setDays] = useState(30);
   const [d, setD] = useState<any>(null);
-  const allowed = ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || '');
+  const allowed = hasAnyRole(user?.role, ['admin', 'pharmacist', 'inventory_manager']);
 
   useEffect(() => {
     if (!allowed) return;

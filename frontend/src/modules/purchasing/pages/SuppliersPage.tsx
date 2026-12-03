@@ -12,7 +12,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
 import { digitsToAscii } from '@/shared/lib/countInput';
-import { isOwnerRole } from '@/shared/lib/roles';
+import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 
 const PAY_METHOD_LABEL: Record<string, [string, string]> = {
   bank_transfer: ['Bank Transfer', 'تحويل بنكي'],
@@ -43,7 +43,7 @@ export const SuppliersPage: React.FC = () => {
   const [statement, setStatement] = useState<any>(null);
   const [aging, setAging] = useState<any>(null);
   const [returnForm, setReturnForm] = useState({ batch_id: '', quantity: '1', reason: '' });
-  const canManage = ['admin', 'pharmacist', 'inventory_manager'].includes(user?.role || '');
+  const canManage = hasAnyRole(user?.role, ['admin', 'pharmacist', 'inventory_manager']);
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
   const [payForm, setPayForm] = useState({ amount: '1000', payment_method: 'bank_transfer', reference_no: '', notes: '' });
