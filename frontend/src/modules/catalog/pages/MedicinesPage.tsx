@@ -259,7 +259,7 @@ export const MedicinesPage: React.FC = () => {
             purchase_price: pp,
             selling_price: sp,
             min_stock: minStock,
-            initial_quantity: Number(form.initial_quantity),
+            initial_quantity: initialQty,  // the parsed count, not Number(raw): Number('٢٥') is NaN and JSON sends null
             branch_id: selectedBranchId || branches[0]?.id || 1,
             expiry_date: form.expiry_date || null,
           }),

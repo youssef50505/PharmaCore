@@ -51,6 +51,19 @@ describe('MedicinesPage numeric fields on an Arabic keyboard', () => {
     expect(posts[0].strips_per_box).toBe(2);
   });
 
+  it('saves the opening quantity typed on an Arabic keyboard as that number', async () => {
+    // the field is validated with parseCount (which reads Arabic-Indic digits) and then must be sent as the
+    // parsed number: Number('٢٥') is NaN, and JSON turns NaN into null, so the opening stock vanished
+    const dlg = await openAdd();
+    const required = dlg.querySelectorAll('input[required]');
+    fireEvent.change(required[0], { target: { value: 'TestMed' } });
+    fireEvent.change(required[1], { target: { value: 'اختبار' } });
+    fireEvent.change(within(dlg).getByDisplayValue('25'), { target: { value: '٢٥' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: /حفظ|Save/ }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].initial_quantity).toBe(25);
+  });
+
   it('rejects a price that is not digits instead of saving NaN/0', async () => {
     const dlg = await openAdd();
     const required = dlg.querySelectorAll('input[required]');
