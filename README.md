@@ -235,6 +235,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1
 
 All contributors: [contributors graph](https://github.com/youssef50505/PharmaCore/graphs/contributors).
 
+## <img src="docs/readme-assets/i-team.svg" width="28" height="28" align="center" alt=""> Support the project / ادعم المشروع
+
+لو PharmaCore فادك أو عجبك، اضغط على نجمة (Star) أعلى الصفحة. النجمة بتساعد غيرك من الصيادلة والمطورين يلاقوا المشروع، وبتقوّي القرار إننا نكمّل فيه. وتقدر كمان تفتح سؤال أو فكرة في [Discussions](https://github.com/youssef50505/PharmaCore/discussions) أو تبلغ عن مشكلة في [Issues](https://github.com/youssef50505/PharmaCore/issues).
+
+If PharmaCore is useful to you, a star on the repo helps others find it. Questions and ideas are welcome in [Discussions](https://github.com/youssef50505/PharmaCore/discussions), bugs in [Issues](https://github.com/youssef50505/PharmaCore/issues).
+
+<p align="center"><img src="docs/readme-assets/divider.svg" width="720" alt=""></p>
+
 ## <img src="docs/readme-assets/i-contribute.svg" width="28" height="28" align="center" alt=""> Contributing
 
 Short version: branch from `main`, open a small pull request, keep CI green, never push to `main`. Details in [CONTRIBUTING.md](CONTRIBUTING.md).
