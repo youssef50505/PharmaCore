@@ -3,6 +3,7 @@ import { FileDown, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum, localizeDigits } from '@/shared/i18n/i18n';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 const todayIso = () => {
   const d = new Date();
@@ -19,7 +20,7 @@ export const DailyClosing: React.FC = () => {
   const [d, setD] = useState<any>(null);
 
   useEffect(() => {
-    if (user?.role !== 'admin') return;
+    if (!isOwnerRole(user?.role)) return;
     const qs = new URLSearchParams({ day });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
     const ctl = new AbortController();
@@ -29,7 +30,7 @@ export const DailyClosing: React.FC = () => {
     return () => ctl.abort();
   }, [user?.role, day, selectedBranchId]);
 
-  if (user?.role !== 'admin' || !d) return null;
+  if (!isOwnerRole(user?.role) || !d) return null;
   const r = d.reconciliation;
   const download = (fmt: 'pdf' | 'xlsx') => {
     const qs = new URLSearchParams({ day, fmt, lang });
