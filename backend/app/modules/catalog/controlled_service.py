@@ -19,7 +19,7 @@ from app.models import ControlledDispensing, Medicine, Sale, SaleItem, StockMove
 
 MOVEMENT_LABELS = {
     "purchase": "receipt", "return_supplier": "supplier_return", "sale": "sale", "refund": "customer_return",
-    "stocktake": "count", "adjustment_in": "adjustment", "adjustment_out": "adjustment", "disposal": "disposal",
+    "stocktake": "count", "adjustment_in": "adjustment", "adjustment_out": "adjustment", "disposal": "disposal", "damage": "damage",
     "transfer_in": "transfer_in", "transfer_out": "transfer_out",
 }
 
