@@ -145,11 +145,12 @@ def _merge_lots(lots: list) -> list:
     """Rows of one product with the same batch number and expiry are one lot: quantities add up."""
     out: dict = {}
     for l in lots:
-        k = (l["batch_number"].lower(), l["expiry_date"]) if l["batch_number"] else ("", l["expiry_date"])
-        if k in out and l["batch_number"]:
-            out[k] = {**out[k], "quantity": out[k]["quantity"] + l["quantity"]}
+        # the same key on both sides: a batch number and an expiry, or an unnamed lot of that expiry
+        k = ((l["batch_number"] or "").lower(), l["expiry_date"])
+        if k in out:
+            out[k]["quantity"] += l["quantity"]
         else:
-            out[(k, len(out))] = dict(l)
+            out[k] = dict(l)
     return list(out.values())
 
 
