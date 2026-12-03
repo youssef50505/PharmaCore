@@ -435,9 +435,13 @@ def figures_by_person(db: Session, shift: Shift) -> list:
             row(rt.user_id, None)["cash_refunds"] += part
     for rm in db.query(DeliveryRemittance).filter(drawer_condition(DeliveryRemittance, shift, start, end)).all():
         row(rm.user_id, None)["cash_delivery_remittances"] += D(rm.amount)
-    for p in db.query(SupplierPayment).filter(SupplierPayment.payment_method == "cash", SupplierPayment.paid_at >= start,
-                                              SupplierPayment.paid_at <= end,
-                                              or_(SupplierPayment.branch_id == shift.branch_id, SupplierPayment.branch_id.is_(None))).all():
+    # the same predicate shift_figures uses: a payment tagged with another drawer of the same branch must not be
+    # charged to this one, or the persons no longer add up to the drawer they belong to
+    for p in db.query(SupplierPayment).filter(
+            SupplierPayment.payment_method == "cash",
+            or_(drawer_condition(SupplierPayment, shift, start, end, time_col=SupplierPayment.paid_at),
+                and_(SupplierPayment.branch_id.is_(None), SupplierPayment.shift_id.is_(None),
+                     SupplierPayment.paid_at >= start, SupplierPayment.paid_at <= end))).all():
         if p.paid_by:
             row(p.paid_by, p.session_id)["cash_supplier_payments"] += D(p.amount)
     users = {u.id: u for u in db.query(User).filter(User.id.in_(list(acc))).all()} if acc else {}
