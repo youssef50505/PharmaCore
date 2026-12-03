@@ -29,15 +29,15 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [x] backend/app/models/finance_shifts.py (212)
 - [x] backend/app/modules/finance/einvoice_client.py (209)
 - [ ] backend/app/modules/hr/api/session_hours_router.py (188)
-- [ ] backend/app/modules/finance/api/einvoice_api.py (187)
-- [ ] backend/app/modules/finance/api/ledger_api.py (166)
+- [x] backend/app/modules/finance/api/einvoice_api.py (187)
+- [x] backend/app/modules/finance/api/ledger_api.py (166)
 - [ ] frontend/src/modules/hr/pages/RotaPage.tsx (159)
 - [ ] frontend/src/modules/hr/pages/AdvancesPage.tsx (152)
 - [x] backend/app/modules/hr/api/leaves.py (143)
 - [ ] frontend/src/modules/purchasing/components/SupplierPricesPanel.tsx (142)
-- [ ] backend/app/modules/finance/einvoice_config.py (138)
-- [ ] backend/app/modules/purchasing/api/suppliers_api.py (135)
-- [ ] backend/app/modules/hr/payslip.py (131)
+- [x] backend/app/modules/finance/einvoice_config.py (138)
+- [x] backend/app/modules/purchasing/api/suppliers_api.py (135)
+- [x] backend/app/modules/hr/payslip.py (131)
 - [ ] backend/app/schemas/purchasing_finance.py (128)
 - [ ] frontend/src/modules/finance/components/EInvoicePanel.tsx (127)
 - [ ] frontend/src/modules/hr/pages/PayrollRunPage.tsx (124)
@@ -47,25 +47,25 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [ ] frontend/src/modules/finance/components/ProfitLoss.tsx (115)
 - [ ] frontend/src/modules/hr/components/SessionHoursPanel.tsx (114)
 - [x] backend/app/modules/hr/rota_service.py (111)
-- [ ] backend/app/modules/purchasing/api/purchases_api.py (104)
+- [x] backend/app/modules/purchasing/api/purchases_api.py (104)
 - [ ] backend/app/modules/inventory/ledger_report.py (103)
 - [ ] backend/app/modules/finance/einvoice_serialization.py (101)
 - [ ] backend/app/modules/hr/api/attendance_report.py (95)
-- [ ] backend/app/modules/hr/statutory.py (95)
-- [ ] backend/app/modules/finance/period_close.py (93)
+- [x] backend/app/modules/hr/statutory.py (95)
+- [x] backend/app/modules/finance/period_close.py (93)
 - [ ] backend/app/modules/hr/payroll_run.py (91)
 - [ ] backend/app/models/insurance.py (86)
-- [ ] backend/app/modules/purchasing/supplier_credit.py (78)
-- [ ] backend/app/modules/hr/session_hours.py (77)
+- [x] backend/app/modules/purchasing/supplier_credit.py (78)
+- [x] backend/app/modules/hr/session_hours.py (77)
 - [x] backend/app/modules/finance/einvoice_signing.py (75)
 - [ ] frontend/src/modules/hr/components/OnNowPanel.tsx (74)
-- [ ] backend/app/modules/finance/api/finance_api.py (70)
+- [x] backend/app/modules/finance/api/finance_api.py (70)
 - [ ] frontend/src/modules/pos/components/POSSplitPayments.tsx (69)
 - [ ] frontend/src/modules/pos/components/POSInsurancePicker.tsx (67)
 - [x] backend/app/modules/hr/api/attendance.py (66)
 - [ ] frontend/src/modules/hr/components/WhoIsOn.tsx (63)
 - [x] backend/app/modules/finance/einvoice_codes.py (61)
-- [ ] backend/app/modules/pos/api/insurance_api.py (57)
+- [x] backend/app/modules/pos/api/insurance_api.py (57)
 - [ ] frontend/src/modules/hr/components/RotaCompare.tsx (55)
 - [ ] backend/app/modules/finance/einvoice_worker.py (49)
 - [ ] frontend/src/modules/hr/components/MyRota.tsx (47)
@@ -428,3 +428,15 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - einvoice_signing.py: read in full. Clean. The signer runs as an argv list with no shell, the hash goes in on stdin, the reply must be Base64 and long enough, and a non-zero exit leaves the batch queued.
 - einvoice_codes.py: read in full. Clean. The payment, unit, buyer-type and tax tables match the ETA lists the module documents; the 150000 EGP national-ID threshold and the 540-day return window are external ETA rules this repo cannot verify locally, so a wrong value would surface as an ETA rejection, not as silent bad data.
 - api/attendance.py: read in full. Thin routes over attendance_service, clean. Every route is either the signed-in user's own hours or manage_staff, and the list carries the full count in X-Total-Count.
+- einvoice_config.py: read in full. Clean. Secrets come only from environment variables (never the settings table, which is copied into backups and audited), per-branch overrides are honoured, and the readiness checks name each missing setting.
+- api/einvoice_api.py: read in full. Clean on permissions: pharmacist and owner read, reissue and run-now are owner-only and the refusal is audited, and a preview is limited to the caller's own branch. Two notes, no defect filed: the status card builds the config without a branch, so a per-branch override alone would read as missing there, and the payload field named qr_tlv now carries the ETA portal link by design.
+- statutory.py: read in full. Clean. Every rate, floor, ceiling, exempt amount and bracket is an owner setting defaulting to 0, brackets are monthly and progressive with a break on the first covering band, and an employee's insured salary is banded but an explicit 0 means no insurance while income tax always uses the real gross.
+- period_close.py: read in full. Clean. Only whole finished months close, a still-open shift blocks the close, the summary is frozen at close, and reopening needs a reason and is audited as a warning.
+- api/ledger_api.py: read in full. One defect, fixed in #927 (D23): the three write endpoints were gated on the see_profit grant, which is a read capability the owner can hand to one employee, so that employee could rewrite opening balances and close or reopen a month. Reads keep the profit gate; writes now require ownership.
+- api/purchases_api.py: read in full. Clean. Create and receive need purchasing access plus the suppliers page, approve and payables aging are held to the owner role (the route comments call that an owner decision; recorded as what the code does), and every denial is audited.
+- api/suppliers_api.py: read in full. Clean. Supplier money (payments, returns, credit notes) is held to the owner role in code; the route comments say that is an owner decision, which I cannot verify from here and record only as what the code does. Master-data edits need the suppliers page and an inventory-capable role, and updates carry an ETag.
+- supplier_credit.py: read in full. Clean. The unapplied part of a credit note is the credit, credit is used oldest-first against what is owed, and a cancelled receipt gives back what it had used newest-first.
+- session_hours.py: read in full. Clean. Hours are the union of session and manual rows so an overlap is never counted twice, the overlap itself is reported, and a forgotten check-out uses the same helper as payroll.
+- api/finance_api.py: read in full. Clean. Every route, read and write, needs the finance capability, which is a grant the owner makes deliberately for expense work.
+- payslip.py: read in full. Clean. Read-only formatting of a report row; net pay subtracts bonus, advance, insurance and tax exactly as the payroll run does. Note: net pay is computed in two places (here and payroll_run._net) with the same formula today, so a future change must touch both.
+- api/insurance_api.py: read in full. Clean. Thin routes over insurance_service, which enforces ownership for company management and settlements and scopes the rest by role.
