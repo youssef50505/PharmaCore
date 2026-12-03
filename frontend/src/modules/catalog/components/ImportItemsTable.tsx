@@ -124,7 +124,7 @@ export const ImportItemsTable: React.FC<{
                   {it.price && priceLine(it.price)}
                   {it.opening_stock && (
                     <div className="text-[11px] text-emerald-800 font-semibold" data-testid="opening-stock-line">
-                      {pick(`Opening stock: ${it.opening_stock.units} units in ${it.opening_stock.lots} batch(es)`, `رصيد افتتاحي: ${it.opening_stock.units} وحدة في ${it.opening_stock.lots} تشغيلة`)}
+                      {pick(`Opening stock: ${num(it.opening_stock.units)} units in ${num(it.opening_stock.lots)} batch(es)`, `رصيد افتتاحي: ${num(it.opening_stock.units)} وحدة في ${num(it.opening_stock.lots)} تشغيلة`)}
                     </div>
                   )}
                   {it.changes && Object.keys(it.changes).length > 0 && (
